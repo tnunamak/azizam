@@ -1,0 +1,63 @@
+"""Published tilesets must survive an attempted in-place rebuild."""
+import importlib.util
+import json
+from pathlib import Path
+import sys
+import types
+
+import pytest
+
+
+def test_refuses_to_overwrite_published_tileset(tmp_path, monkeypatch):
+    scripts = Path(__file__).resolve().parents[1] / "skills/autotile-edge-stitch/scripts"
+    monkeypatch.syspath_prepend(str(scripts))
+    # The CLI guard needs no pixel operations; these optional packages are
+    # deliberately inert so the test also runs in the gateway-only environment.
+    monkeypatch.setitem(sys.modules, "numpy", types.ModuleType("numpy"))
+    pil = types.ModuleType("PIL")
+    pil.Image = types.ModuleType("PIL.Image")
+    monkeypatch.setitem(sys.modules, "PIL", pil)
+    monkeypatch.setitem(sys.modules, "PIL.Image", pil.Image)
+    spec = importlib.util.spec_from_file_location("published_test_build_direct", scripts / "build_direct.py")
+    builder = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, spec.name, builder)
+    spec.loader.exec_module(builder)
+
+    out_dir = tmp_path / "published"
+    (out_dir / "base").mkdir(parents=True)
+    originals = {
+        "manifest.json": b'{"published": true}\n',
+        "base/tile_00.png": b"original tile zero",
+        "base/tile_01.png": b"original tile one",
+    }
+    for name, data in originals.items():
+        (out_dir / name).write_bytes(data)
+    spec_path = tmp_path / "spec.json"
+    spec_path.write_text(json.dumps({
+        "size": 2, "steps": 1,
+        "layers": [{"id": "base", "filled_prompt": "base texture"}],
+    }))
+    entered = []
+
+    def build_layer_direct(**kwargs):
+        entered.append(kwargs["layer_id"])
+        (out_dir / "base/tile_00.png").write_bytes(b"replacement tile")
+        return {"id": kwargs["layer_id"], "is_base": True}
+
+    monkeypatch.setattr(builder, "GatewayImageClient",
+                        types.SimpleNamespace(from_args=lambda args: object()))
+    monkeypatch.setattr(builder, "add_gateway_args", lambda parser: None)
+    monkeypatch.setattr(builder, "add_comfy_args",
+                        lambda parser: parser.set_defaults(comfy_input_dir=tmp_path / "input"))
+    monkeypatch.setattr(builder, "comfy_cli_args", lambda args: [])
+    monkeypatch.setattr(builder, "build_layer_direct", build_layer_direct)
+    monkeypatch.setattr(sys, "argv", [
+        "build_direct.py", "--out-dir", str(out_dir), "--spec", str(spec_path),
+        "--texture-model", "fixture-texture",
+    ])
+
+    with pytest.raises(SystemExit) as exit_info:
+        builder.main()
+    assert exit_info.value.code == 2
+    assert entered == []
+    assert {name: (out_dir / name).read_bytes() for name in originals} == originals
