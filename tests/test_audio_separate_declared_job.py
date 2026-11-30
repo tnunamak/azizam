@@ -90,6 +90,27 @@ def test_c_four_stems_come_back_as_four_library_assets_in_engine_order_each_with
             assert content.content == stem_wav(index)
 
 
+def test_c2_the_content_read_lists_every_stem_by_name_with_a_signed_link_to_its_own_bytes(rig):
+    client, gateway, fake_upstreams, app_id, key = rig
+    start_engine(client, fake_upstreams)
+    with gateway.client() as public:
+        submitted, job = _run(public, key, song_in_library(app_id))
+        assert job["status"] == "succeeded", job
+        listed = public.get(f"/gateway/v1/media/jobs/{submitted['id']}/content", headers=headers(key))
+        assert listed.status_code == 200, listed.text
+        body = listed.json()
+        assert body["object"] == "list" and body["job_id"] == submitted["id"], body
+        assert [row["name"] for row in body["data"]] == STEMS[4], body
+        assert [row["asset_id"] for row in body["data"]] == [asset["asset_id"] for asset in job["assets"]]
+        assert [row["media_type"] for row in body["data"]] == ["audio/wav"] * 4
+        for index, row in enumerate(body["data"]):
+            assert row["url"] == row["content_url"], row
+            signed = urlsplit(row["url"])
+            content = public.get(signed.path + "?" + signed.query)
+            assert content.status_code == 200, content.text
+            assert content.content == stem_wav(index)
+
+
 def test_d_a_failed_job_leaves_no_assets_and_fetches_nothing(rig):
     client, gateway, fake_upstreams, app_id, key = rig
     engine = start_engine(client, fake_upstreams)
