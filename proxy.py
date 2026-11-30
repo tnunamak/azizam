@@ -28516,9 +28516,15 @@ def _mesh_job_content(job: Mapping[str, Any]) -> Response:
     return FileResponse(path, media_type=mesh_api.MESH_MEDIA_TYPE, headers={"x-asset-id": str(asset_id)})
 
 
-def _declared_operation_job_content(job: Mapping[str, Any]) -> Response:
-    """A finished declared-operation job's content is the one file the engine returned, in its own media type."""
-    asset = next((a for a in job.get("assets") or [] if isinstance(a, Mapping) and a.get("asset_id")), None)
+def _declared_operation_job_content(job: Mapping[str, Any], request: Request) -> Response:
+    """A finished declared-operation job's content is the one file the engine returned, in its own media type; with
+    several files it is a list of signed handles in the engine's order, each with the name the engine gave it."""
+    assets = [a for a in job.get("assets") or [] if isinstance(a, Mapping) and a.get("asset_id")]
+    if len(assets) > 1:
+        data = [{**{k: a[k] for k in ("asset_id", "name", "media_type", "size_bytes") if a.get(k) is not None},
+                 "url": (url := build_signed_asset_url(request, a["asset_id"])), "content_url": url} for a in assets]
+        return JSONResponse({"object": "list", "job_id": job.get("job_id"), "data": data})
+    asset = assets[0] if assets else None
     path = asset_cache_path(str(asset["asset_id"])) if asset else None
     if path is None:
         return JSONResponse({"error": {"message": "media job has no result file", "type": "api_error",
@@ -28625,7 +28631,7 @@ async def gateway_media_job_content(job_id: str, request: Request):
     if intent == mesh_api.MESH_INTENT:
         return _mesh_job_content(job)  # the plan was checked above, with the other kinds
     if (job.get("metadata") or {}).get("mode") == declared_operation_job.MODE:
-        return _declared_operation_job_content(job)
+        return _declared_operation_job_content(job, request)
     if intent == domain_rows.IMAGE_GENERATE:
         payload = _openai_image_payload_from_media_job(job)
         missing_message = "media job has no image assets"

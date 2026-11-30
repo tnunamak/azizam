@@ -272,7 +272,7 @@
     {
       "path": "gateway/declared_operation_job.py",
       "function": "_complete",
-      "source_sha256": "461de5adfcb2aee581c0de0f1c65c49f2b7ff79846fca935cdbdfbd1dd0b6a43",
+      "source_sha256": "90321bb047dc07058da9ef4b596e2e2a0f2003477ce1cfcfdf2a4e1610580b48",
       "call": "append_event",
       "event": "'succeeded'",
       "access": "content:job:read"
@@ -3937,7 +3937,7 @@
     "waiting_for_gpu": "content:job:read"
   },
   "mcp_dispatch": {
-    "<module>": "fbc1eecc4a14f20543f0d8db5c3248a17f8f7d9cdef4d5e6fc43fc317a5049ac",
+    "<module>": "4ed591ea547b189cb3766fd7d05c531148f52afd676f6e585194b9f20c9573c3",
     "ImagePreview": "8f44951015df28c66372989c4069505718b02231b49826bf7a57cd16b7e67350",
     "McpDeps": "debb2f28a8a7b1ddab1e245621d7fc17cf16c5112edf346247cbd706e34ecd7a",
     "McpJobProfile": "f472c2045b00112bb38d5489834312870b93f7bedfc064ca5361de0b5241e0f8",
@@ -3946,7 +3946,7 @@
     "Tools": "037e79a6da639c82e0c223976beaba2bd55457f875a38e3a8f531b67db8e03e0",
     "__init__": "0a016fe90dfe9a244de7100c3cfb558d5f48d8ecc692a80bca3d35ed2eff2479",
     "_asset": "bdeb44dadbbd2f2bb8186cf7a2112a938431337c60f64edb4569e44c46e49f7e",
-    "_assets_from_response": "cf283156a090b1a96432eb757ba933193baa4661e69a480b818b7bf5b35ada20",
+    "_assets_from_response": "947c45c29f525cf19c33d3b53a2a633c97944bb5bdd39c510f0b72be8da4913e",
     "_availability": "cc2379ce25cd50a24606d5363d3e5492f47cfd7dea7da0aaddb133cb3502b246",
     "_await": "ac295b20abb13a30a95738b2b5cc098912182e0af6360d7d6b2bf1678b8acf40",
     "_bad_request": "a294e7977da5864ff89dd16e015edfcec2fa1d8e301de8da7bdd95120665f97a",

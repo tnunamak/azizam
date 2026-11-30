@@ -893,7 +893,8 @@ async def _assets_from_response(deps: McpDeps, request: Request, auth: Any, resp
                     assets.append(_asset(stored, name + suffix))
                 elif item.get("url") or item.get("content_url"):
                     asset_id = item.get("asset_id") or asset_id_in(str(item.get("url") or item.get("content_url")))
-                    assets.append(_asset({**item, "url": item.get("url") or item.get("content_url"), "asset_id": asset_id}, name))
+                    assets.append(_asset({**item, "url": item.get("url") or item.get("content_url"), "asset_id": asset_id},
+                                         item.get("name") or name))
             if assets:
                 return assets, None
         return [], payload

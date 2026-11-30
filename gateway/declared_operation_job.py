@@ -135,5 +135,7 @@ def _complete(refs, job_id: str) -> None:
     media_jobs.update_status(
         job_id, media_jobs.STATUS_SUCCEEDED, progress=100, path=media_jobs.DB_PATH,
         add_assets=[{"asset_id": ref.id, "kind": kind_for_media_type(ref.content_type),
-                     "media_type": ref.content_type, "size_bytes": ref.size} for ref in refs])
+                     "media_type": ref.content_type, "size_bytes": ref.size,
+                     # The handle the engine gave this file; a job with several results tells them apart by it.
+                     **({"name": ref.name} if ref.name else {})} for ref in refs])
     media_jobs.append_event(job_id, "succeeded", {"status": "succeeded"}, path=media_jobs.DB_PATH)

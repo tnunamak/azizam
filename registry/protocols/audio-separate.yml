@@ -1,0 +1,36 @@
+# One audio file in, N named audio files out. The caller binds a Library asset to `audio` and picks a model; the engine
+# answers with the stem names it made, and each one is fetched once and kept as its own Library asset, named by its handle.
+# Any engine that speaks this small wire can serve the operation; the model is the offering row, not part of this file.
+protocol_version: 1
+id: audio-separate
+title: Audio separation (one file in, named stems out)
+executor: http-v1
+
+operations:
+  audio.separate:
+    class: generate
+    files:
+      audio: {accepts: ["audio/*"], required: true}
+    job:
+      submit:
+        request:
+          method: POST
+          path: /v1/separate
+          body:
+            encoding: multipart
+            parts:
+              - {name: audio, kind: file, from: /files/audio, required: true}
+              - {name: model, kind: field, from: /body/model}
+        id: /job/id
+      poll:
+        request: {method: GET, path: "/v1/jobs/{id}"}
+        status:
+          path: /state
+          states: {queued: pending, working: running, ready: succeeded, failed: failed}
+        assets: /stems/*
+        interval_s: 2
+        max_wait_s: 1800
+      fetch:
+        request: {method: GET, path: "/v1/jobs/{id}/stems/{asset}"}
+      cancel:
+        request: {method: DELETE, path: "/v1/jobs/{id}"}
