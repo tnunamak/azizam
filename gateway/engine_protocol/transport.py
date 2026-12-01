@@ -46,7 +46,7 @@ class BodySent(httpx.AsyncByteStream):
 
     @staticmethod
     def attach(request: httpx.Request, sent: Callable[[], None]) -> None:
-        if isinstance(request.stream, httpx.AsyncByteStream):
+        if isinstance(getattr(request, "stream", None), httpx.AsyncByteStream):
             request.stream = BodySent(request.stream, sent)
 
     def detach(self) -> Callable[[], None] | None:

@@ -181,15 +181,17 @@ def _backend_errors(label: str) -> Iterator[None]:
         raise stt_chunking.SttBackendConnectionLost(f"{label} dropped the connection") from error
 
 
-def _post_request(client: httpx.AsyncClient, url: str, site: stt_failure.RunSite, **parts: Any) -> httpx.Request:
-    """A POST whose request turns ``site`` from ``send`` to ``read`` when its body has gone out.
+def _body_sent_marks(client: httpx.AsyncClient, site: stt_failure.RunSite) -> None:
+    """Turn ``site`` from ``send`` to ``read`` when the body of ``client``'s next request has gone out.
 
     The failure of a request names the stage it happened in: while the body goes out the engine cannot have done the
     work (``send``, safe to send again); once it is out, the engine may have (``read``).
     """
-    outgoing = client.build_request("POST", url, **parts)
-    BodySent.attach(outgoing, lambda: site.at("read"))
-    return outgoing
+    hooks = getattr(client, "event_hooks", None)
+    if hooks is not None:
+        async def attach(request: httpx.Request) -> None:
+            BodySent.attach(request, lambda: site.at("read"))
+        hooks["request"].append(attach)
 
 
 class _RunWire:
@@ -205,7 +207,9 @@ class _RunWire:
     def _request(self, files: list[tuple[str, tuple[str, Any, str]]]) -> httpx.Request:
         """The run's POST of ``files``; its stage turns from ``send`` to ``read`` when the body has gone out."""
         run = self._run
-        return _post_request(self._client, self._url, run.site, headers=run.headers, data=run.multipart_fields, files=files)
+        outgoing = self._client.build_request("POST", self._url, headers=run.headers, data=run.multipart_fields, files=files)
+        BodySent.attach(outgoing, lambda: run.site.at("read"))
+        return outgoing
 
     async def send_files(self, files: list[tuple[str, tuple[str, Any, str]]]) -> stt_chunking.UpstreamResponse:
         run, client = self._run, self._client
@@ -385,9 +389,10 @@ class ChunkedSttAdapter:
                 if request.on_whole_file_attempt is not None:
                     request.on_whole_file_attempt()
                 request.site.at("send")
+                _body_sent_marks(client, request.site)
                 resp = await stt_chunking.await_with_cancellation(
-                    client.send(_post_request(client, url, request.site, files=request.parts, data=request.body)),
-                    cancellation_waiters=(), deadline_at=deadline_at, on_cancel=None)
+                    client.post(url, files=request.parts, data=request.body), cancellation_waiters=(),
+                    deadline_at=deadline_at, on_cancel=None)
                 request.site.at("read")
         except httpx.HTTPError as error:
             raise failure(error) from error
