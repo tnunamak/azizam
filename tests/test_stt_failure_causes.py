@@ -711,6 +711,29 @@ def test_an_error_event_the_engine_writes_is_replaced_by_ours_and_ends_the_strea
     _nothing_leaks(response, receipt, rig, capsys, caplog)
 
 
+def test_an_error_event_after_a_byte_order_mark_is_still_replaced_by_ours(rig, capsys, caplog):
+    response, receipt = _stream(rig, [b"\xef\xbb\xbfevent: error\ndata: " + SECRET.encode() + b"\n\n", DELTA])
+    assert DELTA not in response.content and SECRET not in response.text
+    assert _error_event(response)["cause"] == "engine_refused" and receipt.status == "failed"
+    _nothing_leaks(response, receipt, rig, capsys, caplog)
+
+
+def test_a_stream_that_ends_in_the_middle_of_an_event_is_not_a_success(rig, capsys):
+    response, receipt = _stream(rig, [DELTA, b'data: {"type":"transcript.text.done","text":"hal'])
+    assert response.content.startswith(DELTA) and b"transcript.text.done" not in response.content  # half an event is not sent on
+    event = _error_event(response)
+    assert (event["cause"], event["stage"], event["retryable"]) == ("engine_connection_lost", "read", False)
+    assert receipt.metadata["stt"]["failure"]["cause"] == "engine_connection_lost" and receipt.status == "failed"
+    assert len(journal(capsys)) == 1
+
+
+def test_an_event_over_the_size_limit_is_refused_wherever_the_chunk_breaks(rig, capsys):
+    big = b"data: " + b"x" * (stt_failure.EVENT_LIMIT_BYTES + 10) + b"\n\n"
+    response, receipt = _stream(rig, [DELTA + big + DELTA])  # one chunk holds three whole events
+    assert response.content.startswith(DELTA) and response.content.count(DELTA) == 1 and b"xxxx" not in response.content
+    assert _error_event(response)["cause"] == "response_too_large" and receipt.status == "failed"
+
+
 def test_events_that_are_not_errors_pass_through_unchanged(rig, capsys):
     done = b'data: {"type":"transcript.text.done","text":"hi"}\n\n'
     response, receipt = _stream(rig, [DELTA[:20], DELTA[20:] + done[:7], done[7:]])

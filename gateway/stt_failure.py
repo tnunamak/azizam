@@ -19,7 +19,7 @@ import re
 import signal as _signal
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Iterator, Mapping
 
 import httpx
 import yaml
@@ -237,6 +237,7 @@ class StreamEventTooLarge(Exception):
 
 
 _EVENT_END = re.compile(rb"\r\n\r\n|\n\n|\r\r")
+_BOM = b"\xef\xbb\xbf"
 EVENT_LIMIT_BYTES = 256 * 1024
 
 
@@ -245,26 +246,38 @@ class StreamEvents:
 
     An engine's error event carries the engine's own words (which can quote a path or a key), so it never reaches the
     caller: ``feed`` returns each complete event with a flag, and the relay replaces a flagged one with its own
-    sanitized event and stops. An event is held until it is complete, so a chunk boundary cannot hide an error.
+    sanitized event and stops. An event is held until it is complete, so a chunk boundary cannot hide an error, and
+    one that is not complete when the stream ends is not an event (``unfinished``): a client discards it.
     """
 
     def __init__(self) -> None:
         self._held = b""
+        self._at_start = True  # a byte-order mark may open the stream (and only there)
 
-    def feed(self, chunk: bytes) -> list[tuple[bytes, bool]]:
+    def feed(self, chunk: bytes) -> Iterator[tuple[bytes, bool]]:
+        """The events ``chunk`` completes. The size limit is checked on each complete event and on what is still held,
+        so where a chunk breaks does not change what is refused; the events before an oversize one are still given."""
         self._held += chunk
-        events: list[tuple[bytes, bool]] = []
+        return self._events()
+
+    def _events(self) -> Iterator[tuple[bytes, bool]]:
+        if self._at_start:
+            if len(self._held) < len(_BOM) and _BOM.startswith(self._held):
+                return  # the mark may still be arriving
+            self._at_start = False
+            if self._held.startswith(_BOM):
+                self._held = self._held[len(_BOM):]
         while (end := _EVENT_END.search(self._held)) is not None:
             event, self._held = self._held[:end.end()], self._held[end.end():]
-            events.append((event, self.is_error(event)))
+            if len(event) > EVENT_LIMIT_BYTES:
+                raise StreamEventTooLarge
+            yield event, self.is_error(event)
         if len(self._held) > EVENT_LIMIT_BYTES:
             raise StreamEventTooLarge
-        return events
 
-    def rest(self) -> list[tuple[bytes, bool]]:
-        """What is left when the stream ends: an event the engine did not finish."""
-        held, self._held = self._held, b""
-        return [(held, self.is_error(held))] if held else []
+    def unfinished(self) -> bool:
+        """The stream ended in the middle of an event (blank lines after the last one are not an event)."""
+        return bool(self._held.strip())
 
     @staticmethod
     def is_error(event: bytes) -> bool:

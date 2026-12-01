@@ -249,8 +249,7 @@ def test_the_lint_sees_the_old_catch_alls_and_accepts_the_typed_ones():
 
 def _feed(*chunks):
     events = stt_failure.StreamEvents()
-    out = [item for chunk in chunks for item in events.feed(chunk)]
-    return out + events.rest()
+    return [item for chunk in chunks for item in events.feed(chunk)]
 
 
 def test_events_are_held_until_whole_and_an_error_one_is_found_wherever_the_chunks_break():
@@ -262,13 +261,38 @@ def test_events_are_held_until_whole_and_an_error_one_is_found_wherever_the_chun
     assert _feed(b"event: error\ndata: anything\n\n") == [(b"event: error\ndata: anything\n\n", True)]
     assert _feed(b'data: {"type":"transcription.error"}\n\n')[0][1] is True
     assert _feed(b'data: {"error":null,"delta":"x"}\n\n')[0][1] is False      # no error is not an error
-    assert _feed(b"half an event") == [(b"half an event", False)]               # what is left at the end is not lost
+    assert _feed(b"half an event") == []                                         # an event is not whole until it ends
+
+
+def test_an_event_the_engine_did_not_finish_is_known_when_the_stream_ends():
+    events = stt_failure.StreamEvents()
+    assert list(events.feed(b"data: {}\n\ndata: hal")) == [(b"data: {}\n\n", False)] and events.unfinished()
+    done = stt_failure.StreamEvents()
+    assert list(done.feed(b"data: {}\n\n\n")) == [(b"data: {}\n\n", False)] and not done.unfinished()  # blank lines are not an event
+
+
+def test_an_error_event_is_found_after_a_byte_order_mark_wherever_the_chunks_break():
+    bom, error = b"\xef\xbb\xbf", b"event: error\ndata: secret\n\n"
+    assert _feed(bom + error) == [(error, True)]
+    for cut in (1, 2, 3, 4):
+        assert _feed((bom + error)[:cut], (bom + error)[cut:]) == [(error, True)], cut
+    assert _feed(error + bom + error) == [(error, True), (bom + error, False)]   # only the start of the stream may carry one
 
 
 def test_an_event_that_never_ends_is_refused_rather_than_held_without_bound():
     with pytest.raises(stt_failure.StreamEventTooLarge):
-        stt_failure.StreamEvents().feed(b"data: " + b"x" * (stt_failure.EVENT_LIMIT_BYTES + 1))
+        _feed(b"data: " + b"x" * (stt_failure.EVENT_LIMIT_BYTES + 1))
     assert stt_failure.describe(stt_failure.StreamEventTooLarge()).cause == "response_too_large"
+
+
+def test_an_event_over_the_limit_is_refused_whether_or_not_it_came_whole_in_one_chunk():
+    delta, big = b'data: {"delta":"hi"}\n\n', b"data: " + b"x" * (stt_failure.EVENT_LIMIT_BYTES + 1) + b"\n\n"
+    for chunks in ([delta + big], [delta, big], [delta + big[:100], big[100:]]):
+        got, events = [], stt_failure.StreamEvents()
+        with pytest.raises(stt_failure.StreamEventTooLarge):
+            for chunk in chunks:
+                got.extend(events.feed(chunk))
+        assert got == [(delta, False)], chunks  # the events before it are still delivered
 
 
 def test_the_event_that_ends_a_failed_stream_has_our_words_and_the_facts_only():

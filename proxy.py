@@ -6723,11 +6723,10 @@ async def _stt_attempt(
                             if failed is not None:
                                 break
                         else:
-                            for event, is_error in events.rest():
-                                if is_error:
-                                    failed = stt_failure.make("engine_refused", site, stage="read")
-                                else:
-                                    yield event
+                            if events.unfinished():
+                                # The engine stopped in the middle of an event: a client discards that, and the stream
+                                # did not end as the engine meant it to.
+                                failed = stt_failure.make("engine_connection_lost", site, stage="read")
                     except (ClientDisconnect, stt_chunking.SttCancelled) as error:
                         cancel_recorded()
                         raise asyncio.CancelledError from error
