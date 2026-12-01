@@ -14,6 +14,9 @@ there is nothing to try again with, because Azizam deleted the recording the
 moment it failed. After this change:
 
 - A failed transcription says what failed, in words the person can act on.
+- A gateway bug that can make a request fail at random, by closing a file
+  in the middle of a recording, is fixed for every helper program the
+  gateway runs.
 - A short engine hiccup in the middle of a long recording no longer fails
   the whole request: Azizam retries the one piece.
 - If it still fails, Azizam keeps the recording for a few days, only for the
@@ -62,10 +65,14 @@ What the code did:
 
 ## 2. Root cause of this failure
 
-**Verdict: most likely a stray file-descriptor close in the gateway's own
-child-process helper, under uvloop. The mechanism is reproduced twice,
-independently. It is not caught inside this request, because the request
-logged nothing (gap 1).** Confidence it caused this failure: about 60.
+**Verdict: a real defect, and the leading candidate, but not proven to be
+this failure.** A stray file-descriptor close in the gateway's own
+child-process helper, under uvloop, is reproduced three times
+independently (the replay lane, me, and the design reviewer: 14 victim errors
+and one spawn error in 600 uvloop spawns, none on asyncio). The reviewer puts
+99 on the defect and 35 on it being this incident's cause; I put about 40.
+The cause of this one request cannot be settled after the fact, because the
+request logged nothing (gap 1). Slice 1 makes the next one name itself.
 
 The mechanism (read in uvloop 0.21.0 source, `uvloop/handles/handle.pyx`
 `UVSocketHandle._close`, and in `gateway/off_loop_spawn.py:_reader`):
@@ -99,10 +106,22 @@ Evidence:
 | The gateway runs uvloop | the process maps `uvloop` |
 | Failure rate | about 1 chunk-attempt failure in 410 chunk attempts in the receipt history; earlier ones on 10-29 (3) and 11-13, all OpenWhispr |
 
-Against it: an injected stray close also makes the later cleanup of that
-handle fail and print "STT cleanup failed … OSError", and the journal has no
-such line for this request. A further reuse of the number between the two
-events would hide it, but that is a second coincidence.
+Against it:
+- An injected stray close also makes the later cleanup of that handle fail and
+  print "STT cleanup failed … OSError", and the journal has no such line for
+  this request. A further reuse of the number would hide it, but that is a
+  second coincidence.
+- The upload handle is opened on the loop thread, synchronously. The stray
+  close needs an open between libuv's close and uvloop's `fileobj.close()`,
+  which other threads give most easily. The reviewer did see victims on the
+  loop thread too, so this narrows the window; it does not close it.
+- Other routes to the same error remain: an extraction failure before piece
+  4 with three sends counted (`:1645`), and a raw `OSError` during multipart
+  seek or read.
+
+Upstream: uvloop PR #764 (duplicate the fd inside uvloop's adoption) is
+open, and v0.23.0 still adopts the original fd (`uvloop/loop.pyx`
+`connect_read_pipe`). So no upgrade fixes it.
 
 Ruled out (replay lane, real code, live engine and a fault-injecting fake
 engine):
@@ -164,10 +183,8 @@ What this design takes from it:
    Discard action.
 4. **No service returns partial text for a failed file or resumes from the
    last good piece.** Google and Azure report per file within a batch.
-   Resume (4.4) is therefore beyond the prior art. It is kept only because
-   the gateway already has each piece's text in hand and the cost is one
-   condition (same audio, plan and engine); section 5 lists it as the first
-   thing to cut if review finds it adds risk.
+   Resume is therefore beyond the prior art, and the design does not do it
+   (section 5).
 
 Already in divan (not redone): S3 multipart, tus and GCS resumable uploads
 keep an incomplete upload until an explicit abort or an expiry, and the
@@ -220,11 +237,23 @@ Rules that make this hold, not hope:
   One last handler remains at the route edge, because a bug can raise
   anything. It maps to `internal_error`, logs one line, and files an
   incident row (the existing problem-report path), so a bug is never quiet.
-- **A CI oracle keeps it closed.** A test walks the AST of the STT modules
-  and fails when a `raise` site, or a call into httpx, subprocess or file I/O
-  outside the typed wrappers, can reach the route edge without a cause. A
-  mutant that reintroduces `except Exception: raise SttChunkAttemptError`
-  must fail it.
+- **Fault injection is the proof; a lint only guards the pattern.** An AST
+  check cannot prove which exceptions reach the edge through callbacks and
+  async iterators (review finding). So the proof is fault injection through
+  the real dispatch and stream consumption, one case per cause and stage
+  (section 7). A small lint forbids the specific pattern `except Exception:
+  raise <typed>` without a cause. A mutant that reintroduces the old
+  catch-all must fail the fault-injection suite, not only the lint.
+- **Existing API codes are preserved.** `stt_chunk_attempt_failed`,
+  `stt_proxy_error` and the rest keep their HTTP status and `code`; the cause
+  is added beside them. Malformed or oversized uploads, the concurrency
+  gate, model or configuration refusals, split incompatibility, media-tool
+  timeouts, invalid backend payloads, cleanup and interruption each get a
+  cause too (review finding: the first table missed some).
+- **Streams.** Chunking never streams (`stt_chunking.py:1338`). On the
+  native streaming path, a failure after the response headers are sent is
+  recorded on the receipt and sent as an SSE error event only where the
+  protocol has one.
 - **The receipt states facts, not a guess.** `metadata.stt` becomes:
   `plan: {pieces, target_s}` (absent when no plan was made), `progress:
   {pieces_done, seconds_done}`, `failure: {cause, stage, piece, retryable,
@@ -243,10 +272,17 @@ Rules that make this hold, not hope:
 
 ### 4.2 Retry one piece, not the whole recording
 
-A piece is a pure function of its audio: sending it again has no side effect.
-So a retryable cause (table above) on one piece retries that piece, with
-backoff (0.5 s, 2 s, then 8 s), at most 3 tries per piece and 6 per run,
-inside the request's deadline. Only after that does the request fail. Each
+A piece is a pure function of its audio. The merge is positional: each
+validated piece reply, with its full `verbose_json` and original offsets, is
+committed to its slot once (`merge_transcription_payloads`,
+`stt_chunking.py:1680`). So a retryable cause (table above) on one piece
+retries that piece: at most 3 tries per piece (two delays, 0.5 s then 2 s)
+and 6 per run, inside the request's deadline and cancellation. A failure
+**before** the send (the file, the admission, a refused connection) is
+always safe to retry. A failure **after** the body was sent is ambiguous: the
+engine may have done the work. On a local engine that costs only time; on a
+paid engine it can cost money twice, so a record that declares a price
+retries only pre-send failures. Only after that does the request fail. Each
 retry is counted on the receipt (`progress.retries`). This alone would have
 saved the 17.5-minute dictation if its cause was transient.
 
@@ -267,11 +303,16 @@ It is a new retention kind, `failed_upload`, under the one contract in
   it for a few days so you can try again without recording it again."
 - **Decision order is the existing one** (`retention.decide`): the household
   kill switch, the request's own forget (`X-Azizam-Prompts: forget`), no
-  person, the member's switch, then the period. A no-person request (a
-  shared App) follows the App's request-history setting.
-- **Default: on, 7 days.** A failure the person never asked for should not
-  cost them their recording. The household can turn it off or shorten it.
-  This default is Tim's decision (section 8).
+  person, the member's switch, then the period. **A no-person request (a
+  shared App) is never held**: its audio can be anyone's, and `decide`
+  grants the App exception only to request history. `retention.write`
+  routes unknown kinds through conversation logic today, so the kind gets
+  its own capture and deletion paths.
+- **Default: Tim's decision (section 8).** My recommendation is on, 7
+  days, for the maker's own recordings: a failure the person never asked for
+  should not cost them their recording. The reviewer recommends off until a
+  member opts in to keeping audio, because no kind keeps audio today. Both
+  are defensible. The household can always turn it off or shorten it.
 - **Who can read it: the maker only** (section 4 of `REQUEST_RETENTION.md`).
   The owner sees that a recording is held, its size and its expiry, never the
   audio. Automation without a person cannot read it.
@@ -288,12 +329,25 @@ It is a new retention kind, `failed_upload`, under the one contract in
 - **Expiry and deletion** use the existing paths: the expiry sweep, the
   person's "Discard" on the request, account erasure and the erasure
   cutoffs. A successful run again deletes the hold.
-- **Crash safety.** The hold row is written first (state `moving`), then the
-  rename, then the row becomes `held`. A startup sweep reconciles: a row
-  without a file is dropped, and a file without a row is deleted after one
-  sweep period. The same sweep covers a gateway restart in the middle of a
-  run: the run's workspace is found, and its upload is held with cause
-  `interrupted` if the retention decision allows.
+- **Ownership moves to the final request owner.** The route's cleanup
+  deletes the upload before outer handlers run, and the dispatcher may still
+  try another engine with the same upload (`proxy.py:5915`). So the parsed
+  upload bundle (all file parts in order, plus the allowlisted fields) moves
+  to the dispatcher's owner before the route cleanup, and the hold is
+  published once, only on the request's terminal failure. The disk
+  accounting moves with it. The hold quota is reserved atomically before the
+  move. The held directory must be on the spool's device (checked at
+  startup; a configured spool on another device disables holds, and the
+  receipt says so).
+- **Crash safety, honestly scoped.** The hold row is written first (state
+  `moving`), then the rename and a directory fsync, then the row becomes
+  `held`, after the retention decision is checked again. A startup sweep
+  reconciles both paths for `moving` rows. Erasure intents stay until the
+  file is unlinked. **A gateway restart in the middle of a run is not
+  recovered by this design:** startup removes the spool
+  (`gateway/private_tmp.py:219`), and recovering it needs a durable
+  accepted-upload manifest written before execution. That is a later,
+  separate change, and the page must not promise it.
 
 ### 4.4 Run again, for real
 
@@ -307,12 +361,11 @@ no media. The hold supplies it:
   sends the held audio and fields as a new transcription. It answers with the
   transcript, synchronously, as the original route would, and links the two
   receipts.
-- **Resume, not redo.** The hold keeps the text of the pieces that succeeded
-  and the plan that made them. If the audio hash, the plan settings and the
-  engine and model are unchanged, the new run sends only the missing pieces
-  and merges with the kept ones. Otherwise it plans afresh. On the local
-  engine this saves seconds; on a paid engine it saves money; either way the
-  person sees the parts that worked at once.
+- **The whole recording runs again; no resume.** Cut after review: kept
+  text alone loses timestamps and usage, and matching model names do not
+  prove the same execution, so a resumed transcript could silently mix two
+  runs. Running again takes about 20 s on the local engine. The hold keeps
+  only the audio and the allowlisted fields.
 - **The page offers it only when it is true.** The "Try again" action shows
   only while a hold exists and has not expired. Otherwise the page says which
   is the case: "The recording was not kept (household setting)", "…expired
@@ -322,7 +375,7 @@ no media. The hold supplies it:
 
 ### 4.5 Under memory pressure, wait or refuse clearly
 
-- **At admission**, before the body is read: if memory PSI some avg10 is over
+- **At admission**, before the multipart peek and the expensive decode: if memory PSI some avg10 is over
   the stop line, answer 503 `low_memory` with `Retry-After`, before the
   client spends time uploading. (A long dictation app that does not retry
   still has its audio; OpenWhispr now keeps 90 days.)
@@ -330,16 +383,20 @@ no media. The hold supplies it:
   until it falls below the resume line, bounded by the deadline. If the
   deadline comes first, fail with `low_memory` and hold the audio.
 - Stop and resume lines are data (`stt.memory_pressure: {stop: 40, resume:
-  15}` PSI avg10), defaulting to the host's existing pause rule. Spawn
-  `ENOMEM`/`EAGAIN` and a child killed by a signal map to `low_memory`, so a
-  pressure failure never reads as a media or engine fault.
+  15}` PSI avg10), defaulting to the host's existing pause rule. The receipt
+  records the observed PSI. The errno and the child's signal are kept as
+  separate facts: only `ENOMEM`, `MemoryError`, or a child killed by
+  `SIGKILL` while PSI was over the stop line read as `low_memory`. `EAGAIN`
+  or a signal alone stay what they are (review finding).
 
 ### 4.6 Declare the engine's limit
 
 The Nemotron engine fails over 360 s (measured: 360 s returns 200, 420 s
 returns 500 "encoder relative position frames exceed maximum"). The record
 declares `max_segment_seconds: 360`, and the planner already enforces a
-declared maximum (`config.max_segment_declared`). The target stays 60 s. A
+declared maximum (`config.max_segment_declared`). The limit is checked at
+the boundary in each mode (chunked, whole file, native streaming,
+`stt_chunking.py:1376`), because the measurement was offline WAV only. The target stays 60 s. A
 record without the field keeps today's behaviour. This is data, not code
 (no engine knowledge in core).
 
@@ -353,12 +410,9 @@ record without the field keeps today's behaviour. This is data, not code
    short safety net for apps that do not, not an archive. That is why it is
    capped, maker-only and 7 days, and why "your app may still have a copy" is
    part of the page.
-3. **Resume is optional, and first to cut.** No service in the prior art
-   does it. Run again of the whole recording takes about 20 s on the local
-   engine. Resume is worth keeping only because the pieces' text is already
-   in hand. If kept, it runs only when the audio, plan and engine are
-   provably the same; otherwise a resumed transcript would mix two engines'
-   outputs without saying so.
+3. **Resume is cut.** No service in the prior art does it, review found it
+   unsound (text loses timestamps and usage; a model name does not prove the
+   same execution), and running the whole recording again takes about 20 s.
 4. **"No catch-all" cannot be literal.** A bug can raise anything. The honest
    rule is: no *silent* catch-all, and a CI oracle that keeps known failures
    typed.
@@ -377,8 +431,12 @@ record without the field keeps today's behaviour. This is data, not code
 - **Retrying a piece is safe** because a transcription piece has no side
   effects and the merge is positional (`merge_transcription_payloads`), so a
   retried piece lands in its own slot.
-- **The cause oracle is mechanical.** The AST check and the mutant make "no
-  silent catch-all" a test, not a review promise.
+- **The cause proof is mechanical.** Fault injection through the real
+  dispatch, with the old catch-all as a mutant, makes "no silent catch-all" a
+  test, not a review promise.
+- **The fd fix removes the hazard rather than narrowing it.** If no child
+  pipe is adopted by the loop, no code path closes a pipe fd twice, on
+  either loop.
 
 **Likeliest-wrong assumption:** that the spooled upload is still a complete,
 readable file at the moment of failure (not an unlinked temp file whose only
@@ -404,8 +462,8 @@ Deterministic, hermetic (no engine, no GPU):
    exception). Each asserts the cause, stage, piece, receipt fields, error
    body and the person sentence. Mutants: restore either catch-all; swap two
    causes; drop the `piece` field.
-2. **AST oracle** for typed raise sites (section 4.1), with the catch-all
-   mutant.
+2. **Pattern lint** against an untyped catch-all (section 4.1), with the
+   catch-all mutant; the fault-injection suite above is the real proof.
 3. **Retry.** Piece 3 of 18 fails once with a retryable cause: the request
    succeeds, the text equals the no-fault text, and `progress.retries == 1`. A
    non-retryable cause fails at once. The retry budget per run is enforced.
@@ -415,8 +473,9 @@ Deterministic, hermetic (no engine, no GPU):
    refusal (kill switch, forget header, member off, cap full) nothing is
    kept, and the receipt names the reason. Crash between row and rename, and
    after rename, both reconcile at startup.
-5. **Resume.** Same audio and plan: only the missing pieces are sent, and the
-   merged text equals a clean run. Changed engine or model: a fresh plan.
+5. **Run again.** The held audio runs as a new request with `replay_of`,
+   through today's authorization, admission and cost checks; another person,
+   the owner and a no-person key are refused.
 6. **Memory.** PSI over the stop line at admission gives 503 `low_memory` with
    `Retry-After`; a pause during a run resumes; the deadline during a pause
    fails with `low_memory` and holds.
@@ -429,26 +488,32 @@ mid-run, and check retry, cause, hold and run-again end to end.
 
 ## 8. Decisions for Tim
 
-1. **Default for the failure hold:** on, 7 days, maker-only (recommended), or
-   off until a member turns it on.
+1. **Default for the failure hold:** on, 7 days, maker-only (my
+   recommendation), or off until a member turns it on (the reviewer's).
 2. **Caps:** 2 GB per person and 10 GB per household (recommended).
 
 ## 9. Build slices
 
-0. **The fd race.** Each fd gets exactly one owner. Under uvloop, the pipe
-   handed to `connect_read_pipe`/`connect_write_pipe` is a file object that
-   does not close its fd (`closefd=False`), because libuv closes it. Under
-   the plain asyncio loop, the transport closes the file object as today. The
-   Popen object stops holding the pipe. Proof: the race harness becomes a
-   test that runs on both loops and requires 0 victims in N spawns under
-   churn. It fails today on uvloop (the mutant is the current code). Also
-   check for an upstream uvloop fix, and report the bug upstream if there is
-   none.
+0. **The fd race: no child pipe is ever adopted by the event loop.** The
+   first idea, `closefd=False` under uvloop, was rejected in review: it leaks
+   on asyncio and still leaves the Popen wrapper and cancellation paths to
+   handle. Instead, `off_loop_spawn` reads each child's stdout and stderr,
+   and writes its stdin, on worker threads with plain blocking I/O, and
+   feeds a `StreamReader` through `call_soon_threadsafe` under the same byte
+   bound. Python's file objects are then the only owners of those fds on
+   both loops, so there is nothing for uvloop to close twice. One module, and
+   every child process benefits (media tools, TTS stdin, measurement). Proof:
+   the race harness becomes a test on both loops that requires 0 victims in
+   N spawns under churn, plus deterministic tests for reuse, a partial
+   attach and cancellation after start. The current code is the mutant: it
+   fails on uvloop. Fallback if this proves hard: run the gateway on the
+   asyncio loop until uvloop #764 lands; that is a deploy setting and needs
+   Tim's yes.
 1. Causes: the cause module, typed raise sites, receipt fields, error body,
-   the AST oracle, the person sentences. No behaviour change beyond words.
+   the pattern lint, fault injection through dispatch, the person sentences. No behaviour change beyond words.
 2. Retry one piece.
-3. Failure hold, the `failed_upload` kind, the sweep, the caps.
-4. Run again for STT (API, MCP, CLI, button), with resume.
+3. Failure hold, the `failed_upload` kind (own capture and deletion), the ownership move, the sweep, the caps.
+4. Run again for STT (API, MCP, CLI, button), whole recording only.
 5. Memory admission and pause; the Nemotron limit as data.
 
 Each slice lands with its tests and a non-maker review before the next.
