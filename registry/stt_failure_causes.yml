@@ -113,4 +113,4 @@ causes:
   internal_error:
     retryable: false
     person: "Something went wrong on the server."
-    owner: "An unexpected error. The exception class and the place it was raised are in the detail, and a problem report was filed."
+    owner: "An unexpected error. The exception class and the place it was raised are in the detail. The gateway tries to file a problem report for it, and its log says when it could not."

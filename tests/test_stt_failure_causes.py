@@ -818,13 +818,20 @@ def test_an_incident_is_written_to_the_real_store_on_a_worker_thread(tmp_path):
     assert report["target"] == "stt.transcribe" and where and where[0] is not loop_thread
 
 
-def test_an_incident_the_store_has_capped_says_nothing_but_another_failure_to_file_is_told(tmp_path, capsys):
+def _other_internal_error():
+    try:
+        raise ValueError(SECRET)
+    except ValueError as error:
+        return stt_failure.classify(error, stt_failure.RunSite(), stage="plan")
+
+
+def test_the_same_bug_seen_again_is_one_incident_counted_and_a_failure_to_file_is_told(tmp_path, capsys):
     store = _store(tmp_path, hourly_limit=1)
 
     async def scenario():
         with patch.object(proxy, "PROBLEM_REPORTS", store):
             proxy._file_stt_incident("req_1", _internal_error())
-            proxy._file_stt_incident("req_2", _internal_error())  # over the hour's limit: the store has the report already
+            proxy._file_stt_incident("req_2", _internal_error())  # the same bug: it is counted on the one report
             await proxy.drain_stt_incidents()
             with patch.object(store, "submit", side_effect=RuntimeError(SECRET)):
                 proxy._file_stt_incident("req_3", _internal_error())
@@ -832,8 +839,27 @@ def test_an_incident_the_store_has_capped_says_nothing_but_another_failure_to_fi
 
     asyncio.run(scenario())
     out = capsys.readouterr().out
-    assert "req_2" not in out and "incident for req_3 not filed: RuntimeError" in out and SECRET not in out
-    assert len(store.list()) == 1
+    assert "incident for req_3 not filed: RuntimeError" in out and SECRET not in out
+    [report] = store.list()
+    assert report["count"] == 2
+
+
+def test_a_bug_not_seen_before_is_filed_whatever_the_hours_other_reports_used_up(tmp_path, capsys):
+    """The cap is for an app that floods the store with its own words; the gateway's bugs are one report each."""
+    store = _store(tmp_path, hourly_limit=1)
+
+    async def scenario():
+        with patch.object(proxy, "PROBLEM_REPORTS", store):
+            proxy._file_stt_incident("req_1", _internal_error())
+            proxy._file_stt_incident("req_2", _other_internal_error())
+            await proxy.drain_stt_incidents()
+
+    asyncio.run(scenario())
+    assert len(store.list()) == 2 and "not filed" not in capsys.readouterr().out
+
+
+def test_the_words_for_a_bug_do_not_promise_a_report_that_may_not_have_been_filed():
+    assert "was filed" not in stt_failure.owner_sentence("internal_error")
 
 
 # -- what a failed request is not --------------------------------------------------------------------------------

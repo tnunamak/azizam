@@ -6260,7 +6260,7 @@ def _stt_error(message: str, *, status_code: int, code: str) -> Response:
 # cause of the answer an attempt gives (on that attempt's receipt and in the answer's body). ``_stt_conclude`` runs once,
 # on the answer that is final (a fallback that recovered never reaches it): the journal line, and the incident for a bug.
 
-_STT_INCIDENT_CALLER = problem_reports.Caller(app_id="gateway", app_name="Azizam gateway", person_id=None)
+_STT_INCIDENT_CALLER = problem_reports.Caller(app_id="gateway", app_name="Azizam gateway", person_id=None, internal=True)
 _STT_INCIDENT_TARGET = "stt.transcribe"
 _STT_INCIDENT_TASKS: set[asyncio.Task] = set()
 
@@ -6277,9 +6277,6 @@ def _file_stt_incident(request_id: str, failure: stt_failure.Failure) -> None:
                 "tool": "stt", "target": _STT_INCIDENT_TARGET, "code": failure.cause, "error": where, "category": "failure"})
             await PROBLEM_REPORTS.submit(_STT_INCIDENT_CALLER, {
                 "summary": summary, "target": _STT_INCIDENT_TARGET, "category": "failure"})
-        except problem_reports.ProblemReportError as error:
-            if error.code != "rate_limited":  # the store already has this app's twenty reports of the hour: say nothing
-                print(f"[stt] incident for {request_id} not filed: {type(error).__name__}", flush=True)
         except Exception as error:  # noqa: BLE001 - an incident that cannot be filed must not fail the answer
             print(f"[stt] incident for {request_id} not filed: {type(error).__name__}", flush=True)
 
