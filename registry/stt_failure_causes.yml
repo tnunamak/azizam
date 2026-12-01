@@ -6,7 +6,8 @@
 #
 # person: what the person who made the request is told (the request page shows it).
 # owner: what the person who runs this gateway is told.
-# retryable: whether the same piece, sent again, can work with no risk that the engine already did the work. A raise
+# retryable: whether the same piece, sent again, can work with no risk that the engine already did the work. Sending
+#   again under memory pressure makes it worse, so low_memory is not retryable (memory admission owns the wait). A raise
 #   site may override it for one failure (a file error is retryable only where reopening the file is known to help,
 #   such as a closed handle). Once the whole body of the request has gone out (stage read) no failure is retryable:
 #   the engine may have done the work, and a priced engine would charge a second time. The failure's detail keeps the
@@ -38,8 +39,8 @@ causes:
     person: "The speech engine is busy with other work. Try again shortly."
     owner: "A GPU admission or an unload lease did not let this request send to the speech engine."
   low_memory:
-    retryable: true
-    person: "The server ran short of memory. Try again shortly."
+    retryable: false
+    person: "The server ran short of memory while working on this recording."
     owner: "A helper program could not start for lack of memory, or was killed while memory pressure was high."
   disk_full:
     retryable: false

@@ -7,6 +7,7 @@ import errno
 import json
 import re
 from pathlib import Path
+from unittest.mock import patch
 
 import httpx
 import pytest
@@ -130,6 +131,18 @@ def test_only_a_file_error_that_reopening_cures_can_be_sent_again():
     assert _failure(OSError(errno.EBADF, "x"), "send").retryable is True
     for code in (errno.EIO, errno.ENOENT, errno.EACCES):
         assert _failure(OSError(code, "x"), "send").retryable is False, code
+
+
+def test_running_short_of_memory_is_never_sent_again_whichever_way_it_shows():
+    """Sending again under memory pressure makes it worse: a failed spawn, a failed file read and a killed child agree."""
+    for error in (OSError(errno.ENOMEM, "x"), MemoryError()):
+        for stage in ("send", "extract", "plan"):
+            failure = _failure(error, stage)
+            assert (failure.cause, failure.retryable) == ("low_memory", False), (error, stage)
+    assert stt_failure.default_retryable("low_memory") is False
+    with patch.object(stt_failure, "memory_pressure_avg10", return_value=90.0):
+        killed = stt_chunking._exit_facts(-9)  # a child the kernel killed while memory was short
+    assert killed["cause"] == "low_memory" and not killed.get("retryable")
 
 
 def test_after_the_whole_body_is_sent_no_failure_is_safe_to_send_again():

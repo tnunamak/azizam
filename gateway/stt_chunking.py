@@ -1078,7 +1078,7 @@ def _exit_facts(returncode: int) -> dict[str, Any]:
     name = stt_failure.signal_name(-returncode)
     facts: dict[str, Any] = {"detail": {"signal": name}}
     if stt_failure.killed_for_memory(-returncode):
-        facts.update(cause="low_memory", retryable=True)
+        facts.update(cause="low_memory")
     return facts
 
 

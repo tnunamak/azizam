@@ -212,7 +212,7 @@ sentence, the owner sentence, retryable, keep-the-audio).
 | `engine_timeout` | no reply within the backend timeout | yes, once | yes |
 | `engine_refused` | engine HTTP error; its status and a bounded code are recorded | 5xx yes, 4xx no | 5xx yes |
 | `engine_not_admitted` | GPU admission or unload/transition lease refused the send | yes, after the wait the lease names | yes |
-| `low_memory` | spawn `ENOMEM`/`EAGAIN`, `MemoryError`, ffmpeg killed by signal, or memory PSI over the stop line | wait, then yes | yes |
+| `low_memory` | spawn `ENOMEM`/`EAGAIN`, `MemoryError`, ffmpeg killed by signal, or memory PSI over the stop line | no (sending again under pressure makes it worse; memory admission owns the wait) | yes |
 | `disk_full` | `ENOSPC`, spool admission | no | yes if already on disk |
 | `media_tool_failed` | ffmpeg/ffprobe exit code at a named stage | no | yes |
 | `invalid_audio` | the caller's file is not audio | no | no (client error) |
