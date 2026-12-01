@@ -4988,11 +4988,13 @@ async def _reference_transcript(
             receipt.metadata["stt"]["attempts_started"] += 1
 
     site = stt_failure.RunSite()
+    cause_fields: dict[str, Any] = {}  # the cause, to ride in the error the caller gets
 
     def failed(error: BaseException | None = None, *, cause: str | None = None, detail: Mapping[str, Any] | None = None) -> None:
         """This transcription failed; the speech request answers in its own words, and the cause is named here."""
         failure = (stt_failure.make(cause, site, detail=detail) if cause is not None
                    else stt_failure.classify(error, site) if error is not None else stt_failure.make("internal_error", site))
+        cause_fields.update(failure.body_fields())
         if receipt is None:
             print(failure.log_line("-"), flush=True)
             return
@@ -5016,39 +5018,44 @@ async def _reference_transcript(
                               **_remote_binding(stt_service_id)),
             "stt.transcribe", clip,
         )
-        text = str(resp.json().get("text") or "").strip() if resp.status == 200 else ""
+        payload = resp.json() if resp.status == 200 else None
+        text = str(payload.get("text") or "").strip() if isinstance(payload, dict) else ""  # an array or a number holds no text
         if resp.status != 200:
             failed(cause="engine_refused", detail={"status": resp.status})
         elif not text:
             failed(cause="invalid_backend_payload")
     except stt_chunking.SttInvalidAudio as error:
         failed(error)
-        raise custom_voices.VoiceError(400, "invalid_value", "The voice reference is not readable audio.", param="voice") from error
+        raise custom_voices.VoiceError(400, "invalid_value", "The voice reference is not readable audio.", param="voice",
+                                       fields=cause_fields) from error
     except stt_chunking.SttDeadlineExceeded as error:
         failed(error)
-        raise custom_voices.VoiceError(504, "stt_request_deadline", "The voice reference transcription deadline exceeded.", param="voice") from error
+        raise custom_voices.VoiceError(504, "stt_request_deadline", "The voice reference transcription deadline exceeded.", param="voice",
+                                       fields=cause_fields) from error
     except stt_chunking.SttResourceLimitExceeded as error:
         failed(error)
         if receipt is not None and error.decision is not None:
             receipt.resource_decision = error.decision.details.as_dict(error.decision.status.value)
         if isinstance(error, (stt_chunking.SttStorageUnavailable, stt_chunking.SttConcurrencyUnavailable)):
             raise custom_voices.VoiceError(503, "resource_admission_denied", "Shared capacity is busy. Retry shortly.",
-                param="voice", retry_after=5) from error
+                param="voice", retry_after=5, fields=cause_fields) from error
         # The client did not upload this voice reference, so a cap breach is not a client 413.
         raise custom_voices.VoiceError(
             503, "backend_unavailable", "The voice reference cannot be transcribed within the STT service limits.",
-            param="voice",
+            param="voice", fields=cause_fields,
         ) from error
     except stt_chunking.SttExecutionError as error:
         failed(error)
         raise custom_voices.VoiceError(
             503, "backend_unavailable", "The voice reference cannot be transcribed within the STT service limits.",
+            fields=cause_fields,
         ) from error
     except (TransportFailure, ValueError, OSError) as error:
         failed(cause="invalid_backend_payload") if isinstance(error, json.JSONDecodeError) else failed(error)
         text = ""
     if not text:
-        raise custom_voices.VoiceError(503, "backend_unavailable", "The voice sample could not be transcribed for this engine.")
+        raise custom_voices.VoiceError(503, "backend_unavailable", "The voice sample could not be transcribed for this engine.",
+                                       fields=cause_fields)
     _voice_store().update_voice(owner, str(meta["id"]), {"transcript": text})
     return text
 
@@ -5105,7 +5112,7 @@ async def _apply_custom_voice(
                 retry_after = client_errors.retry_after(str(exc.retry_after))
                 if retry_after is not None:
                     response.headers["Retry-After"] = retry_after
-            return response
+            return _with_error_fields(response, exc.fields) if exc.fields else response
     return None
 
 
@@ -6158,7 +6165,9 @@ def _stt_response_from_upstream(
     asked for ``response_format=text`` but the engine answered a JSON object with a string ``text``, the caller gets
     that text as text/plain, as the OpenAI contract says. Bodies no row or format touches pass byte for byte.
     """
-    if response.status_code >= 400:
+    if not stt_chunking.upstream_response_succeeded(response.status_code):
+        # An error, or a redirect (which is not followed): either way the caller gets an error object of ours, never the
+        # engine's words or its Location, so the cause can always ride in it.
         refusal = client_errors.upstream_error_response(response.status_code, response.body, response.headers,
                                                         request_fields=request_fields)
         # The engine's words decide whether the tier tries its next engine; they are not passed on (decision D44).
@@ -6343,6 +6352,11 @@ def _stt_report(receipt: RouteReceipt, failure: stt_failure.Failure) -> None:
 
 def _stt_with_cause(response: Response, failure: stt_failure.Failure) -> Response:
     """Add the failure's cause, stage and piece beside the OpenAI error object's own fields (code, status and headers stay)."""
+    return _with_error_fields(response, failure.body_fields())
+
+
+def _with_error_fields(response: Response, fields: Mapping[str, Any]) -> Response:
+    """``fields`` beside the own fields of ``response``'s OpenAI error object; a body that has none is left as it is."""
     try:
         payload = json.loads(response.body)
     except (ValueError, TypeError):
@@ -6350,7 +6364,7 @@ def _stt_with_cause(response: Response, failure: stt_failure.Failure) -> Respons
     error = payload.get("error") if isinstance(payload, dict) else None
     if not isinstance(error, dict):
         return response
-    error.update(failure.body_fields())
+    error.update(fields)
     body = json.dumps(payload).encode("utf-8")
     response.body = body
     response.headers["content-length"] = str(len(body))

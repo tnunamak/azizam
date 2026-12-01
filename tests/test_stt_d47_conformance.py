@@ -303,7 +303,8 @@ def _raise(error):
     (lambda request: httpx.Response(400, json={"error": "no"}), "engine_refused", "read", {"status": 400}),
     (_raise(httpx.ReadTimeout("slow")), "engine_timeout", "read", {}),
     (lambda request: httpx.Response(200, content=b"not json"), "invalid_backend_payload", "read", {}),
-], ids=["refused", "timeout", "not json"])
+    (lambda request: httpx.Response(200, json=["text"]), "invalid_backend_payload", "read", {}),
+], ids=["refused", "timeout", "not json", "json array"])
 def test_a_voice_reference_that_cannot_be_transcribed_names_its_cause(tmp_path, fake_upstreams, capsys, answer, cause, stage, detail):
     """The speech request answers in its own words (a voice error); the receipt and the journal say why."""
     source = wav(tmp_path / "reference.wav", 0.2)
@@ -323,6 +324,30 @@ def test_a_voice_reference_that_cannot_be_transcribed_names_its_cause(tmp_path, 
     assert (failure["cause"], failure["stage"], failure["detail"]) == (cause, stage, detail)
     [line] = [line for line in capsys.readouterr().out.splitlines() if line.startswith("[stt] failed")]
     assert f"request_id={receipt.request_id} cause={cause} stage={stage}" in line
+
+
+def test_the_voice_error_the_caller_gets_names_the_cause_too(tmp_path, fake_upstreams):
+    """The speech request answers in its own words and code; the cause, stage and retryable ride beside them."""
+    source = wav(tmp_path / "reference.wav", 0.2)
+
+    async def handle(request):
+        await request.aread()
+        return httpx.Response(400, json={"error": "no"})
+
+    fake_upstreams.router.add_transport("reference.fk.test:9876", HandlerTransport(handle))
+    service = {"host": "reference.fk.test", "port": 9876, "default_model": "test", "chunking": {"spool_dir": str(tmp_path / "spool")}}
+    receipt = proxy.RouteReceipt(path="/v1/audio/speech", protocol="openai.audio", intent="speech.synthesis")
+    with patch.dict(proxy.config["backends"], sole_transcription(proxy.config["backends"], service), clear=True), \
+         patch.object(proxy, "_voice_store") as store, patch.object(proxy, "_stt_adapter", return_value=ChunkedSttAdapter()):
+        store.return_value.get_voice.return_value = {"id": "test"}
+        store.return_value.reference_path.return_value = source
+        with patch.object(proxy, "_custom_voice_engines", return_value=["omnivoice"]):
+            response = asyncio.run(proxy._apply_custom_voice(
+                {}, "test", {"custom_voices": True, "custom_voice_transcript": True}, None, "omnivoice", receipt=receipt))
+    error = json.loads(response.body)["error"]
+    assert (response.status_code, error["code"]) == (503, "backend_unavailable")
+    assert (error["cause"], error["stage"], error["retryable"]) == ("engine_refused", "read", False)
+    assert receipt.metadata["stt"]["failure"]["cause"] == "engine_refused"
 
 
 @pytest.mark.parametrize("envelope", ["disabled", "timestamps", "streaming", "multiple_files", "setup_failure", "sample_boundary"])

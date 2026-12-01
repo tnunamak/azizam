@@ -224,6 +224,17 @@ def test_an_engine_fault_names_its_cause_stage_and_whether_it_can_be_sent_again(
     _engine_fault(rig, capsys, fault, 3)
 
 
+def test_an_engine_redirect_keeps_its_status_and_names_its_cause_whatever_its_body_is(rig, capsys):
+    """A redirect is not followed or passed on: the caller gets the cause in an error object, never the engine's words."""
+    response, receipt = call(rig, replying(lambda request: httpx.Response(
+        302, headers={"location": "http://elsewhere/"}, content=b"private upstream detail " + SECRET.encode())),
+        chunking={"enabled": False})
+    error = body_error(response)
+    assert response.status_code == 302 and (error["cause"], error["stage"], error["retryable"]) == ("engine_refused", "read", False)
+    assert "location" not in response.headers and SECRET not in response.text and "private upstream" not in response.text
+    assert receipt.metadata["stt"]["failure"]["cause"] == "engine_refused" and len(journal(capsys)) == 1
+
+
 def test_an_engine_answer_that_is_a_redirect_is_a_refusal_with_its_status(rig, capsys):
     response, receipt = call(rig, at_piece(2, "after", lambda: httpx.Response(302, headers={"location": "http://elsewhere/"})))
     failure = receipt.metadata["stt"]["failure"]
