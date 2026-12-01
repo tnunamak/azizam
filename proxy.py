@@ -4987,9 +4987,22 @@ async def _reference_transcript(
         if receipt is not None:
             receipt.metadata["stt"]["attempts_started"] += 1
 
+    site = stt_failure.RunSite()
+
+    def failed(error: BaseException | None = None, *, cause: str | None = None, detail: Mapping[str, Any] | None = None) -> None:
+        """This transcription failed; the speech request answers in its own words, and the cause is named here."""
+        failure = (stt_failure.make(cause, site, detail=detail) if cause is not None
+                   else stt_failure.classify(error, site) if error is not None else stt_failure.make("internal_error", site))
+        if receipt is None:
+            print(failure.log_line("-"), flush=True)
+            return
+        stt_failure.record_on_receipt(receipt.metadata.setdefault("stt", {}), site, failure)
+        _stt_report(receipt, failure)
+
     try:
         clip = chunked_stt.SttUpload(
             op="stt.transcribe",
+            site=site,
             on_whole_file_attempt=record_attempt,
             execution=stt_chunking.SttExecutionConfig.from_service(
                 service_id=stt_service_id, service_config=stt, config_directory=CONFIG_PATH.parent),
@@ -5004,11 +5017,18 @@ async def _reference_transcript(
             "stt.transcribe", clip,
         )
         text = str(resp.json().get("text") or "").strip() if resp.status == 200 else ""
+        if resp.status != 200:
+            failed(cause="engine_refused", detail={"status": resp.status})
+        elif not text:
+            failed(cause="invalid_backend_payload")
     except stt_chunking.SttInvalidAudio as error:
+        failed(error)
         raise custom_voices.VoiceError(400, "invalid_value", "The voice reference is not readable audio.", param="voice") from error
     except stt_chunking.SttDeadlineExceeded as error:
+        failed(error)
         raise custom_voices.VoiceError(504, "stt_request_deadline", "The voice reference transcription deadline exceeded.", param="voice") from error
     except stt_chunking.SttResourceLimitExceeded as error:
+        failed(error)
         if receipt is not None and error.decision is not None:
             receipt.resource_decision = error.decision.details.as_dict(error.decision.status.value)
         if isinstance(error, (stt_chunking.SttStorageUnavailable, stt_chunking.SttConcurrencyUnavailable)):
@@ -5020,10 +5040,12 @@ async def _reference_transcript(
             param="voice",
         ) from error
     except stt_chunking.SttExecutionError as error:
+        failed(error)
         raise custom_voices.VoiceError(
             503, "backend_unavailable", "The voice reference cannot be transcribed within the STT service limits.",
         ) from error
-    except (TransportFailure, ValueError, OSError):
+    except (TransportFailure, ValueError, OSError) as error:
+        failed(cause="invalid_backend_payload") if isinstance(error, json.JSONDecodeError) else failed(error)
         text = ""
     if not text:
         raise custom_voices.VoiceError(503, "backend_unavailable", "The voice sample could not be transcribed for this engine.")
@@ -5896,6 +5918,25 @@ async def _dispatch_selected_stt_route(
     *,
     operation: str,
 ) -> Response:
+    """Dispatch one STT request; the failure of its final answer, if it failed, is reported here, once."""
+    return _stt_conclude(await _dispatch_stt_attempts(request, auth_context, operation=operation))
+
+
+def _stt_not_ready_cause(response: Response) -> str:
+    """A refusal of the engine's readiness: it could not be started (unavailable), or a lease would not let it serve."""
+    try:
+        code = json.loads(response.body)["error"]["code"]
+    except (ValueError, TypeError, KeyError, AttributeError):
+        code = None
+    return "engine_unavailable" if code in ("backend_unavailable", "measurement_engine_offline") else "engine_not_admitted"
+
+
+async def _dispatch_stt_attempts(
+    request: Request,
+    auth_context: AuthContext,
+    *,
+    operation: str,
+) -> Response:
     """Select and authorize an STT service before route dispatch.
 
     The service follows the multipart ``model`` field (an engine alias picks
@@ -5975,7 +6016,7 @@ async def _dispatch_selected_stt_route(
                 resource_class=domain_rows.AUDIO, receipt=receipt,
             )
             if admission is not None:
-                return admission
+                return _stt_fail(receipt, stt_failure.RunSite(), admission, cause="engine_not_admitted", stage="send")
             try:
                 not_ready = None if model_unpeeked else await stt_chunking.await_with_cancellation(
                     _ensure_speech_service_ready(execution.service_id, label="STT engine"), deadline_at=deadline_at)
@@ -5983,11 +6024,12 @@ async def _dispatch_selected_stt_route(
                 return await _stt_terminal_response(
                     _with_fallback_header(
                         _stt_error("STT request deadline exceeded.", status_code=504, code="stt_request_deadline"), notes),
-                    receipt, status="timed_out", reason="deadline_exceeded", cause="deadline")
+                    receipt, status="timed_out", reason="deadline_exceeded", cause="deadline", stage="send")
             if not_ready is None:
                 response = await proxy_stt_request(
                     body.request() if body is not None else request,
                     auth_context,
+                    final=False,
                     operation=operation,
                     execution_snapshot=execution,
                     route_receipt=receipt,
@@ -6008,7 +6050,8 @@ async def _dispatch_selected_stt_route(
                     # service. Keep policy tied to the caller's original alias.
                     model_unpeeked = False
             else:
-                response, reason = not_ready, "start_failed"
+                response = _stt_fail(receipt, stt_failure.RunSite(), not_ready, cause=_stt_not_ready_cause(not_ready), stage="send")
+                reason = "start_failed"
             if reason is None:
                 break
             # Chunk attempts that began mean the engine failed part-way through a long file;
@@ -6177,17 +6220,14 @@ def _stt_resource_limit_response(error: stt_chunking.SttResourceLimitExceeded, r
 
 async def _stt_terminal_response(
     response: Response, receipt: RouteReceipt, *, status: str, reason: str,
-    cause: str | None = None, error: BaseException | None = None,
+    cause: str | None = None, error: BaseException | None = None, stage: str = "receive",
 ) -> Response:
     """Record a dispatcher failure that ends before any attempt owns the receipt.
 
-    The failure is named by ``cause``, or by ``error``. No audio has been processed yet, so it happened in ``receive``.
+    The failure is named by ``error`` (or ``cause``) at ``stage``: no audio has been processed yet, so by default it
+    happened in ``receive``.
     """
-    site = stt_failure.RunSite()
-    if error is not None:
-        response = _stt_failed(receipt, site, error, response)
-    elif cause is not None:
-        response = _stt_answered(receipt, site, response, cause)
+    response = _stt_fail(receipt, stt_failure.RunSite(), response, error=error, cause=cause, stage=stage)
     async with ReceiptLifecycleOwner(receipt) as owner:
         owner.report(status=status, reason=reason)
     return response
@@ -6215,6 +6255,10 @@ def _stt_error(message: str, *, status_code: int, code: str) -> Response:
 # -- why a transcription failed -------------------------------------------------------------------------------------
 # Every failed request names one cause (``gateway/stt_failure.py``) in its receipt, its error body and one journal
 # line. The text of an exception never leaves the process: an unexpected one is reported by class and place.
+#
+# Two steps, so that the journal says what happened to the request and not to one attempt of it. ``_stt_fail`` names the
+# cause of the answer an attempt gives (on that attempt's receipt and in the answer's body). ``_stt_conclude`` runs once,
+# on the answer that is final (a fallback that recovered never reaches it): the journal line, and the incident for a bug.
 
 _STT_INCIDENT_CALLER = problem_reports.Caller(app_id="gateway", app_name="Azizam gateway", person_id=None)
 _STT_INCIDENT_TARGET = "stt.transcribe"
@@ -6233,6 +6277,9 @@ def _file_stt_incident(request_id: str, failure: stt_failure.Failure) -> None:
                 "tool": "stt", "target": _STT_INCIDENT_TARGET, "code": failure.cause, "error": where, "category": "failure"})
             await PROBLEM_REPORTS.submit(_STT_INCIDENT_CALLER, {
                 "summary": summary, "target": _STT_INCIDENT_TARGET, "category": "failure"})
+        except problem_reports.ProblemReportError as error:
+            if error.code != "rate_limited":  # the store already has this app's twenty reports of the hour: say nothing
+                print(f"[stt] incident for {request_id} not filed: {type(error).__name__}", flush=True)
         except Exception as error:  # noqa: BLE001 - an incident that cannot be filed must not fail the answer
             print(f"[stt] incident for {request_id} not filed: {type(error).__name__}", flush=True)
 
@@ -6241,8 +6288,8 @@ def _file_stt_incident(request_id: str, failure: stt_failure.Failure) -> None:
     except RuntimeError:
         print(f"[stt] incident for {request_id} not filed: no running loop", flush=True)
         return
-    # Eager start: the report is written to the store before the answer goes out; only the operator's webhook
-    # notification (which waits on the network) runs on in the background.
+    # Eager start: the report is taken (validated, counted) before the answer goes out; the store's database write
+    # and the operator's webhook notification both wait, and run on without holding the event loop.
     task = asyncio.Task(file(), loop=loop, eager_start=True)
     if task.done():
         return
@@ -6250,9 +6297,14 @@ def _file_stt_incident(request_id: str, failure: stt_failure.Failure) -> None:
     task.add_done_callback(_STT_INCIDENT_TASKS.discard)
 
 
-def _record_stt_failure(receipt: RouteReceipt, site: stt_failure.RunSite, failure: stt_failure.Failure) -> None:
-    """Write the failure (and the plan and progress) on the receipt, one line in the journal, and an incident for a bug."""
-    stt_failure.record_on_receipt(receipt.metadata.setdefault("stt", {}), site, failure)
+async def drain_stt_incidents() -> None:
+    """Wait for the incident reports being filed (a test, or a shutdown, that must see them written)."""
+    while _STT_INCIDENT_TASKS:
+        await asyncio.gather(*list(_STT_INCIDENT_TASKS), return_exceptions=True)
+
+
+def _stt_report(receipt: RouteReceipt, failure: stt_failure.Failure) -> None:
+    """The one journal line of a failed request, and an incident when the failure is a bug."""
     print(failure.log_line(receipt.request_id), flush=True)
     if failure.cause == "internal_error":
         _file_stt_incident(receipt.request_id, failure)
@@ -6274,40 +6326,119 @@ def _stt_with_cause(response: Response, failure: stt_failure.Failure) -> Respons
     return response
 
 
-def _stt_answered(
-    receipt: RouteReceipt, site: stt_failure.RunSite, response: Response, cause: str, *, stage: str | None = None,
-    retryable: bool | None = None, detail: Mapping[str, Any] | None = None,
+def _stt_fail(
+    receipt: RouteReceipt, site: stt_failure.RunSite, response: Response, *, error: BaseException | None = None,
+    cause: str | None = None, stage: str | None = None, retryable: bool | None = None,
+    detail: Mapping[str, Any] | None = None,
 ) -> Response:
-    """Answer a request that failed for a known ``cause`` and record it."""
-    failure = stt_failure.make(cause, site, stage=stage, retryable=retryable, detail=detail)
-    _record_stt_failure(receipt, site, failure)
-    return _stt_with_cause(response, failure)
+    """Name the cause of ``response`` (an attempt's failed answer) from ``error``, or from ``cause`` when it is known.
+
+    The failure goes on this attempt's receipt and into the answer's body; it is carried on the answer until
+    ``_stt_conclude`` reports it, if the answer is the request's last.
+    """
+    failure = (stt_failure.make(cause, site, stage=stage, retryable=retryable, detail=detail) if cause is not None
+               else stt_failure.classify(error, site, stage=stage) if error is not None
+               else stt_failure.make("internal_error", site, stage=stage))
+    stt_failure.record_on_receipt(receipt.metadata.setdefault("stt", {}), site, failure)
+    response = _stt_with_cause(response, failure)
+    response.stt_outcome = (receipt, failure)  # type: ignore[attr-defined]
+    return response
 
 
-def _stt_failed(
-    receipt: RouteReceipt, site: stt_failure.RunSite, error: BaseException, response: Response, *, stage: str | None = None,
-) -> Response:
-    """Answer a request that failed with ``error`` and record its cause."""
-    failure = stt_failure.classify(error, site, stage=stage)
-    _record_stt_failure(receipt, site, failure)
-    return _stt_with_cause(response, failure)
+def _stt_conclude(response: Response) -> Response:
+    """Report the failure an answer carries, once: this answer is the request's final one."""
+    outcome = getattr(response, "stt_outcome", None)
+    if outcome is not None:
+        response.stt_outcome = None  # type: ignore[attr-defined]
+        _stt_report(*outcome)
+    return response
+
+
+def _stt_stream_failed(receipt: RouteReceipt, site: stt_failure.RunSite, failure: stt_failure.Failure) -> bytes:
+    """A native stream failed after its status line went out: record it, and return the event that ends the stream."""
+    stt_failure.record_on_receipt(receipt.metadata.setdefault("stt", {}), site, failure)
+    _stt_report(receipt, failure)
+    return failure.sse_event()
+
+
+def _stt_stream_outcome(failure: stt_failure.Failure) -> dict[str, str]:
+    """What the receipt of a stream that failed closes as."""
+    if failure.cause in ("engine_timeout", "deadline"):
+        return {"status": "timed_out", "reason": "idle_timeout"}
+    if failure.cause in ("engine_unavailable", "engine_connection_lost"):
+        return {"status": "failed", "reason": "connect_error"}
+    return {"status": "failed", "reason": "failed"}
+
+
+# What a request that ended in this error is told (``_stt_edge_answer``), and what its receipt closes as.
+_STT_BUSY = (stt_chunking.SttStorageUnavailable, stt_chunking.SttConcurrencyUnavailable)
+
+
+def _stt_edge_answer(
+    error: Exception, execution: stt_chunking.SttExecutionConfig | None, receipt: RouteReceipt,
+) -> tuple[Response, str, str, str | None]:
+    """The HTTP answer for an error that ended a request, the receipt's (status, reason) and a cause the error cannot carry.
+
+    One row per kind of error, the most specific first. Whatever else was raised is a bug: it answers ``stt_proxy_error``
+    and ``classify`` names it ``internal_error`` (its class and place, never its text).
+    """
+    if isinstance(error, stt_chunking.SttDeadlineExceeded):
+        return _stt_error("STT request deadline exceeded.", status_code=504, code="stt_request_deadline"), "timed_out", "idle_timeout", None
+    if isinstance(error, stt_chunking.SttResourceLimitExceeded):
+        busy = isinstance(error, _STT_BUSY)
+        return _stt_resource_limit_response(error, receipt), ("rejected" if busy else "failed"), (
+            "resource_admission_denied" if busy else "failed"), None
+    if isinstance(error, stt_chunking.MultiPartException):
+        return _stt_error(str(error), status_code=413, code="stt_upload_limit"), "failed", "failed", "upload_rejected"
+    if isinstance(error, ModelCompatibilityError):
+        return model_compatibility_error(error), "failed", "failed", "configuration_refused"
+    if isinstance(error, stt_chunking.SttAudioNotSplittable):
+        return _stt_audio_not_splittable_response(error, execution), "failed", "failed", None
+    if isinstance(error, stt_chunking.SttInvalidAudio):
+        return openai_error_response("Audio file might be corrupted or unsupported", status_code=400, param="file",
+                                     code="invalid_value"), "failed", "failed", None
+    if isinstance(error, stt_chunking.SttBackendTimeout):
+        return _stt_error("STT request timeout.", status_code=504, code="stt_request_timeout"), "timed_out", "idle_timeout", None
+    if isinstance(error, stt_chunking.SttBackendUnavailable):  # SttBackendConnectionLost is its subclass: tell them apart
+        lost = isinstance(error, stt_chunking.SttBackendConnectionLost)
+        return (_stt_error("STT backend dropped the connection." if lost else "STT backend is unavailable.", status_code=502,
+                           code="stt_backend_connection_lost" if lost else "stt_backend_unavailable"), "failed", "connect_error", None)
+    for kind, message, code in (
+        (stt_chunking.SttChunkResponseError, "STT backend returned a chunk response that cannot be merged.", "invalid_stt_chunk_response"),
+        (stt_chunking.SttResponseLimitExceeded, "STT backend response exceeded the configured limit.", "stt_response_limit"),
+        (stt_chunking.SttChunkAttemptError, "STT chunk request failed after chunk processing started.", "stt_chunk_attempt_failed"),
+        (stt_chunking.SttSetupFailure, "STT media setup failed.", "stt_media_setup_failed"),
+        (stt_chunking.SttCleanupFailure, "STT request cleanup failed.", "stt_cleanup_failed"),
+    ):
+        if isinstance(error, kind):
+            return _stt_error(message, status_code=502, code=code), "failed", "failed", None
+    return _stt_error("STT proxy request failed.", status_code=502, code="stt_proxy_error"), "failed", "failed", None
 
 
 def _stt_engine_answer(
     receipt: RouteReceipt, site: stt_failure.RunSite, upstream: stt_chunking.UpstreamResponse,
     form_fields: Collection[str], **shaping: Any,
 ) -> Response:
-    """The engine's own answer, passed on; an error status also names its cause (the engine refused this request).
+    """The engine's own answer, passed on; one that is not a success also names its cause (the engine refused).
 
     ``shaping`` is the response format and the service's response transforms, as _stt_response_from_upstream takes them."""
     response = _stt_response_from_upstream(upstream, form_fields, **shaping)
-    if upstream.status_code < 400:
+    if stt_chunking.upstream_response_succeeded(upstream.status_code):
         return response
-    return _stt_answered(receipt, site, response, "engine_refused", stage="send",
-                         retryable=upstream.status_code >= 500, detail={"status": upstream.status_code})
+    return _stt_fail(receipt, site, response, cause="engine_refused", stage="read", detail={"status": upstream.status_code})
 
 
-async def proxy_stt_request(
+async def proxy_stt_request(request: Request, auth_context: AuthContext, *, final: bool = True, **attempt: Any) -> Response:
+    """Forward one bounded STT request (see ``_stt_attempt``).
+
+    ``final`` says this answer is the request's last, so its failure, if any, is reported here. The dispatcher passes
+    ``final=False``: another engine may still serve the request, and it reports the answer that ends up final.
+    """
+    response = await _stt_attempt(request, auth_context, **attempt)
+    return _stt_conclude(response) if final else response
+
+
+async def _stt_attempt(
     request: Request,
     auth_context: AuthContext,
     *,
@@ -6348,16 +6479,16 @@ async def proxy_stt_request(
         decision = _apply_selected_stt_policy(receipt, auth_context, operation=operation)
         if decision is not None and decision.denied:
             return _policy_denied_response(decision)
+    site = stt_failure.RunSite()  # where this request is: its stage, piece, plan and progress
     unavailable = None if model_unpeeked else (await asyncio.to_thread(_service_availability_response, execution.service_id, service_label=execution.service_id))
     if unavailable is not None:
-        return unavailable
+        return _stt_fail(receipt, site, unavailable, cause="engine_unavailable", stage="send")
 
     owner = ReceiptLifecycleOwner(receipt)
     cleanup = stt_chunking.SttCleanupOwner()
     cancellation: Any | None = None
     cancellation_signalled = False
     cleanup_deferred = False  # a streamed response closes cleanup when its body ends
-    site = stt_failure.RunSite()  # where this request is: its stage, piece, plan and progress
 
     def signal_cancellation() -> None:
         nonlocal cancellation_signalled
@@ -6369,8 +6500,8 @@ async def proxy_stt_request(
         nonlocal execution, cleanup_deferred, started_at
         try:
             if "multipart/form-data" not in request.headers.get("content-type", ""):
-                return _stt_answered(receipt, site, openai_error_response(
-                    "No file part in the request.", status_code=400, param="file", code="missing_file"), "upload_rejected")
+                return _stt_fail(receipt, site, openai_error_response(
+                    "No file part in the request.", status_code=400, param="file", code="missing_file"), cause="upload_rejected")
             if started_at is None:
                 started_at = time.monotonic()
             deadline_at = started_at + execution.deadline_seconds
@@ -6394,8 +6525,8 @@ async def proxy_stt_request(
             cleanup.add("multipart_form", parsed.close_form)
             fields, uploads = stt_chunking.upload_file_parts(parsed.form)
             if not uploads:
-                return _stt_answered(receipt, site, openai_error_response(
-                    "No file part in the request.", status_code=400, param="file", code="missing_file"), "upload_rejected")
+                return _stt_fail(receipt, site, openai_error_response(
+                    "No file part in the request.", status_code=400, param="file", code="missing_file"), cause="upload_rejected")
 
             requested_model = model_override or str(parsed.form.get("model", domain_rows.route_request_default("/v1/audio/transcriptions", "model")))
             model_resolution = resolve_model_for_operation(operation, requested_model)
@@ -6425,11 +6556,11 @@ async def proxy_stt_request(
                     try:
                         target_execution = _stt_execution_snapshot(operation, target_service)
                     except stt_chunking.SttConfigurationError as error:
-                        return _stt_failed(receipt, site, error, _stt_configuration_refusal(error))
+                        return _stt_fail(receipt, site, _stt_configuration_refusal(error), error=error)
                     if target_execution is None:
-                        return _stt_answered(receipt, site, _stt_error(
+                        return _stt_fail(receipt, site, _stt_error(
                             "The selected STT service is unavailable.", status_code=503, code="stt_backend_unavailable"),
-                            "configuration_refused")
+                            cause="configuration_refused")
                     # The parsed upload keeps its original workspace after alias routing.
                     execution = replace(target_execution, spool_dir=workspace.parent)
                 # Upload time counts against both budgets; redispatch must not
@@ -6472,11 +6603,11 @@ async def proxy_stt_request(
             try:
                 declared = stt_declared_options.options_of(execution)
             except stt_chunking.SttConfigurationError as error:
-                return _stt_failed(receipt, site, error, _stt_configuration_refusal(error))
+                return _stt_fail(receipt, site, _stt_configuration_refusal(error), error=error)
             refusal = stt_declared_options.refuse(declared, fields, model=requested_model)
             if refusal is not None:
-                return _stt_answered(receipt, site, openai_error_response(
-                    refusal.message, status_code=400, param=refusal.param, code=refusal.code), "configuration_refused")
+                return _stt_fail(receipt, site, openai_error_response(
+                    refusal.message, status_code=400, param=refusal.param, code=refusal.code), cause="configuration_refused")
             effective_model = model_resolution.effective_model or execution.default_model or stt_backend_model()
             named_alias = model_resolution.alias
             # An engine the request names (hand or derived) sends its own model, when the call goes to that engine's service;
@@ -6493,12 +6624,12 @@ async def proxy_stt_request(
                 if native_stream:
                     supported_formats.add("diarized_json")
                 if any(name == "response_format" and value.strip().lower() not in supported_formats for name, value in fields):
-                    return _stt_answered(receipt, site, openai_error_response(
+                    return _stt_fail(receipt, site, openai_error_response(
                         "stream=true requires a JSON response_format.",
                         status_code=400,
                         param="response_format",
                         code="unsupported_stream_response_format",
-                    ), "configuration_refused")
+                    ), cause="configuration_refused")
             stream_model = str(engine_spec.get("stream_model") or "")
             if wants_stream and native_stream and stream_model:
                 # One weight file served in two modes: offline answers fastest, streaming sends deltas.
@@ -6566,28 +6697,55 @@ async def proxy_stt_request(
                 cleanup_deferred = True
 
                 async def relay():
+                    # The status line has gone out, so a failure cannot change it. It is recorded, and ends the stream
+                    # in an error event of the gateway's own words; the engine's error events are replaced the same
+                    # way, and an exception is never handed on, so no log of the server's can quote it.
+                    events = stt_failure.StreamEvents()
+                    failed: stt_failure.Failure | None = None
+                    cancelled = False
+
+                    def cancel_recorded() -> None:
+                        nonlocal cancelled
+                        if not cancelled:
+                            cancelled = True
+                            failure = stt_failure.make("cancelled", site)
+                            stt_failure.record_on_receipt(receipt.metadata.setdefault("stt", {}), site, failure)
+                            _stt_report(receipt, failure)
+                        signal_cancellation()
+
                     try:
                         async for chunk in reply:
-                            yield chunk
+                            for event, is_error in events.feed(chunk):
+                                if is_error:
+                                    failed = stt_failure.make("engine_refused", site, stage="read")
+                                    break
+                                yield event
+                            if failed is not None:
+                                break
+                        else:
+                            for event, is_error in events.rest():
+                                if is_error:
+                                    failed = stt_failure.make("engine_refused", site, stage="read")
+                                else:
+                                    yield event
                     except (ClientDisconnect, stt_chunking.SttCancelled) as error:
-                        signal_cancellation()
+                        cancel_recorded()
                         raise asyncio.CancelledError from error
                     except (asyncio.CancelledError, GeneratorExit):
-                        signal_cancellation()
+                        cancel_recorded()
                         raise
                     except Exception as error:
-                        # The status line is already sent: the failure goes on the receipt and in the journal, and
-                        # the stream ends in the error it already raises.
-                        failure = stt_failure.classify(error, site, stage="read")
-                        _record_stt_failure(receipt, site, failure)
-                        raise
+                        failed = stt_failure.classify(error, site, stage="read")
                     finally:
                         await cleanup.aclose()
-                    if cleanup.failed:
+                    if failed is None and cleanup.failed:
                         site.at("cleanup")
-                        _record_stt_failure(receipt, site, stt_failure.make("cleanup_failed", site))
-                        raise stt_chunking.SttCleanupFailure("STT cleanup failed")
-                    owner.report(status="succeeded", reason="completed")
+                        failed = stt_failure.make("cleanup_failed", site)
+                    if failed is None:
+                        owner.report(status="succeeded", reason="completed")
+                        return
+                    owner.report(**_stt_stream_outcome(failed))
+                    yield _stt_stream_failed(receipt, site, failed)
 
                 source = relay()
                 owned_stream = owner.handoff_stream(source)
@@ -6612,9 +6770,9 @@ async def proxy_stt_request(
             stt_measurement.observe_reply(reply.status, reply.mode)
             if reply.mode == "chunked":
                 if not wants_stream and stt_declared_options.verbose_json_missing_segments(fields, reply.body):
-                    return _stt_answered(receipt, site, _stt_error(stt_declared_options.format_not_returned_message(requested_model),
-                                      status_code=502, code=stt_declared_options.FORMAT_NOT_RETURNED),
-                                      "invalid_backend_payload", stage="merge")
+                    return _stt_fail(receipt, site, _stt_error(stt_declared_options.format_not_returned_message(requested_model),
+                                     status_code=502, code=stt_declared_options.FORMAT_NOT_RETURNED),
+                                     cause="invalid_backend_payload", stage="merge")
                 return Response(content=json.dumps(reply.body), status_code=200, media_type="application/json")
             upstream = stt_chunking.UpstreamResponse(reply.status, reply.raw, reply.headers)
             form_fields = frozenset(name for name, _ in fields)
@@ -6627,16 +6785,16 @@ async def proxy_stt_request(
             receipt.metadata["status_code"] = reply.status
             response = _stt_engine_answer(receipt, site, upstream, form_fields, **shaping)
             if not wants_stream and reply.status == 200 and _stt_reply_lacks_verbose_segments(fields, reply.raw):
-                return _stt_answered(receipt, site, _stt_error(stt_declared_options.format_not_returned_message(requested_model),
-                                  status_code=502, code=stt_declared_options.FORMAT_NOT_RETURNED),
-                                  "invalid_backend_payload", stage="read")
+                return _stt_fail(receipt, site, _stt_error(stt_declared_options.format_not_returned_message(requested_model),
+                                 status_code=502, code=stt_declared_options.FORMAT_NOT_RETURNED),
+                                 cause="invalid_backend_payload", stage="read")
             if wants_stream and not native_stream and reply.status == 200:
                 try:
                     events = speech_stream.transcript_json_to_sse(json.loads(reply.raw))
                 except (ValueError, TypeError):
-                    return _stt_answered(receipt, site, _stt_error(
+                    return _stt_fail(receipt, site, _stt_error(
                         "STT backend returned an invalid JSON transcript for streaming.", status_code=502,
-                        code="invalid_stt_stream_response"), "invalid_backend_payload", stage="read")
+                        code="invalid_stt_stream_response"), cause="invalid_backend_payload", stage="read")
                 return Response(
                     content=b"".join(events),
                     media_type="text/event-stream",
@@ -6657,79 +6815,21 @@ async def proxy_stt_request(
             cleanup.add("cancellation_handle", cancellation.release)
         except CancellationRegistryFull:
             owner.report(status="failed", reason="failed")
-            return _stt_error("STT cancellation capacity is currently exhausted.", status_code=503, code="stt_cancellation_capacity")
+            return _stt_fail(receipt, site, _stt_error(
+                "STT cancellation capacity is currently exhausted.", status_code=503, code="stt_cancellation_capacity"),
+                cause="capacity_busy")
         try:
             response = await execute()
-        except ClientDisconnect:
+        except (ClientDisconnect, stt_chunking.SttCancelled):
             signal_cancellation()
             owner.report(status="cancelled", reason="cancelled")
-            _record_stt_failure(receipt, site, stt_failure.make("cancelled", site))
-            return Response(status_code=499)
-        except stt_chunking.SttCancelled as error:
-            signal_cancellation()
-            owner.report(status="cancelled", reason="cancelled")
-            _record_stt_failure(receipt, site, stt_failure.classify(error, site))
-            return Response(status_code=499)
-        except stt_chunking.SttDeadlineExceeded as error:
-            owner.report(status="timed_out", reason="idle_timeout")
-            return _stt_failed(receipt, site, error, _stt_error("STT request deadline exceeded.", status_code=504, code="stt_request_deadline"))
-        except stt_chunking.SttResourceLimitExceeded as error:
-            if isinstance(error, (stt_chunking.SttStorageUnavailable, stt_chunking.SttConcurrencyUnavailable)):
-                owner.report(status="rejected", reason="resource_admission_denied")
-            else:
-                owner.report(status="failed", reason="failed")
-            return _stt_failed(receipt, site, error, _stt_resource_limit_response(error, receipt))
-        except stt_chunking.MultiPartException as error:
-            owner.report(status="failed", reason="failed")
-            return _stt_answered(receipt, site, _stt_error(str(error), status_code=413, code="stt_upload_limit"), "upload_rejected")
-        except ModelCompatibilityError as error:
-            owner.report(status="failed", reason="failed")
-            return _stt_answered(receipt, site, model_compatibility_error(error), "configuration_refused")
-        except stt_chunking.SttAudioNotSplittable as error:
-            owner.report(status="failed", reason="failed")
-            return _stt_failed(receipt, site, error, _stt_audio_not_splittable_response(error, execution))
-        except stt_chunking.SttInvalidAudio as error:
-            owner.report(status="failed", reason="failed")
-            return _stt_failed(receipt, site, error, openai_error_response(
-                "Audio file might be corrupted or unsupported",
-                status_code=400,
-                param="file",
-                code="invalid_value",
-            ))
-        except stt_chunking.SttChunkResponseError as error:
-            owner.report(status="failed", reason="failed")
-            return _stt_failed(receipt, site, error, _stt_error(
-                "STT backend returned a chunk response that cannot be merged.", status_code=502, code="invalid_stt_chunk_response"))
-        except stt_chunking.SttResponseLimitExceeded as error:
-            owner.report(status="failed", reason="failed")
-            return _stt_failed(receipt, site, error, _stt_error(
-                "STT backend response exceeded the configured limit.", status_code=502, code="stt_response_limit"))
-        except stt_chunking.SttChunkAttemptError as error:
-            owner.report(status="failed", reason="failed")
-            return _stt_failed(receipt, site, error, _stt_error(
-                "STT chunk request failed after chunk processing started.", status_code=502, code="stt_chunk_attempt_failed"))
-        except stt_chunking.SttSetupFailure as error:
-            owner.report(status="failed", reason="failed")
-            return _stt_failed(receipt, site, error, _stt_error("STT media setup failed.", status_code=502, code="stt_media_setup_failed"))
-        except stt_chunking.SttBackendTimeout as error:
-            owner.report(status="timed_out", reason="idle_timeout")
-            return _stt_failed(receipt, site, error, _stt_error("STT request timeout.", status_code=504, code="stt_request_timeout"))
-        except stt_chunking.SttBackendConnectionLost as error:
-            owner.report(status="failed", reason="connect_error")
-            return _stt_failed(receipt, site, error, _stt_error(
-                "STT backend dropped the connection.", status_code=502, code="stt_backend_connection_lost"))
-        except stt_chunking.SttBackendUnavailable as error:
-            owner.report(status="failed", reason="connect_error")
-            return _stt_failed(receipt, site, error, _stt_error(
-                "STT backend is unavailable.", status_code=502, code="stt_backend_unavailable"))
-        except stt_chunking.SttCleanupFailure as error:
-            owner.report(status="failed", reason="failed")
-            return _stt_failed(receipt, site, error, _stt_error("STT request cleanup failed.", status_code=502, code="stt_cleanup_failed"))
+            return _stt_fail(receipt, site, Response(status_code=499), cause="cancelled")
         except Exception as error:
-            owner.report(status="failed", reason="failed")
-            # Whatever else was raised is a bug: it is reported as its class and innermost place only (the text may
-            # quote a path or a key), one journal line, and an incident for the operator.
-            return _stt_failed(receipt, site, error, _stt_error("STT proxy request failed.", status_code=502, code="stt_proxy_error"))
+            answer, status, reason, cause = _stt_edge_answer(error, execution, receipt)
+            owner.report(status=status, reason=reason)
+            # Whatever the answer is not told apart by is a bug: ``classify`` gives it as its class and place only (the
+            # text of the exception may quote a path or a key).
+            return _stt_fail(receipt, site, answer, error=error, cause=cause)
         if not cleanup_deferred:
             succeeded = stt_chunking.upstream_response_succeeded(response.status_code)
             owner.report(status="succeeded" if succeeded else "failed", reason="completed" if succeeded else "failed")

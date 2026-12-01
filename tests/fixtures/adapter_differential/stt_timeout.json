@@ -49,10 +49,10 @@
       "response": {
         "body": {
           "kind": "json",
-          "text": "{\"error\": {\"message\": \"STT request timeout.\", \"type\": \"api_error\", \"param\": null, \"code\": \"stt_request_timeout\", \"cause\": \"engine_timeout\", \"stage\": \"send\", \"piece\": null, \"pieces\": null, \"retryable\": true}}"
+          "text": "{\"error\": {\"message\": \"STT request timeout.\", \"type\": \"api_error\", \"param\": null, \"code\": \"stt_request_timeout\", \"cause\": \"engine_timeout\", \"stage\": \"read\", \"piece\": null, \"pieces\": null, \"retryable\": false}}"
         },
         "headers": {
-          "content-length": "207",
+          "content-length": "208",
           "content-type": "application/json"
         },
         "status": 504
@@ -396,8 +396,8 @@
                 "detail": {},
                 "piece": null,
                 "pieces": null,
-                "retryable": true,
-                "stage": "send"
+                "retryable": false,
+                "stage": "read"
               },
               "field_count": 2,
               "file_count": 1

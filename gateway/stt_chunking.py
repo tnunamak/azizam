@@ -1010,24 +1010,20 @@ async def run_media_command(
     """Run a child process and always kill/reap it on cancellation or timeout."""
     process: asyncio.subprocess.Process | None = None
     try:
-        try:
-            process = await await_with_cancellation(
-                off_loop_spawn.start(
-                    command,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
-                ),
-                cancellation_waiters=cancellation_waiters,
-                deadline_at=deadline_at,
-                on_cancel=on_cancel,
-                discard=_discard_child,
-            )
-        except FileNotFoundError:
-            raise  # a missing program is told apart below
-        except OSError as error:
-            # The child could not be started (a fork or exec refused). The errno says why; it stays apart from the
-            # exit code and the signal a child that did start can report.
-            raise SttSetupFailure("STT media command could not start", **_spawn_facts(error)) from error
+        # A child that could not start raises its OSError as it always did (the answer to the caller does not
+        # change); the failure's cause comes from the errno (``stt_failure.describe``), apart from the exit code and
+        # the signal that only a child that started can report.
+        process = await await_with_cancellation(
+            off_loop_spawn.start(
+                command,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            ),
+            cancellation_waiters=cancellation_waiters,
+            deadline_at=deadline_at,
+            on_cancel=on_cancel,
+            discard=_discard_child,
+        )
         try:
             stdout, stderr = await await_with_cancellation(
                 asyncio.wait_for(
@@ -1084,15 +1080,6 @@ def _exit_facts(returncode: int) -> dict[str, Any]:
     if stt_failure.killed_for_memory(-returncode):
         facts.update(cause="low_memory", retryable=True)
     return facts
-
-
-def _spawn_facts(error: OSError) -> dict[str, Any]:
-    name = stt_failure.errno_name(error.errno)
-    if error.errno == errno.ENOMEM:
-        return {"cause": "low_memory", "retryable": True, "detail": {"errno": name}}
-    if error.errno in (errno.ENOSPC, errno.EDQUOT):
-        return {"cause": "disk_full", "detail": {"errno": name}}
-    return {"detail": {"errno": name}}
 
 
 def unreadable_audio_facts(error: SttSetupFailure) -> dict[str, Any]:
@@ -1511,6 +1498,7 @@ async def guard_uncut_uploads(
     on_cancel: Callable[[], None] | None, streaming: bool = False,
     resource_lease: SttResourceLease | None = None,
     fields: Sequence[tuple[str, str]] | None = None,
+    site: stt_failure.RunSite | None = None,
 ) -> None:
     """Refuse a whole file over a known maximum before sending it.
 
@@ -1526,8 +1514,12 @@ async def guard_uncut_uploads(
         pcm_path = path.parent / f"uncut-{index}-source.pcm"
         _validate_media_paths(path, config, pcm_path)
         try:
+            if site is not None:
+                site.at("probe")
             probed = await probe_audio(path, config=config, cancellation_waiters=cancellation_waiters,
                                        deadline_at=deadline_at, on_cancel=on_cancel)
+            if site is not None:
+                site.at("decode")
             await decode_planning_pcm(path, pcm_path, config=config, cancellation_waiters=cancellation_waiters,
                                       deadline_at=deadline_at, on_cancel=on_cancel,
                                       sample_rate=probed.sample_rate, channels=probed.channels,
@@ -1722,8 +1714,8 @@ async def _execute_chunking(
         raise
     except SttSetupFailure as error:
         return _unplanned_outcome(config, probed, error, duration_verified=planning_duration is not None, verified_duration_seconds=verified_duration)
-    except OSError:
-        return _unplanned_outcome(config, probed, SttSetupFailure("STT planning could not read the decoded audio"),
+    except OSError as error:
+        return _unplanned_outcome(config, probed, SttSetupFailure("STT planning could not read the decoded audio", **stt_failure.os_facts(error)),
                                   duration_verified=planning_duration is not None, verified_duration_seconds=verified_duration)
     finally:
         await cleanup.release("planning_pcm", lambda: _unlink_chunk_path(pcm_path))
@@ -1806,12 +1798,12 @@ async def _execute_chunking(
             except OSError as error:
                 # The piece's own file could not be read (or opened) while it was sent: a file cause, not the engine's.
                 raise SttChunkAttemptError("STT chunk file could not be read",
-                                           **stt_failure.adopt(error, stage="send")) from error
+                                           **stt_failure.adopt(error, stage=site.stage)) from error
             except Exception as error:
                 # Anything else is a bug: it names its class and place, never its text.
                 raise SttChunkAttemptError("STT chunk request failed", **stt_failure.adopt(error)) from error
             if not upstream_response_succeeded(response.status_code):
-                site.at("send")  # the engine refused this piece
+                site.at("read")  # the engine answered, and refused this piece
                 return ChunkingOutcome(
                     "upstream_error",
                     attempts_started,

@@ -87,13 +87,13 @@ class NativeSttLifecycleTests(SttCase):
 
     def test_success_is_reported_only_after_body_completion(self):
         async def scenario():
-            stream = ControlledStream([b"first", b"second"])
+            stream = ControlledStream([b"first\n\n", b"second\n\n"])
             response = await self.open_response(stream)
             try:
                 proxy.receipt_store.finalize.assert_not_called()
-                self.assertEqual(await anext(response.body_iterator), b"first")
+                self.assertEqual(await anext(response.body_iterator), b"first\n\n")
                 proxy.receipt_store.finalize.assert_not_called()
-                self.assertEqual(b"".join([part async for part in response.body_iterator]), b"second")
+                self.assertEqual(b"".join([part async for part in response.body_iterator]), b"second\n\n")
                 self.assert_terminal(stream, "succeeded")
             finally:
                 _ = [part async for part in response.body_iterator]
@@ -147,24 +147,30 @@ class NativeSttLifecycleTests(SttCase):
         asyncio.run(scenario())
 
     def test_body_transport_failure_has_one_failed_receipt(self):
+        """A stream that breaks ends in the gateway's own error event, not in the engine's exception (nothing to log)."""
         async def fail():
             raise httpx.ReadError("private upstream detail")
 
         async def scenario():
-            stream = ControlledStream([b"partial"], after_chunks=fail)
+            stream = ControlledStream([b"partial\n\n"], after_chunks=fail)
             response = await self.open_response(stream)
-            with self.assertRaises(httpx.ReadError):
-                _ = [part async for part in response.body_iterator]
+            parts = [part async for part in response.body_iterator]
+            self.assertEqual(parts[0], b"partial\n\n")
+            self.assertEqual(json.loads(parts[-1].removeprefix(b"data: "))["error"]["cause"], "engine_connection_lost")
+            self.assertNotIn(b"private upstream detail", b"".join(parts))
             self.assert_terminal(stream, "failed")
         asyncio.run(scenario())
 
     def test_response_budget_is_applied_before_yielding_the_excess_chunk(self):
         async def scenario():
-            stream = ControlledStream([b"123", b"456"])
-            response = await self.open_response(stream, max_bytes=5)
+            stream = ControlledStream([b"123\n\n", b"456\n\n"])
+            response = await self.open_response(stream, max_bytes=7)
             try:
-                self.assertEqual(await anext(response.body_iterator), b"123")
-                with self.assertRaises(stt_chunking.SttResponseLimitExceeded):
+                self.assertEqual(await anext(response.body_iterator), b"123\n\n")
+                # The excess chunk is never yielded: the stream ends in the gateway's error event instead.
+                self.assertEqual(json.loads((await anext(response.body_iterator)).removeprefix(b"data: "))["error"]["cause"],
+                                 "response_too_large")
+                with self.assertRaises(StopAsyncIteration):
                     await anext(response.body_iterator)
                 self.assert_terminal(stream, "failed")
             finally:
@@ -173,15 +179,17 @@ class NativeSttLifecycleTests(SttCase):
 
     def test_deadline_is_checked_on_each_body_read(self):
         async def scenario():
-            stream = ControlledStream([b"first", b"second"])
+            stream = ControlledStream([b"first\n\n", b"second\n\n"])
             response = await self.open_response(stream)
             try:
-                self.assertEqual(await anext(response.body_iterator), b"first")
+                self.assertEqual(await anext(response.body_iterator), b"first\n\n")
                 # Advance past the fixed overall deadline after headers and first data.
                 with patch.object(stt_chunking.time, "monotonic", return_value=10**12):
-                    with self.assertRaises(stt_chunking.SttDeadlineExceeded):
-                        await anext(response.body_iterator)
-                self.assert_terminal(stream, "failed")
+                    event = await anext(response.body_iterator)
+                self.assertEqual(json.loads(event.removeprefix(b"data: "))["error"]["cause"], "deadline")
+                with self.assertRaises(StopAsyncIteration):
+                    await anext(response.body_iterator)
+                self.assert_terminal(stream, "timed_out")  # the receipt says what happened, not only "failed"
             finally:
                 await response.body_iterator.aclose()
         asyncio.run(scenario())
@@ -197,9 +205,9 @@ class NativeSttLifecycleTests(SttCase):
 
     def test_closing_a_partly_consumed_body_releases_resources(self):
         async def scenario():
-            stream = ControlledStream([b"partial", b"remainder"])
+            stream = ControlledStream([b"partial\n\n", b"remainder\n\n"])
             response = await self.open_response(stream)
-            self.assertEqual(await anext(response.body_iterator), b"partial")
+            self.assertEqual(await anext(response.body_iterator), b"partial\n\n")
             await response.body_iterator.aclose()
             self.assertTrue(self.registry.is_cancelled(self.receipt.request_id))
             self.assert_terminal(stream, "failed")
@@ -210,9 +218,9 @@ class NativeSttLifecycleTests(SttCase):
             await asyncio.Future()
 
         async def scenario():
-            stream = ControlledStream([b"partial"], after_chunks=block)
+            stream = ControlledStream([b"partial\n\n"], after_chunks=block)
             response = await self.open_response(stream)
-            self.assertEqual(await anext(response.body_iterator), b"partial")
+            self.assertEqual(await anext(response.body_iterator), b"partial\n\n")
             read = asyncio.create_task(anext(response.body_iterator))
             await stream.read_started.wait()
             if mode == "registry":

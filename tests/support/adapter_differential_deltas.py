@@ -464,7 +464,9 @@ RERECORDED["video_lifecycle"] += "; DELETE uses the published video.deleted disc
 # pieces gains plan and progress; a failed one gains failure on its receipt and cause, stage, piece, pieces and
 # retryable in its error body (content-length follows). Status, code, headers and every engine request are unchanged.
 _STT_CAUSE = ("speech-to-text receipts lose the chunked flag; a failed request names its cause, stage and piece on the receipt "
-              "(stt.failure) and in the error body (content-length follows); a cut request records stt.plan and stt.progress")
+              "(stt.failure) and in the error body (content-length follows); a cut request records stt.plan and stt.progress. "
+              "The stage turns from send to read when the request body has gone out, and no failure after that is "
+              "retryable (the harness's mock transport reads the whole body before it answers or fails, so its faults are read-stage)")
 for _scenario in ("stt_json", "stt_verbose_json", "stt_chunked", "stt_stream_native_sse", "stt_stream_buffered_engine",
                   "stt_upstream_4xx", "stt_upstream_5xx", "stt_timeout", "stt_connection_lost", "stt_unreachable",
                   "stt_translations", "tts_custom_voice_clone"):

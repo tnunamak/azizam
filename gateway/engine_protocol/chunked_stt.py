@@ -76,6 +76,7 @@ class SttUpload(CanonicalRequest):
     parts: Mapping[str, tuple[str, bytes, str]]
     execution: stt_chunking.SttExecutionConfig
     on_whole_file_attempt: Callable[[], None] | None = None
+    site: stt_failure.RunSite = field(default_factory=stt_failure.RunSite)  # as for SttRun: where the post is
 
 
 @dataclass(kw_only=True)
@@ -179,6 +180,28 @@ def _backend_errors(label: str) -> Iterator[None]:
         raise stt_chunking.SttBackendConnectionLost(f"{label} dropped the connection") from error
 
 
+class _BodySent(httpx.AsyncByteStream):
+    """A request body that says when its last byte has been handed to the engine.
+
+    The failure of a request names the stage it happened in: while the body goes out the engine cannot have done the
+    work (``send``); once it is out, the engine may have (``read``).
+    """
+
+    def __init__(self, inner: httpx.AsyncByteStream, sent: Callable[[], None]) -> None:
+        self._inner = inner
+        self._sent = sent
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        async for chunk in self._inner:
+            yield chunk
+        self._sent()
+
+    async def aclose(self) -> None:
+        close = getattr(self._inner, "aclose", None)
+        if close is not None:
+            await close()
+
+
 class _RunWire:
     """The requests of one run, over the run's one client."""
 
@@ -189,10 +212,18 @@ class _RunWire:
         self._run = run
         self._filenames = filenames if filenames is not None else load_shipped_description(_DEFAULT_PROTOCOL.id).multipart_filenames
 
+    def _request(self, files: list[tuple[str, tuple[str, Any, str]]]) -> httpx.Request:
+        """The run's POST of ``files``; its stage turns from ``send`` to ``read`` when the body has gone out."""
+        run = self._run
+        outgoing = self._client.build_request("POST", self._url, headers=run.headers, data=run.multipart_fields, files=files)
+        if isinstance(getattr(outgoing, "stream", None), httpx.AsyncByteStream):
+            outgoing.stream = _BodySent(outgoing.stream, lambda: run.site.at("read"))
+        return outgoing
+
     async def send_files(self, files: list[tuple[str, tuple[str, Any, str]]]) -> stt_chunking.UpstreamResponse:
         run, client = self._run, self._client
         with _backend_errors(self._label):
-            outgoing = client.build_request("POST", self._url, headers=run.headers, data=run.multipart_fields, files=files)
+            outgoing = self._request(files)
             upstream = await stt_chunking.await_with_cancellation(
                 client.send(outgoing, stream=True),
                 cancellation_waiters=run.cancellation_waiters, deadline_at=run.deadline_at, on_cancel=run.on_cancel,
@@ -289,10 +320,7 @@ class _RunWire:
         run, client = self._run, self._client
         handle = path.open("rb")
         run.cleanup.add("stream_upload_handle", handle.close)
-        outgoing = client.build_request(
-            "POST", self._url, headers=run.headers, data=run.multipart_fields,
-            files=[("file", (filename, handle, "audio/wav" if run.wav16k_input else "application/octet-stream"))],
-        )
+        outgoing = self._request([("file", (filename, handle, "audio/wav" if run.wav16k_input else "application/octet-stream"))])
         # Before the first event byte nothing has reached the caller, so a lost connection
         # still lets the tier hand the whole upload to its next engine.
         with _backend_errors(self._label):
@@ -365,13 +393,15 @@ class ChunkedSttAdapter:
                     path.write_bytes(content)
                     paths.append(path)
                 await stt_chunking.guard_uncut_uploads(paths, config=execution, cancellation_waiters=(),
-                    deadline_at=deadline_at, on_cancel=None, resource_lease=lease)
+                    deadline_at=deadline_at, on_cancel=None, resource_lease=lease, site=request.site)
             async with bound_wire.client(conn, timeout=timeout) as client:
                 if request.on_whole_file_attempt is not None:
                     request.on_whole_file_attempt()
+                request.site.at("send")
                 resp = await stt_chunking.await_with_cancellation(
                     client.post(url, files=request.parts, data=request.body), cancellation_waiters=(),
                     deadline_at=deadline_at, on_cancel=None)
+                request.site.at("read")
         except httpx.HTTPError as error:
             raise failure(error) from error
         finally:
@@ -424,7 +454,7 @@ class ChunkedSttAdapter:
                 [prepared_source or stt_chunking.source_path(upload) for _name, upload in uploads],
                 config=execution, cancellation_waiters=run.cancellation_waiters,
                 deadline_at=run.deadline_at, on_cancel=run.on_cancel, streaming=run.stream,
-                resource_lease=run.resource_lease, fields=run.fields,
+                resource_lease=run.resource_lease, fields=run.fields, site=run.site,
             )
         if run.on_whole_file_attempt is not None:
             run.on_whole_file_attempt()

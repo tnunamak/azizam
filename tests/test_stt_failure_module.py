@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import errno
+import json
 import re
 from pathlib import Path
 
@@ -11,7 +12,14 @@ import httpx
 import pytest
 import yaml
 
+from python_multipart.exceptions import MultipartParseError
+
 from gateway import stt_chunking, stt_failure
+from gateway.engine_protocol.errors import TransportFailure
+
+def _Transport(kind):
+    return TransportFailure(kind, "no answer")
+
 
 ROOT = Path(__file__).resolve().parent.parent
 STT_MODULES = ("gateway/stt_chunking.py", "gateway/engine_protocol/chunked_stt.py", "gateway/stt_failure.py")
@@ -82,6 +90,12 @@ def test_an_unknown_exception_is_its_class_and_innermost_place_never_its_text():
     (OSError(errno.ENOSPC, "x"), "send", "disk_full", {"errno": "ENOSPC"}),
     (OSError(errno.ENOMEM, "x"), "extract", "low_memory", {"errno": "ENOMEM"}),
     (OSError(errno.EBADF, "x"), "send", "file_unreadable", {"errno": "EBADF"}),
+    (OSError(errno.EIO, "x"), "send", "file_unreadable", {"errno": "EIO"}),
+    (OSError(errno.EIO, "x"), "read", "internal_error", {"exception": "OSError", "errno": "EIO"}),
+    (MultipartParseError("x"), "receive", "upload_rejected", {}),
+    (_Transport("timeout"), "send", "engine_timeout", {}),
+    (_Transport("aborted"), "send", "engine_connection_lost", {}),
+    (_Transport("unreachable"), "send", "engine_unavailable", {}),
     (OSError(errno.EBADF, "x"), "plan", "internal_error", {"exception": "OSError", "errno": "EBADF"}),
     (MemoryError(), "plan", "low_memory", {"exception": "MemoryError"}),
     (httpx.ReadError("x"), "read", "engine_connection_lost", {}),
@@ -106,6 +120,27 @@ def test_each_kind_of_error_names_its_own_cause(error, stage, cause, detail):
     failure = stt_failure.classify(error, stt_failure.RunSite(), stage=stage)
     assert (failure.cause, dict(failure.detail)) == (cause, detail)
     assert failure.stage == stage
+
+
+def _failure(error, stage):
+    return stt_failure.classify(error, stt_failure.RunSite(), stage=stage)
+
+
+def test_only_a_file_error_that_reopening_cures_can_be_sent_again():
+    assert _failure(OSError(errno.EBADF, "x"), "send").retryable is True
+    for code in (errno.EIO, errno.ENOENT, errno.EACCES):
+        assert _failure(OSError(code, "x"), "send").retryable is False, code
+
+
+def test_after_the_whole_body_is_sent_no_failure_is_safe_to_send_again():
+    """The engine may have done the work (a priced engine would charge twice), so the retry slice must not resend."""
+    for error in (stt_chunking.SttBackendTimeout("x"), stt_chunking.SttBackendConnectionLost("x")):
+        assert _failure(error, "send").retryable is True, error      # the body was still going out
+        assert _failure(error, "read").retryable is False, error     # the body was out
+    assert _failure(stt_chunking.SttBackendUnavailable("x"), "send").retryable is True  # refused before any body
+    for explicit in (True, None):
+        refused = stt_failure.make("engine_refused", stt_failure.RunSite(), stage="read", retryable=explicit)
+        assert refused.retryable is False  # not even where a raise site says so: the stage decides
 
 
 def test_a_storage_refusal_can_be_retried_and_a_full_disk_cannot():
@@ -137,21 +172,30 @@ def test_a_signal_kills_for_memory_only_while_pressure_is_over_the_stop_line(mon
 
 # -- no silent catch-all -------------------------------------------------------------------------------------------
 
-def silent_catch_alls(source: str) -> list[int]:
-    """Lines of ``except Exception`` (or a bare ``except``) handlers that raise an STT error without a cause.
+def _causeless_wrappers() -> set[str]:
+    """The typed errors that have no cause of their own (no ``default_cause``): they wrap another failure, so every
+    raise of one must say which (``cause=`` or ``**stt_failure.adopt(...)``), or its answer says nothing."""
+    return {name for name, kind in vars(stt_chunking).items()
+            if isinstance(kind, type) and issubclass(kind, stt_chunking.SttExecutionError) and kind.default_cause is None}
 
-    A raise of ``Stt...(...)`` inside such a handler must pass ``cause=...`` or ``**stt_failure.adopt(...)``, so the
-    failure it wraps still says what it was. (Fault injection through the route is the real proof; this guards the
-    pattern.)"""
+
+def silent_catch_alls(source: str) -> list[int]:
+    """Lines that raise an STT error without a cause where that loses the cause of the failure being handled.
+
+    That is a raise of any ``Stt...`` error inside an ``except Exception`` (or bare ``except``) handler, and a raise of a
+    wrapper that has no cause of its own (``SttChunkAttemptError``) inside any handler, narrow ones too. (Fault
+    injection through the route is the real proof; this guards the pattern.)"""
+    wrappers = _causeless_wrappers()
+
     def broad(handler: ast.ExceptHandler) -> bool:
         names = [handler.type] if not isinstance(handler.type, ast.Tuple) else list(handler.type.elts)
         return handler.type is None or any(isinstance(n, ast.Name) and n.id in {"Exception", "BaseException"} for n in names)
 
-    def typed_error(call: ast.expr) -> bool:
+    def error_class(call: ast.expr) -> str:
         if not isinstance(call, ast.Call):
-            return False
+            return ""
         name = call.func.id if isinstance(call.func, ast.Name) else call.func.attr if isinstance(call.func, ast.Attribute) else ""
-        return name.startswith("Stt")
+        return name if name.startswith("Stt") else ""
 
     def names_a_cause(call: ast.Call) -> bool:
         for keyword in call.keywords:
@@ -159,16 +203,18 @@ def silent_catch_alls(source: str) -> list[int]:
                 return True
             if keyword.arg is None and isinstance(keyword.value, ast.Call):
                 func = keyword.value.func
-                if (func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")) == "adopt":
+                if (func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")) in {"adopt", "os_facts"}:
                     return True
         return False
 
     found = []
     for node in ast.walk(ast.parse(source)):
-        if isinstance(node, ast.ExceptHandler) and broad(node):
+        if isinstance(node, ast.ExceptHandler):
             for inner in ast.walk(node):
-                if isinstance(inner, ast.Raise) and typed_error(inner.exc) and not names_a_cause(inner.exc):
-                    found.append(inner.lineno)
+                if isinstance(inner, ast.Raise):
+                    name = error_class(inner.exc)
+                    if name and not names_a_cause(inner.exc) and (broad(node) or name in wrappers):
+                        found.append(inner.lineno)
     return sorted(found)
 
 
@@ -188,5 +234,47 @@ def test_the_lint_sees_the_old_catch_alls_and_accepts_the_typed_ones():
         "try:\n    run()\nexcept ValueError as error:\n    raise SttSetupFailure('x') from error\n"
         "try:\n    run()\nexcept Exception:\n    raise\n"
     )
+    narrow = ("try:\n    run()\nexcept SttSetupFailure as error:\n"
+              "    raise SttChunkAttemptError('STT segment extraction failed after chunk progress') from error\n")
+    narrow_typed = ("try:\n    run()\nexcept SttSetupFailure as error:\n"
+                    "    raise SttChunkAttemptError('x', **stt_failure.adopt(error)) from error\n"
+                    "try:\n    run()\nexcept OSError as error:\n    raise SttSetupFailure('x', **stt_failure.os_facts(error)) from error\n")
     assert silent_catch_alls(old) == [4, 8]
-    assert silent_catch_alls(typed) == []
+    assert silent_catch_alls(narrow) == [4]  # the extraction catch that the broad-handler rule alone misses
+    assert silent_catch_alls(typed) == [] and silent_catch_alls(narrow_typed) == []
+    assert "SttChunkAttemptError" in _causeless_wrappers() and "SttInvalidAudio" not in _causeless_wrappers()
+
+
+# -- an engine's event stream ----------------------------------------------------------------------------------------
+
+def _feed(*chunks):
+    events = stt_failure.StreamEvents()
+    out = [item for chunk in chunks for item in events.feed(chunk)]
+    return out + events.rest()
+
+
+def test_events_are_held_until_whole_and_an_error_one_is_found_wherever_the_chunks_break():
+    error = b'data: {"error":{"message":"secret"}}\n\n'
+    delta = b'data: {"delta":"hi"}\n\n'
+    for cut in range(1, len(error)):
+        assert _feed(delta + error[:cut], error[cut:]) == [(delta, False), (error, True)], cut
+    assert _feed(b"data: {}\r\n\r\n", b"data: [DONE]\n\n") == [(b"data: {}\r\n\r\n", False), (b"data: [DONE]\n\n", False)]
+    assert _feed(b"event: error\ndata: anything\n\n") == [(b"event: error\ndata: anything\n\n", True)]
+    assert _feed(b'data: {"type":"transcription.error"}\n\n')[0][1] is True
+    assert _feed(b'data: {"error":null,"delta":"x"}\n\n')[0][1] is False      # no error is not an error
+    assert _feed(b"half an event") == [(b"half an event", False)]               # what is left at the end is not lost
+
+
+def test_an_event_that_never_ends_is_refused_rather_than_held_without_bound():
+    with pytest.raises(stt_failure.StreamEventTooLarge):
+        stt_failure.StreamEvents().feed(b"data: " + b"x" * (stt_failure.EVENT_LIMIT_BYTES + 1))
+    assert stt_failure.describe(stt_failure.StreamEventTooLarge()).cause == "response_too_large"
+
+
+def test_the_event_that_ends_a_failed_stream_has_our_words_and_the_facts_only():
+    site = stt_failure.RunSite()
+    event = stt_failure.make("engine_connection_lost", site, stage="read", detail={"status": 503}).sse_event()
+    payload = json.loads(event.removeprefix(b"data: "))
+    assert event.endswith(b"\n\n") and payload["type"] == "error"
+    assert payload["error"]["message"] == stt_failure.person_sentence("engine_connection_lost")
+    assert (payload["error"]["cause"], payload["error"]["stage"], payload["error"]["retryable"]) == ("engine_connection_lost", "read", False)

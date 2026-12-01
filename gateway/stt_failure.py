@@ -13,6 +13,7 @@ its class and the innermost ``file:line`` only.
 from __future__ import annotations
 
 import errno as _errno
+import json
 import math
 import re
 import signal as _signal
@@ -22,6 +23,11 @@ from typing import Any, Mapping
 
 import httpx
 import yaml
+
+try:  # the parser's own error for a body that is not valid multipart
+    from python_multipart.exceptions import ParseError as _MultipartParseError
+except ImportError:  # pragma: no cover - the package's older name
+    from multipart.exceptions import ParseError as _MultipartParseError
 
 CAUSES = (
     "engine_unavailable", "engine_connection_lost", "engine_timeout", "engine_refused", "engine_not_admitted",
@@ -180,6 +186,12 @@ class Failure:
         return {"cause": self.cause, "stage": self.stage, "piece": self.piece, "pieces": self.pieces,
                 "retryable": self.retryable}
 
+    def sse_event(self) -> bytes:
+        """The error event that ends a native stream after its status line has gone out. Never the engine's words."""
+        error = {"message": person_sentence(self.cause), "type": "server_error", "param": None,
+                 "code": "stt_stream_failed", **self.body_fields()}
+        return b"data: " + json.dumps({"type": "error", "error": error}, separators=(",", ":")).encode() + b"\n\n"
+
     def log_line(self, request_id: str) -> str:
         parts = [f"[stt] failed request_id={request_id} cause={self.cause} stage={self.stage}"]
         if self.pieces:
@@ -220,6 +232,62 @@ def innermost_site(error: BaseException) -> dict[str, str]:
     return safe_detail(detail)
 
 
+class StreamEventTooLarge(Exception):
+    """One server-sent event from an engine went over the size an event may have (it is held whole to be checked)."""
+
+
+_EVENT_END = re.compile(rb"\r\n\r\n|\n\n|\r\r")
+EVENT_LIMIT_BYTES = 256 * 1024
+
+
+class StreamEvents:
+    """Splits an engine's server-sent event stream into whole events and finds the ones that report an error.
+
+    An engine's error event carries the engine's own words (which can quote a path or a key), so it never reaches the
+    caller: ``feed`` returns each complete event with a flag, and the relay replaces a flagged one with its own
+    sanitized event and stops. An event is held until it is complete, so a chunk boundary cannot hide an error.
+    """
+
+    def __init__(self) -> None:
+        self._held = b""
+
+    def feed(self, chunk: bytes) -> list[tuple[bytes, bool]]:
+        self._held += chunk
+        events: list[tuple[bytes, bool]] = []
+        while (end := _EVENT_END.search(self._held)) is not None:
+            event, self._held = self._held[:end.end()], self._held[end.end():]
+            events.append((event, self.is_error(event)))
+        if len(self._held) > EVENT_LIMIT_BYTES:
+            raise StreamEventTooLarge
+        return events
+
+    def rest(self) -> list[tuple[bytes, bool]]:
+        """What is left when the stream ends: an event the engine did not finish."""
+        held, self._held = self._held, b""
+        return [(held, self.is_error(held))] if held else []
+
+    @staticmethod
+    def is_error(event: bytes) -> bool:
+        data: list[bytes] = []
+        for line in event.splitlines():
+            name, _, value = line.partition(b":")
+            value = value[1:] if value.startswith(b" ") else value
+            if name == b"event" and value.strip().lower() == b"error":
+                return True
+            if name == b"data":
+                data.append(value)
+        try:
+            payload = json.loads(b"\n".join(data))
+        except ValueError:
+            return False
+        if not isinstance(payload, dict):
+            return False
+        kind = payload.get("type")
+        return bool(payload.get("error")) or (isinstance(kind, str) and (kind == "error" or kind.endswith(".error")))
+
+
+# File errors that sending the same piece again (its file reopened) is known to recover from.
+_REOPEN_RECOVERS = frozenset({_errno.EBADF})
 def describe(error: BaseException, *, stage: str | None = None) -> Described:
     """The cause of ``error``: its own when it carries one, else what its kind says, else ``internal_error``."""
     cause = getattr(error, "cause", None)
@@ -237,6 +305,14 @@ def describe(error: BaseException, *, stage: str | None = None) -> Described:
         return Described("engine_unavailable", None, {})
     if isinstance(error, httpx.TransportError):
         return Described("engine_connection_lost", None, {})
+    if getattr(error, "code", None) == "transport_failed":  # an adapter's TransportFailure: no HTTP answer arrived
+        kind = getattr(error, "kind", None)
+        return Described("engine_timeout" if kind == "timeout" else "engine_connection_lost" if kind == "aborted"
+                         else "engine_unavailable", None, {})
+    if isinstance(error, StreamEventTooLarge):
+        return Described("response_too_large", None, {})
+    if isinstance(error, _MultipartParseError):
+        return Described("upload_rejected", None, {})
     if isinstance(error, OSError):
         name = errno_name(error.errno)
         detail = safe_detail({"errno": name})
@@ -245,9 +321,21 @@ def describe(error: BaseException, *, stage: str | None = None) -> Described:
         if error.errno == _errno.ENOMEM:
             return Described("low_memory", None, detail)
         if stage == "send":
-            return Described("file_unreadable", None, detail)
+            # Sending the same piece again recovers only where reopening its file is known to help: a handle that was
+            # closed under the upload (EBADF). A file that cannot be read or found stays unreadable.
+            return Described("file_unreadable", error.errno in _REOPEN_RECOVERS, detail)
         return Described("internal_error", None, {**innermost_site(error), **detail})
     return Described("internal_error", None, innermost_site(error))
+
+
+def os_facts(error: OSError) -> dict[str, Any]:
+    """Keyword arguments for a typed error raised in place of an ``OSError``: the cause its errno names, if it names one."""
+    detail = safe_detail({"errno": errno_name(error.errno)})
+    if error.errno == _errno.ENOMEM:
+        return {"cause": "low_memory", "detail": detail}
+    if error.errno in (_errno.ENOSPC, _errno.EDQUOT):
+        return {"cause": "disk_full", "retryable": False, "detail": detail}
+    return {"detail": detail}
 
 
 def make(cause: str, site: RunSite, *, stage: str | None = None, retryable: bool | None = None,
@@ -259,10 +347,16 @@ def make(cause: str, site: RunSite, *, stage: str | None = None, retryable: bool
     if stage not in STAGES:
         raise ValueError(f"unknown STT stage {stage!r}")
     per_piece = stage in PIECE_STAGES and bool(site.pieces)
+    if retryable is None:
+        retryable = default_retryable(cause)
+    if stage == "read":
+        # The whole body went out, so the engine may already have done the work: sending the piece again could cost a
+        # second charge on a priced engine. Only a failure before that point is safe to resend, whatever its cause.
+        retryable = False
     return Failure(
         cause=cause, stage=stage,
         piece=site.piece if per_piece else None, pieces=site.pieces,
-        retryable=default_retryable(cause) if retryable is None else retryable,
+        retryable=retryable,
         detail=safe_detail(detail),
     )
 

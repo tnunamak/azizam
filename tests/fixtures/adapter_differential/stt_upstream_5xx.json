@@ -49,10 +49,10 @@
       "response": {
         "body": {
           "kind": "json",
-          "text": "{\"error\": {\"message\": \"The engine failed while handling the request.\", \"type\": \"api_error\", \"param\": null, \"code\": null, \"cause\": \"engine_refused\", \"stage\": \"send\", \"piece\": null, \"pieces\": null, \"retryable\": true}}"
+          "text": "{\"error\": {\"message\": \"The engine failed while handling the request.\", \"type\": \"api_error\", \"param\": null, \"code\": null, \"cause\": \"engine_refused\", \"stage\": \"read\", \"piece\": null, \"pieces\": null, \"retryable\": false}}"
         },
         "headers": {
-          "content-length": "215",
+          "content-length": "216",
           "content-type": "application/json",
           "retry-after": "9"
         },
@@ -400,8 +400,8 @@
                 },
                 "piece": null,
                 "pieces": null,
-                "retryable": true,
-                "stage": "send"
+                "retryable": false,
+                "stage": "read"
               },
               "field_count": 2,
               "file_count": 1

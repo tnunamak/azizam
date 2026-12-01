@@ -6,8 +6,11 @@
 #
 # person: what the person who made the request is told (the request page shows it).
 # owner: what the person who runs this gateway is told.
-# retryable: whether the same request, sent again, can work. A raise site may override it for one failure
-#   (an engine answer of 5xx is retryable, one of 4xx is not).
+# retryable: whether the same piece, sent again, can work with no risk that the engine already did the work. A raise
+#   site may override it for one failure (a file error is retryable only where reopening the file is known to help,
+#   such as a closed handle). Once the whole body of the request has gone out (stage read) no failure is retryable:
+#   the engine may have done the work, and a priced engine would charge a second time. The failure's detail keeps the
+#   engine's status, so a retry that knows its engine is local can still tell a 5xx from a 4xx.
 #
 # memory_stop_avg10: memory pressure (PSI "some" avg10) above which a child process killed by SIGKILL is read as a
 #   low-memory failure. Below it, a signal alone is only reported as a signal.
@@ -91,7 +94,7 @@ causes:
     person: "This request asks for something the selected speech service does not offer."
     owner: "The model or the service configuration refused the request."
   file_unreadable:
-    retryable: true
+    retryable: false
     person: "The server could not read its working copy of the recording."
     owner: "A local file could not be read while sending a piece to the engine. The errno is in the detail."
   cleanup_failed:

@@ -27,7 +27,12 @@ tagged release yet.
   (for example the speech engine stopped answering), the step (receive, probe, decode, plan, extract, send, read,
   merge, cleanup) and, for a long recording, the part (`piece 3 of 18`), and whether trying again can work. The
   request record also shows how a long recording was cut and how far it got. The record's `stt.chunked` flag is gone
-  (it read "not chunked" for a recording that was cut and then failed). Status codes and error `code` values are unchanged.
+  (it read "not chunked" for a recording that was cut and then failed). Status codes and error `code` values are
+  unchanged. "Can try again" is cautious: a part is marked safe to send again only when the speech engine cannot have
+  done the work, that is, the failure came before the whole part went out; after that no failure is marked safe, because
+  a paid engine would charge a second time. A live transcription stream that fails
+  after it has started now ends in an error event in the server's own words, and an error event written by the speech
+  engine is replaced the same way, so the engine's text is never passed on or logged.
 
 ### Fixed
 
