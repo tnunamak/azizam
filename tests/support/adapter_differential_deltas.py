@@ -459,6 +459,17 @@ for _scenario in ("video_lifecycle", "video_extend", "video_create_unreachable",
     RERECORDED[_scenario] += "; video receipts now retain the destination fact snapshot captured before dispatch"
 RERECORDED["video_lifecycle"] += "; DELETE uses the published video.deleted discriminator and its content length"
 
+# Speech-to-text failures name their cause (docs/design/STT_FAILURE_CAUSE_AND_HOLD.md 4.1). Every STT golden loses the
+# receipt's "chunked" flag (it read "not chunked" for a request that was cut into pieces and failed); a request cut into
+# pieces gains plan and progress; a failed one gains failure on its receipt and cause, stage, piece, pieces and
+# retryable in its error body (content-length follows). Status, code, headers and every engine request are unchanged.
+_STT_CAUSE = ("speech-to-text receipts lose the chunked flag; a failed request names its cause, stage and piece on the receipt "
+              "(stt.failure) and in the error body (content-length follows); a cut request records stt.plan and stt.progress")
+for _scenario in ("stt_json", "stt_verbose_json", "stt_chunked", "stt_stream_native_sse", "stt_stream_buffered_engine",
+                  "stt_upstream_4xx", "stt_upstream_5xx", "stt_timeout", "stt_connection_lost", "stt_unreachable",
+                  "stt_translations", "tts_custom_voice_clone"):
+    RERECORDED[_scenario] = _STT_CAUSE + ("; the clip's transcription is the receipt's stt record" if _scenario.startswith("tts_") else "")
+
 #: Re-records that change what is sent to the engine. These are the behaviour-preservation exceptions to report, not hide.
 ENGINE_FACING_CHANGES = frozenset({"video_lifecycle", "video_extend", "s7_ve_success", "s7_ve_replay_same", "s7_ve_replay_conflict",
                                    "s7_ve_cancel_queued", "s7_ve_cancel_finished",

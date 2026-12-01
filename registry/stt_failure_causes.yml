@@ -1,0 +1,112 @@
+# Why a speech-to-text request failed: one row per cause, and the words for each.
+#
+# The set of causes is closed. `gateway/stt_failure.py` names the same set in code and refuses to load this file
+# when a cause has no row, or a row names a cause the code does not know. Every failed request names exactly one
+# of them in its receipt, its error body and its journal line.
+#
+# person: what the person who made the request is told (the request page shows it).
+# owner: what the person who runs this gateway is told.
+# retryable: whether the same request, sent again, can work. A raise site may override it for one failure
+#   (an engine answer of 5xx is retryable, one of 4xx is not).
+#
+# memory_stop_avg10: memory pressure (PSI "some" avg10) above which a child process killed by SIGKILL is read as a
+#   low-memory failure. Below it, a signal alone is only reported as a signal.
+schema_version: 1
+memory_stop_avg10: 40
+causes:
+  engine_unavailable:
+    retryable: true
+    person: "The speech engine could not be reached."
+    owner: "The connection to the speech engine was refused or could not be made."
+  engine_connection_lost:
+    retryable: true
+    person: "The speech engine stopped answering part way through."
+    owner: "The speech engine accepted the request, then dropped the connection. Its process probably died."
+  engine_timeout:
+    retryable: true
+    person: "The speech engine took too long to answer."
+    owner: "The speech engine gave no answer within its time limit."
+  engine_refused:
+    retryable: false
+    person: "The speech engine could not transcribe this recording."
+    owner: "The speech engine answered with an HTTP error. The status is in the detail."
+  engine_not_admitted:
+    retryable: true
+    person: "The speech engine is busy with other work. Try again shortly."
+    owner: "A GPU admission or an unload lease did not let this request send to the speech engine."
+  low_memory:
+    retryable: true
+    person: "The server ran short of memory. Try again shortly."
+    owner: "A helper program could not start for lack of memory, or was killed while memory pressure was high."
+  disk_full:
+    retryable: false
+    person: "The server has no room to work on this recording."
+    owner: "The disk that holds the working copy of the recording is full, or cannot be reserved."
+  capacity_busy:
+    retryable: true
+    person: "The server is busy with other transcriptions. Try again shortly."
+    owner: "The shared transcription limit is full."
+  media_tool_failed:
+    retryable: false
+    person: "The server could not process this recording's audio."
+    owner: "A media helper program (ffmpeg or ffprobe) failed or was missing. Its exit code or signal is in the detail."
+  media_tool_timeout:
+    retryable: false
+    person: "Processing this recording's audio took too long."
+    owner: "A media helper program did not finish within its time limit and was stopped."
+  invalid_audio:
+    retryable: false
+    person: "This file is not audio the server can read."
+    owner: "The media tools refused the uploaded file."
+  too_long:
+    retryable: false
+    person: "This recording is longer than the server accepts."
+    owner: "The recording, its decoded audio or a piece of it is over a configured limit."
+  too_many_segments:
+    retryable: false
+    person: "This recording is too long to cut into the allowed number of parts."
+    owner: "The recording needs more pieces than the service allows."
+  response_too_large:
+    retryable: false
+    person: "The speech engine sent back more than the server accepts."
+    owner: "A reply from the speech engine, or a media helper's output, went over its size limit."
+  invalid_backend_payload:
+    retryable: false
+    person: "The speech engine sent back an answer the server could not use."
+    owner: "A reply from the speech engine was not the expected transcription shape."
+  merge_failed:
+    retryable: false
+    person: "The server could not join the transcribed parts into one transcript."
+    owner: "The replies for the pieces could not be merged."
+  split_incompatible:
+    retryable: false
+    person: "This recording is too long for the speech engine, and this request cannot be cut into parts."
+    owner: "The recording is over the engine's declared maximum and cannot be cut, or cutting is not allowed for this request."
+  upload_rejected:
+    retryable: false
+    person: "The upload was not accepted. It may be malformed or too large."
+    owner: "The multipart upload was malformed, had no file, or went over a configured limit."
+  configuration_refused:
+    retryable: false
+    person: "This request asks for something the selected speech service does not offer."
+    owner: "The model or the service configuration refused the request."
+  file_unreadable:
+    retryable: true
+    person: "The server could not read its working copy of the recording."
+    owner: "A local file could not be read while sending a piece to the engine. The errno is in the detail."
+  cleanup_failed:
+    retryable: false
+    person: "The server could not finish tidying up after this request."
+    owner: "A mandatory cleanup step failed after the request's work ended."
+  deadline:
+    retryable: false
+    person: "The transcription did not finish within the time allowed."
+    owner: "The request's total deadline passed."
+  cancelled:
+    retryable: false
+    person: "The request was cancelled."
+    owner: "The client went away, or the request was cancelled, before it finished."
+  internal_error:
+    retryable: false
+    person: "Something went wrong on the server."
+    owner: "An unexpected error. The exception class and the place it was raised are in the detail, and a problem report was filed."

@@ -23,6 +23,11 @@ tagged release yet.
 - A chat `image_url` part can name an uploaded image by id instead of carrying it: `POST /v1/assets` stores one image
   (multipart, outside the JSON body limit), and `image_url.url` takes the returned `img_...` id. The gateway sends the
   engine a data URI after the owner check. An unknown or unreadable id answers 400 with the part named.
+- A failed transcription now names its cause. The error body, the request record and the journal say what stopped
+  (for example the speech engine stopped answering), the step (receive, probe, decode, plan, extract, send, read,
+  merge, cleanup) and, for a long recording, the part (`piece 3 of 18`), and whether trying again can work. The
+  request record also shows how a long recording was cut and how far it got. The record's `stt.chunked` flag is gone
+  (it read "not chunked" for a recording that was cut and then failed). Status codes and error `code` values are unchanged.
 
 ### Fixed
 

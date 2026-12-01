@@ -362,3 +362,5 @@ compatibility vocabulary out of the canonical workflow schema.
 listed record that declares none, and the two router names that serve whatever model the lifecycle service has loaded
 (`current` and its fast variant). `catalog_names.schema.json` is its closed schema and `gateway/catalog_names.py` reads it.
 A record that declares its own owner keeps it. The gateway does not start without a valid file; restart it after an edit.
+
+`stt_failure_causes.yml` (schema version 1) holds the words for each way a speech-to-text request can fail: one row per cause with `retryable`, the `person` sentence and the `owner` sentence, plus `memory_stop_avg10`, the memory pressure above which a child killed by SIGKILL reads as a low-memory failure. The set of causes is closed in `gateway/stt_failure.py` (`CAUSES`); the loader runs at import and refuses a file with a missing row, an unknown cause, a missing or extra field, or a non-boolean `retryable`, naming the file and the cause. A raise site may override `retryable` for one failure. Restart after editing it.

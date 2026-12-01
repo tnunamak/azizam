@@ -16,6 +16,7 @@ from starlette.requests import Request
 import proxy
 from tests.support.speech_roles import sole_transcription
 from gateway import custom_voices, stt_chunking as stt
+from gateway.stt_failure import RunSite
 from gateway.engine_protocol.chunked_stt import ChunkedSttAdapter, SttRun
 from tests.support.access import access_context
 from tests.support.fake_upstream import HandlerTransport, fake_upstreams  # noqa: F401
@@ -535,7 +536,8 @@ def test_normalized_wav_decode_is_bounded_and_path_checked(tmp_path):
         cleanup = stt.SttCleanupOwner()
         execution = config(tmp_path, max_duration_seconds=0.3, max_decoded_bytes=32000)
         request = SimpleNamespace(resource_lease=None, workspace=tmp_path, cleanup=cleanup, execution=execution,
-            cancellation_waiters=(), deadline_at=asyncio.get_running_loop().time()+10, on_cancel=None)
+            cancellation_waiters=(), deadline_at=asyncio.get_running_loop().time()+10, on_cancel=None,
+            site=RunSite())
         wire = _RunWire("test", None, "unused", request)
         with source.open("rb") as handle:
             try:

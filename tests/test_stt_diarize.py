@@ -97,7 +97,9 @@ class DiarizeRoutingTests(SttCase):
         self.assertEqual(resp.status_code, 400)
         # the engine's message is replaced by the gateway's sentence (decision D44); a code it made up is not passed on, a
         # param that names a form field the caller sent is (decision D45)
-        self.assertEqual(resp.json(), {"error": {**error["error"], "message": "The engine rejected the request.", "code": None}})
+        # and it names its cause beside the OpenAI fields: the engine refused this request (4xx: not retryable)
+        cause = {"cause": "engine_refused", "stage": "send", "piece": None, "pieces": None, "retryable": False}
+        self.assertEqual(resp.json(), {"error": {**error["error"], "message": "The engine rejected the request.", "code": None, **cause}})
 
 
 class DiarizeNotDeployedTests(SttCase):

@@ -41,13 +41,13 @@ import contextlib
 import os
 import time
 import wave
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, AsyncIterator, Awaitable, Callable, Iterator, Literal, Mapping, Sequence
 
 import httpx
 
-from gateway import private_io, stt_chunking
+from gateway import private_io, stt_chunking, stt_failure
 from gateway.engine_protocol import bound_wire
 from gateway.engine_protocol.adapter import ADAPTER_INTERFACE_VERSION, AdapterOrigin
 from gateway.engine_protocol.description import ProtocolDescription, load_shipped_description, shipped_for_implementation
@@ -103,6 +103,9 @@ class SttRun(CanonicalRequest):
     wav16k_input: bool = False      # the engine reads only 16 kHz mono WAV: decode the upload first
     stream: bool = False            # relay the engine's event stream when no chunked answer settled the run
     resource_lease: stt_chunking.SttResourceLease | None = None
+    # Where the run is (its stage, the piece, the plan and the progress), kept by the adapter for core's receipt and
+    # its failure answer. Core passes its own; a run without one keeps a private one.
+    site: stt_failure.RunSite = field(default_factory=stt_failure.RunSite)
 
 
 @dataclass(frozen=True)
@@ -194,6 +197,7 @@ class _RunWire:
                 client.send(outgoing, stream=True),
                 cancellation_waiters=run.cancellation_waiters, deadline_at=run.deadline_at, on_cancel=run.on_cancel,
             )
+            run.site.at("read")  # the engine answered; what is left is reading its reply
             run.cleanup.add("upstream_response", upstream.aclose)
             try:
                 body = await stt_chunking.read_bounded_response(
@@ -236,11 +240,13 @@ class _RunWire:
         trial_limit = pcm_limit + 2
         try:
             if run.resource_lease is not None:
+                run.site.at("probe")
                 probed = await stt_chunking.probe_audio(stt_chunking.source_path(upload), config=run.execution,
                     cancellation_waiters=run.cancellation_waiters, deadline_at=run.deadline_at, on_cancel=run.on_cancel,
                     enforce_format_limits=False)  # The output is normalized before format admission.
                 if probed.duration_seconds > 0:
                     trial_limit = min(trial_limit, (int(probed.duration_seconds * 16000) + 2) * 2)
+            run.site.at("decode")
             while True:
                 if run.resource_lease is not None:
                     existing = run.resource_lease.written_bytes - (destination.stat().st_size if destination.exists() else 0)
@@ -266,7 +272,8 @@ class _RunWire:
                 trial_limit = min(pcm_limit + 2, trial_limit * 2)
         except stt_chunking.SttMediaCommandFailed as error:
             # ffmpeg ran and refused the file: the caller sent something that is not audio.
-            raise stt_chunking.SttInvalidAudio("STT input is not readable audio") from error
+            raise stt_chunking.SttInvalidAudio("STT input is not readable audio",
+                                               **stt_chunking.unreadable_audio_facts(error)) from error
         size = destination.stat().st_size if destination.exists() else 0
         if size <= 44:
             raise stt_chunking.SttInvalidAudio("STT input holds no decodable audio")
@@ -399,6 +406,7 @@ class ChunkedSttAdapter:
                 on_attempt_started=run.on_attempt_started,
                 cleanup=run.cleanup,
                 resource_lease=run.resource_lease,
+                site=run.site,
             )
         else:
             outcome = stt_chunking.ChunkingOutcome("passthrough", 0, "multiple_files")
@@ -411,6 +419,7 @@ class ChunkedSttAdapter:
         # setup failures and short/single-segment plans. Native-per-mode policy
         # is resolved by the guard, never by the envelope's fallback label.
         if outcome.verified_duration_seconds is None or outcome.verified_duration_seconds > execution.max_segment_seconds:
+            run.site.at("probe")
             await stt_chunking.guard_uncut_uploads(
                 [prepared_source or stt_chunking.source_path(upload) for _name, upload in uploads],
                 config=execution, cancellation_waiters=run.cancellation_waiters,
@@ -419,6 +428,7 @@ class ChunkedSttAdapter:
             )
         if run.on_whole_file_attempt is not None:
             run.on_whole_file_attempt()
+        run.site.at("send")
         if run.stream and len(uploads) == 1:
             return await wire.open_stream(
                 prepared_source or stt_chunking.source_path(uploads[0][1]),

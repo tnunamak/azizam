@@ -1,0 +1,339 @@
+"""Why a speech-to-text request failed: one named cause, the step it failed in and the piece, never the error's text.
+
+The set of causes is closed (``CAUSES``). The words for each live in ``registry/stt_failure_causes.yml``, which is
+checked against the set when this module loads, so a cause with no words or an unknown cause fails at start, not on
+the first failure. A failure is a ``Failure``: its cause, the stage and the piece it happened in, whether sending the
+same request again can work, and a few safe facts (an errno name, a child's exit code or signal, an engine's HTTP
+status). A ``RunSite`` follows one request through its stages, so the edge that answers the request knows where it was
+when anything was raised, and what was done before.
+
+An exception's text can quote a path or a key, so it never leaves the process: an unexpected exception is reported as
+its class and the innermost ``file:line`` only.
+"""
+from __future__ import annotations
+
+import errno as _errno
+import math
+import re
+import signal as _signal
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Mapping
+
+import httpx
+import yaml
+
+CAUSES = (
+    "engine_unavailable", "engine_connection_lost", "engine_timeout", "engine_refused", "engine_not_admitted",
+    "low_memory", "disk_full", "capacity_busy",
+    "media_tool_failed", "media_tool_timeout", "invalid_audio", "too_long", "too_many_segments",
+    "response_too_large", "invalid_backend_payload", "merge_failed", "split_incompatible",
+    "upload_rejected", "configuration_refused", "file_unreadable", "cleanup_failed",
+    "deadline", "cancelled", "internal_error",
+)
+STAGES = ("receive", "probe", "decode", "plan", "extract", "send", "read", "merge", "cleanup")
+# The stages that work on one piece of a long recording.
+PIECE_STAGES = frozenset({"extract", "send", "read"})
+
+_CAUSES_PATH = Path(__file__).resolve().parent.parent / "registry" / "stt_failure_causes.yml"
+
+
+@dataclass(frozen=True)
+class CauseRow:
+    retryable: bool
+    person: str
+    owner: str
+
+
+def _load(path: Path = _CAUSES_PATH) -> tuple[Mapping[str, CauseRow], float]:
+    document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    if document.get("schema_version") != 1:
+        raise ValueError(f"{path.name}: schema_version must be 1")
+    unknown_top = set(document) - {"schema_version", "memory_stop_avg10", "causes"}
+    if unknown_top:
+        raise ValueError(f"{path.name}: unknown key {sorted(unknown_top)[0]!r}")
+    stop = document.get("memory_stop_avg10")
+    if isinstance(stop, bool) or not isinstance(stop, (int, float)) or not 0 < stop <= 100:
+        raise ValueError(f"{path.name}: memory_stop_avg10 must be a number from 0 to 100")
+    rows = document.get("causes")
+    if not isinstance(rows, dict):
+        raise ValueError(f"{path.name}: causes must be a mapping")
+    unknown = sorted(set(rows) - set(CAUSES))
+    if unknown:
+        raise ValueError(f"{path.name}: unknown cause {unknown[0]!r}")
+    missing = [name for name in CAUSES if name not in rows]
+    if missing:
+        raise ValueError(f"{path.name}: cause {missing[0]!r} has no row")
+    loaded: dict[str, CauseRow] = {}
+    for name, row in rows.items():
+        if not isinstance(row, dict) or set(row) != {"retryable", "person", "owner"}:
+            raise ValueError(f"{path.name}: {name} must have exactly retryable, person and owner")
+        if not isinstance(row["retryable"], bool):
+            raise ValueError(f"{path.name}: {name}.retryable must be true or false")
+        for key in ("person", "owner"):
+            if not isinstance(row[key], str) or not row[key].strip():
+                raise ValueError(f"{path.name}: {name}.{key} must be a sentence")
+        loaded[name] = CauseRow(row["retryable"], row["person"].strip(), row["owner"].strip())
+    return loaded, float(stop)
+
+
+_ROWS, MEMORY_STOP_AVG10 = _load()
+
+
+def person_sentence(cause: str) -> str:
+    return _ROWS[cause].person
+
+
+def owner_sentence(cause: str) -> str:
+    return _ROWS[cause].owner
+
+
+def default_retryable(cause: str) -> bool:
+    return _ROWS[cause].retryable
+
+
+# -- where a request is -------------------------------------------------------------------------------------------
+
+
+class RunSite:
+    """Where one request is, and what it has done. Written by the code that works, read by the edge that answers.
+
+    ``pieces`` and ``target_s`` are set only when a long recording was cut into several pieces; ``pieces_done`` and
+    ``seconds_done`` count the pieces whose reply was accepted.
+    """
+
+    __slots__ = ("stage", "piece", "pieces", "target_s", "pieces_done", "seconds_done")
+
+    def __init__(self) -> None:
+        self.stage = "receive"
+        self.piece: int | None = None
+        self.pieces: int | None = None
+        self.target_s: float | None = None
+        self.pieces_done = 0
+        self.seconds_done = 0.0
+
+    def at(self, stage: str, piece: int | None = None) -> None:
+        if stage not in STAGES:
+            raise ValueError(f"unknown STT stage {stage!r}")
+        self.stage = stage
+        if piece is not None:
+            self.piece = piece
+
+    def planned(self, pieces: int, target_s: float) -> None:
+        self.pieces = pieces
+        self.target_s = target_s
+
+    def unplanned(self) -> None:
+        """The cut was given up (the whole recording goes in one request): there is no plan to report."""
+        self.piece = self.pieces = self.target_s = None
+        self.pieces_done, self.seconds_done = 0, 0.0
+
+    def piece_done(self, seconds: float) -> None:
+        self.pieces_done += 1
+        self.seconds_done += seconds
+
+    def receipt_facts(self) -> dict[str, Any]:
+        """The ``plan`` and ``progress`` facts for ``metadata.stt``: both absent when no plan was made."""
+        if not self.pieces:
+            return {}
+        return {
+            "plan": {"pieces": self.pieces, "target_s": self.target_s},
+            "progress": {"pieces_done": self.pieces_done, "seconds_done": round(self.seconds_done, 3)},
+        }
+
+
+# -- one failure --------------------------------------------------------------------------------------------------
+
+_NAME = re.compile(r"[A-Za-z0-9_]{1,64}")
+_SITE = re.compile(r"[A-Za-z0-9_.-]{1,64}:[0-9]{1,6}")
+# Each fact a failure may carry, and the shape its value must have. Anything else is dropped, so no free text from
+# an exception, a child's output or an engine's reply can reach a receipt, an error body or the journal.
+_DETAIL_KINDS = {
+    "errno": lambda v: isinstance(v, str) and re.fullmatch(r"E[A-Z0-9]{1,15}", v) is not None,
+    "exit_code": lambda v: type(v) is int and 0 <= v <= 255,
+    "signal": lambda v: isinstance(v, str) and re.fullmatch(r"SIG[A-Z0-9]{1,12}", v) is not None,
+    "status": lambda v: type(v) is int and 100 <= v <= 599,
+    "exception": lambda v: isinstance(v, str) and _NAME.fullmatch(v) is not None,
+    "site": lambda v: isinstance(v, str) and _SITE.fullmatch(v) is not None,
+    "reason": lambda v: isinstance(v, str) and re.fullmatch(r"[a-z_]{1,32}", v) is not None,
+}
+
+
+def safe_detail(detail: Mapping[str, Any] | None) -> dict[str, Any]:
+    return {key: value for key, value in (detail or {}).items() if key in _DETAIL_KINDS and _DETAIL_KINDS[key](value)}
+
+
+@dataclass(frozen=True)
+class Failure:
+    cause: str
+    stage: str
+    piece: int | None
+    pieces: int | None
+    retryable: bool
+    detail: Mapping[str, Any]
+
+    def receipt_record(self) -> dict[str, Any]:
+        return {**self.body_fields(), "detail": dict(self.detail)}
+
+    def body_fields(self) -> dict[str, Any]:
+        """The fields added beside the OpenAI error object's own."""
+        return {"cause": self.cause, "stage": self.stage, "piece": self.piece, "pieces": self.pieces,
+                "retryable": self.retryable}
+
+    def log_line(self, request_id: str) -> str:
+        parts = [f"[stt] failed request_id={request_id} cause={self.cause} stage={self.stage}"]
+        if self.pieces:
+            parts.append(f"piece={self.piece if self.piece is not None else '-'}/{self.pieces}")
+        parts.append(f"retryable={str(self.retryable).lower()}")
+        parts.extend(f"{key}={self.detail[key]}" for key in sorted(self.detail))
+        return " ".join(parts)
+
+
+@dataclass(frozen=True)
+class Described:
+    """What an exception says about itself: its cause, whether it is retryable (None: the cause's default) and facts."""
+
+    cause: str
+    retryable: bool | None
+    detail: Mapping[str, Any]
+
+
+def errno_name(code: int | None) -> str | None:
+    return _errno.errorcode.get(code) if isinstance(code, int) else None
+
+
+def signal_name(number: int) -> str | None:
+    try:
+        return _signal.Signals(number).name
+    except ValueError:
+        return None
+
+
+def innermost_site(error: BaseException) -> dict[str, str]:
+    """The exception's class and the innermost ``file:line`` of its traceback, never its text."""
+    tb = error.__traceback__
+    while tb is not None and tb.tb_next is not None:
+        tb = tb.tb_next
+    detail = {"exception": type(error).__name__}
+    if tb is not None:
+        detail["site"] = f"{Path(tb.tb_frame.f_code.co_filename).name}:{tb.tb_lineno}"
+    return safe_detail(detail)
+
+
+def describe(error: BaseException, *, stage: str | None = None) -> Described:
+    """The cause of ``error``: its own when it carries one, else what its kind says, else ``internal_error``."""
+    cause = getattr(error, "cause", None)
+    if cause in CAUSES:
+        detail = safe_detail(getattr(error, "detail", None))
+        retryable = getattr(error, "retryable", None)
+        return Described(cause, retryable if isinstance(retryable, bool) else None, detail)
+    if isinstance(error, MemoryError):
+        return Described("low_memory", None, {"exception": "MemoryError"})
+    # An engine stream that breaks after the status line went out raises httpx's own error (the status is sent, so
+    # the error is not remapped): the same causes the typed backend errors carry.
+    if isinstance(error, httpx.TimeoutException):
+        return Described("engine_timeout", None, {})
+    if isinstance(error, httpx.ConnectError):
+        return Described("engine_unavailable", None, {})
+    if isinstance(error, httpx.TransportError):
+        return Described("engine_connection_lost", None, {})
+    if isinstance(error, OSError):
+        name = errno_name(error.errno)
+        detail = safe_detail({"errno": name})
+        if error.errno in (_errno.ENOSPC, _errno.EDQUOT):
+            return Described("disk_full", False, detail)
+        if error.errno == _errno.ENOMEM:
+            return Described("low_memory", None, detail)
+        if stage == "send":
+            return Described("file_unreadable", None, detail)
+        return Described("internal_error", None, {**innermost_site(error), **detail})
+    return Described("internal_error", None, innermost_site(error))
+
+
+def make(cause: str, site: RunSite, *, stage: str | None = None, retryable: bool | None = None,
+         detail: Mapping[str, Any] | None = None) -> Failure:
+    """A failure of ``cause`` where ``site`` is now (or at ``stage``)."""
+    if cause not in CAUSES:
+        raise ValueError(f"unknown STT failure cause {cause!r}")
+    stage = stage or site.stage
+    if stage not in STAGES:
+        raise ValueError(f"unknown STT stage {stage!r}")
+    per_piece = stage in PIECE_STAGES and bool(site.pieces)
+    return Failure(
+        cause=cause, stage=stage,
+        piece=site.piece if per_piece else None, pieces=site.pieces,
+        retryable=default_retryable(cause) if retryable is None else retryable,
+        detail=safe_detail(detail),
+    )
+
+
+def classify(error: BaseException, site: RunSite, *, stage: str | None = None) -> Failure:
+    """The failure ``error`` is, at ``site``. Anything unknown is ``internal_error`` with its class and place."""
+    described = describe(error, stage=stage or site.stage)
+    return make(described.cause, site, stage=stage, retryable=described.retryable, detail=described.detail)
+
+
+def adopt(error: BaseException, *, stage: str | None = None) -> dict[str, Any]:
+    """Keyword arguments that make a new typed error carry the cause of ``error`` (for a wrapper raised from it)."""
+    described = describe(error, stage=stage)
+    return {"cause": described.cause, "retryable": described.retryable, "detail": dict(described.detail)}
+
+
+# -- memory pressure ----------------------------------------------------------------------------------------------
+
+_PSI_PATH = Path("/proc/pressure/memory")
+
+
+def memory_pressure_avg10() -> float | None:
+    """Memory pressure (PSI some, avg10) of the host, or None where the kernel does not say."""
+    try:
+        for line in _PSI_PATH.read_text(encoding="ascii").splitlines():
+            if line.startswith("some "):
+                value = float(dict(item.split("=", 1) for item in line.split()[1:])["avg10"])
+                return value if math.isfinite(value) else None
+    except (OSError, ValueError, KeyError):
+        return None
+    return None
+
+
+def killed_for_memory(signal_number: int) -> bool:
+    """A child killed by SIGKILL while memory pressure is over the stop line: the kernel's out-of-memory kill."""
+    if signal_number != _signal.SIGKILL:
+        return False
+    pressure = memory_pressure_avg10()
+    return pressure is not None and pressure > MEMORY_STOP_AVG10
+
+
+# -- the receipt ---------------------------------------------------------------------------------------------------
+
+
+def record_on_receipt(stt: dict[str, Any], site: RunSite, failure: Failure | None = None) -> None:
+    """Write the plan, the progress and (for a failed request) the failure into ``metadata['stt']``."""
+    stt.update(site.receipt_facts())
+    if failure is not None:
+        stt["failure"] = failure.receipt_record()
+
+
+def _count(value: Any) -> bool:
+    return type(value) is int and value >= 0
+
+
+def _seconds(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value >= 0
+
+
+def sanitize_receipt_facts(stt: Mapping[str, Any]) -> dict[str, Any]:
+    """The ``plan``, ``progress`` and ``failure`` of a receipt's ``stt`` facts that are well formed; the rest is dropped."""
+    out: dict[str, Any] = {}
+    plan, progress, failure = stt.get("plan"), stt.get("progress"), stt.get("failure")
+    if isinstance(plan, Mapping) and type(plan.get("pieces")) is int and plan["pieces"] >= 1 and _seconds(plan.get("target_s")):
+        out["plan"] = {"pieces": plan["pieces"], "target_s": plan["target_s"]}
+    if "plan" in out and isinstance(progress, Mapping) and _count(progress.get("pieces_done")) and _seconds(progress.get("seconds_done")):
+        out["progress"] = {"pieces_done": progress["pieces_done"], "seconds_done": progress["seconds_done"]}
+    if isinstance(failure, Mapping) and failure.get("cause") in CAUSES and failure.get("stage") in STAGES \
+            and isinstance(failure.get("retryable"), bool):
+        piece, pieces = failure.get("piece"), failure.get("pieces")
+        if all(value is None or (type(value) is int and value >= 1) for value in (piece, pieces)):
+            out["failure"] = {"cause": failure["cause"], "stage": failure["stage"], "piece": piece, "pieces": pieces,
+                              "retryable": failure["retryable"], "detail": safe_detail(failure.get("detail") if isinstance(failure.get("detail"), Mapping) else None)}
+    return out

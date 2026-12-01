@@ -22,6 +22,7 @@ from collections.abc import AsyncIterator
 from typing import Any, Callable, Mapping
 from uuid import uuid4
 
+from gateway import stt_failure
 from gateway.reasoning_efforts import EFFORTS
 from gateway.model_ids import display_model_id
 from gateway.resource_decisions import project_decision
@@ -310,20 +311,13 @@ def sanitize_admin_metadata(metadata: Any) -> dict[str, Any]:
         out["status_code"] = status_code
     stt = metadata.get("stt")
     if isinstance(stt, Mapping):
-        field_count = stt.get("field_count")
-        file_count = stt.get("file_count")
-        attempts_started = stt.get("attempts_started")
-        chunked = stt.get("chunked")
-        if (
-            all(isinstance(value, int) and not isinstance(value, bool) and value >= 0 for value in (field_count, file_count, attempts_started))
-            and isinstance(chunked, bool)
-        ):
-            out["stt"] = {
-                "field_count": field_count,
-                "file_count": file_count,
-                "attempts_started": attempts_started,
-                "chunked": chunked,
-            }
+        # The counts, then the plan, the progress and the failure: each is kept only when it is well formed.
+        names = ("field_count", "file_count", "attempts_started")
+        counted = all(isinstance(stt.get(name), int) and not isinstance(stt[name], bool) and stt[name] >= 0 for name in names)
+        facts = {name: stt[name] for name in names} if counted else {}
+        facts.update(stt_failure.sanitize_receipt_facts(stt))
+        if facts:
+            out["stt"] = facts
     decisions = _sanitize_decision_metadata(metadata.get("decisions"))
     if decisions:
         out["decisions"] = decisions

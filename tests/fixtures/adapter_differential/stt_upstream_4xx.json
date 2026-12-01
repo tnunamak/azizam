@@ -49,10 +49,10 @@
       "response": {
         "body": {
           "kind": "json",
-          "text": "{\"error\": {\"message\": \"The engine rejected the request.\", \"type\": \"invalid_request_error\", \"param\": null, \"code\": null}}"
+          "text": "{\"error\": {\"message\": \"The engine rejected the request.\", \"type\": \"invalid_request_error\", \"param\": null, \"code\": null, \"cause\": \"engine_refused\", \"stage\": \"send\", \"piece\": null, \"pieces\": null, \"retryable\": false}}"
         },
         "headers": {
-          "content-length": "120",
+          "content-length": "215",
           "content-type": "application/json"
         },
         "status": 400
@@ -392,7 +392,16 @@
             "status_code": 400,
             "stt": {
               "attempts_started": 1,
-              "chunked": false,
+              "failure": {
+                "cause": "engine_refused",
+                "detail": {
+                  "status": 400
+                },
+                "piece": null,
+                "pieces": null,
+                "retryable": false,
+                "stage": "send"
+              },
               "field_count": 2,
               "file_count": 1
             },

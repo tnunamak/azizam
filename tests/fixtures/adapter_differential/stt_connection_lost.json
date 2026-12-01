@@ -49,10 +49,10 @@
       "response": {
         "body": {
           "kind": "json",
-          "text": "{\"error\": {\"message\": \"STT backend dropped the connection.\", \"type\": \"api_error\", \"param\": null, \"code\": \"stt_backend_connection_lost\"}}"
+          "text": "{\"error\": {\"message\": \"STT backend dropped the connection.\", \"type\": \"api_error\", \"param\": null, \"code\": \"stt_backend_connection_lost\", \"cause\": \"engine_connection_lost\", \"stage\": \"read\", \"piece\": null, \"pieces\": null, \"retryable\": true}}"
         },
         "headers": {
-          "content-length": "136",
+          "content-length": "238",
           "content-type": "application/json"
         },
         "status": 502
@@ -391,7 +391,14 @@
           "metadata": {
             "stt": {
               "attempts_started": 1,
-              "chunked": false,
+              "failure": {
+                "cause": "engine_connection_lost",
+                "detail": {},
+                "piece": null,
+                "pieces": null,
+                "retryable": true,
+                "stage": "read"
+              },
               "field_count": 2,
               "file_count": 1
             },

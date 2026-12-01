@@ -1749,7 +1749,9 @@ class PassthroughContractTests(unittest.IsolatedAsyncioTestCase):
                     response = await proxy.proxy_stt_request(request, access_context())
 
                 # The whole-file request is an upstream attempt, so the receipt does not say "0 attempts".
-                self.assertEqual((finalized[0].metadata["stt"]["attempts_started"], finalized[0].metadata["stt"]["chunked"]), (1, False))
+                self.assertEqual(finalized[0].metadata["stt"]["attempts_started"], 1)
+                # A request that was never cut names no plan, no progress and no failure; the old "chunked" flag is gone.
+                self.assertTrue({"chunked", "plan", "progress", "failure"}.isdisjoint(finalized[0].metadata["stt"]))
                 self.assertNotIn("chunk_attempts", finalized[0].metadata["stt"])
                 self.assertEqual(response.status_code, 203)
                 self.assertEqual(response.body, b'{"text":"direct","segments":[]}')

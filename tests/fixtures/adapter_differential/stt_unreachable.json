@@ -49,10 +49,10 @@
       "response": {
         "body": {
           "kind": "json",
-          "text": "{\"error\": {\"message\": \"STT backend is unavailable.\", \"type\": \"api_error\", \"param\": null, \"code\": \"stt_backend_unavailable\"}}"
+          "text": "{\"error\": {\"message\": \"STT backend is unavailable.\", \"type\": \"api_error\", \"param\": null, \"code\": \"stt_backend_unavailable\", \"cause\": \"engine_unavailable\", \"stage\": \"send\", \"piece\": null, \"pieces\": null, \"retryable\": true}}"
         },
         "headers": {
-          "content-length": "124",
+          "content-length": "222",
           "content-type": "application/json"
         },
         "status": 502
@@ -391,7 +391,14 @@
           "metadata": {
             "stt": {
               "attempts_started": 1,
-              "chunked": false,
+              "failure": {
+                "cause": "engine_unavailable",
+                "detail": {},
+                "piece": null,
+                "pieces": null,
+                "retryable": true,
+                "stage": "send"
+              },
               "field_count": 2,
               "file_count": 1
             },
