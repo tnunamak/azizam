@@ -228,7 +228,7 @@ def test_an_engine_redirect_keeps_its_status_and_names_its_cause_whatever_its_bo
     """A redirect is not followed or passed on: the caller gets the cause in an error object, never the engine's words."""
     response, receipt = call(rig, replying(lambda request: httpx.Response(
         302, headers={"location": "http://elsewhere/"}, content=b"private upstream detail " + SECRET.encode())),
-        chunking={"enabled": False})
+        seconds=0.2)  # short: it goes to the engine whole
     error = body_error(response)
     assert response.status_code == 302 and (error["cause"], error["stage"], error["retryable"]) == ("engine_refused", "read", False)
     assert "location" not in response.headers and SECRET not in response.text and "private upstream" not in response.text
