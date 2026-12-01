@@ -632,7 +632,7 @@ def test_when_no_fallback_serves_the_request_the_journal_has_one_line_for_the_la
         case.doCleanups()
 
 
-def test_an_engine_error_followed_by_a_failed_cleanup_is_one_failure_the_cleanup_one(rig, capsys):
+def test_an_engine_error_followed_by_a_failed_cleanup_is_one_failure_the_engines_and_the_cleanup_is_logged(rig, capsys):
     real = stt_chunking._unlink_chunk_path
 
     def unlink(path):
@@ -640,11 +640,18 @@ def test_an_engine_error_followed_by_a_failed_cleanup_is_one_failure_the_cleanup
             raise OSError(errno.EIO, "x")
         real(path)
 
-    with patch.object(stt_chunking, "_unlink_chunk_path", unlink):
+    written = []
+    record = stt_failure.record_on_receipt
+    with patch.object(stt_chunking, "_unlink_chunk_path", unlink), \
+         patch.object(stt_failure, "record_on_receipt", side_effect=lambda stt, site, failure=None: (
+             written.append(failure and failure.cause), record(stt, site, failure))[1]):
         response, receipt = call(rig, at_piece(2, "after", _status(500)))
-    assert (response.status_code, body_error(response)["code"]) == (502, "stt_cleanup_failed")
-    [line] = journal(capsys)
-    assert "cause=cleanup_failed" in line and receipt.metadata["stt"]["failure"]["cause"] == "cleanup_failed"
+    out = capsys.readouterr().out
+    assert (response.status_code, body_error(response)["cause"]) == (500, "engine_refused")  # the engine's answer, as it was
+    assert receipt.metadata["stt"]["failure"]["cause"] == "engine_refused"
+    assert [cause for cause in written if cause] == ["engine_refused"]  # the failure is written once: the first cause wins
+    assert out.count("[stt] failed") == 1 and "cause=engine_refused" in out
+    assert "STT cleanup failed" in out  # the cleanup failure is in the log, and nowhere else
 
 
 # -- a native stream fails after its status line has gone out ------------------------------------------------------

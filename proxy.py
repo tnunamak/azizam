@@ -6805,7 +6805,9 @@ async def _stt_attempt(
                 if sys.exc_info()[0] is None:
                     site.at("cleanup")  # a failure in flight keeps the stage it happened in
                 await cleanup.aclose()
-                if cleanup.failed and sys.exc_info()[0] is None:
+                # A cleanup that fails after the request's own failure was named is only logged (as the cleanup itself
+                # already did): the first cause is the one the answer, the receipt and the journal keep.
+                if cleanup.failed and sys.exc_info()[0] is None and not (receipt.metadata.get("stt") or {}).get("failure"):
                     raise stt_chunking.SttCleanupFailure("STT cleanup failed")
 
     async with owner:
