@@ -6016,7 +6016,9 @@ async def _dispatch_stt_attempts(
                 resource_class=domain_rows.AUDIO, receipt=receipt,
             )
             if admission is not None:
-                return _stt_fail(receipt, stt_failure.RunSite(), admission, cause="engine_not_admitted", stage="send")
+                return await _stt_terminal_response(
+                    admission, receipt, status="rejected", reason="resource_admission_denied",
+                    cause="engine_not_admitted", stage="send", retryable=_stt_refusal_retryable(admission))
             try:
                 not_ready = None if model_unpeeked else await stt_chunking.await_with_cancellation(
                     _ensure_speech_service_ready(execution.service_id, label="STT engine"), deadline_at=deadline_at)
@@ -6050,7 +6052,11 @@ async def _dispatch_stt_attempts(
                     # service. Keep policy tied to the caller's original alias.
                     model_unpeeked = False
             else:
-                response = _stt_fail(receipt, stt_failure.RunSite(), not_ready, cause=_stt_not_ready_cause(not_ready), stage="send")
+                not_ready_cause = _stt_not_ready_cause(not_ready)
+                response = await _stt_terminal_response(
+                    not_ready, receipt, cause=not_ready_cause, stage="send",
+                    **({"status": "failed", "reason": "connect_error"} if not_ready_cause == "engine_unavailable"
+                       else {"status": "rejected", "reason": "resource_admission_denied"}))
                 reason = "start_failed"
             if reason is None:
                 break
@@ -6218,16 +6224,33 @@ def _stt_resource_limit_response(error: stt_chunking.SttResourceLimitExceeded, r
                     media_type="application/json")
 
 
+def _stt_refusal_retryable(response: Response) -> bool:
+    """Whether a refusal of the gateway's own (admission, availability) is a wait that sending again can outlast.
+
+    It is when the refusal says when to come back (``Retry-After``) and is not an operator's "off": a disabled kind of
+    work or resource, or a service the owner turned off, does not change by asking again.
+    """
+    if "retry-after" not in response.headers:
+        return False
+    try:
+        error = json.loads(response.body)["error"]
+        reasons = {item.get("code") for item in (error.get("decision") or {}).get("reasons", ())}
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return False
+    return error.get("reason") != "service_disabled" and not reasons & {"intent_disabled", "resource_class_disabled"}
+
+
 async def _stt_terminal_response(
     response: Response, receipt: RouteReceipt, *, status: str, reason: str,
     cause: str | None = None, error: BaseException | None = None, stage: str = "receive",
+    retryable: bool | None = None,
 ) -> Response:
     """Record a dispatcher failure that ends before any attempt owns the receipt.
 
     The failure is named by ``error`` (or ``cause``) at ``stage``: no audio has been processed yet, so by default it
-    happened in ``receive``.
+    happened in ``receive``. The receipt is saved here, so a request id in the journal always has one.
     """
-    response = _stt_fail(receipt, stt_failure.RunSite(), response, error=error, cause=cause, stage=stage)
+    response = _stt_fail(receipt, stt_failure.RunSite(), response, error=error, cause=cause, stage=stage, retryable=retryable)
     async with ReceiptLifecycleOwner(receipt) as owner:
         owner.report(status=status, reason=reason)
     return response
@@ -6479,13 +6502,16 @@ async def _stt_attempt(
     site = stt_failure.RunSite()  # where this request is: its stage, piece, plan and progress
     unavailable = None if model_unpeeked else (await asyncio.to_thread(_service_availability_response, execution.service_id, service_label=execution.service_id))
     if unavailable is not None:
-        return _stt_fail(receipt, site, unavailable, cause="engine_unavailable", stage="send")
+        return await _stt_terminal_response(
+            unavailable, receipt, status="rejected", reason="resource_admission_denied", cause="engine_unavailable",
+            stage="send", retryable=_stt_refusal_retryable(unavailable))
 
     owner = ReceiptLifecycleOwner(receipt)
     cleanup = stt_chunking.SttCleanupOwner()
     cancellation: Any | None = None
     cancellation_signalled = False
     cleanup_deferred = False  # a streamed response closes cleanup when its body ends
+    refused: tuple[str, str] | None = None  # (status, reason) the receipt closes as for a refusal before any piece went out
 
     def signal_cancellation() -> None:
         nonlocal cancellation_signalled
@@ -6494,7 +6520,7 @@ async def _stt_attempt(
             cancellation_registry().signal(receipt.request_id)
 
     async def execute() -> Response:
-        nonlocal execution, cleanup_deferred, started_at
+        nonlocal execution, cleanup_deferred, started_at, refused
         try:
             if "multipart/form-data" not in request.headers.get("content-type", ""):
                 return _stt_fail(receipt, site, openai_error_response(
@@ -6581,10 +6607,15 @@ async def _stt_attempt(
                     on_cancel=signal_cancellation,
                 )
                 if not_ready is not None:
-                    return not_ready
+                    not_ready_cause = _stt_not_ready_cause(not_ready)
+                    refused = (("failed", "connect_error") if not_ready_cause == "engine_unavailable"
+                               else ("rejected", "resource_admission_denied"))
+                    return _stt_fail(receipt, site, not_ready, cause=not_ready_cause, stage="send")
                 unavailable = (await asyncio.to_thread(_service_availability_response, execution.service_id, service_label=execution.service_id))
                 if unavailable is not None:
-                    return unavailable
+                    refused = ("rejected", "resource_admission_denied")
+                    return _stt_fail(receipt, site, unavailable, cause="engine_unavailable", stage="send",
+                                     retryable=_stt_refusal_retryable(unavailable))
                 if service_changed:
                     # Both gate operations are synchronous, so the transfer
                     # cannot interleave with another request's admission.
@@ -6830,7 +6861,10 @@ async def _stt_attempt(
             return _stt_fail(receipt, site, answer, error=error, cause=cause)
         if not cleanup_deferred:
             succeeded = stt_chunking.upstream_response_succeeded(response.status_code)
-            owner.report(status="succeeded" if succeeded else "failed", reason="completed" if succeeded else "failed")
+            if refused is not None:
+                owner.report(status=refused[0], reason=refused[1])
+            else:
+                owner.report(status="succeeded" if succeeded else "failed", reason="completed" if succeeded else "failed")
         return response
 
 

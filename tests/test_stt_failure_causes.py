@@ -524,35 +524,65 @@ def test_a_client_that_goes_away_is_a_cancelled_failure_with_no_body(rig, capsys
 
 # -- the dispatcher refuses before any piece goes out -------------------------------------------------------------
 
-def _refusal(code):
-    return Response(content=json.dumps({"error": {"message": "no", "type": "service_unavailable", "code": code}}),
-                    status_code=503, media_type="application/json")
+def _refusal(code, *, retry_after="5", **error):
+    headers = {"Retry-After": retry_after} if retry_after else {}
+    return Response(content=json.dumps({"error": {"message": "no", "type": "service_unavailable", "code": code, **error}}),
+                    status_code=503, media_type="application/json", headers=headers)
 
 
-def _answered(capsys, response, *, http, cause, stage, retryable):
+def _answered(rig, capsys, response, *, http, cause, stage, retryable, status="failed"):
+    """The answer, the one journal line and the saved receipt (a logged request id always has one) agree."""
     error = body_error(response)
     assert (response.status_code, error["code"]) == http
     assert (error["cause"], error["stage"], error["retryable"]) == (cause, stage, retryable)
     [line] = journal(capsys)
     assert f"cause={cause} stage={stage}" in line
+    [receipt] = rig.finalized
+    assert f"request_id={receipt.request_id} " in line
+    failure = receipt.metadata["stt"]["failure"]
+    assert (failure["cause"], failure["stage"], failure["retryable"]) == (cause, stage, retryable)
+    assert receipt.status == status
 
 
 def test_an_admission_refusal_names_the_engine_it_did_not_admit(rig, capsys):
     use_wire(rig, Engine())
     with patch.object(proxy, "_dispatch_admission_response", return_value=_refusal("capacity")):
         response = rig._post(list(FIELDS))
-    _answered(capsys, response, http=(503, "capacity"), cause="engine_not_admitted", stage="send", retryable=True)
+    _answered(rig, capsys, response, http=(503, "capacity"), cause="engine_not_admitted", stage="send", retryable=True,
+              status="rejected")
 
 
-@pytest.mark.parametrize("code,cause", [("backend_unavailable", "engine_unavailable"), ("lease_refused", "engine_not_admitted")])
-def test_a_final_readiness_refusal_is_named(rig, capsys, code, cause):
+def test_an_admission_refusal_that_the_operator_set_is_not_one_to_send_again(rig, capsys):
+    """A disabled kind of work is not a wait: nothing changes by asking again (the real admission, not a stand-in)."""
+    use_wire(rig, Engine())
+    with patch.object(proxy, "_effective_media_job_admission_cfg", return_value={"disabled_intents": ["speech.transcription"]}):
+        response = rig._post(list(FIELDS))
+    _answered(rig, capsys, response, http=(503, "resource_admission_denied"), cause="engine_not_admitted", stage="send",
+              retryable=False, status="rejected")
+
+
+@pytest.mark.parametrize("code,cause,status", [("backend_unavailable", "engine_unavailable", "failed"),
+                                               ("lease_refused", "engine_not_admitted", "rejected")])
+def test_a_final_readiness_refusal_is_named(rig, capsys, code, cause, status):
     async def not_ready(*args, **kwargs):
         return _refusal(code)
 
     use_wire(rig, Engine())
     with patch.object(proxy, "_ensure_speech_service_ready", not_ready):
         response = rig._post(list(FIELDS))
-    _answered(capsys, response, http=(503, code), cause=cause, stage="send", retryable=True)
+    _answered(rig, capsys, response, http=(503, code), cause=cause, stage="send", retryable=True, status=status)
+
+
+@pytest.mark.parametrize("code,cause,status", [("backend_unavailable", "engine_unavailable", "failed"),
+                                               ("lease_refused", "engine_not_admitted", "rejected")])
+def test_a_readiness_refusal_after_a_file_first_upload_is_named_too(rig, capsys, code, cause, status):
+    async def not_ready(*args, **kwargs):
+        return _refusal(code)
+
+    use_wire(rig, Engine())
+    with patch.object(proxy, "_ensure_speech_service_ready", not_ready):
+        response = rig._post(list(FIELDS), file_first=True)
+    _answered(rig, capsys, response, http=(503, code), cause=cause, stage="send", retryable=True, status=status)
 
 
 def test_a_readiness_wait_that_outlasts_the_deadline_is_a_deadline_at_send(rig, capsys):
@@ -563,14 +593,28 @@ def test_a_readiness_wait_that_outlasts_the_deadline_is_a_deadline_at_send(rig, 
     use_wire(rig, Engine())
     with patch.object(proxy, "_ensure_speech_service_ready", never):
         response = rig._post(list(FIELDS))
-    _answered(capsys, response, http=(504, "stt_request_deadline"), cause="deadline", stage="send", retryable=False)
+    _answered(rig, capsys, response, http=(504, "stt_request_deadline"), cause="deadline", stage="send",
+              retryable=False, status="timed_out")
 
 
-def test_a_service_the_operator_took_down_after_dispatch_is_named(rig, capsys):
+@pytest.mark.parametrize("first", [False, True], ids=["dispatched", "file first"])
+def test_a_service_the_operator_took_down_after_dispatch_is_named(rig, capsys, first):
     use_wire(rig, Engine())
-    with patch.object(proxy, "_service_availability_response", return_value=_refusal("backend_unavailable")):
+    with patch.object(proxy, "_service_availability_response",
+                      return_value=_refusal("backend_unavailable", retry_after="10", reason="service_disabled")):
+        response = rig._post(list(FIELDS), file_first=first)
+    # An operator's "off" is not a wait.
+    _answered(rig, capsys, response, http=(503, "backend_unavailable"), cause="engine_unavailable", stage="send",
+              retryable=False, status="rejected")
+
+
+def test_a_service_in_maintenance_is_a_wait_and_can_be_sent_again(rig, capsys):
+    use_wire(rig, Engine())
+    with patch.object(proxy, "_service_availability_response",
+                      return_value=_refusal("backend_unavailable", retry_after="10", reason="service_maintenance")):
         response = rig._post(list(FIELDS))
-    _answered(capsys, response, http=(503, "backend_unavailable"), cause="engine_unavailable", stage="send", retryable=True)
+    _answered(rig, capsys, response, http=(503, "backend_unavailable"), cause="engine_unavailable", stage="send",
+              retryable=True, status="rejected")
 
 
 def test_a_full_cancellation_registry_is_a_busy_failure(rig, capsys):
@@ -581,7 +625,7 @@ def test_a_full_cancellation_registry_is_a_busy_failure(rig, capsys):
     use_wire(rig, Engine())
     with patch.object(proxy, "cancellation_registry", return_value=Full()):
         response = rig._post(list(FIELDS))
-    _answered(capsys, response, http=(503, "stt_cancellation_capacity"), cause="capacity_busy", stage="receive", retryable=True)
+    _answered(rig, capsys, response, http=(503, "stt_cancellation_capacity"), cause="capacity_busy", stage="receive", retryable=True)
 
 
 def test_a_request_whose_deadline_passed_before_any_work_is_a_deadline_failure(rig, capsys):
