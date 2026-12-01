@@ -660,7 +660,8 @@ def test_a_service_with_invalid_limits_is_the_same_refusal_whichever_door_it_cam
         with patch.object(proxy, "_stt_execution_snapshot", side_effect=refusal):
             return await proxy.proxy_stt_request(request, proxy.NO_AUTH_CONTEXT)
 
-    response = asyncio.run(scenario())
+    answer = asyncio.run(scenario())
+    response = httpx.Response(answer.status_code, content=answer.body)
     _answered(rig, capsys, response, http=(503, "stt_configuration_invalid"), cause="configuration_refused",
               stage="receive", retryable=False)
 
