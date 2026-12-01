@@ -301,7 +301,7 @@ def _raise(error):
 
 @pytest.mark.parametrize("answer,cause,stage,detail", [
     (lambda request: httpx.Response(400, json={"error": "no"}), "engine_refused", "read", {"status": 400}),
-    (_raise(httpx.ReadTimeout("slow")), "engine_timeout", "send", {}),
+    (_raise(httpx.ReadTimeout("slow")), "engine_timeout", "read", {}),
     (lambda request: httpx.Response(200, content=b"not json"), "invalid_backend_payload", "read", {}),
 ], ids=["refused", "timeout", "not json"])
 def test_a_voice_reference_that_cannot_be_transcribed_names_its_cause(tmp_path, fake_upstreams, capsys, answer, cause, stage, detail):

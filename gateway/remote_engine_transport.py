@@ -10,7 +10,7 @@ import httpcore
 
 from gateway import engine_check, engine_egress
 from gateway.engine_protocol.errors import TransportFailure
-from gateway.engine_protocol.transport import _HttpxResponse
+from gateway.engine_protocol.transport import BodySent, _HttpxResponse
 from gateway.remote_engine import origin, refused
 from gateway.remote_engine_budget import GuardedStream
 
@@ -93,6 +93,8 @@ class RemoteNetworkTransport:
         try:
             built = client.build_request(request.method, request.url, headers={**request.headers, 'accept-encoding': 'identity'},
                                          content=request.body)
+            if request.body_sent is not None:
+                BodySent.attach(built, request.body_sent)  # said when the body is written on the connection made just above
             response = await client.send(built, stream=True)
             if 'transfer-encoding' in response.headers:
                 # Refuse transfer encodings rather than leave trailer headers

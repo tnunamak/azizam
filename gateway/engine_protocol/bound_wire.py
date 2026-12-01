@@ -27,7 +27,7 @@ import httpx
 
 from gateway import engine_egress
 from gateway.engine_protocol.errors import TransportFailure
-from gateway.engine_protocol.transport import WireRequest
+from gateway.engine_protocol.transport import BodySent, WireRequest
 from gateway.engine_protocol.types import Connection, Timeouts
 
 # Headers httpx writes itself from the request: the guarded transport rebuilds them (host, length) or sets them (the
@@ -93,8 +93,12 @@ class _GuardedHttpx(httpx.AsyncBaseTransport):
         wait = request.extensions.get("timeout") or {}
         timeouts = Timeouts(connect_s=wait.get("connect") or Timeouts.connect_s, first_byte_s=wait.get("read") or Timeouts.first_byte_s)
         headers = {name.lower(): value for name, value in request.headers.items() if name.lower() not in _WRITTEN_BY_THE_WIRE}
+        # The body is read whole here and sent later, over a connection made (and checked) below: the caller's "the body
+        # is out" is passed on to that send, not said now.
+        stream = request.stream
+        body_sent = stream.detach() if isinstance(stream, BodySent) else None
         body = await request.aread()
-        response = await self._bound.send(WireRequest(request.method, str(request.url), headers, body or None), timeouts)
+        response = await self._bound.send(WireRequest(request.method, str(request.url), headers, body or None, body_sent), timeouts)
         if response.headers.get("content-encoding", "identity").strip().lower() not in ("", "identity"):
             await response.aclose()
             raise TransportFailure("aborted", "The engine compressed its answer although Azizam asked for none. Azizam refuses it.")
