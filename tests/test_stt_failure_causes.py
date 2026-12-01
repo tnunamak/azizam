@@ -243,6 +243,9 @@ class _NeverAnswers:
     async def wait(self):
         return self.returncode
 
+    def close(self):
+        self.closed = True
+
 
 def test_a_media_tool_that_runs_too_long_is_a_media_tool_timeout(rig, capsys):
     async def start(argv, **kwargs):
