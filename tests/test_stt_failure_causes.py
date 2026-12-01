@@ -27,6 +27,7 @@ import proxy
 from gateway import off_loop_spawn, problem_reports, stt_chunking, stt_failure
 from gateway.backends.cancellation import CancellationRegistry, CancellationRegistryFull
 from tests.speech_tier_helpers import SttCase, _multipart, _wav_bytes
+from tests.support.access import access_context
 
 SECONDS = 0.9
 FIELDS = [("model", "stt-fast"), ("prompt", "never-in-a-log-or-a-body")]
@@ -522,6 +523,28 @@ def test_a_client_that_goes_away_is_a_cancelled_failure_with_no_body(rig, capsys
     assert receipt.status == "cancelled" and len(journal(capsys)) == 1
 
 
+def post_file_first(rig, fields):
+    """Post a recording whose ``model`` field comes after the audio, delivered in small messages: the dispatcher cannot
+    read the model before it has the whole body, so the attempt itself learns it (the "file first" path)."""
+    body, ctype = _multipart(fields, _wav_bytes(16000, 1, 1.5), file_first=True)
+    messages = [{"type": "http.request", "body": body[index:index + 1000], "more_body": index + 1000 < len(body)}
+                for index in range(0, len(body), 1000)]
+
+    async def receive():
+        if messages:
+            return messages.pop(0)
+        await asyncio.Future()
+
+    async def scenario():
+        request = Request({"type": "http", "method": "POST", "path": "/v1/audio/transcriptions",
+                           "headers": [(b"content-type", ctype.encode())]}, receive)
+        return await proxy._dispatch_selected_stt_route(request, access_context(), operation="transcriptions")
+
+    with patch.object(proxy.speech_stream, "PEEK_LIMIT_BYTES", 500):  # the model is past what the dispatcher looks at
+        response = asyncio.run(scenario())
+    return httpx.Response(response.status_code, content=response.body, headers=dict(response.headers))
+
+
 # -- the dispatcher refuses before any piece goes out -------------------------------------------------------------
 
 def _refusal(code, *, retry_after="5", **error):
@@ -581,7 +604,7 @@ def test_a_readiness_refusal_after_a_file_first_upload_is_named_too(rig, capsys,
 
     use_wire(rig, Engine())
     with patch.object(proxy, "_ensure_speech_service_ready", not_ready):
-        response = rig._post(list(FIELDS), file_first=True)
+        response = post_file_first(rig, list(FIELDS))
     _answered(rig, capsys, response, http=(503, code), cause=cause, stage="send", retryable=True, status=status)
 
 
@@ -602,7 +625,7 @@ def test_a_service_the_operator_took_down_after_dispatch_is_named(rig, capsys, f
     use_wire(rig, Engine())
     with patch.object(proxy, "_service_availability_response",
                       return_value=_refusal("backend_unavailable", retry_after="10", reason="service_disabled")):
-        response = rig._post(list(FIELDS), file_first=first)
+        response = post_file_first(rig, list(FIELDS)) if first else rig._post(list(FIELDS))
     # An operator's "off" is not a wait.
     _answered(rig, capsys, response, http=(503, "backend_unavailable"), cause="engine_unavailable", stage="send",
               retryable=False, status="rejected")
@@ -615,6 +638,47 @@ def test_a_service_in_maintenance_is_a_wait_and_can_be_sent_again(rig, capsys):
         response = rig._post(list(FIELDS))
     _answered(rig, capsys, response, http=(503, "backend_unavailable"), cause="engine_unavailable", stage="send",
               retryable=True, status="rejected")
+
+
+def test_a_service_with_no_address_is_a_configuration_refusal_before_anything_is_read(rig, capsys):
+    """The model name is not read yet here: the refusal is the same one the request gets when the model arrives later."""
+    use_wire(rig, Engine())
+    refusal = stt_chunking.SttNotConfigured("The STT service 'stt' is not configured.")
+    with patch.object(proxy, "_stt_execution_snapshot", side_effect=refusal):
+        response = rig._post(list(FIELDS))
+    _answered(rig, capsys, response, http=(503, "stt_not_configured"), cause="configuration_refused", stage="receive",
+              retryable=False)
+
+
+def test_a_service_with_invalid_limits_is_the_same_refusal_whichever_door_it_came_through(rig, capsys):
+    refusal = stt_chunking.SttConfigurationError("STT chunking configuration must be an object")
+
+    async def scenario():
+        body, ctype = _multipart(list(FIELDS), b"audio")
+        request = Request({"type": "http", "method": "POST", "path": "/v1/audio/transcriptions",
+                           "headers": [(b"content-type", ctype.encode())]}, lambda: asyncio.sleep(0))
+        with patch.object(proxy, "_stt_execution_snapshot", side_effect=refusal):
+            return await proxy.proxy_stt_request(request, proxy.NO_AUTH_CONTEXT)
+
+    response = asyncio.run(scenario())
+    _answered(rig, capsys, response, http=(503, "stt_configuration_invalid"), cause="configuration_refused",
+              stage="receive", retryable=False)
+
+
+def test_a_file_first_upload_the_plan_denies_is_rejected_not_failed_and_keeps_its_access_code(rig, capsys):
+    class Decision:
+        code, side, sources = "not_in_access_plan", "person", ()
+
+        def __init__(self, denied):
+            self.denied = denied
+            self.reasons = ["target policy denied"] if denied else []
+
+    use_wire(rig, Engine())
+    with patch.object(proxy, "_apply_selected_stt_policy", side_effect=lambda receipt, _auth, **_: Decision(receipt.backend == "stt-nemotron")):
+        response = post_file_first(rig, [("model", "stt-fast")])
+    assert (response.status_code, body_error(response)["code"]) == (403, "not_in_access_plan")
+    [receipt] = rig.finalized
+    assert receipt.status == "rejected" and "failure" not in receipt.metadata.get("stt", {}) and journal(capsys) == []
 
 
 def test_a_full_cancellation_registry_is_a_busy_failure(rig, capsys):

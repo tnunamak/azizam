@@ -5711,6 +5711,17 @@ def _stt_configuration_refusal(error: stt_chunking.SttConfigurationError) -> Res
     return _stt_error("The selected STT service has invalid execution limits.", status_code=503, code="stt_configuration_invalid")
 
 
+async def _stt_configuration_refused(
+    request: Request, auth_context: AuthContext, operation: str, error: stt_chunking.SttConfigurationError,
+    *, receipt: RouteReceipt | None = None, service_id: str | None = None,
+) -> Response:
+    """``_stt_configuration_refusal`` for a request that has no service to open a receipt for yet: the same cause and
+    answer as when the refusal comes later (``_stt_fail`` with the error), and the receipt is saved here."""
+    receipt = receipt or _stt_receipt(request=request, auth_context=auth_context, operation=operation,
+                                      service_id=service_id or "stt")
+    return await _stt_terminal_response(_stt_configuration_refusal(error), receipt, status="failed", reason="failed", error=error)
+
+
 _SAFE_STT_RECEIPT_INPUTS = frozenset(
     {
         "file",
@@ -5965,7 +5976,7 @@ async def _dispatch_stt_attempts(
     try:
         execution = _stt_execution_snapshot(operation, selected_service)
     except stt_chunking.SttConfigurationError as error:
-        return _stt_configuration_refusal(error)
+        return await _stt_configuration_refused(request, auth_context, operation, error, service_id=selected_service)
     if execution is None:
         # No service can be dispatched. Preserve the generic route gate for
         # this no-target case; once a target exists, policy always uses its id.
@@ -6488,7 +6499,7 @@ async def _stt_attempt(
         try:
             execution = _stt_execution_snapshot(operation)
         except stt_chunking.SttConfigurationError as error:
-            return _stt_configuration_refusal(error)
+            return await _stt_configuration_refused(request, auth_context, operation, error, receipt=route_receipt)
     else:
         execution = execution_snapshot
     if execution is None:
@@ -6574,6 +6585,7 @@ async def _stt_attempt(
                     model=model_resolution.alias.engine if model_resolution.alias is not None else None,
                     requested_model=requested_model)
                 if decision is not None and decision.denied:
+                    refused = ("rejected", "policy_denied")  # denied by the plan, not failed: the access code is kept
                     return _policy_denied_response(decision)
                 if service_changed:
                     try:
