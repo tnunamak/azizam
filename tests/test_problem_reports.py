@@ -89,8 +89,8 @@ def test_a_caller_that_is_the_gateway_itself_is_not_capped_by_the_hourly_limit(t
     """The cap is for an app that floods the store with its own words; the gateway's own bugs fold by fingerprint."""
     svc, _ = make(tmp_path, limit=1)
     gateway = Caller(app_id="gateway", app_name="Azizam gateway", person_id=None, internal=True)
-    for number in range(3):
-        failure = {"tool": "stt", "target": "stt.transcribe", "code": "internal_error", "error": f"Error{number} at x.py"}
+    for name in ("KeyError", "ValueError", "TypeError"):
+        failure = {"tool": "stt", "target": "stt.transcribe", "code": "internal_error", "error": f"{name} at x.py"}
         svc.note_failure(gateway, failure)
         run(svc.submit(gateway, {"summary": "A bug.", "target": "stt.transcribe"}))
     assert len(svc.list()) == 3
