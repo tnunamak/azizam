@@ -894,6 +894,7 @@ def test_a_stream_the_caller_closes_is_recorded_as_cancelled_before_it_is_torn_d
 
     receipt = asyncio.run(scenario())
     assert receipt.metadata["stt"]["failure"]["cause"] == "cancelled" and len(journal(capsys)) == 1
+    assert receipt.status == "cancelled"  # the cause and the status agree: the client closed it, nothing failed
 
 
 # -- the incident for a bug: the real store, off the event loop ----------------------------------------------------

@@ -210,7 +210,8 @@ class NativeSttLifecycleTests(SttCase):
             self.assertEqual(await anext(response.body_iterator), b"partial\n\n")
             await response.body_iterator.aclose()
             self.assertTrue(self.registry.is_cancelled(self.receipt.request_id))
-            self.assert_terminal(stream, "failed")
+            # A body the client closed is a cancellation, not a failure (the receipt has a status for it).
+            self.assert_terminal(stream, "cancelled")
         asyncio.run(scenario())
 
     def _cancel_pending_read(self, mode):

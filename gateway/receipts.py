@@ -951,7 +951,8 @@ class ReceiptLifecycleOwner:
         if self._beat is not None:
             self._beat.cancel()  # a beat already in the thread finds the receipt closed and writes nothing
             self._beat = None
-        if isinstance(exc, asyncio.CancelledError):
+        # A stream its consumer closed early (the client went away) ends in GeneratorExit: a cancellation, not a failure.
+        if isinstance(exc, (asyncio.CancelledError, GeneratorExit)):
             await run_receipt_write(self._close, "cancelled", "cancelled")
         elif exc is not None:
             await run_receipt_write(self._close, "failed", "internal_error")
