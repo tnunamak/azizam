@@ -1921,13 +1921,14 @@ class PassthroughContractTests(unittest.IsolatedAsyncioTestCase):
                     response = await proxy.proxy_stt_request(request, access_context())
 
                 self.assertEqual(response.status_code, status)
-                if status >= 400:
-                    # an engine's error reply is not relayed, its words or its headers (decision D44)
+                if status >= 300:
+                    # an engine's error reply is not relayed, its words or its headers (decision D44); a redirect is not
+                    # followed or relayed either (it keeps its status, and the error object names the cause)
                     self.assertNotIn(b"decoded", response.body)
                     self.assertNotIn("x-safe", response.headers)
                     for header in ("content-encoding", "etag", "digest"):
                         self.assertNotIn(header, response.headers)
-                    self.assertEqual(json.loads(response.body)["error"]["message"], "The engine failed while handling the request.")
+                    self.assertEqual(json.loads(response.body)["error"]["message"], "The engine failed while handling the request." if status >= 500 else "The engine rejected the request.")
                     continue
                 self.assertEqual(response.body, decoded)
                 self.assertEqual(response.headers["x-safe"], "retained")
