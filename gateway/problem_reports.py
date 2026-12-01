@@ -248,11 +248,13 @@ class ProblemReports:
             context["latest_summary"] = fields["summary"]  # the first summary stays on the row; this one is kept here
             basis = f"-|{target}|{fields['category']}|{_normal(fields['summary'], 120)}"
         fingerprint = hashlib.sha256(basis.encode("utf-8")).hexdigest()
-        row, event = self._upsert(fingerprint, fields, caller, context, tool=tool, target=target, code=code,
-                                  error=error, engine=job.get("engine"), keep_summary=not (code or error))
+        # The database writes are blocking: they run on a worker thread, not on the event loop that serves requests.
+        row, event = await asyncio.to_thread(
+            self._upsert, fingerprint, fields, caller, context, tool=tool, target=target, code=code,
+            error=error, engine=job.get("engine"), keep_summary=not (code or error))
         if event:
             await self._notify(row, event)
-            row = self.get(row["id"]) or row
+            row = await asyncio.to_thread(self.get, row["id"]) or row
         return {"status": "recorded", "report_id": row["id"], "duplicate": row["count"] > 1, "count": row["count"],
                 "known_workaround": row["operator_workaround"],
                 "note": ("The operator has been told. Use `known_workaround` if it is set." if row["operator_workaround"]
