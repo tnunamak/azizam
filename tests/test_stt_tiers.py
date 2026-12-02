@@ -871,11 +871,11 @@ class SttMidFileFallbackTests(SttCase):
 
         primary_files = [
             [body for name, filename, body in parts(request) if name == "file"]
-            for request in seen[:2]
+            for request in seen[:4]
         ]
-        self.assertEqual(primary_files, [[b"RIFFchunk"], [b"RIFFchunk"]])
+        self.assertEqual(primary_files, [[b"RIFFchunk"]] * 4)  # the part that failed went again as the same file
 
-        replay = parts(seen[2])
+        replay = parts(seen[4])
         replayed_files = [
             (filename, body) for name, filename, body in replay if name == "file"
         ]

@@ -25,7 +25,7 @@ import proxy
 from tests.registry_test_helpers import seed_registry_document
 from tests.support.access import access_context
 from tests.support.stt_pcm import pcm_bytes, planning_pcm, write_pcm
-from gateway import stt_chunking
+from gateway import stt_chunking, stt_failure
 from gateway import client_errors
 from gateway import service_registry
 from gateway.backends.cancellation import CancellationRegistry
@@ -1020,7 +1020,7 @@ class ChunkExecutionTests(unittest.IsolatedAsyncioTestCase):
                 planning_pcm(75, [20.0, 40.0, 60.0]),
                 patch.object(stt_chunking, "extract_segment", new=AsyncMock(side_effect=extract)),
             ):
-                with self.assertRaises(stt_chunking.SttChunkAttemptError):
+                with patch.object(stt_failure, "RETRY_DELAYS_S", (0, 0)), self.assertRaises(stt_chunking.SttChunkAttemptError):
                     await stt_chunking.execute_chunking(
                         source_path=source,
                         source_stem="source",
@@ -1031,7 +1031,9 @@ class ChunkExecutionTests(unittest.IsolatedAsyncioTestCase):
                         deadline_at=asyncio.get_running_loop().time() + 10,
                         on_cancel=None,
                     )
-            self.assertEqual(attempts, ["source.chunk000.wav", "source.chunk001.wav"])
+            # The part that failed went again (three tries, the engine being refused before any audio went out); the
+            # whole upload never did.
+            self.assertEqual(attempts, ["source.chunk000.wav"] + ["source.chunk001.wav"] * 3)
             self.assertFalse(any(root.glob("segment-*.wav")))
 
 
