@@ -76,8 +76,9 @@ def test_the_reader_reads_both_signals_with_the_one_meminfo_reader(monkeypatch):
     _memory(monkeypatch, 17.0, 4.9)
     reading = stt_failure.read_memory()
     assert reading.avg10 == 17.0 and reading.available_gib == pytest.approx(4.9, abs=0.001)
-    _memory(monkeypatch, None, None)
-    assert stt_failure.read_memory() == Reading(None, None)
+    assert reading.total_gib == pytest.approx(TOTAL, abs=0.001)
+    _memory(monkeypatch, None, None, None)
+    assert stt_failure.read_memory() == Reading(None, None, None)
 
 
 def test_a_kill_is_read_as_memory_when_either_signal_says_short_and_the_two_rules_agree(monkeypatch):
