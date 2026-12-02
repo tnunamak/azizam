@@ -325,10 +325,12 @@ def test_a_whole_file_check_that_cannot_decode_the_file_is_a_decode_failure(rig,
 
 def test_a_child_killed_while_memory_is_short_is_a_low_memory_failure(rig, capsys):
     with patch.object(off_loop_spawn, "start", FaultingMedia("extract", 2, MEDIA_FAULTS["killed"])), \
-         patch.object(stt_failure, "memory_pressure_avg10", return_value=90.0):
+         patch.object(stt_failure, "killed_for_memory", return_value=True):
+        # (The rule itself is tested in test_stt_memory_short.py: with pressure high from the start the request would be
+        # refused or held before any part is cut.)
         response, receipt = call(rig)
     check(capsys, response, receipt, http=ATTEMPT, cause="low_memory", stage="extract", piece=2,
-          pieces=receipt.metadata["stt"]["plan"]["pieces"], retryable=False, detail={"signal": "SIGKILL", "psi_avg10": 90.0, "mem_available_gib": 64.0})
+          pieces=receipt.metadata["stt"]["plan"]["pieces"], retryable=False, detail={"signal": "SIGKILL", **CALM})
 
 
 class _NeverAnswers:
