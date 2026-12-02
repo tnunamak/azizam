@@ -593,6 +593,20 @@ class TestStoreLifecycle(_StoreCase):
         self.assertIsNone(media_jobs.get_by_request_id("nope", path=self.db))
 
 
+def test_error_info_preserves_explicit_nonretryable_upstream_response():
+    info = {"error_code": "upstream_rejected", "error_category": "upstream",
+            "retryable": False, "upstream_http_status": 422}
+    assert media_jobs.validate_error_info(info) == info
+
+
+class TestErrorInfoValidation(unittest.TestCase):
+    def test_local_timeout_has_no_upstream_status(self):
+        info = {"error_code": "deadline", "error_category": "timeout", "retryable": True}
+        self.assertIsNone(media_jobs.validate_error_info(info)["upstream_http_status"])
+        with self.assertRaisesRegex(ValueError, "must be an HTTP status of an upstream failure"):
+            media_jobs.validate_error_info({**info, "upstream_http_status": 504})
+
+
 class TestStatusTransitions(_StoreCase):
     def test_queued_to_running_to_succeeded(self) -> None:
         job = media_jobs.create(_make_job(), path=self.db)
