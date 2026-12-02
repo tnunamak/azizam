@@ -335,6 +335,7 @@ def test_the_start_up_step_upgrades_the_stored_record_once_and_not_a_changed_one
 # -- the declared maximum holds in each mode ---------------------------------------------------------------------------
 
 def _nemotron(root, **overrides):
+    root.mkdir(parents=True, exist_ok=True)
     chunking = {**LIVE_NEMOTRON, "max_segment_seconds": 360, "spool_dir": str(root.parent), "min_free_bytes": 1,
                 "max_decoded_bytes": 64 * 1024 * 1024, "max_input_bytes": 64 * 1024 * 1024, "global_concurrency": 2,
                 "max_sample_rate": 16_000, "max_channels": 2, **overrides}
@@ -372,14 +373,14 @@ def test_chunked_mode_cuts_a_long_recording_into_parts_of_at_most_the_declared_m
 
 
 def _guard(config, seconds, *, streaming, fields):
+    root = config.spool_dir.parent / "w"  # the request's own directory inside the spool (``_nemotron`` made it)
+
     async def scenario():
-        with tempfile.TemporaryDirectory() as temp_dir:
-            root = Path(temp_dir)
-            with patch.object(stt_chunking, "probe_audio", new=AsyncMock(return_value=stt_chunking.ProbedAudio(seconds, 16000, 1))), \
-                    planning_pcm(seconds):
-                await stt_chunking.guard_uncut_uploads(
-                    [root / "upload.wav"], config=config, cancellation_waiters=(), streaming=streaming, fields=fields,
-                    deadline_at=asyncio.get_running_loop().time() + 60, on_cancel=None)
+        with patch.object(stt_chunking, "probe_audio", new=AsyncMock(return_value=stt_chunking.ProbedAudio(seconds, 16000, 1))), \
+                planning_pcm(seconds):
+            await stt_chunking.guard_uncut_uploads(
+                [root / "upload.wav"], config=config, cancellation_waiters=(), streaming=streaming, fields=fields,
+                deadline_at=asyncio.get_running_loop().time() + 60, on_cancel=None)
 
     return asyncio.run(scenario())
 
