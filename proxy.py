@@ -6532,6 +6532,7 @@ async def _stt_attempt(
         if decision is not None and decision.denied:
             return _policy_denied_response(decision)
     site = stt_failure.RunSite()  # where this request is: its stage, piece, plan and progress
+    site.request_id = receipt.request_id
     unavailable = None if model_unpeeked else (await asyncio.to_thread(_service_availability_response, execution.service_id, service_label=execution.service_id))
     if unavailable is not None:
         return await _stt_terminal_response(

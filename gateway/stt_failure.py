@@ -123,6 +123,29 @@ def advice_sentence(cause: str, retryable: bool) -> str | None:
     return _CATALOG.retry_advice if retryable and cause in _CATALOG.transient_causes else None
 
 
+# -- sending one part again ---------------------------------------------------------------------------------------
+
+# A part gets at most MAX_TRIES_PER_PART tries (the first and two more, after these waits), and a request at most
+# MAX_RETRIES_PER_REQUEST parts sent again in all.
+RETRY_DELAYS_S = (0.5, 2.0)
+MAX_TRIES_PER_PART = len(RETRY_DELAYS_S) + 1
+MAX_RETRIES_PER_REQUEST = 6
+# The causes of a failure after the body went out that a local engine's restart or a busy moment can clear.
+_TRANSIENT_AFTER_SEND = frozenset({"engine_connection_lost", "engine_timeout", "engine_unavailable"})
+
+
+def may_retry(failure: "Failure", *, engine_is_priced: bool) -> bool:
+    """Whether sending the same part again is safe. A failure before the body went out is retried when its cause
+    allows it. A failure after it is retried only for a transient cause on an engine that costs nothing: the engine
+    may have done the work, and a priced engine could charge twice. Memory is never retried here, and an engine's own
+    error answer is not either (the dispatcher's fallback handles it)."""
+    if failure.cause in ("low_memory", "deadline", "cancelled"):
+        return False
+    if failure.stage == "read":
+        return failure.cause in _TRANSIENT_AFTER_SEND and not engine_is_priced
+    return failure.retryable
+
+
 # -- where a request is -------------------------------------------------------------------------------------------
 
 
@@ -133,7 +156,7 @@ class RunSite:
     ``seconds_done`` count the pieces whose reply was accepted.
     """
 
-    __slots__ = ("stage", "piece", "pieces", "target_s", "total_s", "pieces_done", "seconds_done")
+    __slots__ = ("stage", "piece", "pieces", "target_s", "total_s", "pieces_done", "seconds_done", "retries", "request_id")
 
     def __init__(self) -> None:
         self.stage = "receive"
@@ -143,6 +166,8 @@ class RunSite:
         self.total_s: float | None = None
         self.pieces_done = 0
         self.seconds_done = 0.0
+        self.retries = 0  # parts sent again after a failure that was safe to send again, over the whole request
+        self.request_id: str | None = None  # names the request in the journal line of a part sent again
 
     def at(self, stage: str, piece: int | None = None) -> None:
         if stage not in STAGES:
@@ -159,7 +184,12 @@ class RunSite:
     def unplanned(self) -> None:
         """The cut was given up (the whole recording goes in one request): there is no plan to report."""
         self.piece = self.pieces = self.target_s = self.total_s = None
-        self.pieces_done, self.seconds_done = 0, 0.0
+        self.pieces_done, self.seconds_done, self.retries = 0, 0.0, 0
+
+    def retried(self, failure: "Failure", attempt: int) -> None:
+        """Count one part sent again (``attempt`` is the try that is about to start) and say so in the journal."""
+        self.retries += 1
+        print(failure.retry_log_line(self.request_id or "-", attempt), flush=True)
 
     def piece_done(self, seconds: float) -> None:
         self.pieces_done += 1
@@ -172,7 +202,8 @@ class RunSite:
         return {
             "plan": {"pieces": self.pieces, "target_s": self.target_s,
                      **({"total_s": round(self.total_s, 3)} if self.total_s is not None else {})},
-            "progress": {"pieces_done": self.pieces_done, "seconds_done": round(self.seconds_done, 3)},
+            "progress": {"pieces_done": self.pieces_done, "seconds_done": round(self.seconds_done, 3),
+                         **({"retries": self.retries} if self.retries else {})},
         }
 
 
@@ -219,6 +250,12 @@ class Failure:
         error = {"message": person_sentence(self.cause), "type": "server_error", "param": None,
                  "code": "stt_stream_failed", **self.body_fields()}
         return b"data: " + json.dumps({"type": "error", "error": error}, separators=(",", ":")).encode() + b"\n\n"
+
+    def retry_log_line(self, request_id: str, attempt: int) -> str:
+        """The journal line for a part sent again: the cause of the failed try and the number of the next try."""
+        piece = f" piece={self.piece if self.piece is not None else '-'}/{self.pieces}" if self.pieces else ""
+        return (f"[stt] retrying request_id={request_id} cause={self.cause} stage={self.stage}{piece} "
+                f"try={attempt}/{MAX_TRIES_PER_PART}")
 
     def log_line(self, request_id: str) -> str:
         parts = [f"[stt] failed request_id={request_id} cause={self.cause} stage={self.stage}"]
@@ -538,6 +575,9 @@ def reader_facts(stt: Mapping[str, Any], *, owner: bool) -> dict[str, Any]:
         out["position"] = position
     if owner:
         out["failure"].update({**failure, "owner": owner_sentence(failure["cause"]), "where": where_sentence(failure)})
+        sent_again = facts.get("progress", {}).get("retries")
+        if sent_again:
+            out["failure"]["retried"] = f"It sent a part again {sent_again} {'time' if sent_again == 1 else 'times'}."
         out.update({name: facts[name] for name in ("plan", "progress") if name in facts})
     return out
 
@@ -557,6 +597,9 @@ def sanitize_receipt_facts(stt: Mapping[str, Any]) -> dict[str, Any]:
         plan_total = out["plan"].get("total_s")
         if progress["pieces_done"] <= out["plan"]["pieces"] and (plan_total is None or progress["seconds_done"] <= plan_total + 1):
             out["progress"] = {"pieces_done": progress["pieces_done"], "seconds_done": progress["seconds_done"]}
+            retries = progress.get("retries")
+            if type(retries) is int and 0 < retries <= MAX_RETRIES_PER_REQUEST:
+                out["progress"]["retries"] = retries
     if isinstance(failure, Mapping) and failure.get("cause") in CAUSES and failure.get("stage") in STAGES \
             and isinstance(failure.get("retryable"), bool):
         piece, pieces = failure.get("piece"), failure.get("pieces")

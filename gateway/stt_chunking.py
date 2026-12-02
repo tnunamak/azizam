@@ -1745,6 +1745,7 @@ async def _execute_chunking(
     payloads: list[Mapping[str, Any]] = []
     verbose = _wants_verbose(fields)
     attempts_started = 0
+    priced = engine_is_priced(config)
     site.planned(len(segments), config.target_seconds, total_s=segments[-1][1])
     for index, (start, end) in enumerate(segments):
         site.at("extract", index + 1)
@@ -1782,26 +1783,22 @@ async def _execute_chunking(
             attempts_started += 1
             if on_attempt_started is not None:
                 on_attempt_started(attempts_started)
-            site.at("send")
-            try:
-                response = await post_file(chunk_path, f"{source_stem}.chunk{index:03d}.wav")
-            except (
-                asyncio.CancelledError,
-                SttCancelled,
-                SttDeadlineExceeded,
-                SttBackendTimeout,
-                SttBackendUnavailable,
-            ):
-                raise
-            except SttExecutionError as error:
-                raise SttChunkAttemptError("STT chunk request failed", **stt_failure.adopt(error)) from error
-            except OSError as error:
-                # The piece's own file could not be read (or opened) while it was sent: a file cause, not the engine's.
-                raise SttChunkAttemptError("STT chunk file could not be read",
-                                           **stt_failure.adopt(error, stage=site.stage)) from error
-            except Exception as error:
-                # Anything else is a bug: it names its class and place, never its text.
-                raise SttChunkAttemptError("STT chunk request failed", **stt_failure.adopt(error)) from error
+            response = None
+            for part_try in range(1, stt_failure.MAX_TRIES_PER_PART + 1):
+                site.at("send")
+                try:
+                    response = await _send_part(post_file, chunk_path, f"{source_stem}.chunk{index:03d}.wav", site)
+                    break
+                except (SttBackendTimeout, SttBackendUnavailable, SttChunkAttemptError) as error:
+                    failure = stt_failure.classify(error, site)
+                    if (part_try == stt_failure.MAX_TRIES_PER_PART or site.retries >= stt_failure.MAX_RETRIES_PER_REQUEST
+                            or not stt_failure.may_retry(failure, engine_is_priced=priced)):
+                        raise
+                    site.retried(failure, part_try + 1)
+                    # The wait ends at the request's deadline or its cancellation, whichever comes first.
+                    await await_with_cancellation(
+                        asyncio.sleep(stt_failure.RETRY_DELAYS_S[part_try - 1]),
+                        cancellation_waiters=cancellation_waiters, deadline_at=deadline_at, on_cancel=on_cancel)
             if not upstream_response_succeeded(response.status_code):
                 site.at("read")  # the engine answered, and refused this piece
                 return ChunkingOutcome(
@@ -1822,6 +1819,45 @@ async def _execute_chunking(
     except SttChunkResponseError as error:
         raise SttChunkResponseError("STT chunk replies could not be merged", cause="merge_failed") from error
     return ChunkingOutcome("chunked", attempts_started, merged_payload=merged)
+
+
+async def _send_part(post_file: Callable[[Path, str], Awaitable[UpstreamResponse]], path: Path, filename: str,
+                     site: stt_failure.RunSite) -> UpstreamResponse:
+    """One try of one part. A failure is raised as the typed error that names its cause (a timeout and an engine that
+    could not be reached keep their own types); cancellation and the deadline pass through untouched."""
+    try:
+        return await post_file(path, filename)
+    except (
+        asyncio.CancelledError,
+        SttCancelled,
+        SttDeadlineExceeded,
+        SttBackendTimeout,
+        SttBackendUnavailable,
+    ):
+        raise
+    except SttExecutionError as error:
+        raise SttChunkAttemptError("STT chunk request failed", **stt_failure.adopt(error)) from error
+    except OSError as error:
+        # The piece's own file could not be read (or opened) while it was sent: a file cause, not the engine's.
+        raise SttChunkAttemptError("STT chunk file could not be read",
+                                   **stt_failure.adopt(error, stage=site.stage)) from error
+    except Exception as error:
+        # Anything else is a bug: it names its class and place, never its text.
+        raise SttChunkAttemptError("STT chunk request failed", **stt_failure.adopt(error)) from error
+
+
+def engine_is_priced(config: SttExecutionConfig) -> bool:
+    """Whether a part sent twice could be charged twice. It is not when the service record says it costs nothing (a
+    local cost class) or when its address is on this machine, and says nothing paid or remote. Any record that says
+    neither is treated as priced: only a failure before the audio went out is then sent again."""
+    record = _thaw(config.backend_config)
+    if not isinstance(record, Mapping) or service_registry.is_remote_provider_config(record):
+        return True
+    cost_class = str(record.get("cost_class") or "").strip().lower()
+    if cost_class in service_registry.LOCAL_PROVIDER_CLASSES:
+        return False
+    from gateway.model_presentation import model_locality
+    return model_locality({"config": record, "base_url": service_registry.engine_base_address(record) or ""}, None) != "local"
 
 
 def merge_transcription_payloads(
