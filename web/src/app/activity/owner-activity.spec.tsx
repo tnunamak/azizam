@@ -815,6 +815,15 @@ it.each(["failed", "timed_out"])("says Azizam did not record why an old %s trans
   expect(sheet.queryByText(/not kept/)).toBeNull();
 });
 
+it("tells the owner, and only the owner, that a part was sent again", async () => {
+  const withRetry = { ...ownerStt, failure: { ...ownerStt.failure, retried: "It sent a part again 2 times." } };
+  const owner = await openFailedTranscription(withRetry);
+  expect(owner.getByText("It sent a part again 2 times.")).toBeVisible();
+  cleanup();
+  const member = await openFailedTranscription(memberStt);
+  expect(member.queryByText(/sent a part again/)).toBeNull();
+});
+
 it("keeps the generic sentence for an old failed receipt of another capability", async () => {
   const sheet = await openFailedTranscription(undefined, "failed", "text.completions");
   expect(sheet.getByText("We couldn't tell where this stopped. Try again.")).toBeVisible();

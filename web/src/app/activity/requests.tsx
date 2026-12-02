@@ -202,7 +202,7 @@ type SttWords = {
   movedTo: string | null;
   position: string | null;
   notKept: boolean;
-  owner: { sentence: string; where: string; detail: string } | null;
+  owner: { sentence: string; where: string; detail: string; retried: string } | null;
 };
 // A recorded cause is shown for every ending that can carry one, under the status label the receipt already has.
 const sttEndings = ["Failed", "Timed out", "Rejected", "Cancelled"];
@@ -215,7 +215,12 @@ function sttWords(receipt: Receipt): SttWords | null {
     const detail = isObject(failure.detail)
       ? Object.entries(failure.detail).map(([key, value]) => `${key}: ${String(value)}`).join(", ")
       : "";
-    owner = { sentence: failure.owner, where: typeof failure.where === "string" ? failure.where : "", detail };
+    owner = {
+      sentence: failure.owner,
+      where: typeof failure.where === "string" ? failure.where : "",
+      detail,
+      retried: typeof failure.retried === "string" ? failure.retried : "",
+    };
   }
   return {
     person: failure.person,
@@ -248,6 +253,7 @@ function SttFailureWords({ words }: { words: SttWords }) {
           <p className="font-medium">For the owner</p>
           <p>{words.owner.sentence}</p>
           {words.owner.where && <p>{words.owner.where}</p>}
+          {words.owner.retried && <p>{words.owner.retried}</p>}
           {words.owner.detail && <p>{words.owner.detail}</p>}
           {words.movedTo && <p>It moved to request {words.movedTo}.</p>}
         </div>
