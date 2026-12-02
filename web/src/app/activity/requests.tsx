@@ -202,7 +202,7 @@ type SttWords = {
   movedTo: string | null;
   position: string | null;
   notKept: boolean;
-  owner: { sentence: string; where: string; detail: string; retried: string } | null;
+  owner: { sentence: string; where: string; detail: string; retried: string; waited: string } | null;
 };
 // A recorded cause is shown for every ending that can carry one, under the status label the receipt already has.
 const sttEndings = ["Failed", "Timed out", "Rejected", "Cancelled"];
@@ -220,6 +220,7 @@ function sttWords(receipt: Receipt): SttWords | null {
       where: typeof failure.where === "string" ? failure.where : "",
       detail,
       retried: typeof failure.retried === "string" ? failure.retried : "",
+      waited: typeof failure.waited === "string" ? failure.waited : "",
     };
   }
   return {
@@ -254,6 +255,7 @@ function SttFailureWords({ words }: { words: SttWords }) {
           <p>{words.owner.sentence}</p>
           {words.owner.where && <p>{words.owner.where}</p>}
           {words.owner.retried && <p>{words.owner.retried}</p>}
+          {words.owner.waited && <p>{words.owner.waited}</p>}
           {words.owner.detail && <p>{words.owner.detail}</p>}
           {words.movedTo && <p>It moved to request {words.movedTo}.</p>}
         </div>

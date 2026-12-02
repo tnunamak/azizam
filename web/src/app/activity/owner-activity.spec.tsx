@@ -824,6 +824,15 @@ it("tells the owner, and only the owner, that a part was sent again", async () =
   expect(member.queryByText(/sent a part again/)).toBeNull();
 });
 
+it("tells the owner, and only the owner, how long a transcription waited for memory", async () => {
+  const withWait = { ...ownerStt, failure: { ...ownerStt.failure, waited: "It waited 12 s for memory." } };
+  const owner = await openFailedTranscription(withWait);
+  expect(owner.getByText("It waited 12 s for memory.")).toBeVisible();
+  cleanup();
+  const member = await openFailedTranscription(memberStt);
+  expect(member.queryByText(/waited/)).toBeNull();
+});
+
 it("keeps the generic sentence for an old failed receipt of another capability", async () => {
   const sheet = await openFailedTranscription(undefined, "failed", "text.completions");
   expect(sheet.getByText("We couldn't tell where this stopped. Try again.")).toBeVisible();
