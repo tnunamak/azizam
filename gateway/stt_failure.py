@@ -56,7 +56,7 @@ class Catalog:
     rows: Mapping[str, CauseRow]
     memory_stop_avg10: float
     memory_resume_avg10: float
-    memory_floor_gib: float
+    memory_floor_percent: float
     retry_advice: str
     moved_on: str
     transient_causes: frozenset[str]
@@ -66,7 +66,7 @@ def _load(path: Path = _CAUSES_PATH) -> Catalog:
     document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     if document.get("schema_version") != 1:
         raise ValueError(f"{path.name}: schema_version must be 1")
-    unknown_top = set(document) - {"schema_version", "memory_stop_avg10", "memory_resume_avg10", "memory_floor_gib", "retry_advice", "moved_on", "transient_causes", "causes"}
+    unknown_top = set(document) - {"schema_version", "memory_stop_avg10", "memory_resume_avg10", "memory_floor_percent", "retry_advice", "moved_on", "transient_causes", "causes"}
     if unknown_top:
         raise ValueError(f"{path.name}: unknown key {sorted(unknown_top)[0]!r}")
     stop = document.get("memory_stop_avg10")
@@ -75,9 +75,9 @@ def _load(path: Path = _CAUSES_PATH) -> Catalog:
     resume = document.get("memory_resume_avg10")
     if isinstance(resume, bool) or not isinstance(resume, (int, float)) or not 0 < resume <= stop:
         raise ValueError(f"{path.name}: memory_resume_avg10 must be a number above 0 and not above memory_stop_avg10")
-    floor = document.get("memory_floor_gib")
-    if isinstance(floor, bool) or not isinstance(floor, (int, float)) or not 0 < floor <= 4096:
-        raise ValueError(f"{path.name}: memory_floor_gib must be a number of GiB above 0")
+    floor = document.get("memory_floor_percent")
+    if isinstance(floor, bool) or not isinstance(floor, (int, float)) or not 0 < floor <= 50:
+        raise ValueError(f"{path.name}: memory_floor_percent must be a percent of the host's memory above 0 and at most 50")
     advice = document.get("retry_advice")
     if not isinstance(advice, str) or not advice.strip():
         raise ValueError(f"{path.name}: retry_advice must be a sentence")
@@ -111,7 +111,7 @@ def _load(path: Path = _CAUSES_PATH) -> Catalog:
 
 _CATALOG = _load()
 _ROWS, MEMORY_STOP_AVG10 = _CATALOG.rows, _CATALOG.memory_stop_avg10
-MEMORY_RESUME_AVG10, MEMORY_FLOOR_GIB = _CATALOG.memory_resume_avg10, _CATALOG.memory_floor_gib
+MEMORY_RESUME_AVG10, MEMORY_FLOOR_PERCENT = _CATALOG.memory_resume_avg10, _CATALOG.memory_floor_percent
 
 
 def person_sentence(cause: str) -> str:
@@ -502,11 +502,17 @@ GIB = 1 << 30
 
 @dataclass(frozen=True)
 class MemoryReading:
-    """What the server's memory looks like now: pressure (PSI some, avg10) and the GiB still available (MemAvailable).
-    Either is None where the host does not say."""
+    """What the server's memory looks like now: pressure (PSI some, avg10), the GiB still available (MemAvailable) and
+    the host's total (MemTotal). Any is None where the host does not say."""
 
     avg10: float | None
     available_gib: float | None
+    total_gib: float | None = None
+
+    def under_floor(self) -> bool:
+        """Less memory available than the floor, a share of the host's total; False when either cannot be read."""
+        return (self.available_gib is not None and self.total_gib is not None
+                and self.available_gib * 100 < self.total_gib * MEMORY_FLOOR_PERCENT)
 
     def facts(self) -> dict[str, float]:
         """The reading as failure detail, rounded; an unreadable value is left out."""
@@ -522,20 +528,21 @@ def read_memory() -> MemoryReading:
     """The host's memory now. The one reader of MemAvailable is the host memory admission's."""
     from gateway import host_memory_admission
 
-    available = host_memory_admission.read_mem_available()
-    return MemoryReading(memory_pressure_avg10(), None if available is None else available / GIB)
+    available, total = host_memory_admission.read_mem_available(), host_memory_admission.read_mem_total()
+    return MemoryReading(memory_pressure_avg10(), None if available is None else available / GIB,
+                         None if total is None else total / GIB)
 
 
 def short_of_memory(reading: MemoryReading) -> bool:
     """Pressure over the stop line, or less memory available than the floor. A value that cannot be read never says short."""
     return ((reading.avg10 is not None and reading.avg10 > MEMORY_STOP_AVG10)
-            or (reading.available_gib is not None and reading.available_gib < MEMORY_FLOOR_GIB))
+            or reading.under_floor())
 
 
 def memory_recovered(reading: MemoryReading) -> bool:
     """Pressure under the resume line and memory at the floor or over. A value that cannot be read does not hold it back."""
     return not ((reading.avg10 is not None and reading.avg10 >= MEMORY_RESUME_AVG10)
-                or (reading.available_gib is not None and reading.available_gib < MEMORY_FLOOR_GIB))
+                or reading.under_floor())
 
 
 def killed_for_memory(signal_number: int) -> bool:

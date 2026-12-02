@@ -26,41 +26,47 @@ from tests.test_stt_part_retry import _drive, _record, _scripted
 
 GIB = 1 << 30
 Reading = stt_failure.MemoryReading
-HEALTHY, SHORT_BY_FLOOR, SHORT_BY_PRESSURE = Reading(3.0, 40.0), Reading(17.0, 4.9), Reading(55.0, 40.0)
+TOTAL = 100.0  # GiB: the floor (7 %) is then 7 GiB
+HEALTHY, SHORT_BY_FLOOR, SHORT_BY_PRESSURE = Reading(3.0, 40.0, TOTAL), Reading(17.0, 4.9, TOTAL), Reading(55.0, 40.0, TOTAL)
 
 
-def _memory(monkeypatch, avg10, available_gib):
+def _memory(monkeypatch, avg10, available_gib, total_gib=TOTAL):
     monkeypatch.setattr(stt_failure, "memory_pressure_avg10", lambda: avg10)
     monkeypatch.setattr(host_memory_admission, "read_mem_available", lambda: None if available_gib is None else int(available_gib * GIB))
+    monkeypatch.setattr(host_memory_admission, "read_mem_total", lambda: None if total_gib is None else int(total_gib * GIB))
 
 
 # -- the rule: pressure over stop OR available memory under the floor --------------------------------------------------
 
 def test_the_numbers_are_data_beside_the_stop_line():
     document = yaml.safe_load((Path(stt_failure.__file__).parent.parent / "registry" / "stt_failure_causes.yml").read_text())
-    assert (document["memory_stop_avg10"], document["memory_resume_avg10"], document["memory_floor_gib"]) == (40, 15, 8)
-    assert (stt_failure.MEMORY_STOP_AVG10, stt_failure.MEMORY_RESUME_AVG10, stt_failure.MEMORY_FLOOR_GIB) == (40.0, 15.0, 8.0)
+    assert (document["memory_stop_avg10"], document["memory_resume_avg10"], document["memory_floor_percent"]) == (40, 15, 7)
+    assert (stt_failure.MEMORY_STOP_AVG10, stt_failure.MEMORY_RESUME_AVG10, stt_failure.MEMORY_FLOOR_PERCENT) == (40.0, 15.0, 7.0)
 
 
 @pytest.mark.parametrize("reading,short", [
-    (Reading(17.0, 4.9), True),        # earlyoom fired here: pressure alone (17) would not have said short
-    (Reading(55.0, 40.0), True),
-    (Reading(40.0, 40.0), False),      # the stop line is "over", not "at"
-    (Reading(3.0, 8.0), False),        # the floor is "under", not "at"
-    (Reading(3.0, 7.9), True),
-    (Reading(None, None), False),      # nothing readable never refuses
-    (Reading(None, 40.0), False),
-    (Reading(3.0, None), False),
-    (Reading(None, 4.9), True),
+    (Reading(17.0, 4.9, TOTAL), True),        # earlyoom fired here: pressure alone (17) would not have said short
+    (Reading(17.0, 4.9, 115.3), True),        # the host it fired on: 7 % of 115.3 GiB is 8.1 GiB
+    (Reading(55.0, 40.0, TOTAL), True),
+    (Reading(40.0, 40.0, TOTAL), False),      # the stop line is "over", not "at"
+    (Reading(3.0, 7.0, TOTAL), False),        # the floor is "under", not "at"
+    (Reading(3.0, 6.9, TOTAL), True),
+    (Reading(3.0, 2.0, 16.0), False),         # a small home server is not refused for being small: its floor is 1.1 GiB
+    (Reading(3.0, 1.0, 16.0), True),
+    (Reading(None, None, None), False),       # nothing readable never refuses
+    (Reading(None, 40.0, TOTAL), False),
+    (Reading(3.0, None, TOTAL), False),
+    (Reading(3.0, 4.9, None), False),         # without the total there is no floor
+    (Reading(None, 4.9, TOTAL), True),
 ])
 def test_short_of_memory_is_pressure_over_stop_or_available_under_the_floor(reading, short):
     assert stt_failure.short_of_memory(reading) is short
 
 
 @pytest.mark.parametrize("reading,recovered", [
-    (Reading(14.9, 8.0), True), (Reading(15.0, 20.0), False), (Reading(14.0, 7.9), False),
-    (Reading(30.0, 20.0), False),  # between resume and stop: not short, but not recovered either
-    (Reading(None, None), True), (Reading(None, 9.0), True), (Reading(5.0, None), True),
+    (Reading(14.9, 7.0, TOTAL), True), (Reading(15.0, 20.0, TOTAL), False), (Reading(14.0, 6.9, TOTAL), False),
+    (Reading(30.0, 20.0, TOTAL), False),  # between resume and stop: not short, but not recovered either
+    (Reading(None, None, None), True), (Reading(None, 9.0, TOTAL), True), (Reading(5.0, None, TOTAL), True),
 ])
 def test_recovered_is_pressure_under_resume_and_available_at_the_floor(reading, recovered):
     assert stt_failure.memory_recovered(reading) is recovered

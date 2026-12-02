@@ -23,15 +23,16 @@
 # memory_stop_avg10: memory pressure (PSI "some" avg10) above which a child process killed by SIGKILL is read as a
 #   low-memory failure. Below it, a signal alone is only reported as a signal.
 # memory_resume_avg10: memory pressure below which a request that waited for memory goes on (with the floor, below).
-# memory_floor_gib: the least memory the server must still have available (MemAvailable) before a transcription starts or
-#   goes on. The server is "short of memory" when pressure is over memory_stop_avg10 OR available memory is under this
+# memory_floor_percent: the least memory the server must still have available (MemAvailable), as a percent of its total
+#   (MemTotal), before a transcription starts or goes on. A share, not a fixed size, so a small home server is not refused
+#   forever: 7 is about 8 GiB on a 115 GiB host and about 1.1 GiB on a 16 GiB one. The server is "short of memory" when pressure is over memory_stop_avg10 OR available memory is under this
 #   floor; it has "recovered" when pressure is under memory_resume_avg10 AND available memory is at the floor or over.
 #   A value that cannot be read counts as not short. The floor exists because pressure alone lags: on this host the
-#   out-of-memory killer fired at 4.9 GiB available while pressure (avg10) was only 17.
+#   out-of-memory killer fired at 4.9 GiB available (4.3 %) while pressure (avg10) was only 17.
 schema_version: 1
 memory_stop_avg10: 40
 memory_resume_avg10: 15
-memory_floor_gib: 8
+memory_floor_percent: 7
 retry_advice: "Try again in a few minutes."
 moved_on: "This attempt failed, so Azizam sent the recording to another speech engine."
 transient_causes: [engine_unavailable, engine_connection_lost, engine_timeout, engine_not_admitted, capacity_busy, low_memory]

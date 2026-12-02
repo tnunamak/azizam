@@ -161,6 +161,7 @@ def _the_server_has_memory_to_spare(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(stt_failure, "memory_pressure_avg10", lambda: 0.0)
     monkeypatch.setattr(host_memory_admission, "read_mem_available", lambda: 64 << 30)
+    monkeypatch.setattr(host_memory_admission, "read_mem_total", lambda: 128 << 30)
 
 
 @pytest.fixture(autouse=True)
