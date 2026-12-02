@@ -92,7 +92,7 @@ def test_an_unknown_exception_is_its_class_and_innermost_place_never_its_text():
 
 @pytest.mark.parametrize("error,stage,cause,detail", [
     (OSError(errno.ENOSPC, "x"), "send", "disk_full", {"errno": "ENOSPC"}),
-    (OSError(errno.ENOMEM, "x"), "extract", "low_memory", {"errno": "ENOMEM"}),
+    (OSError(errno.ENOMEM, "x"), "extract", "low_memory", {"errno": "ENOMEM", "psi_avg10": 0.0, "mem_available_gib": 64.0}),
     (OSError(errno.EBADF, "x"), "send", "file_unreadable", {"errno": "EBADF"}),
     (OSError(errno.EIO, "x"), "send", "file_unreadable", {"errno": "EIO"}),
     (OSError(errno.EIO, "x"), "read", "internal_error", {"exception": "OSError", "errno": "EIO"}),
@@ -101,7 +101,7 @@ def test_an_unknown_exception_is_its_class_and_innermost_place_never_its_text():
     (_Transport("aborted"), "send", "engine_connection_lost", {}),
     (_Transport("unreachable"), "send", "engine_unavailable", {}),
     (OSError(errno.EBADF, "x"), "plan", "internal_error", {"exception": "OSError", "errno": "EBADF"}),
-    (MemoryError(), "plan", "low_memory", {"exception": "MemoryError"}),
+    (MemoryError(), "plan", "low_memory", {"exception": "MemoryError", "psi_avg10": 0.0, "mem_available_gib": 64.0}),
     (httpx.ReadError("x"), "read", "engine_connection_lost", {}),
     (httpx.ReadTimeout("x"), "read", "engine_timeout", {}),
     (httpx.ConnectError("x"), "send", "engine_unavailable", {}),

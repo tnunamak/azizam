@@ -267,9 +267,11 @@ ATTEMPT = (502, "stt_chunk_attempt_failed")
 PROXY = (502, "stt_proxy_error")
 NOT_AUDIO = (400, "invalid_value")
 # (the planning step turns an OSError into a setup failure itself, so there a spawn failure answers 502 stt_media_setup_failed)
-SPAWN_FAILS = {"no memory to spawn": (*PROXY, "low_memory", False, {"errno": "ENOMEM"}),
+# What memory looked like (the test server has plenty) when a failure was read as low memory.
+CALM = {"psi_avg10": 0.0, "mem_available_gib": 64.0}
+SPAWN_FAILS = {"no memory to spawn": (*PROXY, "low_memory", False, {"errno": "ENOMEM", **CALM}),
                "no space to spawn": (*PROXY, "disk_full", False, {"errno": "ENOSPC"})}
-SPAWN_WHILE_PLANNING = {"no memory to spawn": (*SETUP, "low_memory", False, {"errno": "ENOMEM"}),
+SPAWN_WHILE_PLANNING = {"no memory to spawn": (*SETUP, "low_memory", False, {"errno": "ENOMEM", **CALM}),
                         "no space to spawn": (*SETUP, "disk_full", False, {"errno": "ENOSPC"})}
 REFUSED = {"exit 1": (*NOT_AUDIO, "invalid_audio", False, {}),
            "killed": (*NOT_AUDIO, "media_tool_failed", False, {"signal": "SIGKILL"})}
@@ -326,7 +328,7 @@ def test_a_child_killed_while_memory_is_short_is_a_low_memory_failure(rig, capsy
          patch.object(stt_failure, "memory_pressure_avg10", return_value=90.0):
         response, receipt = call(rig)
     check(capsys, response, receipt, http=ATTEMPT, cause="low_memory", stage="extract", piece=2,
-          pieces=receipt.metadata["stt"]["plan"]["pieces"], retryable=False, detail={"signal": "SIGKILL"})
+          pieces=receipt.metadata["stt"]["plan"]["pieces"], retryable=False, detail={"signal": "SIGKILL", "psi_avg10": 90.0, "mem_available_gib": 64.0})
 
 
 class _NeverAnswers:
