@@ -551,7 +551,8 @@
               "file_count": 1,
               "plan": {
                 "pieces": 4,
-                "target_s": 20.0
+                "target_s": 20.0,
+                "total_s": 75.0
               },
               "progress": {
                 "pieces_done": 4,
