@@ -5807,10 +5807,13 @@ def _record_stt_input_shape(
         receipt.accept_input(name)
     if uploads:
         receipt.accept_input("file")
+    # A later attempt of the same request keeps the link to the attempt before it: nothing else writes it.
+    earlier = (receipt.metadata.get("stt") or {}).get("fallback_from")
     receipt.metadata["stt"] = {
         "field_count": len(fields),
         "file_count": len(uploads),
         "attempts_started": 0,
+        **({"fallback_from": earlier} if earlier else {}),
     }
 
 
@@ -6102,7 +6105,11 @@ async def _dispatch_stt_attempts(
                 chosen = (next_engine, next_execution, next_receipt)
             if chosen is None:
                 break
-            next_engine, execution, receipt = chosen
+            next_engine, execution, earlier_receipt = chosen[0], chosen[1], receipt
+            receipt = chosen[2]
+            # The new receipt names the attempt before it, before its first write; the earlier receipt is final and
+            # is never written again. Readers join the two.
+            receipt.metadata.setdefault("stt", {})["fallback_from"] = earlier_receipt.request_id
             note = f"{engine_id or execution.service_id}->{next_engine} ({reason})"
             notes.append(note)
             for earlier in notes:

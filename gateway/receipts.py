@@ -17,6 +17,7 @@ from functools import lru_cache
 import threading
 import sqlite3
 from time import sleep
+import re
 from collections import OrderedDict
 from collections.abc import AsyncIterator
 from typing import Any, Callable, Mapping
@@ -35,6 +36,8 @@ from gateway.backends.request_shape import (
 # How often a handed-off receipt says its work is still going; a fifth of the stale limit (receipt_store.STALE_AFTER_MS).
 HEARTBEAT_INTERVAL_S = 60.0
 PHASE_FIELDS = ("queued_at_ms", "started_at_ms", "first_output_at_ms", "finished_at_ms")
+
+_CHUNK_SUFFIX = re.compile(r"@chunk\d+")
 
 CLIENT_VISIBLE_FIELDS = {
     "request_id",
@@ -777,6 +780,10 @@ def serialize_receipt_for_audience(
     client_data.update(effort_facts)
     if isinstance(data.get("resource_decision"), Mapping):
         client_data["resource_decision"] = project_decision(data["resource_decision"])
+    if isinstance(client_data.get("fallback_reasons"), list):
+        # "@chunkN" says how far into a long recording the engine got: the owner's detail, not the person's.
+        client_data["fallback_reasons"] = [
+            _CHUNK_SUFFIX.sub("", note) if isinstance(note, str) else note for note in client_data["fallback_reasons"]]
     for model_field in ("requested_model", "resolved_model"):
         if isinstance(client_data.get(model_field), str):
             client_data[model_field] = display_model_id(client_data[model_field])

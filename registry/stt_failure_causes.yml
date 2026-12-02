@@ -16,6 +16,8 @@
 # retry_advice: the one sentence the request page adds after a cause when sending the request again can work. It is
 #   added only for a failure that is retryable (the facts) and whose cause is in transient_causes (a wait can clear it).
 #   No cause's own sentence says "try again": a cause with no wait to outlast must not read as one.
+# moved_on: the one sentence that follows the cause on an attempt a later attempt took over. It replaces the retry
+#   advice and the "not kept" line: the recording was not lost, another engine had it.
 # transient_causes: the causes a wait can clear. A cause outside this list never gets the advice.
 #
 # memory_stop_avg10: memory pressure (PSI "some" avg10) above which a child process killed by SIGKILL is read as a
@@ -23,6 +25,7 @@
 schema_version: 1
 memory_stop_avg10: 40
 retry_advice: "Try again in a few minutes."
+moved_on: "This attempt failed, so Azizam sent the recording to another speech engine."
 transient_causes: [engine_unavailable, engine_connection_lost, engine_timeout, engine_not_admitted, capacity_busy, low_memory]
 causes:
   engine_unavailable:

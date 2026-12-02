@@ -56,6 +56,7 @@ class Catalog:
     rows: Mapping[str, CauseRow]
     memory_stop_avg10: float
     retry_advice: str
+    moved_on: str
     transient_causes: frozenset[str]
 
 
@@ -63,7 +64,7 @@ def _load(path: Path = _CAUSES_PATH) -> Catalog:
     document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     if document.get("schema_version") != 1:
         raise ValueError(f"{path.name}: schema_version must be 1")
-    unknown_top = set(document) - {"schema_version", "memory_stop_avg10", "retry_advice", "transient_causes", "causes"}
+    unknown_top = set(document) - {"schema_version", "memory_stop_avg10", "retry_advice", "moved_on", "transient_causes", "causes"}
     if unknown_top:
         raise ValueError(f"{path.name}: unknown key {sorted(unknown_top)[0]!r}")
     stop = document.get("memory_stop_avg10")
@@ -72,6 +73,9 @@ def _load(path: Path = _CAUSES_PATH) -> Catalog:
     advice = document.get("retry_advice")
     if not isinstance(advice, str) or not advice.strip():
         raise ValueError(f"{path.name}: retry_advice must be a sentence")
+    moved_on = document.get("moved_on")
+    if not isinstance(moved_on, str) or not moved_on.strip():
+        raise ValueError(f"{path.name}: moved_on must be a sentence")
     transient = document.get("transient_causes")
     if not isinstance(transient, list) or not all(isinstance(name, str) and name in CAUSES for name in transient):
         raise ValueError(f"{path.name}: transient_causes must list known causes")
@@ -94,7 +98,7 @@ def _load(path: Path = _CAUSES_PATH) -> Catalog:
             if not isinstance(row[key], str) or not row[key].strip():
                 raise ValueError(f"{path.name}: {name}.{key} must be a sentence")
         loaded[name] = CauseRow(row["retryable"], row["person"].strip(), row["owner"].strip())
-    return Catalog(loaded, float(stop), advice.strip(), frozenset(transient))
+    return Catalog(loaded, float(stop), advice.strip(), moved_on.strip(), frozenset(transient))
 
 
 _CATALOG = _load()
@@ -520,9 +524,15 @@ def reader_facts(stt: Mapping[str, Any], *, owner: bool) -> dict[str, Any]:
     if failure is None:
         return {}
     out: dict[str, Any] = {"failure": {"cause": failure["cause"], "person": person_sentence(failure["cause"])}}
-    advice = advice_sentence(failure["cause"], failure["retryable"])
+    # An attempt a later attempt took over was not the end of the request: the person reads that, never the advice.
+    moved = facts.get("fallback_to")
+    advice = None if moved else advice_sentence(failure["cause"], failure["retryable"])
     if advice:
         out["failure"]["advice"] = advice
+    if moved:
+        out["failure"]["moved"] = _CATALOG.moved_on
+        if owner:
+            out["failure"]["moved_to"] = moved
     position = position_sentence(facts)
     if position:
         out["position"] = position
@@ -530,6 +540,9 @@ def reader_facts(stt: Mapping[str, Any], *, owner: bool) -> dict[str, Any]:
         out["failure"].update({**failure, "owner": owner_sentence(failure["cause"]), "where": where_sentence(failure)})
         out.update({name: facts[name] for name in ("plan", "progress") if name in facts})
     return out
+
+
+REQUEST_ID = re.compile(r"req_[A-Za-z0-9_-]{1,64}")
 
 
 def sanitize_receipt_facts(stt: Mapping[str, Any]) -> dict[str, Any]:
@@ -550,4 +563,7 @@ def sanitize_receipt_facts(stt: Mapping[str, Any]) -> dict[str, Any]:
         if all(value is None or (type(value) is int and value >= 1) for value in (piece, pieces)):
             out["failure"] = {"cause": failure["cause"], "stage": failure["stage"], "piece": piece, "pieces": pieces,
                               "retryable": failure["retryable"], "detail": safe_detail(failure.get("detail") if isinstance(failure.get("detail"), Mapping) else None)}
+    for link in ("fallback_from", "fallback_to"):
+        if isinstance(stt.get(link), str) and REQUEST_ID.fullmatch(stt[link]):
+            out[link] = stt[link]
     return out
