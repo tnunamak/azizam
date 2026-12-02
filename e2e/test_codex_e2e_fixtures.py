@@ -362,6 +362,22 @@ def test_missing_assistant_arguments_fail(monkeypatch, call_index):
     assert chat(history, monkeypatch)["content"].startswith("AZIZAM_E2E_FAILURE:")
 
 
+def test_chat_rejects_duplicate_assistant_declarations_before_results(monkeypatch):
+    history = patch_history(monkeypatch)
+    assistant = history[0]
+    assistant["tool_calls"] = assistant["tool_calls"] * 2
+    assert chat(history, monkeypatch) == {
+        "content": "AZIZAM_E2E_FAILURE: unexpected or duplicate tool call"
+    }
+
+
+def test_chat_rejects_a_known_result_that_arrives_before_its_declaration(monkeypatch):
+    history = patch_history(monkeypatch)
+    assert chat(list(reversed(history)), monkeypatch) == {
+        "content": "AZIZAM_E2E_FAILURE: unmatched or duplicate tool result"
+    }
+
+
 def test_json_wrapped_success_pair(monkeypatch):
     history = pair(monkeypatch)
     history[1]["content"] = json.dumps({"output": PATCH_OK, "metadata": {"exit_code": 0}})
