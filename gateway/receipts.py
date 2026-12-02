@@ -316,6 +316,7 @@ def sanitize_admin_metadata(metadata: Any) -> dict[str, Any]:
         counted = all(isinstance(stt.get(name), int) and not isinstance(stt[name], bool) and stt[name] >= 0 for name in names)
         facts = {name: stt[name] for name in names} if counted else {}
         facts.update(stt_failure.sanitize_receipt_facts(stt))
+        facts.update(stt_failure.reader_facts(stt, owner=True))
         if facts:
             out["stt"] = facts
     decisions = _sanitize_decision_metadata(metadata.get("decisions"))
@@ -794,6 +795,11 @@ def serialize_receipt_for_audience(
     decisions = _sanitize_decision_metadata(metadata.get("decisions")) if isinstance(metadata, Mapping) else {}
     if decisions:
         client_data["decisions"] = decisions
+    stt = metadata.get("stt") if isinstance(metadata, Mapping) else None
+    # The cause, the person's sentence and the position: never the owner's words, the stage or the detail.
+    stt_words = stt_failure.reader_facts(stt, owner=False) if isinstance(stt, Mapping) else {}
+    if stt_words:
+        client_data["stt"] = stt_words
     return client_data
 
 

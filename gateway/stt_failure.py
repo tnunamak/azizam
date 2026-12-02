@@ -429,6 +429,45 @@ def _seconds(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value >= 0
 
 
+def _clock(seconds: float) -> str:
+    whole = int(seconds)
+    hours, rest = divmod(whole, 3600)
+    minutes, secs = divmod(rest, 60)
+    return f"{hours}:{minutes:02d}:{secs:02d}" if hours else f"{minutes}:{secs:02d}"
+
+
+def position_sentence(facts: Mapping[str, Any]) -> str | None:
+    """Where in the recording a long request stopped, from its plan and progress; None without a plan."""
+    plan, progress = facts.get("plan"), facts.get("progress")
+    if not isinstance(plan, Mapping) or not isinstance(progress, Mapping):
+        return None
+    done, total = progress["pieces_done"], plan["pieces"]
+    if done == 0:
+        return f"It stopped before the first of {total} parts was done."
+    return f"It stopped after {done} of {total} parts ({_clock(progress['seconds_done'])} of audio done)."
+
+
+def reader_facts(stt: Mapping[str, Any], *, owner: bool) -> dict[str, Any]:
+    """The failure of a receipt's ``stt`` facts, worded from the catalog at read time, for one reader.
+
+    Everyone who may read the receipt gets the cause, the person's sentence and the position. Only the owner also gets
+    the owner's sentence, the stage, the piece, whether sending again can work, and the detail. An old receipt takes
+    today's wording because the receipt stores no sentence.
+    """
+    facts = sanitize_receipt_facts(stt)
+    failure = facts.get("failure")
+    if failure is None:
+        return {}
+    out: dict[str, Any] = {"failure": {"cause": failure["cause"], "person": person_sentence(failure["cause"])}}
+    position = position_sentence(facts)
+    if position:
+        out["position"] = position
+    if owner:
+        out["failure"].update({**failure, "owner": owner_sentence(failure["cause"])})
+        out.update({name: facts[name] for name in ("plan", "progress") if name in facts})
+    return out
+
+
 def sanitize_receipt_facts(stt: Mapping[str, Any]) -> dict[str, Any]:
     """The ``plan``, ``progress`` and ``failure`` of a receipt's ``stt`` facts that are well formed; the rest is dropped."""
     out: dict[str, Any] = {}
