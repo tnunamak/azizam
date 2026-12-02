@@ -177,7 +177,7 @@ def test_a_server_that_cannot_say_how_much_memory_it_has_still_transcribes(rig, 
 
 @pytest.fixture
 def quick_looks(monkeypatch):
-    monkeypatch.setattr(stt_chunking, "MEMORY_LOOK_EVERY_S", 0.01)
+    monkeypatch.setattr(stt_chunking, "MEMORY_LOOK_EVERY_S", 0.06)
 
 
 def _readings(monkeypatch, sequence):
