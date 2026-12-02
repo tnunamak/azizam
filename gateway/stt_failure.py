@@ -108,13 +108,14 @@ class RunSite:
     ``seconds_done`` count the pieces whose reply was accepted.
     """
 
-    __slots__ = ("stage", "piece", "pieces", "target_s", "pieces_done", "seconds_done")
+    __slots__ = ("stage", "piece", "pieces", "target_s", "total_s", "pieces_done", "seconds_done")
 
     def __init__(self) -> None:
         self.stage = "receive"
         self.piece: int | None = None
         self.pieces: int | None = None
         self.target_s: float | None = None
+        self.total_s: float | None = None
         self.pieces_done = 0
         self.seconds_done = 0.0
 
@@ -125,13 +126,14 @@ class RunSite:
         if piece is not None:
             self.piece = piece
 
-    def planned(self, pieces: int, target_s: float) -> None:
+    def planned(self, pieces: int, target_s: float, total_s: float | None = None) -> None:
         self.pieces = pieces
         self.target_s = target_s
+        self.total_s = total_s
 
     def unplanned(self) -> None:
         """The cut was given up (the whole recording goes in one request): there is no plan to report."""
-        self.piece = self.pieces = self.target_s = None
+        self.piece = self.pieces = self.target_s = self.total_s = None
         self.pieces_done, self.seconds_done = 0, 0.0
 
     def piece_done(self, seconds: float) -> None:
@@ -143,7 +145,8 @@ class RunSite:
         if not self.pieces:
             return {}
         return {
-            "plan": {"pieces": self.pieces, "target_s": self.target_s},
+            "plan": {"pieces": self.pieces, "target_s": self.target_s,
+                     **({"total_s": round(self.total_s, 3)} if self.total_s is not None else {})},
             "progress": {"pieces_done": self.pieces_done, "seconds_done": round(self.seconds_done, 3)},
         }
 
@@ -437,14 +440,39 @@ def _clock(seconds: float) -> str:
 
 
 def position_sentence(facts: Mapping[str, Any]) -> str | None:
-    """Where in the recording a long request stopped, from its plan and progress; None without a plan."""
+    """Where in the recording a long request stopped, from its plan and progress; None without a plan.
+
+    It says how far the work got, not that any text was kept: a failed request returns none."""
     plan, progress = facts.get("plan"), facts.get("progress")
     if not isinstance(plan, Mapping) or not isinstance(progress, Mapping):
         return None
-    done, total = progress["pieces_done"], plan["pieces"]
+    done, pieces = progress["pieces_done"], plan["pieces"]
+    length = f" of {_clock(plan['total_s'])}" if "total_s" in plan else ""
     if done == 0:
-        return f"It stopped before the first of {total} parts was done."
-    return f"It stopped after {done} of {total} parts ({_clock(progress['seconds_done'])} of audio done)."
+        return f"It stopped in the first of {pieces} parts{' of a ' + _clock(plan['total_s']) + ' recording' if length else ''}."
+    return f"It stopped at {_clock(progress['seconds_done'])}{length}, after {done} of {pieces} parts."
+
+
+# What the gateway was doing at each stage, for the owner: "It failed <words>, on part 3 of 18."
+_STAGE_WORDS = {
+    "receive": "while receiving the upload",
+    "probe": "while checking the audio",
+    "decode": "while decoding the audio",
+    "plan": "while planning where to cut the recording",
+    "extract": "while cutting out a part",
+    "send": "while sending audio to the speech engine",
+    "read": "after the audio was sent, while waiting for the speech engine's answer",
+    "merge": "while joining the parts' text",
+    "cleanup": "while cleaning up after the request",
+}
+assert set(_STAGE_WORDS) == set(STAGES)
+
+
+def where_sentence(failure: Mapping[str, Any]) -> str:
+    """The owner's sentence for where a failure happened: its stage and, on a piece, which one."""
+    piece, pieces = failure.get("piece"), failure.get("pieces")
+    part = f", on part {piece}{f' of {pieces}' if pieces else ''}" if piece else ""
+    return f"It failed {_STAGE_WORDS[failure['stage']]}{part}."
 
 
 def reader_facts(stt: Mapping[str, Any], *, owner: bool) -> dict[str, Any]:
@@ -463,7 +491,7 @@ def reader_facts(stt: Mapping[str, Any], *, owner: bool) -> dict[str, Any]:
     if position:
         out["position"] = position
     if owner:
-        out["failure"].update({**failure, "owner": owner_sentence(failure["cause"])})
+        out["failure"].update({**failure, "owner": owner_sentence(failure["cause"]), "where": where_sentence(failure)})
         out.update({name: facts[name] for name in ("plan", "progress") if name in facts})
     return out
 
@@ -473,7 +501,8 @@ def sanitize_receipt_facts(stt: Mapping[str, Any]) -> dict[str, Any]:
     out: dict[str, Any] = {}
     plan, progress, failure = stt.get("plan"), stt.get("progress"), stt.get("failure")
     if isinstance(plan, Mapping) and type(plan.get("pieces")) is int and plan["pieces"] >= 1 and _seconds(plan.get("target_s")):
-        out["plan"] = {"pieces": plan["pieces"], "target_s": plan["target_s"]}
+        out["plan"] = {"pieces": plan["pieces"], "target_s": plan["target_s"],
+                       **({"total_s": plan["total_s"]} if _seconds(plan.get("total_s")) else {})}
     if "plan" in out and isinstance(progress, Mapping) and _count(progress.get("pieces_done")) and _seconds(progress.get("seconds_done")):
         out["progress"] = {"pieces_done": progress["pieces_done"], "seconds_done": progress["seconds_done"]}
     if isinstance(failure, Mapping) and failure.get("cause") in CAUSES and failure.get("stage") in STAGES \

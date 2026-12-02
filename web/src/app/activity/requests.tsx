@@ -206,14 +206,10 @@ function sttWords(receipt: Receipt): SttWords | null {
   if (typeof failure.person !== "string" || !failure.person) return null;
   let owner: SttWords["owner"] = null;
   if (typeof failure.owner === "string" && failure.owner) {
-    const part =
-      typeof failure.piece === "number"
-        ? `, part ${failure.piece}${typeof failure.pieces === "number" ? ` of ${failure.pieces}` : ""}`
-        : "";
     const detail = isObject(failure.detail)
       ? Object.entries(failure.detail).map(([key, value]) => `${key}: ${String(value)}`).join(", ")
       : "";
-    owner = { sentence: failure.owner, where: `Stopped at the ${String(failure.stage)} stage${part}.`, detail };
+    owner = { sentence: failure.owner, where: typeof failure.where === "string" ? failure.where : "", detail };
   }
   return {
     person: failure.person,
@@ -233,7 +229,7 @@ function SttFailureWords({ words }: { words: SttWords }) {
         <div>
           <p className="font-medium">For the owner</p>
           <p>{words.owner.sentence}</p>
-          <p>{words.owner.where}</p>
+          {words.owner.where && <p>{words.owner.where}</p>}
           {words.owner.detail && <p>{words.owner.detail}</p>}
         </div>
       )}

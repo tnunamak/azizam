@@ -51,6 +51,7 @@ def test_the_owner_reads_the_owner_words_stage_piece_and_detail_too(cause):
     assert failure["person"] == stt_failure.person_sentence(cause)
     assert failure["owner"] == stt_failure.owner_sentence(cause)
     assert failure["stage"] == "send" and failure["piece"] == 3 and failure["detail"] == DETAIL
+    assert failure["where"] == "It failed while sending audio to the speech engine, on part 3 of 18."
 
 
 def test_every_cause_has_a_person_and_an_owner_sentence():
@@ -59,7 +60,7 @@ def test_every_cause_has_a_person_and_an_owner_sentence():
 
 
 def test_both_readers_are_told_where_a_long_recording_stopped():
-    expected = "It stopped after 2 of 18 parts (2:00 of audio done)."
+    expected = "It stopped at 2:00, after 2 of 18 parts."
     assert client(receipt("engine_refused"))["stt"]["position"] == expected
     assert admin(receipt("engine_refused"))["stt"]["position"] == expected
 
@@ -70,8 +71,8 @@ def test_a_recording_sent_whole_has_no_position():
 
 
 @pytest.mark.parametrize("done, seconds, sentence", [
-    (0, 0, "It stopped before the first of 18 parts was done."),
-    (7, 4215.4, "It stopped after 7 of 18 parts (1:10:15 of audio done)."),
+    (0, 0, "It stopped in the first of 18 parts."),
+    (7, 4215.4, "It stopped at 1:10:15, after 7 of 18 parts."),
 ])
 def test_the_position_words_the_edges(done, seconds, sentence):
     assert stt_failure.position_sentence({"plan": PLAN, "progress": {"pieces_done": done, "seconds_done": seconds}}) == sentence
@@ -92,3 +93,20 @@ def test_a_malformed_failure_record_is_dropped_for_both_readers():
 def test_a_member_reads_no_stt_facts_from_a_receipt_with_only_counts_and_a_plan():
     data = {"request_id": "req_1", "status": "ok", "metadata": {"stt": {"plan": PLAN, "progress": PROGRESS}}}
     assert "stt" not in client(data)
+
+
+@pytest.mark.parametrize(("done", "seconds", "sentence"), [
+    (0, 0, "It stopped in the first of 18 parts of a 17:31 recording."),
+    (2, 120.0, "It stopped at 2:00 of 17:31, after 2 of 18 parts."),
+])
+def test_a_plan_that_knows_the_recording_length_says_it(done, seconds, sentence):
+    stt = {"plan": {**PLAN, "total_s": 1051.4}, "progress": {"pieces_done": done, "seconds_done": seconds}}
+    assert stt_failure.position_sentence(stt_failure.sanitize_receipt_facts(stt)) == sentence
+
+
+@pytest.mark.parametrize("stage", stt_failure.STAGES)
+def test_the_owner_is_told_where_in_words_for_every_stage_and_the_maker_is_not(stage):
+    where = admin(receipt("internal_error", stage=stage))["stt"]["failure"]["where"]
+    assert where.startswith("It failed while ") or where.startswith("It failed after ")
+    assert f" {stage} " not in f" {where} ", "the owner reads words, not the stage's code name"
+    assert where not in json.dumps(client(receipt("internal_error", stage=stage)))

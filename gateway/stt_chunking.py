@@ -1745,7 +1745,7 @@ async def _execute_chunking(
     payloads: list[Mapping[str, Any]] = []
     verbose = _wants_verbose(fields)
     attempts_started = 0
-    site.planned(len(segments), config.target_seconds)
+    site.planned(len(segments), config.target_seconds, total_s=segments[-1][1])
     for index, (start, end) in enumerate(segments):
         site.at("extract", index + 1)
         chunk_path = source_path.parent / f"segment-{index:03d}.wav"

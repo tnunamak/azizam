@@ -162,6 +162,14 @@ def test_a_storage_refusal_can_be_retried_and_a_full_disk_cannot():
     assert stt_failure.classify(OSError(errno.ENOSPC, "x"), site).retryable is False
 
 
+def test_a_plan_records_the_recording_length_when_it_is_known():
+    site = stt_failure.RunSite()
+    site.planned(18, 60.0, total_s=1051.4)
+    assert site.receipt_facts()["plan"] == {"pieces": 18, "target_s": 60.0, "total_s": 1051.4}
+    site.planned(18, 60.0)
+    assert "total_s" not in site.receipt_facts()["plan"]
+
+
 def test_the_piece_is_named_only_for_the_stages_that_work_on_one():
     site = stt_failure.RunSite()
     site.planned(18, 60.0)

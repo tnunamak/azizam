@@ -722,13 +722,14 @@ it("renders backend_failed as failed in both the request row and its opened shee
 
 // Receipts shaped as the gateway writes them (tests/test_stt_failure_words_by_reader.py).
 const PERSON = "The speech engine could not transcribe this recording.";
-const POSITION = "It stopped after 2 of 18 parts (2:00 of audio done).";
+const POSITION = "It stopped at 2:00 of 17:31, after 2 of 18 parts.";
 const memberStt = { failure: { cause: "engine_refused", person: PERSON }, position: POSITION };
 const ownerStt = {
   plan: { pieces: 18, target_s: 60 }, progress: { pieces_done: 2, seconds_done: 120 }, position: POSITION,
   failure: {
     cause: "engine_refused", person: PERSON, stage: "send", piece: 3, pieces: 18, retryable: false,
     owner: "The speech engine answered with an HTTP error. The status is in the detail.", detail: { status: 502 },
+    where: "It failed while sending audio to the speech engine, on part 3 of 18.",
   },
 };
 
@@ -769,6 +770,6 @@ it("shows the owner the operator's words, the stage and the detail", async () =>
   expect(sheet.getByText(PERSON)).toBeVisible();
   expect(sheet.getByText("For the owner")).toBeVisible();
   expect(sheet.getByText("The speech engine answered with an HTTP error. The status is in the detail.")).toBeVisible();
-  expect(sheet.getByText("Stopped at the send stage, part 3 of 18.")).toBeVisible();
+  expect(sheet.getByText("It failed while sending audio to the speech engine, on part 3 of 18.")).toBeVisible();
   expect(sheet.getByText("status: 502")).toBeVisible();
 });
