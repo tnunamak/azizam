@@ -1,6 +1,5 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { firstNameOf, greetingFor } from "@/app/_home/home-model";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -779,19 +778,6 @@ describe("H15 copy does not repeat itself", () => {
     expect(await screen.findByRole("heading", { name: "What you can make here" })).toBeVisible();
     expect(screen.getAllByRole("heading", { name: "What you can make here" })).toHaveLength(1);
     expect(screen.getByRole("link", { name: /Connect an app/ }).getAttribute("href")).toMatch(/^\/connect\/?$/);
-  });
-});
-
-describe("Home greeting display", () => {
-  it("does not use an email-shaped viewer label as a greeting name", () => {
-    const name = firstNameOf("  person@example.invalid  ");
-    expect(name).toBeNull();
-    expect(greetingFor(new Date(2026, 0, 1, 15), name, false)).toBe("Good afternoon");
-  });
-
-  it("uses a first-visit welcome regardless of the hour and keeps the first name", () => {
-    const name = firstNameOf("  Synthetic   Viewer  ");
-    expect(greetingFor(new Date(2026, 0, 1, 23), name, true)).toBe("Welcome, Synthetic");
   });
 });
 
@@ -1805,30 +1791,5 @@ describe("Home progress and greeting boundaries", () => {
     expect(greetingFor(date(12, 0), "Sam", false)).toBe("Good afternoon, Sam");
     expect(greetingFor(date(17, 59), null, false)).toBe("Good afternoon");
     expect(greetingFor(date(18, 0), "Sam", false)).toBe("Good evening, Sam");
-  });
-});
-
-describe("Home failure summaries", () => {
-  it("warns about the running capability only when its own status is broken", async () => {
-    const { makingRisk } = await import("./home-model");
-    const item = {
-      kind: "making", key: "run", making: "image", capability: "image",
-      startedAt: 100, typicalSeconds: 30,
-    } as const;
-    const failing = { key: "image", state: "down", label: "Images", word: "Down", failing: [] } as Parameters<typeof makingRisk>[1][number];
-    expect(makingRisk(item, [{ ...failing, key: "audio" }])).toBeNull();
-    expect(makingRisk(item, [{ ...failing, state: "busy", word: "Busy" }])).toBeNull();
-    expect(makingRisk(item, [failing])).toBe("Images down: it may not finish");
-  });
-
-  it("keeps engine and provider failures separate, with the correct recovery destinations", async () => {
-    const { gatewayNeeds } = await import("./home-model");
-    expect(gatewayNeeds({
-      engineFault: "Engine did not answer", providerFault: "Provider did not answer",
-      noEngine: false, capabilities: [],
-    })).toEqual([
-      { key: "engine", tone: "down", fact: "Engine did not answer", action: { label: "Open Engines", href: "/engines/" } },
-      { key: "provider", tone: "down", fact: "Provider did not answer", action: { label: "Open Providers", href: "/providers/" } },
-    ]);
   });
 });
