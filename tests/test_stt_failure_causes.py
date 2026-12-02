@@ -103,13 +103,16 @@ Fault = namedtuple("Fault", "phase make")
 class Engine:
     """A fake engine: the n-th request meets ``faults[n]``; every other request is answered with a clean transcript."""
 
-    def __init__(self, faults=None):
+    def __init__(self, faults=None, *, sticky=False):
         self.n = 0
         self.faults = faults or {}
+        self.sticky = sticky  # once a fault has come, every later request meets it too (a part sent again fails again)
+        self.last = None
 
     async def __call__(self, request: httpx.Request) -> httpx.Response:
         self.n += 1
-        fault = self.faults.get(self.n)
+        fault = self.faults.get(self.n) or (self.last if self.sticky else None)
+        self.last = fault or self.last
         if fault is None:
             await request.aread()
             return httpx.Response(200, json=OK)
@@ -136,7 +139,7 @@ def raising(error):
 
 
 def at_piece(piece, phase, make):
-    return Engine({piece: Fault(phase, make)})
+    return Engine({piece: Fault(phase, make)}, sticky=True)
 
 
 def call(rig, engine=None, *, chunking=None, seconds=SECONDS, fields=FIELDS, audio=None):

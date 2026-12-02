@@ -17,7 +17,7 @@ from starlette.requests import Request
 
 import proxy
 from tests.support.access import access_context, plan_for
-from gateway import speech_stream, stt_chunking
+from gateway import speech_stream, stt_chunking, stt_failure
 
 from tests.support.stt_pcm import planning_pcm, write_pcm
 from tests.speech_tier_helpers import HAVE_FFMPEG, SttCase, _Chunks, _multipart, _wav_bytes
@@ -788,6 +788,11 @@ class SttMidFileFallbackTests(SttCase):
             self.addCleanup(patcher.stop)
 
     def _gpu_dies_on_second_chunk(self, failure):
+        # The engine is on this machine, so a part lost to a dropped connection is sent again (three tries in all)
+        # before the file moves on to the next engine; an engine's own error answer is not sent again.
+        waits = patch.object(stt_failure, "RETRY_DELAYS_S", (0, 0))
+        waits.start()
+        self.addCleanup(waits.stop)
         gpu_calls = []
 
         def handler(request):
@@ -808,7 +813,7 @@ class SttMidFileFallbackTests(SttCase):
         proxy.receipt_store.begin.reset_mock()
         resp = self._post([("model", "whisper-1")])
         self.assertEqual((resp.status_code, resp.json()["text"]), (200, "cpu whole file"), resp.text)
-        self.assertEqual([r.url.port for r in seen], [8017, 8017, 5092])
+        self.assertEqual([r.url.port for r in seen], [8017, 8017, 8017, 8017, 5092])
         self.assertEqual(resp.headers["x-azizam-fallback"], "parakeet-gpu->parakeet (connection_lost@chunk2)")
         receipts = [call.args[0] for call in proxy.receipt_store.begin.call_args_list]
         self.assertIn("parakeet-gpu->parakeet (connection_lost@chunk2)", receipts[-1].fallback_reasons)
@@ -841,7 +846,7 @@ class SttMidFileFallbackTests(SttCase):
 
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json(), {"text": "cpu whole file"})
-        self.assertEqual([request.url.port for request in seen], [8017, 8017, 5092])
+        self.assertEqual([request.url.port for request in seen], [8017, 8017, 8017, 8017, 5092])
         self.assertEqual(
             response.headers["x-azizam-fallback"],
             "parakeet-gpu->parakeet (connection_lost@chunk2)",
