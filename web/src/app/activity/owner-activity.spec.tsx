@@ -780,6 +780,24 @@ it.each([
   }
 });
 
+const MOVED = "This attempt failed, so Azizam sent the recording to another speech engine.";
+
+it("says a failed attempt was moved to another engine, not lost: no advice and no not-kept line", async () => {
+  const sheet = await openFailedTranscription({ failure: { cause: "engine_unavailable", person: PERSON, moved: MOVED } });
+  const paragraphs = sheet.getAllByText(/./, { selector: "p" }).map((p) => p.textContent);
+  expect(paragraphs.indexOf(MOVED)).toBe(paragraphs.indexOf(PERSON) + 1);
+  expect(sheet.queryByText(/not kept/)).toBeNull();
+  expect(sheet.queryByText(/Try again/)).toBeNull();
+  expect(sheet.queryByText(/It moved to request/)).toBeNull();
+});
+
+it("shows the owner which request a moved attempt went to", async () => {
+  const sheet = await openFailedTranscription({
+    failure: { ...ownerStt.failure, cause: "engine_unavailable", retryable: true, moved: MOVED, moved_to: "req_next9" },
+  });
+  expect(sheet.getByText("It moved to request req_next9.")).toBeVisible();
+});
+
 it("does not claim the recording was not kept when the server sent a kept record", async () => {
   const sheet = await openFailedTranscription({ failure: { cause: "engine_refused", person: PERSON }, kept: { until: "2026-12-02T00:00:00Z" } });
   expect(sheet.queryByText(/not kept/)).toBeNull();

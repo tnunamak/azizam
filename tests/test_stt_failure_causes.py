@@ -735,6 +735,25 @@ def test_a_fallback_that_recovers_is_not_a_failed_request(capsys):
         # The attempt that failed says why on its own receipt; the journal has no failure, for the request did not fail.
         assert first.metadata["stt"]["failure"]["cause"] == "engine_unavailable"
         assert journal(capsys) == []
+        # The engine that served it names the attempt before it; the attempt before names nothing, and is never rewritten.
+        second = proxy.receipt_store.begin.call_args_list[1].args[0]
+        assert second.metadata["stt"]["fallback_from"] == first.request_id
+        assert "fallback_from" not in first.metadata["stt"] and "fallback_to" not in first.metadata["stt"]
+        # Read back through both audiences, the first attempt says it was moved on, not lost.
+        import tempfile
+        from gateway import receipt_store as real_store
+        with tempfile.TemporaryDirectory() as folder:
+            db = Path(folder) / "receipts.db"
+            real_store.init_db(db)
+            for attempt, status in ((first, "failed"), (second, "succeeded")):
+                real_store.record({**attempt.to_dict(), "status": status, "maker_person_id": "person-maker"}, path=db)
+            moved = stt_failure.reader_facts({**first.metadata["stt"], "fallback_to": second.request_id}, owner=False)
+            assert moved["failure"]["moved"] and "advice" not in moved["failure"]
+            owner = real_store.get(first.request_id, audience="admin", path=db)["stt"]["failure"]
+            member = real_store.get(first.request_id, audience="client", viewer_person_id="person-maker", path=db)["stt"]["failure"]
+            assert owner["moved_to"] == second.request_id and owner["moved"] == member["moved"]
+            assert "moved_to" not in member and second.request_id not in json.dumps(member)
+            assert "failure" not in real_store.get(second.request_id, audience="admin", path=db).get("stt", {})
     finally:
         case.doCleanups()
 

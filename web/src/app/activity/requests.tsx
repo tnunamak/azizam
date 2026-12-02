@@ -197,6 +197,9 @@ function outcomeCause(receipt: Receipt) {
 type SttWords = {
   person: string;
   advice: string | null;
+  /** Set when a later attempt took the recording over: the failure was not the end of the request. */
+  moved: string | null;
+  movedTo: string | null;
   position: string | null;
   notKept: boolean;
   owner: { sentence: string; where: string; detail: string } | null;
@@ -217,10 +220,13 @@ function sttWords(receipt: Receipt): SttWords | null {
   return {
     person: failure.person,
     advice: typeof failure.advice === "string" && failure.advice ? failure.advice : null,
+    moved: typeof failure.moved === "string" && failure.moved ? failure.moved : null,
+    movedTo: typeof failure.moved_to === "string" && failure.moved_to ? failure.moved_to : null,
     position: typeof receipt.stt.position === "string" ? receipt.stt.position : null,
     // Nothing keeps a failed recording yet. Until the server sends a `kept` record (and the sheet renders it), the
     // absence of one is the honest answer; a cancelled or refused request never reached the audio, so says nothing.
-    notKept: !isObject(receipt.stt.kept) && ["Failed", "Timed out"].includes(outcome(receipt.status)),
+    // An attempt a later engine took over lost nothing: the recording went on.
+    notKept: !isObject(receipt.stt.kept) && !failure.moved && ["Failed", "Timed out"].includes(outcome(receipt.status)),
     owner,
   };
 }
@@ -234,6 +240,7 @@ function SttFailureWords({ words }: { words: SttWords }) {
     <div className="text-muted-foreground mt-2 space-y-2">
       <p>{words.person}</p>
       {words.advice && <p>{words.advice}</p>}
+      {words.moved && <p>{words.moved}</p>}
       {words.position && <p>{words.position}</p>}
       {words.notKept && <p>The recording was not kept. Your app may still have a copy.</p>}
       {words.owner && (
@@ -242,6 +249,7 @@ function SttFailureWords({ words }: { words: SttWords }) {
           <p>{words.owner.sentence}</p>
           {words.owner.where && <p>{words.owner.where}</p>}
           {words.owner.detail && <p>{words.owner.detail}</p>}
+          {words.movedTo && <p>It moved to request {words.movedTo}.</p>}
         </div>
       )}
     </div>
