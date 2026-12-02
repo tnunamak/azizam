@@ -1753,6 +1753,7 @@ async def _execute_chunking(
         _validate_media_paths(source_path, config, chunk_path)
         cleanup.add(f"segment_{index:03d}", lambda path=chunk_path: _unlink_chunk_path(path))
         try:
+            await wait_for_memory(site, cancellation_waiters=cancellation_waiters, deadline_at=deadline_at, on_cancel=on_cancel)
             try:
                 await extract_segment(
                     extraction_source,
@@ -1819,6 +1820,35 @@ async def _execute_chunking(
     except SttChunkResponseError as error:
         raise SttChunkResponseError("STT chunk replies could not be merged", cause="merge_failed") from error
     return ChunkingOutcome("chunked", attempts_started, merged_payload=merged)
+
+
+MEMORY_LOOK_EVERY_S = 1.0
+
+
+async def wait_for_memory(
+    site: stt_failure.RunSite, *, cancellation_waiters: Sequence[Callable[[], Awaitable[None]]],
+    deadline_at: float, on_cancel: Callable[[], None] | None,
+) -> None:
+    """Before a part is cut, wait while the server is short of memory, looking again every second.
+
+    The wait ends when memory has recovered, at the request's cancellation, or at its deadline: the deadline is a failure
+    of cause ``low_memory`` that says what memory looked like. A server that is not short costs one read.
+    """
+    reading = stt_failure.read_memory()
+    if not stt_failure.short_of_memory(reading):
+        return
+    started = time.monotonic()
+    try:
+        while not stt_failure.memory_recovered(reading):
+            try:
+                await await_with_cancellation(asyncio.sleep(MEMORY_LOOK_EVERY_S), cancellation_waiters=cancellation_waiters,
+                                              deadline_at=deadline_at, on_cancel=on_cancel)
+            except SttDeadlineExceeded as error:
+                raise SttChunkAttemptError("STT part could not start: the server stayed short of memory",
+                                           cause="low_memory", detail=reading.facts()) from error
+            reading = stt_failure.read_memory()
+    finally:
+        site.waited_for_memory(time.monotonic() - started)
 
 
 async def _send_part(post_file: Callable[[Path, str], Awaitable[UpstreamResponse]], path: Path, filename: str,

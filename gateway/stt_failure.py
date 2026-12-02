@@ -55,6 +55,8 @@ class CauseRow:
 class Catalog:
     rows: Mapping[str, CauseRow]
     memory_stop_avg10: float
+    memory_resume_avg10: float
+    memory_floor_gib: float
     retry_advice: str
     moved_on: str
     transient_causes: frozenset[str]
@@ -64,12 +66,18 @@ def _load(path: Path = _CAUSES_PATH) -> Catalog:
     document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     if document.get("schema_version") != 1:
         raise ValueError(f"{path.name}: schema_version must be 1")
-    unknown_top = set(document) - {"schema_version", "memory_stop_avg10", "retry_advice", "moved_on", "transient_causes", "causes"}
+    unknown_top = set(document) - {"schema_version", "memory_stop_avg10", "memory_resume_avg10", "memory_floor_gib", "retry_advice", "moved_on", "transient_causes", "causes"}
     if unknown_top:
         raise ValueError(f"{path.name}: unknown key {sorted(unknown_top)[0]!r}")
     stop = document.get("memory_stop_avg10")
     if isinstance(stop, bool) or not isinstance(stop, (int, float)) or not 0 < stop <= 100:
         raise ValueError(f"{path.name}: memory_stop_avg10 must be a number from 0 to 100")
+    resume = document.get("memory_resume_avg10")
+    if isinstance(resume, bool) or not isinstance(resume, (int, float)) or not 0 < resume <= stop:
+        raise ValueError(f"{path.name}: memory_resume_avg10 must be a number above 0 and not above memory_stop_avg10")
+    floor = document.get("memory_floor_gib")
+    if isinstance(floor, bool) or not isinstance(floor, (int, float)) or not 0 < floor <= 4096:
+        raise ValueError(f"{path.name}: memory_floor_gib must be a number of GiB above 0")
     advice = document.get("retry_advice")
     if not isinstance(advice, str) or not advice.strip():
         raise ValueError(f"{path.name}: retry_advice must be a sentence")
@@ -98,11 +106,12 @@ def _load(path: Path = _CAUSES_PATH) -> Catalog:
             if not isinstance(row[key], str) or not row[key].strip():
                 raise ValueError(f"{path.name}: {name}.{key} must be a sentence")
         loaded[name] = CauseRow(row["retryable"], row["person"].strip(), row["owner"].strip())
-    return Catalog(loaded, float(stop), advice.strip(), moved_on.strip(), frozenset(transient))
+    return Catalog(loaded, float(stop), float(resume), float(floor), advice.strip(), moved_on.strip(), frozenset(transient))
 
 
 _CATALOG = _load()
 _ROWS, MEMORY_STOP_AVG10 = _CATALOG.rows, _CATALOG.memory_stop_avg10
+MEMORY_RESUME_AVG10, MEMORY_FLOOR_GIB = _CATALOG.memory_resume_avg10, _CATALOG.memory_floor_gib
 
 
 def person_sentence(cause: str) -> str:
@@ -156,7 +165,7 @@ class RunSite:
     ``seconds_done`` count the pieces whose reply was accepted.
     """
 
-    __slots__ = ("stage", "piece", "pieces", "target_s", "total_s", "pieces_done", "seconds_done", "retries", "request_id")
+    __slots__ = ("stage", "piece", "pieces", "target_s", "total_s", "pieces_done", "seconds_done", "retries", "memory_waits_s", "request_id")
 
     def __init__(self) -> None:
         self.stage = "receive"
@@ -167,6 +176,7 @@ class RunSite:
         self.pieces_done = 0
         self.seconds_done = 0.0
         self.retries = 0  # parts sent again after a failure that was safe to send again, over the whole request
+        self.memory_waits_s = 0.0  # seconds spent waiting between parts for the server to have memory again
         self.request_id: str | None = None  # names the request in the journal line of a part sent again
 
     def at(self, stage: str, piece: int | None = None) -> None:
@@ -191,6 +201,14 @@ class RunSite:
         self.retries += 1
         print(failure.retry_log_line(self.request_id or "-", attempt), flush=True)
 
+    def waited_for_memory(self, seconds: float) -> None:
+        """Count ``seconds`` spent waiting for memory and say so in the journal."""
+        if seconds <= 0:
+            return
+        self.memory_waits_s += seconds
+        where = f" piece={self.piece if self.piece is not None else '-'}/{self.pieces}" if self.pieces else ""
+        print(f"[stt] waited request_id={self.request_id or '-'} for=memory{where} seconds={round(seconds)}", flush=True)
+
     def piece_done(self, seconds: float) -> None:
         self.pieces_done += 1
         self.seconds_done += seconds
@@ -203,7 +221,8 @@ class RunSite:
             "plan": {"pieces": self.pieces, "target_s": self.target_s,
                      **({"total_s": round(self.total_s, 3)} if self.total_s is not None else {})},
             "progress": {"pieces_done": self.pieces_done, "seconds_done": round(self.seconds_done, 3),
-                         **({"retries": self.retries} if self.retries else {})},
+                         **({"retries": self.retries} if self.retries else {}),
+                         **({"memory_waits_s": round(self.memory_waits_s, 1)} if self.memory_waits_s > 0 else {})},
         }
 
 
@@ -221,7 +240,15 @@ _DETAIL_KINDS = {
     "exception": lambda v: isinstance(v, str) and _NAME.fullmatch(v) is not None,
     "site": lambda v: isinstance(v, str) and _SITE.fullmatch(v) is not None,
     "reason": lambda v: isinstance(v, str) and re.fullmatch(r"[a-z_]{1,32}", v) is not None,
+    # What the server's memory looked like when a failure was read as low memory: pressure (0 to 100) and the gibibytes
+    # still available, both rounded to one decimal.
+    "psi_avg10": lambda v: _is_number(v) and 0 <= v <= 100,
+    "mem_available_gib": lambda v: _is_number(v) and 0 <= v <= 16384,
 }
+
+
+def _is_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
 def safe_detail(detail: Mapping[str, Any] | None) -> dict[str, Any]:
@@ -427,6 +454,8 @@ def make(cause: str, site: RunSite, *, stage: str | None = None, retryable: bool
     per_piece = stage in PIECE_STAGES and bool(site.pieces)
     if retryable is None:
         retryable = default_retryable(cause)
+    if cause == "low_memory":
+        detail = {**read_memory().facts(), **(detail or {})}  # what memory looked like when this was decided
     if stage == "read":
         # The whole body went out, so the engine may already have done the work: sending the piece again could cost a
         # second charge on a priced engine. Only a failure before that point is safe to resend, whatever its cause.
@@ -468,12 +497,50 @@ def memory_pressure_avg10() -> float | None:
     return None
 
 
+GIB = 1 << 30
+
+
+@dataclass(frozen=True)
+class MemoryReading:
+    """What the server's memory looks like now: pressure (PSI some, avg10) and the GiB still available (MemAvailable).
+    Either is None where the host does not say."""
+
+    avg10: float | None
+    available_gib: float | None
+
+    def facts(self) -> dict[str, float]:
+        """The reading as failure detail, rounded; an unreadable value is left out."""
+        out: dict[str, float] = {}
+        if self.avg10 is not None:
+            out["psi_avg10"] = round(self.avg10, 1)
+        if self.available_gib is not None:
+            out["mem_available_gib"] = round(self.available_gib, 1)
+        return out
+
+
+def read_memory() -> MemoryReading:
+    """The host's memory now. The one reader of MemAvailable is the host memory admission's."""
+    from gateway import host_memory_admission
+
+    available = host_memory_admission.read_mem_available()
+    return MemoryReading(memory_pressure_avg10(), None if available is None else available / GIB)
+
+
+def short_of_memory(reading: MemoryReading) -> bool:
+    """Pressure over the stop line, or less memory available than the floor. A value that cannot be read never says short."""
+    return ((reading.avg10 is not None and reading.avg10 > MEMORY_STOP_AVG10)
+            or (reading.available_gib is not None and reading.available_gib < MEMORY_FLOOR_GIB))
+
+
+def memory_recovered(reading: MemoryReading) -> bool:
+    """Pressure under the resume line and memory at the floor or over. A value that cannot be read does not hold it back."""
+    return not ((reading.avg10 is not None and reading.avg10 >= MEMORY_RESUME_AVG10)
+                or (reading.available_gib is not None and reading.available_gib < MEMORY_FLOOR_GIB))
+
+
 def killed_for_memory(signal_number: int) -> bool:
-    """A child killed by SIGKILL while memory pressure is over the stop line: the kernel's out-of-memory kill."""
-    if signal_number != _signal.SIGKILL:
-        return False
-    pressure = memory_pressure_avg10()
-    return pressure is not None and pressure > MEMORY_STOP_AVG10
+    """A child killed by SIGKILL while the server is short of memory: the kernel's out-of-memory kill."""
+    return signal_number == _signal.SIGKILL and short_of_memory(read_memory())
 
 
 # -- the receipt ---------------------------------------------------------------------------------------------------
@@ -578,6 +645,9 @@ def reader_facts(stt: Mapping[str, Any], *, owner: bool) -> dict[str, Any]:
         sent_again = facts.get("progress", {}).get("retries")
         if sent_again:
             out["failure"]["retried"] = f"It sent a part again {sent_again} {'time' if sent_again == 1 else 'times'}."
+        waited = facts.get("progress", {}).get("memory_waits_s")
+        if waited:
+            out["failure"]["waited"] = f"It waited {max(1, round(waited))} s for memory."
         out.update({name: facts[name] for name in ("plan", "progress") if name in facts})
     return out
 
@@ -600,6 +670,9 @@ def sanitize_receipt_facts(stt: Mapping[str, Any]) -> dict[str, Any]:
             retries = progress.get("retries")
             if type(retries) is int and 0 < retries <= MAX_RETRIES_PER_REQUEST:
                 out["progress"]["retries"] = retries
+            waits = progress.get("memory_waits_s")
+            if _is_number(waits) and 0 < waits <= MAX_RECORDING_S:
+                out["progress"]["memory_waits_s"] = waits
     if isinstance(failure, Mapping) and failure.get("cause") in CAUSES and failure.get("stage") in STAGES \
             and isinstance(failure.get("retryable"), bool):
         piece, pieces = failure.get("piece"), failure.get("pieces")

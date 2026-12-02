@@ -5964,6 +5964,15 @@ async def _dispatch_stt_attempts(
     its own service); with no readable ``model`` the capability default admits
     the upload, and execution selects the final service after parsing.
     """
+    # A server short of memory refuses before the upload is read (the peek below reads it), so the person is not made to
+    # send a long recording that the server cannot work on. The answer says when to come back.
+    if stt_failure.short_of_memory(stt_failure.read_memory()):
+        default = service_for_capability(f"{domain_rows.AUDIO}.{operation}")
+        receipt = _stt_receipt(request=request, auth_context=auth_context, operation=operation,
+                               service_id=default[0] if default else None)
+        return await _stt_terminal_response(
+            host_memory_admission.busy_response(), receipt, status="rejected", reason="memory_short",
+            cause="low_memory", stage="receive", retryable=True)
     selected_service: str | None = None
     peeked_engine: str | None = None
     fallbacks: tuple[tuple[str, str | None], ...] = ()
@@ -6142,7 +6151,7 @@ def _stt_receipt(
     request: Request,
     auth_context: AuthContext,
     operation: str,
-    service_id: str,
+    service_id: str | None,
 ) -> RouteReceipt:
     access = _access_for_auth_context(auth_context)
     return RouteReceipt(

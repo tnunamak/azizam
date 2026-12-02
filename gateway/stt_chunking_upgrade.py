@@ -14,6 +14,7 @@ from typing import Any, Mapping, Sequence
 
 import yaml
 
+SEGMENT_LIMIT_STEP = "nemotron-segment-limit-v1"  # the name the rule carries in the data file
 UPGRADES_PATH = Path(__file__).resolve().parent.parent / "registry" / "stt_chunking_upgrades.yml"
 
 
@@ -22,14 +23,15 @@ def load_upgrades(path: Path = UPGRADES_PATH) -> list[Mapping[str, Any]]:
     return [row for row in document.get("upgrades") or () if isinstance(row, Mapping)]
 
 
-def upgraded_chunking(service_id: str, chunking: Any, upgrades: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
-    """The new ``chunking`` block, or None when no rule matches."""
+def upgraded_chunking(service_id: str, chunking: Any, upgrades: Sequence[Mapping[str, Any]], *,
+                      step: str | None = None) -> dict[str, Any] | None:
+    """The new ``chunking`` block, or None when no rule matches. With ``step``, only the rules that name that step apply."""
     if not isinstance(chunking, Mapping):
         return None
     result = copy.deepcopy(dict(chunking))
     matched = False
     for rule in upgrades:
-        if rule.get("service_id") != service_id:
+        if rule.get("service_id") != service_id or (step is not None and rule.get("step") != step):
             continue
         when = rule.get("when") or {}
         if not when or any(chunking.get(key) != value for key, value in when.items()):
@@ -46,8 +48,8 @@ def upgraded_chunking(service_id: str, chunking: Any, upgrades: Sequence[Mapping
     return result if matched else None
 
 
-def migrate_registry(conn: sqlite3.Connection) -> list[str]:
-    """Upgrade matching records inside the caller's transaction; return their ids."""
+def migrate_registry(conn: sqlite3.Connection, *, step: str | None = None) -> list[str]:
+    """Upgrade matching records inside the caller's transaction; return their ids. With ``step``, only that step's rules."""
     row = conn.execute("SELECT value_json FROM operator_settings WHERE key='service_registry'").fetchone()
     if row is None:
         return []
@@ -59,7 +61,7 @@ def migrate_registry(conn: sqlite3.Connection) -> list[str]:
         config = record.get("config") if isinstance(record, dict) else None
         if not isinstance(config, dict):
             continue
-        new = upgraded_chunking(service_id, config.get("chunking"), upgrades)
+        new = upgraded_chunking(service_id, config.get("chunking"), upgrades, step=step)
         if new is not None and new != config["chunking"]:
             config["chunking"] = new
             changed.append(service_id)
