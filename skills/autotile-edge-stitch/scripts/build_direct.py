@@ -271,6 +271,9 @@ def main() -> int:
     add_gateway_args(p)
     add_comfy_args(p)
     args = p.parse_args()
+    manifest_path = args.out_dir / "manifest.json"
+    if manifest_path.exists() or manifest_path.is_symlink():
+        p.error("--out-dir already has a published manifest; build into a new directory")
 
     if not args.texture_model and not args.reuse_existing:
         p.error("--texture-model or AUTOTILE_TEXTURE_MODEL is required for live image generation")
@@ -323,7 +326,7 @@ def main() -> int:
         "layers": layer_manifests,
         "layer_order": [m["id"] for m in layer_manifests],
     }
-    (args.out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2))
+    manifest_path.write_text(json.dumps(manifest, indent=2))
 
     elapsed = time.time() - t0
     print(f"\n[build-direct] {len(layer_manifests)} layers in {elapsed:.0f}s = {elapsed/60:.1f}min")
