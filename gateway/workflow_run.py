@@ -1354,6 +1354,7 @@ class WorkflowRunCore:
                     log.exception("job %s could not be scheduled at recovery", job_id)
                     self._fail(job_id, INTERNAL_ERROR, "internal",
                                "The job could not be scheduled at recovery.")
+                    self._close_recovered_receipt(job_id)
                     failed.append(job_id)
         return RecoveryReport(counts=counts, failed_job_ids=tuple(failed))
 
