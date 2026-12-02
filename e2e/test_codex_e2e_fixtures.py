@@ -251,6 +251,22 @@ def test_failed_namespace_never_succeeds(monkeypatch, bad):
     assert delta["content"].startswith("AZIZAM_E2E_FAILURE:")
 
 
+def test_interrupted_patch_reports_missing_update(monkeypatch):
+    history = patch_history(monkeypatch)
+    delta = chat(history[:1], monkeypatch)
+    assert delta == {
+        "content": "AZIZAM_E2E_FAILURE: apply_patch did not report the expected successful file update"
+    }
+
+
+def test_interrupted_namespace_reports_missing_marker(monkeypatch):
+    history = pair(monkeypatch)
+    delta = chat(history[:3], monkeypatch)
+    assert delta == {
+        "content": "AZIZAM_E2E_FAILURE: namespace tool did not return its successful marker"
+    }
+
+
 def test_intended_pair_succeeds(monkeypatch):
     assert chat(pair(monkeypatch), monkeypatch)["content"] == SUCCESS
 
