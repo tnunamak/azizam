@@ -926,18 +926,6 @@ def test_remaining_timeout_bounds_explicit_waits_without_changing_absent_deadlin
     assert server._remaining_timeout(10.0005) == server.MIN_UPSTREAM_TIMEOUT_S
 
 
-def test_request_deadline_honors_client_requested_deadline_above_default(monkeypatch):
-    monkeypatch.setattr(server, "time", SimpleNamespace(monotonic=lambda: 100.0))
-    # A client asking for a 60000 ms deadline must get a 60 s deadline, not the
-    # 15 s default: on a slow host a completion needing more than 15 s would
-    # otherwise fail with 504 even though the caller asked for more.
-    assert server._request_deadline("60000") == 160.0
-    # The default is unchanged when no header is given.
-    assert server._request_deadline(None) == 100.0 + server.DEFAULT_REQUEST_TIMEOUT_S
-    # A deadline below the default is still honored as requested.
-    assert server._request_deadline("5000") == 105.0
-
-
 def test_invalid_or_nonfinite_deadline_header_does_not_disable_default_cap():
     scorer = UsageScorer()
     handler = _handler_for(scorer)

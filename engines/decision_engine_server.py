@@ -559,7 +559,7 @@ def _request_deadline(header_value: str | None) -> float:
             return time.monotonic()
         if not (parsed_ms > 0 and parsed_ms < float("inf")):
             return time.monotonic()
-        return time.monotonic() + parsed_ms / 1000.0
+        return time.monotonic() + min(DEFAULT_REQUEST_TIMEOUT_S, parsed_ms / 1000.0)
     return time.monotonic() + DEFAULT_REQUEST_TIMEOUT_S
 
 
