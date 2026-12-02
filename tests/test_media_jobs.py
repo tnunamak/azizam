@@ -251,6 +251,14 @@ class TestMediaJobModel(unittest.TestCase):
         with self.assertRaises(ValueError):
             _make_job(progress=101)
 
+    def test_progress_rejects_an_absent_value_with_numeric_guidance(self) -> None:
+        with self.assertRaisesRegex(ValueError, r"progress must be an int 0\.\.100, got None"):
+            media_jobs._clamp_progress(None)
+
+    def test_progress_rejects_an_integral_string_above_the_maximum(self) -> None:
+        with self.assertRaisesRegex(ValueError, r"progress must be in \[0, 100\], got 101"):
+            media_jobs._clamp_progress("101")
+
     def test_progress_accepts_str_int(self) -> None:
         job = _make_job(progress="42")
         self.assertEqual(job.progress, 42)
@@ -583,6 +591,20 @@ class TestStoreLifecycle(_StoreCase):
         found = media_jobs.get_by_request_id("req_lookup", path=self.db)
         self.assertEqual(found["job_id"], job.job_id)
         self.assertIsNone(media_jobs.get_by_request_id("nope", path=self.db))
+
+
+def test_error_info_preserves_explicit_nonretryable_upstream_response():
+    info = {"error_code": "upstream_rejected", "error_category": "upstream",
+            "retryable": False, "upstream_http_status": 422}
+    assert media_jobs.validate_error_info(info) == info
+
+
+class TestErrorInfoValidation(unittest.TestCase):
+    def test_local_timeout_has_no_upstream_status(self):
+        info = {"error_code": "deadline", "error_category": "timeout", "retryable": True}
+        self.assertIsNone(media_jobs.validate_error_info(info)["upstream_http_status"])
+        with self.assertRaisesRegex(ValueError, "must be an HTTP status of an upstream failure"):
+            media_jobs.validate_error_info({**info, "upstream_http_status": 504})
 
 
 class TestStatusTransitions(_StoreCase):

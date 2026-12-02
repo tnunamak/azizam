@@ -138,6 +138,22 @@ def test_demo_translator_fills_defaults_without_sharing_message_lists() -> None:
     assert translate({}) == {"model": "default", "messages": []}
 
 
+def test_demo_translator_does_not_alias_caller_supplied_messages() -> None:
+    from runpy import run_path
+
+    translate = run_path(str(CODE_PACKAGE / "code" / "demo_translator.py"))["request_to_canonical"]
+    messages = [{"role": "user", "content": "fixture"}]
+
+    canonical = translate({"model": "fixture-model", "messages": messages})
+    canonical["messages"].append({"role": "user", "content": "appended downstream"})
+
+    assert messages == [{"role": "user", "content": "fixture"}]
+    assert canonical["messages"] == [
+        {"role": "user", "content": "fixture"},
+        {"role": "user", "content": "appended downstream"},
+    ]
+
+
 def test_demo_translator_wraps_response_without_overwriting_nested_fields() -> None:
     from runpy import run_path
 

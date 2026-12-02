@@ -81,6 +81,24 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(),
 }));
 
+describe("Home's estimated progress for unfinished work", () => {
+  it("does not report negative or complete progress for an unfinished run", async () => {
+    const { makingProgress } = await import("@/app/_home/home-model");
+    const item = { kind: "making", key: "fixture", making: "image", capability: "image", startedAt: 100, typicalSeconds: 20 } as const;
+    expect(makingProgress(item, 95)).toBe(0);
+    expect(makingProgress(item, 110)).toBe(0.5);
+    expect(makingProgress(item, 180)).toBe(0.95);
+  });
+
+  it("does not invent a countdown or progress when a timing fact is absent", async () => {
+    const { makingProgress, makingTimeLeft } = await import("@/app/_home/home-model");
+    const item = { kind: "making", key: "fixture", making: "image", capability: "image", startedAt: 100, typicalSeconds: 20 } as const;
+    expect(makingTimeLeft({ ...item, startedAt: null }, 110)).toBe(null);
+    expect(makingTimeLeft({ ...item, typicalSeconds: null }, 110)).toBe(null);
+    expect(makingProgress({ ...item, typicalSeconds: null }, 110)).toBe(null);
+  });
+});
+
 /** A capability row as the gateway sends it, with only the fields Home reads set. */
 function capability(kind: string, overrides: Record<string, unknown> = {}) {
   return {

@@ -841,6 +841,22 @@ class _SteppedClock:
         return getattr(time, name)
 
 
+def test_stop_check_reports_deadline_without_inspecting_client_at_boundary(monkeypatch):
+    monkeypatch.setattr(server, "time", SimpleNamespace(monotonic=lambda: 10.0))
+
+    def unexpected_check():
+        pytest.fail("deadline check must not inspect client state")
+
+    with pytest.raises(server.DecisionDeadlineExceeded, match="^decision deadline exceeded$"):
+        server._raise_if_stopped(10.0, unexpected_check)
+
+
+def test_stop_check_reports_disconnected_client_before_deadline(monkeypatch):
+    monkeypatch.setattr(server, "time", SimpleNamespace(monotonic=lambda: 10.0))
+    with pytest.raises(server.DecisionCancelled, match="^client disconnected$"):
+        server._raise_if_stopped(11.0, lambda: True)
+
+
 def test_expired_budget_during_multirow_stops_before_second_row(monkeypatch):
     clock = _SteppedClock()
     monkeypatch.setattr(server, "time", clock)

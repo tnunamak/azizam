@@ -251,6 +251,22 @@ def test_failed_namespace_never_succeeds(monkeypatch, bad):
     assert delta["content"].startswith("AZIZAM_E2E_FAILURE:")
 
 
+def test_interrupted_patch_reports_missing_update(monkeypatch):
+    history = patch_history(monkeypatch)
+    delta = chat(history[:1], monkeypatch)
+    assert delta == {
+        "content": "AZIZAM_E2E_FAILURE: apply_patch did not report the expected successful file update"
+    }
+
+
+def test_interrupted_namespace_reports_missing_marker(monkeypatch):
+    history = pair(monkeypatch)
+    delta = chat(history[:3], monkeypatch)
+    assert delta == {
+        "content": "AZIZAM_E2E_FAILURE: namespace tool did not return its successful marker"
+    }
+
+
 def test_intended_pair_succeeds(monkeypatch):
     assert chat(pair(monkeypatch), monkeypatch)["content"] == SUCCESS
 
@@ -360,6 +376,22 @@ def test_missing_assistant_arguments_fail(monkeypatch, call_index):
     assert history[1]["content"] == PATCH_OK
     assert history[3]["content"] == "azizam namespace probe"
     assert chat(history, monkeypatch)["content"].startswith("AZIZAM_E2E_FAILURE:")
+
+
+def test_chat_rejects_duplicate_assistant_declarations_before_results(monkeypatch):
+    history = patch_history(monkeypatch)
+    assistant = history[0]
+    assistant["tool_calls"] = assistant["tool_calls"] * 2
+    assert chat(history, monkeypatch) == {
+        "content": "AZIZAM_E2E_FAILURE: unexpected or duplicate tool call"
+    }
+
+
+def test_chat_rejects_a_known_result_that_arrives_before_its_declaration(monkeypatch):
+    history = patch_history(monkeypatch)
+    assert chat(list(reversed(history)), monkeypatch) == {
+        "content": "AZIZAM_E2E_FAILURE: unmatched or duplicate tool result"
+    }
 
 
 def test_json_wrapped_success_pair(monkeypatch):

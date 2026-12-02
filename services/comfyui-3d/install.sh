@@ -35,10 +35,25 @@ trap 'rm -f "$constraints"' EXIT
 
 [ -e "$pack/.git" ] || git clone https://github.com/visualbruno/ComfyUI-UltraTex "$pack"
 git -C "$pack" fetch --quiet origin
-# The pack is unpatched only from here to the last line; a failure here puts the patch back on.
+# Remember the working checkout before taking the EGL patch off. An EXIT after
+# that point must restore the checkout before applying its previous patch.
+prior_ref="$(git -C "$pack" symbolic-ref --quiet --short HEAD 2>/dev/null || git -C "$pack" rev-parse HEAD)"
+patch_removed=0
+restore_checkout() {
+  local status=$?
+  trap - EXIT
+  if ! git -C "$pack" checkout --quiet "$prior_ref"; then
+    echo "install.sh: failed to restore previous checkout ($prior_ref)" >&2
+  elif [ "$patch_removed" -eq 1 ] && ! git -C "$pack" apply "$patch"; then
+    echo "install.sh: failed to restore the previous EGL patch" >&2
+  fi
+  rm -f "$constraints" || true
+  exit "$status"
+}
+trap restore_checkout EXIT
 if [ -n "$(git -C "$pack" status --porcelain)" ]; then
   git -C "$pack" apply --reverse "$patch"
-  trap 'git -C "$pack" apply "$patch" 2>/dev/null; rm -f "$constraints"' EXIT
+  patch_removed=1
 fi
 git -C "$pack" checkout --quiet "$commit"
 git -C "$pack" apply "$patch"
