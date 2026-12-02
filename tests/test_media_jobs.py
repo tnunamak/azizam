@@ -251,6 +251,14 @@ class TestMediaJobModel(unittest.TestCase):
         with self.assertRaises(ValueError):
             _make_job(progress=101)
 
+    def test_progress_rejects_an_absent_value_with_numeric_guidance(self) -> None:
+        with self.assertRaisesRegex(ValueError, r"progress must be an int 0\.\.100, got None"):
+            media_jobs._clamp_progress(None)
+
+    def test_progress_rejects_an_integral_string_above_the_maximum(self) -> None:
+        with self.assertRaisesRegex(ValueError, r"progress must be in \[0, 100\], got 101"):
+            media_jobs._clamp_progress("101")
+
     def test_progress_accepts_str_int(self) -> None:
         job = _make_job(progress="42")
         self.assertEqual(job.progress, 42)
