@@ -19,6 +19,27 @@ from engines import decision_engine_server as server
 from gateway import decision_engine
 
 
+@pytest.mark.parametrize(("checkout", "diagnostic"), [
+    (False, "has no custom_nodes directory"),
+    (True, "cannot import torch"),
+])
+def test_ultratex_installer_refuses_preflight_without_changing_checkout(tmp_path, checkout, diagnostic):
+    import subprocess
+    from pathlib import Path
+
+    installer = Path(__file__).resolve().parents[1] / "services" / "comfyui-3d" / "install.sh"
+    comfy = tmp_path / "fixture-comfy"
+    comfy.mkdir()
+    if checkout:
+        (comfy / "custom_nodes").mkdir()
+    before = sorted(str(p.relative_to(comfy)) for p in comfy.rglob("*"))
+    result = subprocess.run(["/bin/bash", str(installer), str(comfy), "/bin/false"],
+                            env={"PATH": "/usr/bin:/bin"}, text=True, capture_output=True, timeout=10)
+    assert result.returncode == 1
+    assert diagnostic in result.stderr
+    assert sorted(str(p.relative_to(comfy)) for p in comfy.rglob("*")) == before
+
+
 def test_reset_usage_does_not_clear_another_clients_counters() -> None:
     first = object.__new__(server.LlamaServerClient)
     second = object.__new__(server.LlamaServerClient)
@@ -29,6 +50,24 @@ def test_reset_usage_does_not_clear_another_clients_counters() -> None:
 
     assert first.usage() == {"input_tokens": 0, "output_tokens": 0}
     assert second.usage() == {"input_tokens": 8, "output_tokens": 2}
+
+
+@pytest.mark.parametrize(("active", "seconds", "expected"), [
+    (1, 30, [False, False, False]),
+    (0, 30, [False, False, True]),
+    (0, 0, [False, False, False]),
+])
+def test_face_service_idle_watchdog_only_exits_after_threshold_when_idle(active, seconds, expected):
+    import ast
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[1] / "services" / "face-service" / "server.py"
+    module = ast.parse(path.read_text(encoding="utf-8"))
+    # Execute the real pure policy, without importing the sidecar's model stack or starting its watchdog.
+    policy = next(stmt for stmt in module.body if isinstance(stmt, ast.FunctionDef) and stmt.name == "idle_exit_due")
+    namespace = {}
+    exec(compile(ast.Module(body=[policy], type_ignores=[]), str(path), "exec"), namespace)
+    assert [namespace["idle_exit_due"](now, 100, active, seconds) for now in (129, 130, 131)] == expected
 
 
 def test_shared_prefix_does_not_prime_past_shortest_prompt_or_first_difference():
@@ -885,6 +924,18 @@ def test_remaining_timeout_bounds_explicit_waits_without_changing_absent_deadlin
     assert server._remaining_timeout(10.25) == 0.25
     assert server._remaining_timeout(70.0) == server.DEFAULT_REQUEST_TIMEOUT_S
     assert server._remaining_timeout(10.0005) == server.MIN_UPSTREAM_TIMEOUT_S
+
+
+def test_request_deadline_honors_client_requested_deadline_above_default(monkeypatch):
+    monkeypatch.setattr(server, "time", SimpleNamespace(monotonic=lambda: 100.0))
+    # A client asking for a 60000 ms deadline must get a 60 s deadline, not the
+    # 15 s default: on a slow host a completion needing more than 15 s would
+    # otherwise fail with 504 even though the caller asked for more.
+    assert server._request_deadline("60000") == 160.0
+    # The default is unchanged when no header is given.
+    assert server._request_deadline(None) == 100.0 + server.DEFAULT_REQUEST_TIMEOUT_S
+    # A deadline below the default is still honored as requested.
+    assert server._request_deadline("5000") == 105.0
 
 
 def test_invalid_or_nonfinite_deadline_header_does_not_disable_default_cap():
@@ -1871,3 +1922,32 @@ def test_render_state_indexes_separate_nested_lists_without_mutating_input() -> 
     }
     assert child == list(range(8))
     assert value == {"groups": [{"rows": list(range(8))}, {"rows": [9]}]}
+
+
+def _face_idle_rule():
+    # Load only the side-effect-free rule. Importing the sidecar starts its
+    # watchdog, and the gateway test job does not install its model runtime.
+    import ast
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[1] / "services/face-service/server.py"
+    definition = next(
+        node for node in ast.parse(path.read_text()).body
+        if isinstance(node, ast.FunctionDef) and node.name == "idle_exit_due"
+    )
+    scope = {}
+    exec(compile(ast.Module(body=[definition], type_ignores=[]), str(path), "exec"), scope)
+    return scope["idle_exit_due"]
+
+
+def test_face_sidecar_idle_shutdown_never_interrupts_active_work():
+    idle_exit_due = _face_idle_rule()
+    assert not idle_exit_due(now=1000, last_used=0, active=1, idle_exit_s=900)
+    assert idle_exit_due(now=1000, last_used=0, active=0, idle_exit_s=900)
+
+
+def test_face_sidecar_idle_shutdown_honors_disable_and_exact_deadline():
+    idle_exit_due = _face_idle_rule()
+    assert not idle_exit_due(now=1000, last_used=0, active=0, idle_exit_s=0)
+    assert not idle_exit_due(now=1000, last_used=100, active=0, idle_exit_s=900)
+    assert idle_exit_due(now=1000.1, last_used=100, active=0, idle_exit_s=900)

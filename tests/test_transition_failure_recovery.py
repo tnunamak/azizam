@@ -1259,3 +1259,34 @@ def test_autotile_comfy_worker_args_refuse_missing_operator_selection() -> None:
     )
     with pytest.raises(ValueError, match="--inpaint-model-file is required"):
         runtime["comfy_cli_args"](args)
+
+
+def test_autotile_validator_refuses_oversize_tile_with_correct_quadrants(tmp_path: Path) -> None:
+    import json
+    import subprocess
+    import sys
+
+    image_module = pytest.importorskip("PIL.Image")
+    pytest.importorskip("numpy")
+    script = Path(__file__).resolve().parents[1] / "skills/autotile-edge-stitch/scripts/validate_tileset.py"
+    (tmp_path / "detail").mkdir()
+    (tmp_path / "manifest.json").write_text(
+        json.dumps({"size": 8, "layers": [{"id": "detail"}]}), encoding="utf-8"
+    )
+    boxes = ((0, 0, 4, 4), (4, 0, 8, 4), (0, 4, 4, 8), (4, 4, 8, 8))
+    for bits in range(16):
+        image = image_module.new("RGBA", (12, 12) if bits == 1 else (8, 8))
+        for index, box in enumerate(boxes):
+            if bits & (1 << index):
+                image.paste((10, 20, 30, 255), box)
+        image.save(tmp_path / "detail" / f"tile_{bits:02d}.png")
+
+    out = tmp_path / "reports"
+    result = subprocess.run(
+        [sys.executable, str(script), "--tileset", str(tmp_path), "--out", str(out)],
+        capture_output=True, text=True, timeout=15,
+    )
+    assert result.returncode == 1, result.stdout + result.stderr
+    rows = json.loads((out / "validation_gate1.json").read_text(encoding="utf-8"))["detail"]
+    assert rows[1] == {"bits": 1, "error": "expected 8x8 tile, got 12x12"}
+    assert all(row["ok"] for index, row in enumerate(rows) if index != 1)

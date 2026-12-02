@@ -55,6 +55,12 @@ class StatsTests(unittest.TestCase):
         self.assertEqual(percentile([7, 2, 9], 0), 2)
         self.assertEqual(percentile([7, 2, 9], 100), 9)
 
+    def test_percentile_interpolation_does_not_overflow_for_large_finite_deltas(self):
+        observations = [-1e308, 1e308]
+        self.assertEqual(percentile(observations, 25), -5e307)
+        self.assertEqual(percentile(observations, 50), 0.0)
+        self.assertEqual(percentile(observations, 75), 5e307)
+
     def test_percentile_rejects_nonfinite_and_out_of_range_percentiles(self):
         for quantile in (-1, 101, float("nan"), float("inf")):
             with self.subTest(quantile=quantile):
@@ -114,6 +120,16 @@ class StatsTests(unittest.TestCase):
                 with self.subTest(sample=sample, diagnostic=diagnostic):
                     with self.assertRaisesRegex(ValueError, f"^{diagnostic}$"):
                         summarize_blocks(gateway, reference_blocks=reference)
+
+    def test_percentile_refuses_invalid_bounds(self):
+        for p in (-1, 101, float("nan"), float("inf")):
+            with self.subTest(percentile=p):
+                with self.assertRaisesRegex(ValueError, "p must be between 0 and 100"):
+                    percentile([10, 20], p)
+
+    def test_percentile_refuses_an_empty_observation_set(self):
+        with self.assertRaisesRegex(ValueError, "percentile requires at least one value"):
+            percentile([], 50)
 
     def test_empty_gateway_batch_reports_missing_measurements(self):
         with self.assertRaisesRegex(ValueError, "^each block must contain at least one finite number$"):
@@ -202,6 +218,23 @@ class StatsTests(unittest.TestCase):
     def test_empty_reference_batch_reports_missing_measurements(self):
         with self.assertRaisesRegex(ValueError, "^each reference block must contain finite numbers$"):
             summarize_blocks([[1.0]], reference_blocks=[[]])
+
+    def test_comparison_rejects_a_non_boolean_network_namespace_record(self):
+        baseline = run([1, 2])
+        candidate = run([2, 3])
+        candidate["provenance"]["network_namespace"] = "false"
+        with self.assertRaisesRegex(ValueError, "^new: provenance network_namespace must be boolean$"):
+            compare_documents(baseline, candidate, bootstrap=1)
+
+    def test_comparison_rejects_an_empty_run_envelope_on_either_side(self):
+        valid = run([1, 2])
+        for baseline, candidate, side in [
+            ({"runs": []}, valid, "baseline"),
+            (valid, {"runs": []}, "new"),
+        ]:
+            with self.subTest(side=side):
+                with self.assertRaisesRegex(ValueError, f"^{side}: runs must be a nonempty list$"):
+                    compare_documents(baseline, candidate, bootstrap=1)
 
     def test_comparison_uses_hierarchical_run_blocks(self):
         base = {"runs": [run([10, 11, 12]), run([11, 12, 13]), run([12, 13, 14])]}
@@ -610,6 +643,82 @@ class BootstrapContractTests(unittest.TestCase):
             self.assertEqual(random.random(), expected)
         finally:
             random.setstate(state)
+
+
+    def test_report_pools_only_runs_that_declare_each_mix(self):
+        train = run([2, 2])
+        train["metadata"]["mix_hashes"] = {"train": "training"}
+        train["metrics"][0]["mix"] = "train"
+        mixed = run([6, 6], started_at="2026-01-02T00:00:00Z")
+        mixed["metadata"]["mix_hashes"] = {"train": "training", "test": "heldout"}
+        mixed["metrics"][0]["mix"] = "train"
+        mixed["metrics"].append({**mixed["metrics"][0], "mix": "test",
+                                 "samples": [40, 40]})
+
+        report = aggregate_documents([train, {"runs": [mixed]}])
+        self.assertEqual(report["runs"], [train, mixed])
+        self.assertEqual(
+            [(row["mix"], row["value"], row["n"], row["run_count"])
+             for row in report["baseline"]],
+            [("test", 40, 2, 1), ("train", 4, 4, 2)])
+
+    def test_report_refuses_conflicting_hash_for_shared_mix(self):
+        first, second = run([1]), run([2])
+        second["metadata"]["mix_hashes"]["basic"] = "different"
+        with self.assertRaisesRegex(ValueError, "incompatible mix hash for basic"):
+            aggregate_documents([first, {"runs": [second]}])
+
+    def test_report_bootstrap_keeps_paired_reference_batches_together(self):
+        document = run([1, 1, 9, 9], references=[0, 0, 8, 8],
+                       reference_blocks=[[0, 0], [8, 8]])
+        document["metrics"][0]["sample_blocks"] = [[1, 1], [9, 9]]
+        row = aggregate_documents([document])["baseline"][0]
+        self.assertEqual(row["value"], 1)
+        self.assertEqual(row["ci95"], [1, 1])
+        self.assertEqual(row["aa_delta_ci95"], [0, 0])
+        self.assertEqual(row["noise_floor_delta"], 0)
+
+
+    def test_report_bad_input_preserves_existing_output_and_prints_no_table(self):
+        import tempfile
+        from pathlib import Path
+
+        from bench.report import main as report_main
+
+        for case in ("missing", "malformed"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as workspace:
+                source = Path(workspace) / "input.json"
+                destination = Path(workspace) / "baseline.json"
+                original = b"previous result\n"
+                destination.write_bytes(original)
+                if case == "malformed":
+                    source.write_text("{", encoding="utf-8")
+                output, errors = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+                    self.assertEqual(report_main([str(source), "--json", str(destination)]), 1)
+                self.assertIn("cannot read", errors.getvalue())
+                self.assertIn("input.json", errors.getvalue())
+                self.assertEqual(output.getvalue(), "")
+                self.assertEqual(destination.read_bytes(), original)
+
+    def test_report_output_failure_does_not_print_a_success_table(self):
+        import json
+        import tempfile
+        from pathlib import Path
+
+        from bench.report import main as report_main
+
+        with tempfile.TemporaryDirectory() as workspace:
+            source = Path(workspace) / "input.json"
+            source.write_text(json.dumps(run([1, 2])), encoding="utf-8")
+            destination = Path(workspace) / "missing-directory" / "baseline.json"
+            output, errors = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+                self.assertEqual(report_main([str(source), "--json", str(destination)]), 1)
+            self.assertTrue(errors.getvalue().startswith("error:"))
+            self.assertIn("baseline.json", errors.getvalue())
+            self.assertEqual(output.getvalue(), "")
+            self.assertFalse(destination.exists())
 
 
 if __name__ == "__main__":

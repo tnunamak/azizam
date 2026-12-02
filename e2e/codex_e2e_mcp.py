@@ -36,7 +36,9 @@ def main() -> None:
             continue
         method = request.get("method")
         if method == "initialize":
-            reply(request, {"protocolVersion": request.get("params", {}).get("protocolVersion", "2025-06-18"), "capabilities": {"tools": {}}, "serverInfo": {"name": "azizam-e2e", "version": "1"}})
+            params = request.get("params")
+            version = params.get("protocolVersion", "2025-06-18") if isinstance(params, dict) else "2025-06-18"
+            reply(request, {"protocolVersion": version, "capabilities": {"tools": {}}, "serverInfo": {"name": "azizam-e2e", "version": "1"}})
         elif method == "tools/list":
             reply(request, {"tools": [{"name": "namespace_probe", "description": "Return a deterministic Azizam namespace marker.", "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}}]})
         elif method == "tools/call":

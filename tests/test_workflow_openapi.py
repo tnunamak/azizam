@@ -29,6 +29,7 @@ from gateway import workflow_request_maps  # noqa: E402
 from gateway.discovery import WorkflowRegistry  # noqa: E402
 from gateway.workflow_openapi import (  # noqa: E402
     ROOT_EXTENSION,
+    _manifest_bounded,
     _reference_input_from_mapping,
     augment_openapi,
     extension_inputs_schema,
@@ -54,6 +55,23 @@ MIB = 1 << 20
 
 def _execution_fixture():
     return yaml.safe_load(workflow_request_maps.DEFAULT_PATH.read_text(encoding="utf-8"))["execution"]
+
+
+class WorkflowManifestBoundsTests(unittest.TestCase):
+    def test_reads_dotted_bounds_from_distinct_contract_branches(self) -> None:
+        value = {"type": "number", "minimum_from": "limits.duration.low",
+                 "maximum_from": "quality.high"}
+        contract = {"limits": {"duration": {"low": 0}}, "quality": {"high": 7.5}}
+        self.assertEqual(_manifest_bounded(value, contract),
+                         {"type": "number", "minimum": 0, "maximum": 7.5})
+        self.assertIn("minimum_from", value)
+        self.assertIn("maximum_from", value)
+
+    def test_ignores_boolean_or_untraversable_bounds_without_leaking_source_paths(self) -> None:
+        value = {"type": "integer", "minimum": 2, "minimum_from": "flags.allowed",
+                 "maximum_from": "limits.duration.max"}
+        contract = {"flags": {"allowed": True}, "limits": {"duration": [7]}}
+        self.assertEqual(_manifest_bounded(value, contract), {"type": "integer", "minimum": 2})
 
 
 class WorkflowOpenApiTests(unittest.TestCase):
@@ -1580,3 +1598,46 @@ def test_workflow_input_schema_copies_mutable_constraints_independently():
     second = workflow_inputs_schema(record)
     assert record.contract["inputs"]["mode"]["enum"] == ["fast", "quality"]
     assert second["properties"]["mode"]["enum"] == ["fast", "quality"]
+
+
+
+def test_nested_multipart_asset_marks_only_leaf_and_keeps_object_closed():
+    from gateway.workflow_openapi import _input_schema
+
+    asset_array = {
+        "type": "array",
+        "min_items": 1,
+        "max_items": 2,
+        "items": {"type": "asset"},
+        "required": True,
+    }
+    spec = {"type": "object", "properties": {"references": asset_array}}
+    form = _input_schema(spec, form=True)
+    wire = _input_schema(spec, form=False)
+    assert form["type"] == "object"
+    assert form["additionalProperties"] is False
+    assert form["required"] == ["references"]
+    refs = form["properties"]["references"]
+    assert (refs["type"], refs["minItems"], refs["maxItems"]) == ("array", 1, 2)
+    assert "format" not in form and "format" not in refs
+    assert refs["items"] == {"type": "string", "format": "binary", "x-azizam-asset": True}
+    wire_item = wire["properties"]["references"]["items"]
+    assert wire_item["x-azizam-asset"] is True
+    assert "format" not in wire_item
+    assert "data URI" in wire_item["description"]
+
+
+def test_offset_grid_does_not_emit_incorrect_json_schema_multiple_of():
+    from gateway.workflow_openapi import _input_schema
+
+    schema = _input_schema(
+        {"type": "integer", "minimum": 1, "maximum": 9, "step": 4, "offset": 1},
+        form=False,
+    )
+    assert schema == {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 9,
+        "x-azizam-step": 4,
+        "x-azizam-offset": 1,
+    }

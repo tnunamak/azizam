@@ -1352,6 +1352,9 @@ class WorkflowRunCore:
                     self._port.schedule(job_id)
                 except Exception:  # noqa: BLE001
                     log.exception("job %s could not be scheduled at recovery", job_id)
+                    self._fail(job_id, INTERNAL_ERROR, "internal",
+                               "The job could not be scheduled at recovery.")
+                    failed.append(job_id)
         return RecoveryReport(counts=counts, failed_job_ids=tuple(failed))
 
 

@@ -1,5 +1,6 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import { firstNameOf, greetingFor } from "@/app/_home/home-model";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -49,7 +50,45 @@ describe("Home display inputs", () => {
   });
 });
 
+describe("Home readiness for in-flight work", () => {
+  it("warns only for the matching capability when its engine cannot finish the work", async () => {
+    const { makingRisk } = await import("./home-model");
+    const run = { kind: "making", key: "fixture", making: "image", capability: "image", startedAt: 120, typicalSeconds: 30 } as const;
+    type View = Parameters<typeof makingRisk>[1][number];
+    const view = (key: string, state: View["state"], word: string) =>
+      ({ key, state, label: "Pictures", word }) as View;
+    expect(makingRisk(run, [view("video", "down", "Down"), view("image", "busy", "Busy")])).toBeNull();
+    expect(makingRisk(run, [view("image", "down", "Down")])).toBe("Pictures down: it may not finish");
+  });
+
+  it("counts busy capabilities as working without counting off or blocked ones", async () => {
+    const { workingLine } = await import("./home-model");
+    type View = Parameters<typeof workingLine>[0][number];
+    const views = (...states: View["state"][]) => states.map((state, index) => ({ key: String(index), state }) as View);
+    expect(workingLine(views("ready", "busy", "down", "off", "blocked"))).toBe("2 of 3 working");
+    expect(workingLine(views("down", "off", "blocked"))).toBeNull();
+  });
+});
+
 describe("Home running time estimates", () => {
+  it("does not warn about an unrelated failed capability, but warns when the matching one fails", async () => {
+    const { makingRisk } = await import("./home-model");
+    const item = { kind: "making", key: "fixture", making: "image", capability: "image", startedAt: 120, typicalSeconds: 30 } as const;
+    const down = { key: "audio", label: "Voice", state: "down", word: "Unavailable" } as const;
+    expect(makingRisk(item, [down] as Parameters<typeof makingRisk>[1])).toBeNull();
+    expect(makingRisk(item, [{ ...down, key: "image", label: "Pictures" }] as Parameters<typeof makingRisk>[1]))
+      .toBe("Pictures unavailable: it may not finish");
+  });
+
+  it("does not recover an older prompt when the current matching draft was blank", async () => {
+    const { makingPrompt } = await import("./home-model");
+    const item = { kind: "making", key: "fixture", making: "image", capability: "image", startedAt: 120, typicalSeconds: 30 } as const;
+    expect(makingPrompt(item, [
+      { capability: "image", prompt: "  ", at: 119 },
+      { capability: "image", prompt: "Older work", at: 110 },
+    ])).toBeNull();
+  });
+
   it("does not add the server/browser clock difference to the expected wait", async () => {
     const { makingTimeLeft } = await import("./home-model");
     const item = {
@@ -63,6 +102,17 @@ describe("Home running time estimates", () => {
     expect(makingTimeLeft(item, 100)).toBe("about 30 s left");
     expect(makingTimeLeft(item, 130)).toBe("about 20 s left");
     expect(makingTimeLeft(item, 150)).toBe("Taking longer than usual");
+  });
+
+  it("does not invent progress or an ETA for invalid gateway duration estimates", async () => {
+    const { makingProgress, makingTimeLeft } = await import("./home-model");
+    const item = { kind: "making", key: "fixture", making: "image", capability: "image", startedAt: 120 } as const;
+    for (const typicalSeconds of [-5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(makingProgress({ ...item, typicalSeconds }, 130)).toBeNull();
+      expect(makingTimeLeft({ ...item, typicalSeconds }, 130)).toBeNull();
+    }
+    expect(makingProgress({ ...item, typicalSeconds: 40 }, 130)).toBe(0.25);
+    expect(makingTimeLeft({ ...item, typicalSeconds: 40 }, 130)).toBe("about 30 s left");
   });
 
   it("never shows 60 seconds once a minute has passed", async () => {
@@ -1755,5 +1805,30 @@ describe("Home progress and greeting boundaries", () => {
     expect(greetingFor(date(12, 0), "Sam", false)).toBe("Good afternoon, Sam");
     expect(greetingFor(date(17, 59), null, false)).toBe("Good afternoon");
     expect(greetingFor(date(18, 0), "Sam", false)).toBe("Good evening, Sam");
+  });
+});
+
+describe("Home failure summaries", () => {
+  it("warns about the running capability only when its own status is broken", async () => {
+    const { makingRisk } = await import("./home-model");
+    const item = {
+      kind: "making", key: "run", making: "image", capability: "image",
+      startedAt: 100, typicalSeconds: 30,
+    } as const;
+    const failing = { key: "image", state: "down", label: "Images", word: "Down", failing: [] } as Parameters<typeof makingRisk>[1][number];
+    expect(makingRisk(item, [{ ...failing, key: "audio" }])).toBeNull();
+    expect(makingRisk(item, [{ ...failing, state: "busy", word: "Busy" }])).toBeNull();
+    expect(makingRisk(item, [failing])).toBe("Images down: it may not finish");
+  });
+
+  it("keeps engine and provider failures separate, with the correct recovery destinations", async () => {
+    const { gatewayNeeds } = await import("./home-model");
+    expect(gatewayNeeds({
+      engineFault: "Engine did not answer", providerFault: "Provider did not answer",
+      noEngine: false, capabilities: [],
+    })).toEqual([
+      { key: "engine", tone: "down", fact: "Engine did not answer", action: { label: "Open Engines", href: "/engines/" } },
+      { key: "provider", tone: "down", fact: "Provider did not answer", action: { label: "Open Providers", href: "/providers/" } },
+    ]);
   });
 });
