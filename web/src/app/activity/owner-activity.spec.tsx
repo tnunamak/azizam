@@ -785,6 +785,11 @@ it("does not claim the recording was not kept when the server sent a kept record
   expect(sheet.queryByText(/not kept/)).toBeNull();
 });
 
+it.each([null, "held", 7])("still says the recording was not kept when the server's kept record is not a record (%s)", async (kept) => {
+  const sheet = await openFailedTranscription({ failure: { cause: "engine_refused", person: PERSON }, kept });
+  expect(sheet.getByText("The recording was not kept. Your app may still have a copy.")).toBeVisible();
+});
+
 it.each(["failed", "timed_out"])("says Azizam did not record why an old %s transcription stopped", async (status) => {
   const sheet = await openFailedTranscription(undefined, status);
   expect(sheet.getByText("Azizam did not record why this transcription stopped. Your app may still have the recording.")).toBeVisible();
