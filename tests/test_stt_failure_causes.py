@@ -991,6 +991,7 @@ def test_a_successful_run_reports_its_plan_and_progress_and_no_failure(rig, caps
     assert response.status_code == 200
     assert stt["plan"]["pieces"] == stt["progress"]["pieces_done"] == PIECES
     assert stt["plan"]["target_s"] == 0.25 and stt["progress"]["seconds_done"] == pytest.approx(SECONDS, abs=0.01)
+    assert stt["plan"]["total_s"] == pytest.approx(SECONDS, abs=0.01)  # the recording's length, for the page's "of 17:31"
     assert "failure" not in stt and "chunked" not in stt and journal(capsys) == []
     assert rig.incidents == []
 
