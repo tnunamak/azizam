@@ -373,7 +373,7 @@ def test_chunked_mode_cuts_a_long_recording_into_parts_of_at_most_the_declared_m
 
 
 def _guard(config, seconds, *, streaming, fields):
-    root = config.spool_dir.parent / "w"  # the request's own directory inside the spool (``_nemotron`` made it)
+    root = config.spool_dir / "w"  # the request's own directory inside the spool (``_nemotron`` made it)
 
     async def scenario():
         with patch.object(stt_chunking, "probe_audio", new=AsyncMock(return_value=stt_chunking.ProbedAudio(seconds, 16000, 1))), \
