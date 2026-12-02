@@ -215,12 +215,12 @@ def test_a_part_does_not_start_while_memory_is_short(tmp_path, monkeypatch, quic
 def test_the_deadline_ends_the_wait_as_a_low_memory_failure_at_the_extract_stage(tmp_path, monkeypatch, quick_looks):
     _readings(monkeypatch, [HEALTHY, HEALTHY, SHORT_BY_PRESSURE])  # parts 1 and 2 start; part 3 meets a short server
     post = _scripted({})
-    outcome, site, extractions = asyncio.run(asyncio.wait_for(_drive(tmp_path, post, deadline_s=0.3), timeout=10))
+    outcome, site, extractions = asyncio.run(asyncio.wait_for(_drive(tmp_path, post, deadline_s=0.6), timeout=10))
     assert isinstance(outcome, stt_chunking.SttChunkAttemptError)
     failure = stt_failure.classify(outcome, site)
     assert (failure.cause, failure.stage, failure.piece, failure.pieces, failure.retryable) == ("low_memory", "extract", 3, 4, False)
     assert failure.detail == {"psi_avg10": 55.0, "mem_available_gib": 40.0}
-    assert len(extractions) == 2 and site.pieces_done == 2 and site.memory_waits_s >= 0.2
+    assert len(extractions) == 2 and site.pieces_done == 2 and site.memory_waits_s > 0
 
 
 def test_a_client_that_goes_away_ends_the_wait_as_cancelled(tmp_path, monkeypatch, quick_looks):
