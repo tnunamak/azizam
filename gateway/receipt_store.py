@@ -100,10 +100,11 @@ CREATE INDEX IF NOT EXISTS receipts_app_profile ON receipts(app_profile);
 CREATE INDEX IF NOT EXISTS receipts_app_id ON receipts(app_id);
 CREATE INDEX IF NOT EXISTS receipts_job_id ON receipts(job_id);
 CREATE INDEX IF NOT EXISTS receipts_parent ON receipts(parent_request_id);
+-- A row whose JSON is malformed holds no link and must not stop a write or the index.
 -- Only a speech attempt that a failed one handed over holds this link: a few rows, so the index is small, and opening an
 -- old receipt finds the attempt that took it over without reading everything newer (374 ms at 300k rows, 0.02 ms with it).
-CREATE INDEX IF NOT EXISTS receipts_fallback_from ON receipts(json_extract(receipt_json, '$.metadata.stt.fallback_from'))
-  WHERE json_extract(receipt_json, '$.metadata.stt.fallback_from') IS NOT NULL;
+CREATE INDEX IF NOT EXISTS receipts_fallback_from ON receipts(CASE WHEN json_valid(receipt_json) THEN json_extract(receipt_json, '$.metadata.stt.fallback_from') END)
+  WHERE CASE WHEN json_valid(receipt_json) THEN json_extract(receipt_json, '$.metadata.stt.fallback_from') END IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL);
 """
@@ -730,7 +731,7 @@ def _with_cost(data: Mapping[str, Any], cost: Mapping[str, Any]) -> dict[str, An
     return updated
 
 
-_FALLBACK_FROM = "json_extract(receipt_json, '$.metadata.stt.fallback_from')"
+_FALLBACK_FROM = "CASE WHEN json_valid(receipt_json) THEN json_extract(receipt_json, '$.metadata.stt.fallback_from') END"
 
 
 def _followers(conn: sqlite3.Connection, rows: Iterable[tuple[str, Mapping[str, Any], int]]) -> dict[str, str]:
