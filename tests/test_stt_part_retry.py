@@ -326,6 +326,8 @@ class PricedSignalTests(unittest.TestCase):
                 ({"provider_type": "cloud"}, True),
                 ({"remote_provider": True}, True),
                 ({"paid_remote": True, "cost_class": "free-local"}, True),
+                # The shape the live speech engines use: a connection address on this machine, no cost class.
+                ({"connection": {"address": "http://127.0.0.1:8012", "control_address": "http://127.0.0.1:8012"}}, False),
             )
             for extra, priced in expected:
                 with self.subTest(extra=extra):
