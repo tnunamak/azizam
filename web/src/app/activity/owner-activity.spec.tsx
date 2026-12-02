@@ -719,3 +719,56 @@ it("renders backend_failed as failed in both the request row and its opened shee
   expect(sheet.getByText("Failed", { exact: true })).toBeVisible();
   expect(sheet.getByText("We couldn't tell where this stopped. Try again.")).toBeVisible();
 });
+
+// Receipts shaped as the gateway writes them (tests/test_stt_failure_words_by_reader.py).
+const PERSON = "The speech engine could not transcribe this recording.";
+const POSITION = "It stopped after 2 of 18 parts (2:00 of audio done).";
+const memberStt = { failure: { cause: "engine_refused", person: PERSON }, position: POSITION };
+const ownerStt = {
+  plan: { pieces: 18, target_s: 60 }, progress: { pieces_done: 2, seconds_done: 120 }, position: POSITION,
+  failure: {
+    cause: "engine_refused", person: PERSON, stage: "send", piece: 3, pieces: 18, retryable: false,
+    owner: "The speech engine answered with an HTTP error. The status is in the detail.", detail: { status: 502 },
+  },
+};
+
+async function openFailedTranscription(stt: Record<string, unknown> | undefined) {
+  serveCopyReceipt({ intent: "audio.transcriptions", status: "failed", ...(stt ? { stt } : {}) });
+  await userEvent.setup().click(await screen.findByRole("button", { name: "Request details: Transcription by Sam" }));
+  return within(screen.getByRole("dialog"));
+}
+
+it("tells the person why a transcription failed, where it stopped, and that the recording was not kept", async () => {
+  const sheet = await openFailedTranscription(memberStt);
+  expect(sheet.getByText(PERSON)).toBeVisible();
+  expect(sheet.getByText(POSITION)).toBeVisible();
+  expect(sheet.getByText("The recording was not kept. Your app may still have a copy.")).toBeVisible();
+  expect(sheet.queryByText(/Try again/)).toBeNull();
+  expect(sheet.queryByText("We couldn't tell where this stopped. Try again.")).toBeNull();
+  expect(sheet.queryByText("For the owner")).toBeNull();
+  expect(sheet.queryByText(/stage/)).toBeNull();
+});
+
+it("shows a cause's own wait-and-retry sentence but no retry of its own", async () => {
+  const sentence = "The speech engine is busy with other work. Try again shortly.";
+  const sheet = await openFailedTranscription({ failure: { cause: "engine_not_admitted", person: sentence } });
+  expect(sheet.getByText(sentence)).toBeVisible();
+  expect(sheet.queryByText(POSITION)).toBeNull();
+  expect(sheet.getAllByText(/Try again/, { selector: "p" })).toHaveLength(1);
+  expect(sheet.queryByRole("button", { name: /try again/i })).toBeNull();
+});
+
+it("keeps the generic sentence for a failed receipt with no failure record", async () => {
+  const sheet = await openFailedTranscription(undefined);
+  expect(sheet.getByText("We couldn't tell where this stopped. Try again.")).toBeVisible();
+  expect(sheet.queryByText(/not kept/)).toBeNull();
+});
+
+it("shows the owner the operator's words, the stage and the detail", async () => {
+  const sheet = await openFailedTranscription(ownerStt);
+  expect(sheet.getByText(PERSON)).toBeVisible();
+  expect(sheet.getByText("For the owner")).toBeVisible();
+  expect(sheet.getByText("The speech engine answered with an HTTP error. The status is in the detail.")).toBeVisible();
+  expect(sheet.getByText("Stopped at the send stage, part 3 of 18.")).toBeVisible();
+  expect(sheet.getByText("status: 502")).toBeVisible();
+});

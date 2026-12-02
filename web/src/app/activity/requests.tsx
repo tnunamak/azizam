@@ -193,6 +193,53 @@ function outcomeCause(receipt: Receipt) {
     ? "The receipt does not identify the rule that refused this request. Open Technical details and share the request number with the owner before trying again."
     : null;
 }
+/** The words the gateway wrote for a failed transcription, or null when it recorded no failure (older receipts, a crash). */
+type SttWords = {
+  person: string;
+  position: string | null;
+  notKept: boolean;
+  owner: { sentence: string; where: string; detail: string } | null;
+};
+function sttWords(receipt: Receipt): SttWords | null {
+  if (outcome(receipt.status) !== "Failed" || !isObject(receipt.stt) || !isObject(receipt.stt.failure)) return null;
+  const failure = receipt.stt.failure;
+  if (typeof failure.person !== "string" || !failure.person) return null;
+  let owner: SttWords["owner"] = null;
+  if (typeof failure.owner === "string" && failure.owner) {
+    const part =
+      typeof failure.piece === "number"
+        ? `, part ${failure.piece}${typeof failure.pieces === "number" ? ` of ${failure.pieces}` : ""}`
+        : "";
+    const detail = isObject(failure.detail)
+      ? Object.entries(failure.detail).map(([key, value]) => `${key}: ${String(value)}`).join(", ")
+      : "";
+    owner = { sentence: failure.owner, where: `Stopped at the ${String(failure.stage)} stage${part}.`, detail };
+  }
+  return {
+    person: failure.person,
+    position: typeof receipt.stt.position === "string" ? receipt.stt.position : null,
+    // Nothing keeps a failed recording yet; a later change records `kept` and offers a real retry.
+    notKept: receipt.stt.kept === undefined,
+    owner,
+  };
+}
+function SttFailureWords({ words }: { words: SttWords }) {
+  return (
+    <div className="text-muted-foreground mt-2 space-y-2">
+      <p>{words.person}</p>
+      {words.position && <p>{words.position}</p>}
+      {words.notKept && <p>The recording was not kept. Your app may still have a copy.</p>}
+      {words.owner && (
+        <div>
+          <p className="font-medium">For the owner</p>
+          <p>{words.owner.sentence}</p>
+          <p>{words.owner.where}</p>
+          {words.owner.detail && <p>{words.owner.detail}</p>}
+        </div>
+      )}
+    </div>
+  );
+}
 function outcomeSummary(receipt: Receipt) {
   const label = outcome(receipt.status);
   if (label === "Completed") return "";
@@ -729,10 +776,14 @@ export function RequestReceiptSheet({ record, onOpenChange, title, description, 
                   >
                     {outcome(record.receipt.status)}
                   </p>
-                  {outcomeSummary(record.receipt) && (
-                    <p className="text-muted-foreground mt-2">
-                      {outcomeSummary(record.receipt)}
-                    </p>
+                  {sttWords(record.receipt) ? (
+                    <SttFailureWords words={sttWords(record.receipt)!} />
+                  ) : (
+                    outcomeSummary(record.receipt) && (
+                      <p className="text-muted-foreground mt-2">
+                        {outcomeSummary(record.receipt)}
+                      </p>
+                    )
                   )}
                   {outcomeCause(record.receipt) ? (
                     <p className="text-muted-foreground mt-2">
