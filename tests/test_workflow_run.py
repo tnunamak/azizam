@@ -656,21 +656,26 @@ def test_recovery_decides_each_row_of_the_table(db, tmp_path):
     assert port.engine_calls == 0
 
 
-def test_a_schedule_failure_at_recovery_fails_the_job_and_counts_it(db, tmp_path):
-    """A transient schedule failure at recovery must not leave the job unfinished and uncounted:
-    it fails with the internal code and appears in failed_job_ids."""
+@pytest.mark.parametrize("poll", [False, True])
+def test_a_schedule_failure_at_recovery_fails_the_job_and_closes_its_receipt(db, tmp_path, poll):
+    """Recovery without a scheduled execution must settle both the job and its open receipt."""
     from gateway.workflow_run import INTERNAL_ERROR
 
     snap = snapshot()
     core, port, _ = make_core(db, tmp_path, snap)
-    view = run(core.submit_run(request(), Caller(), snapshot=snap))
+    receipts = {"request-recovery": ("open", "")}
+    port.close_recovered_receipt = lambda rid, status, reason: receipts.update({rid: (status, reason)})
+    view = run(core.submit_run(request(request_id="request-recovery"), Caller(), snapshot=snap))
+    if poll:
+        _stamp(db, view.job_id, protocol_job="up-1")
     port.scheduled.clear()
     port.schedule_error = RuntimeError("scheduler down")
     report = core.recover_runs(0)
-    assert report.counts == {"resume": 1}
+    assert report.counts == {"poll" if poll else "resume": 1}
     assert report.failed_job_ids == (view.job_id,)
     job = media_jobs.get(view.job_id, audience="internal", path=db)
     assert (job["status"], job["error_code"]) == ("failed", INTERNAL_ERROR)
+    assert receipts["request-recovery"] == ("failed", INTERNAL_ERROR)
     assert port.scheduled == [] and port.engine_calls == 0
 
 
