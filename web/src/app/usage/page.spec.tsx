@@ -1778,7 +1778,7 @@ test("A member's usage receipt for a failed transcription says why, where it sto
     receipts: [{
       request_id: "stt-failed", capability: "transcription", status: "failed",
       stt: {
-        failure: { cause: "engine_refused", person: "The speech engine could not transcribe this recording." },
+        failure: { cause: "engine_refused", person: "The speech engine answered with an error." },
         position: "It stopped at 2:00 of 17:31, after 2 of 18 parts.",
       },
     }],
@@ -1787,7 +1787,7 @@ test("A member's usage receipt for a failed transcription says why, where it sto
   await user.click(await screen.findByRole("button", { name: "View recent requests" }));
   await user.click(await screen.findByRole("button", { name: /Receipt details for/ }));
   const sheet = within(screen.getByRole("dialog"));
-  expect(sheet.getByText("The speech engine could not transcribe this recording.")).toBeVisible();
+  expect(sheet.getByText("The speech engine answered with an error.")).toBeVisible();
   expect(sheet.getByText("It stopped at 2:00 of 17:31, after 2 of 18 parts.")).toBeVisible();
   expect(sheet.getByText("The recording was not kept. Your app may still have a copy.")).toBeVisible();
   expect(sheet.queryByText("For the owner")).toBeNull();
