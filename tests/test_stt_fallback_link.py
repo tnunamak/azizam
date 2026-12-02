@@ -123,3 +123,12 @@ def test_a_link_that_is_not_a_request_id_is_dropped(db):
 def test_the_client_note_drops_how_far_into_the_recording_the_engine_got_and_the_owner_keeps_it(moved):
     assert reads(moved, "client", FIRST)[0]["fallback_reasons"] == ["a->b (connect_error)"]
     assert reads(moved, "admin", FIRST)[0]["fallback_reasons"] == ["a->b (connect_error@chunk3)"]
+
+
+def test_looking_up_the_attempt_that_took_over_uses_the_index_not_a_scan(db):
+    import sqlite3
+    with sqlite3.connect(db) as conn:
+        plan = " ".join(row[3] for row in conn.execute(
+            f"EXPLAIN QUERY PLAN SELECT {receipt_store._FALLBACK_FROM}, request_id FROM receipts "
+            f"WHERE created_at >= 0 AND {receipt_store._FALLBACK_FROM} IN (?, ?)", ["a", "b"]))
+    assert "receipts_fallback_from" in plan
