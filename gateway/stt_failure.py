@@ -51,16 +51,30 @@ class CauseRow:
     owner: str
 
 
-def _load(path: Path = _CAUSES_PATH) -> tuple[Mapping[str, CauseRow], float]:
+@dataclass(frozen=True)
+class Catalog:
+    rows: Mapping[str, CauseRow]
+    memory_stop_avg10: float
+    retry_advice: str
+    transient_causes: frozenset[str]
+
+
+def _load(path: Path = _CAUSES_PATH) -> Catalog:
     document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     if document.get("schema_version") != 1:
         raise ValueError(f"{path.name}: schema_version must be 1")
-    unknown_top = set(document) - {"schema_version", "memory_stop_avg10", "causes"}
+    unknown_top = set(document) - {"schema_version", "memory_stop_avg10", "retry_advice", "transient_causes", "causes"}
     if unknown_top:
         raise ValueError(f"{path.name}: unknown key {sorted(unknown_top)[0]!r}")
     stop = document.get("memory_stop_avg10")
     if isinstance(stop, bool) or not isinstance(stop, (int, float)) or not 0 < stop <= 100:
         raise ValueError(f"{path.name}: memory_stop_avg10 must be a number from 0 to 100")
+    advice = document.get("retry_advice")
+    if not isinstance(advice, str) or not advice.strip():
+        raise ValueError(f"{path.name}: retry_advice must be a sentence")
+    transient = document.get("transient_causes")
+    if not isinstance(transient, list) or not all(isinstance(name, str) and name in CAUSES for name in transient):
+        raise ValueError(f"{path.name}: transient_causes must list known causes")
     rows = document.get("causes")
     if not isinstance(rows, dict):
         raise ValueError(f"{path.name}: causes must be a mapping")
@@ -80,10 +94,11 @@ def _load(path: Path = _CAUSES_PATH) -> tuple[Mapping[str, CauseRow], float]:
             if not isinstance(row[key], str) or not row[key].strip():
                 raise ValueError(f"{path.name}: {name}.{key} must be a sentence")
         loaded[name] = CauseRow(row["retryable"], row["person"].strip(), row["owner"].strip())
-    return loaded, float(stop)
+    return Catalog(loaded, float(stop), advice.strip(), frozenset(transient))
 
 
-_ROWS, MEMORY_STOP_AVG10 = _load()
+_CATALOG = _load()
+_ROWS, MEMORY_STOP_AVG10 = _CATALOG.rows, _CATALOG.memory_stop_avg10
 
 
 def person_sentence(cause: str) -> str:
@@ -96,6 +111,12 @@ def owner_sentence(cause: str) -> str:
 
 def default_retryable(cause: str) -> bool:
     return _ROWS[cause].retryable
+
+
+def advice_sentence(cause: str, retryable: bool) -> str | None:
+    """The sentence that tells a person to try again, or None: sending again must be able to work (the failure's
+    ``retryable``) and a wait must be what clears the cause. It comes from those facts and never from a cause's words."""
+    return _CATALOG.retry_advice if retryable and cause in _CATALOG.transient_causes else None
 
 
 # -- where a request is -------------------------------------------------------------------------------------------
@@ -428,8 +449,13 @@ def _count(value: Any) -> bool:
     return type(value) is int and value >= 0
 
 
+# No recording this service takes is longer than a week; a receipt that says so is not believed.
+MAX_RECORDING_S = 7 * 24 * 3600
+
+
 def _seconds(value: Any) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value >= 0
+    """A believable length of audio. Compared, never converted, so a huge integer cannot raise; NaN and infinity fail."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value <= MAX_RECORDING_S
 
 
 def _clock(seconds: float) -> str:
@@ -447,9 +473,11 @@ def position_sentence(facts: Mapping[str, Any]) -> str | None:
     if not isinstance(plan, Mapping) or not isinstance(progress, Mapping):
         return None
     done, pieces = progress["pieces_done"], plan["pieces"]
-    length = f" of {_clock(plan['total_s'])}" if "total_s" in plan else ""
     if done == 0:
-        return f"It stopped in the first of {pieces} parts{' of a ' + _clock(plan['total_s']) + ' recording' if length else ''}."
+        return "No part of the recording was transcribed."
+    if done == pieces:  # every part has its text, so what failed was joining them or cleaning up
+        return f"All {pieces} parts were transcribed, then it failed."
+    length = f" of {_clock(plan['total_s'])}" if "total_s" in plan else ""
     return f"It stopped at {_clock(progress['seconds_done'])}{length}, after {done} of {pieces} parts."
 
 
@@ -461,7 +489,7 @@ _STAGE_WORDS = {
     "plan": "while planning where to cut the recording",
     "extract": "while cutting out a part",
     "send": "while sending audio to the speech engine",
-    "read": "after the audio was sent, while waiting for the speech engine's answer",
+    "read": "after the audio was sent, while waiting for or reading the speech engine's answer",
     "merge": "while joining the parts' text",
     "cleanup": "while cleaning up after the request",
 }
@@ -478,15 +506,23 @@ def where_sentence(failure: Mapping[str, Any]) -> str:
 def reader_facts(stt: Mapping[str, Any], *, owner: bool) -> dict[str, Any]:
     """The failure of a receipt's ``stt`` facts, worded from the catalog at read time, for one reader.
 
-    Everyone who may read the receipt gets the cause, the person's sentence and the position. Only the owner also gets
-    the owner's sentence, the stage, the piece, whether sending again can work, and the detail. An old receipt takes
-    today's wording because the receipt stores no sentence.
+    Everyone who may read the receipt gets the cause, the person's sentence, the advice to try again (only when sending
+    again can work and a wait can clear the cause; the flag itself stays with the owner) and the position. Only the
+    owner also gets the owner's sentence, the stage, the piece, whether sending again can work, and the detail. An old
+    receipt takes today's wording because the receipt stores no sentence.
+
+    Slice 3 note: nothing keeps a failed recording yet, so no ``kept`` fact is sent to either reader, and the request
+    page says "not kept" whenever it receives none. When a recording is held, slice 3 must project a validated ``kept``
+    ({until} or {reason_not_kept}) to both audiences here, and the page must render it in place of that line.
     """
     facts = sanitize_receipt_facts(stt)
     failure = facts.get("failure")
     if failure is None:
         return {}
     out: dict[str, Any] = {"failure": {"cause": failure["cause"], "person": person_sentence(failure["cause"])}}
+    advice = advice_sentence(failure["cause"], failure["retryable"])
+    if advice:
+        out["failure"]["advice"] = advice
     position = position_sentence(facts)
     if position:
         out["position"] = position
@@ -504,7 +540,10 @@ def sanitize_receipt_facts(stt: Mapping[str, Any]) -> dict[str, Any]:
         out["plan"] = {"pieces": plan["pieces"], "target_s": plan["target_s"],
                        **({"total_s": plan["total_s"]} if _seconds(plan.get("total_s")) else {})}
     if "plan" in out and isinstance(progress, Mapping) and _count(progress.get("pieces_done")) and _seconds(progress.get("seconds_done")):
-        out["progress"] = {"pieces_done": progress["pieces_done"], "seconds_done": progress["seconds_done"]}
+        # Work cannot get past the end of the plan or of the recording (a second of slack for rounding).
+        plan_total = out["plan"].get("total_s")
+        if progress["pieces_done"] <= out["plan"]["pieces"] and (plan_total is None or progress["seconds_done"] <= plan_total + 1):
+            out["progress"] = {"pieces_done": progress["pieces_done"], "seconds_done": progress["seconds_done"]}
     if isinstance(failure, Mapping) and failure.get("cause") in CAUSES and failure.get("stage") in STAGES \
             and isinstance(failure.get("retryable"), bool):
         piece, pieces = failure.get("piece"), failure.get("pieces")

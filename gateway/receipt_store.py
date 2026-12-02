@@ -469,7 +469,8 @@ def _filter_for_audience(
 ) -> dict[str, Any]:
     if audience not in _AUDIENCES:
         raise ValueError(f"audience must be one of {_AUDIENCES}")
-    # Only the maker the receipt names reads the full entry. Owning the App the request came through is not enough.
+    # Only the maker the receipt names reads the full entry (and, for a transcription, why it failed). Owning the App
+    # the request came through is not enough.
     retention_detail = audience == "internal" or bool(
         viewer_person_id and data.get("maker_person_id") == viewer_person_id)
     return serialize_receipt_for_audience(

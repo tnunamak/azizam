@@ -796,8 +796,10 @@ def serialize_receipt_for_audience(
     if decisions:
         client_data["decisions"] = decisions
     stt = metadata.get("stt") if isinstance(metadata, Mapping) else None
-    # The cause, the person's sentence and the position: never the owner's words, the stage or the detail.
-    stt_words = stt_failure.reader_facts(stt, owner=False) if isinstance(stt, Mapping) else {}
+    # The cause, the person's sentence and the position: never the owner's words, the stage or the detail. Only the
+    # maker the receipt names reads them (the gate that decides ``retention_detail``): owning the App the request came
+    # through, or a receipt that names no maker, shows one person another person's failure.
+    stt_words = stt_failure.reader_facts(stt, owner=False) if retention_detail and isinstance(stt, Mapping) else {}
     if stt_words:
         client_data["stt"] = stt_words
     return client_data

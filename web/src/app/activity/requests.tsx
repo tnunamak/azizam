@@ -193,15 +193,18 @@ function outcomeCause(receipt: Receipt) {
     ? "The receipt does not identify the rule that refused this request. Open Technical details and share the request number with the owner before trying again."
     : null;
 }
-/** The words the gateway wrote for a failed transcription, or null when it recorded no failure (older receipts, a crash). */
+/** The words the gateway wrote for a transcription that ended badly, or null when it recorded none (older receipts, a crash). */
 type SttWords = {
   person: string;
+  advice: string | null;
   position: string | null;
   notKept: boolean;
   owner: { sentence: string; where: string; detail: string } | null;
 };
+// A recorded cause is shown for every ending that can carry one, under the status label the receipt already has.
+const sttEndings = ["Failed", "Timed out", "Rejected", "Cancelled"];
 function sttWords(receipt: Receipt): SttWords | null {
-  if (outcome(receipt.status) !== "Failed" || !isObject(receipt.stt) || !isObject(receipt.stt.failure)) return null;
+  if (!sttEndings.includes(outcome(receipt.status)) || !isObject(receipt.stt) || !isObject(receipt.stt.failure)) return null;
   const failure = receipt.stt.failure;
   if (typeof failure.person !== "string" || !failure.person) return null;
   let owner: SttWords["owner"] = null;
@@ -213,16 +216,24 @@ function sttWords(receipt: Receipt): SttWords | null {
   }
   return {
     person: failure.person,
+    advice: typeof failure.advice === "string" && failure.advice ? failure.advice : null,
     position: typeof receipt.stt.position === "string" ? receipt.stt.position : null,
-    // Nothing keeps a failed recording yet; a later change records `kept` and offers a real retry.
-    notKept: receipt.stt.kept === undefined,
+    // Nothing keeps a failed recording yet. Until the server sends a `kept` record (and the sheet renders it), the
+    // absence of one is the honest answer; a cancelled or refused request never reached the audio, so says nothing.
+    notKept: !isObject(receipt.stt.kept) && ["Failed", "Timed out"].includes(outcome(receipt.status)),
     owner,
   };
+}
+/** An old receipt of a transcription that ended badly: Azizam recorded no cause, so it cannot say why. */
+function isUnrecordedTranscription(receipt: Receipt): boolean {
+  return ["Failed", "Timed out"].includes(outcome(receipt.status))
+    && (receipt.intent ?? (receipt as { capability?: string }).capability) === "audio.transcriptions";
 }
 function SttFailureWords({ words }: { words: SttWords }) {
   return (
     <div className="text-muted-foreground mt-2 space-y-2">
       <p>{words.person}</p>
+      {words.advice && <p>{words.advice}</p>}
       {words.position && <p>{words.position}</p>}
       {words.notKept && <p>The recording was not kept. Your app may still have a copy.</p>}
       {words.owner && (
@@ -248,6 +259,8 @@ function outcomeSummary(receipt: Receipt) {
       ? "Access check: the receipt does not identify the specific rule."
       : "This request was not allowed.";
   }
+  if (isUnrecordedTranscription(receipt))
+    return "Azizam did not record why this transcription stopped. Your app may still have the recording.";
   if (label === "Failed") return "We couldn't tell where this stopped. Try again.";
   // Only media lands in Library; a chat or embedding result cannot be found there.
   const media = ["image", "video", "mesh", "speech", "sfx", "music", "audio"].includes(
@@ -781,7 +794,7 @@ export function RequestReceiptSheet({ record, onOpenChange, title, description, 
                       </p>
                     )
                   )}
-                  {outcomeCause(record.receipt) ? (
+                  {!sttWords(record.receipt) && !isUnrecordedTranscription(record.receipt) && outcomeCause(record.receipt) ? (
                     <p className="text-muted-foreground mt-2">
                       {outcomeCause(record.receipt)}
                     </p>

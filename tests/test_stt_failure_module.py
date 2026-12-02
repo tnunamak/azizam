@@ -54,6 +54,9 @@ def _write(tmp_path, mutate):
     (lambda d: d.update(memory_stop_avg10=0), "memory_stop_avg10"),
     (lambda d: d.update(schema_version=2), "schema_version"),
     (lambda d: d.update(stray=1), "unknown key 'stray'"),
+    (lambda d: d.update(retry_advice="  "), "retry_advice must be a sentence"),
+    (lambda d: d.update(transient_causes=["made_up"]), "transient_causes must list known causes"),
+    (lambda d: d.pop("transient_causes"), "transient_causes must list known causes"),
 ])
 def test_a_causes_file_that_does_not_match_the_closed_set_is_refused_at_load(tmp_path, mutate, message):
     with pytest.raises(ValueError, match=re.escape(message)):
