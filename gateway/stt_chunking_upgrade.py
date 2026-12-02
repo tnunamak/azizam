@@ -14,13 +14,23 @@ from typing import Any, Mapping, Sequence
 
 import yaml
 
-SEGMENT_LIMIT_STEP = "nemotron-segment-limit-v1"  # the name the rule carries in the data file
 UPGRADES_PATH = Path(__file__).resolve().parent.parent / "registry" / "stt_chunking_upgrades.yml"
 
 
 def load_upgrades(path: Path = UPGRADES_PATH) -> list[Mapping[str, Any]]:
     document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     return [row for row in document.get("upgrades") or () if isinstance(row, Mapping)]
+
+
+def pending_steps(conn: sqlite3.Connection, upgrades: Sequence[Mapping[str, Any]] | None = None) -> list[str]:
+    """The named one-time steps the data file declares that this database has not run yet, in file order."""
+    names = []
+    for rule in load_upgrades() if upgrades is None else upgrades:
+        step = rule.get("step")
+        if isinstance(step, str) and step and step not in names:
+            names.append(step)
+    done = {row[0] for row in conn.execute("SELECT name FROM schema_migration_steps")}
+    return [name for name in names if name not in done]
 
 
 def upgraded_chunking(service_id: str, chunking: Any, upgrades: Sequence[Mapping[str, Any]], *,

@@ -668,14 +668,14 @@ def _exec_schema(conn: sqlite3.Connection) -> None:
         migrate_connection_grants(conn, {kind_id: f"{kind_id}-owner" for kind_id in load_kinds()})
     if row is not None and _ACCESS_PLANS_VERSION <= int(row[0]) < SCHEMA_VERSION:
         conn.execute("UPDATE schema_version SET version = ?", (SCHEMA_VERSION,))
-    # The streaming engine's part limit reaches a record stored before the rule existed; recorded by name, so no version gate.
+    # A transcription upgrade rule added after its record was stored names a one-time step in the data file; each runs
+    # once, recorded by name, so no version gate and no step is named in code.
     from gateway import stt_chunking_upgrade
 
-    if row is not None and not conn.execute("SELECT 1 FROM schema_migration_steps WHERE name=?",
-                                            (stt_chunking_upgrade.SEGMENT_LIMIT_STEP,)).fetchone():
-        stt_chunking_upgrade.migrate_registry(conn, step=stt_chunking_upgrade.SEGMENT_LIMIT_STEP)
-        conn.execute("INSERT OR IGNORE INTO schema_migration_steps(name) VALUES (?)",
-                     (stt_chunking_upgrade.SEGMENT_LIMIT_STEP,))
+    if row is not None:
+        for step in stt_chunking_upgrade.pending_steps(conn):
+            stt_chunking_upgrade.migrate_registry(conn, step=step)
+            conn.execute("INSERT OR IGNORE INTO schema_migration_steps(name) VALUES (?)", (step,))
     # A service's state_type becomes the loaded_model_probe it meant; recorded by name, so no version gate.
     from gateway import loaded_model_probe_migration
 

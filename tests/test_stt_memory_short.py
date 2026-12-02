@@ -275,6 +275,7 @@ def test_no_wait_says_nothing_and_a_wrong_value_is_dropped():
 
 # -- the streaming engine's part limit is data -------------------------------------------------------------------------
 
+STEP = "nemotron-segment-limit-v1"  # the step the data file names for the part limit
 LIVE_NEMOTRON = {"backend_timeout_seconds": 180, "deadline_seconds": 360, "enabled": True, "max_duration_seconds": 3600,
                  "max_segments": 64, "native_long_audio_offline": False, "native_long_audio_streaming": True,
                  "response_formats": ["json", "text"], "spool_dir": "data/stt-spool", "target_seconds": 60,
@@ -285,7 +286,7 @@ def test_the_stored_nemotron_record_gets_the_declared_limit_and_nothing_else():
     rules = stt_chunking_upgrade.load_upgrades()
     upgraded = stt_chunking_upgrade.upgraded_chunking("stt-nemotron", LIVE_NEMOTRON, rules)
     assert upgraded == {**LIVE_NEMOTRON, "max_segment_seconds": 360}
-    step = stt_chunking_upgrade.upgraded_chunking("stt-nemotron", LIVE_NEMOTRON, rules, step=stt_chunking_upgrade.SEGMENT_LIMIT_STEP)
+    step = stt_chunking_upgrade.upgraded_chunking("stt-nemotron", LIVE_NEMOTRON, rules, step=STEP)
     assert step == upgraded
 
 
@@ -297,13 +298,13 @@ def test_the_stored_nemotron_record_gets_the_declared_limit_and_nothing_else():
 def test_a_record_that_the_owner_changed_keeps_its_own_values(change):
     rules = stt_chunking_upgrade.load_upgrades()
     changed = {**LIVE_NEMOTRON, **change}
-    step = stt_chunking_upgrade.upgraded_chunking("stt-nemotron", changed, rules, step=stt_chunking_upgrade.SEGMENT_LIMIT_STEP)
+    step = stt_chunking_upgrade.upgraded_chunking("stt-nemotron", changed, rules, step=STEP)
     assert step is None
 
 
 def test_another_service_never_gets_the_limit():
     rules = stt_chunking_upgrade.load_upgrades()
-    assert stt_chunking_upgrade.upgraded_chunking("stt-other", LIVE_NEMOTRON, rules, step=stt_chunking_upgrade.SEGMENT_LIMIT_STEP) is None
+    assert stt_chunking_upgrade.upgraded_chunking("stt-other", LIVE_NEMOTRON, rules, step=STEP) is None
 
 
 def test_the_start_up_step_upgrades_the_stored_record_once_and_not_a_changed_one():
@@ -325,11 +326,32 @@ def test_the_start_up_step_upgrades_the_stored_record_once_and_not_a_changed_one
 
     with patch("gateway.admin_store._record_audit_in_transaction"):
         live = database(LIVE_NEMOTRON)
-        assert stt_chunking_upgrade.migrate_registry(live, step=stt_chunking_upgrade.SEGMENT_LIMIT_STEP) == ["stt-nemotron"]
+        assert stt_chunking_upgrade.migrate_registry(live, step=STEP) == ["stt-nemotron"]
         assert stored(live)["max_segment_seconds"] == 360
         changed = database({**LIVE_NEMOTRON, "target_seconds": 61})
-        assert stt_chunking_upgrade.migrate_registry(changed, step=stt_chunking_upgrade.SEGMENT_LIMIT_STEP) == []
+        assert stt_chunking_upgrade.migrate_registry(changed, step=STEP) == []
         assert "max_segment_seconds" not in stored(changed)
+
+
+def test_each_step_the_data_names_runs_once_and_none_is_named_in_code():
+    import sqlite3
+
+    conn = sqlite3.connect(":memory:")
+    conn.execute("CREATE TABLE schema_migration_steps (name TEXT PRIMARY KEY)")
+    rules = [{"service_id": "a", "step": "one"}, {"service_id": "b", "step": "two"}, {"service_id": "c", "step": "one"},
+             {"service_id": "d"}]
+    assert stt_chunking_upgrade.pending_steps(conn, rules) == ["one", "two"]
+    conn.execute("INSERT INTO schema_migration_steps VALUES ('one')")
+    assert stt_chunking_upgrade.pending_steps(conn, rules) == ["two"]
+    assert STEP in stt_chunking_upgrade.pending_steps(_fresh_steps())  # the shipped data file names the part-limit step
+
+
+def _fresh_steps():
+    import sqlite3
+
+    conn = sqlite3.connect(":memory:")
+    conn.execute("CREATE TABLE schema_migration_steps (name TEXT PRIMARY KEY)")
+    return conn
 
 
 # -- the declared maximum holds in each mode ---------------------------------------------------------------------------
