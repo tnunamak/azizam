@@ -946,6 +946,23 @@ def test_invalid_or_nonfinite_deadline_header_does_not_disable_default_cap():
     assert scorer.total_calls == 0
 
 
+@pytest.mark.parametrize(
+    ("header", "seconds"),
+    [
+        (None, server.DEFAULT_REQUEST_TIMEOUT_S),
+        ("5000", 5.0),
+        ("14999", 14.999),
+        ("15000", server.DEFAULT_REQUEST_TIMEOUT_S),
+        ("15001", server.DEFAULT_REQUEST_TIMEOUT_S),
+        ("60000", server.DEFAULT_REQUEST_TIMEOUT_S),
+        ("1e12", server.DEFAULT_REQUEST_TIMEOUT_S),
+    ],
+)
+def test_caller_deadline_hint_can_shorten_but_never_lengthen_the_server_limit(monkeypatch, header, seconds):
+    monkeypatch.setattr(server, "time", SimpleNamespace(monotonic=lambda: 100.0))
+    assert server._request_deadline(header) == 100.0 + seconds
+
+
 def test_deadline_wins_without_calling_disconnect_probe(monkeypatch):
     monkeypatch.setattr(server, "time", SimpleNamespace(monotonic=lambda: 10.0))
 
