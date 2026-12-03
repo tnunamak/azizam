@@ -165,10 +165,12 @@ class WorkflowOpenApiTests(unittest.TestCase):
     def test_catalog_workflows_match_capability_rows(self) -> None:
         # The mesh row probes its service live; the harness's fake upstream answers
         # instead, so this test never reaches a real trellis or observer.
-        with authenticated(), \
-             patch.object(proxy, "_capabilities_availability_evidence", new=AsyncMock(return_value={})), \
-             fake_mesh_pool():
-            rows = self.client.get("/gateway/v1/capabilities").json()["capabilities"]
+        with pytest.MonkeyPatch.context() as workflow_patch:
+            install_owner_mesh(workflow_patch)
+            with authenticated(), \
+                 patch.object(proxy, "_capabilities_availability_evidence", new=AsyncMock(return_value={})), \
+                 fake_mesh_pool():
+                rows = self.client.get("/gateway/v1/capabilities").json()["capabilities"]
         names = {
             value
             for row in rows
