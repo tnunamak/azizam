@@ -347,12 +347,22 @@ def main() -> int:
         for m in fails:
             print(f"  {m['id']}: {m['gate1_fails']}")
         return 1
+    staged_manifest = args.out_dir / f".manifest.{uuid.uuid4().hex}.tmp"
+    stream = staged_manifest.open("x", encoding="utf-8")
     try:
-        with manifest_path.open("x") as stream:
+        with stream:
             stream.write(manifest_json)
-    except FileExistsError:
-        print("[build-direct] published manifest appeared during build; left it unchanged", file=sys.stderr)
-        return 1
+            stream.flush()
+            os.fsync(stream.fileno())
+        # Install only the fully written file; never replace a concurrent publish.
+        try:
+            os.link(staged_manifest, manifest_path)
+        except FileExistsError:
+            print("[build-direct] published manifest appeared during build; left it unchanged", file=sys.stderr)
+            return 1
+    finally:
+        staged_manifest.unlink(missing_ok=True)
+    (args.out_dir / "manifest.failed.json").unlink(missing_ok=True)
     print(f"[build-direct] ALL gate-1 checks passed")
     return 0
 

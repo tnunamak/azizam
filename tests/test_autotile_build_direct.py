@@ -98,6 +98,48 @@ def test_failed_gate_leaves_diagnostic_and_can_resume_existing_tiles(tmp_path, m
     monkeypatch.setattr(sys, "argv", [*argv, "--reuse-existing"])
     assert builder.main() == 0
     assert json.loads((out_dir / "manifest.json").read_text())["layers"][0]["gate1_pass"] is True
+    assert not (out_dir / "manifest.failed.json").exists()
+
+
+def test_partial_manifest_write_does_not_block_rerun(tmp_path, monkeypatch):
+    builder = fixture_builder(tmp_path, monkeypatch)
+    out_dir = tmp_path / "interrupted"
+    fixture_build_args(tmp_path, monkeypatch, out_dir)
+    manifest = out_dir / "manifest.json"
+    monkeypatch.setattr(builder, "build_layer_direct", lambda **kw: {"id": kw["layer_id"], "gate1_pass": True})
+    real_open = Path.open
+
+    class InterruptedWriter:
+        def __init__(self, stream):
+            self.stream = stream
+
+        def __enter__(self):
+            self.stream.__enter__()
+            return self
+
+        def __exit__(self, *args):
+            return self.stream.__exit__(*args)
+
+        def write(self, content):
+            self.stream.write(content[:8])
+            self.stream.flush()
+            raise OSError("fixture interrupted manifest write")
+
+    def interrupted_open(path, mode="r", *args, **kwargs):
+        stream = real_open(path, mode, *args, **kwargs)
+        if mode == "x" and (path == manifest or path.name.startswith(".manifest.")):
+            return InterruptedWriter(stream)
+        return stream
+
+    with monkeypatch.context() as interrupted:
+        interrupted.setattr(Path, "open", interrupted_open)
+        with pytest.raises(OSError, match="interrupted manifest write"):
+            builder.main()
+
+    assert not manifest.exists()
+    assert not list(out_dir.glob(".manifest.*.tmp"))
+    assert builder.main() == 0
+    assert json.loads(manifest.read_text())["layers"][0]["gate1_pass"] is True
 
 
 def test_manifest_published_during_build_is_not_replaced(tmp_path, monkeypatch):
