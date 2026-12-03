@@ -103,30 +103,6 @@ def test_demo_translator_defaults_only_an_omitted_model_not_explicit_null() -> N
     assert translate({"model": None}) == {"model": None, "messages": []}
 
 
-def test_demo_adapter_health_returns_ready_status() -> None:
-    adapter = runpy.run_path(str(CODE_PACKAGE / "code" / "demo_adapter.py"))["DemoAdapter"]
-
-    assert adapter().health() == {"status": "ok"}
-
-
-def test_demo_translator_supplies_defaults_and_preserves_messages() -> None:
-    translate = runpy.run_path(str(CODE_PACKAGE / "code" / "demo_translator.py"))["request_to_canonical"]
-    messages = [{"role": "user", "content": "fixture message"}]
-
-    assert translate({}) == {"model": "default", "messages": []}
-    assert translate({"model": "fixture-model", "messages": messages}) == {
-        "model": "fixture-model",
-        "messages": messages,
-    }
-
-
-def test_demo_translator_defaults_only_an_omitted_model_not_explicit_null() -> None:
-    translate = runpy.run_path(str(CODE_PACKAGE / "code" / "demo_translator.py"))["request_to_canonical"]
-
-    assert translate({}) == {"model": "default", "messages": []}
-    assert translate({"model": None}) == {"model": None, "messages": []}
-
-
 def _commit_package_repo(package_dir: Path) -> str:
     subprocess.run(["git", "init"], cwd=package_dir, check=True, stdout=subprocess.PIPE)
     subprocess.run(["git", "add", "."], cwd=package_dir, check=True, stdout=subprocess.PIPE)
