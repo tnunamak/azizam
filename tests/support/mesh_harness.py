@@ -111,10 +111,14 @@ def rival_mesh_manifest() -> dict:
 
 
 def install_owner_mesh(monkeypatch) -> None:
-    """The live registry and its snapshot serve the owner mesh workflow for this test (the conftest puts both back)."""
+    """A private registry and its snapshot serve the owner mesh workflow for this test."""
     import proxy
     from gateway import registry_snapshot
-    add_owner_mesh(proxy.GATEWAY_WORKFLOW_REGISTRY)
+    records, errors = proxy.GATEWAY_WORKFLOW_REGISTRY.contents()
+    registry = type(proxy.GATEWAY_WORKFLOW_REGISTRY)()
+    registry.restore((dict(records), list(errors)))
+    add_owner_mesh(registry)
+    monkeypatch.setattr(proxy, "GATEWAY_WORKFLOW_REGISTRY", registry)
     real = registry_snapshot.bundled_release
 
     def with_owner_mesh(**kwargs):
