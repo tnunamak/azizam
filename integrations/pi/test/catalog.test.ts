@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_TOKENS, parseModelList } from "../src/catalog.ts";
-import { DEFAULT_BASE_URL, normalizeBaseUrl } from "../src/gateway.ts";
+import { DEFAULT_BASE_URL, fetchCatalog, normalizeBaseUrl } from "../src/gateway.ts";
 import { CONTRACT_LIST } from "./mock-gateway.ts";
 
 test("an unset or whitespace-only catalog URL uses the same default", () => {
@@ -257,6 +257,23 @@ test("overflowing cache-write pricing preserves the model and valid cache-read c
 	}]);
 });
 
+test("a successful non-JSON catalog response points the operator at the API configuration", async () => {
+	const fetcher: typeof fetch = async () =>
+		new Response("<html>fixture page</html>", { headers: { "content-type": "text/html" } });
+	await assert.rejects(
+		fetchCatalog({ baseUrl: "https://fixture.example/v1", fetch: fetcher }),
+		{ name: "AzizamError", message: /did not return JSON.*AZIZAM_BASE_URL/ },
+	);
+});
+
+test("valid JSON without a catalog data array is not treated as an empty discovery", async () => {
+	const fetcher: typeof fetch = async () => Response.json({ data: { id: "not-an-array" } });
+	await assert.rejects(
+		fetchCatalog({ baseUrl: "https://fixture.example/v1", fetch: fetcher }),
+		{ name: "AzizamError", message: /fixture\.example\/v1\/models.*no `data` array/ },
+	);
+});
+
 test("a valid empty catalog is not malformed", () => {
 	assert.deepEqual(parseModelList({ data: [] }), { mode: "unfiltered", models: [], malformed: 0 });
 });
@@ -280,9 +297,11 @@ test("non-list bodies throw a clear error", () => {
 	for (const body of [null, [], "x", {}, { data: "no" }]) assert.throws(() => parseModelList(body), /no `data` array/);
 });
 
-test("a list containing only broken rows is empty, with all rows counted as malformed", () => {
-	const catalog = parseModelList({ data: [null, { id: "" }, { id: 27 }] });
-	assert.deepEqual(catalog, { mode: "unfiltered", models: [], malformed: 3 });
+test("a nonempty catalog containing only malformed rows throws a useful error", () => {
+	assert.throws(
+		() => parseModelList({ data: [null, { id: "" }, { id: 27 }, { id: " " }] }),
+		/no valid model entries.*nonblank string model id/,
+	);
 });
 
 test("no supported chat model does not fall back to untyped rows or report them as malformed", () => {
@@ -404,4 +423,15 @@ test("catalog display selects modern and legacy estimates independently per pric
 	}] });
 
 	assert.deepEqual(models[0].cost, { input: 3, output: 5, cacheRead: 0, cacheWrite: 0 });
+});
+
+test("a blank type declaration does not hide a usable legacy chat model", () => {
+	const catalog = parseModelList({
+		data: [
+			{ id: "broken-marker", type: " ", architecture: { output_modalities: ["image"] } },
+			{ id: "legacy-chat", architecture: { output_modalities: ["text"] } },
+		],
+	});
+	assert.equal(catalog.mode, "output-modalities");
+	assert.deepEqual(catalog.models.map(({ id }) => id), ["legacy-chat"]);
 });

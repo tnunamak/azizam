@@ -31,7 +31,11 @@ def quad_slice(quadrant: str, size: int):
 
 def gate1_check_tile(path: Path, bits: int, size: int) -> dict:
     """Returns dict of {quadrant: (expected_filled, center_alpha, ok)}."""
-    img = np.array(Image.open(path).convert("RGBA"))
+    with Image.open(path) as source:
+        width, height = source.size
+        if (width, height) != (size, size):
+            raise ValueError(f"expected {size}x{size} tile, got {width}x{height}")
+        img = np.array(source.convert("RGBA"))
     h = size // 2
     out = {}
     for q in QUADRANTS:
@@ -62,7 +66,11 @@ def gate1_report(tileset_dir: Path, manifest: dict) -> dict:
             if not tile_path.exists():
                 results[layer_id].append({"bits": bits, "error": "missing"})
                 continue
-            quad_results = gate1_check_tile(tile_path, bits, size)
+            try:
+                quad_results = gate1_check_tile(tile_path, bits, size)
+            except ValueError as error:
+                results[layer_id].append({"bits": bits, "error": str(error)})
+                continue
             all_ok = all(q["ok"] for q in quad_results.values())
             results[layer_id].append({"bits": bits, "ok": all_ok, "quadrants": quad_results})
     return results

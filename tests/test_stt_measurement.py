@@ -17,6 +17,30 @@ from tests.test_signin_who_can_enter import gateway, owner_and_admin, csrf_for  
 from tests.support.fake_upstream.async_client_stub import install_async_client_stub
 
 
+@pytest.mark.parametrize("values", [
+    [19, "randomize", "discard linked widget value", {"scale": 0.7}],
+    [19, "randomize", {"scale": 0.7}],
+])
+def test_workflow_drift_maps_linked_widgets_in_both_frontend_layouts(values):
+    from scripts.check_workflow_drift import ui_inputs_by_name
+
+    workflow = {
+        "links": [[5, 3, 1, 7, 1, "STRING"]],
+        "nodes": [{
+            "id": 7,
+            "inputs": [
+                {"name": "seed", "widget": {"name": "seed"}},
+                {"name": "source", "widget": {"name": "source"}, "link": 5},
+                {"name": "params", "widget": {"name": "params"}},
+            ],
+            "widgets_values": values,
+        }],
+    }
+    assert ui_inputs_by_name(workflow) == {
+        "7": {"seed": 19, "source": ["3", 1], "params.scale": 0.7},
+    }
+
+
 @pytest.fixture
 def setup(gateway, monkeypatch):
     owner, owner_id, _, admin = owner_and_admin(gateway)
@@ -1240,6 +1264,25 @@ def test_checked_policy_refuses_bad_keys_and_values(tmp_path, key, value, mode):
     assert key in str(error.value)
 
 
+def test_workflow_drift_reports_a_truncated_ui_link():
+    from scripts.check_workflow_drift import validate_workflow_shapes
+
+    with pytest.raises(ValueError, match="UI link must contain an identifier, origin and slot"):
+        validate_workflow_shapes({"nodes": [], "links": [[7, 2]]}, {})
+
+
+def test_workflow_drift_rejects_values_the_layout_cannot_map():
+    from scripts.check_workflow_drift import ui_inputs_by_name
+
+    workflow = {"nodes": [{
+        "id": 1,
+        "inputs": [{"name": "steps", "widget": {"name": "steps"}}],
+        "widgets_values": [20, 30],
+    }]}
+    with pytest.raises(ValueError, match="UI widget values cannot be consumed by the layout"):
+        ui_inputs_by_name(workflow)
+
+
 def test_options_rereads_policy_and_maps_error_without_absolute_path(tmp_path, monkeypatch):
     import yaml
     runner, _ = _measurement_record_runner(tmp_path, ["transcriptions"])
@@ -1287,3 +1330,32 @@ def test_rollback_readiness_json_refuses_to_infer_an_empty_store(tmp_path, capsy
         "inventory": [],
     }
     assert {entry.name: entry.read_bytes() for entry in tmp_path.iterdir()} == contents_before
+
+
+def test_receipt_collection_keeps_same_named_contexts_for_separate_cases(tmp_path):
+    from scripts.ci.prune_receipts import collect_failures
+
+    source = tmp_path / "raw"
+    for name in ("desktop", "mobile"):
+        case = source / name
+        case.mkdir(parents=True)
+        (case / "error-context.md").write_text(name)
+        (case / "ignore.txt").write_text("not a failure artifact")
+    dest = tmp_path / "receipt"
+    assert collect_failures(source, dest, cap=1024) == 2
+    assert (dest / "desktop/error-context.md").read_text() == "desktop"
+    assert (dest / "mobile/error-context.md").read_text() == "mobile"
+    assert not list(dest.rglob("ignore.txt"))
+
+
+def test_receipt_collection_does_not_overwrite_an_existing_bundle(tmp_path):
+    from scripts.ci.prune_receipts import collect_failures
+
+    source = tmp_path / "raw"
+    source.mkdir()
+    (source / "error-context.md").write_text("new")
+    dest = tmp_path / "receipt"
+    dest.mkdir()
+    (dest / "error-context.md").write_text("existing")
+    assert collect_failures(source, dest, cap=1024) == 0
+    assert (dest / "error-context.md").read_text() == "existing"

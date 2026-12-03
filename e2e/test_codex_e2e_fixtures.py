@@ -32,6 +32,34 @@ def test_text_result_preserves_json_scalar_looking_text():
     assert backend._result_text(" null ") == "null"
 
 
+def _heredoc_body(script, marker):
+    start = script.index(marker)
+    body_start = script.index("\n", start) + 1
+    body_end = script.index("\nEOF", body_start)
+    return script[body_start:body_end]
+
+
+def test_codex_config_model_comes_from_model_catalog():
+    """The model slug has one home: the model catalog.
+
+    codex_e2e.sh renders config.toml from the catalog entry instead of
+    hardcoding the slug a second time, so renaming the fixture model only
+    touches the catalog.
+    """
+    script = Path(__file__).with_name("codex_e2e.sh").read_text()
+    catalog = json.loads(_heredoc_body(script, 'cat > "$state/model-catalog.json"'))
+    slug = catalog["models"][0]["slug"]
+    assert slug == "azizam-e2e"
+    config = _heredoc_body(script, 'cat > "$codex_home/config.toml"')
+    assert 'model = "azizam-e2e"' not in config
+    assert 'model = "$model_slug"' in config
+    extraction = [line for line in script.splitlines() if line.startswith("model_slug=")]
+    assert len(extraction) == 1
+    assert "model-catalog.json" in extraction[0]
+    rendered = config.replace("$model_slug", slug)
+    assert 'model = "azizam-e2e"' in rendered
+
+
 def test_empty_text_is_distinct_from_an_absent_result():
     assert backend._result_text({"output": ""}) == ""
     assert backend._result_text({"content": [{"type": "text", "text": ""}]}) == ""
@@ -182,6 +210,26 @@ def test_mcp_initialize_preserves_requested_protocol_version(monkeypatch):
     assert response["result"]["capabilities"] == {"tools": {}}
 
 
+@pytest.mark.parametrize("params", [[], None, "2024-11-05"])
+def test_mcp_initialize_with_non_object_params_uses_default_version(monkeypatch, params):
+    frames = [
+        {"id": "init-bad", "method": "initialize", "params": params},
+        {"id": 2, "method": "tools/list"},
+    ]
+    output = io.StringIO()
+    monkeypatch.setattr(mcp.sys, "stdin", io.StringIO(
+        "".join(json.dumps(frame) + "\n" for frame in frames),
+    ))
+    monkeypatch.setattr(mcp.sys, "stdout", output)
+    mcp.main()
+
+    responses = [json.loads(line) for line in output.getvalue().splitlines()]
+    assert len(responses) == 2
+    assert responses[0]["id"] == "init-bad"
+    assert responses[0]["result"]["protocolVersion"] == "2025-06-18"
+    assert responses[1]["result"]["tools"][0]["name"] == "namespace_probe"
+
+
 def test_mcp_initialized_notification_does_not_add_a_response(monkeypatch):
     frames = [
         {"jsonrpc": "2.0", "method": "notifications/initialized"},
@@ -212,6 +260,27 @@ def test_mcp_initialize_without_version_advertises_fixture_defaults(monkeypatch)
     assert json.loads(output.getvalue()) == {
         "jsonrpc": "2.0",
         "id": 18,
+        "result": {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {"tools": {}},
+            "serverInfo": {"name": "azizam-e2e", "version": "1"},
+        },
+    }
+
+
+@pytest.mark.parametrize("params", [None, "2025-06-18", ["2025-06-18"]])
+def test_mcp_initialize_with_non_object_params_advertises_fixture_defaults(monkeypatch, params):
+    output = io.StringIO()
+    monkeypatch.setattr(mcp.sys, "stdin", io.StringIO(json.dumps({
+        "id": 19, "method": "initialize", "params": params,
+    }) + "\n"))
+    monkeypatch.setattr(mcp.sys, "stdout", output)
+
+    mcp.main()
+
+    assert json.loads(output.getvalue()) == {
+        "jsonrpc": "2.0",
+        "id": 19,
         "result": {
             "protocolVersion": "2025-06-18",
             "capabilities": {"tools": {}},
@@ -392,6 +461,31 @@ def test_sse_encodes_one_event_and_preserves_multiline_unicode_payload():
     assert json.loads(data.removeprefix(b"data: ")) == payload
 
 
+def test_patch_receipt_does_not_succeed_without_an_advertised_namespace():
+    delta, finish = backend._decision([], None)
+    assert finish == "tool_calls"
+    call, = delta["tool_calls"]
+    assert call["function"]["name"] == "apply_patch"
+
+    history = [
+        {"role": "assistant", "tool_calls": [call]},
+        call_result(call, PATCH_OK),
+    ]
+    delta, finish = backend._decision(history, None)
+    assert finish == "stop"
+    assert delta == {"content": "AZIZAM_E2E_FAILURE: namespace tool was not advertised"}
+
+
+def test_malformed_assistant_tool_history_stops_without_a_new_tool_call():
+    for tool_calls, reason in [
+        ({"function": {}}, "malformed tool calls"),
+        ([None], "malformed tool call"),
+    ]:
+        delta, finish = backend._decision([{"role": "assistant", "tool_calls": tool_calls}], "translated_probe")
+        assert finish == "stop"
+        assert delta == {"content": "AZIZAM_E2E_FAILURE: " + reason}
+
+
 def test_result_text_preserves_order_of_multiple_plain_text_parts():
     assert backend._result_text([
         {"type": "text", "text": "first"},
@@ -543,3 +637,113 @@ def test_mcp_unknown_method_notification_is_ignored(monkeypatch):
     mcp.main()
 
     assert output.getvalue() == ""
+
+
+@pytest.mark.parametrize(
+    ("tool_calls", "expected_reason"),
+    [
+        pytest.param(
+            {"id": "call_apply_patch",
+             "function": {"name": "apply_patch",
+                          "arguments": json.dumps({"input": backend.PATCH})}},
+            "malformed tool calls",
+            id="dict-instead-of-list",
+        ),
+        pytest.param(
+            ["not-a-call"],
+            "malformed tool call",
+            id="non-dict-call",
+        ),
+    ],
+)
+def test_decision_rejects_malformed_tool_calls_shape(tool_calls, expected_reason):
+    delta, finish = backend._decision(
+        [{"role": "assistant", "tool_calls": tool_calls}], "translated_probe"
+    )
+
+    assert finish == "stop"
+    assert delta == {"content": f"AZIZAM_E2E_FAILURE: {expected_reason}"}
+    assert "tool_calls" not in delta
+
+
+def test_mcp_tools_call_without_params_reports_error_and_keeps_reading(monkeypatch):
+    frames = [
+        {"id": 4, "method": "tools/call"},
+        {"id": 5, "method": "tools/list"},
+    ]
+    output = io.StringIO()
+    monkeypatch.setattr(mcp.sys, "stdin", io.StringIO(
+        "".join(json.dumps(frame) + "\n" for frame in frames),
+    ))
+    monkeypatch.setattr(mcp.sys, "stdout", output)
+
+    mcp.main()
+
+    error, listing = map(json.loads, output.getvalue().splitlines())
+    assert error == {
+        "jsonrpc": "2.0",
+        "id": 4,
+        "result": {
+            "isError": True,
+            "content": [{"type": "text", "text": "Invalid namespace_probe call"}],
+        },
+    }
+    assert listing["id"] == 5
+    assert listing["result"]["tools"][0]["name"] == "namespace_probe"
+
+
+def test_wait_ready_succeeds_when_server_starts_late():
+    import http.server
+    import socket
+    import threading
+
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", port), http.server.SimpleHTTPRequestHandler)
+    threading.Thread(
+        target=lambda: (time.sleep(0.6), server.serve_forever()), daemon=True,
+    ).start()
+    try:
+        started = time.monotonic()
+        result = run_wait_snippet(
+            f"wait_ready http://127.0.0.1:{port}/ 5; echo \"rc=$?\""
+        )
+        assert "rc=0" in result.stdout
+        assert time.monotonic() - started >= 0.5
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_stop_group_kills_term_ignoring_process_group():
+    # The sleeper double-forks so it is reparented (no zombie lingers for
+    # the caller to mistake for a live group): stop_group's kill -0 probe
+    # must see the group actually gone after KILL.
+    import os
+    import signal
+
+    code = (
+        "import os, signal, time\n"
+        "pid = os.fork()\n"
+        "if pid > 0:\n"
+        "    raise SystemExit(0)\n"
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        "time.sleep(30)\n"
+    )
+    proc = subprocess.Popen(
+        ["setsid", "python3", "-c", code],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    proc.wait(timeout=10)
+    pgid = proc.pid
+    try:
+        result = run_wait_snippet(f"stop_group '{pgid}' 1; echo \"rc=$?\"")
+        assert "rc=0" in result.stdout
+        with pytest.raises(ProcessLookupError):
+            os.killpg(pgid, 0)
+    finally:
+        try:
+            os.killpg(pgid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
