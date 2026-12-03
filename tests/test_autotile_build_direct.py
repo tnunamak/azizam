@@ -8,7 +8,7 @@ import types
 import pytest
 
 
-def test_refuses_to_overwrite_published_tileset(tmp_path, monkeypatch):
+def fixture_builder(tmp_path, monkeypatch):
     scripts = Path(__file__).resolve().parents[1] / "skills/autotile-edge-stitch/scripts"
     monkeypatch.syspath_prepend(str(scripts))
     # The CLI guard needs no pixel operations; these optional packages are
@@ -22,7 +22,16 @@ def test_refuses_to_overwrite_published_tileset(tmp_path, monkeypatch):
     builder = importlib.util.module_from_spec(spec)
     monkeypatch.setitem(sys.modules, spec.name, builder)
     spec.loader.exec_module(builder)
+    monkeypatch.setattr(builder, "GatewayImageClient", types.SimpleNamespace(from_args=lambda args: object()))
+    monkeypatch.setattr(builder, "add_gateway_args", lambda parser: None)
+    monkeypatch.setattr(builder, "add_comfy_args",
+                        lambda parser: parser.set_defaults(comfy_input_dir=tmp_path / "input"))
+    monkeypatch.setattr(builder, "comfy_cli_args", lambda args: [])
+    return builder
 
+
+def test_refuses_to_overwrite_published_tileset(tmp_path, monkeypatch):
+    builder = fixture_builder(tmp_path, monkeypatch)
     out_dir = tmp_path / "published"
     (out_dir / "base").mkdir(parents=True)
     originals = {
@@ -44,12 +53,6 @@ def test_refuses_to_overwrite_published_tileset(tmp_path, monkeypatch):
         (out_dir / "base/tile_00.png").write_bytes(b"replacement tile")
         return {"id": kwargs["layer_id"], "is_base": True}
 
-    monkeypatch.setattr(builder, "GatewayImageClient",
-                        types.SimpleNamespace(from_args=lambda args: object()))
-    monkeypatch.setattr(builder, "add_gateway_args", lambda parser: None)
-    monkeypatch.setattr(builder, "add_comfy_args",
-                        lambda parser: parser.set_defaults(comfy_input_dir=tmp_path / "input"))
-    monkeypatch.setattr(builder, "comfy_cli_args", lambda args: [])
     monkeypatch.setattr(builder, "build_layer_direct", build_layer_direct)
     monkeypatch.setattr(sys, "argv", [
         "build_direct.py", "--out-dir", str(out_dir), "--spec", str(spec_path),
@@ -61,3 +64,53 @@ def test_refuses_to_overwrite_published_tileset(tmp_path, monkeypatch):
     assert exit_info.value.code == 2
     assert entered == []
     assert {name: (out_dir / name).read_bytes() for name in originals} == originals
+
+
+def fixture_build_args(tmp_path, monkeypatch, out_dir):
+    spec_path = tmp_path / "spec.json"
+    spec_path.write_text(json.dumps({
+        "size": 2, "steps": 1,
+        "layers": [{"id": "base", "filled_prompt": "base texture"}],
+    }))
+    argv = ["build_direct.py", "--out-dir", str(out_dir), "--spec", str(spec_path),
+            "--texture-model", "fixture-texture"]
+    monkeypatch.setattr(sys, "argv", argv)
+    return argv
+
+
+def test_failed_gate_leaves_diagnostic_and_can_resume_existing_tiles(tmp_path, monkeypatch):
+    builder = fixture_builder(tmp_path, monkeypatch)
+    out_dir = tmp_path / "resumable"
+    argv = fixture_build_args(tmp_path, monkeypatch, out_dir)
+    tile = out_dir / "tile_00.png"
+
+    def build_layer_direct(**kwargs):
+        if kwargs["reuse_existing"]:
+            assert tile.read_bytes() == b"fixture tile"
+            return {"id": "base", "gate1_pass": True}
+        tile.write_bytes(b"fixture tile")
+        return {"id": "base", "gate1_pass": False, "gate1_fails": [[0, False, "fixture gate failed"]]}
+
+    monkeypatch.setattr(builder, "build_layer_direct", build_layer_direct)
+    assert builder.main() == 1
+    assert not (out_dir / "manifest.json").exists()
+    assert json.loads((out_dir / "manifest.failed.json").read_text())["layers"][0]["gate1_pass"] is False
+    monkeypatch.setattr(sys, "argv", [*argv, "--reuse-existing"])
+    assert builder.main() == 0
+    assert json.loads((out_dir / "manifest.json").read_text())["layers"][0]["gate1_pass"] is True
+
+
+def test_manifest_published_during_build_is_not_replaced(tmp_path, monkeypatch):
+    builder = fixture_builder(tmp_path, monkeypatch)
+    out_dir = tmp_path / "racing-publish"
+    fixture_build_args(tmp_path, monkeypatch, out_dir)
+    manifest = out_dir / "manifest.json"
+    competing = b'{"published":"other build"}\n'
+
+    def build_layer_direct(**kwargs):
+        manifest.write_bytes(competing)
+        return {"id": kwargs["layer_id"], "gate1_pass": True}
+
+    monkeypatch.setattr(builder, "build_layer_direct", build_layer_direct)
+    assert builder.main() == 1
+    assert manifest.read_bytes() == competing

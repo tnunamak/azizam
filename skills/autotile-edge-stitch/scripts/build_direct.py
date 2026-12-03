@@ -326,15 +326,32 @@ def main() -> int:
         "layers": layer_manifests,
         "layer_order": [m["id"] for m in layer_manifests],
     }
-    manifest_path.write_text(json.dumps(manifest, indent=2))
+    manifest_json = json.dumps(manifest, indent=2)
 
     elapsed = time.time() - t0
     print(f"\n[build-direct] {len(layer_manifests)} layers in {elapsed:.0f}s = {elapsed/60:.1f}min")
     fails = [m for m in layer_manifests if not m.get("gate1_pass", True)]
     if fails:
+        # Keep the diagnostic separate from the successful publish marker.
+        # Replacing the diagnostic, rather than following an existing symlink,
+        # keeps it from modifying a published manifest.
+        failed_path = args.out_dir / f".manifest.failed.{uuid.uuid4().hex}.tmp"
+        stream = failed_path.open("x")
+        try:
+            with stream:
+                stream.write(manifest_json)
+            failed_path.replace(args.out_dir / "manifest.failed.json")
+        finally:
+            failed_path.unlink(missing_ok=True)
         print(f"[build-direct] {len(fails)} layers have gate-1 failures:")
         for m in fails:
             print(f"  {m['id']}: {m['gate1_fails']}")
+        return 1
+    try:
+        with manifest_path.open("x") as stream:
+            stream.write(manifest_json)
+    except FileExistsError:
+        print("[build-direct] published manifest appeared during build; left it unchanged", file=sys.stderr)
         return 1
     print(f"[build-direct] ALL gate-1 checks passed")
     return 0
