@@ -1,0 +1,70 @@
+schema_version: 2
+min_gateway_version: "0.1"
+version: "0.1.0"
+id: audio.generate.ace-music-v1-flash
+intent: audio.generate
+capability: music
+display_name: ACE Music V1 Flash
+purpose: Songs with vocals, up to ten minutes
+prompt_hint: Describe the music you want
+description: Make a full song with vocals from a style and lyrics, up to ten minutes long.
+technical_description: Portable audio.generate contract bound to the ACE Music V1 Flash ComfyUI workflow. The length is a maximum; the model decides the real length.
+typical_seconds: 30
+inputs:
+  tags:
+    label: music style
+    help: Describe the genre, mood and instruments. Name the language if the lyrics are not English.
+    type: string
+    required: true
+  lyrics:
+    label: lyrics
+    help: Enter the words to sing, with section tags such as [Verse] and [Chorus]. Leave empty for an instrumental.
+    type: string
+  duration:
+    label: maximum length
+    help: Longest length in seconds. The song can end sooner.
+    type: number
+    minimum: 1
+    maximum: 600
+  seed:
+    label: variation number
+    help: Reuse this number and the same settings for a similar result.
+    type: integer
+    minimum: 0
+    generate:
+      generator: random_integer
+      minimum: 0
+      maximum: 4294967295
+outputs:
+  audio:
+    media_type: audio/flac
+bindings:
+  comfyui:
+    workflow: workflows/audio/ace-music-v1-flash.json
+    selectors:
+      audio: {node: '7', key: audio, from: output_dir, decode: none, take: first}
+    map:
+      tags:
+        - node: "2"
+          input: caption
+      lyrics:
+        - node: "2"
+          input: lyrics
+      duration:
+        - node: "2"
+          input: duration
+      seed:
+        - node: "2"
+          input: seed
+        - node: "5"
+          input: seed
+    requires:
+      models:
+        - role: checkpoint
+          path: checkpoints/ace_music_v1_flash_int8_convrot.safetensors
+source_url: https://huggingface.co/Comfy-Org/ACE-Music-V1-Flash
+annotations:
+  azizam.dev/status-capabilities:
+    supports_i2v: false
+    supports_audio: false
+    two_stage: false

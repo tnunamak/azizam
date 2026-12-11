@@ -8,6 +8,7 @@
 schema_version: 1
 workflows:
   audio.generate.ace-step-1.5-xl-turbo: {exposure: default, trust_tier: stable, resource_tier: batch, resource_class: audio, tags: []}
+  audio.generate.ace-music-v1-flash: {exposure: default, trust_tier: stable, resource_tier: batch, resource_class: audio, tags: []}
   audio.generate.sa3-small-sfx: {exposure: default, trust_tier: stable, resource_tier: batch, resource_class: audio, tags: []}
   audio.generate.yue2-song: {exposure: default, trust_tier: stable, resource_tier: batch, resource_class: audio, tags: []}
   image.edit.qwen-image-2.1-edit: {exposure: default, trust_tier: stable, resource_tier: batch, resource_class: image, tags: []}

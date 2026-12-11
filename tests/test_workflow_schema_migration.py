@@ -226,6 +226,9 @@ def test_a_patch_over_a_release_record_with_no_known_schema_1_form_is_kept_disab
     assert "enabled" not in kept and kept["manifest"] == entry["manifest"]
 
 
+POST_RELEASE = {"ace-music-v1-flash"}  # native schema 2 workflows added after the schema 1 release
+
+
 # -- the frozen copy -------------------------------------------------------------------------------------------------------
 
 
@@ -233,7 +236,8 @@ def test_the_frozen_schema_1_copy_matches_the_bundled_workflow_ids():
     bundled = {}
     for path in sorted((ROOT / "manifests" / "workflows").glob("*.yml")):
         document = yaml.safe_load(path.read_text(encoding="utf-8"))
-        bundled[document["id"]] = document
+        if path.stem not in POST_RELEASE:
+            bundled[document["id"]] = document
     frozen = {record_id: record["manifest"] for record_id, record in migration.frozen_release_records().items()}
     assert len(frozen) == 18
     assert set(frozen) == set(bundled)

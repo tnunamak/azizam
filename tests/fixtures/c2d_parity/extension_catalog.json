@@ -967,6 +967,10 @@
                   "intent": "audio.generate",
                   "workflows": [
                     {
+                      "controls": [],
+                      "id": "audio.generate.ace-music-v1-flash"
+                    },
+                    {
                       "controls": [
                         "bpm",
                         "cfg",
@@ -1313,6 +1317,10 @@
                   "intent": "audio.generate",
                   "workflows": [
                     {
+                      "controls": [],
+                      "id": "audio.generate.ace-music-v1-flash"
+                    },
+                    {
                       "controls": [
                         "bpm",
                         "cfg",
@@ -1658,6 +1666,10 @@
                   ],
                   "intent": "audio.generate",
                   "workflows": [
+                    {
+                      "controls": [],
+                      "id": "audio.generate.ace-music-v1-flash"
+                    },
                     {
                       "controls": [
                         "bpm",

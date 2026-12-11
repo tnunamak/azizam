@@ -355,6 +355,8 @@ class TestShippedWorkflowOutputMediaTypes(unittest.TestCase):
         "SaveAudioOpus": "audio/ogg",
         "SaveVideo": "video/mp4",
     }
+    # SaveAudioAdvanced writes the container its format input names.
+    ADVANCED_AUDIO_MEDIA_TYPES = {"flac": "audio/flac", "mp3": "audio/mpeg", "opus": "audio/ogg"}
 
     @classmethod
     def _output_rows(cls):
@@ -380,6 +382,8 @@ class TestShippedWorkflowOutputMediaTypes(unittest.TestCase):
                     else:
                         writer = graph[str(selector["node"])]["class_type"]
                     written = cls.WRITER_MEDIA_TYPES.get(writer)
+                    if writer == "SaveAudioAdvanced":
+                        written = cls.ADVANCED_AUDIO_MEDIA_TYPES.get(graph[str(selector["node"])]["inputs"].get("format"))
                     if writer == "SaveVideo" and graph[str(selector["node"])].get("inputs", {}).get("format") != "mp4":
                         written = None
                     yield filename, binding_name, output_key, writer, output["media_type"], written

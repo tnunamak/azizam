@@ -24,6 +24,7 @@ from gateway import workflow_equality as eq
 
 ROOT = Path(__file__).resolve().parents[1]
 V1 = ROOT / "tests" / "fixtures" / "workflows_v1"
+POST_RELEASE = {"ace-music-v1-flash"}  # native schema 2 workflows added after the schema 1 release
 
 
 def make_tree(base: Path, *, workflows: Path | None = None) -> Path:
@@ -36,6 +37,8 @@ def make_tree(base: Path, *, workflows: Path | None = None) -> Path:
         (base / "registry" / entry.name).symlink_to(entry)
     (base / "manifests").mkdir()
     shutil.copytree(workflows or ROOT / "manifests" / "workflows", base / "manifests" / "workflows")
+    for name in POST_RELEASE:  # added after the schema 1 release: nothing to compare against
+        (base / "manifests" / "workflows" / f"{name}.yml").unlink(missing_ok=True)
     shutil.copytree(ROOT / "extensions", base / "extensions")
     return base
 
@@ -350,9 +353,9 @@ def test_a_check_that_compared_nothing_fails_unless_it_is_asked_to_be_empty(chec
 
 def test_every_workflow_file_is_read_the_way_discovery_reads_them_and_the_packages_are_included(tmp_path):
     """Finding 2: a package workflow and a .yaml file were outside the enumerated files."""
-    documents = eq.read_workflows(ROOT)
-    assert "image.generate.test-demo-package" in documents
     tree = make_tree(tmp_path / "t")
+    documents = eq.read_workflows(tree)
+    assert "image.generate.test-demo-package" in documents
     renamed = tree / "manifests" / "workflows" / "krea2-turbo.yml"
     renamed.rename(renamed.with_suffix(".yaml"))
     assert set(eq.read_workflows(tree)) == set(documents)

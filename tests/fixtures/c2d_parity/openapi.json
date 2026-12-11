@@ -491,7 +491,7 @@
       "sha256": "9affcd24300ee3c47bbdd602be18beb89bdc976dc7cfda59df5e4ed9bdc1593b"
     },
     "/openai/v1/audio/generate": {
-      "bytes": 1449,
+      "bytes": 1602,
       "full": {
         "post": {
           "requestBody": {
@@ -505,6 +505,9 @@
                       "properties": {
                         "com.azizam.workflow": {
                           "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/WorkflowInputs_audio_generate_ace_music_v1_flash"
+                            },
                             {
                               "$ref": "#/components/schemas/WorkflowInputs_audio_generate_ace_step_1_5_xl_turbo"
                             },
@@ -540,7 +543,7 @@
           }
         }
       },
-      "sha256": "f5921cfb5a948fbfd0521d0be138bbf19de4f4b4c6ba0af4c7ac625c8a82f7cb"
+      "sha256": "eb51028568642998ab467f97b29a2624264b5a825e73b532e5fece8046a9d42b"
     },
     "/openai/v1/images/edits": {
       "bytes": 96,
@@ -556,7 +559,7 @@
       "sha256": "4eb8e501612f9d4780e0f85941638b5bd777fd7b08ce6b3719c3323680512eed"
     },
     "/openai/v1/images/generations": {
-      "bytes": 1449,
+      "bytes": 1602,
       "full": {
         "post": {
           "requestBody": {
@@ -570,6 +573,9 @@
                       "properties": {
                         "com.azizam.workflow": {
                           "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/WorkflowInputs_audio_generate_ace_music_v1_flash"
+                            },
                             {
                               "$ref": "#/components/schemas/WorkflowInputs_audio_generate_ace_step_1_5_xl_turbo"
                             },
@@ -605,10 +611,10 @@
           }
         }
       },
-      "sha256": "f5921cfb5a948fbfd0521d0be138bbf19de4f4b4c6ba0af4c7ac625c8a82f7cb"
+      "sha256": "eb51028568642998ab467f97b29a2624264b5a825e73b532e5fece8046a9d42b"
     },
     "/openai/v1/videos": {
-      "bytes": 1684,
+      "bytes": 1837,
       "full": {
         "post": {
           "requestBody": {
@@ -622,6 +628,9 @@
                       "properties": {
                         "com.azizam.workflow": {
                           "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/WorkflowInputs_audio_generate_ace_music_v1_flash"
+                            },
                             {
                               "$ref": "#/components/schemas/WorkflowInputs_audio_generate_ace_step_1_5_xl_turbo"
                             },
@@ -667,7 +676,7 @@
           }
         }
       },
-      "sha256": "64e6d5c989a648c192675cac3c486555c48b270472649d79cd64ccf110d61efc"
+      "sha256": "8b2dc4aa1dc5a9a9442c8e0ff64438e83385ea3faa29bfa54bbee2406e30ae07"
     },
     "/openai/v1/videos/{video_id}/remix": {
       "bytes": 2583,
@@ -781,7 +790,7 @@
       "sha256": "6af9c719bd1e96f66033c98e648bb6e7a41c6a45a1f1bf2061b83adb7cc862f4"
     },
     "/v1/audio/generate": {
-      "bytes": 1449,
+      "bytes": 1602,
       "full": {
         "post": {
           "requestBody": {
@@ -795,6 +804,9 @@
                       "properties": {
                         "com.azizam.workflow": {
                           "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/WorkflowInputs_audio_generate_ace_music_v1_flash"
+                            },
                             {
                               "$ref": "#/components/schemas/WorkflowInputs_audio_generate_ace_step_1_5_xl_turbo"
                             },
@@ -830,7 +842,7 @@
           }
         }
       },
-      "sha256": "f5921cfb5a948fbfd0521d0be138bbf19de4f4b4c6ba0af4c7ac625c8a82f7cb"
+      "sha256": "eb51028568642998ab467f97b29a2624264b5a825e73b532e5fece8046a9d42b"
     },
     "/v1/images/edits": {
       "bytes": 96,
@@ -846,7 +858,7 @@
       "sha256": "4eb8e501612f9d4780e0f85941638b5bd777fd7b08ce6b3719c3323680512eed"
     },
     "/v1/images/generations": {
-      "bytes": 1449,
+      "bytes": 1602,
       "full": {
         "post": {
           "requestBody": {
@@ -860,6 +872,9 @@
                       "properties": {
                         "com.azizam.workflow": {
                           "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/WorkflowInputs_audio_generate_ace_music_v1_flash"
+                            },
                             {
                               "$ref": "#/components/schemas/WorkflowInputs_audio_generate_ace_step_1_5_xl_turbo"
                             },
@@ -895,10 +910,10 @@
           }
         }
       },
-      "sha256": "f5921cfb5a948fbfd0521d0be138bbf19de4f4b4c6ba0af4c7ac625c8a82f7cb"
+      "sha256": "eb51028568642998ab467f97b29a2624264b5a825e73b532e5fece8046a9d42b"
     },
     "/v1/videos": {
-      "bytes": 1684,
+      "bytes": 1837,
       "full": {
         "post": {
           "requestBody": {
@@ -912,6 +927,9 @@
                       "properties": {
                         "com.azizam.workflow": {
                           "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/WorkflowInputs_audio_generate_ace_music_v1_flash"
+                            },
                             {
                               "$ref": "#/components/schemas/WorkflowInputs_audio_generate_ace_step_1_5_xl_turbo"
                             },
@@ -957,7 +975,7 @@
           }
         }
       },
-      "sha256": "64e6d5c989a648c192675cac3c486555c48b270472649d79cd64ccf110d61efc"
+      "sha256": "8b2dc4aa1dc5a9a9442c8e0ff64438e83385ea3faa29bfa54bbee2406e30ae07"
     },
     "/v1/videos/{video_id}/remix": {
       "bytes": 2583,
@@ -1072,7 +1090,7 @@
     }
   },
   "shared": {
-    "bytes": 8481,
+    "bytes": 8927,
     "full": {
       "info": {
         "description": "OpenAI-compatible gateway plus native workflow routes. Discover with `GET /gateway/v1/workflows` and the `x-azizam-workflows` list in this document: each workflow names its sync route, its async route, and where every input goes. Slow work (video, long music) goes through an async route: submit, poll, then fetch the content.",
@@ -1088,6 +1106,9 @@
               "properties": {
                 "com.azizam.workflow": {
                   "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/WorkflowInputs_audio_generate_ace_music_v1_flash"
+                    },
                     {
                       "$ref": "#/components/schemas/WorkflowInputs_audio_generate_ace_step_1_5_xl_turbo"
                     },
@@ -1155,6 +1176,9 @@
               "properties": {
                 "com.azizam.workflow": {
                   "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/WorkflowInputs_audio_generate_ace_music_v1_flash"
+                    },
                     {
                       "$ref": "#/components/schemas/WorkflowInputs_audio_generate_ace_step_1_5_xl_turbo"
                     },
@@ -1334,6 +1358,9 @@
                 "com.azizam.workflow": {
                   "anyOf": [
                     {
+                      "$ref": "#/components/schemas/WorkflowInputs_audio_generate_ace_music_v1_flash"
+                    },
+                    {
                       "$ref": "#/components/schemas/WorkflowInputs_audio_generate_ace_step_1_5_xl_turbo"
                     },
                     {
@@ -1359,6 +1386,7 @@
         }
       },
       "workflow_ids_in_catalog_order": [
+        "audio.generate.ace-music-v1-flash",
         "audio.generate.ace-step-1.5-xl-turbo",
         "audio.generate.sa3-small-sfx",
         "audio.generate.yue2-song",
@@ -1379,9 +1407,165 @@
         "video.generate.minimax-h3-t2v"
       ]
     },
-    "sha256": "5f157e444115be1f9cf3ec19afc7504cbeea974f23f37cf04b34a01fec2c222a"
+    "sha256": "b2524c16a8e9a0f8f228bceac65ef31d8cfb2ff14ec1be56881ab1aed6c74633"
   },
   "workflows": {
+    "audio.generate.ace-music-v1-flash": {
+      "bytes": 4164,
+      "full": {
+        "catalog_entry": {
+          "aliases": [],
+          "description": "Make a full song with vocals from a style and lyrics, up to ten minutes long.",
+          "display_name": "ACE Music V1 Flash",
+          "execution": {
+            "async": {
+              "cancel": {
+                "method": "POST",
+                "path": "/gateway/v1/media/jobs/{job_id}/cancel"
+              },
+              "content": {
+                "method": "GET",
+                "path": "/gateway/v1/media/jobs/{job_id}/content"
+              },
+              "fields": {
+                "duration": {
+                  "field": "duration",
+                  "in": "body"
+                },
+                "lyrics": {
+                  "field": "lyrics",
+                  "in": "body"
+                },
+                "seed": {
+                  "field": "seed",
+                  "in": "body"
+                },
+                "tags": {
+                  "field": "tags",
+                  "in": "body"
+                }
+              },
+              "kind": "media_job",
+              "poll": {
+                "method": "GET",
+                "path": "/gateway/v1/media/jobs/{job_id}"
+              },
+              "statuses": [
+                "queued",
+                "running",
+                "succeeded",
+                "failed",
+                "canceled"
+              ],
+              "submit": {
+                "body": {
+                  "intent": "audio.generate",
+                  "request": "<the sync request body>"
+                },
+                "content_type": "application/json",
+                "method": "POST",
+                "model": "ace-music-v1-flash",
+                "path": "/gateway/v1/media/jobs"
+              },
+              "terminal": [
+                "succeeded",
+                "failed",
+                "canceled"
+              ]
+            },
+            "recommended": "sync",
+            "sync": {
+              "content_type": "application/json",
+              "fields": {
+                "duration": {
+                  "field": "duration",
+                  "in": "body"
+                },
+                "lyrics": {
+                  "field": "lyrics",
+                  "in": "body"
+                },
+                "seed": {
+                  "field": "seed",
+                  "in": "body"
+                },
+                "tags": {
+                  "field": "tags",
+                  "in": "body"
+                }
+              },
+              "method": "POST",
+              "model": "ace-music-v1-flash",
+              "output": "audio bytes (see Content-Type)",
+              "path": "/v1/audio/generate",
+              "response": {
+                "kind": "binary"
+              }
+            }
+          },
+          "id": "audio.generate.ace-music-v1-flash",
+          "inputs_schema": {
+            "$ref": "#/components/schemas/WorkflowInputs_audio_generate_ace_music_v1_flash"
+          },
+          "intent": "audio.generate",
+          "outputs": [
+            {
+              "media_type": "audio/flac",
+              "name": "audio"
+            }
+          ],
+          "route_inputs": [],
+          "short_id": "ace-music-v1-flash",
+          "status": "current",
+          "superseded_by": null,
+          "typical_seconds": 30.0
+        },
+        "components": {
+          "WorkflowInputs_audio_generate_ace_music_v1_flash": {
+            "additionalProperties": false,
+            "description": "Make a full song with vocals from a style and lyrics, up to ten minutes long.",
+            "properties": {
+              "duration": {
+                "description": "Longest length in seconds. The song can end sooner.",
+                "maximum": 600,
+                "minimum": 1,
+                "type": "number"
+              },
+              "lyrics": {
+                "description": "Enter the words to sing, with section tags such as [Verse] and [Chorus]. Leave empty for an instrumental.",
+                "type": "string"
+              },
+              "seed": {
+                "description": "Reuse this number and the same settings for a similar result.",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "tags": {
+                "description": "Describe the genre, mood and instruments. Name the language if the lyrics are not English.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "tags"
+            ],
+            "title": "ACE Music V1 Flash",
+            "type": "object",
+            "x-azizam-workflow-id": "audio.generate.ace-music-v1-flash"
+          }
+        },
+        "extension_carried_by_routes": [
+          "/v1/images/generations",
+          "/openai/v1/images/generations",
+          "/v1/videos",
+          "/openai/v1/videos",
+          "/v1/audio/generate",
+          "/openai/v1/audio/generate"
+        ],
+        "extension_ref": "#/components/schemas/WorkflowInputs_audio_generate_ace_music_v1_flash",
+        "run_path": null
+      },
+      "sha256": "18fed82f4ce729f2ff8e84bce4a4ddce789ec9004523992dbc2a7e7eb0b1c23f"
+    },
     "audio.generate.ace-step-1.5-xl-turbo": {
       "bytes": 10481,
       "full": {

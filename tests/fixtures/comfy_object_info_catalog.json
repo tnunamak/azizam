@@ -1063,6 +1063,63 @@
   "python_module": "comfy_extras.nodes_custom_sampler",
   "search_aliases": null
  },
+ "EmptyAceMusicFlashLatentAudio": {
+  "api_node": false,
+  "category": "model/latent/ace",
+  "deprecated": false,
+  "description": "",
+  "dev_only": false,
+  "display_name": "Empty ACE Music Flash Latent Audio",
+  "essentials_category": null,
+  "experimental": false,
+  "has_intermediate_output": false,
+  "input": {
+   "required": {
+    "batch_size": [
+     "INT",
+     {
+      "default": 1,
+      "max": 4096,
+      "min": 1
+     }
+    ],
+    "seconds": [
+     "FLOAT",
+     {
+      "default": 30,
+      "max": 600,
+      "min": 0.04,
+      "step": 0.04
+     }
+    ]
+   }
+  },
+  "input_order": {
+   "required": [
+    "seconds",
+    "batch_size"
+   ]
+  },
+  "is_input_list": false,
+  "name": "EmptyAceMusicFlashLatentAudio",
+  "output": [
+   "LATENT"
+  ],
+  "output_is_list": [
+   false
+  ],
+  "output_matchtypes": null,
+  "output_name": [
+   "LATENT"
+  ],
+  "output_node": false,
+  "output_tooltips": [
+   null
+  ],
+  "price_badge": null,
+  "python_module": "comfy_extras.nodes_ace",
+  "search_aliases": null
+ },
  "EmptyAceStep1.5LatentAudio": {
   "api_node": false,
   "category": "model/latent/ace",
@@ -6253,6 +6310,131 @@
    "export flac"
   ]
  },
+ "SaveAudioAdvanced": {
+  "api_node": false,
+  "category": "audio",
+  "deprecated": false,
+  "description": "Saves the input audio to your ComfyUI output directory.",
+  "dev_only": false,
+  "display_name": "Save Audio (Advanced)",
+  "essentials_category": null,
+  "experimental": false,
+  "has_intermediate_output": false,
+  "input": {
+   "hidden": {
+    "extra_pnginfo": [
+     "EXTRA_PNGINFO"
+    ],
+    "prompt": [
+     "PROMPT"
+    ]
+   },
+   "required": {
+    "audio": [
+     "AUDIO",
+     {
+      "tooltip": "The audio to save."
+     }
+    ],
+    "filename_prefix": [
+     "STRING",
+     {
+      "default": "audio/ComfyUI",
+      "multiline": false,
+      "tooltip": "The prefix for the file to save. May include formatting tokens such as %date:yyyy-MM-dd%."
+     }
+    ],
+    "format": [
+     "COMFY_DYNAMICCOMBO_V3",
+     {
+      "options": [
+       {
+        "inputs": {
+         "required": {}
+        },
+        "key": "flac"
+       },
+       {
+        "inputs": {
+         "required": {
+          "quality": [
+           "COMBO",
+           {
+            "default": "V0",
+            "multiselect": false,
+            "options": [
+             "V0",
+             "128k",
+             "320k"
+            ]
+           }
+          ]
+         }
+        },
+        "key": "mp3"
+       },
+       {
+        "inputs": {
+         "required": {
+          "quality": [
+           "COMBO",
+           {
+            "default": "128k",
+            "multiselect": false,
+            "options": [
+             "64k",
+             "96k",
+             "128k",
+             "192k"
+            ]
+           }
+          ]
+         }
+        },
+        "key": "opus"
+       }
+      ],
+      "tooltip": "The file format in which to save the audio."
+     }
+    ]
+   }
+  },
+  "input_order": {
+   "hidden": [
+    "prompt",
+    "extra_pnginfo"
+   ],
+   "required": [
+    "audio",
+    "filename_prefix",
+    "format"
+   ]
+  },
+  "is_input_list": false,
+  "name": "SaveAudioAdvanced",
+  "output": [
+   "AUDIO"
+  ],
+  "output_is_list": [
+   false
+  ],
+  "output_matchtypes": null,
+  "output_name": [
+   "audio"
+  ],
+  "output_node": true,
+  "output_tooltips": [
+   null
+  ],
+  "price_badge": null,
+  "python_module": "comfy_extras.nodes_audio",
+  "search_aliases": [
+   "save audio",
+   "export audio",
+   "output audio",
+   "write audio"
+  ]
+ },
  "SaveAudioMP3": {
   "api_node": false,
   "category": "audio",
@@ -7538,6 +7720,304 @@
   "output_node": true,
   "python_module": "custom_nodes.ComfyUI-TangoFlux-main",
   "search_aliases": []
+ },
+ "TextEncodeAceMusicFlash": {
+  "api_node": false,
+  "category": "model/conditioning/ace",
+  "deprecated": false,
+  "description": "Generate music tokens and conditioning with ACE Music v1 Flash (https://acemusic.ai). Connect seconds to Empty ACE Music Flash Latent Audio.",
+  "dev_only": false,
+  "display_name": "ACE Music Flash Generate Music",
+  "essentials_category": null,
+  "experimental": false,
+  "has_intermediate_output": false,
+  "input": {
+   "optional": {
+    "abc": [
+     "STRING",
+     {
+      "default": "",
+      "multiline": true,
+      "tooltip": "Connect Generate ABC, paste a score, or leave empty for music without a score."
+     }
+    ],
+    "abc_penalty_window": [
+     "INT",
+     {
+      "advanced": true,
+      "default": 100,
+      "max": 100,
+      "min": 0,
+      "tooltip": "Number of recent tokens checked for repetition. Zero disables the penalty."
+     }
+    ],
+    "abc_repetition_penalty": [
+     "FLOAT",
+     {
+      "advanced": true,
+      "default": 1.005,
+      "max": 2.0,
+      "min": 1.0,
+      "step": 0.005
+     }
+    ],
+    "abc_temperature": [
+     "FLOAT",
+     {
+      "advanced": true,
+      "default": 0.7,
+      "max": 2.0,
+      "min": 0.05,
+      "step": 0.05
+     }
+    ],
+    "abc_top_k": [
+     "INT",
+     {
+      "advanced": true,
+      "default": 30,
+      "max": 1000,
+      "min": 1
+     }
+    ],
+    "abc_top_p": [
+     "FLOAT",
+     {
+      "advanced": true,
+      "default": 0.9,
+      "max": 1.0,
+      "min": 0.01,
+      "step": 0.01
+     }
+    ],
+    "loop_depth": [
+     "INT",
+     {
+      "advanced": true,
+      "default": 2,
+      "max": 3,
+      "min": 1,
+      "tooltip": "Number of passes through the language model's shared layers for each generated token."
+     }
+    ],
+    "music_penalty_window": [
+     "INT",
+     {
+      "advanced": true,
+      "default": 50,
+      "max": 100,
+      "min": 0,
+      "tooltip": "Number of recent tokens checked for repetition. Zero disables the penalty."
+     }
+    ],
+    "music_repetition_penalty": [
+     "FLOAT",
+     {
+      "advanced": true,
+      "default": 1.2,
+      "max": 2.0,
+      "min": 1.0,
+      "step": 0.005
+     }
+    ],
+    "music_temperature": [
+     "FLOAT",
+     {
+      "advanced": true,
+      "default": 1.0,
+      "max": 2.0,
+      "min": 0.05,
+      "step": 0.05
+     }
+    ],
+    "music_top_k": [
+     "INT",
+     {
+      "advanced": true,
+      "default": 100,
+      "max": 1000,
+      "min": 1
+     }
+    ],
+    "music_top_p": [
+     "FLOAT",
+     {
+      "advanced": true,
+      "default": 0.95,
+      "max": 1.0,
+      "min": 0.01,
+      "step": 0.01
+     }
+    ],
+    "plan_mode": [
+     "COMFY_DYNAMICCOMBO_V3",
+     {
+      "display_name": "Plan mode",
+      "options": [
+       {
+        "inputs": {
+         "optional": {
+          "plan_penalty_window": [
+           "INT",
+           {
+            "advanced": true,
+            "default": 0,
+            "max": 100,
+            "min": 0,
+            "tooltip": "Number of recent tokens checked for repetition. Zero disables the penalty."
+           }
+          ],
+          "plan_repetition_penalty": [
+           "FLOAT",
+           {
+            "advanced": true,
+            "default": 1.0,
+            "max": 2.0,
+            "min": 1.0,
+            "step": 0.005
+           }
+          ],
+          "plan_temperature": [
+           "FLOAT",
+           {
+            "advanced": true,
+            "default": 1.0,
+            "max": 2.0,
+            "min": 0.05,
+            "step": 0.05
+           }
+          ],
+          "plan_top_k": [
+           "INT",
+           {
+            "advanced": true,
+            "default": 30,
+            "max": 1000,
+            "min": 1
+           }
+          ],
+          "plan_top_p": [
+           "FLOAT",
+           {
+            "advanced": true,
+            "default": 0.9,
+            "max": 1.0,
+            "min": 0.01,
+            "step": 0.01
+           }
+          ]
+         },
+         "required": {}
+        },
+        "key": "generate"
+       },
+       {
+        "inputs": {
+         "optional": {
+          "plan": [
+           "STRING",
+           {
+            "default": "",
+            "multiline": true,
+            "placeholder": "YAML plan",
+            "tooltip": "Write a plan, connect the plan output of Generate ABC, or leave it empty."
+           }
+          ]
+         },
+         "required": {}
+        },
+        "key": "use supplied plan"
+       }
+      ]
+     }
+    ]
+   },
+   "required": {
+    "caption": [
+     "STRING",
+     {
+      "dynamicPrompts": true,
+      "multiline": true
+     }
+    ],
+    "clip": [
+     "CLIP",
+     {}
+    ],
+    "duration": [
+     "FLOAT",
+     {
+      "default": 30,
+      "max": 600,
+      "min": 0.08,
+      "step": 0.04,
+      "tooltip": "Maximum duration in seconds. The song can finish earlier."
+     }
+    ],
+    "lyrics": [
+     "STRING",
+     {
+      "dynamicPrompts": true,
+      "multiline": true
+     }
+    ],
+    "seed": [
+     "INT",
+     {
+      "control_after_generate": true,
+      "default": 0,
+      "max": 18446744073709551615,
+      "min": 0
+     }
+    ],
+    "use_abc": [
+     "BOOLEAN",
+     {
+      "advanced": true,
+      "default": false,
+      "display_name": "generate missing ABC",
+      "tooltip": "Generate a score here if the ABC input is empty."
+     }
+    ]
+   }
+  },
+  "input_order": {
+   "optional": [
+    "plan_mode",
+    "abc",
+    "music_temperature",
+    "music_top_k"
+   ],
+   "required": [
+    "clip",
+    "caption",
+    "lyrics",
+    "duration"
+   ]
+  },
+  "is_input_list": false,
+  "name": "TextEncodeAceMusicFlash",
+  "output": [
+   "CONDITIONING",
+   "FLOAT"
+  ],
+  "output_is_list": [
+   false,
+   false
+  ],
+  "output_matchtypes": null,
+  "output_name": [
+   "CONDITIONING",
+   "seconds"
+  ],
+  "output_node": false,
+  "output_tooltips": [
+   null,
+   null
+  ],
+  "price_badge": null,
+  "python_module": "comfy_extras.nodes_ace",
+  "search_aliases": null
  },
  "TextEncodeAceStepAudio1.5": {
   "api_node": false,

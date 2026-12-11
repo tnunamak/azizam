@@ -8,6 +8,10 @@ workflows:
     file: workflows/audio/ace-step-1.5-xl-turbo.json
     max_seconds: 300
     min_seconds: 1
+  ace-music-v1-flash:
+    file: workflows/audio/ace-music-v1-flash.json
+    max_seconds: 600
+    min_seconds: 1
   sa3-small-sfx:
     file: workflows/audio/sa3-small-sfx.json
     max_seconds: 120
@@ -20,6 +24,9 @@ workflows:
     min_seconds: 10
     default_duration: 120
 aliases:
+  ace-flash: ace-music-v1-flash
+  ace-music: ace-music-v1-flash
+  ace-music-flash: ace-music-v1-flash
   ace-step: ace-step-1.5-xl-turbo
   ace-step-1.5: ace-step-1.5-xl-turbo
   ace-step-xl: ace-step-1.5-xl-turbo

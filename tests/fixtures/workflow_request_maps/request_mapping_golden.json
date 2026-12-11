@@ -1,4 +1,64 @@
 {
+  "audio.generate.ace-music-v1-flash async": [
+    [
+      "tags",
+      {
+        "field": "tags",
+        "in": "body"
+      }
+    ],
+    [
+      "lyrics",
+      {
+        "field": "lyrics",
+        "in": "body"
+      }
+    ],
+    [
+      "duration",
+      {
+        "field": "duration",
+        "in": "body"
+      }
+    ],
+    [
+      "seed",
+      {
+        "field": "seed",
+        "in": "body"
+      }
+    ]
+  ],
+  "audio.generate.ace-music-v1-flash sync": [
+    [
+      "tags",
+      {
+        "field": "tags",
+        "in": "body"
+      }
+    ],
+    [
+      "lyrics",
+      {
+        "field": "lyrics",
+        "in": "body"
+      }
+    ],
+    [
+      "duration",
+      {
+        "field": "duration",
+        "in": "body"
+      }
+    ],
+    [
+      "seed",
+      {
+        "field": "seed",
+        "in": "body"
+      }
+    ]
+  ],
   "audio.generate.ace-step-1.5-xl-turbo async": [
     [
       "tags",

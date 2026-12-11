@@ -49,6 +49,9 @@
               "com.azizam.workflow": {
                 "anyOf": [
                   {
+                    "$ref": "#/components/schemas/WorkflowInputs_audio_generate_ace_music_v1_flash"
+                  },
+                  {
                     "$ref": "#/components/schemas/WorkflowInputs_audio_generate_ace_step_1_5_xl_turbo"
                   },
                   {
@@ -1271,6 +1274,37 @@
         "title": "Add a Soundtrack to a Video",
         "type": "object",
         "x-azizam-workflow-id": "video.edit.video-mux"
+      },
+      "WorkflowInputs_audio_generate_ace_music_v1_flash": {
+        "additionalProperties": false,
+        "description": "Make a full song with vocals from a style and lyrics, up to ten minutes long.",
+        "properties": {
+          "duration": {
+            "description": "Longest length in seconds. The song can end sooner.",
+            "maximum": 600,
+            "minimum": 1,
+            "type": "number"
+          },
+          "lyrics": {
+            "description": "Enter the words to sing, with section tags such as [Verse] and [Chorus]. Leave empty for an instrumental.",
+            "type": "string"
+          },
+          "seed": {
+            "description": "Reuse this number and the same settings for a similar result.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "tags": {
+            "description": "Describe the genre, mood and instruments. Name the language if the lyrics are not English.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tags"
+        ],
+        "title": "ACE Music V1 Flash",
+        "type": "object",
+        "x-azizam-workflow-id": "audio.generate.ace-music-v1-flash"
       },
       "WorkflowInputs_audio_generate_ace_step_1_5_xl_turbo": {
         "additionalProperties": false,
@@ -22629,6 +22663,9 @@
                       "com.azizam.workflow": {
                         "anyOf": [
                           {
+                            "$ref": "#/components/schemas/WorkflowInputs_audio_generate_ace_music_v1_flash"
+                          },
+                          {
                             "$ref": "#/components/schemas/WorkflowInputs_audio_generate_ace_step_1_5_xl_turbo"
                           },
                           {
@@ -30107,6 +30144,9 @@
                       "com.azizam.workflow": {
                         "anyOf": [
                           {
+                            "$ref": "#/components/schemas/WorkflowInputs_audio_generate_ace_music_v1_flash"
+                          },
+                          {
                             "$ref": "#/components/schemas/WorkflowInputs_audio_generate_ace_step_1_5_xl_turbo"
                           },
                           {
@@ -37037,6 +37077,113 @@
     }
   },
   "x-azizam-workflows": [
+    {
+      "aliases": [],
+      "description": "Make a full song with vocals from a style and lyrics, up to ten minutes long.",
+      "display_name": "ACE Music V1 Flash",
+      "execution": {
+        "async": {
+          "cancel": {
+            "method": "POST",
+            "path": "/gateway/v1/media/jobs/{job_id}/cancel"
+          },
+          "content": {
+            "method": "GET",
+            "path": "/gateway/v1/media/jobs/{job_id}/content"
+          },
+          "fields": {
+            "duration": {
+              "field": "duration",
+              "in": "body"
+            },
+            "lyrics": {
+              "field": "lyrics",
+              "in": "body"
+            },
+            "seed": {
+              "field": "seed",
+              "in": "body"
+            },
+            "tags": {
+              "field": "tags",
+              "in": "body"
+            }
+          },
+          "kind": "media_job",
+          "poll": {
+            "method": "GET",
+            "path": "/gateway/v1/media/jobs/{job_id}"
+          },
+          "statuses": [
+            "queued",
+            "running",
+            "succeeded",
+            "failed",
+            "canceled"
+          ],
+          "submit": {
+            "body": {
+              "intent": "audio.generate",
+              "request": "<the sync request body>"
+            },
+            "content_type": "application/json",
+            "method": "POST",
+            "model": "ace-music-v1-flash",
+            "path": "/gateway/v1/media/jobs"
+          },
+          "terminal": [
+            "succeeded",
+            "failed",
+            "canceled"
+          ]
+        },
+        "recommended": "sync",
+        "sync": {
+          "content_type": "application/json",
+          "fields": {
+            "duration": {
+              "field": "duration",
+              "in": "body"
+            },
+            "lyrics": {
+              "field": "lyrics",
+              "in": "body"
+            },
+            "seed": {
+              "field": "seed",
+              "in": "body"
+            },
+            "tags": {
+              "field": "tags",
+              "in": "body"
+            }
+          },
+          "method": "POST",
+          "model": "ace-music-v1-flash",
+          "output": "audio bytes (see Content-Type)",
+          "path": "/v1/audio/generate",
+          "response": {
+            "kind": "binary"
+          }
+        }
+      },
+      "id": "audio.generate.ace-music-v1-flash",
+      "inputs_schema": {
+        "$ref": "#/components/schemas/WorkflowInputs_audio_generate_ace_music_v1_flash"
+      },
+      "intent": "audio.generate",
+      "outputs": [
+        {
+          "media_type": "audio/flac",
+          "name": "audio"
+        }
+      ],
+      "route_inputs": [],
+      "short_id": "ace-music-v1-flash",
+      "status": "current",
+      "superseded_by": null,
+      "typical_seconds": 30.0
+    },
     {
       "aliases": [
         "music"

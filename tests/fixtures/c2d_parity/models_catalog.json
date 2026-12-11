@@ -11,6 +11,12 @@
         "audio.generate",
         "comfyui",
         null,
+        "audio.generate.ace-music-v1-flash"
+      ],
+      [
+        "audio.generate",
+        "comfyui",
+        null,
         "audio.generate.ace-step-1.5-xl-turbo"
       ],
       [
@@ -285,6 +291,12 @@
         "audio.generate",
         "comfyui",
         null,
+        "audio.generate.ace-music-v1-flash"
+      ],
+      [
+        "audio.generate",
+        "comfyui",
+        null,
         "audio.generate.ace-step-1.5-xl-turbo"
       ],
       [
@@ -317,6 +329,12 @@
         "audio.generate",
         "comfyui",
         null,
+        "audio.generate.ace-music-v1-flash"
+      ],
+      [
+        "audio.generate",
+        "comfyui",
+        null,
         "audio.generate.ace-step-1.5-xl-turbo"
       ],
       [
@@ -344,6 +362,12 @@
         "comfyui",
         null,
         "ace-step-1.5-xl-turbo"
+      ],
+      [
+        "audio.generate",
+        "comfyui",
+        null,
+        "audio.generate.ace-music-v1-flash"
       ],
       [
         "audio.generate",
@@ -729,6 +753,12 @@
         "audio.generate",
         "comfyui",
         null,
+        "audio.generate.ace-music-v1-flash"
+      ],
+      [
+        "audio.generate",
+        "comfyui",
+        null,
         "audio.generate.ace-step-1.5-xl-turbo"
       ],
       [
@@ -954,6 +984,12 @@
         "comfyui",
         null,
         "ace-step-1.5-xl-turbo"
+      ],
+      [
+        "audio.generate",
+        "comfyui",
+        null,
+        "audio.generate.ace-music-v1-flash"
       ],
       [
         "audio.generate",
@@ -1303,6 +1339,12 @@
         "comfyui",
         null,
         "ace-step-1.5-xl-turbo"
+      ],
+      [
+        "audio.generate",
+        "comfyui",
+        null,
+        "audio.generate.ace-music-v1-flash"
       ],
       [
         "audio.generate",
@@ -2132,8 +2174,8 @@
   ],
   "catalog_counts": {
     "aliases": 3,
-    "capabilities": 38,
-    "models": 28
+    "capabilities": 39,
+    "models": 29
   },
   "catalog_models": [
     {
@@ -2234,6 +2276,105 @@
       },
       "id": "ace-step-1.5-xl-turbo",
       "sha256": "475872224e133ec43e87e222f52d63e42c962edeedc1e64e463e8cbacbfd138f"
+    },
+    {
+      "bytes": 2240,
+      "full": {
+        "alias": false,
+        "availability": {
+          "available": false,
+          "configured": true,
+          "enabled": true,
+          "evidence": {
+            "kind": "unknown"
+          },
+          "idle_startable": false,
+          "measured": false,
+          "reason": "Not measured yet",
+          "status": "unknown",
+          "up": null
+        },
+        "capabilities": [
+          {
+            "available": true,
+            "capability": "music",
+            "icon_key": "music",
+            "input_modalities": [
+              "text"
+            ],
+            "intent": "audio.generate",
+            "label": "Music",
+            "output_modalities": [
+              "audio"
+            ],
+            "streaming": false
+          }
+        ],
+        "capability": "music",
+        "capability_title": "Music",
+        "cost": {
+          "kind": "unknown",
+          "price": null
+        },
+        "description": "Songs and instrumentals from a prompt.",
+        "display_name": "ACE Music V1 Flash",
+        "engine_label": null,
+        "examples": [
+          {
+            "body": {
+              "model": "audio.generate.ace-music-v1-flash",
+              "prompt": "Gentle piano loop"
+            },
+            "kind": "audio"
+          }
+        ],
+        "icon_key": "music",
+        "id": "audio.generate.ace-music-v1-flash",
+        "io": {
+          "input": [
+            "text"
+          ],
+          "output": [
+            "audio"
+          ]
+        },
+        "locality": "unknown",
+        "name": "ACE Music V1 Flash",
+        "object": "model_catalog.model",
+        "operations": [],
+        "provider": "comfyui",
+        "recent_receipts": [],
+        "recommended": false,
+        "recommended_model": "ACE Music V1 Flash",
+        "resolves_to": {},
+        "same_model_as": [],
+        "secondary_profile": false,
+        "summary": {},
+        "timing": {
+          "source": null,
+          "typical_seconds": null
+        },
+        "title": "ACE Music V1 Flash",
+        "use": {
+          "curl": "curl $AZIZAM_BASE/v1/audio/generate -H \"Authorization: Bearer $AZIZAM_API_KEY\" -H \"Content-Type: application/json\" -d '{\"model\":\"audio.generate.ace-music-v1-flash\",\"prompt\":\"Gentle piano loop\"}'",
+          "javascript": {
+            "model": "audio.generate.ace-music-v1-flash",
+            "path": "/v1/audio/generate"
+          },
+          "model": "audio.generate.ace-music-v1-flash",
+          "path": "/v1/audio/generate",
+          "python": {
+            "model": "audio.generate.ace-music-v1-flash",
+            "path": "/v1/audio/generate"
+          }
+        },
+        "use_names": [
+          "audio.generate.ace-music-v1-flash"
+        ],
+        "workflow": "audio.generate.ace-music-v1-flash"
+      },
+      "id": "audio.generate.ace-music-v1-flash",
+      "sha256": "1d41d82126d49c7374ed8addf3c46b9a62bcf91dc5c467ba6884ed70d444ff7b"
     },
     {
       "bytes": 2276,
@@ -5390,6 +5531,12 @@
       "comfyui",
       null,
       "ace-step-1.5-xl-turbo"
+    ],
+    [
+      "audio.generate",
+      "comfyui",
+      null,
+      "audio.generate.ace-music-v1-flash"
     ],
     [
       "audio.generate",

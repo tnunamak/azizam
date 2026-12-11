@@ -1,0 +1,92 @@
+{
+ "1": {
+  "class_type": "CheckpointLoaderSimple",
+  "inputs": {
+   "ckpt_name": "ace_music_v1_flash_int8_convrot.safetensors"
+  }
+ },
+ "2": {
+  "class_type": "TextEncodeAceMusicFlash",
+  "inputs": {
+   "clip": [
+    "1",
+    1
+   ],
+   "caption": "a beautiful piano piece",
+   "lyrics": "[instrumental]",
+   "duration": 60.0,
+   "seed": 0,
+   "use_abc": false
+  }
+ },
+ "3": {
+  "class_type": "EmptyAceMusicFlashLatentAudio",
+  "inputs": {
+   "seconds": [
+    "2",
+    1
+   ],
+   "batch_size": 1
+  }
+ },
+ "4": {
+  "class_type": "ConditioningZeroOut",
+  "inputs": {
+   "conditioning": [
+    "2",
+    0
+   ]
+  }
+ },
+ "5": {
+  "class_type": "KSampler",
+  "inputs": {
+   "model": [
+    "1",
+    0
+   ],
+   "seed": 0,
+   "steps": 15,
+   "cfg": 1.0,
+   "sampler_name": "ab3",
+   "scheduler": "simple",
+   "positive": [
+    "2",
+    0
+   ],
+   "negative": [
+    "4",
+    0
+   ],
+   "latent_image": [
+    "3",
+    0
+   ],
+   "denoise": 1.0
+  }
+ },
+ "6": {
+  "class_type": "VAEDecodeAudio",
+  "inputs": {
+   "samples": [
+    "5",
+    0
+   ],
+   "vae": [
+    "1",
+    2
+   ]
+  }
+ },
+ "7": {
+  "class_type": "SaveAudioAdvanced",
+  "inputs": {
+   "audio": [
+    "6",
+    0
+   ],
+   "filename_prefix": "audio/ace-music-v1-flash",
+   "format": "flac"
+  }
+ }
+}
