@@ -52,9 +52,6 @@
                     "$ref": "#/components/schemas/WorkflowInputs_audio_generate_ace_music_v1_flash"
                   },
                   {
-                    "$ref": "#/components/schemas/WorkflowInputs_audio_generate_ace_step_1_5_xl_turbo"
-                  },
-                  {
                     "$ref": "#/components/schemas/WorkflowInputs_audio_generate_sa3_small_sfx"
                   },
                   {
@@ -1309,197 +1306,6 @@
         "type": "object",
         "x-azizam-workflow-id": "audio.generate.ace-music-v1-flash"
       },
-      "WorkflowInputs_audio_generate_ace_step_1_5_xl_turbo": {
-        "additionalProperties": false,
-        "description": "Songs and instrumentals from a prompt",
-        "properties": {
-          "bpm": {
-            "description": "Set the tempo.",
-            "maximum": 300,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "cfg": {
-            "description": "Higher follows your words more closely.",
-            "maximum": 20,
-            "minimum": 0,
-            "type": "number"
-          },
-          "cfg_scale": {
-            "description": "Higher follows your words more closely.",
-            "maximum": 20,
-            "minimum": 0,
-            "type": "number"
-          },
-          "duration": {
-            "description": "Length in seconds.",
-            "maximum": 300,
-            "minimum": 1,
-            "type": "number"
-          },
-          "keyscale": {
-            "description": "Choose the musical key for the piece.",
-            "enum": [
-              "C major",
-              "C# major",
-              "Db major",
-              "D major",
-              "D# major",
-              "Eb major",
-              "E major",
-              "F major",
-              "F# major",
-              "Gb major",
-              "G major",
-              "G# major",
-              "Ab major",
-              "A major",
-              "A# major",
-              "Bb major",
-              "B major",
-              "C minor",
-              "C# minor",
-              "Db minor",
-              "D minor",
-              "D# minor",
-              "Eb minor",
-              "E minor",
-              "F minor",
-              "F# minor",
-              "Gb minor",
-              "G minor",
-              "G# minor",
-              "Ab minor",
-              "A minor",
-              "A# minor",
-              "Bb minor",
-              "B minor"
-            ],
-            "type": "string"
-          },
-          "language": {
-            "description": "Choose the language for the lyrics.",
-            "enum": [
-              "ar",
-              "az",
-              "bg",
-              "bn",
-              "ca",
-              "cs",
-              "da",
-              "de",
-              "el",
-              "en",
-              "es",
-              "fa",
-              "fi",
-              "fr",
-              "he",
-              "hi",
-              "hr",
-              "ht",
-              "hu",
-              "id",
-              "is",
-              "it",
-              "ja",
-              "ko",
-              "la",
-              "lt",
-              "ms",
-              "ne",
-              "nl",
-              "no",
-              "pa",
-              "pl",
-              "pt",
-              "ro",
-              "ru",
-              "sa",
-              "sk",
-              "sr",
-              "sv",
-              "sw",
-              "ta",
-              "te",
-              "th",
-              "tl",
-              "tr",
-              "uk",
-              "ur",
-              "vi",
-              "yue",
-              "zh",
-              "unknown"
-            ],
-            "type": "string"
-          },
-          "lyrics": {
-            "description": "Enter the words to sing.",
-            "type": "string"
-          },
-          "min_p": {
-            "description": "Set the minimum planning choice likelihood from 0 to 1.",
-            "maximum": 1,
-            "minimum": 0,
-            "type": "number"
-          },
-          "sampler": {
-            "description": "The method the model uses to build the result. Keep the default unless you are comparing methods.",
-            "type": "string"
-          },
-          "scheduler": {
-            "description": "How the refinement steps are spaced. Keep the default unless you are comparing results.",
-            "type": "string"
-          },
-          "seed": {
-            "description": "Reuse this number and the same settings for a similar result.",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "steps": {
-            "description": "More steps take longer.",
-            "maximum": 200,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "tags": {
-            "description": "Describe the genre, mood and instruments.",
-            "type": "string"
-          },
-          "temperature": {
-            "description": "Set the planning variety value from 0 to 2.",
-            "maximum": 2,
-            "minimum": 0,
-            "type": "number"
-          },
-          "timesignature": {
-            "description": "Choose the number of beats in each bar.",
-            "enum": [
-              "2",
-              "3",
-              "4",
-              "6"
-            ],
-            "type": "string"
-          },
-          "top_k": {
-            "description": "Set the planning choice limit from 0 to 1000.",
-            "maximum": 1000,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "top_p": {
-            "description": "Set the planning choice range from 0 to 1.",
-            "maximum": 1,
-            "minimum": 0,
-            "type": "number"
-          }
-        },
-        "title": "ACE-Step 1.5 XL Turbo",
-        "type": "object",
-        "x-azizam-workflow-id": "audio.generate.ace-step-1.5-xl-turbo"
-      },
       "WorkflowInputs_audio_generate_sa3_small_sfx": {
         "additionalProperties": false,
         "description": "Sound effects from a description",
@@ -1760,8 +1566,8 @@
         "description": "Make a picture, including readable text, from a description.",
         "properties": {
           "height": {
-            "default": 1024,
-            "description": "Picture height in pixels, in steps of 16.",
+            "default": 1760,
+            "description": "Height in pixels, in steps of 16. The default, with the width, is the official 2:3 portrait, about 2 megapixels.",
             "maximum": 2048,
             "minimum": 256,
             "type": "integer"
@@ -1776,8 +1582,8 @@
             "type": "integer"
           },
           "width": {
-            "default": 1024,
-            "description": "Picture width in pixels, in steps of 16.",
+            "default": 1184,
+            "description": "Width in pixels, in steps of 16. The default, with the height, is the official 2:3 portrait, about 2 megapixels.",
             "maximum": 2048,
             "minimum": 256,
             "type": "integer"
@@ -22704,9 +22510,6 @@
                             "$ref": "#/components/schemas/WorkflowInputs_audio_generate_ace_music_v1_flash"
                           },
                           {
-                            "$ref": "#/components/schemas/WorkflowInputs_audio_generate_ace_step_1_5_xl_turbo"
-                          },
-                          {
                             "$ref": "#/components/schemas/WorkflowInputs_audio_generate_sa3_small_sfx"
                           },
                           {
@@ -30188,9 +29991,6 @@
                             "$ref": "#/components/schemas/WorkflowInputs_audio_generate_ace_music_v1_flash"
                           },
                           {
-                            "$ref": "#/components/schemas/WorkflowInputs_audio_generate_ace_step_1_5_xl_turbo"
-                          },
-                          {
                             "$ref": "#/components/schemas/WorkflowInputs_audio_generate_sa3_small_sfx"
                           },
                           {
@@ -37229,222 +37029,7 @@
       "typical_seconds": 30.0
     },
     {
-      "aliases": [
-        "music"
-      ],
-      "description": "Songs and instrumentals from a prompt",
-      "display_name": "ACE-Step 1.5 XL Turbo",
-      "execution": {
-        "async": {
-          "cancel": {
-            "method": "POST",
-            "path": "/gateway/v1/media/jobs/{job_id}/cancel"
-          },
-          "content": {
-            "method": "GET",
-            "path": "/gateway/v1/media/jobs/{job_id}/content"
-          },
-          "fields": {
-            "bpm": {
-              "field": "bpm",
-              "in": "extension"
-            },
-            "cfg": {
-              "field": "cfg",
-              "in": "extension"
-            },
-            "cfg_scale": {
-              "field": "cfg_scale",
-              "in": "extension"
-            },
-            "duration": {
-              "field": "duration",
-              "in": "body"
-            },
-            "keyscale": {
-              "field": "keyscale",
-              "in": "extension"
-            },
-            "language": {
-              "field": "language",
-              "in": "extension"
-            },
-            "lyrics": {
-              "field": "lyrics",
-              "in": "body"
-            },
-            "min_p": {
-              "field": "min_p",
-              "in": "extension"
-            },
-            "sampler": {
-              "field": "sampler",
-              "in": "extension"
-            },
-            "scheduler": {
-              "field": "scheduler",
-              "in": "extension"
-            },
-            "seed": {
-              "field": "seed",
-              "in": "body"
-            },
-            "steps": {
-              "field": "steps",
-              "in": "extension"
-            },
-            "tags": {
-              "field": "tags",
-              "in": "body"
-            },
-            "temperature": {
-              "field": "temperature",
-              "in": "extension"
-            },
-            "timesignature": {
-              "field": "timesignature",
-              "in": "extension"
-            },
-            "top_k": {
-              "field": "top_k",
-              "in": "extension"
-            },
-            "top_p": {
-              "field": "top_p",
-              "in": "extension"
-            }
-          },
-          "kind": "media_job",
-          "poll": {
-            "method": "GET",
-            "path": "/gateway/v1/media/jobs/{job_id}"
-          },
-          "statuses": [
-            "queued",
-            "running",
-            "succeeded",
-            "failed",
-            "canceled"
-          ],
-          "submit": {
-            "body": {
-              "intent": "audio.generate",
-              "request": "<the sync request body>"
-            },
-            "content_type": "application/json",
-            "method": "POST",
-            "model": "ace-step-1.5-xl-turbo",
-            "path": "/gateway/v1/media/jobs"
-          },
-          "terminal": [
-            "succeeded",
-            "failed",
-            "canceled"
-          ]
-        },
-        "recommended": "async",
-        "sync": {
-          "content_type": "application/json",
-          "fields": {
-            "bpm": {
-              "field": "bpm",
-              "in": "extension"
-            },
-            "cfg": {
-              "field": "cfg",
-              "in": "extension"
-            },
-            "cfg_scale": {
-              "field": "cfg_scale",
-              "in": "extension"
-            },
-            "duration": {
-              "field": "duration",
-              "in": "body"
-            },
-            "keyscale": {
-              "field": "keyscale",
-              "in": "extension"
-            },
-            "language": {
-              "field": "language",
-              "in": "extension"
-            },
-            "lyrics": {
-              "field": "lyrics",
-              "in": "body"
-            },
-            "min_p": {
-              "field": "min_p",
-              "in": "extension"
-            },
-            "sampler": {
-              "field": "sampler",
-              "in": "extension"
-            },
-            "scheduler": {
-              "field": "scheduler",
-              "in": "extension"
-            },
-            "seed": {
-              "field": "seed",
-              "in": "body"
-            },
-            "steps": {
-              "field": "steps",
-              "in": "extension"
-            },
-            "tags": {
-              "field": "tags",
-              "in": "body"
-            },
-            "temperature": {
-              "field": "temperature",
-              "in": "extension"
-            },
-            "timesignature": {
-              "field": "timesignature",
-              "in": "extension"
-            },
-            "top_k": {
-              "field": "top_k",
-              "in": "extension"
-            },
-            "top_p": {
-              "field": "top_p",
-              "in": "extension"
-            }
-          },
-          "method": "POST",
-          "model": "ace-step-1.5-xl-turbo",
-          "output": "audio bytes (see Content-Type)",
-          "path": "/v1/audio/generate",
-          "response": {
-            "kind": "binary"
-          }
-        }
-      },
-      "id": "audio.generate.ace-step-1.5-xl-turbo",
-      "inputs_schema": {
-        "$ref": "#/components/schemas/WorkflowInputs_audio_generate_ace_step_1_5_xl_turbo"
-      },
-      "intent": "audio.generate",
-      "outputs": [
-        {
-          "media_type": "audio/flac",
-          "name": "audio"
-        }
-      ],
-      "route_inputs": [],
-      "short_id": "ace-step-1.5-xl-turbo",
-      "status": "current",
-      "superseded_by": null,
-      "typical_seconds": null
-    },
-    {
-      "aliases": [
-        "sfx"
-      ],
+      "aliases": [],
       "description": "Sound effects from a description",
       "display_name": "Stable Audio 3 Small SFX",
       "execution": {
@@ -37543,9 +37128,7 @@
       "typical_seconds": 1.0
     },
     {
-      "aliases": [
-        "song"
-      ],
+      "aliases": [],
       "description": "Make a song with vocals from musical styles and lyrics.",
       "display_name": "YuE2 Song",
       "execution": {
@@ -37652,12 +37235,7 @@
       "typical_seconds": 30.0
     },
     {
-      "aliases": [
-        "image",
-        "image-fast",
-        "image-edit",
-        "image-edit-fast"
-      ],
+      "aliases": [],
       "description": "Change a photo by telling it what to do, such as swapping the background or adding an object.",
       "display_name": "Qwen-Image 2.1 Edit",
       "execution": {
@@ -37963,10 +37541,7 @@
       "typical_seconds": 30.0
     },
     {
-      "aliases": [
-        "image",
-        "image-fast"
-      ],
+      "aliases": [],
       "description": "Make a realistic photo-style picture from a description.",
       "display_name": "Krea 2 Turbo",
       "execution": {
@@ -38712,9 +38287,7 @@
       "typical_seconds": 45.0
     },
     {
-      "aliases": [
-        "video-long"
-      ],
+      "aliases": [],
       "description": "Make a longer video from a description.",
       "display_name": "LTX 2.5 Long",
       "execution": {
@@ -38817,10 +38390,7 @@
       "typical_seconds": null
     },
     {
-      "aliases": [
-        "video",
-        "video-fast"
-      ],
+      "aliases": [],
       "description": "Make a video with sound from a description or picture.",
       "display_name": "LTX 2.5",
       "execution": {
@@ -39391,9 +38961,7 @@
       "typical_seconds": null
     },
     {
-      "aliases": [
-        "video-quality"
-      ],
+      "aliases": [],
       "description": "Make a video with stereo sound from a description.",
       "display_name": "MiniMax H3 T2V",
       "execution": {

@@ -43,7 +43,7 @@
         },
         "identity": {
           "id": "audio.generate.ace-music-v1-flash",
-          "manifest_hash": "31dc49d18225ba1108b3a866fbedaf5dc64fcec2e8775096c689aeb30a323d95",
+          "manifest_hash": "e392031dde010194602fcb79ae723bc2db11b9eedaf9ea17ebcc9c5082f663d3",
           "source": null,
           "trusted": false,
           "version": "0.1.0"
@@ -60,6 +60,14 @@
           },
           "5": {
             "inputs": {
+              "seed": "original"
+            }
+          },
+          "8": {
+            "inputs": {
+              "caption": "sample",
+              "duration": 1.0,
+              "lyrics": "sample",
               "seed": "original"
             }
           }
@@ -198,7 +206,7 @@
         },
         "identity": {
           "id": "image.generate.ideogram-4.6",
-          "manifest_hash": "e42797fe781550f7fe5c8f54a6decb099a108545a4d47051ca76bf083d7754cd",
+          "manifest_hash": "eb3ba018bf2eec79f47e8563dae5d6ba302310c7daae2bcb993528b878174ae0",
           "source": null,
           "trusted": false,
           "version": "0.1.0"

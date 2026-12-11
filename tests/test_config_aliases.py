@@ -252,6 +252,19 @@ def _without_transcript_flag(section):
     return section
 
 
+RETIRED_MUSIC, FLASH_MUSIC = "ace-step-1.5-xl-turbo", "ace-music-v1-flash"
+
+
+def _music_moved(value):
+    """The C0 alias rows with the music target moved to ACE Music V1 Flash on 2026-12-11, value by value, as
+    test_config_homes_goldens._golden_after_2026_12_11 moves them."""
+    if isinstance(value, dict):
+        return {key: _music_moved(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_music_moved(item) for item in value]
+    return FLASH_MUSIC if value == RETIRED_MUSIC else value
+
+
 # ---------------------------------------------------------------------------------------------------------------------
 # The boot import
 # The alias-section hashes below preserve the C0 comparison with the three fast-target swaps applied.
@@ -261,10 +274,11 @@ def test_the_import_of_the_tracked_file_gives_the_c0_golden_and_the_block_itself
     raw = golden.raw_config("tracked")
     effective = golden.effective_config(proxy, "tracked", tmp_path / "admin.db")
     want = golden.load_golden()["inputs"]["tracked"]
-    assert golden.digest(_without_transcript_flag(effective[SECTION])) == "sha256:e3ff48653062f3ad1e5eee36429a537d3c123ed846b33957eacf4c7c2db030c4"
+    # 2026-12-11: the music alias names ACE Music V1 Flash now, so this pin follows it (C0 with that one target reverted).
+    assert golden.digest(_without_transcript_flag(effective[SECTION])) == "sha256:f007ae59b4e918b9794baa8d9a9cd2a83e3fb73f000ea692fb73cc53821ef141"
     assert golden.digest(effective[SECTION]) == golden.digest(raw[SECTION]), "the effective section is the legacy block"
     # The whole-config digest is held by test_config_homes_goldens, with the entries C10 changes on purpose.
-    assert golden.alias_table(proxy, effective) == want["aliases"]
+    assert golden.alias_table(proxy, effective) == _music_moved(want["aliases"])
     assert effective["model_aliases"]["chat"]["openai"] == raw[SECTION]["chat"]["openai"], "the pattern list keeps its order"
 
 
@@ -287,8 +301,9 @@ def test_the_live_like_import_report_holds_the_three_live_pointers_and_gives_the
     assert stored == set(by_pointer) and {row["origin"] for row in rows(db)} == {"legacy-import"}
     effective = golden.effective_config(proxy, "live_like", tmp_path / "admin.db")
     want = golden.load_golden()["inputs"]["live_like"]
-    assert golden.digest(_without_transcript_flag(effective[SECTION])) == "sha256:2c188d65315fddd31cd47f1626e383e0c6fb92555c05f9ae5a3693c9dab3fd47"
-    assert golden.alias_table(proxy, effective) == want["aliases"]
+    # 2026-12-11: the same music move as the tracked pin above.
+    assert golden.digest(_without_transcript_flag(effective[SECTION])) == "sha256:d9b19f7cd6ba41656c9daf9135b767e2fc6ee442d6d4c8bc3c49579456d59a9c"
+    assert golden.alias_table(proxy, effective) == _music_moved(want["aliases"])
 
 
 def test_the_import_is_one_change_of_kind_legacy_import_that_records_its_step(tmp_path):
