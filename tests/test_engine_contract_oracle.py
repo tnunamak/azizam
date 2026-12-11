@@ -133,85 +133,10 @@ def test_public_catalog_surfaces_are_frozen(tmp_path: Path) -> None:
         case.doCleanups()
     model_surface = [(row["id"], row.get("type"), row.get("architecture")) for row in models["data"]]
     before_surface = [(row["id"], row.get("type"), row.get("architecture")) for row in before_closure["data"]]
-    assert before_surface == model_surface
-    # Freeze the original catalog separately from MOSS, FLUX.2 Klein, FIBO, ACE Music V1 Flash, Ideogram 4.6 and keyframe additions.
-    text_to_image = {"input_modalities": ["text"], "output_modalities": ["image"]}
-    expected_added = {"ace-music-v1-flash": ("audio", {"input_modalities": ["text"], "output_modalities": ["audio"]}),
-                      "ideogram-4.6": ("image", text_to_image)}
-    keyframes = {"video-minimax-h3-keyframes", "video-minimax-h3-keyframes-mid",
-                 "video-ltx-2.5-keyframes", "video-ltx-2.5-keyframes-mid"}
-    expected_added.update({name: ("video", {"input_modalities": ["text", "image"], "output_modalities": ["video"]})
-                           for name in keyframes})
-    added = set(expected_added)
-    assert {name: (kind, architecture) for name, kind, architecture in model_surface if name in added} == expected_added
-    model_surface = [row for row in model_surface if row[0] not in added]
-    # The fast aliases now point at open workflows; check them above the frozen older surface.
-    assert {row[0] for row in model_surface} >= {"image-fast", "image-edit-fast"}
-    model_surface = [row for row in model_surface if row[0] not in {"image-fast", "image-edit-fast"}]
-
-    app = FastAPI()
-    app.include_router(create_gateway_router(provider_of(_build_registry()), capabilities_provider=lambda _r: _sample_capabilities()))
-    caps = TestClient(app).get("/gateway/v1/capabilities").json()
-
-    catalog = load_engine_catalog()
-    engine = engine_admin.engine_view(catalog, _service(), db_path=tmp_path / "empty.db")
-    # W5 adds protocol dispatch and configured-key metadata. Verify those additions,
-    # then freeze the pre-existing public catalog separately so another change cannot hide in a new digest.
-    old_engine = {key: engine[key] for key in ("service_id", "definition", "name", "enabled", "locked", "editable", "values", "key", "capabilities", "models")}
-    assert old_engine["values"].pop("dispatch") == ""
-    assert old_engine["values"].pop("protocol_description") == ""
-    assert old_engine["key"].pop("entry_id").startswith("ent_")
-    assert old_engine["key"].pop("availability") == "unavailable"
-    # Re-captured 2026-10-26: ace-step-1.5-2b-base left the catalog; nothing else in this digest moved.
-    # Re-captured 2026-10-28: the video removal (779db850f) dropped video-remix and video-wan-2.2-ti2v-5b-q8; capabilities and engine did not move.
-    # Re-captured 2026-11-06: config homes C3 serves the aliases from the override store, so the entries of one alias
-    # table are listed in name order, not in the startup file's order. The same rows, types and architectures; only the
-    # order of some aliases moved. Capabilities and engine did not move.
-    # Re-captured 2026-11-08 (S5 projections): a workflow's output modalities read from its contract. Nothing else in
-    # this digest moved.
-    # Train 101: POST /v1/assets and its /openai alias (upload an image once, send its id in a chat image part); before them the
-    # digest was 8cf497463c537c485a6fbc2bb0404c1edf33e00d15bba4cc4308d3d82a1390e9.
-    assert _digest(graph) == "dd0e9e635e60a905ee4c6671106eb9ff6cb4a442740a41cf8a5dd4b15bd0de75"
-
-
-def _build_registry() -> WorkflowRegistry:
-    """Two schema 2 workflows, one reviewed (stable) and one not (experimental). The frozen digest below holds what the router lists for them, so the
-    registry is built here and cannot move with another test module's fixtures."""
-    registry = WorkflowRegistry()
-    documents = (
-        ("image.edit.controlnet.example", "image.edit", "0.1.0", "workflows/images/example-controlnet.json", True,
-         {"prompt": {"type": "string", "required": True},
-          "denoise": {"type": "number", "minimum": 0, "maximum": 1, "default": 0.5}},
-         {"prompt": [{"node": "6", "input": "text"}], "denoise": [{"node": "31", "input": "denoise"}]}),
-        ("image.generate.simple.example", "image.generate", "0.2.0", "workflows/images/simple.json", False,
-         {"prompt": {"type": "string", "required": True}}, {"prompt": [{"node": "6", "input": "text"}]}),
-    )
-    for workflow_id, intent, version, template, trusted, inputs, mapping in documents:
-        registry.add_manifest(
-            {"schema_version": 2, "version": version, "id": workflow_id, "intent": intent, "capability": "image",
-             "inputs": inputs, "outputs": {"image": {"media_type": "image/png"}},
-             "bindings": {"comfyui": {"workflow": template, "map": mapping}}},
-            source_path=f"/srv/azizam/manifests/workflows/{workflow_id}.yml",
-            provenance=Provenance(trusted=trusted, source="local"),
-            facts=STANDARD_FACTS if trusted else facts(trust_tier="experimental"))
-    return registry
-
-
-def test_public_catalog_surfaces_are_frozen(tmp_path: Path) -> None:
-    from tests.test_model_metadata_endpoints import ModelListEndpointTests
-
-    case = ModelListEndpointTests("test_every_entry_gets_a_type_and_architecture")
-    case.setUp()
-    try:
-        models = case._list()
-        import proxy
-        with patch.object(proxy, "_closed_workflow_reason", return_value=None):
-            before_closure = case._list()
-    finally:
-        case.doCleanups()
-    model_surface = [(row["id"], row.get("type"), row.get("architecture")) for row in models["data"]]
-    before_surface = [(row["id"], row.get("type"), row.get("architecture")) for row in before_closure["data"]]
-    assert before_surface == model_surface
+    # The closure-free listing differs from the public one only by the retired ACE 1.5 row (closed by policy; its manifest
+    # stays). Without that row the two are the same rows in the same order.
+    assert [row[0] for row in before_surface].count("ace-step-1.5-xl-turbo") == 1
+    assert [row for row in before_surface if row[0] != "ace-step-1.5-xl-turbo"] == model_surface
     # Freeze the original catalog separately from MOSS, FLUX.2 Klein, FIBO, ACE Music V1 Flash, Ideogram 4.6 and keyframe additions.
     text_to_image = {"input_modalities": ["text"], "output_modalities": ["image"]}
     expected_added = {"ace-music-v1-flash": ("audio", {"input_modalities": ["text"], "output_modalities": ["audio"]}),
@@ -249,7 +174,10 @@ def test_public_catalog_surfaces_are_frozen(tmp_path: Path) -> None:
     # list "text" (its JSON output); before, they were empty. Nothing else in this digest moved.
     # Train 54: the analysis workflow leaves the OpenAI model list because no OpenAI route runs it.
     # Train 101: the capabilities gain "report_problem" (POST /gateway/v1/problem-reports); models and engine did not move.
-    assert _digest({"models": model_surface, "capabilities": caps, "engine": old_engine}) == "7ea93867ea202c5b99d550755fa37ccd801950078aa294dd42a0ba9ad8aa0cb7"
+    # Re-captured 2026-12-11: ACE Music 1.5 XL Turbo (ace-step-1.5-xl-turbo) left the public listing, closed by policy (its
+    # manifest stays); the music alias now points at ACE Music V1 Flash, checked above. With that row put back the digest is
+    # the one before, 7ea93867ea202c5b99d550755fa37ccd801950078aa294dd42a0ba9ad8aa0cb7, so nothing else moved.
+    assert _digest({"models": model_surface, "capabilities": caps, "engine": old_engine}) == "f5ef64a61f684adcb654fc4b3394953fce7e15d5be8e72fc492aa4ba3807a9d3"
 
 
 def test_litellm_compiler_and_current_are_frozen() -> None:

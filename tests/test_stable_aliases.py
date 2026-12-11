@@ -242,7 +242,7 @@ class ShippedConfigTests(unittest.TestCase):
                             "image-edit": "qwen-image-2.1-edit", "image-edit-fast": "qwen-image-2.1-edit"},
             "videos": {"sora-2": "video-ltx-2.5-t2v", "sora-2-pro": "video-ltx-2.5-t2v",
                        "sora-2-2025-12-08": "video-ltx-2.5-t2v", "video": "video-ltx-2.5-t2v"},
-            "audio_generate": {"music": "ace-step-1.5-xl-turbo", "song": "yue2-song", "sfx": "sa3-small-sfx"},
+            "audio_generate": {"music": "ace-music-v1-flash", "song": "yue2-song", "sfx": "sa3-small-sfx"},
         }
         for op, names in cases.items():
             for name, want in names.items():

@@ -216,6 +216,9 @@ def test_the_openapi_document_is_unchanged(monkeypatch) -> None:
     with monkeypatch.context() as patch:
         patch.setattr(proxy, "GATEWAY_REGISTRY_PROVIDER", rs.Provider(rs.build({}, rs.BundledRelease(records, ()), generation=1)))
         proxy.app.openapi_schema = None
-        assert route_graph.openapi_digest(proxy.app) == "2aa9b2fb9fd4acd828d786acfdf0b06c0880d6864bb6c6ff60379e1d13d78c9d"
+        # Re-captured 2026-12-11: the retired ACE 1.5 entry left the document (closed by policy, its manifest stays), and
+        # its music alias now targets ACE Music V1 Flash. Before this change the digest was
+        # 2aa9b2fb9fd4acd828d786acfdf0b06c0880d6864bb6c6ff60379e1d13d78c9d, with that entry open.
+        assert route_graph.openapi_digest(proxy.app) == "cd42287cf0d5d92333fe8e5028b967c35112b45255c1656fed40036fef884d0a"
     proxy.app.openapi_schema = None
     assert route_graph.openapi_digest(proxy.app) == _frozen()["openapi_sha256"]

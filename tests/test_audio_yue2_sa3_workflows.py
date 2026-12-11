@@ -99,7 +99,7 @@ class AudioGenerateGraphTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(proxy._resolve_audio_workflow("sa3-small-sfx")[0], "sa3-small-sfx")
         self.assertEqual(proxy._resolve_audio_workflow("yue2")[0], "yue2-song")
         self.assertEqual(proxy._resolve_audio_workflow("song")[0], "yue2-song")
-        self.assertEqual(proxy._resolve_audio_workflow("music")[0], "ace-step-1.5-xl-turbo")
+        self.assertEqual(proxy._resolve_audio_workflow("music")[0], "ace-music-v1-flash")
 
     async def test_yue2_maps_tags_lyrics_duration_seed_to_real_inputs(self) -> None:
         response, graph = await self._generate(

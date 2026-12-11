@@ -1,5 +1,5 @@
 {
- "_about": "The prompt body proxy_audio_generate submitted for each parity row before the route moved onto compile_workflow (captured at d69e570b7, the _meta injection path). The route must still submit these bytes. client_id is left out: it is drawn once per process.",
+ "_about": "The prompt body proxy_audio_generate submits for each parity row (client_id is left out: it is drawn once per process). The ace-* rows were captured at d69e570b7, the _meta injection path, before the route moved onto compile_workflow; they are the retired ACE Music 1.5 workflow, and no test compares them now. The flash-* rows were captured from the route after it moved onto compile_workflow, and each field was checked by hand against workflows/audio/ace-music-v1-flash.json and manifests/workflows/ace-music-v1-flash.yml: only the manifest-bound fields differ from the template, and the text handling (trimmed input, [instrumental] for empty lyrics) matches the old ace-input-padded row. So they pin the current bytes; they are not an independent oracle. The yue-* and sa3-* rows are the independent oracle from d69e570b7: the route must still submit those bytes.",
  "rows": {
   "ace-input-padded": {
    "prompt": {
@@ -399,6 +399,452 @@
        "5",
        0
       ]
+     }
+    }
+   }
+  },
+  "flash-input-padded": {
+   "prompt": {
+    "1": {
+     "class_type": "CheckpointLoaderSimple",
+     "inputs": {
+      "ckpt_name": "ace_music_v1_flash_int8_convrot.safetensors"
+     }
+    },
+    "2": {
+     "class_type": "TextEncodeAceMusicFlash",
+     "inputs": {
+      "abc": [
+       "8",
+       0
+      ],
+      "abc_penalty_window": 100,
+      "abc_repetition_penalty": 1.005,
+      "abc_temperature": 0.7,
+      "abc_top_k": 30,
+      "abc_top_p": 0.9,
+      "caption": "a slow waltz",
+      "clip": [
+       "1",
+       1
+      ],
+      "duration": 20.0,
+      "loop_depth": 2,
+      "lyrics": "[instrumental]",
+      "music_penalty_window": 50,
+      "music_repetition_penalty": 1.2,
+      "music_temperature": 1.0,
+      "music_top_k": 100,
+      "music_top_p": 0.95,
+      "plan_mode": "use supplied plan",
+      "plan_mode.plan": [
+       "8",
+       1
+      ],
+      "seed": 3,
+      "use_abc": false
+     }
+    },
+    "3": {
+     "class_type": "EmptyAceMusicFlashLatentAudio",
+     "inputs": {
+      "batch_size": 1,
+      "seconds": [
+       "2",
+       1
+      ]
+     }
+    },
+    "4": {
+     "class_type": "ConditioningZeroOut",
+     "inputs": {
+      "conditioning": [
+       "2",
+       0
+      ]
+     }
+    },
+    "5": {
+     "class_type": "KSampler",
+     "inputs": {
+      "cfg": 1.0,
+      "denoise": 1.0,
+      "latent_image": [
+       "3",
+       0
+      ],
+      "model": [
+       "1",
+       0
+      ],
+      "negative": [
+       "4",
+       0
+      ],
+      "positive": [
+       "2",
+       0
+      ],
+      "sampler_name": "ab3",
+      "scheduler": "simple",
+      "seed": 3,
+      "steps": 15
+     }
+    },
+    "6": {
+     "class_type": "VAEDecodeAudio",
+     "inputs": {
+      "samples": [
+       "5",
+       0
+      ],
+      "vae": [
+       "1",
+       2
+      ]
+     }
+    },
+    "7": {
+     "class_type": "SaveAudioAdvanced",
+     "inputs": {
+      "audio": [
+       "6",
+       0
+      ],
+      "filename_prefix": "audio/ace-music-v1-flash",
+      "format": "flac"
+     }
+    },
+    "8": {
+     "class_type": "AceMusicFlashGenerateABC",
+     "inputs": {
+      "abc_penalty_window": 100,
+      "abc_repetition_penalty": 1.005,
+      "abc_temperature": 0.7,
+      "abc_top_k": 30,
+      "abc_top_p": 0.9,
+      "caption": "a slow waltz",
+      "clip": [
+       "1",
+       1
+      ],
+      "duration": 20.0,
+      "loop_depth": 2,
+      "lyrics": "[instrumental]",
+      "max_abc_tokens": 8192,
+      "plan_mode": "generate",
+      "plan_mode.plan_penalty_window": 0,
+      "plan_mode.plan_repetition_penalty": 1.0,
+      "plan_mode.plan_temperature": 1.0,
+      "plan_mode.plan_top_k": 30,
+      "plan_mode.plan_top_p": 0.9,
+      "seed": 3
+     }
+    }
+   }
+  },
+  "flash-lyrics-tags-prompt-fallback-with-ui": {
+   "extra_data": {
+    "extra_pnginfo": {
+     "workflow": {
+      "classes": [
+       "AceMusicFlashGenerateABC",
+       "CheckpointLoaderSimple",
+       "ConditioningZeroOut",
+       "EmptyAceMusicFlashLatentAudio",
+       "KSampler",
+       "SaveAudioAdvanced",
+       "TextEncodeAceMusicFlash",
+       "VAEDecodeAudio"
+      ],
+      "nodes": [
+       "1",
+       "2",
+       "3",
+       "4",
+       "5",
+       "6",
+       "7",
+       "8"
+      ]
+     }
+    }
+   },
+   "prompt": {
+    "1": {
+     "class_type": "CheckpointLoaderSimple",
+     "inputs": {
+      "ckpt_name": "ace_music_v1_flash_int8_convrot.safetensors"
+     }
+    },
+    "2": {
+     "class_type": "TextEncodeAceMusicFlash",
+     "inputs": {
+      "abc": [
+       "8",
+       0
+      ],
+      "abc_penalty_window": 100,
+      "abc_repetition_penalty": 1.005,
+      "abc_temperature": 0.7,
+      "abc_top_k": 30,
+      "abc_top_p": 0.9,
+      "caption": "dream pop",
+      "clip": [
+       "1",
+       1
+      ],
+      "duration": 30.0,
+      "loop_depth": 2,
+      "lyrics": "la la",
+      "music_penalty_window": 50,
+      "music_repetition_penalty": 1.2,
+      "music_temperature": 1.0,
+      "music_top_k": 100,
+      "music_top_p": 0.95,
+      "plan_mode": "use supplied plan",
+      "plan_mode.plan": [
+       "8",
+       1
+      ],
+      "seed": 5,
+      "use_abc": false
+     }
+    },
+    "3": {
+     "class_type": "EmptyAceMusicFlashLatentAudio",
+     "inputs": {
+      "batch_size": 1,
+      "seconds": [
+       "2",
+       1
+      ]
+     }
+    },
+    "4": {
+     "class_type": "ConditioningZeroOut",
+     "inputs": {
+      "conditioning": [
+       "2",
+       0
+      ]
+     }
+    },
+    "5": {
+     "class_type": "KSampler",
+     "inputs": {
+      "cfg": 1.0,
+      "denoise": 1.0,
+      "latent_image": [
+       "3",
+       0
+      ],
+      "model": [
+       "1",
+       0
+      ],
+      "negative": [
+       "4",
+       0
+      ],
+      "positive": [
+       "2",
+       0
+      ],
+      "sampler_name": "ab3",
+      "scheduler": "simple",
+      "seed": 5,
+      "steps": 15
+     }
+    },
+    "6": {
+     "class_type": "VAEDecodeAudio",
+     "inputs": {
+      "samples": [
+       "5",
+       0
+      ],
+      "vae": [
+       "1",
+       2
+      ]
+     }
+    },
+    "7": {
+     "class_type": "SaveAudioAdvanced",
+     "inputs": {
+      "audio": [
+       "6",
+       0
+      ],
+      "filename_prefix": "audio/ace-music-v1-flash",
+      "format": "flac"
+     }
+    },
+    "8": {
+     "class_type": "AceMusicFlashGenerateABC",
+     "inputs": {
+      "abc_penalty_window": 100,
+      "abc_repetition_penalty": 1.005,
+      "abc_temperature": 0.7,
+      "abc_top_k": 30,
+      "abc_top_p": 0.9,
+      "caption": "dream pop",
+      "clip": [
+       "1",
+       1
+      ],
+      "duration": 30.0,
+      "loop_depth": 2,
+      "lyrics": "la la",
+      "max_abc_tokens": 8192,
+      "plan_mode": "generate",
+      "plan_mode.plan_penalty_window": 0,
+      "plan_mode.plan_repetition_penalty": 1.0,
+      "plan_mode.plan_temperature": 1.0,
+      "plan_mode.plan_top_k": 30,
+      "plan_mode.plan_top_p": 0.9,
+      "seed": 5
+     }
+    }
+   }
+  },
+  "flash-prompt-tags-lyrics-duration-seed": {
+   "prompt": {
+    "1": {
+     "class_type": "CheckpointLoaderSimple",
+     "inputs": {
+      "ckpt_name": "ace_music_v1_flash_int8_convrot.safetensors"
+     }
+    },
+    "2": {
+     "class_type": "TextEncodeAceMusicFlash",
+     "inputs": {
+      "abc": [
+       "8",
+       0
+      ],
+      "abc_penalty_window": 100,
+      "abc_repetition_penalty": 1.005,
+      "abc_temperature": 0.7,
+      "abc_top_k": 30,
+      "abc_top_p": 0.9,
+      "caption": "dream pop, piano",
+      "clip": [
+       "1",
+       1
+      ],
+      "duration": 12.0,
+      "loop_depth": 2,
+      "lyrics": "first line\nsecond line",
+      "music_penalty_window": 50,
+      "music_repetition_penalty": 1.2,
+      "music_temperature": 1.0,
+      "music_top_k": 100,
+      "music_top_p": 0.95,
+      "plan_mode": "use supplied plan",
+      "plan_mode.plan": [
+       "8",
+       1
+      ],
+      "seed": 1234,
+      "use_abc": false
+     }
+    },
+    "3": {
+     "class_type": "EmptyAceMusicFlashLatentAudio",
+     "inputs": {
+      "batch_size": 1,
+      "seconds": [
+       "2",
+       1
+      ]
+     }
+    },
+    "4": {
+     "class_type": "ConditioningZeroOut",
+     "inputs": {
+      "conditioning": [
+       "2",
+       0
+      ]
+     }
+    },
+    "5": {
+     "class_type": "KSampler",
+     "inputs": {
+      "cfg": 1.0,
+      "denoise": 1.0,
+      "latent_image": [
+       "3",
+       0
+      ],
+      "model": [
+       "1",
+       0
+      ],
+      "negative": [
+       "4",
+       0
+      ],
+      "positive": [
+       "2",
+       0
+      ],
+      "sampler_name": "ab3",
+      "scheduler": "simple",
+      "seed": 1234,
+      "steps": 15
+     }
+    },
+    "6": {
+     "class_type": "VAEDecodeAudio",
+     "inputs": {
+      "samples": [
+       "5",
+       0
+      ],
+      "vae": [
+       "1",
+       2
+      ]
+     }
+    },
+    "7": {
+     "class_type": "SaveAudioAdvanced",
+     "inputs": {
+      "audio": [
+       "6",
+       0
+      ],
+      "filename_prefix": "audio/ace-music-v1-flash",
+      "format": "flac"
+     }
+    },
+    "8": {
+     "class_type": "AceMusicFlashGenerateABC",
+     "inputs": {
+      "abc_penalty_window": 100,
+      "abc_repetition_penalty": 1.005,
+      "abc_temperature": 0.7,
+      "abc_top_k": 30,
+      "abc_top_p": 0.9,
+      "caption": "dream pop, piano",
+      "clip": [
+       "1",
+       1
+      ],
+      "duration": 12.0,
+      "loop_depth": 2,
+      "lyrics": "first line\nsecond line",
+      "max_abc_tokens": 8192,
+      "plan_mode": "generate",
+      "plan_mode.plan_penalty_window": 0,
+      "plan_mode.plan_repetition_penalty": 1.0,
+      "plan_mode.plan_temperature": 1.0,
+      "plan_mode.plan_top_k": 30,
+      "plan_mode.plan_top_p": 0.9,
+      "seed": 1234
      }
     }
    }

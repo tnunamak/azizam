@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -32,6 +33,41 @@ def _first_differences(expected: list, actual: list, limit: int = 3) -> list:
     return differing[:limit] or [{"expected_len": len(expected), "actual_len": len(actual)}]
 
 
+# 2026-12-11: ACE Music V1 Flash is the music default and ACE 1.5 XL Turbo is retired (its manifest stays, closed by
+# policy). Ideogram 4.6 joins the catalog. The goldens stay the pre-C10 capture, so the intended moves are written here:
+# every string that names the retired music target reads the Flash id, and the two new ids join the model list.
+RETIRED_MUSIC_TARGET = "ace-step-1.5-xl-turbo"
+FLASH_MUSIC_TARGET = "ace-music-v1-flash"
+NEW_MODEL_IDS = ("ace-music-v1-flash", "ideogram-4.6")
+
+
+def _retargeted(value: Any) -> Any:
+    if isinstance(value, str):
+        return FLASH_MUSIC_TARGET if value == RETIRED_MUSIC_TARGET else value
+    if isinstance(value, list):
+        return [_retargeted(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _retargeted(item) for key, item in value.items()}
+    return value
+
+
+def _golden_after_2026_12_11(name: str) -> dict:
+    """The aliases and models of one golden input with the 2026-12-11 moves applied.
+
+    The retired workflow stays in ``ids`` (closed by policy, not deleted), so only the alias rows and targets move.
+    """
+    entry = load_golden()["inputs"][name]
+    models = entry["models"]
+    return {
+        "aliases": _retargeted(entry["aliases"]),
+        "models": {
+            "roles": models["roles"],
+            "ids": sorted({*models["ids"], *NEW_MODEL_IDS}),
+            "alias_targets": _retargeted(models["alias_targets"]),
+        },
+    }
+
+
 # C10 acceptance 8: the effective config of an install whose sections were imported is what it was before C10, except
 # these top-level entries, each changed on purpose (docs/design/CONFIG_HOMES.md, "C10 as built"). The goldens are the
 # pre-C10 capture, not regenerated.
@@ -50,9 +86,10 @@ ENTRIES_CHANGED_ON_PURPOSE = {
     # page reads LiteLLM up from the first health probe"). The tracked and live-like inputs already list backends.
     # model_aliases: the deployment's OmniVoice speech engine declares custom_voice_transcript (train 59: whether an
     # engine takes a custom voice's reference transcript is data, not an engine name in code; set on live 2026-11-13).
-    "tracked": {"models", "routing", "admin", "workflow_execution", "videos", "images", "backends", "model_aliases", "identity"},
-    "live_like": {"models", "routing", "admin", "workflow_execution", "videos", "images", "backends", "model_aliases", "identity"},
-    "first_run": {"models", "workflow_execution", "videos", "images", "backends", "identity"},
+    # audio (2026-12-11): ACE Music V1 Flash is the music default; the moves are in _golden_after_2026_12_11.
+    "tracked": {"models", "routing", "admin", "workflow_execution", "videos", "images", "backends", "model_aliases", "identity", "audio"},
+    "live_like": {"models", "routing", "admin", "workflow_execution", "videos", "images", "backends", "model_aliases", "identity", "audio"},
+    "first_run": {"models", "workflow_execution", "videos", "images", "backends", "identity", "audio"},
 }
 
 
@@ -86,14 +123,14 @@ def test_a_first_run_gains_the_two_empty_sections(tmp_path):
 
 @pytest.mark.parametrize("name", sorted(INPUT_FILES))
 def test_alias_resolution_table_is_unchanged(captured, name):
-    want = load_golden()["inputs"][name]["aliases"]
+    want = _golden_after_2026_12_11(name)["aliases"]
     got = captured["inputs"][name]["aliases"]
     assert got == want, _first_differences(want, got)
 
 
 @pytest.mark.parametrize("name", sorted(INPUT_FILES))
 def test_models_and_roles_are_unchanged(captured, name):
-    want = load_golden()["inputs"][name]["models"]
+    want = _golden_after_2026_12_11(name)["models"]
     got = captured["inputs"][name]["models"]
     assert got["roles"] == want["roles"]
     assert got["ids"] == want["ids"]
