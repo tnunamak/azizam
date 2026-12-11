@@ -76,6 +76,8 @@ def _cases() -> list[tuple[str, str]]:
     for name in EDITS:
         cases.append(("edit", name))
         cases.append(("edit-transparent", name))
+    # No size named: the workflow's own default decides it (Ideogram 4.6: the official 2:3 portrait, 1184 x 1760).
+    cases.append(("generate-default-size", "ideogram-4.6"))
     cases += [("edit-n2", name) for name in BATCH_EDITS]
     return cases
 
@@ -105,7 +107,8 @@ def _request(scenario: str, name: str) -> tuple[str, dict]:
     extension = {"seed": SEED} if scenario != "generate-noseed" else {}
     fields: dict = {"model": name, "prompt": PROMPT, "response_format": "b64_json", "background": "opaque"}
     if scenario.startswith("generate") or scenario == "tile":
-        fields["size"] = "512x768"
+        if scenario != "generate-default-size":
+            fields["size"] = "512x768"
         if scenario == "generate-n2":
             fields["n"] = 2
         if scenario == "generate-transparent":
@@ -271,3 +274,10 @@ def test_the_fixture_covers_every_case_and_every_shipped_image_graph():
     assert len(graphs) == 4
     assert graphs <= set(GENERATE) | set(EDITS)
     assert graphs == set(GENERATE) | set(EDITS)
+
+
+def test_a_picture_without_a_size_takes_the_size_its_manifest_declares():
+    # The route used to write 1024 square over every picture's declared width and height, so Ideogram's 2:3 portrait never ran.
+    assert proxy._image_route_default_size(MANIFESTS["ideogram-4.6"]) == "1184x1760"
+    assert proxy._image_route_default_size(MANIFESTS["krea2-turbo"]) == "1024x1024"
+    assert proxy._image_route_default_size(None) == "1024x1024"

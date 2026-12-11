@@ -6852,6 +6852,16 @@ def parse_size(size_str: str) -> tuple[int, int]:
         return 1024, 1024
 
 
+def _image_route_default_size(manifest: Mapping[str, Any] | None) -> str:
+    """The size of a picture whose request names none: the width and height its manifest declares, else 1024 square."""
+    inputs = (manifest or {}).get("inputs") or {}
+    width = (inputs.get("width") or {}).get("default")
+    height = (inputs.get("height") or {}).get("default")
+    if isinstance(width, int) and isinstance(height, int):
+        return f"{width}x{height}"
+    return "1024x1024"
+
+
 def _image_size_adjustment_header(requested: Any, effective: str) -> str | None:
     requested_size = str(requested or "").strip()
     if not requested_size:
@@ -9382,7 +9392,6 @@ async def proxy_graph_image_request(
     requested_model = body.get("model", _image_default_model())
     model = requested_model
     requested_size = body.get("size")
-    size = requested_size or "1024x1024"
     if receipt is not None:
         receipt.requested_model = str(requested_model) if requested_model is not None else None
     _record_image_input(receipt, "model")
@@ -9448,6 +9457,7 @@ async def proxy_graph_image_request(
         closed = _closed_workflow_decision(str(manifest.get("id") or ""))
         if closed is not None:
             return _policy_denied_response(closed)
+    size = requested_size or _image_route_default_size(manifest)
     gateway_binding = _gateway_image_generate_binding(manifest)
     if gateway_binding is not None:
         # The description lists the roles and the role registry holds their code; a role missing from either never runs.
