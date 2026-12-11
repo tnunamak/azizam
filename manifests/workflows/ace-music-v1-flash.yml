@@ -47,16 +47,24 @@ bindings:
       tags:
         - node: "2"
           input: caption
+        - node: "8"
+          input: caption
       lyrics:
         - node: "2"
           input: lyrics
+        - node: "8"
+          input: lyrics
       duration:
         - node: "2"
+          input: duration
+        - node: "8"
           input: duration
       seed:
         - node: "2"
           input: seed
         - node: "5"
+          input: seed
+        - node: "8"
           input: seed
     requires:
       models:

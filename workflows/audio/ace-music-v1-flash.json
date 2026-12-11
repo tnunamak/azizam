@@ -16,7 +16,27 @@
    "lyrics": "[instrumental]",
    "duration": 60.0,
    "seed": 0,
-   "use_abc": false
+   "use_abc": false,
+   "plan_mode": "use supplied plan",
+   "plan_mode.plan": [
+    "8",
+    1
+   ],
+   "abc": [
+    "8",
+    0
+   ],
+   "music_temperature": 1.0,
+   "music_top_k": 100,
+   "music_top_p": 0.95,
+   "music_repetition_penalty": 1.2,
+   "music_penalty_window": 50,
+   "abc_temperature": 0.7,
+   "abc_top_k": 30,
+   "abc_top_p": 0.9,
+   "abc_repetition_penalty": 1.005,
+   "abc_penalty_window": 100,
+   "loop_depth": 2
   }
  },
  "3": {
@@ -87,6 +107,32 @@
    ],
    "filename_prefix": "audio/ace-music-v1-flash",
    "format": "flac"
+  }
+ },
+ "8": {
+  "class_type": "AceMusicFlashGenerateABC",
+  "inputs": {
+   "clip": [
+    "1",
+    1
+   ],
+   "caption": "a beautiful piano piece",
+   "lyrics": "[instrumental]",
+   "duration": 60.0,
+   "seed": 0,
+   "max_abc_tokens": 8192,
+   "plan_mode": "generate",
+   "plan_mode.plan_temperature": 1.0,
+   "plan_mode.plan_top_k": 30,
+   "plan_mode.plan_top_p": 0.9,
+   "plan_mode.plan_repetition_penalty": 1.0,
+   "plan_mode.plan_penalty_window": 0,
+   "abc_temperature": 0.7,
+   "abc_top_k": 30,
+   "abc_top_p": 0.9,
+   "abc_repetition_penalty": 1.005,
+   "abc_penalty_window": 100,
+   "loop_depth": 2
   }
  }
 }
