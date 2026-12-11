@@ -1,4 +1,244 @@
 {
+ "AceMusicFlashGenerateABC": {
+  "api_node": false,
+  "category": "model/conditioning/ace",
+  "deprecated": false,
+  "description": "Generate an ABC score and a YAML plan. Both can be edited or connected to Generate Music.",
+  "dev_only": false,
+  "display_name": "ACE Music Flash Generate ABC",
+  "essentials_category": null,
+  "experimental": false,
+  "has_intermediate_output": false,
+  "input": {
+   "optional": {
+    "abc_penalty_window": [
+     "INT",
+     {
+      "advanced": true,
+      "default": 100,
+      "max": 100,
+      "min": 0,
+      "tooltip": "Number of recent tokens checked for repetition. Zero disables the penalty."
+     }
+    ],
+    "abc_repetition_penalty": [
+     "FLOAT",
+     {
+      "advanced": true,
+      "default": 1.005,
+      "max": 2.0,
+      "min": 1.0,
+      "step": 0.005
+     }
+    ],
+    "abc_temperature": [
+     "FLOAT",
+     {
+      "advanced": true,
+      "default": 0.7,
+      "max": 2.0,
+      "min": 0.05,
+      "step": 0.05
+     }
+    ],
+    "abc_top_k": [
+     "INT",
+     {
+      "advanced": true,
+      "default": 30,
+      "max": 1000,
+      "min": 1
+     }
+    ],
+    "abc_top_p": [
+     "FLOAT",
+     {
+      "advanced": true,
+      "default": 0.9,
+      "max": 1.0,
+      "min": 0.01,
+      "step": 0.01
+     }
+    ],
+    "loop_depth": [
+     "INT",
+     {
+      "advanced": true,
+      "default": 2,
+      "max": 3,
+      "min": 1,
+      "tooltip": "Number of passes through the language model's shared layers for each generated token."
+     }
+    ],
+    "plan_mode": [
+     "COMFY_DYNAMICCOMBO_V3",
+     {
+      "display_name": "Plan mode",
+      "options": [
+       {
+        "inputs": {
+         "optional": {
+          "plan_penalty_window": [
+           "INT",
+           {
+            "advanced": true,
+            "default": 0,
+            "max": 100,
+            "min": 0,
+            "tooltip": "Number of recent tokens checked for repetition. Zero disables the penalty."
+           }
+          ],
+          "plan_repetition_penalty": [
+           "FLOAT",
+           {
+            "advanced": true,
+            "default": 1.0,
+            "max": 2.0,
+            "min": 1.0,
+            "step": 0.005
+           }
+          ],
+          "plan_temperature": [
+           "FLOAT",
+           {
+            "advanced": true,
+            "default": 1.0,
+            "max": 2.0,
+            "min": 0.05,
+            "step": 0.05
+           }
+          ],
+          "plan_top_k": [
+           "INT",
+           {
+            "advanced": true,
+            "default": 30,
+            "max": 1000,
+            "min": 1
+           }
+          ],
+          "plan_top_p": [
+           "FLOAT",
+           {
+            "advanced": true,
+            "default": 0.9,
+            "max": 1.0,
+            "min": 0.01,
+            "step": 0.01
+           }
+          ]
+         },
+         "required": {}
+        },
+        "key": "generate"
+       },
+       {
+        "inputs": {
+         "optional": {
+          "plan": [
+           "STRING",
+           {
+            "default": "",
+            "multiline": true,
+            "placeholder": "YAML plan",
+            "tooltip": "Write a plan, connect the plan output of Generate ABC, or leave it empty."
+           }
+          ]
+         },
+         "required": {}
+        },
+        "key": "use supplied plan"
+       }
+      ]
+     }
+    ]
+   },
+   "required": {
+    "caption": [
+     "STRING",
+     {
+      "dynamicPrompts": true,
+      "multiline": true
+     }
+    ],
+    "clip": [
+     "CLIP",
+     {}
+    ],
+    "duration": [
+     "FLOAT",
+     {
+      "default": 30,
+      "max": 600,
+      "min": 0.08,
+      "step": 0.04
+     }
+    ],
+    "lyrics": [
+     "STRING",
+     {
+      "dynamicPrompts": true,
+      "multiline": true
+     }
+    ],
+    "max_abc_tokens": [
+     "INT",
+     {
+      "advanced": true,
+      "default": 8192,
+      "max": 8192,
+      "min": 1
+     }
+    ],
+    "seed": [
+     "INT",
+     {
+      "control_after_generate": true,
+      "default": 0,
+      "max": 18446744073709551615,
+      "min": 0
+     }
+    ]
+   }
+  },
+  "input_order": {
+   "optional": [
+    "plan_mode",
+    "abc_temperature",
+    "abc_top_k",
+    "abc_top_p"
+   ],
+   "required": [
+    "clip",
+    "caption",
+    "lyrics",
+    "duration"
+   ]
+  },
+  "is_input_list": false,
+  "name": "AceMusicFlashGenerateABC",
+  "output": [
+   "STRING",
+   "STRING"
+  ],
+  "output_is_list": [
+   false,
+   false
+  ],
+  "output_matchtypes": null,
+  "output_name": [
+   "abc",
+   "plan"
+  ],
+  "output_node": false,
+  "output_tooltips": [
+   null,
+   null
+  ],
+  "price_badge": null,
+  "python_module": "comfy_extras.nodes_ace",
+  "search_aliases": null
+ },
  "BasicGuider": {
   "api_node": false,
   "category": "model/sampling/guiders",

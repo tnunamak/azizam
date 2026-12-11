@@ -29,7 +29,9 @@ DESCRIPTORS = output_selectors.shipped_descriptors()
 
 # The history list a node's class writes its files under: read from the engine's save nodes.
 WRITES = {"SaveImage": "images", "SaveVideo": "images", "SaveAudio": "audio", "SaveAudioMP3": "audio",
-          "TangoFluxVAEDecodeAndPlay": "audios"}
+          "TangoFluxVAEDecodeAndPlay": "audios",
+          # 2026-12-11: ACE Music V1 Flash writes its FLAC through this node; its history entry lists the file under audio.
+          "SaveAudioAdvanced": "audio"}
 
 
 def load(path: Path) -> dict[str, Any]:
