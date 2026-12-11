@@ -22,18 +22,18 @@ inputs:
     required: true
   width:
     label: width
-    help: Picture width in pixels, in steps of 16.
+    help: Picture width in pixels, in steps of 16. The default, with the height, is the official 2:3 portrait at about 2 megapixels.
     type: integer
     minimum: 256
     maximum: 2048
-    default: 1024
+    default: 1184
   height:
     label: height
-    help: Picture height in pixels, in steps of 16.
+    help: Picture height in pixels, in steps of 16. The default, with the width, is the official 2:3 portrait at about 2 megapixels.
     type: integer
     minimum: 256
     maximum: 2048
-    default: 1024
+    default: 1760
   seed:
     label: variation number
     help: Use the same number to repeat a variation with the same settings.
