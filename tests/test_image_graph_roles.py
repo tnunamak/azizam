@@ -43,6 +43,8 @@ def corpus(tmp_path):
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text((ROOT / relative).read_text())
     section = yaml.safe_load(section_file.read_text())
+    # The private copy holds the three graphs these cases mutate; later graphs have no _meta block to compare against.
+    section["graph_roles"] = {path: roles for path, roles in section["graph_roles"].items() if Path(path).stem in NAMES}
     registry = WorkflowRegistry.from_directory(manifests, policy={})
     assert not registry.errors
     return section, registry, tmp_path

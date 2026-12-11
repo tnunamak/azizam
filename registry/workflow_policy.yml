@@ -13,6 +13,7 @@ workflows:
   audio.generate.yue2-song: {exposure: default, trust_tier: stable, resource_tier: batch, resource_class: audio, tags: []}
   image.edit.qwen-image-2.1-edit: {exposure: default, trust_tier: stable, resource_tier: batch, resource_class: image, tags: []}
   image.edit.seedvr2-upscale: {exposure: default, trust_tier: stable, resource_tier: batch, resource_class: image, tags: []}
+  image.generate.ideogram-4.6: {exposure: default, trust_tier: stable, resource_tier: batch, resource_class: image, tags: []}
   image.generate.krea2-turbo: {exposure: default, trust_tier: stable, resource_tier: batch, resource_class: image, tags: []}
   video.edit.rife-interpolate: {exposure: default, trust_tier: stable, resource_tier: batch, resource_class: media, tags: []}
   video.edit.video-mux: {exposure: default, trust_tier: stable, resource_tier: batch, resource_class: media, tags: []}

@@ -25,6 +25,7 @@ STOCK_NODES = ("KSampler", "LanPaint_KSampler")
 # Image workflows that have no caller-controllable sampler, and why.
 LEFT_OUT = {
     "image.edit.seedvr2-upscale": "a one-step upscaler, not a generation sampler",
+    "image.generate.ideogram-4.6": "fixed sampler and sigma schedule tuned to the model; no caller controls",
 }
 
 

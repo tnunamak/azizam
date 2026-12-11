@@ -232,6 +232,9 @@
               "com.azizam.workflow": {
                 "anyOf": [
                   {
+                    "$ref": "#/components/schemas/WorkflowInputs_image_generate_ideogram_4_6"
+                  },
+                  {
                     "$ref": "#/components/schemas/WorkflowInputs_image_generate_krea2_turbo"
                   }
                 ],
@@ -1751,6 +1754,41 @@
         "title": "SeedVR2 7B Sharp Upscale",
         "type": "object",
         "x-azizam-workflow-id": "image.edit.seedvr2-upscale"
+      },
+      "WorkflowInputs_image_generate_ideogram_4_6": {
+        "additionalProperties": false,
+        "description": "Make a picture, including readable text, from a description.",
+        "properties": {
+          "height": {
+            "default": 1024,
+            "description": "Picture height in pixels, in steps of 16.",
+            "maximum": 2048,
+            "minimum": 256,
+            "type": "integer"
+          },
+          "prompt": {
+            "description": "Describe the picture you want. Put any words to show in quotes.",
+            "type": "string"
+          },
+          "seed": {
+            "description": "Use the same number to repeat a variation with the same settings.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "width": {
+            "default": 1024,
+            "description": "Picture width in pixels, in steps of 16.",
+            "maximum": 2048,
+            "minimum": 256,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "prompt"
+        ],
+        "title": "Ideogram 4.6",
+        "type": "object",
+        "x-azizam-workflow-id": "image.generate.ideogram-4.6"
       },
       "WorkflowInputs_image_generate_krea2_turbo": {
         "additionalProperties": false,
@@ -25147,6 +25185,9 @@
                       "com.azizam.workflow": {
                         "anyOf": [
                           {
+                            "$ref": "#/components/schemas/WorkflowInputs_image_generate_ideogram_4_6"
+                          },
+                          {
                             "$ref": "#/components/schemas/WorkflowInputs_image_generate_krea2_turbo"
                           }
                         ],
@@ -32655,6 +32696,9 @@
                       "com.azizam.workflow": {
                         "anyOf": [
                           {
+                            "$ref": "#/components/schemas/WorkflowInputs_image_generate_ideogram_4_6"
+                          },
+                          {
                             "$ref": "#/components/schemas/WorkflowInputs_image_generate_krea2_turbo"
                           }
                         ],
@@ -37783,6 +37827,140 @@
       "status": "current",
       "superseded_by": null,
       "typical_seconds": 3.0
+    },
+    {
+      "aliases": [],
+      "description": "Make a picture, including readable text, from a description.",
+      "display_name": "Ideogram 4.6",
+      "execution": {
+        "async": {
+          "cancel": {
+            "method": "POST",
+            "path": "/gateway/v1/media/jobs/{job_id}/cancel"
+          },
+          "content": {
+            "method": "GET",
+            "path": "/gateway/v1/media/jobs/{job_id}/content"
+          },
+          "fields": {
+            "height": {
+              "combine": [
+                "width",
+                "height"
+              ],
+              "field": "size",
+              "in": "body"
+            },
+            "prompt": {
+              "field": "prompt",
+              "in": "body"
+            },
+            "seed": {
+              "field": "seed",
+              "in": "extension"
+            },
+            "width": {
+              "combine": [
+                "width",
+                "height"
+              ],
+              "field": "size",
+              "in": "body"
+            }
+          },
+          "kind": "media_job",
+          "poll": {
+            "method": "GET",
+            "path": "/gateway/v1/media/jobs/{job_id}"
+          },
+          "statuses": [
+            "queued",
+            "running",
+            "succeeded",
+            "failed",
+            "canceled"
+          ],
+          "submit": {
+            "body": {
+              "intent": "image.generate",
+              "request": "<the sync request body>"
+            },
+            "content_type": "application/json",
+            "method": "POST",
+            "model": "ideogram-4.6",
+            "path": "/gateway/v1/media/jobs"
+          },
+          "terminal": [
+            "succeeded",
+            "failed",
+            "canceled"
+          ]
+        },
+        "recommended": "sync",
+        "sync": {
+          "content_type": "application/json",
+          "fields": {
+            "height": {
+              "combine": [
+                "width",
+                "height"
+              ],
+              "field": "size",
+              "in": "body"
+            },
+            "prompt": {
+              "field": "prompt",
+              "in": "body"
+            },
+            "seed": {
+              "field": "seed",
+              "in": "extension"
+            },
+            "width": {
+              "combine": [
+                "width",
+                "height"
+              ],
+              "field": "size",
+              "in": "body"
+            }
+          },
+          "method": "POST",
+          "model": "ideogram-4.6",
+          "output": "data[].b64_json or data[].url",
+          "path": "/v1/images/generations",
+          "response": {
+            "kind": "json"
+          }
+        }
+      },
+      "id": "image.generate.ideogram-4.6",
+      "inputs_schema": {
+        "$ref": "#/components/schemas/WorkflowInputs_image_generate_ideogram_4_6"
+      },
+      "intent": "image.generate",
+      "outputs": [
+        {
+          "media_type": "image/png",
+          "name": "image"
+        }
+      ],
+      "route_inputs": [
+        {
+          "description": "Number of images.",
+          "field": "n",
+          "in": "body",
+          "label": "number of results",
+          "maximum": 10,
+          "minimum": 1,
+          "name": "n",
+          "type": "integer"
+        }
+      ],
+      "short_id": "ideogram-4.6",
+      "status": "current",
+      "superseded_by": null,
+      "typical_seconds": 30.0
     },
     {
       "aliases": [

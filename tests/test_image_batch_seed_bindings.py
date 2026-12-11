@@ -101,7 +101,8 @@ def legacy_manifests():
     for path in sorted((ROOT / "manifests/workflows").glob("*.yml")):
         manifest = yaml.safe_load(path.read_text())
         binding = manifest["bindings"].get("comfyui", {})
-        if manifest["intent"] in {"image.generate", "image.edit"} and binding.get("workflow"):
+        # Frozen pre-fix behavior covers the graphs shipped before it; ideogram-4.6 seeds two nodes by its binding map.
+        if manifest["intent"] in {"image.generate", "image.edit"} and binding.get("workflow") and manifest["id"] != "image.generate.ideogram-4.6":
             yield pytest.param(manifest, id=path.stem)
 
 

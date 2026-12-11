@@ -36,6 +36,7 @@ media_jobs:
 # Graph facts not represented by the manifests' input binding maps.
 # Input targets and output selector definitions stay in their existing manifests.
 graph_roles:
+  workflows/images/ideogram-4.6.json: {}
   workflows/images/krea2-turbo.json:
     background: {input: images, output: image, processor: "10", slot: 0}
   workflows/images/qwen-image-2.1-edit.json:

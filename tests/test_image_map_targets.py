@@ -49,7 +49,7 @@ class ImageMapTargetsTests(unittest.TestCase):
         self.assertEqual(self.registry.errors, [])
         graphs = {path.name for path in (ROOT / "workflows/images").glob("*.json")
                   if ".ui" not in path.name}
-        self.assertEqual(len(graphs), 3)
+        self.assertEqual(len(graphs), 4)
         self.assertEqual(set(self.entries), graphs)
 
     def test_qwen_prompt_inputs(self) -> None:

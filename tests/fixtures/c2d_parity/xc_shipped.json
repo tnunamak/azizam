@@ -29,6 +29,64 @@
       ]
     }
   },
+  "manifests/workflows/ace-music-v1-flash.yml": {
+    "extension": {
+      "binding": {
+        "applied_inputs": [
+          "tags",
+          "lyrics",
+          "duration"
+        ],
+        "backend": "comfyui",
+        "backend_metadata": {
+          "workflow": "workflows/audio/ace-music-v1-flash.json"
+        },
+        "identity": {
+          "id": "audio.generate.ace-music-v1-flash",
+          "manifest_hash": "31dc49d18225ba1108b3a866fbedaf5dc64fcec2e8775096c689aeb30a323d95",
+          "source": null,
+          "trusted": false,
+          "version": "0.1.0"
+        },
+        "ignored_inputs": {},
+        "request": {
+          "2": {
+            "inputs": {
+              "caption": "sample",
+              "duration": 1.0,
+              "lyrics": "sample",
+              "seed": "original"
+            }
+          },
+          "5": {
+            "inputs": {
+              "seed": "original"
+            }
+          }
+        }
+      },
+      "namespace": "com.azizam.workflow",
+      "unknown_top_level": {},
+      "validation": {
+        "accepted": {
+          "duration": 1.0,
+          "lyrics": "sample",
+          "tags": "sample"
+        },
+        "gateway_controls": {},
+        "ignored": {},
+        "namespace": "com.azizam.workflow",
+        "rejected": {
+          "seed": "seed is managed by the standard seed request field; do not pass it as a workflow extension",
+          "undeclared_probe": "unknown input"
+        }
+      }
+    },
+    "source": null,
+    "validation": {
+      "equal": true
+    }
+  },
   "manifests/workflows/ace-step-1.5-xl-turbo.yml": {
     "extension": {
       "binding": {
@@ -122,6 +180,71 @@
         "rejected": {
           "seed": "seed is managed by the standard seed request field; do not pass it as a workflow extension",
           "undeclared_probe": "unknown input"
+        }
+      }
+    },
+    "source": null,
+    "validation": {
+      "equal": true
+    }
+  },
+  "manifests/workflows/ideogram-4.6.yml": {
+    "extension": {
+      "binding": {
+        "applied_inputs": [],
+        "backend": "comfyui",
+        "backend_metadata": {
+          "workflow": "workflows/images/ideogram-4.6.json"
+        },
+        "identity": {
+          "id": "image.generate.ideogram-4.6",
+          "manifest_hash": "e42797fe781550f7fe5c8f54a6decb099a108545a4d47051ca76bf083d7754cd",
+          "source": null,
+          "trusted": false,
+          "version": "0.1.0"
+        },
+        "ignored_inputs": {},
+        "request": {
+          "11": {
+            "inputs": {
+              "noise_seed": "original"
+            }
+          },
+          "19": {
+            "inputs": {
+              "value": "original"
+            }
+          },
+          "20": {
+            "inputs": {
+              "value": "original"
+            }
+          },
+          "5": {
+            "inputs": {
+              "value": "original"
+            }
+          },
+          "7": {
+            "inputs": {
+              "seed": "original"
+            }
+          }
+        }
+      },
+      "namespace": "com.azizam.workflow",
+      "unknown_top_level": {},
+      "validation": {
+        "accepted": {},
+        "gateway_controls": {},
+        "ignored": {},
+        "namespace": "com.azizam.workflow",
+        "rejected": {
+          "height": "height is managed by the standard size request field; do not pass it as a workflow extension",
+          "prompt": "prompt is managed by the standard prompt request field; do not pass it as a workflow extension",
+          "seed": "seed is managed by the standard seed request field; do not pass it as a workflow extension",
+          "undeclared_probe": "unknown input",
+          "width": "width is managed by the standard size request field; do not pass it as a workflow extension"
         }
       }
     },

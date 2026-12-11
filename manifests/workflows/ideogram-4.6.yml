@@ -1,0 +1,79 @@
+schema_version: 2
+min_gateway_version: "0.1"
+version: "0.1.0"
+id: image.generate.ideogram-4.6
+intent: image.generate
+capability: image
+annotations:
+  azizam.dev/status-capabilities:
+    supports_i2v: false
+    supports_audio: false
+    two_stage: false
+display_name: Ideogram 4.6
+purpose: Posters and pictures with accurate lettering
+prompt_hint: Describe the picture you want
+description: Make a picture, including readable text, from a description.
+typical_seconds: 30
+inputs:
+  prompt:
+    label: what to make
+    help: Describe the picture you want. Put any words to show in quotes.
+    type: string
+    required: true
+  width:
+    label: width
+    help: Picture width in pixels, in steps of 16.
+    type: integer
+    minimum: 256
+    maximum: 2048
+    default: 1024
+  height:
+    label: height
+    help: Picture height in pixels, in steps of 16.
+    type: integer
+    minimum: 256
+    maximum: 2048
+    default: 1024
+  seed:
+    label: variation number
+    help: Use the same number to repeat a variation with the same settings.
+    type: integer
+    minimum: 0
+    generate:
+      generator: random_integer
+      minimum: 0
+      maximum: 4294967295
+outputs:
+  image:
+    media_type: image/png
+bindings:
+  comfyui:
+    workflow: workflows/images/ideogram-4.6.json
+    selectors:
+      image: {node: '18', key: images, from: output_dir, decode: none, take: all}
+    map:
+      prompt:
+        - node: "5"
+          input: value
+      width:
+        - node: "19"
+          input: value
+      height:
+        - node: "20"
+          input: value
+      seed:
+        - node: "7"
+          input: seed
+        - node: "11"
+          input: noise_seed
+    requires:
+      models:
+        - role: diffusion_model
+          path: diffusion_models/ideogram_4.6_int8_convrot.safetensors
+        - role: text_encoder
+          path: text_encoders/qwen3vl_8b_int8_convrot.safetensors
+        - role: vae
+          path: vae/flux2-vae.safetensors
+        - role: lora
+          path: loras/qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16.safetensors
+source_url: https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy

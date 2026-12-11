@@ -134,9 +134,10 @@ def test_public_catalog_surfaces_are_frozen(tmp_path: Path) -> None:
     model_surface = [(row["id"], row.get("type"), row.get("architecture")) for row in models["data"]]
     before_surface = [(row["id"], row.get("type"), row.get("architecture")) for row in before_closure["data"]]
     assert before_surface == model_surface
-    # Freeze the original catalog separately from MOSS, FLUX.2 Klein, FIBO, ACE Music V1 Flash and keyframe additions.
+    # Freeze the original catalog separately from MOSS, FLUX.2 Klein, FIBO, ACE Music V1 Flash, Ideogram 4.6 and keyframe additions.
     text_to_image = {"input_modalities": ["text"], "output_modalities": ["image"]}
-    expected_added = {"ace-music-v1-flash": ("audio", {"input_modalities": ["text"], "output_modalities": ["audio"]})}
+    expected_added = {"ace-music-v1-flash": ("audio", {"input_modalities": ["text"], "output_modalities": ["audio"]}),
+                      "ideogram-4.6": ("image", text_to_image)}
     keyframes = {"video-minimax-h3-keyframes", "video-minimax-h3-keyframes-mid",
                  "video-ltx-2.5-keyframes", "video-ltx-2.5-keyframes-mid"}
     expected_added.update({name: ("video", {"input_modalities": ["text", "image"], "output_modalities": ["video"]})
@@ -211,9 +212,10 @@ def test_public_catalog_surfaces_are_frozen(tmp_path: Path) -> None:
     model_surface = [(row["id"], row.get("type"), row.get("architecture")) for row in models["data"]]
     before_surface = [(row["id"], row.get("type"), row.get("architecture")) for row in before_closure["data"]]
     assert before_surface == model_surface
-    # Freeze the original catalog separately from MOSS, FLUX.2 Klein, FIBO, ACE Music V1 Flash and keyframe additions.
+    # Freeze the original catalog separately from MOSS, FLUX.2 Klein, FIBO, ACE Music V1 Flash, Ideogram 4.6 and keyframe additions.
     text_to_image = {"input_modalities": ["text"], "output_modalities": ["image"]}
-    expected_added = {"ace-music-v1-flash": ("audio", {"input_modalities": ["text"], "output_modalities": ["audio"]})}
+    expected_added = {"ace-music-v1-flash": ("audio", {"input_modalities": ["text"], "output_modalities": ["audio"]}),
+                      "ideogram-4.6": ("image", text_to_image)}
     keyframes = {"video-minimax-h3-keyframes", "video-minimax-h3-keyframes-mid",
                  "video-ltx-2.5-keyframes", "video-ltx-2.5-keyframes-mid"}
     expected_added.update({name: ("video", {"input_modalities": ["text", "image"], "output_modalities": ["video"]})

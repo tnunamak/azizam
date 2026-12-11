@@ -803,6 +803,12 @@
                   "workflows": [
                     {
                       "controls": [
+                        "seed"
+                      ],
+                      "id": "image.generate.ideogram-4.6"
+                    },
+                    {
+                      "controls": [
                         "batch_size",
                         "loras",
                         "sampler",
@@ -1153,6 +1159,12 @@
                   "workflows": [
                     {
                       "controls": [
+                        "seed"
+                      ],
+                      "id": "image.generate.ideogram-4.6"
+                    },
+                    {
+                      "controls": [
                         "batch_size",
                         "loras",
                         "sampler",
@@ -1501,6 +1513,12 @@
                   ],
                   "intent": "image.generate",
                   "workflows": [
+                    {
+                      "controls": [
+                        "seed"
+                      ],
+                      "id": "image.generate.ideogram-4.6"
+                    },
                     {
                       "controls": [
                         "batch_size",

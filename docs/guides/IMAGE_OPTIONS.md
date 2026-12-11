@@ -49,6 +49,7 @@ Ranges and choices can differ by workflow for guidance, width, height, and text 
 ## Workflows without sampler choices
 
 - `image.edit.seedvr2-upscale`: it is a one-step upscaler, not a generation sampler.
+- `image.generate.ideogram-4.6`: it has a fixed sampler and step schedule tuned to the model, so you cannot change them.
 
 ## Request more than one image
 

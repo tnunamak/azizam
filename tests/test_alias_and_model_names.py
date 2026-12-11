@@ -313,9 +313,9 @@ def test_mcp_capabilities_leave_out_a_workflow_a_restricted_category_hides(tmp_p
         return {row["target"] for row in response.json()["result"]["structuredContent"]["workflows"]}
 
     everything = plan_for("everything", categories=())
-    assert hidden.rsplit(".", 1)[-1] not in listed(everything)
+    assert hidden.removeprefix("image.generate.") not in listed(everything)
     category_enforcement.configure(None)
-    assert hidden.rsplit(".", 1)[-1] in listed(everything)
+    assert hidden.removeprefix("image.generate.") in listed(everything)
 
 
 # --- speech and transcription are held to the engine a name reaches ---------------

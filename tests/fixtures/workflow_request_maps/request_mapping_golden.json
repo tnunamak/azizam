@@ -625,6 +625,82 @@
       }
     ]
   ],
+  "image.generate.ideogram-4.6 async": [
+    [
+      "prompt",
+      {
+        "field": "prompt",
+        "in": "body"
+      }
+    ],
+    [
+      "width",
+      {
+        "combine": [
+          "width",
+          "height"
+        ],
+        "field": "size",
+        "in": "body"
+      }
+    ],
+    [
+      "height",
+      {
+        "combine": [
+          "width",
+          "height"
+        ],
+        "field": "size",
+        "in": "body"
+      }
+    ],
+    [
+      "seed",
+      {
+        "field": "seed",
+        "in": "extension"
+      }
+    ]
+  ],
+  "image.generate.ideogram-4.6 sync": [
+    [
+      "prompt",
+      {
+        "field": "prompt",
+        "in": "body"
+      }
+    ],
+    [
+      "width",
+      {
+        "combine": [
+          "width",
+          "height"
+        ],
+        "field": "size",
+        "in": "body"
+      }
+    ],
+    [
+      "height",
+      {
+        "combine": [
+          "width",
+          "height"
+        ],
+        "field": "size",
+        "in": "body"
+      }
+    ],
+    [
+      "seed",
+      {
+        "field": "seed",
+        "in": "extension"
+      }
+    ]
+  ],
   "image.generate.krea2-turbo async": [
     [
       "prompt",

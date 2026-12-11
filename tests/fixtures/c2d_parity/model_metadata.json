@@ -40,7 +40,7 @@
           ]
         },
         "azizam_intent": "image.generate",
-        "azizam_workflow_id": "image.generate.krea2-turbo",
+        "azizam_workflow_id": "image.generate.ideogram-4.6",
         "id": "wf-image.generate",
         "type": "image"
       },
@@ -6580,6 +6580,30 @@
         "type": "image"
       }
     },
+    "image.generate.ideogram-4.6": {
+      "fields": {
+        "architecture": {
+          "input_modalities": [
+            "text"
+          ],
+          "output_modalities": [
+            "image"
+          ]
+        },
+        "type": "image"
+      },
+      "record": {
+        "input_modalities": [
+          "text"
+        ],
+        "max_tokens": null,
+        "output_modalities": [
+          "image"
+        ],
+        "tags": [],
+        "type": "image"
+      }
+    },
     "image.generate.krea2-turbo": {
       "fields": {
         "architecture": {
@@ -7985,6 +8009,7 @@
     "audio.generate.yue2-song",
     "image.edit.qwen-image-2.1-edit",
     "image.edit.seedvr2-upscale",
+    "image.generate.ideogram-4.6",
     "image.generate.krea2-turbo",
     "video.edit.rife-interpolate",
     "video.edit.video-mux",

@@ -1090,7 +1090,7 @@
     }
   },
   "shared": {
-    "bytes": 8927,
+    "bytes": 8962,
     "full": {
       "info": {
         "description": "OpenAI-compatible gateway plus native workflow routes. Discover with `GET /gateway/v1/workflows` and the `x-azizam-workflows` list in this document: each workflow names its sync route, its async route, and where every input goes. Slow work (video, long music) goes through an async route: submit, poll, then fetch the content.",
@@ -1392,6 +1392,7 @@
         "audio.generate.yue2-song",
         "image.edit.qwen-image-2.1-edit",
         "image.edit.seedvr2-upscale",
+        "image.generate.ideogram-4.6",
         "image.generate.krea2-turbo",
         "video.edit.rife-interpolate",
         "video.edit.video-mux",
@@ -1407,7 +1408,7 @@
         "video.generate.minimax-h3-t2v"
       ]
     },
-    "sha256": "b2524c16a8e9a0f8f228bceac65ef31d8cfb2ff14ec1be56881ab1aed6c74633"
+    "sha256": "e832c325ffb5453190d6ba1d4e3a0af9f2a37d40e3964385dfefb0424285157f"
   },
   "workflows": {
     "audio.generate.ace-music-v1-flash": {
@@ -2680,6 +2681,186 @@
         "run_path": null
       },
       "sha256": "500927fdac6555c16ce426a4827c05d55c97834a1631694235ab500e513d10ab"
+    },
+    "image.generate.ideogram-4.6": {
+      "bytes": 4497,
+      "full": {
+        "catalog_entry": {
+          "aliases": [],
+          "description": "Make a picture, including readable text, from a description.",
+          "display_name": "Ideogram 4.6",
+          "execution": {
+            "async": {
+              "cancel": {
+                "method": "POST",
+                "path": "/gateway/v1/media/jobs/{job_id}/cancel"
+              },
+              "content": {
+                "method": "GET",
+                "path": "/gateway/v1/media/jobs/{job_id}/content"
+              },
+              "fields": {
+                "height": {
+                  "combine": [
+                    "width",
+                    "height"
+                  ],
+                  "field": "size",
+                  "in": "body"
+                },
+                "prompt": {
+                  "field": "prompt",
+                  "in": "body"
+                },
+                "seed": {
+                  "field": "seed",
+                  "in": "extension"
+                },
+                "width": {
+                  "combine": [
+                    "width",
+                    "height"
+                  ],
+                  "field": "size",
+                  "in": "body"
+                }
+              },
+              "kind": "media_job",
+              "poll": {
+                "method": "GET",
+                "path": "/gateway/v1/media/jobs/{job_id}"
+              },
+              "statuses": [
+                "queued",
+                "running",
+                "succeeded",
+                "failed",
+                "canceled"
+              ],
+              "submit": {
+                "body": {
+                  "intent": "image.generate",
+                  "request": "<the sync request body>"
+                },
+                "content_type": "application/json",
+                "method": "POST",
+                "model": "ideogram-4.6",
+                "path": "/gateway/v1/media/jobs"
+              },
+              "terminal": [
+                "succeeded",
+                "failed",
+                "canceled"
+              ]
+            },
+            "recommended": "sync",
+            "sync": {
+              "content_type": "application/json",
+              "fields": {
+                "height": {
+                  "combine": [
+                    "width",
+                    "height"
+                  ],
+                  "field": "size",
+                  "in": "body"
+                },
+                "prompt": {
+                  "field": "prompt",
+                  "in": "body"
+                },
+                "seed": {
+                  "field": "seed",
+                  "in": "extension"
+                },
+                "width": {
+                  "combine": [
+                    "width",
+                    "height"
+                  ],
+                  "field": "size",
+                  "in": "body"
+                }
+              },
+              "method": "POST",
+              "model": "ideogram-4.6",
+              "output": "data[].b64_json or data[].url",
+              "path": "/v1/images/generations",
+              "response": {
+                "kind": "json"
+              }
+            }
+          },
+          "id": "image.generate.ideogram-4.6",
+          "inputs_schema": {
+            "$ref": "#/components/schemas/WorkflowInputs_image_generate_ideogram_4_6"
+          },
+          "intent": "image.generate",
+          "outputs": [
+            {
+              "media_type": "image/png",
+              "name": "image"
+            }
+          ],
+          "route_inputs": [
+            {
+              "description": "Number of images.",
+              "field": "n",
+              "in": "body",
+              "label": "number of results",
+              "maximum": 10,
+              "minimum": 1,
+              "name": "n",
+              "type": "integer"
+            }
+          ],
+          "short_id": "ideogram-4.6",
+          "status": "current",
+          "superseded_by": null,
+          "typical_seconds": 30.0
+        },
+        "components": {
+          "WorkflowInputs_image_generate_ideogram_4_6": {
+            "additionalProperties": false,
+            "description": "Make a picture, including readable text, from a description.",
+            "properties": {
+              "height": {
+                "default": 1024,
+                "description": "Picture height in pixels, in steps of 16.",
+                "maximum": 2048,
+                "minimum": 256,
+                "type": "integer"
+              },
+              "prompt": {
+                "description": "Describe the picture you want. Put any words to show in quotes.",
+                "type": "string"
+              },
+              "seed": {
+                "description": "Use the same number to repeat a variation with the same settings.",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "width": {
+                "default": 1024,
+                "description": "Picture width in pixels, in steps of 16.",
+                "maximum": 2048,
+                "minimum": 256,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "prompt"
+            ],
+            "title": "Ideogram 4.6",
+            "type": "object",
+            "x-azizam-workflow-id": "image.generate.ideogram-4.6"
+          }
+        },
+        "extension_carried_by_routes": [],
+        "extension_ref": "#/components/schemas/WorkflowInputs_image_generate_ideogram_4_6",
+        "run_path": null
+      },
+      "sha256": "86cc5b41efe829d42ecbb3c89660494dd615fa951ccb111dd5e00ed2e849fe46"
     },
     "image.generate.krea2-turbo": {
       "bytes": 9192,

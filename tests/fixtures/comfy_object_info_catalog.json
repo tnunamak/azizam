@@ -730,6 +730,82 @@
    "calculate"
   ]
  },
+ "ComfySwitchNode": {
+  "api_node": false,
+  "category": "utilities/logic",
+  "deprecated": false,
+  "description": "",
+  "dev_only": false,
+  "display_name": "If/Else Switch",
+  "essentials_category": null,
+  "experimental": true,
+  "has_intermediate_output": false,
+  "input": {
+   "optional": {
+    "on_false": [
+     "COMFY_MATCHTYPE_V3",
+     {
+      "lazy": true,
+      "template": {
+       "allowed_types": "*",
+       "template_id": "switch"
+      }
+     }
+    ],
+    "on_true": [
+     "COMFY_MATCHTYPE_V3",
+     {
+      "lazy": true,
+      "template": {
+       "allowed_types": "*",
+       "template_id": "switch"
+      }
+     }
+    ]
+   },
+   "required": {
+    "switch": [
+     "BOOLEAN",
+     {}
+    ]
+   }
+  },
+  "input_order": {
+   "optional": [
+    "on_false",
+    "on_true"
+   ],
+   "required": [
+    "switch"
+   ]
+  },
+  "is_input_list": false,
+  "name": "ComfySwitchNode",
+  "output": [
+   "COMFY_MATCHTYPE_V3"
+  ],
+  "output_is_list": [
+   false
+  ],
+  "output_matchtypes": [
+   "switch"
+  ],
+  "output_name": [
+   "output"
+  ],
+  "output_node": false,
+  "output_tooltips": [
+   null
+  ],
+  "price_badge": null,
+  "python_module": "comfy_extras.nodes_logic",
+  "search_aliases": [
+   "if",
+   "then",
+   "switch",
+   "conditional"
+  ]
+ },
  "ConditioningZeroOut": {
   "category": "model/conditioning/transform",
   "description": "",
@@ -2173,6 +2249,159 @@
    "value"
   ]
  },
+ "Ideogram46MagicPrompt": {
+  "api_node": false,
+  "category": "text",
+  "deprecated": false,
+  "description": "Expands a prompt into the JSON caption Ideogram 4.6 reads, prompted the way the magic prompt LoRA was trained. With reference images it writes an edit instruction caption.",
+  "dev_only": false,
+  "display_name": "Ideogram 4.6 Magic Prompt",
+  "essentials_category": null,
+  "experimental": false,
+  "has_intermediate_output": false,
+  "input": {
+   "optional": {
+    "height": [
+     "INT",
+     {
+      "forceInput": true,
+      "max": 16384,
+      "min": 16,
+      "step": 16
+     }
+    ],
+    "images": [
+     "COMFY_AUTOGROW_V3",
+     {
+      "template": {
+       "input": {
+        "required": {
+         "image": [
+          "IMAGE",
+          {}
+         ]
+        }
+       },
+       "min": 0,
+       "names": [
+        "image1",
+        "image2",
+        "image3",
+        "image4"
+       ]
+      },
+      "tooltip": "Reference images, the first is the image being edited. Same order as the ReferenceLatent chain."
+     }
+    ],
+    "width": [
+     "INT",
+     {
+      "forceInput": true,
+      "max": 16384,
+      "min": 16,
+      "step": 16,
+      "tooltip": "Output size, only its aspect ratio is used and only without reference images. Without width and height the magic prompt picks the framing itself, so changing the output size doesn't rerun it."
+     }
+    ]
+   },
+   "required": {
+    "clip": [
+     "CLIP",
+     {
+      "tooltip": "Qwen3-VL-8B with the magic prompt LoRA applied. Encode the caption with the text encoder without the LoRA."
+     }
+    ],
+    "max_length": [
+     "INT",
+     {
+      "advanced": true,
+      "default": 2048,
+      "max": 32768,
+      "min": 1
+     }
+    ],
+    "prompt": [
+     "STRING",
+     {
+      "default": "",
+      "dynamicPrompts": true,
+      "multiline": true
+     }
+    ],
+    "seed": [
+     "INT",
+     {
+      "control_after_generate": true,
+      "default": 0,
+      "max": 18446744073709551615,
+      "min": 0
+     }
+    ],
+    "temperature": [
+     "FLOAT",
+     {
+      "advanced": true,
+      "default": 0.7,
+      "max": 2.0,
+      "min": 0.0,
+      "step": 0.01,
+      "tooltip": "0 is greedy decoding. The defaults are the LoRA's sampling settings."
+     }
+    ],
+    "top_k": [
+     "INT",
+     {
+      "advanced": true,
+      "default": 20,
+      "max": 1000,
+      "min": 0
+     }
+    ],
+    "top_p": [
+     "FLOAT",
+     {
+      "advanced": true,
+      "default": 0.8,
+      "max": 1.0,
+      "min": 0.0,
+      "step": 0.01
+     }
+    ]
+   }
+  },
+  "input_order": {
+   "optional": [
+    "width",
+    "height",
+    "images"
+   ],
+   "required": [
+    "clip",
+    "prompt",
+    "seed",
+    "max_length"
+   ]
+  },
+  "is_input_list": false,
+  "name": "Ideogram46MagicPrompt",
+  "output": [
+   "STRING"
+  ],
+  "output_is_list": [
+   false
+  ],
+  "output_matchtypes": null,
+  "output_name": [
+   "caption"
+  ],
+  "output_node": false,
+  "output_tooltips": [
+   null
+  ],
+  "price_badge": null,
+  "python_module": "comfy_extras.nodes_ideogram4",
+  "search_aliases": null
+ },
  "Ideogram4Scheduler": {
   "api_node": false,
   "category": "model/sampling/schedulers",
@@ -2184,6 +2413,18 @@
   "experimental": false,
   "has_intermediate_output": false,
   "input": {
+   "optional": {
+    "alpha": [
+     "FLOAT",
+     {
+      "default": 0.5,
+      "max": 2.0,
+      "min": 0.0,
+      "step": 0.05,
+      "tooltip": "Resolution shift of the schedule mean: mu + alpha * log(pixels / 512^2). 0.5 for Ideogram 4, 0.25 for Ideogram 4.6."
+     }
+    ]
+   },
    "required": {
     "height": [
      "INT",
@@ -2200,7 +2441,8 @@
       "default": 0.0,
       "max": 10.0,
       "min": -10.0,
-      "step": 0.05
+      "step": 0.05,
+      "tooltip": "0.0 for Ideogram 4, 1.25 for Ideogram 4.6."
      }
     ],
     "std": [
@@ -2209,7 +2451,8 @@
       "default": 1.75,
       "max": 5.0,
       "min": 0.1,
-      "step": 0.05
+      "step": 0.05,
+      "tooltip": "1.75 for Ideogram 4, 2.25 for Ideogram 4.6."
      }
     ],
     "steps": [
@@ -2217,7 +2460,8 @@
      {
       "default": 20,
       "max": 200,
-      "min": 1
+      "min": 1,
+      "tooltip": "20 for Ideogram 4, 12 for Ideogram 4.6."
      }
     ],
     "width": [
@@ -2232,6 +2476,9 @@
    }
   },
   "input_order": {
+   "optional": [
+    "alpha"
+   ],
    "required": [
     "steps",
     "width",
@@ -4107,6 +4354,89 @@
    "video file"
   ]
  },
+ "LoraLoader": {
+  "category": "model/loaders",
+  "description": "This LoRA loader is used to modify both diffusion and CLIP models, altering the way in which latents are denoised such as applying styles. Multiple LoRA nodes can be linked together.",
+  "display_name": "Load LoRA (Model and CLIP)",
+  "essentials_category": "Image Generation",
+  "has_intermediate_output": false,
+  "input": {
+   "required": {
+    "clip": [
+     "CLIP",
+     {
+      "tooltip": "The CLIP model the LoRA will be applied to."
+     }
+    ],
+    "lora_name": [
+     [],
+     {
+      "tooltip": "The name of the LoRA."
+     }
+    ],
+    "model": [
+     "MODEL",
+     {
+      "tooltip": "The diffusion model the LoRA will be applied to."
+     }
+    ],
+    "strength_clip": [
+     "FLOAT",
+     {
+      "default": 1.0,
+      "max": 100.0,
+      "min": -100.0,
+      "step": 0.01,
+      "tooltip": "How strongly to modify the CLIP model. This value can be negative."
+     }
+    ],
+    "strength_model": [
+     "FLOAT",
+     {
+      "default": 1.0,
+      "max": 100.0,
+      "min": -100.0,
+      "step": 0.01,
+      "tooltip": "How strongly to modify the diffusion model. This value can be negative."
+     }
+    ]
+   }
+  },
+  "input_order": {
+   "required": [
+    "model",
+    "clip",
+    "lora_name",
+    "strength_model"
+   ]
+  },
+  "is_input_list": false,
+  "name": "LoraLoader",
+  "output": [
+   "MODEL",
+   "CLIP"
+  ],
+  "output_is_list": [
+   false,
+   false
+  ],
+  "output_name": [
+   "MODEL",
+   "CLIP"
+  ],
+  "output_node": false,
+  "output_tooltips": [
+   "The modified diffusion model.",
+   "The modified CLIP model."
+  ],
+  "python_module": "nodes",
+  "search_aliases": [
+   "lora",
+   "load lora",
+   "apply lora",
+   "lora loader"
+  ]
+ },
  "LoraLoaderModelOnly": {
   "category": "model/loaders",
   "description": "This LoRAs loader is used to modify the diffusion model, altering the way in which latents are denoised such as applying styles. Multiple LoRA nodes can be linked together.",
@@ -4848,6 +5178,49 @@
    "show output",
    "inspect"
   ]
+ },
+ "PrimitiveBoolean": {
+  "api_node": false,
+  "category": "utilities/primitive",
+  "deprecated": false,
+  "description": "",
+  "dev_only": false,
+  "display_name": "Boolean",
+  "essentials_category": null,
+  "experimental": false,
+  "has_intermediate_output": false,
+  "input": {
+   "required": {
+    "value": [
+     "BOOLEAN",
+     {}
+    ]
+   }
+  },
+  "input_order": {
+   "required": [
+    "value"
+   ]
+  },
+  "is_input_list": false,
+  "name": "PrimitiveBoolean",
+  "output": [
+   "BOOLEAN"
+  ],
+  "output_is_list": [
+   false
+  ],
+  "output_matchtypes": null,
+  "output_name": [
+   "BOOLEAN"
+  ],
+  "output_node": false,
+  "output_tooltips": [
+   null
+  ],
+  "price_badge": null,
+  "python_module": "comfy_extras.nodes_primitive",
+  "search_aliases": null
  },
  "PrimitiveFloat": {
   "api_node": false,

@@ -107,6 +107,12 @@
         "image.generate",
         "comfyui",
         null,
+        "image.generate.ideogram-4.6"
+      ],
+      [
+        "image.generate",
+        "comfyui",
+        null,
         "image.generate.krea2-turbo"
       ],
       [
@@ -611,6 +617,12 @@
         "image.generate",
         "comfyui",
         null,
+        "image.generate.ideogram-4.6"
+      ],
+      [
+        "image.generate",
+        "comfyui",
+        null,
         "image.generate.krea2-turbo"
       ],
       [
@@ -665,6 +677,12 @@
         "image.generate",
         "comfyui",
         null,
+        "image.generate.ideogram-4.6"
+      ],
+      [
+        "image.generate",
+        "comfyui",
+        null,
         "image.generate.krea2-turbo"
       ],
       [
@@ -675,6 +693,12 @@
       ]
     ],
     "image.generations": [
+      [
+        "image.generate",
+        "comfyui",
+        null,
+        "image.generate.ideogram-4.6"
+      ],
       [
         "image.generate",
         "comfyui",
@@ -709,6 +733,12 @@
       ]
     ],
     "images": [
+      [
+        "image.generate",
+        "comfyui",
+        null,
+        "image.generate.ideogram-4.6"
+      ],
       [
         "image.generate",
         "comfyui",
@@ -844,6 +874,12 @@
         "comfyui",
         "qwen-image-2.1-edit",
         null
+      ],
+      [
+        "image.generate",
+        "comfyui",
+        null,
+        "image.generate.ideogram-4.6"
       ],
       [
         "image.generate",
@@ -1080,6 +1116,12 @@
         "comfyui",
         "qwen-image-2.1-edit",
         null
+      ],
+      [
+        "image.generate",
+        "comfyui",
+        null,
+        "image.generate.ideogram-4.6"
       ],
       [
         "image.generate",
@@ -1435,6 +1477,12 @@
         "comfyui",
         "qwen-image-2.1-edit",
         null
+      ],
+      [
+        "image.generate",
+        "comfyui",
+        null,
+        "image.generate.ideogram-4.6"
       ],
       [
         "image.generate",
@@ -2174,8 +2222,8 @@
   ],
   "catalog_counts": {
     "aliases": 3,
-    "capabilities": 39,
-    "models": 29
+    "capabilities": 40,
+    "models": 30
   },
   "catalog_models": [
     {
@@ -3080,6 +3128,105 @@
       },
       "id": "image.edit.seedvr2-upscale",
       "sha256": "69d16e112c182d640a30585bd7e37d438d9c5fd27be63b51d4533c27136df0ba"
+    },
+    {
+      "bytes": 2190,
+      "full": {
+        "alias": false,
+        "availability": {
+          "available": false,
+          "configured": true,
+          "enabled": true,
+          "evidence": {
+            "kind": "unknown"
+          },
+          "idle_startable": false,
+          "measured": false,
+          "reason": "Not measured yet",
+          "status": "unknown",
+          "up": null
+        },
+        "capabilities": [
+          {
+            "available": true,
+            "capability": "image",
+            "icon_key": "image",
+            "input_modalities": [
+              "text"
+            ],
+            "intent": "image.generate",
+            "label": "Images",
+            "output_modalities": [
+              "image"
+            ],
+            "streaming": false
+          }
+        ],
+        "capability": "image",
+        "capability_title": "Images",
+        "cost": {
+          "kind": "unknown",
+          "price": null
+        },
+        "description": "Generate or edit images from your prompts.",
+        "display_name": "Ideogram 4.6",
+        "engine_label": null,
+        "examples": [
+          {
+            "body": {
+              "model": "image.generate.ideogram-4.6",
+              "prompt": "A small red cabin"
+            },
+            "kind": "image"
+          }
+        ],
+        "icon_key": "image",
+        "id": "image.generate.ideogram-4.6",
+        "io": {
+          "input": [
+            "text"
+          ],
+          "output": [
+            "image"
+          ]
+        },
+        "locality": "unknown",
+        "name": "Ideogram 4.6",
+        "object": "model_catalog.model",
+        "operations": [],
+        "provider": "comfyui",
+        "recent_receipts": [],
+        "recommended": false,
+        "recommended_model": "Ideogram 4.6",
+        "resolves_to": {},
+        "same_model_as": [],
+        "secondary_profile": false,
+        "summary": {},
+        "timing": {
+          "source": null,
+          "typical_seconds": null
+        },
+        "title": "Ideogram 4.6",
+        "use": {
+          "curl": "curl $AZIZAM_BASE/v1/images/generations -H \"Authorization: Bearer $AZIZAM_API_KEY\" -H \"Content-Type: application/json\" -d '{\"model\":\"image.generate.ideogram-4.6\",\"prompt\":\"A small red cabin\"}'",
+          "javascript": {
+            "model": "image.generate.ideogram-4.6",
+            "path": "/v1/images/generations"
+          },
+          "model": "image.generate.ideogram-4.6",
+          "path": "/v1/images/generations",
+          "python": {
+            "model": "image.generate.ideogram-4.6",
+            "path": "/v1/images/generations"
+          }
+        },
+        "use_names": [
+          "image.generate.ideogram-4.6"
+        ],
+        "workflow": "image.generate.ideogram-4.6"
+      },
+      "id": "image.generate.ideogram-4.6",
+      "sha256": "40b8d695a37110b1ac48679a83b672d3587b01f90f4cfb7e903711be44d20f56"
     },
     {
       "bytes": 2049,
@@ -5627,6 +5774,12 @@
       "comfyui",
       "qwen-image-2.1-edit",
       null
+    ],
+    [
+      "image.generate",
+      "comfyui",
+      null,
+      "image.generate.ideogram-4.6"
     ],
     [
       "image.generate",
