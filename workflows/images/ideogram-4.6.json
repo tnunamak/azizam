@@ -1,5 +1,18 @@
 {
- "_meta": {},
+ "_meta": {
+  "background_removal": {
+   "save_node": "18",
+   "plain_image": [
+    "14",
+    0
+   ],
+   "transparent_image": [
+    "21",
+    0
+   ],
+   "rmbg_node": "21"
+  }
+ },
  "1": {
   "class_type": "UNETLoader",
   "inputs": {
@@ -219,6 +232,24 @@
   "class_type": "PrimitiveInt",
   "inputs": {
    "value": 1760
+  }
+ },
+ "21": {
+  "class_type": "RMBG",
+  "inputs": {
+   "image": [
+    "14",
+    0
+   ],
+   "model": "RMBG-2.0",
+   "sensitivity": 1.0,
+   "process_res": 1024,
+   "mask_blur": 2,
+   "mask_offset": 0,
+   "invert_output": false,
+   "refine_foreground": true,
+   "background": "Alpha",
+   "background_color": "#00000000"
   }
  }
 }
