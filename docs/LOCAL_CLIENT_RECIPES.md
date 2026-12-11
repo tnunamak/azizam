@@ -387,7 +387,7 @@ Fields `/v1/images/variations` does *not* accept (because OpenAI's own
 variations request doesn't have them): `prompt`, `mask`, `background`,
 `output_format`, `output_compression`, `quality`.
 
-ACE-Step music generation:
+ACE Music V1 Flash music generation (songs with vocals, up to 10 minutes):
 
 ```bash
 export AZIZAM_API_KEY='opk_...'
@@ -395,19 +395,19 @@ curl -s http://127.0.0.1:5000/v1/audio/generate \
   -H "Authorization: Bearer $AZIZAM_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "model": "ace-step-1.5-xl-turbo",
+    "model": "ace-music-v1-flash",
     "tags": "dream pop, warm piano, soft drums",
     "lyrics": "first line of the song\nsecond line of the song",
     "duration": 20,
     "seed": 1234
   }' \
-  -o /tmp/music.wav
+  -o /tmp/music.flac
 ```
 
-For ACE-Step workflows, `prompt` is still accepted and maps to the model's
+For ACE Music V1 Flash workflows, `prompt` is still accepted and maps to the model's
 `tags` input. Use top-level `tags` when an agent wants to be explicit about the
 music-description field, and top-level `lyrics` for sung lyrics. If `tags` and
-`prompt` are both present on ACE-Step, `tags` wins.
+`prompt` are both present on ACE Music V1 Flash, `tags` wins.
 
 YuE2 song generation (songs with vocals; license CC BY-NC, non-commercial):
 
@@ -1508,7 +1508,7 @@ an exact model or settings. Unknown names pass through unchanged.
 | | `stt-quality` | Parakeet on GPU0, then CPU Parakeet, then Canary 180M Flash | `gpt-4o-transcribe*` |
 | | `stt-diarize` | Nemotron 3 Diarization (CPU) for speakers + Parakeet for words; no fallback engine | `gpt-4o-transcribe-diarize*`, `*transcribe-diarize*` |
 | Translations | -- | not supported by the local STT backend (clear 400) | |
-| Music / SFX | `music` | `ace-step-1.5-xl-turbo` | |
+| Music / SFX | `music` | `ace-music-v1-flash` | |
 | | `song` | `yue2-song` (vocals; license CC BY-NC) | |
 | | `sfx` | `sa3-small-sfx` | |
 

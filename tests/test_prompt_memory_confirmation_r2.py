@@ -154,7 +154,7 @@ def test_queued_outer_forget_reaches_execution_and_never_hits_disk(household, in
 @pytest.mark.parametrize("intent,model", [
     ("image.generate", "krea2-turbo"),
     ("audio.generate", "sa3-small-sfx"),
-    ("music.generate", "ace-step-1.5-xl-turbo"),
+    ("music.generate", "ace-music-v1-flash"),
     ("sfx.generate", "sa3-small-sfx"),
     ("video.generate", "ltx-2.3"),
 ])

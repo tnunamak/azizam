@@ -20,7 +20,7 @@ TOKENS = ["Your ", "gateway ", "is ", "connected."]
 TRANSCRIPT = "controlled transcription"
 MODELS = ["demo-chat", "demo-chat-heldout"]
 GATEWAY_MODELS = set(MODELS) | {
-    "ace-step-1.5-xl-turbo", "current", "current-fast", "krea2-turbo", "qwen-image-2.1-edit",
+    "ace-music-v1-flash", "current", "current-fast", "krea2-turbo", "qwen-image-2.1-edit",
     "sa3-small-sfx", "seedvr2-upscale", "stt", "tts", "video-ltx-2.5-i2v", "video-ltx-2.5-t2v",
     "video-minimax-h3-i2v", "video-minimax-h3-t2v", "yue2-song",
 }

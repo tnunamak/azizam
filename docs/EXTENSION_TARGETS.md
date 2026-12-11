@@ -34,7 +34,7 @@ The live discovery contract is:
 |---|---|---|---|
 | `POST /v1/images/generations` | `extensions.com.azizam.workflow` | Implemented | Krea 2 Turbo binds `steps`, `seed`, `batch_size`, `sampler`, and `scheduler` as workflow controls. Unknown top-level workflow controls are rejected. |
 | `POST /v1/images/edits` | `extensions.com.azizam.workflow` | Implemented | Binds controls declared by the selected workflow. Qwen Image Edit exposes `steps`, `cfg`, and `seed`. Send `mask` as a standard multipart field. Manifest-declared extension assets can reference an extra form field with `{"multipart_field":"control_image"}`. |
-| `POST /v1/audio/generate` | `extensions.com.azizam.workflow` | Implemented | ACE-Step accepts top-level `tags` and `lyrics`. It uses `prompt` for `tags` when `tags` is absent. Keep `duration` and `seed` top-level. |
+| `POST /v1/audio/generate` | `extensions.com.azizam.workflow` | Implemented | ACE Music V1 Flash accepts top-level `tags` and `lyrics`. It uses `prompt` for `tags` when `tags` is absent. Keep `duration` and `seed` top-level. |
 | `POST /v1/videos` | `extensions.com.azizam.workflow` | Implemented | Controls depend on the selected workflow. Keep `size`, `seconds`, `seed`, `prompt`, and `input_reference` top-level. |
 | `POST /v1/chat/completions` | `extensions.com.azizam.chat`, `extensions.com.azizam.routing` | Proposed | Candidate controls: local sampler extras, backend role hints, prompt-cache preferences, fallback preference, receipt verbosity. |
 | `POST /v1/responses` | `extensions.com.azizam.chat`, `extensions.com.azizam.routing`, `extensions.com.azizam.responses` | Proposed | Should share chat extension validation where possible. |

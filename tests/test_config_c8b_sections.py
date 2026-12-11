@@ -167,7 +167,7 @@ def test_an_owner_edit_reaches_the_readers_through_the_layer_and_a_publish(tmp_p
     startup = raw_config("tracked")
     _import(db, startup)
     _owner_set(db, "videos", "/max_total_seconds", 99, base=40)
-    _owner_set(db, "audio", "/default_workflow", "sa3-small-sfx", base="ace-step-1.5-xl-turbo")
+    _owner_set(db, "audio", "/default_workflow", "sa3-small-sfx", base="ace-music-v1-flash")
     monkeypatch.setattr(proxy, "ADMIN_DB_PATH", db)
     effective = proxy._load_effective_runtime_config(copy.deepcopy(startup))
     monkeypatch.setattr(proxy, "config", effective)

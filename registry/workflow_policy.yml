@@ -5,10 +5,11 @@
 # place for facts in its own files (the document is schema 2, and the package manifest has no policy block), so its row is
 # here too, keyed by its id and naming the package (`package:`); a row that names a package belongs to the workflows of that
 # package alone, and a package that declares the same workflow id gets nothing from it (release_facts).
+# A retired workflow stays listed with exposure `disabled`: its record and graph stay, but clients are not offered it and runs are refused.
 schema_version: 1
 workflows:
-  audio.generate.ace-step-1.5-xl-turbo: {exposure: default, trust_tier: stable, resource_tier: batch, resource_class: audio, tags: []}
   audio.generate.ace-music-v1-flash: {exposure: default, trust_tier: stable, resource_tier: batch, resource_class: audio, tags: []}
+  audio.generate.ace-step-1.5-xl-turbo: {exposure: disabled, trust_tier: stable, resource_tier: batch, resource_class: audio, tags: []}
   audio.generate.sa3-small-sfx: {exposure: default, trust_tier: stable, resource_tier: batch, resource_class: audio, tags: []}
   audio.generate.yue2-song: {exposure: default, trust_tier: stable, resource_tier: batch, resource_class: audio, tags: []}
   image.edit.qwen-image-2.1-edit: {exposure: default, trust_tier: stable, resource_tier: batch, resource_class: image, tags: []}

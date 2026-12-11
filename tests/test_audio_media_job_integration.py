@@ -69,7 +69,7 @@ class AudioMediaJobIntegrationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_generic_submit_creates_audio_job_without_prompt_or_lyrics_metadata(self) -> None:
         body = {
-            "model": "ace-step-1.5-xl-turbo",
+            "model": "ace-music-v1-flash",
             "prompt": "private prompt",
             "lyrics": "private lyrics",
             "duration": 8,

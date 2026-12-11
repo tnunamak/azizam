@@ -77,7 +77,7 @@ Current examples:
 - `/v1/images/edits` accepts OpenAI's standard top-level multipart `mask` field. Do not put `mask` under `extensions`. Alpha masks use OpenAI polarity: transparent edits, opaque preserves. Grayscale masks use white to edit and black to preserve. If the resolved workflow has no native mask binding, the proxy preserves unmasked pixels with a documented post-composite fallback and returns `X-Image-Mask: post-composite`.
 - Future ControlNet/conditioning controls are manifest-backed workflow controls, not OpenAI top-level fields. If discovery shows an asset input such as `control_image`, multipart edits can upload it as an extra form field and reference it from the extension value: `{"control_image":{"multipart_field":"control_image"},"controlnet_strength":0.75}`.
 - Asset-valued workflow controls may also use `{"asset_id":"img_<sha256>"}` when the same App API key minted that prior image response and discovery shows the selected workflow supports the asset input.
-- `/v1/audio/generate` with ACE-Step accepts top-level `tags` and `lyrics`. It uses `prompt` for tags when `tags` is absent. Keep `duration` and `seed` top-level.
+- `/v1/audio/generate` with ACE Music V1 Flash accepts top-level `tags` and `lyrics`. It uses `prompt` for tags when `tags` is absent. Keep `duration` and `seed` top-level.
 - `/v1/videos` with the bundled LTX-2.5 workflows uses a fixed 8-step schedule at CFG 1. Keep `size`, `seconds`, `seed`, `prompt`, and `input_reference` top-level. Video chaining requires an operator-configured workflow.
 
 ## Chaining And Variants

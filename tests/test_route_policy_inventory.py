@@ -1579,7 +1579,7 @@ def test_governed_discovery_keeps_only_permitted_resolved_services(gateway):
     """Mixed grants keep allowed handles and hide their restricted neighbors."""
     _activate_discovery_grants(gateway, {
         "current": ("chat.completions", "chat.messages", "models.list"),
-        "audio.generate.ace-step-1.5-xl-turbo": ("audio.generate",),
+        "audio.generate.ace-music-v1-flash": ("audio.generate",),
         "image.generate.krea2-turbo": ("image.generate",),
         "supertonic": ("speech.synthesis",),
     })
@@ -1599,9 +1599,9 @@ def test_governed_discovery_keeps_only_permitted_resolved_services(gateway):
     assert "image" in models and "image-fast" in models
     assert {item["id"] for item in get("/anthropic/v1/models")["data"]} == {"current"}
     assert {item["model"] for item in get("/api/tags")["models"]} == {"current"}
-    assert {item["id"] for item in get("/v1/audio/models")["data"]} == {"ace-step-1.5-xl-turbo"}
+    assert {item["id"] for item in get("/v1/audio/models")["data"]} == {"ace-music-v1-flash"}
     assert {item["id"] for item in get("/gateway/v1/workflows")["workflows"]} == {
-        "image.generate.krea2-turbo", "audio.generate.ace-step-1.5-xl-turbo",
+        "image.generate.krea2-turbo", "audio.generate.ace-music-v1-flash",
     }
     aliases = get("/gateway/v1/aliases")["operations"]
     assert {item["alias"] for item in aliases["images"]["stable"]} == {"image", "image-fast"}

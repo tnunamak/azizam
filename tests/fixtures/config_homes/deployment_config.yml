@@ -1297,12 +1297,12 @@ videos:
     video-ltx-2.3-detail: video-ltx-2.5-t2v
     video-ltx-2.3-long: video-ltx-2.5-long
 audio:
-  default_workflow: ace-step-1.5-xl-turbo
+  default_workflow: ace-music-v1-flash
   workflows_dir: ./workflows/audio
   workflows:
-    ace-step-1.5-xl-turbo:
-      file: workflows/audio/ace-step-1.5-xl-turbo.json
-      max_seconds: 300
+    ace-music-v1-flash:
+      file: workflows/audio/ace-music-v1-flash.json
+      max_seconds: 600
       min_seconds: 1
     # Stable Audio 3 small-sfx: default SFX model (aliases sfx, ambient). Output
     # is quiet, so the gateway peak-normalizes it to -1 dBFS.
@@ -1320,9 +1320,9 @@ audio:
       min_seconds: 10
       default_duration: 120
   aliases:
-    ace-step: ace-step-1.5-xl-turbo
-    ace-step-1.5: ace-step-1.5-xl-turbo
-    ace-step-xl: ace-step-1.5-xl-turbo
+    ace-flash: ace-music-v1-flash
+    ace-music: ace-music-v1-flash
+    ace-music-flash: ace-music-v1-flash
     ambient: sa3-small-sfx
     sa3: sa3-small-sfx
     sa3-sfx: sa3-small-sfx
@@ -1690,7 +1690,7 @@ model_aliases:
       - {match: "*rerank*", to: rerank}
   audio_generate:
     stable:
-      music: ace-step-1.5-xl-turbo   # instrumental/short music, fastest
+      music: ace-music-v1-flash      # songs and instrumentals up to ten minutes, planned score
       song: yue2-song                # full song with vocals from tags + lyrics
       sfx: sa3-small-sfx             # sound effects and ambience
 # User-created voices (POST /v1/audio/voices). Stored per API key under `dir`

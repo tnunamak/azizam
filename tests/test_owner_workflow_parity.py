@@ -37,7 +37,7 @@ def _audio_result(record):
     ("image.generate.krea2-turbo", "/v1/images/generations",
      {"size": "1024x1024", "background": "transparent", "response_format": "b64_json"}),
     ("video.generate.minimax-h3-i2v", "/v1/videos", {"seconds": "3", "input_reference": "fixture.png"}),
-    ("audio.generate.ace-step-1.5-xl-turbo", "/v1/audio/generate", {"duration": 8}),
+    ("audio.generate.ace-music-v1-flash", "/v1/audio/generate", {"duration": 8}),
 ])
 def test_file_to_inline_keeps_public_catalog_and_outbound_prompt(tmp_path, fixture, route, request_fields):
     from tests.test_adapter_differential import _comfy

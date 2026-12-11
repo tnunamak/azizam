@@ -89,7 +89,7 @@ class ModelDiscoveryTests(unittest.TestCase):
         for model_id in (
             "video-ltx-2.5-t2v", "video-ltx-2.5-i2v", "video-minimax-h3-t2v",
             "video-minimax-h3-i2v", "yue2-song", "sa3-small-sfx",
-            "video-ltx-2.5-long", "ace-step-1.5-xl-turbo",
+            "video-ltx-2.5-long", "ace-music-v1-flash",
         ):
             self.assertIn(model_id, by_id)
         notes = Path(__file__).resolve().parents[1] / "docs" / "workflows"

@@ -2,12 +2,8 @@
 # Each workflow names a graph file this release ships under workflows/audio/ and the limits that file was built for.
 # CODE_TO_DATA S7 moves these facts into workflow manifests; the section retires then. The stable audio names are in
 # model_aliases; `aliases` holds the older exact names of a workflow, which the gateway serves beside them. The workflow directory is a storage root and stays in the startup file (C10).
-default_workflow: ace-step-1.5-xl-turbo
+default_workflow: ace-music-v1-flash
 workflows:
-  ace-step-1.5-xl-turbo:
-    file: workflows/audio/ace-step-1.5-xl-turbo.json
-    max_seconds: 300
-    min_seconds: 1
   ace-music-v1-flash:
     file: workflows/audio/ace-music-v1-flash.json
     max_seconds: 600
@@ -27,9 +23,6 @@ aliases:
   ace-flash: ace-music-v1-flash
   ace-music: ace-music-v1-flash
   ace-music-flash: ace-music-v1-flash
-  ace-step: ace-step-1.5-xl-turbo
-  ace-step-1.5: ace-step-1.5-xl-turbo
-  ace-step-xl: ace-step-1.5-xl-turbo
   ambient: sa3-small-sfx
   sa3: sa3-small-sfx
   sa3-sfx: sa3-small-sfx

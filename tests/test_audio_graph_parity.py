@@ -147,13 +147,13 @@ def _adapter_submission(model: str, body: dict[str, Any], *, with_ui: bool, fake
 
 # (model, request body, derive a UI twin, pin the random seed used when the request names none)
 ROWS = [
-    pytest.param("ace-step-1.5-xl-turbo", {"prompt": "generic music prompt", "tags": "dream pop, piano",
-                                           "lyrics": "first line\nsecond line", "duration": 12, "seed": 1234},
-                 False, False, id="ace-prompt-tags-lyrics-duration-seed"),
-    pytest.param("ace-step-1.5-xl-turbo", {"tags": "dream pop", "lyrics": "la la", "seed": 5}, True, False,
-                 id="ace-lyrics-tags-prompt-fallback-with-ui"),
-    pytest.param("ace-step-1.5-xl-turbo", {"input": "  a slow waltz  ", "duration": 20, "seed": 3}, False, False,
-                 id="ace-input-padded"),
+    pytest.param("ace-music-v1-flash", {"prompt": "generic music prompt", "tags": "dream pop, piano",
+                                        "lyrics": "first line\nsecond line", "duration": 12, "seed": 1234},
+                 False, False, id="flash-prompt-tags-lyrics-duration-seed"),
+    pytest.param("ace-music-v1-flash", {"tags": "dream pop", "lyrics": "la la", "seed": 5}, True, False,
+                 id="flash-lyrics-tags-prompt-fallback-with-ui"),
+    pytest.param("ace-music-v1-flash", {"input": "  a slow waltz  ", "duration": 20, "seed": 3}, False, False,
+                 id="flash-input-padded"),
     # yue2-song has no `prompt` input: the route writes its prompt into the node the `tags` input maps to (node 2).
     pytest.param("yue2-song", {"tags": "dream pop, piano", "lyrics": "la la", "duration": 60, "seed": 3}, False, False,
                  id="yue-tags-lyrics-duration-seed"),
