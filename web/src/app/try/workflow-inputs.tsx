@@ -1250,9 +1250,16 @@ function readCombinedPart(value: unknown, name: string, parts: string[]) {
   if (typeof value !== "string") return undefined;
   const { width, height } = parseSize(value);
   const index = parts.indexOf(name);
-  if (index === 0) return Number(width);
-  if (index === 1) return Number(height);
+  if (index === 0) return partNumber(width);
+  if (index === 1) return partNumber(height);
   return value;
+}
+
+// An omitted side of a saved combined size ("640x") is unset, not zero:
+// Number("") is 0, which would show a dimension the stored input never supplied.
+function partNumber(part: string | undefined) {
+  if (part === undefined || part.trim() === "") return undefined;
+  return Number(part);
 }
 
 function isUnsupportedValue(value: unknown) {

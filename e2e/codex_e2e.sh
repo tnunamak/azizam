@@ -79,8 +79,9 @@ EOF
 cat > "$state/model-catalog.json" <<'EOF'
 {"models":[{"slug":"azizam-e2e","display_name":"Azizam e2e","description":"Isolated Azizam Responses test model.","base_instructions":"You are the Azizam e2e coding agent.","default_reasoning_level":null,"supported_reasoning_levels":[],"shell_type":"unified_exec","visibility":"list","supported_in_api":true,"priority":1,"additional_speed_tiers":[],"service_tiers":[],"default_service_tier":null,"available_access_programs":null,"availability_nux":null,"upgrade":null,"model_messages":null,"include_skills_usage_instructions":false,"include_plugin_usage_instructions":false,"include_apps_usage_instructions":false,"supports_reasoning_summary_parameter":true,"default_reasoning_summary":"auto","support_verbosity":false,"default_verbosity":null,"apply_patch_tool_type":"freeform","web_search_tool_type":"text","truncation_policy":{"mode":"bytes","limit":10000},"supports_image_detail_original":false,"context_window":null,"max_context_window":null,"auto_compact_token_limit":null,"comp_hash":null,"effective_context_window_percent":95,"experimental_supported_tools":[],"supports_search_tool":false,"supports_experimental_context":false,"use_responses_lite":false,"supports_reasoning_effort_updates":false,"guardian":null,"node_repl_auto_review_required":false,"node_repl_disabled":false,"auto_review_model_override":null,"model_specialty":null,"tool_mode":null,"multi_agent_version":null,"multi_agent_reasoning_effort":null}]}
 EOF
+model_slug=$("$python_bin" -c 'import json,sys; print(json.load(open(sys.argv[1]))["models"][0]["slug"])' "$state/model-catalog.json")
 cat > "$codex_home/config.toml" <<EOF
-model = "azizam-e2e"
+model = "$model_slug"
 model_provider = "azizam"
 model_catalog_json = "$state/model-catalog.json"
 [features]

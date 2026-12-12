@@ -217,12 +217,54 @@ def test_bundled_demo_translator_routes_missing_request_fields_to_defaults() -> 
     }
 
 
+def test_demo_translator_distinguishes_omitted_messages_from_explicit_null() -> None:
+    translator = _load_demo_translator()
+    assert translator.request_to_canonical({"model": "demo"}) == {"model": "demo", "messages": []}
+    assert translator.request_to_canonical({"model": "demo", "messages": None}) == {
+        "model": "demo", "messages": None,
+    }
+
+
+def test_demo_translator_explicitly_wraps_an_empty_canonical_response() -> None:
+    translator = _load_demo_translator()
+    source = {}
+    translated = translator.response_from_canonical(source)
+    assert translated == {"response": {}}
+    assert source == {}
+
+
 def test_bundled_demo_translator_preserves_nested_response() -> None:
     translator = _load_demo_translator()
     response = {"id": "fixture-result", "choices": [{"index": 0}], "usage": {"total": 0}}
 
     assert translator.response_from_canonical(response) == {"response": response}
     assert response == {"id": "fixture-result", "choices": [{"index": 0}], "usage": {"total": 0}}
+
+
+def test_local_package_refuses_a_missing_manifest(tmp_path: Path) -> None:
+    package_dir = tmp_path / "package"
+    shutil.copytree(CODE_PACKAGE, package_dir)
+    (package_dir / "extension.yml").unlink()
+
+    review = validate_extension_package_source(
+        {"type": "local_directory", "path": str(package_dir)}
+    )
+
+    assert review["ok"] is False
+    assert review["errors"]
+
+
+def test_local_package_refuses_a_missing_declared_adapter(tmp_path: Path) -> None:
+    package_dir = tmp_path / "package"
+    shutil.copytree(CODE_PACKAGE, package_dir)
+    (package_dir / "objects" / "adapter.yml").unlink()
+
+    review = validate_extension_package_source(
+        {"type": "local_directory", "path": str(package_dir)}
+    )
+
+    assert review["ok"] is False
+    assert review["errors"]
 
 
 def test_code_package_hash_includes_referenced_code_files(tmp_path: Path) -> None:
@@ -388,3 +430,39 @@ def test_bundled_translator_interfaces_resolve_to_declared_source_symbols() -> N
         source_path = CODE_PACKAGE.joinpath(*module.split(".")).with_suffix(".py")
         source = ast.parse(source_path.read_text(encoding="utf-8"))
         assert symbol in {node.name for node in source.body if isinstance(node, ast.FunctionDef)}
+
+
+def _bundled_image_graph():
+    import json
+    from yaml import safe_load
+
+    workflow = safe_load((IMAGE_PACKAGE / "objects" / "workflow.yml").read_text(encoding="utf-8"))
+    binding = workflow["bindings"]["comfyui"]
+    prefix = "package://"
+    assert binding["workflow"].startswith(prefix)
+    graph = json.loads((IMAGE_PACKAGE / binding["workflow"].removeprefix(prefix)).read_text(encoding="utf-8"))
+    return workflow, binding["map"], graph
+
+
+def test_bundled_image_binding_targets_the_graph_prompt_input() -> None:
+    workflow, mapping, graph = _bundled_image_graph()
+    (target,) = mapping["prompt"]
+    node = graph[target["node"]]
+
+    assert workflow["inputs"]["prompt"]["type"] == "string"
+    assert node["class_type"] == "CLIPTextEncode"
+    assert target["input"] == "text"
+    assert isinstance(node["inputs"][target["input"]], str)
+
+
+def test_bundled_image_binding_keeps_the_optional_seed_default_aligned() -> None:
+    workflow, mapping, graph = _bundled_image_graph()
+    (target,) = mapping["seed"]
+    node = graph[target["node"]]
+    seed = workflow["inputs"]["seed"]
+
+    assert seed["type"] == "integer"
+    assert seed["required"] is False
+    assert node["class_type"] == "KSampler"
+    assert target["input"] == "seed"
+    assert node["inputs"][target["input"]] == seed["default"]

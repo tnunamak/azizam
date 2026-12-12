@@ -218,6 +218,25 @@ describe("Access plan editor", () => {
     expect(planShapeError(withCategories(["adult"]))).toBeNull();
   });
 
+  it("refuses a direct_engine_access that is null or malformed, so the form never renders it", () => {
+    const withDirect = (direct_engine_access: unknown) => ({ ...document(), direct_engine_access });
+    const message =
+      'The direct_engine_access must be an object with engines "all" or a list of engine ids and operations a list of operations.';
+    for (const direct_engine_access of [
+      null,
+      "all",
+      [],
+      { engines: "all" },
+      { engines: [], operations: "x" },
+      { engines: [3], operations: [] },
+      { engines: "all", operations: [""] },
+    ]) {
+      expect(planShapeError(withDirect(direct_engine_access))).toBe(message);
+    }
+    expect(planShapeError(withDirect({ engines: "all", operations: ["*"] }))).toBeNull();
+    expect(planShapeError(withDirect({ engines: [], operations: [] }))).toBeNull();
+  });
+
   it("includes every category, including ones added later, or only the ones chosen", async () => {
     const { update } = mount(document({ categories: "all" }));
     expect(await screen.findByRole("radio", { name: "All categories, including ones added later" })).toBeChecked();

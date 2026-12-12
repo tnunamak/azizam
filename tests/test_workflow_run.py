@@ -656,6 +656,29 @@ def test_recovery_decides_each_row_of_the_table(db, tmp_path):
     assert port.engine_calls == 0
 
 
+@pytest.mark.parametrize("poll", [False, True])
+def test_a_schedule_failure_at_recovery_fails_the_job_and_closes_its_receipt(db, tmp_path, poll):
+    """Recovery without a scheduled execution must settle both the job and its open receipt."""
+    from gateway.workflow_run import INTERNAL_ERROR
+
+    snap = snapshot()
+    core, port, _ = make_core(db, tmp_path, snap)
+    receipts = {"request-recovery": ("open", "")}
+    port.close_recovered_receipt = lambda rid, status, reason: receipts.update({rid: (status, reason)})
+    view = run(core.submit_run(request(request_id="request-recovery"), Caller(), snapshot=snap))
+    if poll:
+        _stamp(db, view.job_id, protocol_job="up-1")
+    port.scheduled.clear()
+    port.schedule_error = RuntimeError("scheduler down")
+    report = core.recover_runs(0)
+    assert report.counts == {"poll" if poll else "resume": 1}
+    assert report.failed_job_ids == (view.job_id,)
+    job = media_jobs.get(view.job_id, audience="internal", path=db)
+    assert (job["status"], job["error_code"]) == ("failed", INTERNAL_ERROR)
+    assert receipts["request-recovery"] == ("failed", INTERNAL_ERROR)
+    assert port.scheduled == [] and port.engine_calls == 0
+
+
 def test_a_poll_skips_the_dispatch_checks_and_a_replay_makes_no_engine_call(db, tmp_path):
     snap = snapshot()
     core, port, _ = make_core(db, tmp_path, snap)

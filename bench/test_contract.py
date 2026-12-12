@@ -243,24 +243,25 @@ class MissingMetricComparisonTests(unittest.TestCase):
 
 
 class UnreadableReportTests(unittest.TestCase):
-    def test_non_utf8_input_error_identifies_the_report(self):
+    def test_unreadable_input_error_identifies_the_report(self):
         from contextlib import redirect_stderr, redirect_stdout
         from unittest.mock import patch
         from .compare import main as compare_main
         from .report import main as report_main
 
-        for main, args in (
-            (compare_main, ["run-a.json", "run-b.json"]),
-            (report_main, ["run-a.json", "--json", "pooled.json"]),
-        ):
-            with self.subTest(command=main.__module__):
-                stdout, stderr = io.StringIO(), io.StringIO()
-                with patch.object(Path, "open", return_value=io.TextIOWrapper(
-                    io.BytesIO(b'{"unit":"\xe9"}'), encoding="utf-8",
-                )), redirect_stdout(stdout), redirect_stderr(stderr):
-                    self.assertEqual(main(args), 1)
-                self.assertIn("cannot read run-a.json:", stderr.getvalue())
-                self.assertEqual(stdout.getvalue(), "")
+        for content in (b'{"unit":"\xe9"}', b'{"runs": ['):
+            for main, args in (
+                (compare_main, ["run-a.json", "run-b.json"]),
+                (report_main, ["run-a.json", "--json", "pooled.json"]),
+            ):
+                with self.subTest(command=main.__module__, content=content):
+                    stdout, stderr = io.StringIO(), io.StringIO()
+                    with patch.object(Path, "open", return_value=io.TextIOWrapper(
+                        io.BytesIO(content), encoding="utf-8",
+                    )), redirect_stdout(stdout), redirect_stderr(stderr):
+                        self.assertEqual(main(args), 1)
+                    self.assertIn("cannot read run-a.json:", stderr.getvalue())
+                    self.assertEqual(stdout.getvalue(), "")
 
 
 if __name__ == "__main__":

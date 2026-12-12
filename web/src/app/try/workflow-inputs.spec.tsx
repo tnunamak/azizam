@@ -342,4 +342,14 @@ describe("workflow combined size parts", () => {
       other: { field: "size", combine: ["w", "h"] },
     })).toBe("512x768");
   });
+  it("reads an omitted side of a saved combined size as unset, not zero", () => {
+    const inputs: WorkflowInput[] = ["w", "h"].map(name => ({
+      name, type: "integer", request_field: "size", default: 256,
+    }));
+    expect(readWorkflowInputValue({ size: "640x" }, inputs, inputs[0], {})).toBe(640);
+    expect(readWorkflowInputValue({ size: "640x" }, inputs, inputs[1], {})).toBeUndefined();
+    expect(readWorkflowInputValue({ size: "x480" }, inputs, inputs[0], {})).toBeUndefined();
+    expect(readWorkflowInputValue({ size: "x480" }, inputs, inputs[1], {})).toBe(480);
+    expect(readWorkflowInputValue({ size: "0x480" }, inputs, inputs[0], {})).toBe(0);
+  });
 });

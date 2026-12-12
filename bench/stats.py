@@ -18,7 +18,13 @@ def percentile(values, p):
     position = (len(data) - 1) * float(p) / 100
     lower = math.floor(position)
     upper = math.ceil(position)
-    return data[lower] + (data[upper] - data[lower]) * (position - lower)
+    weight = position - lower
+    left, right = data[lower], data[upper]
+    span = right - left
+    if math.isinf(span) and math.isfinite(left) and math.isfinite(right):
+        # Opposite-sign finite endpoints can overflow when subtracted.
+        return left * (1 - weight) + right * weight
+    return left + span * weight
 
 
 def _statistic(values, statistic):

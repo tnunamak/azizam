@@ -77,6 +77,46 @@ def test_no_removed_browser_path_reappears():
     assert hits == []
 
 
+def test_pixal3d_reports_failed_queue_reply_instead_of_reading_its_body():
+    from engines import pixal3d_comfy_service as service
+
+    class Unavailable:
+        status_code = 503
+
+        def json(self):
+            raise AssertionError("failed upstream reply must not be decoded")
+
+    try:
+        service.upstream_object(Unavailable(), "queue")
+    except service.Refusal as failure:
+        assert failure.status == 502
+        assert failure.message == "ComfyUI returned an invalid queue reply"
+    else:
+        raise AssertionError("a failed queue reply was accepted")
+
+
+def test_ultratex_distinguishes_pending_history_from_a_bad_upstream_status():
+    from engines import local3d_stages_service as service
+
+    class Reply:
+        status_code = 200
+
+        def __init__(self, body):
+            self.body = body
+
+        def json(self):
+            return self.body
+
+    assert service.Stages._history_entry(Reply({}), "owned") is None
+    try:
+        service.Stages._history_entry(Reply({"owned": {"status": "finished"}}), "owned")
+    except service.Refusal as failure:
+        assert failure.status == 502
+        assert failure.message == "ComfyUI returned an invalid history reply"
+    else:
+        raise AssertionError("malformed history was accepted")
+
+
 def test_pixal3d_request_patches_its_copy_without_changing_the_bundled_graph():
     from engines import pixal3d_comfy_service as service
 
@@ -106,6 +146,31 @@ def test_ultratex_request_missing_optional_settings_keeps_the_bundled_defaults()
     assert result[service.BAKE_NODE]["inputs"]["filename_prefix"] == "fixture"
     assert result[service.SAMPLER_NODE]["inputs"] == prompt[service.SAMPLER_NODE]["inputs"]
     assert repr(prompt) == before
+
+
+def test_pixal3d_without_optional_overrides_preserves_bundled_resolution_and_seeds():
+    from engines import pixal3d_comfy_service as service
+
+    source = service.load_prompt()
+    result = service.patch_prompt(source, image_name="fixture.png", seed=None, resolution=None, prefix="fixture")
+    assert result[service.RESOLUTION_NODE]["inputs"] == source[service.RESOLUTION_NODE]["inputs"]
+    samplers = [key for key, node in source.items() if node.get("class_type") == "KSampler"]
+    assert samplers
+    assert all(result[key]["inputs"]["seed"] == source[key]["inputs"]["seed"] for key in samplers)
+    assert result[service.LOAD_IMAGE_NODE]["inputs"]["image"] == "fixture.png"
+    assert result[service.OUTPUT_NODE]["inputs"]["filename_prefix"] == "fixture"
+
+
+def test_pixal3d_finds_its_glb_under_the_result_node_only():
+    from engines import pixal3d_comfy_service as service
+
+    unrelated = {"some-preview-node": {"results": [{"filename": "other.glb"}]}}
+    assert service.find_glb(unrelated) is None
+    result = {
+        **unrelated,
+        service.OUTPUT_NODE: {"plugin_specific_list": [{"filename": "preview.png"}, {"filename": "MODEL.GLB"}]},
+    }
+    assert service.find_glb(result) == {"filename": "MODEL.GLB", "subfolder": "", "type": "output"}
 
 
 def test_ultratex_node_ids_come_from_the_workflow_asset():
@@ -152,3 +217,24 @@ def test_ultratex_request_with_some_settings_changes_only_those():
     bundled_inputs = dict(prompt[service.SAMPLER_NODE]["inputs"])
     result = service.patch_prompt(prompt, reference="r.png", mesh_path="m.glb", prefix="p", seed=71, resolution=None, steps=None)
     assert result[service.SAMPLER_NODE]["inputs"] == {**bundled_inputs, "seed": 71}
+
+
+def test_pixal3d_refuses_non_object_workflow_file(tmp_path: Path) -> None:
+    import pytest
+    from engines import pixal3d_comfy_service as service
+
+    file = tmp_path / "workflow.json"
+    file.write_text("[]", encoding="utf-8")
+    with pytest.raises(ValueError, match="workflow template must be a JSON object"):
+        service.load_prompt(file)
+
+
+def test_pixal3d_refuses_successful_upload_with_non_object_reply() -> None:
+    import httpx
+    import pytest
+    from engines import pixal3d_comfy_service as service
+
+    with pytest.raises(service.Refusal) as failure:
+        service.upstream_object(httpx.Response(200, json=[]), "image upload")
+    assert failure.value.status == 502
+    assert failure.value.message == "ComfyUI returned an invalid image upload reply"

@@ -63,9 +63,13 @@ export function orderChooser(rows: HomeCapability[], receipts: HomeReceipt[]): H
     .map(({ row }) => row);
 }
 
+function isPositiveSeconds(seconds: number | null | undefined): seconds is number {
+  return typeof seconds === "number" && Number.isFinite(seconds) && seconds > 0;
+}
+
 /** "about 9 s", "about 3 min"; null when no data says how long. Never "unknown". */
 export function formatWait(seconds: number | null | undefined): string | null {
-  if (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds <= 0) return null;
+  if (!isPositiveSeconds(seconds)) return null;
   const rounded = Math.round(seconds);
   if (rounded < 60) return `about ${Math.max(1, rounded)} s`;
   return `about ${Math.round(rounded / 60)} min`;
@@ -380,13 +384,13 @@ export function makingPrompt(
 
 /** How far through a making run the time is, 0 to 1, or null when no typical time is known. */
 export function makingProgress(item: Extract<RecentItem, { kind: "making" }>, now: number): number | null {
-  if (!item.typicalSeconds || item.startedAt == null) return null;
+  if (!isPositiveSeconds(item.typicalSeconds) || item.startedAt == null) return null;
   return Math.min(0.95, Math.max(0, (now - item.startedAt) / item.typicalSeconds));
 }
 
 /** "about 6 s left", or "Taking longer than usual" once the typical time has passed. */
 export function makingTimeLeft(item: Extract<RecentItem, { kind: "making" }>, now: number): string | null {
-  if (!item.typicalSeconds || item.startedAt == null) return null;
+  if (!isPositiveSeconds(item.typicalSeconds) || item.startedAt == null) return null;
   const left = item.typicalSeconds - Math.max(0, now - item.startedAt);
   if (left <= 0) return "Taking longer than usual";
   return `${formatWait(left)} left`;

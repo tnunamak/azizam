@@ -95,11 +95,11 @@ function outputsOnlyText(entry: Json): boolean {
 
 /**
  * Select and map chat models from a `/v1/models` response body.
- * - Any entry has `type`: contract gateway; keep `type === "language"` (entries without `type` are unknown, so dropped).
+ * - Any entry has a nonblank string `type`: contract gateway; keep `type === "language"` (entries without `type` are unknown, so dropped).
  * - No `type` anywhere, but `architecture.output_modalities` present: keep entries whose outputs are exactly ["text"].
  * - No metadata at all: keep everything.
  * Explicit input lists with no Pi-supported modality are skipped. Missing input metadata defaults to text.
- * Malformed entries are skipped. Throws only when the body is not `{ data: [...] }`.
+ * Malformed entries are skipped. Throws for a wrong body shape or a nonempty list with no usable model IDs.
  */
 export function parseModelList(body: unknown): Catalog {
 	const data = isObject(body) ? body.data : undefined;
@@ -112,11 +112,14 @@ export function parseModelList(body: unknown): Catalog {
 		seen.add(item.id);
 		entries.push(item as Json & { id: string });
 	}
+	if (data.length > 0 && entries.length === 0) {
+		throw new Error("response contains no valid model entries: expected a nonblank string model id");
+	}
 	const malformed = data.length - seen.size;
 
 	let mode: FilterMode;
 	let selected: (Json & { id: string })[];
-	if (entries.some((e) => typeof e.type === "string")) {
+	if (entries.some((e) => typeof e.type === "string" && e.type.trim() !== "")) {
 		mode = "contract";
 		selected = entries.filter((e) => e.type === "language");
 	} else if (entries.some((e) => isObject(e.architecture) && Array.isArray(e.architecture.output_modalities))) {

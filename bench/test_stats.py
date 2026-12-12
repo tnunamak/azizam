@@ -55,6 +55,12 @@ class StatsTests(unittest.TestCase):
         self.assertEqual(percentile([7, 2, 9], 0), 2)
         self.assertEqual(percentile([7, 2, 9], 100), 9)
 
+    def test_percentile_interpolation_does_not_overflow_for_large_finite_deltas(self):
+        observations = [-1e308, 1e308]
+        self.assertEqual(percentile(observations, 25), -5e307)
+        self.assertEqual(percentile(observations, 50), 0.0)
+        self.assertEqual(percentile(observations, 75), 5e307)
+
     def test_percentile_rejects_nonfinite_and_out_of_range_percentiles(self):
         for quantile in (-1, 101, float("nan"), float("inf")):
             with self.subTest(quantile=quantile):
@@ -114,6 +120,16 @@ class StatsTests(unittest.TestCase):
                 with self.subTest(sample=sample, diagnostic=diagnostic):
                     with self.assertRaisesRegex(ValueError, f"^{diagnostic}$"):
                         summarize_blocks(gateway, reference_blocks=reference)
+
+    def test_percentile_refuses_invalid_bounds(self):
+        for p in (-1, 101, float("nan"), float("inf")):
+            with self.subTest(percentile=p):
+                with self.assertRaisesRegex(ValueError, "p must be between 0 and 100"):
+                    percentile([10, 20], p)
+
+    def test_percentile_refuses_an_empty_observation_set(self):
+        with self.assertRaisesRegex(ValueError, "percentile requires at least one value"):
+            percentile([], 50)
 
     def test_empty_gateway_batch_reports_missing_measurements(self):
         with self.assertRaisesRegex(ValueError, "^each block must contain at least one finite number$"):
@@ -202,6 +218,23 @@ class StatsTests(unittest.TestCase):
     def test_empty_reference_batch_reports_missing_measurements(self):
         with self.assertRaisesRegex(ValueError, "^each reference block must contain finite numbers$"):
             summarize_blocks([[1.0]], reference_blocks=[[]])
+
+    def test_comparison_rejects_a_non_boolean_network_namespace_record(self):
+        baseline = run([1, 2])
+        candidate = run([2, 3])
+        candidate["provenance"]["network_namespace"] = "false"
+        with self.assertRaisesRegex(ValueError, "^new: provenance network_namespace must be boolean$"):
+            compare_documents(baseline, candidate, bootstrap=1)
+
+    def test_comparison_rejects_an_empty_run_envelope_on_either_side(self):
+        valid = run([1, 2])
+        for baseline, candidate, side in [
+            ({"runs": []}, valid, "baseline"),
+            (valid, {"runs": []}, "new"),
+        ]:
+            with self.subTest(side=side):
+                with self.assertRaisesRegex(ValueError, f"^{side}: runs must be a nonempty list$"):
+                    compare_documents(baseline, candidate, bootstrap=1)
 
     def test_comparison_uses_hierarchical_run_blocks(self):
         base = {"runs": [run([10, 11, 12]), run([11, 12, 13]), run([12, 13, 14])]}

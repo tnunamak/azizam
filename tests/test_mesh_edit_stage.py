@@ -119,3 +119,17 @@ def test_a_stage_refuses_a_file_that_is_not_a_model(staged) -> None:
     response = asyncio.run(scenario())
     assert response.status_code in (400, 415, 422), response.text
     assert staged.stage_requests == []
+
+
+def test_installing_owner_mesh_leaves_the_previous_registry_unchanged(monkeypatch) -> None:
+    from tests.support.mesh_harness import install_owner_mesh
+
+    previous = proxy.GATEWAY_WORKFLOW_REGISTRY
+    records, errors = previous.contents()
+    before_records, before_errors = dict(records), list(errors)
+    with monkeypatch.context() as patch:
+        install_owner_mesh(patch)
+        assert previous.contents() == (before_records, before_errors)
+        assert proxy.GATEWAY_WORKFLOW_REGISTRY.get("mesh.generate.owner-demo") is not None
+    assert proxy.GATEWAY_WORKFLOW_REGISTRY is previous
+    assert previous.contents() == (before_records, before_errors)

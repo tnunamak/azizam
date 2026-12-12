@@ -60,6 +60,9 @@ export function planShapeError(value: unknown): string | null {
   if (missing) return `The plan needs the field ${missing}.`;
   return (
     canUseShapeError((value as { can_use?: unknown }).can_use) ??
+    directEngineAccessShapeError(
+      (value as { direct_engine_access?: unknown }).direct_engine_access,
+    ) ??
     categoriesShapeError((value as { categories?: unknown }).categories) ??
     ((value as { connections?: unknown }).connections !== undefined &&
       (!Array.isArray((value as AccessPlanDocument).connections) ||
@@ -83,6 +86,31 @@ function categoriesShapeError(categories: unknown): string | null {
     categories === "all" ||
     (Array.isArray(categories) && categories.every((id) => typeof id === "string" && id !== ""));
   return valid ? null : 'The categories must be "all" or a list of category ids.';
+}
+
+/**
+ * direct_engine_access is an object whose engines are "all" or a list of
+ * non-empty engine ids and whose operations are a list of non-empty operation
+ * strings. The form reads engines and operations unguarded, so anything else
+ * is refused before it reaches the form.
+ */
+function directEngineAccessShapeError(direct: unknown): string | null {
+  const valid =
+    direct !== null &&
+    typeof direct === "object" &&
+    !Array.isArray(direct) &&
+    (((direct as { engines?: unknown }).engines === "all" ||
+      (Array.isArray((direct as { engines?: unknown }).engines) &&
+        (direct as { engines: unknown[] }).engines.every(
+          (id) => typeof id === "string" && id !== "",
+        ))) &&
+      Array.isArray((direct as { operations?: unknown }).operations) &&
+      (direct as { operations: unknown[] }).operations.every(
+        (op) => typeof op === "string" && op !== "",
+      ));
+  return valid
+    ? null
+    : 'The direct_engine_access must be an object with engines "all" or a list of engine ids and operations a list of operations.';
 }
 
 /** The document as the server takes it: the name trimmed, and no id, because the URL names the plan. */
