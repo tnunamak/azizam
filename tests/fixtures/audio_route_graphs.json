@@ -594,7 +594,7 @@
        "1",
        1
       ],
-      "duration": 30.0,
+      "duration": 60.0,
       "loop_depth": 2,
       "lyrics": "la la",
       "music_penalty_window": 50,
@@ -694,7 +694,7 @@
        "1",
        1
       ],
-      "duration": 30.0,
+      "duration": 60.0,
       "loop_depth": 2,
       "lyrics": "la la",
       "max_abc_tokens": 8192,
