@@ -13,7 +13,7 @@ from tests.support.c2d_snapshots import ALIASES, VIDEO_LIMITS, _base_openapi
 
 
 @pytest.mark.parametrize("name, published_default", [
-    ("ace-music-v1-flash", None),
+    ("ace-music-v1-flash", 60),
     ("sa3-small-sfx", 10),
 ])
 def test_duration_publication_matches_manifest(name, published_default):
@@ -24,10 +24,7 @@ def test_duration_publication_matches_manifest(name, published_default):
     )
     schema = spec["components"]["schemas"][workflow_openapi.schema_name(manifest["id"])]
     for duration in (manifest["inputs"]["duration"], schema["properties"]["duration"]):
-        if published_default is None:
-            assert "default" not in duration
-        else:
-            assert duration["default"] == published_default
+        assert duration["default"] == published_default
 
     import proxy
 
@@ -37,7 +34,7 @@ def test_duration_publication_matches_manifest(name, published_default):
 
 
 @pytest.mark.parametrize("name, targets, expected, output_node", [
-    ("ace-music-v1-flash", [("2", "duration"), ("8", "duration")], 30, "7"),
+    ("ace-music-v1-flash", [("2", "duration"), ("8", "duration")], 60, "7"),
     ("sa3-small-sfx", [("5", "seconds")], 10, "8"),
 ])
 def test_public_audio_route_submits_workflow_duration_default(tmp_path, name, targets, expected, output_node):
