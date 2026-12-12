@@ -36922,7 +36922,9 @@
   },
   "x-azizam-workflows": [
     {
-      "aliases": [],
+      "aliases": [
+        "music"
+      ],
       "description": "Make a full song with vocals from a style and lyrics, up to ten minutes long.",
       "display_name": "ACE Music V1 Flash",
       "execution": {
@@ -37029,7 +37031,9 @@
       "typical_seconds": 30.0
     },
     {
-      "aliases": [],
+      "aliases": [
+        "sfx"
+      ],
       "description": "Sound effects from a description",
       "display_name": "Stable Audio 3 Small SFX",
       "execution": {
@@ -37128,7 +37132,9 @@
       "typical_seconds": 1.0
     },
     {
-      "aliases": [],
+      "aliases": [
+        "song"
+      ],
       "description": "Make a song with vocals from musical styles and lyrics.",
       "display_name": "YuE2 Song",
       "execution": {
@@ -37235,7 +37241,12 @@
       "typical_seconds": 30.0
     },
     {
-      "aliases": [],
+      "aliases": [
+        "image",
+        "image-fast",
+        "image-edit",
+        "image-edit-fast"
+      ],
       "description": "Change a photo by telling it what to do, such as swapping the background or adding an object.",
       "display_name": "Qwen-Image 2.1 Edit",
       "execution": {
@@ -37541,7 +37552,10 @@
       "typical_seconds": 30.0
     },
     {
-      "aliases": [],
+      "aliases": [
+        "image",
+        "image-fast"
+      ],
       "description": "Make a realistic photo-style picture from a description.",
       "display_name": "Krea 2 Turbo",
       "execution": {
@@ -38287,7 +38301,9 @@
       "typical_seconds": 45.0
     },
     {
-      "aliases": [],
+      "aliases": [
+        "video-long"
+      ],
       "description": "Make a longer video from a description.",
       "display_name": "LTX 2.5 Long",
       "execution": {
@@ -38390,7 +38406,10 @@
       "typical_seconds": null
     },
     {
-      "aliases": [],
+      "aliases": [
+        "video",
+        "video-fast"
+      ],
       "description": "Make a video with sound from a description or picture.",
       "display_name": "LTX 2.5",
       "execution": {
@@ -38961,7 +38980,9 @@
       "typical_seconds": null
     },
     {
-      "aliases": [],
+      "aliases": [
+        "video-quality"
+      ],
       "description": "Make a video with stereo sound from a description.",
       "display_name": "MiniMax H3 T2V",
       "execution": {
