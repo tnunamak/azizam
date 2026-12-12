@@ -1373,6 +1373,24 @@
       "value": 1760
      }
     },
+    "21": {
+     "class_type": "RMBG",
+     "inputs": {
+      "background": "Alpha",
+      "background_color": "#00000000",
+      "image": [
+       "14",
+       0
+      ],
+      "invert_output": false,
+      "mask_blur": 2,
+      "mask_offset": 0,
+      "model": "RMBG-2.0",
+      "process_res": 1024,
+      "refine_foreground": true,
+      "sensitivity": 1.0
+     }
+    },
     "3": {
      "class_type": "VAELoader",
      "inputs": {
@@ -1621,6 +1639,24 @@
       "value": 768
      }
     },
+    "21": {
+     "class_type": "RMBG",
+     "inputs": {
+      "background": "Alpha",
+      "background_color": "#00000000",
+      "image": [
+       "14",
+       0
+      ],
+      "invert_output": false,
+      "mask_blur": 2,
+      "mask_offset": 0,
+      "model": "RMBG-2.0",
+      "process_res": 1024,
+      "refine_foreground": true,
+      "sensitivity": 1.0
+     }
+    },
     "3": {
      "class_type": "VAELoader",
      "inputs": {
@@ -1842,6 +1878,24 @@
      "class_type": "PrimitiveInt",
      "inputs": {
       "value": 768
+     }
+    },
+    "21": {
+     "class_type": "RMBG",
+     "inputs": {
+      "background": "Alpha",
+      "background_color": "#00000000",
+      "image": [
+       "14",
+       0
+      ],
+      "invert_output": false,
+      "mask_blur": 2,
+      "mask_offset": 0,
+      "model": "RMBG-2.0",
+      "process_res": 1024,
+      "refine_foreground": true,
+      "sensitivity": 1.0
      }
     },
     "3": {
@@ -2343,6 +2397,24 @@
       "value": 1024
      }
     },
+    "21": {
+     "class_type": "RMBG",
+     "inputs": {
+      "background": "Alpha",
+      "background_color": "#00000000",
+      "image": [
+       "14",
+       0
+      ],
+      "invert_output": false,
+      "mask_blur": 2,
+      "mask_offset": 0,
+      "model": "RMBG-2.0",
+      "process_res": 1024,
+      "refine_foreground": true,
+      "sensitivity": 1.0
+     }
+    },
     "3": {
      "class_type": "VAELoader",
      "inputs": {
@@ -2709,7 +2781,7 @@
      "inputs": {
       "filename_prefix": "ideogram-4.6",
       "images": [
-       "14",
+       "21",
        0
       ]
      }
@@ -2732,6 +2804,24 @@
      "class_type": "PrimitiveInt",
      "inputs": {
       "value": 768
+     }
+    },
+    "21": {
+     "class_type": "RMBG",
+     "inputs": {
+      "background": "Alpha",
+      "background_color": "#00000000",
+      "image": [
+       "14",
+       0
+      ],
+      "invert_output": false,
+      "mask_blur": 2,
+      "mask_offset": 0,
+      "model": "RMBG-2.0",
+      "process_res": 1024,
+      "refine_foreground": true,
+      "sensitivity": 1.0
      }
     },
     "3": {
@@ -2837,12 +2927,12 @@
   ],
   "vram_keys": [
    [
-    "ideogram-4.6",
+    "ideogram-4.6+rmbg",
     512,
     768
    ],
    [
-    "ideogram-4.6",
+    "ideogram-4.6+rmbg",
     512,
     768
    ]
@@ -3123,6 +3213,24 @@
      "class_type": "PrimitiveInt",
      "inputs": {
       "value": 768
+     }
+    },
+    "21": {
+     "class_type": "RMBG",
+     "inputs": {
+      "background": "Alpha",
+      "background_color": "#00000000",
+      "image": [
+       "14",
+       0
+      ],
+      "invert_output": false,
+      "mask_blur": 2,
+      "mask_offset": 0,
+      "model": "RMBG-2.0",
+      "process_res": 1024,
+      "refine_foreground": true,
+      "sensitivity": 1.0
      }
     },
     "3": {
