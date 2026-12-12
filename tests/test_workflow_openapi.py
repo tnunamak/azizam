@@ -65,7 +65,9 @@ class WorkflowOpenApiTests(unittest.TestCase):
         # The release ships no mesh workflow: the document is built with the owner mesh fixture, then both the live
         # registry and its snapshot are put back, so no other test on this worker sees it.
         workflows = proxy.GATEWAY_WORKFLOW_REGISTRY
-        saved_workflows, saved_snapshot = workflows.contents(), proxy.GATEWAY_REGISTRY_PROVIDER.current()
+        # A copy: ``contents()`` is the live dict, which the install below edits in place.
+        saved_workflows = (dict(workflows.contents()[0]), list(workflows.contents()[1]))
+        saved_snapshot = proxy.GATEWAY_REGISTRY_PROVIDER.current()
         patch_ = pytest.MonkeyPatch()
         try:
             install_owner_mesh(patch_)
