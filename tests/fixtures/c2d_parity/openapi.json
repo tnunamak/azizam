@@ -1412,7 +1412,7 @@
   },
   "workflows": {
     "audio.generate.ace-music-v1-flash": {
-      "bytes": 4164,
+      "bytes": 4189,
       "full": {
         "catalog_entry": {
           "aliases": [],
@@ -1527,6 +1527,7 @@
             "description": "Make a full song with vocals from a style and lyrics, up to ten minutes long.",
             "properties": {
               "duration": {
+                "default": 60,
                 "description": "Longest length in seconds. The song can end sooner.",
                 "maximum": 600,
                 "minimum": 1,
@@ -1565,7 +1566,7 @@
         "extension_ref": "#/components/schemas/WorkflowInputs_audio_generate_ace_music_v1_flash",
         "run_path": null
       },
-      "sha256": "18fed82f4ce729f2ff8e84bce4a4ddce789ec9004523992dbc2a7e7eb0b1c23f"
+      "sha256": "54c0a3c8d0805e4a409c8fe55d2f7b3723985dfca5a7d666cfc8e9f43fbfbc15"
     },
     "audio.generate.ace-step-1.5-xl-turbo": {
       "bytes": 10481,

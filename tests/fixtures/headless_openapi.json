@@ -1280,6 +1280,7 @@
         "description": "Make a full song with vocals from a style and lyrics, up to ten minutes long.",
         "properties": {
           "duration": {
+            "default": 60,
             "description": "Longest length in seconds. The song can end sooner.",
             "maximum": 600,
             "minimum": 1,

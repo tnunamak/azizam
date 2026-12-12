@@ -135,35 +135,35 @@
   "workflows": {
     "audio.generate.ace-music-v1-flash": {
       "examples": {
-        "bytes": 2966,
+        "bytes": 2959,
         "full": {
           "example_request": {
             "body": {
-              "duration": 1.0,
+              "duration": 60,
               "lyrics": "value",
               "model": "ace-music-v1-flash",
               "seed": 0,
               "tags": "value"
             },
             "content_type": "application/json",
-            "curl": "curl 'https://gateway.example.test/v1/audio/generate' \\\n  -H 'Authorization: Bearer '$AZIZAM_API_KEY \\\n  -H 'Content-Type: application/json' \\\n  -d '{\"model\":\"ace-music-v1-flash\",\"tags\":\"value\",\"lyrics\":\"value\",\"duration\":1.0,\"seed\":0}' \\\n  --output workflow-output.bin",
+            "curl": "curl 'https://gateway.example.test/v1/audio/generate' \\\n  -H 'Authorization: Bearer '$AZIZAM_API_KEY \\\n  -H 'Content-Type: application/json' \\\n  -d '{\"model\":\"ace-music-v1-flash\",\"tags\":\"value\",\"lyrics\":\"value\",\"duration\":60,\"seed\":0}' \\\n  --output workflow-output.bin",
             "files": {},
             "form": {},
-            "javascript": "import { writeFile } from 'node:fs/promises';\nconst response = await fetch(\"https://gateway.example.test/v1/audio/generate\", {\n  method: \"POST\",\n  headers: { authorization: `Bearer ${process.env.AZIZAM_API_KEY}`, 'content-type': 'application/json' },\n  body: JSON.stringify({\n  \"model\": \"ace-music-v1-flash\",\n  \"tags\": \"value\",\n  \"lyrics\": \"value\",\n  \"duration\": 1.0,\n  \"seed\": 0\n}),\n});\nif (!response.ok) throw new Error(await response.text());\nawait writeFile('workflow-output.bin', Buffer.from(await response.arrayBuffer()));",
+            "javascript": "import { writeFile } from 'node:fs/promises';\nconst response = await fetch(\"https://gateway.example.test/v1/audio/generate\", {\n  method: \"POST\",\n  headers: { authorization: `Bearer ${process.env.AZIZAM_API_KEY}`, 'content-type': 'application/json' },\n  body: JSON.stringify({\n  \"model\": \"ace-music-v1-flash\",\n  \"tags\": \"value\",\n  \"lyrics\": \"value\",\n  \"duration\": 60,\n  \"seed\": 0\n}),\n});\nif (!response.ok) throw new Error(await response.text());\nawait writeFile('workflow-output.bin', Buffer.from(await response.arrayBuffer()));",
             "method": "POST",
             "path": "/v1/audio/generate",
-            "python": "import os\nimport requests\n\nresponse = requests.request('POST', 'https://gateway.example.test/v1/audio/generate',\n    headers={'Authorization': f\"Bearer {os.environ.get('AZIZAM_API_KEY') or ''}\"},\n    json={'model': 'ace-music-v1-flash', 'tags': 'value', 'lyrics': 'value', 'duration': 1.0, 'seed': 0}, timeout=300)\nresponse.raise_for_status()\nopen('workflow-output.bin', 'wb').write(response.content)\n"
+            "python": "import os\nimport requests\n\nresponse = requests.request('POST', 'https://gateway.example.test/v1/audio/generate',\n    headers={'Authorization': f\"Bearer {os.environ.get('AZIZAM_API_KEY') or ''}\"},\n    json={'model': 'ace-music-v1-flash', 'tags': 'value', 'lyrics': 'value', 'duration': 60, 'seed': 0}, timeout=300)\nresponse.raise_for_status()\nopen('workflow-output.bin', 'wb').write(response.content)\n"
           },
           "examples": {
-            "curl": "curl 'https://gateway.example.test/v1/audio/generate' \\\n  -H 'Authorization: Bearer '$AZIZAM_API_KEY \\\n  -H 'Content-Type: application/json' \\\n  -d '{\"model\":\"ace-music-v1-flash\",\"tags\":\"value\",\"lyrics\":\"value\",\"duration\":1.0,\"seed\":0}' \\\n  --output workflow-output.bin",
-            "javascript": "import { writeFile } from 'node:fs/promises';\nconst response = await fetch(\"https://gateway.example.test/v1/audio/generate\", {\n  method: \"POST\",\n  headers: { authorization: `Bearer ${process.env.AZIZAM_API_KEY}`, 'content-type': 'application/json' },\n  body: JSON.stringify({\n  \"model\": \"ace-music-v1-flash\",\n  \"tags\": \"value\",\n  \"lyrics\": \"value\",\n  \"duration\": 1.0,\n  \"seed\": 0\n}),\n});\nif (!response.ok) throw new Error(await response.text());\nawait writeFile('workflow-output.bin', Buffer.from(await response.arrayBuffer()));",
-            "python": "import os\nimport requests\n\nresponse = requests.request('POST', 'https://gateway.example.test/v1/audio/generate',\n    headers={'Authorization': f\"Bearer {os.environ.get('AZIZAM_API_KEY') or ''}\"},\n    json={'model': 'ace-music-v1-flash', 'tags': 'value', 'lyrics': 'value', 'duration': 1.0, 'seed': 0}, timeout=300)\nresponse.raise_for_status()\nopen('workflow-output.bin', 'wb').write(response.content)\n"
+            "curl": "curl 'https://gateway.example.test/v1/audio/generate' \\\n  -H 'Authorization: Bearer '$AZIZAM_API_KEY \\\n  -H 'Content-Type: application/json' \\\n  -d '{\"model\":\"ace-music-v1-flash\",\"tags\":\"value\",\"lyrics\":\"value\",\"duration\":60,\"seed\":0}' \\\n  --output workflow-output.bin",
+            "javascript": "import { writeFile } from 'node:fs/promises';\nconst response = await fetch(\"https://gateway.example.test/v1/audio/generate\", {\n  method: \"POST\",\n  headers: { authorization: `Bearer ${process.env.AZIZAM_API_KEY}`, 'content-type': 'application/json' },\n  body: JSON.stringify({\n  \"model\": \"ace-music-v1-flash\",\n  \"tags\": \"value\",\n  \"lyrics\": \"value\",\n  \"duration\": 60,\n  \"seed\": 0\n}),\n});\nif (!response.ok) throw new Error(await response.text());\nawait writeFile('workflow-output.bin', Buffer.from(await response.arrayBuffer()));",
+            "python": "import os\nimport requests\n\nresponse = requests.request('POST', 'https://gateway.example.test/v1/audio/generate',\n    headers={'Authorization': f\"Bearer {os.environ.get('AZIZAM_API_KEY') or ''}\"},\n    json={'model': 'ace-music-v1-flash', 'tags': 'value', 'lyrics': 'value', 'duration': 60, 'seed': 0}, timeout=300)\nresponse.raise_for_status()\nopen('workflow-output.bin', 'wb').write(response.content)\n"
           }
         },
-        "sha256": "9286653511ca9f912f22aa744c606facfd5d7f941ab3637374268e1b76e7064c"
+        "sha256": "0708f8e4474eb1c73444fcaa1cd9b53a9554ee5732f98244e01b548eec4f63d5"
       },
       "row": {
-        "bytes": 9438,
+        "bytes": 9452,
         "full": {
           "aliases": [],
           "availability": {
@@ -231,25 +231,25 @@
           },
           "example_request": {
             "body": {
-              "duration": 1.0,
+              "duration": 60,
               "lyrics": "value",
               "model": "ace-music-v1-flash",
               "seed": 0,
               "tags": "value"
             },
             "content_type": "application/json",
-            "curl": "curl 'https://gateway.example.test/v1/audio/generate' \\\n  -H 'Authorization: Bearer '$AZIZAM_API_KEY \\\n  -H 'Content-Type: application/json' \\\n  -d '{\"model\":\"ace-music-v1-flash\",\"tags\":\"value\",\"lyrics\":\"value\",\"duration\":1.0,\"seed\":0}' \\\n  --output workflow-output.bin",
+            "curl": "curl 'https://gateway.example.test/v1/audio/generate' \\\n  -H 'Authorization: Bearer '$AZIZAM_API_KEY \\\n  -H 'Content-Type: application/json' \\\n  -d '{\"model\":\"ace-music-v1-flash\",\"tags\":\"value\",\"lyrics\":\"value\",\"duration\":60,\"seed\":0}' \\\n  --output workflow-output.bin",
             "files": {},
             "form": {},
-            "javascript": "import { writeFile } from 'node:fs/promises';\nconst response = await fetch(\"https://gateway.example.test/v1/audio/generate\", {\n  method: \"POST\",\n  headers: { authorization: `Bearer ${process.env.AZIZAM_API_KEY}`, 'content-type': 'application/json' },\n  body: JSON.stringify({\n  \"model\": \"ace-music-v1-flash\",\n  \"tags\": \"value\",\n  \"lyrics\": \"value\",\n  \"duration\": 1.0,\n  \"seed\": 0\n}),\n});\nif (!response.ok) throw new Error(await response.text());\nawait writeFile('workflow-output.bin', Buffer.from(await response.arrayBuffer()));",
+            "javascript": "import { writeFile } from 'node:fs/promises';\nconst response = await fetch(\"https://gateway.example.test/v1/audio/generate\", {\n  method: \"POST\",\n  headers: { authorization: `Bearer ${process.env.AZIZAM_API_KEY}`, 'content-type': 'application/json' },\n  body: JSON.stringify({\n  \"model\": \"ace-music-v1-flash\",\n  \"tags\": \"value\",\n  \"lyrics\": \"value\",\n  \"duration\": 60,\n  \"seed\": 0\n}),\n});\nif (!response.ok) throw new Error(await response.text());\nawait writeFile('workflow-output.bin', Buffer.from(await response.arrayBuffer()));",
             "method": "POST",
             "path": "/v1/audio/generate",
-            "python": "import os\nimport requests\n\nresponse = requests.request('POST', 'https://gateway.example.test/v1/audio/generate',\n    headers={'Authorization': f\"Bearer {os.environ.get('AZIZAM_API_KEY') or ''}\"},\n    json={'model': 'ace-music-v1-flash', 'tags': 'value', 'lyrics': 'value', 'duration': 1.0, 'seed': 0}, timeout=300)\nresponse.raise_for_status()\nopen('workflow-output.bin', 'wb').write(response.content)\n"
+            "python": "import os\nimport requests\n\nresponse = requests.request('POST', 'https://gateway.example.test/v1/audio/generate',\n    headers={'Authorization': f\"Bearer {os.environ.get('AZIZAM_API_KEY') or ''}\"},\n    json={'model': 'ace-music-v1-flash', 'tags': 'value', 'lyrics': 'value', 'duration': 60, 'seed': 0}, timeout=300)\nresponse.raise_for_status()\nopen('workflow-output.bin', 'wb').write(response.content)\n"
           },
           "examples": {
-            "curl": "curl 'https://gateway.example.test/v1/audio/generate' \\\n  -H 'Authorization: Bearer '$AZIZAM_API_KEY \\\n  -H 'Content-Type: application/json' \\\n  -d '{\"model\":\"ace-music-v1-flash\",\"tags\":\"value\",\"lyrics\":\"value\",\"duration\":1.0,\"seed\":0}' \\\n  --output workflow-output.bin",
-            "javascript": "import { writeFile } from 'node:fs/promises';\nconst response = await fetch(\"https://gateway.example.test/v1/audio/generate\", {\n  method: \"POST\",\n  headers: { authorization: `Bearer ${process.env.AZIZAM_API_KEY}`, 'content-type': 'application/json' },\n  body: JSON.stringify({\n  \"model\": \"ace-music-v1-flash\",\n  \"tags\": \"value\",\n  \"lyrics\": \"value\",\n  \"duration\": 1.0,\n  \"seed\": 0\n}),\n});\nif (!response.ok) throw new Error(await response.text());\nawait writeFile('workflow-output.bin', Buffer.from(await response.arrayBuffer()));",
-            "python": "import os\nimport requests\n\nresponse = requests.request('POST', 'https://gateway.example.test/v1/audio/generate',\n    headers={'Authorization': f\"Bearer {os.environ.get('AZIZAM_API_KEY') or ''}\"},\n    json={'model': 'ace-music-v1-flash', 'tags': 'value', 'lyrics': 'value', 'duration': 1.0, 'seed': 0}, timeout=300)\nresponse.raise_for_status()\nopen('workflow-output.bin', 'wb').write(response.content)\n"
+            "curl": "curl 'https://gateway.example.test/v1/audio/generate' \\\n  -H 'Authorization: Bearer '$AZIZAM_API_KEY \\\n  -H 'Content-Type: application/json' \\\n  -d '{\"model\":\"ace-music-v1-flash\",\"tags\":\"value\",\"lyrics\":\"value\",\"duration\":60,\"seed\":0}' \\\n  --output workflow-output.bin",
+            "javascript": "import { writeFile } from 'node:fs/promises';\nconst response = await fetch(\"https://gateway.example.test/v1/audio/generate\", {\n  method: \"POST\",\n  headers: { authorization: `Bearer ${process.env.AZIZAM_API_KEY}`, 'content-type': 'application/json' },\n  body: JSON.stringify({\n  \"model\": \"ace-music-v1-flash\",\n  \"tags\": \"value\",\n  \"lyrics\": \"value\",\n  \"duration\": 60,\n  \"seed\": 0\n}),\n});\nif (!response.ok) throw new Error(await response.text());\nawait writeFile('workflow-output.bin', Buffer.from(await response.arrayBuffer()));",
+            "python": "import os\nimport requests\n\nresponse = requests.request('POST', 'https://gateway.example.test/v1/audio/generate',\n    headers={'Authorization': f\"Bearer {os.environ.get('AZIZAM_API_KEY') or ''}\"},\n    json={'model': 'ace-music-v1-flash', 'tags': 'value', 'lyrics': 'value', 'duration': 60, 'seed': 0}, timeout=300)\nresponse.raise_for_status()\nopen('workflow-output.bin', 'wb').write(response.content)\n"
           },
           "id": "audio.generate.ace-music-v1-flash",
           "inputs": [
@@ -280,6 +280,7 @@
             {
               "accepted": true,
               "applies": "Request body",
+              "default": 60,
               "description": "Longest length in seconds. The song can end sooner.",
               "help": "Longest length in seconds. The song can end sooner.",
               "ignored": false,
@@ -417,7 +418,7 @@
           "try_url": "/try/?workflow=audio.generate.ace-music-v1-flash",
           "typical_seconds": 30
         },
-        "sha256": "92278e3193e15936c19d3c1778121e08618aa0d8801580c3e8313f26dfb47b69"
+        "sha256": "a17ac963b6d43d7dd5da945b49ce91fa6c12a5db83138316c999ed57c396ce39"
       }
     },
     "audio.generate.ace-step-1.5-xl-turbo": {
