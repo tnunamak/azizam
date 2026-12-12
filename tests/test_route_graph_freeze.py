@@ -220,5 +220,7 @@ def test_the_openapi_document_is_unchanged(monkeypatch) -> None:
         # its music alias now targets ACE Music V1 Flash. Before this change the digest was
         # 2aa9b2fb9fd4acd828d786acfdf0b06c0880d6864bb6c6ff60379e1d13d78c9d, with that entry open.
         assert route_graph.openapi_digest(proxy.app) == "cd42287cf0d5d92333fe8e5028b967c35112b45255c1656fed40036fef884d0a"
+    # Re-captured 2026-12-11: the frozen digest moved from a8de91f3... to 1c0ca46d... in commit 37c671b1f, which changed the
+    # Ideogram 4.6 width and height help text that this document publishes. The reduced-set assertion above is unchanged.
     proxy.app.openapi_schema = None
     assert route_graph.openapi_digest(proxy.app) == _frozen()["openapi_sha256"]
