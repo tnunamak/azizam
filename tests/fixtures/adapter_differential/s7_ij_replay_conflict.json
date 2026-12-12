@@ -465,7 +465,6 @@
             "request_hash": "0a7fd23a0e5148948ae2f258a77104660bfb1004feeb606e94603fabbd1cb3b4",
             "requested_model": "krea2-turbo",
             "response_format": "url",
-            "size": "1024x1024",
             "started_at": "<time>"
           },
           "owner_key_hash": "app:app_test",

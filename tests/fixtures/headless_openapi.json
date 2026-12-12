@@ -1571,7 +1571,8 @@
             "description": "Height in pixels, in steps of 16. The default, with the width, is the official 2:3 portrait, about 2 megapixels.",
             "maximum": 2048,
             "minimum": 256,
-            "type": "integer"
+            "type": "integer",
+            "x-azizam-step": 16
           },
           "prompt": {
             "description": "Describe the picture you want. Put any words to show in quotes.",
@@ -1587,7 +1588,8 @@
             "description": "Width in pixels, in steps of 16. The default, with the height, is the official 2:3 portrait, about 2 megapixels.",
             "maximum": 2048,
             "minimum": 256,
-            "type": "integer"
+            "type": "integer",
+            "x-azizam-step": 16
           }
         },
         "required": [

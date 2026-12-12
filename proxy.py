@@ -440,6 +440,7 @@ from gateway.manifests import (
     bind_backend_request,
     load_workflow_manifest,
     manifest_identity,
+    validate_input_value,
     validate_inputs,
 )
 from gateway import video_controls
@@ -6862,6 +6863,45 @@ def _image_route_default_size(manifest: Mapping[str, Any] | None) -> str:
     return "1024x1024"
 
 
+def _image_size_grid(manifest: Mapping[str, Any] | None) -> dict[str, Mapping[str, Any]]:
+    """The width and height specs that declare a step, by name: the grid a picture's size has to sit on."""
+    inputs = (manifest or {}).get("inputs") or {}
+    return {
+        name: inputs[name] for name in ("width", "height")
+        if isinstance(inputs.get(name), Mapping) and inputs[name].get("step") is not None
+    }
+
+
+def _image_route_size(manifest: Mapping[str, Any] | None, requested: Any) -> Any:
+    """The size a picture is made at. A request that names none, or "auto", takes the size the manifest declares. Any
+    other value goes to the grid check as it was sent, so a number is refused on a picture with a grid, zero included. A
+    picture with no grid never reads a size that is not text, so a number there takes the declared size."""
+    if requested in (None, "", "auto"):
+        return _image_route_default_size(manifest)
+    if not isinstance(requested, str) and not _image_size_grid(manifest):
+        return _image_route_default_size(manifest)
+    return requested
+
+
+def _image_size_grid_problem(manifest: Mapping[str, Any] | None, size: Any) -> str | None:
+    """Why ``size`` is off the grid (``step``) the manifest declares for its width or height, or None. Minimum and maximum
+    stay unchecked here: enforcing them would change every picture route, not only the one this declares them for."""
+    stepped = _image_size_grid(manifest)
+    if not stepped:
+        return None
+    if not isinstance(size, str):
+        return f"size must be text such as {_image_route_default_size(manifest)}, or auto"
+    width, height = parse_size(size)
+    for name, value in (("width", width), ("height", height)):
+        if name in stepped:
+            spec = stepped[name]
+            reason = validate_input_value(
+                name, value, {"type": "integer", "step": spec["step"], "offset": spec.get("offset", 0)})
+            if reason is not None:
+                return reason
+    return None
+
+
 def _image_size_adjustment_header(requested: Any, effective: str) -> str | None:
     requested_size = str(requested or "").strip()
     if not requested_size:
@@ -9457,7 +9497,11 @@ async def proxy_graph_image_request(
         closed = _closed_workflow_decision(str(manifest.get("id") or ""))
         if closed is not None:
             return _policy_denied_response(closed)
-    size = requested_size or _image_route_default_size(manifest)
+    size = _image_route_size(manifest, requested_size)
+    size_problem = _image_size_grid_problem(manifest, size)
+    if size_problem is not None:
+        _record_image_input(receipt, "size", rejected_reason="invalid_dimensions")
+        return _image_input_refusal(size_problem, param="size", code="invalid_value")
     gateway_binding = _gateway_image_generate_binding(manifest)
     if gateway_binding is not None:
         # The description lists the roles and the role registry holds their code; a role missing from either never runs.
@@ -24810,15 +24854,18 @@ def _safe_image_media_job_metadata(
         n_value = int(body.get("n", 1))
     except (TypeError, ValueError):
         n_value = 1
-    return {
+    metadata = {
         "mode": "async_image_generation",
         "request_hash": request_hash,
         "idempotency": idempotency,
         "requested_model": str(body.get("model", _image_default_model()))[:160],
-        "size": str(body.get("size", "1024x1024"))[:32],
         "n": max(1, min(n_value, 10)),
         "response_format": "url",
     }
+    # Written only when the caller sent a size. Without one the route makes the manifest's declared size, not a 1024 square.
+    if body.get("size") is not None:
+        metadata["size"] = str(body["size"])[:32]
+    return metadata
 
 
 def _image_media_job_client_payload(
@@ -27557,6 +27604,13 @@ async def gateway_image_generations_media_job(request: Request):
     )
     if target_decision is not None and target_decision.denied:
         response = _policy_denied_response(target_decision)
+        await run_receipt_write(finish_image_route_receipt, receipt, response)
+        return response
+
+    size_problem = _image_size_grid_problem(manifest, _image_route_size(manifest, body.get("size")))
+    if size_problem is not None:
+        _record_image_input(receipt, "size", rejected_reason="invalid_dimensions")
+        response = _image_input_refusal(size_problem, param="size", code="invalid_value")
         await run_receipt_write(finish_image_route_receipt, receipt, response)
         return response
 

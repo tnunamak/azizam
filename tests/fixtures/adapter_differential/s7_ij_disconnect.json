@@ -282,8 +282,7 @@
             "n": 1,
             "request_hash": "<random-hash>",
             "requested_model": "krea2-turbo",
-            "response_format": "url",
-            "size": "1024x1024"
+            "response_format": "url"
           },
           "owner_key_hash": "app:app_test",
           "owner_scope": "app:app_test",
@@ -347,8 +346,7 @@
             "n": 1,
             "request_hash": "<random-hash>",
             "requested_model": "krea2-turbo",
-            "response_format": "url",
-            "size": "1024x1024"
+            "response_format": "url"
           },
           "owner_key_hash": "app:app_test",
           "owner_scope": "app:app_test",

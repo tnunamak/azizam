@@ -115,6 +115,14 @@ def _request(scenario: str, name: str) -> tuple[str, dict]:
             fields["background"] = "transparent"
         if scenario == "generate-noseed":
             fields["size"] = "1024x1024"
+        if scenario == "generate-auto-size":
+            fields["size"] = "auto"
+        if scenario == "generate-off-grid":
+            fields["size"] = "1000x1760"
+        if scenario == "generate-numeric-size":
+            fields["size"] = 1024
+        if scenario == "generate-square":
+            fields["size"] = "1024x1024"
         if scenario == "generate-batch-input":
             extension["batch_size"] = 2
         fields["extensions"] = {NAMESPACE: extension}
@@ -281,3 +289,77 @@ def test_a_picture_without_a_size_takes_the_size_its_manifest_declares():
     assert proxy._image_route_default_size(MANIFESTS["ideogram-4.6"]) == "1184x1760"
     assert proxy._image_route_default_size(MANIFESTS["krea2-turbo"]) == "1024x1024"
     assert proxy._image_route_default_size(None) == "1024x1024"
+
+
+def test_an_auto_size_takes_the_size_its_manifest_declares(tmp_path):
+    # "auto" leaves the size to the route. For Ideogram that is the declared 2:3 portrait, 1184 by 1760.
+    run = observe(tmp_path, "generate-auto-size", "ideogram-4.6", 1)
+    assert run["status"] == [200]
+    graph = run["graphs"][0]
+    assert (graph["19"]["inputs"]["value"], graph["20"]["inputs"]["value"]) == (1184, 1760)
+
+
+def test_a_size_off_the_declared_grid_is_refused_before_the_engine_runs(tmp_path):
+    # Ideogram renders on a grid of 16: a picture 1000 wide comes back 992 wide. The request is refused, not run.
+    run = observe(tmp_path, "generate-off-grid", "ideogram-4.6", 1)
+    assert run["status"] == [400]
+    assert run["graphs"] == []
+
+
+JOB_PATH = "/gateway/v1/media/jobs/image-generations"
+
+
+def _refused(tmp_path: Path, path: str, body: dict) -> tuple[int, dict]:
+    """The status and error object of one picture request the route refuses; the engine is never reached."""
+    with GatewayRig("image-graph-golden-refusal", tmp_path) as rig:
+        base._comfy(rig, comfy_exchanges(views=[(base._png(), "image/png")], history=_history("ideogram-4.6"), strict=False))
+        response = asyncio.run(rig.call("POST", path, label="refused size", json_body=body))
+    assert response is not None
+    return response.status_code, response.json()["error"]
+
+
+@pytest.mark.parametrize("path", [GEN, JOB_PATH], ids=["picture", "job"])
+def test_a_size_off_the_declared_grid_is_refused_with_a_code_and_the_size_parameter(tmp_path, path):
+    # Both picture routes answer like the other parameter refusals: code invalid_value, naming param size.
+    _, call = _request("generate-off-grid", "ideogram-4.6")
+    status, error = _refused(tmp_path, path, call["json_body"])
+    assert status == 400
+    assert (error["code"], error["param"]) == ("invalid_value", "size")
+    assert "16" in error["message"]
+
+
+@pytest.mark.parametrize("size", [0, 1024], ids=["zero", "number"])
+@pytest.mark.parametrize("path", [GEN, JOB_PATH], ids=["picture", "job"])
+def test_a_number_sent_as_a_size_is_refused_on_a_stepped_picture_on_both_routes(tmp_path, path, size):
+    # Zero is a number too. It used to fall back to the declared size, so the grid check never saw it.
+    _, call = _request("generate-off-grid", "ideogram-4.6")
+    status, error = _refused(tmp_path, path, {**call["json_body"], "size": size})
+    assert status == 400
+    assert (error["code"], error["param"]) == ("invalid_value", "size")
+    assert "text" in error["message"]
+
+
+def test_a_number_sent_as_a_size_on_a_picture_with_no_grid_is_made_at_its_declared_size(tmp_path):
+    # Krea 2 Turbo declares no step, so it never reads a size that is not text. The number is unreadable, and the picture
+    # is made at the size its manifest declares, as it is when no size is sent. The route used to pass the number on to
+    # the size parser, which raised, and the request failed with a server error.
+    numeric = observe(tmp_path, "generate-numeric-size", "krea2-turbo", 1)
+    square = observe(tmp_path, "generate-square", "krea2-turbo", 2)
+    assert square["status"] == [200]
+    assert numeric["status"] == [200]
+    assert numeric["graphs"] == square["graphs"]
+
+
+def test_a_number_sent_as_a_size_is_refused_on_a_stepped_picture_and_passes_on_the_rest():
+    # Sizes are text. A stepped picture refuses a number and names the text form to send. A picture that declares no
+    # step is never read for a size, so a number there cannot fail the request.
+    assert proxy._image_size_grid_problem(MANIFESTS["ideogram-4.6"], 1024) == "size must be text such as 1184x1760, or auto"
+    assert proxy._image_size_grid_problem({"inputs": {"width": {"default": 1024}, "height": {"default": 1024}}}, 1024) is None
+    assert proxy._image_size_grid_problem(None, "1000x1000") is None
+
+
+def test_the_job_metadata_names_only_a_size_the_caller_sent():
+    # The job does not know the manifest's default size, so it must not write one down as if the caller had sent it.
+    assert "size" not in proxy._safe_image_media_job_metadata(body={"prompt": "a lighthouse"}, request_hash="h", idempotency="request")
+    sized = proxy._safe_image_media_job_metadata(body={"size": "512x768"}, request_hash="h", idempotency="request")
+    assert sized["size"] == "512x768"

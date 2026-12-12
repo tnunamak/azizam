@@ -224,5 +224,7 @@ def test_the_openapi_document_is_unchanged(monkeypatch) -> None:
     # Ideogram 4.6 width and height help text that this document publishes. The reduced-set assertion above is unchanged.
     # Re-captured 2026-12-11: the frozen digest moved from 1c0ca46d... to 73202a89... in commit 491cbcb82, which makes the
     # ACE Flash duration default 60; the document publishes that default on the duration input.
+    # Re-captured 2026-12-11: the frozen digest moved from 73202a89... to 9e05922b... because the Ideogram 4.6 width and height
+    # inputs declare a step of 16 pixels; the document publishes that step on both inputs as x-azizam-step.
     proxy.app.openapi_schema = None
     assert route_graph.openapi_digest(proxy.app) == _frozen()["openapi_sha256"]

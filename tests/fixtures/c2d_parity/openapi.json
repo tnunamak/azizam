@@ -2684,7 +2684,7 @@
       "sha256": "500927fdac6555c16ce426a4827c05d55c97834a1631694235ab500e513d10ab"
     },
     "image.generate.ideogram-4.6": {
-      "bytes": 4640,
+      "bytes": 4702,
       "full": {
         "catalog_entry": {
           "aliases": [],
@@ -2830,7 +2830,8 @@
                 "description": "Height in pixels, in steps of 16. The default, with the width, is the official 2:3 portrait, about 2 megapixels.",
                 "maximum": 2048,
                 "minimum": 256,
-                "type": "integer"
+                "type": "integer",
+                "x-azizam-step": 16
               },
               "prompt": {
                 "description": "Describe the picture you want. Put any words to show in quotes.",
@@ -2846,7 +2847,8 @@
                 "description": "Width in pixels, in steps of 16. The default, with the height, is the official 2:3 portrait, about 2 megapixels.",
                 "maximum": 2048,
                 "minimum": 256,
-                "type": "integer"
+                "type": "integer",
+                "x-azizam-step": 16
               }
             },
             "required": [
@@ -2861,7 +2863,7 @@
         "extension_ref": "#/components/schemas/WorkflowInputs_image_generate_ideogram_4_6",
         "run_path": null
       },
-      "sha256": "981b36bb983a431c8a52a6d0ae60eed80815a388c798c45097910d673d846cd9"
+      "sha256": "343cd60556e290b9a4208b9019d5296b12c9b838527920ea3ed6e14a7939821a"
     },
     "image.generate.krea2-turbo": {
       "bytes": 9192,

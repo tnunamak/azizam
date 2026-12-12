@@ -43,10 +43,10 @@
       "response": {
         "body": {
           "kind": "json",
-          "text": "{\"accepted_at\":\"<time>\",\"queued_at\":\"<time>\",\"started_at\":\"<time>\",\"first_output_at\":null,\"finished_at\":\"<time>\",\"error_code\":\"upstream_error\",\"error_category\":\"upstream\",\"retryable\":true,\"upstream_http_status\":502,\"attempt_number\":1,\"queue_position\":null,\"last_healthy_at\":null,\"api_key_name\":\"test-app\",\"app_id\":\"app_test\",\"app_profile\":\"plan_everything\",\"assets\":[],\"backend\":\"comfyui\",\"cancel_requested\":false,\"created_at\":\"<time>\",\"error\":\"Media generation failed (upstream HTTP 502).\",\"intent\":\"image.generate\",\"job_id\":\"<job:1>\",\"metadata\":{\"idempotency\":\"request\",\"last_http_status\":502,\"mode\":\"async_image_generation\",\"n\":1,\"request_hash\":\"<random-hash>\",\"requested_model\":\"krea2-turbo\",\"response_format\":\"url\",\"size\":\"1024x1024\",\"started_at\":\"<time>\"},\"parent_request_id\":\"<req:1>\",\"previous_attempts\":[],\"progress\":5,\"request_id\":\"<req:1>\",\"status\":\"failed\",\"updated_at\":\"<time>\",\"workflow\":\"image.generate.krea2-turbo\",\"asset_url_ttl_s\":3600}"
+          "text": "{\"accepted_at\":\"<time>\",\"queued_at\":\"<time>\",\"started_at\":\"<time>\",\"first_output_at\":null,\"finished_at\":\"<time>\",\"error_code\":\"upstream_error\",\"error_category\":\"upstream\",\"retryable\":true,\"upstream_http_status\":502,\"attempt_number\":1,\"queue_position\":null,\"last_healthy_at\":null,\"api_key_name\":\"test-app\",\"app_id\":\"app_test\",\"app_profile\":\"plan_everything\",\"assets\":[],\"backend\":\"comfyui\",\"cancel_requested\":false,\"created_at\":\"<time>\",\"error\":\"Media generation failed (upstream HTTP 502).\",\"intent\":\"image.generate\",\"job_id\":\"<job:1>\",\"metadata\":{\"idempotency\":\"request\",\"last_http_status\":502,\"mode\":\"async_image_generation\",\"n\":1,\"request_hash\":\"<random-hash>\",\"requested_model\":\"krea2-turbo\",\"response_format\":\"url\",\"started_at\":\"<time>\"},\"parent_request_id\":\"<req:1>\",\"previous_attempts\":[],\"progress\":5,\"request_id\":\"<req:1>\",\"status\":\"failed\",\"updated_at\":\"<time>\",\"workflow\":\"image.generate.krea2-turbo\",\"asset_url_ttl_s\":3600}"
         },
         "headers": {
-          "content-length": "<954 after normalisation>",
+          "content-length": "<935 after normalisation>",
           "content-type": "application/json"
         },
         "status": 200
@@ -417,7 +417,6 @@
             "request_hash": "<random-hash>",
             "requested_model": "krea2-turbo",
             "response_format": "url",
-            "size": "1024x1024",
             "started_at": "<time>"
           },
           "owner_key_hash": "app:app_test",

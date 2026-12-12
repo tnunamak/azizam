@@ -26,6 +26,7 @@ inputs:
     type: integer
     minimum: 256
     maximum: 2048
+    step: 16
     default: 1184
   height:
     label: height
@@ -33,6 +34,7 @@ inputs:
     type: integer
     minimum: 256
     maximum: 2048
+    step: 16
     default: 1760
   seed:
     label: variation number
