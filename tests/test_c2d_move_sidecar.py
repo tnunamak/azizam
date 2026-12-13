@@ -22,7 +22,7 @@ def test_resolution_choices_drive_http_admission(monkeypatch):
     from unittest.mock import AsyncMock
     monkeypatch.setattr(sidecar.Pixal3DService, 'generate', AsyncMock(return_value=b'glb'))
     bindings = {**sidecar.BINDINGS, 'resolutions': [64]}
-    app = sidecar.create_app('http://engine.test', prompt={}, bindings=bindings)
+    app = sidecar.create_app('http://engine.test', prompt=sidecar.load_prompt(), bindings=bindings)
     async def run():
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as client:
             allowed = await client.post('/generate', files={'image': ('x.png', b'picture')}, data={'resolution': '64'})

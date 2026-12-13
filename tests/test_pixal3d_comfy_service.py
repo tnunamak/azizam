@@ -117,6 +117,92 @@ def test_load_prompt_rejects_a_non_object_workflow_at_load_time(tmp_path) -> Non
         svc.load_prompt(path)
 
 
+@pytest.mark.parametrize("role", ["image", "resolution", "output"])
+def test_a_missing_binding_node_is_rejected_before_comfyui_is_contacted(role: str) -> None:
+    prompt = svc.load_prompt()
+    node_id = svc.BINDINGS[role]["node"]
+    del prompt[node_id]
+
+    def unexpected_client() -> httpx.AsyncClient:
+        pytest.fail("A configuration error must not create an upstream client")
+
+    with pytest.raises(ValueError) as error:
+        svc.create_app("http://comfy.test", prompt=prompt, client_factory=unexpected_client)
+    assert role in str(error.value)
+    assert "missing workflow node" in str(error.value)
+    assert repr(node_id) in str(error.value)
+
+
+@pytest.mark.parametrize("node", [None, {"inputs": []}, {"class_type": "LoadImage"}])
+def test_a_bound_node_requires_an_inputs_object(node) -> None:
+    prompt = svc.load_prompt()
+    prompt[svc.LOAD_IMAGE_NODE] = node
+    with pytest.raises(ValueError) as error:
+        svc.create_app("http://comfy.test", prompt=prompt)
+    assert "image binding" in str(error.value)
+    assert repr(svc.LOAD_IMAGE_NODE) in str(error.value)
+    assert "inputs object" in str(error.value)
+
+
+@pytest.mark.parametrize("resolutions", [[], "768", [True], [0]])
+def test_bad_injected_resolution_lists_are_rejected_at_construction(resolutions) -> None:
+    bindings = {**svc.BINDINGS, "resolutions": resolutions}
+    with pytest.raises(ValueError, match="invalid resolutions"):
+        svc.create_app("http://comfy.test", bindings=bindings)
+
+
+def test_matching_renumbered_nodes_serve_the_glb_from_the_bound_output() -> None:
+    bindings = {
+        "image": {"node": "501", "input": "filename"},
+        "resolution": {"node": "502", "input": "size"},
+        "output": {"node": "503", "input": "prefix"},
+        "resolutions": [768],
+        "seed": {"class_type": "Sampler", "input": "seed"},
+    }
+    prompt = {
+        "501": {"class_type": "LoadImage", "inputs": {"filename": "original.png"}},
+        "502": {"class_type": "Upsample", "inputs": {"size": 512}},
+        "503": {"class_type": "Save3D", "inputs": {"prefix": "original"}},
+        "504": {"class_type": "Sampler", "inputs": {"seed": 0}},
+    }
+    calls = []
+
+    def upstream(request: httpx.Request) -> httpx.Response:
+        method_path = request.method, request.url.path
+        calls.append(method_path)
+        if method_path == ("GET", "/queue"):
+            return httpx.Response(200, json=IDLE)
+        if method_path == ("POST", "/upload/image"):
+            assert b"renumbered-image" in request.content
+            return httpx.Response(200, json={"name": "stored.png"})
+        if method_path == ("POST", "/prompt"):
+            submitted = json.loads(request.content)["prompt"]
+            assert submitted["501"]["inputs"]["filename"] == "stored.png"
+            assert submitted["502"]["inputs"]["size"] == 768
+            assert submitted["503"]["inputs"]["prefix"].startswith("pixal3d/")
+            assert submitted["504"]["inputs"]["seed"] == 7
+            return httpx.Response(200, json={"prompt_id": "renumbered"})
+        if method_path == ("GET", "/history/renumbered"):
+            return httpx.Response(200, json={"renumbered": {"outputs": {
+                svc.OUTPUT_NODE: {"3d": [{"filename": "wrong.glb"}]},
+                "503": {"3d": [{"filename": "bound.glb"}]},
+            }}})
+        if method_path == ("GET", "/view"):
+            assert request.url.params["filename"] == "bound.glb"
+            return httpx.Response(200, content=GLB)
+        pytest.fail(f"Unexpected request: {method_path}")
+
+    app = svc.create_app("http://comfy.test", prompt=prompt, bindings=bindings,
+                         client_factory=lambda: httpx.AsyncClient(transport=httpx.MockTransport(upstream)))
+    assert calls == []
+    response = post(app, {"seed": "7", "resolution": "768"}, image=b"renumbered-image")
+    assert (response.status_code, response.headers["content-type"], response.content) == (
+        200, "model/gltf-binary", GLB)
+    assert calls == [("GET", "/queue"), ("POST", "/upload/image"), ("POST", "/prompt"),
+                     ("GET", "/history/renumbered"), ("GET", "/view")]
+    assert prompt["501"]["inputs"]["filename"] == "original.png"
+
+
 def test_the_shipped_prompt_has_the_nodes_the_service_patches_and_no_local_paths() -> None:
     prompt = svc.load_prompt()
     assert prompt[svc.LOAD_IMAGE_NODE]["class_type"] == "LoadImage"
@@ -236,7 +322,7 @@ def test_timeout_does_not_interrupt_the_next_clients_prompt(caplog) -> None:
             return httpx.Response(200, json={})
 
         async with httpx.AsyncClient(transport=HandlerTransport(upstream)) as client:
-            service = svc.Pixal3DService("http://comfy.test", {}, lambda: client)
+            service = svc.Pixal3DService("http://comfy.test", svc.load_prompt(), lambda: client)
             await service._cancel_prompt(client, "p1")
         assert running == "other" and interrupted == []
 
@@ -299,7 +385,7 @@ def test_cleanup_does_not_swallow_caller_cancellation() -> None:
             await asyncio.Event().wait()
 
         async with httpx.AsyncClient(transport=HandlerTransport(upstream)) as client:
-            service = svc.Pixal3DService("http://comfy.test", {}, lambda: client)
+            service = svc.Pixal3DService("http://comfy.test", svc.load_prompt(), lambda: client)
             task = asyncio.create_task(service._cancel_prompt(client, "p1"))
             await entered.wait()
             task.cancel()
