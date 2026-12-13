@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import json
 from gateway.compat import get_env
-from gateway.sqlite_startup import connect, connect_readonly, is_corruption, store_startup
+from gateway.sqlite_startup import check_quarantine_pending, connect, connect_readonly, is_corruption, lock_path, store_startup
 import shutil
 import sqlite3
 import time
@@ -161,9 +161,12 @@ def init_db(path: Path = DB_PATH) -> None:
     with store_startup(path, full_check=marker.exists()):
         marker.unlink(missing_ok=True)
         from gateway import private_io
+        new_store = not path.exists() or path.stat().st_size == 0
         private_io.prepare_private_database(path)
         conn = sqlite3.connect(str(path), timeout=5.0)
         try:
+            if new_store:
+                conn.execute("PRAGMA auto_vacuum=INCREMENTAL")
             _apply_pragmas(conn)
             _exec_schema(conn)
         finally:
@@ -732,6 +735,64 @@ def prune_old(conn: Optional[sqlite3.Connection] = None, *, now: Optional[int] =
         return _run(conn)
     with reader(DB_PATH) as c:
         return _run(c)
+
+
+def reclaim_pruned_pages(conn: sqlite3.Connection) -> int:
+    """Reclaim a small batch without waiting for another SQLite writer."""
+    if conn.in_transaction:
+        return 0
+    busy_ms = conn.execute("PRAGMA busy_timeout").fetchone()[0]
+    try:
+        conn.execute("PRAGMA busy_timeout=0")
+        if conn.execute("PRAGMA auto_vacuum").fetchone()[0] != 2:
+            return 0
+        before = conn.execute("PRAGMA freelist_count").fetchone()[0]
+        if not before:
+            return 0
+        conn.execute("PRAGMA incremental_vacuum(128)").fetchall()
+        after = conn.execute("PRAGMA freelist_count").fetchone()[0]
+        # In WAL mode, main.db can shrink only as readers release the old pages.
+        # PASSIVE never waits for readers or asks them to end their transactions.
+        conn.execute("PRAGMA wal_checkpoint(PASSIVE)").fetchall()
+        return max(0, before - after)
+    except sqlite3.OperationalError as error:
+        if ((getattr(error, "sqlite_errorcode", 0) or 0) & 0xff) in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+            return 0
+        raise
+    finally:
+        conn.execute(f"PRAGMA busy_timeout={busy_ms}")
+
+
+def compact_offline(path: Path) -> dict[str, int]:
+    """Owner-run only. Refuse instead of waiting for a gateway using the file."""
+    import fcntl
+    import os
+
+    path = path.resolve(strict=True)
+    if not path.is_file() or path.stat().st_size == 0:
+        raise ValueError("metrics database does not exist")
+    lock = os.open(lock_path(path), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise ValueError("metrics database is in use; stop the gateway first") from error
+        check_quarantine_pending(path)
+        conn = sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, timeout=0)
+        try:
+            tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+            if not {"samples", "samples_1min", "samples_1hour"} <= tables:
+                raise ValueError("not an Azizam metrics database")
+            before = conn.execute("PRAGMA page_count").fetchone()[0]
+            conn.execute("PRAGMA auto_vacuum=INCREMENTAL")
+            conn.execute("VACUUM")
+            after = conn.execute("PRAGMA page_count").fetchone()[0]
+            pending, _, _ = conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+            return {"before_pages": before, "after_pages": after, "checkpoint_pending": pending}
+        finally:
+            conn.close()
+    finally:
+        os.close(lock)
 
 
 def disk_avail_bytes(path: Path = DB_PATH) -> int:

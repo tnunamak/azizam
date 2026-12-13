@@ -1,0 +1,20 @@
+#!/usr/bin/env python3
+"""Owner-only compaction for an offline Azizam metrics database."""
+import argparse
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import metrics_store
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--db", type=Path, required=True)
+args = parser.parse_args()
+try:
+    result = metrics_store.compact_offline(args.db)
+except (OSError, ValueError) as error:
+    parser.exit(1, f"{error}\n")
+print(json.dumps(result, sort_keys=True))
+if result["checkpoint_pending"]:
+    parser.exit(1, "Checkpoint pending; retry with all database users stopped.\n")

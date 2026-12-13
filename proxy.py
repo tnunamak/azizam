@@ -143,7 +143,7 @@ from gateway.engine_protocol.types import ResultContext
 from gateway.workflow_runtime_types import (
     IDEMPOTENCY_CONFLICT, SERVICE_DISABLED, SERVICE_NOT_ADMITTING, SERVICE_REASONS, JobDeleteConflict, JobNotFound, MediaRef,
     ResultUnavailable, RunRefused)
-from gateway import chat_asset_refs, media_input_assets, media_input_leases, media_inputs
+from gateway import chat_asset_refs, generated_media_retention, media_input_assets, media_input_leases, media_inputs
 from gateway.outbound_request import backend_request_headers, backend_query_string, canonical_native_path
 from gateway import decisions_api, decision_provider_execution
 from gateway import model_routes, subscription_api, subscription_execution, subscription_kinds, subscription_oauth, subscription_store
@@ -8241,7 +8241,7 @@ def _store_asset_bytes(
     target = IMAGE_CACHE_DIR / f"{digest}{suffix}"
     with prompt_metadata_migration.CACHE_MUTATION_LOCK:
         if not target.exists():
-            private_io.atomic_write_bytes(target, content)
+            generated_media_retention.write_asset(IMAGE_CACHE_DIR, target.name, content)
         _record_asset_owner(asset_id, owner_key_hash)
         person_id = (getattr(delivery, "person_id", None) or getattr(decision, "person_id", None)) if maker_person_id is _CURRENT_MAKER else maker_person_id
         metadata_sidecar = _read_asset_metadata(asset_id)
@@ -30302,6 +30302,9 @@ class _PreparedAudioGeneration:
     suffix: str = dataclasses.field(init=False)
     selected_name: str = dataclasses.field(init=False)
     assets: list[dict[str, Any]] = dataclasses.field(init=False)
+    spill_root: Path | None = dataclasses.field(init=False, default=None)
+    spill_nonce: str | None = dataclasses.field(init=False, default=None)
+    spill_result: tuple[dict[str, Any], str, int] | None = dataclasses.field(init=False, default=None)
 
     @property
     def adapter(self):
@@ -30379,9 +30382,17 @@ class _PreparedAudioGeneration:
 
     async def start(self, conn, op, request):
         from gateway.engine_protocol.types import Pending
+        workflow = self.workflow
+        configured = os.getenv("AZIZAM_COMFY_AUDIO_OUTPUT_ROOT")
+        root = generated_media_retention.local_audio_root(
+            configured, _graph_service(_AUDIO_GRAPH_CAPABILITY).host, self.graph_adapter.label,
+        ) if configured else None
+        if root is not None:
+            workflow, self.spill_nonce = generated_media_retention.tag_audio_spill(workflow)
+            self.spill_root = root
         try:
             response = await conn.submit(
-                _build_graph_submit_payload(self.workflow, _AUDIO_GRAPH_CAPABILITY, client_id=GRAPH_CLIENT_ID), headers=self.headers)
+                _build_graph_submit_payload(workflow, _AUDIO_GRAPH_CAPABILITY, client_id=GRAPH_CLIENT_ID), headers=self.headers)
         except TransportFailure as error:
             raise _AudioWireResponse(_audio_transport_failure_response(error, self.graph_adapter)) from error
         if response.status != 200:
@@ -30446,6 +30457,8 @@ class _PreparedAudioGeneration:
         self.delivery_metadata = _job_metadata_mode_patch()
         self.content_type = response.headers.get("content-type", "audio/wav")
         self.content = response.raw
+        if self.spill_nonce and isinstance(self.content, bytes) and file.get("type") == "output":
+            self.spill_result = dict(params), hashlib.sha256(self.content).hexdigest(), len(self.content)
         peak = self.workflow_cfg.get("normalize_peak_db")
         if peak is not None:
             self.content = await private_tmp.run_worker(_peak_normalize_audio, self.content, self.content_type, float(peak))
@@ -30481,7 +30494,25 @@ class _PreparedAudioGeneration:
                 backend=_graph_service_id(_AUDIO_GRAPH_CAPABILITY), seed=self.seed_val,
                 parameters={**media_delivery.current().parameters, "type": self.audio_type, "duration": self.duration_value}))
 
+    def _release_copied_spill(self) -> None:
+        if self.spill_root is None or self.spill_nonce is None or self.spill_result is None:
+            return
+        descriptor, digest, size = self.spill_result
+        with prompt_metadata_migration.CACHE_MUTATION_LOCK:
+            for asset in self.assets:
+                asset_id = asset.get("asset_id")
+                if not isinstance(asset_id, str) or asset_id != f"aud_{digest}":
+                    continue
+                durable = asset_cache_path(asset_id)
+                if durable is not None and generated_media_retention.remove_copied_audio(
+                    self.spill_root, self.spill_nonce, descriptor, durable,
+                    raw_digest=digest, raw_size=size,
+                ):
+                    return
+
     async def deliver(self, bundle):
+        if bundle is not None and self.spill_result is not None:
+            await asyncio.to_thread(self._release_copied_spill)
         if not self.store_full:
             if media_delivery.current_mode() == provenance.METADATA_NONE:
                 self.content = await asyncio.to_thread(media_delivery.deliver_bytes, self.content, self.suffix, provenance.METADATA_NONE)
@@ -32384,9 +32415,19 @@ async def status_dashboard_raw(request: Request):
 # server with no first-party hosted-tool surface.
 # =============================================================================
 
+async def _prune_media_staging() -> None:
+    try:
+        removed = await asyncio.to_thread(generated_media_retention.prune_staging, IMAGE_CACHE_DIR)
+        if removed:
+            print(f"[proxy] reclaimed {removed} abandoned media staging files", flush=True)
+    except OSError as error:
+        print(f"[proxy] media staging cleanup skipped: {type(error).__name__}", flush=True)
+
+
 async def _start_receipts_maintenance(stop_event: asyncio.Event) -> asyncio.Task:
     """Schedule retries before the first cleanup, including when startup cleanup fails."""
     task = asyncio.create_task(_receipts_maintenance_loop(stop_event), name="receipt-maintenance")
+    await _prune_media_staging()
     try:
         retained = await asyncio.to_thread(firehose_metrics.compact_log)
         if retained is not None:
@@ -32421,6 +32462,7 @@ async def _receipts_maintenance_loop(stop_event: asyncio.Event) -> None:
                     print(f"[proxy] firehose hourly compaction retained {retained} records", flush=True)
             except Exception as exc:
                 print(f"[proxy] firehose hourly compaction failed: {type(exc).__name__}", flush=True)
+            await _prune_media_staging()
 
 
 def _responses_error(

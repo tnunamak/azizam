@@ -55,6 +55,35 @@ actions. This change adds no bulk cleanup command or hidden disk-pressure expiry
 
 Inventory totals: **16 class (a), 14 class (b), 2 class (c)**. Totals count audited paths; most class (a) rows no longer delete anything.
 
+### Generated media and database space
+
+The image-cache directory is also the durable Library store. Cleanup never
+walks or expires its published assets, sidecars, job references, or signed
+links. New writes stage under `.azizam-media-staging`, where nothing receives
+a Library ID or URL. Startup and hourly maintenance remove only unlocked,
+recognizable abandoned stages older than seven days (override with
+`AZIZAM_MEDIA_STAGING_DAYS`). Old unclassified files remain unchanged.
+
+If the built-in audio ComfyUI backend is on the same machine and runs under
+the gateway's user, the operator may set `AZIZAM_COMFY_AUDIO_OUTPUT_ROOT` to
+that exact backend's absolute output directory. New outputs from the ACE
+Flash, SA3 and YuE audio sinks get a unique gateway scratch label. After
+successful publication, the gateway can remove only the named output if it
+verifies an independently persisted byte-for-byte copy in its Library.
+Missing, altered, remote, differently owned and symlinked results are kept.
+This does not sweep existing ComfyUI output, re-encoded originals or any
+image/video whose ownership and direct serving references are not established.
+Disable the mapping to leave future backend outputs in their original locations.
+
+Raw and minute metrics still expire only after the documented coverage.
+New databases use incremental vacuum; daily maintenance after pruning
+reclaims at most 128 free pages without waiting on other writers. WAL
+readers can delay visible main-file shrink. Existing non-incremental
+databases keep their pages for reuse; the owner can back one up, stop
+gateway/database users and run `python scripts/compact-metrics --db /path/to/metrics.db`
+once to compact and enable incremental reuse. The command refuses a
+database used by another gateway. No automatic full rebuild runs.
+
 Library deletion is scoped to the signed-in person's own assets, including for
 an owner. The response's `deleted` field records the person's deletion.
 `physical_removed` separately reports whether the deleter removed files.
