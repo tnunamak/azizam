@@ -12,7 +12,7 @@ raw GLB bytes back. This service keeps that contract and turns each request into
 ``timeout`` (``PIXAL3D_TIMEOUT_SECONDS``) is the history-wait limit, not a total deadline: it starts when the prompt is
 submitted and bounds only the polling. Each other HTTP call has its own 60 second client limit.
 
-The prompt is the data file ``pixal3d_prompt.json`` next to this script. The node ids below name nodes of that file.
+The prompt is the data file ``pixal3d_prompt.json`` next to this script. Its bindings are checked before accepting images.
 Run: ``COMFYUI_URL=http://127.0.0.1:8188 uvicorn engines.pixal3d_comfy_service:app --port 8892``
 """
 
@@ -33,16 +33,30 @@ from fastapi import FastAPI, File, Form, UploadFile
 from fastapi.responses import JSONResponse, Response
 
 PROMPT_PATH = Path(__file__).with_name("pixal3d_prompt.json")
-def load_bindings(path: Path | None = None) -> dict[str, Any]:
-    data = json.loads((path or Path(__file__).with_name("pixal3d_bindings.json")).read_text())
-    for role in ("image", "resolution", "output"):
-        if any(not isinstance(data.get(role, {}).get(k), str) or not data[role][k] for k in ("node", "input")):
+BOUND_NODE_ROLES = ("image", "resolution", "output")
+
+
+def validate_bindings(data: Any) -> dict[str, Any]:
+    if not isinstance(data, dict):
+        raise ValueError("Pixal3D bindings must be a JSON object")
+    for role in BOUND_NODE_ROLES:
+        binding = data.get(role)
+        if not isinstance(binding, dict) or any(not isinstance(binding.get(k), str) or not binding[k].strip()
+                                                for k in ("node", "input")):
             raise ValueError(f"invalid binding: {role}")
-    if not data.get("resolutions") or any(type(v) is not int or v < 1 for v in data["resolutions"]):
+    resolutions = data.get("resolutions")
+    if not isinstance(resolutions, list) or not resolutions or any(type(v) is not int or v < 1 for v in resolutions):
         raise ValueError("invalid resolutions")
-    if any(not isinstance(data.get("seed", {}).get(k), str) or not data["seed"][k] for k in ("class_type", "input")):
+    seed = data.get("seed")
+    if not isinstance(seed, dict) or any(not isinstance(seed.get(k), str) or not seed[k].strip()
+                                        for k in ("class_type", "input")):
         raise ValueError("invalid seed binding")
     return data
+
+
+def load_bindings(path: Path | None = None) -> dict[str, Any]:
+    data = json.loads((path or Path(__file__).with_name("pixal3d_bindings.json")).read_text(encoding="utf-8"))
+    return validate_bindings(data)
 
 
 BINDINGS = load_bindings()
@@ -112,7 +126,16 @@ def find_glb(outputs: dict[str, Any], *, bindings: dict | None = None) -> dict[s
 class Pixal3DService:
     def __init__(self, base_url: str, prompt: dict[str, Any], client_factory: Callable[[], httpx.AsyncClient],
                  poll_interval: float = 2.0, timeout: float = 900.0, cleanup_timeout: float = 5.0, bindings: dict | None = None) -> None:
-        self.bindings = bindings or BINDINGS
+        self.bindings = validate_bindings(BINDINGS if bindings is None else bindings)
+        if not isinstance(prompt, dict):
+            raise ValueError("workflow template must be a JSON object")
+        for role in BOUND_NODE_ROLES:
+            node_id = self.bindings[role]["node"]
+            if node_id not in prompt:
+                raise ValueError(f"Pixal3D {role} binding references missing workflow node {node_id!r}")
+            node = prompt[node_id]
+            if not isinstance(node, dict) or not isinstance(node.get("inputs"), dict):
+                raise ValueError(f"Pixal3D {role} binding references workflow node {node_id!r} without an inputs object")
         self.base_url = base_url.rstrip("/")
         self.prompt = prompt
         self.client_factory = client_factory
