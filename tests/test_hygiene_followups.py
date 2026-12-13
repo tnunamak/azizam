@@ -31,11 +31,13 @@ def test_new_style_job_stages_are_swept(tmp_path, monkeypatch, sweep):
 
 def test_new_style_cached_media_stage_is_swept(tmp_path):
     cache = tmp_path / "images"
-    cache.mkdir()
+    # Asset writers harden the cache before leaving any same-directory stage.
+    private_io.ensure_private_dir(cache)
     orphan = cache / ("." + "a" * 64 + ".png.random.tmp")
     orphan.write_bytes(b"fixture")
     os.utime(orphan, (1, 1))
-    prompt_metadata_migration.strip_cached_assets(cache, tmp_path / "migration.db")
+    result = prompt_metadata_migration.strip_cached_assets(cache, tmp_path / "migration.db")
+    assert result.complete and result.stripped == 1
     assert not orphan.exists()
 
 
