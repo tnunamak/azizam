@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from contextlib import ExitStack, contextmanager
+from contextlib import contextmanager
 from dataclasses import dataclass
 import fcntl
 import hashlib
@@ -21,14 +21,11 @@ from uuid import uuid4
 from gateway import private_io
 from gateway.compat import positive_int_env
 
-_STAGE_DIR = ".azizam-media-staging"
 _ENGINE_DIR = "azizam-transient"
-_STAGE_NAME = re.compile(r"stage-[0-9a-f]{32}\.part\Z")
 _NONCE = re.compile(r"[0-9a-f]{32}\Z")
 _SAFE_AUDIO_SINKS = frozenset({"SaveAudioAdvanced", "SaveAudio", "SaveAudioMP3"})
 _SPILL_MARKER = ".azizam-owner"
 _SPILL_NAME = re.compile(r"output_[0-9]+_?\.(?:wav|flac|opus|ogg|mp3|m4a)\Z")
-_SPILL_ANNOTATION = "azizam.dev/transient-engine-output"
 _DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 _FILE_FLAGS = os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW
 _LOG = logging.getLogger(__name__)
@@ -48,80 +45,10 @@ def _name(value: Any) -> bool:
             and value not in {".", ".."} and "/" not in value and "\\" not in value and "\0" not in value)
 
 
-def _private_stage(root: int) -> None:
-    try:
-        os.mkdir(_STAGE_DIR, 0o700, dir_fd=root)
-    except FileExistsError:
-        pass
-
-
 def _require_private(fd: int) -> None:
     fs = os.fstat(fd)
     if fs.st_uid != os.geteuid() or fs.st_mode & 0o077:
         raise PermissionError("media staging directory is not private")
-
-
-@contextmanager
-def _publication_root(cache: Path) -> Iterator[tuple[int, bool]]:
-    """Honor the configured cache alias for publishing, never for sweeping."""
-    if not cache.exists() and not cache.is_symlink():
-        private_io.ensure_private_dir(cache)
-    with ExitStack() as stack:
-        try:
-            root = stack.enter_context(_dir(cache))
-        except OSError:
-            if not cache.is_symlink():
-                raise
-            yield stack.enter_context(_dir(cache.resolve(strict=True))), False
-            return
-        yield root, True
-
-
-def _atomic_write(root: int, stage: int, name: str, content: bytes) -> None:
-    temporary = f"stage-{uuid4().hex}.part" if stage != root else f".media-{uuid4().hex}.part"
-    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=stage)
-    try:
-        with os.fdopen(fd, "wb") as handle:
-            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
-            handle.write(content)
-            handle.flush()
-            os.fsync(handle.fileno())
-            os.replace(temporary, name, src_dir_fd=stage, dst_dir_fd=root)
-            os.fsync(root)
-    finally:
-        try:
-            os.unlink(temporary, dir_fd=stage)
-        except FileNotFoundError:
-            pass
-
-
-def write_asset(cache: Path, name: str, content: bytes, *, owner_directory: bool = False) -> None:
-    """Cleanup eligibility never decides whether a writable cache can publish."""
-    if not _name(name):
-        raise ValueError("invalid asset filename")
-    with _publication_root(cache) as (root, use_stage), ExitStack() as stack:
-        existing = os.fstat(root)
-        if existing.st_mode & 0o022:
-            # A shared-writable directory cannot protect an atomic file name.
-            # Keep the prior owner's cache-hardening behavior, but never let a
-            # permission repair make this write eligible for a cleanup pass.
-            if existing.st_uid != os.geteuid():
-                raise PermissionError("cannot publish in a shared-writable directory owned by another user")
-            os.fchmod(root, stat.S_IMODE(existing.st_mode) & ~0o022)
-            use_stage = False
-        if owner_directory:
-            _require_owned_root(root)
-        stage = root
-        if use_stage:
-            try:
-                _require_private(root)
-                _private_stage(root)
-                candidate = stack.enter_context(_dir(_STAGE_DIR, parent=root))
-                _require_private(candidate)
-                stage = candidate
-            except OSError as error:
-                _LOG.debug("Private media staging unavailable: %s", type(error).__name__)
-        _atomic_write(root, stage, name, content)
 
 
 def _same_entry(parent: int, name: str, expected: os.stat_result) -> bool:
@@ -133,28 +60,46 @@ def _same_entry(parent: int, name: str, expected: os.stat_result) -> bool:
     )
 
 
+@contextmanager
+def _staging_cache(cache: Path) -> Iterator[int]:
+    """Open the actual cache directory without traversing any configured alias."""
+    path = cache.absolute()
+    fd = os.open(path.anchor, _DIR_FLAGS)
+    try:
+        for component in path.parts[1:]:
+            child = os.open(component, _DIR_FLAGS, dir_fd=fd)
+            os.close(fd)
+            fd = child
+        _require_private(fd)
+        yield fd
+    finally:
+        os.close(fd)
+
+
 def prune_staging(cache: Path, *, now: float | None = None, max_remove: int = 256) -> int:
-    """Only unlink old unlocked files we created in the private staging namespace."""
+    """Only unlink old unlocked same-directory stages from private_io writers."""
     cutoff = (time.time() if now is None else now) - positive_int_env("AZIZAM_MEDIA_STAGING_DAYS", 7) * 86400
     removed = 0
     try:
-        with _dir(cache) as root, _dir(_STAGE_DIR, parent=root) as stage:
-            _require_private(root)
-            _require_private(stage)
-            for name in os.listdir(stage):
+        with _staging_cache(cache) as root, os.scandir(root) as entries:
+            for file in entries:
                 if removed >= max_remove:
                     break
-                if not _STAGE_NAME.fullmatch(name):
+                name = file.name
+                if not private_io.ATOMIC_STAGE_NAME.fullmatch(name):
                     continue
                 try:
-                    fd = os.open(name, _FILE_FLAGS, dir_fd=stage)
+                    if not file.is_file(follow_symlinks=False):
+                        continue
+                    fd = os.open(name, _FILE_FLAGS, dir_fd=root)
                     try:
                         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                         entry = os.fstat(fd)
                         if (stat.S_ISREG(entry.st_mode) and entry.st_uid == os.geteuid()
+                                and not entry.st_mode & 0o077
                                 and entry.st_nlink == 1 and entry.st_mtime < cutoff
-                                and _same_entry(stage, name, entry)):
-                            os.unlink(name, dir_fd=stage)
+                                and _same_entry(root, name, entry)):
+                            os.unlink(name, dir_fd=root)
                             removed += 1
                     finally:
                         os.close(fd)
@@ -176,21 +121,21 @@ def local_audio_root(configured: str | None, endpoint: str) -> Path | None:
         return None
 
 
-def _declared_sink(workflow: Mapping[str, Any], manifest: Mapping[str, Any], binding: Mapping[str, Any]) -> str | None:
-    annotations, selectors = manifest.get("annotations"), binding.get("selectors")
-    if not isinstance(annotations, Mapping) or not isinstance(selectors, Mapping):
-        return None
-    result = annotations.get(_SPILL_ANNOTATION)
-    selector = selectors.get(result) if isinstance(result, str) else None
+def _declared_sink(workflow: Mapping[str, Any], binding: Mapping[str, Any], output: str | None) -> str | None:
+    from gateway.engine_protocol.node_graph import node_type
+
+    selectors = binding.get("selectors")
+    selector = selectors.get(output) if output is not None and isinstance(selectors, Mapping) else None
     if not isinstance(selector, Mapping) or selector.get("from") != "output_dir":
         return None
     key = selector.get("node")
     node = workflow.get(key) if isinstance(key, str) else None
-    if not isinstance(node, Mapping) or not isinstance(node.get("class_type"), str):
+    if not isinstance(node, Mapping):
         return None
+    kind = node_type(node)
     inputs = node.get("inputs")
     prefix = inputs.get("filename_prefix") if isinstance(inputs, Mapping) else None
-    return key if node["class_type"] in _SAFE_AUDIO_SINKS and isinstance(prefix, str) and prefix else None
+    return key if isinstance(kind, str) and kind in _SAFE_AUDIO_SINKS and isinstance(prefix, str) and prefix else None
 
 
 def _require_owned_root(root: int) -> None:
@@ -232,10 +177,10 @@ class AudioSpill:
 
 
 def tag_audio_spill(
-    root: Path, workflow: Mapping[str, Any], manifest: Mapping[str, Any], binding: Mapping[str, Any],
+    root: Path, workflow: Mapping[str, Any], binding: Mapping[str, Any], *, output: str | None,
 ) -> tuple[Mapping[str, Any], AudioSpill | None]:
-    """Reserve and lock only the manifest's explicitly disposable output."""
-    key = _declared_sink(workflow, manifest, binding)
+    """Reserve and lock only the output authorized by reviewed release policy."""
+    key = _declared_sink(workflow, binding, output)
     if key is None:
         return workflow, None
     marker = -1

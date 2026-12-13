@@ -58,22 +58,20 @@ Inventory totals: **16 class (a), 14 class (b), 2 class (c)**. Totals count audi
 ### Generated media and database space
 
 The image-cache directory is also the durable Library store. Cleanup never
-walks or expires its published assets, sidecars, job references, or signed
-links. New writes normally stage under `.azizam-media-staging`, where
-nothing receives a Library ID or URL. If the configured cache is an alias or
-the private staging directory cannot be used, publication still uses a
-mode-0600 same-directory atomic write. Publication first removes unsafe
-write bits if the gateway owns a shared-writable cache; it does not publish
-into another user's shared-writable cache. Cleanup does not follow links or
-change directory permissions. Startup and hourly maintenance
-remove only unlocked, recognizable abandoned stages older than seven days
-(override with `AZIZAM_MEDIA_STAGING_DAYS`). Old unclassified files remain
-unchanged.
+expires published assets, sidecars, job references, or signed links. Atomic
+writes use a locked, mode-0600 temporary file named
+`.azizam-atomic-write-<nonce>.tmp` beside the destination; successful writes
+leave no staging directory or temporary entry. Startup and hourly maintenance
+remove only these recognizable, owned, unlocked, abandoned stages older than
+seven days (override with `AZIZAM_MEDIA_STAGING_DAYS`). Cleanup only enters a
+real, private image cache, never follows a symlink or changes directory
+permissions. Old unclassified files and durable Library files remain unchanged.
 
 If the selected audio ComfyUI backend is on the same machine and runs under
 the gateway's user, the operator may set `AZIZAM_COMFY_AUDIO_OUTPUT_ROOT` to
-that exact backend's absolute output directory. Only manifest-marked output
-selectors use new, locked gateway scratch directories. After publication a
+that exact backend's absolute output directory. Only outputs explicitly
+allowed by `registry/audio_spill_policy.yml` for the exact workflow binding
+and graph template use locked gateway scratch directories. After publication a
 named output can be removed immediately if the gateway verifies a separately
 persisted byte-for-byte Library copy. Failed jobs and changed copies are kept
 until both the gateway's marker and the scratch file are older than seven

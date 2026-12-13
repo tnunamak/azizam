@@ -1,6 +1,7 @@
 """Scratch-only media-retention checks."""
 import fcntl
 import hashlib
+import io
 import json
 import os
 import stat
@@ -9,85 +10,132 @@ from pathlib import Path
 import pytest
 import yaml
 
-from gateway import generated_media_retention as retention
+from gateway import generated_media_retention as retention, private_io
 
 
-def test_old_abandoned_stage_ages_out_but_active_recent_and_library_stay(tmp_path, monkeypatch):
+def _staging_name(char):
+    return f".azizam-atomic-write-{char * 32}.tmp"
+
+
+@pytest.mark.parametrize("copy_stream", [False, True])
+def test_asset_publication_leaves_only_finished_file_and_locks_pending_bytes(tmp_path, monkeypatch, copy_stream):
+    library = tmp_path / ("a" * 64 + ".png")
+    private_io.atomic_write_bytes(library, b"existing")
+    assert [p.name for p in tmp_path.iterdir()] == [library.name]
+    replace = os.replace
+    seen = []
+
+    def check_atomic_publish(source, target):
+        source = Path(source)
+        assert source.parent == tmp_path
+        assert source.name.startswith(".azizam-atomic-write-") and source.name.endswith(".tmp")
+        assert source.read_bytes() == b"durable image"
+        os.utime(source, (0, 0))
+        assert retention.prune_staging(tmp_path, now=20 * 86400) == 0
+        with source.open("rb") as candidate:
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(candidate, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        assert library.read_bytes() == b"existing"
+        seen.append(source)
+        return replace(source, target)
+
+    monkeypatch.setattr(private_io.os, "replace", check_atomic_publish)
+    if copy_stream:
+        private_io.atomic_copy_stream(io.BytesIO(b"durable image"), library)
+    else:
+        private_io.atomic_write_bytes(library, b"durable image")
+    assert len(seen) == 1
+    assert list(tmp_path.iterdir()) == [library]
+    assert library.read_bytes() == b"durable image"
+    assert stat.S_IMODE(library.stat().st_mode) == 0o600
+
+
+def test_only_old_owned_unlocked_regular_staging_is_reclaimed(tmp_path, monkeypatch):
     monkeypatch.setenv("AZIZAM_MEDIA_STAGING_DAYS", "7")
     now = 20 * 86400
     library = tmp_path / ("a" * 64 + ".png")
-    retention.write_asset(tmp_path, library.name, b"durable image")
+    private_io.atomic_write_bytes(library, b"durable image")
     os.utime(library, (0, 0))
-    stage = tmp_path / ".azizam-media-staging"
-    old, active, recent = [stage / ("stage-" + s * 32 + ".part") for s in ("a", "b", "c")]
-    for p in (old, active, recent):
-        p.write_bytes(b"buffer")
+    old, active, recent, symlink, directory, hardlink, shared = [
+        tmp_path / _staging_name(char) for char in "abcdef0"
+    ]
+    legacy = tmp_path / (".png." + "f" * 32 + ".tmp")
+    unknown = tmp_path / ".azizam-atomic-write-not-a-nonce.tmp"
+    for p in (old, active, recent, legacy, unknown, shared):
+        private_io.atomic_write_bytes(p, b"buffer")
         os.utime(p, (0, 0))
     os.utime(recent, (now, now))
-    unknown = stage / "owner.notes"
-    unknown.write_bytes(b"keep")
-    symlink = stage / ("stage-" + "d" * 32 + ".part")
     symlink.symlink_to(library)
-    with active.open("r+b") as locked:
+    directory.mkdir()
+    os.utime(directory, (0, 0))
+    hardlink.hardlink_to(library)
+    shared.chmod(0o644)
+
+    with active.open("rb") as locked:
         fcntl.flock(locked, fcntl.LOCK_EX)
         assert retention.prune_staging(tmp_path, now=now) == 1
     assert not old.exists()
-    assert recent.exists() and active.exists() and unknown.exists() and symlink.is_symlink()
+    assert all(p.exists() for p in (recent, active, legacy, unknown, directory, hardlink, shared))
+    assert symlink.is_symlink()
     assert library.read_bytes() == b"durable image"
 
 
-@pytest.mark.parametrize("alias", ["cache-link", "cache-shared", "cache-writable", "stage-link", "stage-shared"])
-def test_cache_keeps_publishing_when_private_staging_cannot_be_used(tmp_path, alias):
-    real_cache = tmp_path / "real"
-    real_cache.mkdir(mode=0o755 if alias == "cache-shared" else 0o700)
-    if alias == "cache-writable":
-        real_cache.chmod(0o777)
-    stage = real_cache / ".azizam-media-staging"
-    other = tmp_path / "other"
-    other.mkdir()
-    marker = other / ("stage-" + "d" * 32 + ".part")
-    marker.write_bytes(b"do not touch")
-    os.utime(marker, (0, 0))
+@pytest.mark.parametrize("variant", ["leaf-link", "ancestor-link", "shared", "shared-writable"])
+def test_sweep_does_not_follow_aliases_or_touch_nonprivate_directories(tmp_path, variant):
+    real_parent = tmp_path / "directory"
+    real_parent.mkdir(mode=0o700)
+    real_cache = real_parent / "cache"
     cache = real_cache
-    if alias == "cache-link":
-        cache = tmp_path / "cache-link"
-        cache.symlink_to(real_cache, target_is_directory=True)
-        stage.mkdir(mode=0o700)
-    elif alias == "stage-link":
-        stage.symlink_to(other, target_is_directory=True)
-    else:
-        stage.mkdir(mode=0o755 if alias == "stage-shared" else 0o700)
-    if not stage.is_symlink():
-        staged = stage / marker.name
-        staged.write_bytes(b"must stay")
-        os.utime(staged, (0, 0))
-
-    name = "a" * 64 + ".png"
-    retention.write_asset(cache, name, b"first complete asset")
-    retention.write_asset(cache, name, b"replacement")
-    assert (real_cache / name).read_bytes() == b"replacement"
-    assert stat.S_IMODE((real_cache / name).stat().st_mode) == 0o600
-    if alias == "cache-writable":
-        assert stat.S_IMODE(real_cache.stat().st_mode) == 0o755
-    assert not list(real_cache.glob(".media-*.part"))
+    real_cache.mkdir(mode=0o755 if variant == "shared" else 0o700)
+    old = real_cache / _staging_name("a")
+    old.touch(mode=0o600)
+    os.utime(old, (0, 0))
+    if variant in {"leaf-link", "ancestor-link"}:
+        alias = tmp_path / "alias"
+        alias.symlink_to(real_parent if variant == "ancestor-link" else real_cache, target_is_directory=True)
+        cache = alias / "cache" if variant == "ancestor-link" else alias
+    elif variant == "shared-writable":
+        real_cache.chmod(0o777)
     assert retention.prune_staging(cache, now=20 * 86400) == 0
-    assert marker.read_bytes() == b"do not touch"
-    if not stage.is_symlink():
-        assert staged.read_bytes() == b"must stay"
+    assert old.exists()
 
 
 @pytest.mark.parametrize("name", ["ace-music-v1-flash", "sa3-small-sfx", "yue2-song"])
-def test_builtin_audio_outputs_are_declared_in_manifests(tmp_path, name):
+def test_release_permission_uses_exact_audio_definition_with_or_without_pin(tmp_path, name):
+    from types import SimpleNamespace
+
+    from gateway.engine_protocol import audio_spill_policy
+    from gateway.pinned_definitions import PINNED_MANIFEST_FIELDS, PinnedDefinitions
+
     base = Path(__file__).resolve().parents[1]
     manifest = yaml.safe_load((base / "manifests/workflows" / f"{name}.yml").read_bytes())
-    binding, = manifest["bindings"].values()
-    graph = json.loads((base / binding["workflow"]).read_bytes())
+    binding_key, = manifest["bindings"]
+    binding = manifest["bindings"][binding_key]
+    graph_bytes = (base / binding["workflow"]).read_bytes()
+    graph = json.loads(graph_bytes)
     sink = binding["selectors"]["audio"]["node"]
     original = graph[sink]["inputs"]["filename_prefix"]
+    pin = PinnedDefinitions(
+        envelope=SimpleNamespace(source_id=manifest["id"]),
+        contract={key: manifest[key] for key in PINNED_MANIFEST_FIELDS},
+        binding=binding,
+        template=graph_bytes,
+    )
+    pinned_manifest = pin.manifest(binding_key)
+    output = audio_spill_policy.reviewed_output(manifest["id"], binding, graph)
+    assert output == "audio"
+    assert audio_spill_policy.reviewed_output(
+        pinned_manifest["id"], pinned_manifest["bindings"][binding_key], pin.graph(),
+    ) == output
+    assert audio_spill_policy.reviewed_output("owner.custom", binding, graph) is None
+    assert audio_spill_policy.reviewed_output(manifest["id"], {**binding, "selectors": {}}, graph) is None
+    altered = {**graph, sink: {**graph[sink], "inputs": {**graph[sink]["inputs"], "filename_prefix": "other"}}}
+    assert audio_spill_policy.reviewed_output(manifest["id"], binding, altered) is None
 
-    assert retention.tag_audio_spill(tmp_path, graph, {}, binding) == (graph, None)
-    assert retention.tag_audio_spill(tmp_path, graph, manifest, {"selectors": {}}) == (graph, None)
-    tagged, spill = retention.tag_audio_spill(tmp_path, graph, manifest, binding)
+    assert retention.tag_audio_spill(tmp_path, graph, binding, output=None) == (graph, None)
+    assert retention.tag_audio_spill(tmp_path, graph, {"selectors": {}}, output=output) == (graph, None)
+    assert not (tmp_path / "azizam-transient").exists()
+    tagged, spill = retention.tag_audio_spill(tmp_path, graph, binding, output=output)
     assert spill is not None
     try:
         assert tagged[sink]["inputs"]["filename_prefix"] == f"azizam-transient/{spill.nonce}/output"
@@ -99,11 +147,56 @@ def test_builtin_audio_outputs_are_declared_in_manifests(tmp_path, name):
     assert retention.local_audio_root(None, "http://localhost:8188") is None
 
 
+def test_reviewed_audio_root_requires_explicit_operator_setting(monkeypatch):
+    from gateway.engine_protocol import audio_spill_policy
+
+    setting = "AZIZAM_COMFY_AUDIO_OUTPUT_ROOT"
+    monkeypatch.delenv(setting, raising=False)
+    assert audio_spill_policy.configured_output_root() is None
+    monkeypatch.setenv(setting, "/private/output")
+    assert audio_spill_policy.configured_output_root() == "/private/output"
+
+
+@pytest.mark.parametrize("invalid", [
+    None,
+    "wrong",
+    "output_root_env: UNRELATED\nworkflows: {}",
+    "output_root_env: AZIZAM_FAKE_OUTPUT_ROOT\nworkflows: {audio: {definition: bad, output: clip}}",
+    "output_root_env: AZIZAM_FAKE_OUTPUT_ROOT\nworkflows:\n  audio: []\n  audio: {}",
+])
+def test_missing_or_invalid_release_policy_denies_spills(tmp_path, monkeypatch, invalid):
+    from gateway.engine_protocol import audio_spill_policy
+
+    source = tmp_path / "policy.yml"
+    if invalid is not None:
+        source.write_text(invalid, encoding="utf-8")
+    monkeypatch.setattr(audio_spill_policy, "_POLICY", source)
+    audio_spill_policy._release_policy.cache_clear()
+    try:
+        assert audio_spill_policy._release_policy() == (None, {})
+        assert audio_spill_policy.configured_output_root() is None
+        assert audio_spill_policy.reviewed_output("audio", {}, {}) is None
+    finally:
+        audio_spill_policy._release_policy.cache_clear()
+
+
+def test_only_the_exact_shipped_graph_adapter_owns_local_layout():
+    from types import SimpleNamespace
+
+    from gateway.engine_protocol import node_graph
+    from gateway.engine_protocol.adapter import AdapterOrigin
+    from gateway.engine_protocol.description import shipped_for_implementation
+
+    origin = AdapterOrigin.of(shipped_for_implementation("graph_submission"))
+    assert node_graph.owns_shipped_output_layout(SimpleNamespace(built_from=origin))
+    assert not node_graph.owns_shipped_output_layout(SimpleNamespace(built_from=origin._replace(protocol_revision="other")))
+    assert not node_graph.owns_shipped_output_layout(SimpleNamespace())
+
+
 def _scratch(tmp_path):
     graph = {"8": {"class_type": "SaveAudio", "inputs": {"filename_prefix": "test"}}}
-    manifest = {"annotations": {"azizam.dev/transient-engine-output": "clip"}}
     binding = {"selectors": {"clip": {"node": "8", "from": "output_dir"}}}
-    _, spill = retention.tag_audio_spill(tmp_path, graph, manifest, binding)
+    _, spill = retention.tag_audio_spill(tmp_path, graph, binding, output="clip")
     assert spill is not None
     return spill, tmp_path / "azizam-transient" / spill.nonce
 

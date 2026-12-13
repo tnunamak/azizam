@@ -124,9 +124,7 @@ _DEFAULT_LABEL = "the engine"
 
 def owns_shipped_output_layout(adapter: Any) -> bool:
     """The local output-dir contract is specific to the shipped graph protocol."""
-    origin = getattr(adapter, "built_from", None)
-    return origin is not None and origin.protocol_id == _DEFAULT_PROTOCOL.id
-
+    return getattr(adapter, "built_from", None) == AdapterOrigin.of(_DEFAULT_PROTOCOL)
 
 
 # ---------------------------------------------------------------------------
