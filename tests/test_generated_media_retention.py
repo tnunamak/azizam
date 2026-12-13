@@ -28,7 +28,7 @@ def test_asset_publication_leaves_only_finished_file_and_locks_pending_bytes(tmp
     def check_atomic_publish(source, target):
         source = Path(source)
         assert source.parent == tmp_path
-        assert source.name.startswith(".azizam-atomic-write-") and source.name.endswith(".tmp")
+        assert source.name.startswith(f".{library.name}.") and source.name.endswith(".tmp")
         assert source.read_bytes() == b"durable image"
         os.utime(source, (0, 0))
         assert retention.prune_staging(tmp_path, now=20 * 86400) == 0
@@ -50,6 +50,17 @@ def test_asset_publication_leaves_only_finished_file_and_locks_pending_bytes(tmp
     assert stat.S_IMODE(library.stat().st_mode) == 0o600
 
 
+def test_write_asset_keeps_the_private_publication_seam(tmp_path):
+    name = "a" * 64 + ".png"
+    retention.write_asset(tmp_path, name, b"asset")
+    assert list(tmp_path.iterdir()) == [tmp_path / name]
+    assert (tmp_path / name).read_bytes() == b"asset"
+    assert stat.S_IMODE((tmp_path / name).stat().st_mode) == 0o600
+    with pytest.raises(ValueError, match="invalid asset filename"):
+        retention.write_asset(tmp_path, "../not-an-asset", b"outside")
+    assert not (tmp_path.parent / "not-an-asset").exists()
+
+
 def test_only_old_owned_unlocked_regular_staging_is_reclaimed(tmp_path, monkeypatch):
     monkeypatch.setenv("AZIZAM_MEDIA_STAGING_DAYS", "7")
     now = 20 * 86400
@@ -61,7 +72,8 @@ def test_only_old_owned_unlocked_regular_staging_is_reclaimed(tmp_path, monkeypa
     ]
     legacy = tmp_path / (".png." + "f" * 32 + ".tmp")
     unknown = tmp_path / ".azizam-atomic-write-not-a-nonce.tmp"
-    for p in (old, active, recent, legacy, unknown, shared):
+    old_asset_stage = tmp_path / f".{library.name}.deadbeef.tmp"
+    for p in (old, active, recent, legacy, unknown, shared, old_asset_stage):
         private_io.atomic_write_bytes(p, b"buffer")
         os.utime(p, (0, 0))
     os.utime(recent, (now, now))
@@ -73,8 +85,8 @@ def test_only_old_owned_unlocked_regular_staging_is_reclaimed(tmp_path, monkeypa
 
     with active.open("rb") as locked:
         fcntl.flock(locked, fcntl.LOCK_EX)
-        assert retention.prune_staging(tmp_path, now=now) == 1
-    assert not old.exists()
+        assert retention.prune_staging(tmp_path, now=now) == 2
+    assert not old.exists() and not old_asset_stage.exists()
     assert all(p.exists() for p in (recent, active, legacy, unknown, directory, hardlink, shared))
     assert symlink.is_symlink()
     assert library.read_bytes() == b"durable image"
@@ -163,6 +175,8 @@ def test_reviewed_audio_root_requires_explicit_operator_setting(monkeypatch):
     "output_root_env: UNRELATED\nworkflows: {}",
     "output_root_env: AZIZAM_FAKE_OUTPUT_ROOT\nworkflows: {audio: {definition: bad, output: clip}}",
     "output_root_env: AZIZAM_FAKE_OUTPUT_ROOT\nworkflows:\n  audio: []\n  audio: {}",
+    "output_root_env: AZIZAM_FAKE_OUTPUT_ROOT\nworkflows: {audio: {definition: sha256:" + "0" * 64 + ", output: true}}",
+    "output_root_env: AZIZAM_FAKE_OUTPUT_ROOT\nworkflows: {audio: {definition: sha256:" + "0" * 64 + ", output: clip, other: true}}",
 ])
 def test_missing_or_invalid_release_policy_denies_spills(tmp_path, monkeypatch, invalid):
     from gateway.engine_protocol import audio_spill_policy
@@ -171,6 +185,7 @@ def test_missing_or_invalid_release_policy_denies_spills(tmp_path, monkeypatch, 
     if invalid is not None:
         source.write_text(invalid, encoding="utf-8")
     monkeypatch.setattr(audio_spill_policy, "_POLICY", source)
+    monkeypatch.setenv("AZIZAM_FAKE_OUTPUT_ROOT", "/fixture/output")
     audio_spill_policy._release_policy.cache_clear()
     try:
         assert audio_spill_policy._release_policy() == (None, {})

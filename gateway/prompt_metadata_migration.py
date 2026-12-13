@@ -8,6 +8,7 @@ as pending. ``background_migration`` retries failures and replaced files.
 from __future__ import annotations
 
 import asyncio
+import fcntl
 import os
 import re
 import sqlite3
@@ -54,6 +55,38 @@ class MigrationResult:
 
 def _fingerprint(info: os.stat_result) -> str:
     return f"{info.st_dev}:{info.st_ino}:{info.st_size}:{info.st_mtime_ns}:{info.st_ctime_ns}"
+
+
+def _owned_regular_stage(info: os.stat_result) -> bool:
+    return stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid() and info.st_nlink == 1
+
+
+def _reap_legacy_stage(path: Path, before: os.stat_result) -> str | None:
+    """Remove only the same inactive legacy temporary file the scan observed."""
+    if not _owned_regular_stage(before):
+        return "staging_file_not_owned_regular"
+    root = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        parent = os.fstat(root)
+        if parent.st_uid != os.geteuid() or parent.st_mode & 0o022:
+            return "staging_directory_not_private"
+        fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=root)
+        try:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return "staging_file_active"
+            held = os.fstat(fd)
+            current = os.stat(path.name, dir_fd=root, follow_symlinks=False)
+            if (not _owned_regular_stage(held) or not _owned_regular_stage(current) or
+                    _fingerprint(held) != _fingerprint(before) or _fingerprint(current) != _fingerprint(held)):
+                return "staging_file_replaced"
+            os.unlink(path.name, dir_fd=root)
+            return None
+        finally:
+            os.close(fd)
+    finally:
+        os.close(root)
 
 
 def _strip_file(path: Path, before: os.stat_result) -> str | None:
@@ -183,8 +216,12 @@ def strip_cached_assets(
                             result.pending += 1
                             result.errors[path.name] = "staging_file_recent"
                         else:
-                            path.unlink()
-                            result.stripped += 1
+                            failure = _reap_legacy_stage(path, info)
+                            if failure is None:
+                                result.stripped += 1
+                            else:
+                                result.pending += 1
+                                result.errors[path.name] = failure
                     except FileNotFoundError:
                         pass
                     except OSError as exc:

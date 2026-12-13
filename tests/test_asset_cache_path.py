@@ -43,7 +43,10 @@ def test_signed_content_survives_abandoned_media_cleanup(cache, monkeypatch):
     name = f"{digest}.png"
     retention.write_asset(cache, name, content)
     os.utime(cache / name, (0, 0))
-    old = cache / ".azizam-media-staging" / ("stage-" + "c" * 32 + ".part")
+    # Stages are now owned files beside the destination, not a directory
+    # inside the Library listing. Simulate a crashed write of this asset.
+    old = cache / f".{name}.deadbeef.tmp"
+    old.touch(mode=0o600)
     old.write_bytes(b"abandoned")
     os.utime(old, (0, 0))
     assert retention.prune_staging(cache, now=20 * 86400) == 1

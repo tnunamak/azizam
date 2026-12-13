@@ -59,11 +59,13 @@ Inventory totals: **16 class (a), 14 class (b), 2 class (c)**. Totals count audi
 
 The image-cache directory is also the durable Library store. Cleanup never
 expires published assets, sidecars, job references, or signed links. Atomic
-writes use a locked, mode-0600 temporary file named
-`.azizam-atomic-write-<nonce>.tmp` beside the destination; successful writes
-leave no staging directory or temporary entry. Startup and hourly maintenance
-remove only these recognizable, owned, unlocked, abandoned stages older than
-seven days (override with `AZIZAM_MEDIA_STAGING_DAYS`). Cleanup only enters a
+writes use locked, mode-0600 temporaries beside the destination, using the
+existing `.<destination>.<nonce>.tmp` form. A successful write leaves no
+staging directory or temporary entry. Startup and hourly maintenance remove
+only recognized temporary names for hash-addressed assets or their sidecars,
+plus the earlier exact `.azizam-atomic-write-<nonce>.tmp` format. Stages must
+be owned, unlocked and older than seven days (override with
+`AZIZAM_MEDIA_STAGING_DAYS`). Cleanup only enters a
 real, private image cache, never follows a symlink or changes directory
 permissions. Old unclassified files and durable Library files remain unchanged.
 

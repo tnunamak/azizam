@@ -6,11 +6,12 @@ import os
 import re
 import shutil
 import stat
+import tempfile
 from pathlib import Path
 from typing import BinaryIO
-from uuid import uuid4
 
 
+# Keep recognizing abandoned stages from the previous writer.
 _STAGE_PREFIX = ".azizam-atomic-write-"
 ATOMIC_STAGE_NAME = re.compile(re.escape(_STAGE_PREFIX) + r"[0-9a-f]{32}\.tmp\Z")
 
@@ -88,13 +89,9 @@ def prepare_private_database(path: Path | str) -> Path:
 
 def _stage(path: Path) -> tuple[int, Path]:
     ensure_private_dir(path.parent)
-    flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0)
     while True:
-        temporary = path.with_name(f"{_STAGE_PREFIX}{uuid4().hex}.tmp")
-        try:
-            fd = os.open(temporary, flags, 0o600)
-        except FileExistsError:
-            continue
+        fd, name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+        temporary = Path(name)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX)
             os.fchmod(fd, 0o600)

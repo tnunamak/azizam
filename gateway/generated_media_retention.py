@@ -26,6 +26,8 @@ _NONCE = re.compile(r"[0-9a-f]{32}\Z")
 _SAFE_AUDIO_SINKS = frozenset({"SaveAudioAdvanced", "SaveAudio", "SaveAudioMP3"})
 _SPILL_MARKER = ".azizam-owner"
 _SPILL_NAME = re.compile(r"output_[0-9]+_?\.(?:wav|flac|opus|ogg|mp3|m4a)\Z")
+# A private_io temporary beside a hash-addressed Library asset or metadata sidecar.
+_MEDIA_STAGE_NAME = re.compile(r"\.[0-9a-f]{64}\.(?:meta\.json|[a-z0-9]{1,16})\.[a-z0-9_]{8}\.tmp\Z")
 _DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 _FILE_FLAGS = os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW
 _LOG = logging.getLogger(__name__)
@@ -43,6 +45,13 @@ def _dir(path: Path | str, *, parent: int | None = None) -> Iterator[int]:
 def _name(value: Any) -> bool:
     return (isinstance(value, str) and 0 < len(value) <= 255
             and value not in {".", ".."} and "/" not in value and "\\" not in value and "\0" not in value)
+
+
+def write_asset(cache: Path, name: str, content: bytes) -> None:
+    """Publish a complete asset through the same private writer as the gateway."""
+    if not _name(name):
+        raise ValueError("invalid asset filename")
+    private_io.atomic_write_bytes(cache / name, content)
 
 
 def _require_private(fd: int) -> None:
@@ -86,7 +95,7 @@ def prune_staging(cache: Path, *, now: float | None = None, max_remove: int = 25
                 if removed >= max_remove:
                     break
                 name = file.name
-                if not private_io.ATOMIC_STAGE_NAME.fullmatch(name):
+                if not (private_io.ATOMIC_STAGE_NAME.fullmatch(name) or _MEDIA_STAGE_NAME.fullmatch(name)):
                     continue
                 try:
                     if not file.is_file(follow_symlinks=False):

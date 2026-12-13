@@ -10,6 +10,7 @@ from typing import Any
 
 import yaml
 
+from gateway.projection import ProjectionViolation, project
 from gateway.strict_yaml import safe_load_strict
 from gateway.workflow_kernel import digest
 
@@ -20,9 +21,12 @@ _POLICY = Path(__file__).resolve().parents[2] / "registry" / "audio_spill_policy
 def _release_policy() -> tuple[str | None, dict[str, tuple[str, str]]]:
     try:
         document = safe_load_strict(_POLICY.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, yaml.YAMLError):
+        classified = project("AudioSpillReleasePolicy", document)
+    except (OSError, UnicodeError, yaml.YAMLError, ProjectionViolation):
         return None, {}
-    if not isinstance(document, Mapping) or set(document) != {"output_root_env", "workflows"}:
+    # Do not use a projected subset: omissions, redactions or shape repairs must disable the whole policy.
+    if (classified.shape_errors or classified.dropped or classified.tree != document
+            or not isinstance(document, Mapping) or set(document) != {"output_root_env", "workflows"}):
         return None, {}
     setting, workflows = document["output_root_env"], document["workflows"]
     if (not isinstance(setting, str) or not re.fullmatch(r"AZIZAM_[A-Z0-9_]+_OUTPUT_ROOT", setting)
@@ -43,6 +47,7 @@ def _release_policy() -> tuple[str | None, dict[str, tuple[str, str]]]:
 
 
 def configured_output_root() -> str | None:
+    """Read the reviewed variable as a local filesystem path, never a credential."""
     setting, _ = _release_policy()
     return os.getenv(setting) if setting else None
 

@@ -1,5 +1,6 @@
 """Privacy migration checks use real containers and isolated cache directories."""
 import asyncio
+import fcntl
 import io
 import os
 import shutil
@@ -64,6 +65,25 @@ def test_owned_selection_batches_throttle_and_new_writes(tmp_path):
     assert result.complete
     first.write_bytes(image_bytes())
     assert migration.strip_cached_assets(cache, state).stripped == 1
+
+
+def test_old_stage_is_only_reclaimed_after_writer_unlocks(tmp_path):
+    cache = tmp_path / "assets"
+    cache.mkdir(mode=0o700)
+    state = tmp_path / "state.db"
+    stage = cache / f".{'a' * 64}.meta.json.deadbeef.tmp"
+    stage.write_text("synthetic stage")
+    os.utime(stage, (1, 1))
+
+    with stage.open("rb") as writer:
+        fcntl.flock(writer, fcntl.LOCK_EX)
+        result = migration.strip_cached_assets(cache, state)
+        assert stage.exists()
+        assert result.pending == 1 and result.errors[stage.name] == "staging_file_active"
+
+    result = migration.strip_cached_assets(cache, state)
+    assert result.complete and result.stripped == 1
+    assert not stage.exists()
 
 
 def test_concurrent_replace_is_preserved_and_retried(tmp_path):

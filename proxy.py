@@ -14753,7 +14753,8 @@ async def _serve(app: FastAPI):
     status_endpoint.open_snapshot(_build_status_snapshot)
     status_endpoint.start_backend_samples(lambda: config)
 
-    yield
+    async with _media_staging_maintenance(IMAGE_CACHE_DIR):
+        yield
 
     await SUBSCRIPTIONS.close()
     await status_endpoint.stop_snapshot()
@@ -32433,9 +32434,9 @@ def _managed_audio_spill_root(adapter: Any, *, endpoint: str) -> Path | None:
 _AUDIO_SPILL_SWEEP = generated_media_retention.AudioSpillSweep()
 
 
-async def _prune_media_staging() -> None:
+async def _prune_media_staging(cache_dir: Path) -> None:
     try:
-        removed = await asyncio.to_thread(generated_media_retention.prune_staging, IMAGE_CACHE_DIR)
+        removed = await asyncio.to_thread(generated_media_retention.prune_staging, cache_dir)
         if removed:
             print(f"[proxy] reclaimed {removed} abandoned media staging files", flush=True)
     except OSError as error:
@@ -32453,10 +32454,38 @@ async def _prune_media_staging() -> None:
         print(f"[proxy] engine output cleanup skipped: {type(error).__name__}", flush=True)
 
 
+async def _media_staging_maintenance_loop(stop_event: asyncio.Event, cache_dir: Path) -> None:
+    """Sweep at startup and hourly, independently of receipt maintenance."""
+    while True:
+        try:
+            await _prune_media_staging(cache_dir)
+        except Exception as exc:
+            print(f"[proxy] media staging maintenance failed: {type(exc).__name__}", flush=True)
+        try:
+            await asyncio.wait_for(stop_event.wait(), timeout=3600)
+        except asyncio.TimeoutError:
+            if not stop_event.is_set():
+                continue
+        return
+
+
+@asynccontextmanager
+async def _media_staging_maintenance(cache_dir: Path):
+    stop_event = asyncio.Event()
+    # Keep the startup location fixed without following symlinks before the guarded sweep.
+    task = asyncio.create_task(
+        _media_staging_maintenance_loop(stop_event, cache_dir.absolute()), name="media-staging-maintenance")
+    try:
+        yield
+    finally:
+        stop_event.set()
+        # A cancelled to_thread await does not stop the sweep; let an in-flight pass finish.
+        await task
+
+
 async def _start_receipts_maintenance(stop_event: asyncio.Event) -> asyncio.Task:
     """Schedule retries before the first cleanup, including when startup cleanup fails."""
     task = asyncio.create_task(_receipts_maintenance_loop(stop_event), name="receipt-maintenance")
-    await _prune_media_staging()
     try:
         retained = await asyncio.to_thread(firehose_metrics.compact_log)
         if retained is not None:
@@ -32491,7 +32520,6 @@ async def _receipts_maintenance_loop(stop_event: asyncio.Event) -> None:
                     print(f"[proxy] firehose hourly compaction retained {retained} records", flush=True)
             except Exception as exc:
                 print(f"[proxy] firehose hourly compaction failed: {type(exc).__name__}", flush=True)
-            await _prune_media_staging()
 
 
 def _responses_error(
