@@ -296,6 +296,66 @@ class StatsTests(unittest.TestCase):
                 r"^input 2 run 2: duplicate run \(already included as input 1 run 1\)$"):
             aggregate_documents([first, {"runs": [run([3, 4]), reordered]}])
 
+    def test_run_fingerprint_sorts_rows_by_canonical_json_only(self):
+        import hashlib
+        import json
+
+        from bench.compare import _run_fingerprint
+
+        first = run([1, 2])
+        first["metadata"]["mix_hashes"]["secondary"] = "def"
+        other = {**first["metrics"][0], "case": "attachment", "mix": "secondary"}
+        first["metrics"].append(other)
+        # JSON sorts by case first here, whereas the metric identity sorts by mix.
+        reordered = {**first, "metrics": [other, first["metrics"][0]]}
+        payload = json.dumps(reordered, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        fingerprint = _run_fingerprint(first)
+        self.assertEqual(fingerprint, hashlib.sha256(payload).digest())
+        self.assertEqual(fingerprint, _run_fingerprint(reordered))
+        for samples in ([2, 1], [1, 3]):
+            with self.subTest(samples=samples):
+                changed = {**first, "metrics": [other, {**first["metrics"][0], "samples": samples}]}
+                self.assertNotEqual(fingerprint, _run_fingerprint(changed))
+
+    def test_compare_rejects_duplicate_with_reversed_metric_rows(self):
+        first = run([1, 2])
+        first["metrics"].append({**first["metrics"][0], "case": "stream"})
+        reordered = {**first, "metrics": first["metrics"][::-1]}
+        duplicate = {"runs": [first, reordered]}
+        for label, baseline, candidate in (("baseline", duplicate, first),
+                                            ("new", first, duplicate)):
+            with self.subTest(label=label):
+                with patch("bench.compare._compare_runs") as estimate:
+                    with self.assertRaisesRegex(ValueError, f"^{label} run 2: duplicate run$"):
+                        compare_documents(baseline, candidate, bootstrap=1)
+                    estimate.assert_not_called()
+
+    def test_report_rejects_duplicate_with_reversed_metric_rows(self):
+        first = run([1, 2])
+        first["metrics"].append({**first["metrics"][0], "case": "stream"})
+        reordered = {**first, "metrics": first["metrics"][::-1]}
+        with patch("bench.report._aggregate_metric") as estimate:
+            with self.assertRaisesRegex(
+                    ValueError,
+                    r"^input 2 run 1: duplicate run \(already included as input 1 run 1\)$"):
+                aggregate_documents([first, {"runs": [reordered]}])
+            estimate.assert_not_called()
+        self.assertEqual([row["case"] for row in reordered["metrics"]], ["stream", "chat"])
+
+    def test_sample_values_and_order_still_distinguish_runs(self):
+        first = run([1, 2], references=[3, 4])
+        first["metrics"].append({**first["metrics"][0], "case": "stream"})
+        for changes in ({"samples": [1, 5]}, {"samples": [2, 1]},
+                        {"reference_samples": [4, 3]}, {"sample_blocks": [[1, 2]]}):
+            with self.subTest(changes=changes):
+                changed = {**first, "metrics": [first["metrics"][1],
+                                                 {**first["metrics"][0], **changes}]}
+                with patch("bench.compare._compare_runs") as estimate:
+                    compare_documents({"runs": [first, changed]}, first, bootstrap=1)
+                    estimate.assert_called_once_with([first, changed], [first], 1, 17)
+                with patch("bench.report._aggregate_metric", side_effect=lambda _, runs, __: len(runs)):
+                    self.assertEqual(aggregate_documents([first, changed])["baseline"], [2, 2])
+
     def test_report_empirical_noise_includes_maximum_run_delta(self):
         runs = [run([1, 1], references=[0, 0]),
                 run([5, 5], references=[0, 0], started_at="2026-01-02T00:00:00Z")]

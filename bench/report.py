@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import random
 import statistics
@@ -14,6 +13,7 @@ from .compare import (
     PROVENANCE_REQUIRED,
     _blocks,
     _metric_map,
+    _run_fingerprint,
 )
 from .stats import _statistic, percentile
 
@@ -128,11 +128,10 @@ def aggregate_documents(documents):
     for index, document in enumerate(documents, 1):
         for block_index, run in enumerate(_blocks(document, f"input {index}"), 1):
             label = f"input {index} run {block_index}"
-            payload = json.dumps(run, sort_keys=True, separators=(",", ":")).encode("utf-8")
-            digest = hashlib.sha256(payload).digest()
-            if digest in seen_runs:
-                raise ValueError(f"{label}: duplicate run (already included as {seen_runs[digest]})")
-            seen_runs[digest] = label
+            fingerprint = _run_fingerprint(run)
+            if fingerprint in seen_runs:
+                raise ValueError(f"{label}: duplicate run (already included as {seen_runs[fingerprint]})")
+            seen_runs[fingerprint] = label
             runs.append(run)
     _validate_metadata(runs)
     by_mix = {}

@@ -1,5 +1,6 @@
 """Compare benchmark JSON files with request and run-block bootstrap intervals."""
 
+import hashlib
 import json
 import math
 import random
@@ -228,15 +229,25 @@ def _resample_side(blocks, rng):
     return sampled
 
 
+def _run_fingerprint(run):
+    """Identify a validated run independently of its metric row order."""
+    def canonical_json(value):
+        return json.dumps(value, sort_keys=True, separators=(",", ":"))
+
+    # Sort only the rows; sample and batch order carry pairing information.
+    canonical = {**run, "metrics": sorted(run["metrics"], key=canonical_json)}
+    return hashlib.sha256(canonical_json(canonical).encode("utf-8")).digest()
+
+
 def compare_documents(base_doc, new_doc, bootstrap=1000, seed=17):
     base_runs, new_runs = _blocks(base_doc, "baseline"), _blocks(new_doc, "new")
     for label, runs in (("baseline", base_runs), ("new", new_runs)):
         seen = set()
         for index, run in enumerate(runs, 1):
-            payload = json.dumps(run, sort_keys=True, separators=(",", ":"))
-            if payload in seen:
+            fingerprint = _run_fingerprint(run)
+            if fingerprint in seen:
                 raise ValueError(f"{label} run {index}: duplicate run")
-            seen.add(payload)
+            seen.add(fingerprint)
     return _compare_runs(base_runs, new_runs, bootstrap, seed)
 
 
