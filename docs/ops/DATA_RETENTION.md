@@ -59,21 +59,30 @@ Inventory totals: **16 class (a), 14 class (b), 2 class (c)**. Totals count audi
 
 The image-cache directory is also the durable Library store. Cleanup never
 walks or expires its published assets, sidecars, job references, or signed
-links. New writes stage under `.azizam-media-staging`, where nothing receives
-a Library ID or URL. Startup and hourly maintenance remove only unlocked,
-recognizable abandoned stages older than seven days (override with
-`AZIZAM_MEDIA_STAGING_DAYS`). Old unclassified files remain unchanged.
+links. New writes normally stage under `.azizam-media-staging`, where
+nothing receives a Library ID or URL. If the configured cache is an alias or
+the private staging directory cannot be used, publication still uses a
+mode-0600 same-directory atomic write. Publication first removes unsafe
+write bits if the gateway owns a shared-writable cache; it does not publish
+into another user's shared-writable cache. Cleanup does not follow links or
+change directory permissions. Startup and hourly maintenance
+remove only unlocked, recognizable abandoned stages older than seven days
+(override with `AZIZAM_MEDIA_STAGING_DAYS`). Old unclassified files remain
+unchanged.
 
-If the built-in audio ComfyUI backend is on the same machine and runs under
+If the selected audio ComfyUI backend is on the same machine and runs under
 the gateway's user, the operator may set `AZIZAM_COMFY_AUDIO_OUTPUT_ROOT` to
-that exact backend's absolute output directory. New outputs from the ACE
-Flash, SA3 and YuE audio sinks get a unique gateway scratch label. After
-successful publication, the gateway can remove only the named output if it
-verifies an independently persisted byte-for-byte copy in its Library.
-Missing, altered, remote, differently owned and symlinked results are kept.
-This does not sweep existing ComfyUI output, re-encoded originals or any
-image/video whose ownership and direct serving references are not established.
-Disable the mapping to leave future backend outputs in their original locations.
+that exact backend's absolute output directory. Only manifest-marked output
+selectors use new, locked gateway scratch directories. After publication a
+named output can be removed immediately if the gateway verifies a separately
+persisted byte-for-byte Library copy. Failed jobs and changed copies are kept
+until both the gateway's marker and the scratch file are older than seven
+days (override with `AZIZAM_MEDIA_SPILL_DAYS`). Startup and hourly maintenance
+only sweep this private namespace, never a live job's lock, a symlink, a
+shared directory, unmarked output, or an asset the gateway serves directly.
+Each pass visits at most 1,024 job directories and removes at most 256 output
+files, resuming the scan on the next pass. Disable the mapping to stop the
+sweep and leave future backend outputs in their original locations.
 
 Raw and minute metrics still expire only after the documented coverage.
 New databases use incremental vacuum; daily maintenance after pruning

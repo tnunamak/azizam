@@ -64,6 +64,7 @@ bindings:
           path: checkpoints/yue2_3b_int8_convrot.safetensors
 source_url: https://huggingface.co/m-a-p/YuE2-3B
 annotations:
+  azizam.dev/transient-engine-output: audio
   azizam.dev/status-capabilities:
     supports_i2v: false
     supports_audio: false

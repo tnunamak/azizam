@@ -7871,7 +7871,6 @@ def set_workflow_background_removal(workflow: dict, meta: dict, enabled: bool) -
 
 def _image_signing_secret() -> bytes:
     """Resolve (and lazily generate) the HMAC secret used for signed image URLs."""
-    from gateway import private_io
     global _image_url_signing_secret
     if _image_url_signing_secret is not None:
         return _image_url_signing_secret
@@ -7890,11 +7889,10 @@ def _image_signing_secret() -> bytes:
                     return _image_url_signing_secret
             except Exception:
                 pass
-        # Generate and persist.
-        private_io.ensure_private_dir(IMAGE_CACHE_DIR)
+        # Generate and persist only in an owner-controlled configured directory.
         secret = secrets.token_urlsafe(48).encode("utf-8")
         try:
-            private_io.atomic_write_bytes(secret_path, secret)
+            generated_media_retention.write_asset(IMAGE_CACHE_DIR, secret_path.name, secret, owner_directory=True)
         except Exception as e:
             print(f"[proxy] Could not persist image URL signing secret: {e}", flush=True)
         _image_url_signing_secret = secret
@@ -8067,20 +8065,14 @@ def _read_asset_metadata(asset_id: str) -> dict[str, Any]:
 
 
 def _write_asset_metadata(asset_id: str, metadata: Mapping[str, Any]) -> None:
-    from gateway import private_io
     path = _asset_metadata_path(asset_id)
     if path is None:
         return
-    private_io.ensure_private_dir(IMAGE_CACHE_DIR)
-    tmp = path.with_name(f"{path.name}.tmp")
     try:
-        private_io.atomic_write_text(path, json.dumps(dict(metadata), sort_keys=True))
+        generated_media_retention.write_asset(
+            IMAGE_CACHE_DIR, path.name, json.dumps(dict(metadata), sort_keys=True).encode("utf-8"))
     except Exception as e:
         print(f"[proxy] Could not persist asset metadata for {asset_id}: {e}", flush=True)
-        try:
-            tmp.unlink(missing_ok=True)
-        except Exception:
-            pass
 
 
 def _record_asset_owner(asset_id: str, owner_key_hash: str | None) -> None:
@@ -8214,7 +8206,6 @@ def _store_asset_bytes(
     ``sources`` (``[{"asset_id", "name"}]``, the assets it was made from). It is kept in the file's sidecar and the
     Library reads it; nothing here depends on which workflow made the file. ``keep_prompt=False`` stores a file that
     is an input of the run, not its result: the run's prompt belongs to the result, so none is kept for this file."""
-    from gateway import private_io
     kind = str(kind).strip().lower()
     if kind not in _ASSET_SUFFIXES_BY_KIND:
         raise ValueError("asset kind must be one of " + ", ".join(_ASSET_SUFFIXES_BY_KIND))
@@ -8237,7 +8228,6 @@ def _store_asset_bytes(
     content = media_metadata.strip_metadata(content, suffix, workdir=media_delivery.DEFAULT_WORKDIR)
     digest = hashlib.sha256(content).hexdigest()
     asset_id = f"{kind}_{digest}"
-    private_io.ensure_private_dir(IMAGE_CACHE_DIR)
     target = IMAGE_CACHE_DIR / f"{digest}{suffix}"
     with prompt_metadata_migration.CACHE_MUTATION_LOCK:
         if not target.exists():
@@ -30302,8 +30292,7 @@ class _PreparedAudioGeneration:
     suffix: str = dataclasses.field(init=False)
     selected_name: str = dataclasses.field(init=False)
     assets: list[dict[str, Any]] = dataclasses.field(init=False)
-    spill_root: Path | None = dataclasses.field(init=False, default=None)
-    spill_nonce: str | None = dataclasses.field(init=False, default=None)
+    spill: generated_media_retention.AudioSpill | None = dataclasses.field(init=False, default=None)
     spill_result: tuple[dict[str, Any], str, int] | None = dataclasses.field(init=False, default=None)
 
     @property
@@ -30349,6 +30338,9 @@ class _PreparedAudioGeneration:
         except Exception:
             self._fail_unpublished_job()
             raise
+        finally:
+            if self.spill is not None:
+                self.spill.close()
 
     def _fail_unpublished_job(self):
         current = media_jobs.get(self.job_id, audience="internal", path=media_jobs.DB_PATH)
@@ -30383,13 +30375,11 @@ class _PreparedAudioGeneration:
     async def start(self, conn, op, request):
         from gateway.engine_protocol.types import Pending
         workflow = self.workflow
-        configured = os.getenv("AZIZAM_COMFY_AUDIO_OUTPUT_ROOT")
-        root = generated_media_retention.local_audio_root(
-            configured, _graph_service(_AUDIO_GRAPH_CAPABILITY).host, self.graph_adapter.label,
-        ) if configured else None
+        endpoint = getattr(getattr(conn, "conn", None), "address", None)
+        root = _managed_audio_spill_root(self.graph_adapter, endpoint=endpoint) if endpoint else None
         if root is not None:
-            workflow, self.spill_nonce = generated_media_retention.tag_audio_spill(workflow)
-            self.spill_root = root
+            workflow, self.spill = generated_media_retention.tag_audio_spill(
+                root, workflow, self.manifest, self.graph_binding)
         try:
             response = await conn.submit(
                 _build_graph_submit_payload(workflow, _AUDIO_GRAPH_CAPABILITY, client_id=GRAPH_CLIENT_ID), headers=self.headers)
@@ -30457,7 +30447,7 @@ class _PreparedAudioGeneration:
         self.delivery_metadata = _job_metadata_mode_patch()
         self.content_type = response.headers.get("content-type", "audio/wav")
         self.content = response.raw
-        if self.spill_nonce and isinstance(self.content, bytes) and file.get("type") == "output":
+        if self.spill is not None and isinstance(self.content, bytes) and file.get("type") == "output":
             self.spill_result = dict(params), hashlib.sha256(self.content).hexdigest(), len(self.content)
         peak = self.workflow_cfg.get("normalize_peak_db")
         if peak is not None:
@@ -30495,7 +30485,7 @@ class _PreparedAudioGeneration:
                 parameters={**media_delivery.current().parameters, "type": self.audio_type, "duration": self.duration_value}))
 
     def _release_copied_spill(self) -> None:
-        if self.spill_root is None or self.spill_nonce is None or self.spill_result is None:
+        if self.spill is None or self.spill_result is None:
             return
         descriptor, digest, size = self.spill_result
         with prompt_metadata_migration.CACHE_MUTATION_LOCK:
@@ -30505,7 +30495,7 @@ class _PreparedAudioGeneration:
                     continue
                 durable = asset_cache_path(asset_id)
                 if durable is not None and generated_media_retention.remove_copied_audio(
-                    self.spill_root, self.spill_nonce, descriptor, durable,
+                    self.spill.root, self.spill.nonce, descriptor, durable,
                     raw_digest=digest, raw_size=size,
                 ):
                     return
@@ -32415,6 +32405,19 @@ async def status_dashboard_raw(request: Request):
 # server with no first-party hosted-tool surface.
 # =============================================================================
 
+def _managed_audio_spill_root(adapter: Any, *, endpoint: str) -> Path | None:
+    configured = os.getenv("AZIZAM_COMFY_AUDIO_OUTPUT_ROOT")
+    if not configured or not node_graph.owns_shipped_output_layout(adapter):
+        return None
+    service = _graph_service(_AUDIO_GRAPH_CAPABILITY)
+    if not service.enabled or endpoint != service.host:
+        return None
+    return generated_media_retention.local_audio_root(configured, endpoint)
+
+
+_AUDIO_SPILL_SWEEP = generated_media_retention.AudioSpillSweep()
+
+
 async def _prune_media_staging() -> None:
     try:
         removed = await asyncio.to_thread(generated_media_retention.prune_staging, IMAGE_CACHE_DIR)
@@ -32422,6 +32425,17 @@ async def _prune_media_staging() -> None:
             print(f"[proxy] reclaimed {removed} abandoned media staging files", flush=True)
     except OSError as error:
         print(f"[proxy] media staging cleanup skipped: {type(error).__name__}", flush=True)
+    if not os.getenv("AZIZAM_COMFY_AUDIO_OUTPUT_ROOT"):
+        return
+    try:
+        root = _managed_audio_spill_root(
+            _graph_adapter(_AUDIO_GRAPH_CAPABILITY), endpoint=_graph_service(_AUDIO_GRAPH_CAPABILITY).host)
+        if root is not None:
+            spills = await asyncio.to_thread(_AUDIO_SPILL_SWEEP.prune, root)
+            if spills:
+                print(f"[proxy] reclaimed {spills} abandoned engine output files", flush=True)
+    except Exception as error:
+        print(f"[proxy] engine output cleanup skipped: {type(error).__name__}", flush=True)
 
 
 async def _start_receipts_maintenance(stop_event: asyncio.Event) -> asyncio.Task:
