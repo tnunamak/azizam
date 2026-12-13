@@ -1,5 +1,6 @@
 """Privacy migration checks use real containers and isolated cache directories."""
 import asyncio
+import fcntl
 import io
 import os
 import shutil
@@ -13,6 +14,7 @@ import pytest
 from PIL import Image
 
 from gateway import media_metadata as mm
+from gateway import private_io
 from gateway import prompt_metadata_migration as migration
 
 SECRET = "legacy-private-prompt-729b1"
@@ -64,6 +66,25 @@ def test_owned_selection_batches_throttle_and_new_writes(tmp_path):
     assert result.complete
     first.write_bytes(image_bytes())
     assert migration.strip_cached_assets(cache, state).stripped == 1
+
+
+def test_old_stage_is_only_reclaimed_after_writer_unlocks(tmp_path):
+    cache = tmp_path / "assets"
+    cache.mkdir(mode=0o700)
+    state = tmp_path / "state.db"
+    stage = cache / f".{'a' * 64}.meta.json.deadbeef.tmp"
+    stage.write_text("synthetic stage")
+    os.utime(stage, (1, 1))
+
+    with stage.open("rb") as writer:
+        fcntl.flock(writer, fcntl.LOCK_EX)
+        result = migration.strip_cached_assets(cache, state)
+        assert stage.exists()
+        assert result.pending == 1 and result.errors[stage.name] == "staging_file_active"
+
+    result = migration.strip_cached_assets(cache, state)
+    assert result.complete and result.stripped == 1
+    assert not stage.exists()
 
 
 def test_concurrent_replace_is_preserved_and_retried(tmp_path):
@@ -238,6 +259,8 @@ def test_legacy_tool_scratch_purged_without_touching_unknown_names(tmp_path):
 
 def test_owned_stale_staging_removed_recent_staging_pending(tmp_path):
     cache, state = tmp_path / "assets", tmp_path / "state.db"
+    # The production writer makes the assets directory private before staging.
+    private_io.ensure_private_dir(cache)
     _, asset_id = asset(cache, 1)
     staging = cache / ("0" * 63 + "1.png.tmp")
     staging.write_text(SECRET)
@@ -248,6 +271,25 @@ def test_owned_stale_staging_removed_recent_staging_pending(tmp_path):
     assert staging.exists()
     assert migration.strip_cached_assets(cache, state, asset_ids=[asset_id]).complete
     assert not staging.exists()
+
+
+def test_stale_stage_in_shared_writable_cache_stays_pending_until_hardened(tmp_path):
+    cache, state = tmp_path / "assets", tmp_path / "state.db"
+    private_io.ensure_private_dir(cache)
+    cache.chmod(0o770)
+    stage = cache / ("a" * 64 + ".png.tmp")
+    stage.write_bytes(b"stale fixture")
+    os.utime(stage, (1, 1))
+
+    shared = migration.strip_cached_assets(cache, state)
+    assert not shared.complete
+    assert shared.errors == {stage.name: "staging_directory_not_private"}
+    assert stage.read_bytes() == b"stale fixture"
+
+    private_io.ensure_private_dir(cache)
+    private = migration.strip_cached_assets(cache, state)
+    assert private.complete and private.stripped == 1
+    assert not stage.exists()
 
 
 def test_legacy_scratch_failure_is_honest(tmp_path):

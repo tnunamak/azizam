@@ -1,4 +1,5 @@
 import asyncio
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -215,6 +216,82 @@ def test_receipt_maintenance_does_not_swallow_task_cancellation(monkeypatch, tmp
     maintain.assert_not_called()
 
 
+def test_media_staging_maintenance_retries_at_its_own_cadence(monkeypatch, tmp_path):
+    later = tmp_path / "later"
+    later.mkdir()
+    monkeypatch.chdir(tmp_path)
+    cleanup = Mock(side_effect=[RuntimeError("temporary cleanup failure"), 2])
+    receipts = Mock()
+    monkeypatch.setattr(proxy.generated_media_retention, "prune_staging", cleanup)
+    monkeypatch.setattr(proxy.audio_spill_policy, "configured_output_root", lambda: None)
+    monkeypatch.setattr(proxy.receipt_store, "maintain", receipts)
+
+    async def scenario():
+        hourly = asyncio.Event()
+        waits = 0
+
+        async def controlled_wait(awaitable, timeout):
+            nonlocal waits
+            assert timeout == 3600
+            waits += 1
+            if waits == 1:
+                awaitable.close()
+                monkeypatch.chdir(later)
+                raise asyncio.TimeoutError
+            assert waits == 2
+            hourly.set()
+            return await awaitable
+
+        monkeypatch.setattr(proxy.asyncio, "wait_for", controlled_wait)
+        async with asyncio.timeout(2):
+            async with proxy._media_staging_maintenance(Path("cache/images")):
+                await hourly.wait()
+        assert waits == 2
+
+    asyncio.run(scenario())
+    assert [call.args for call in cleanup.call_args_list] == [(tmp_path / "cache/images",)] * 2
+    receipts.assert_not_called()
+
+
+@pytest.mark.parametrize("raise_in_lifespan", [False, True])
+def test_media_staging_maintenance_joins_in_flight_cleanup_on_exit(monkeypatch, tmp_path, raise_in_lifespan):
+    async def scenario():
+        entered = asyncio.Event()
+        leaving = asyncio.Event()
+        finished = asyncio.Event()
+        unblock = asyncio.Event()
+
+        async def cleanup(path):
+            assert path == tmp_path
+            entered.set()
+            await unblock.wait()
+            finished.set()
+
+        async def lifespan_body():
+            async with proxy._media_staging_maintenance(tmp_path):
+                await entered.wait()
+                leaving.set()
+                if raise_in_lifespan:
+                    raise RuntimeError("test lifespan error")
+
+        monkeypatch.setattr(proxy, "_prune_media_staging", cleanup)
+        lifespan = asyncio.create_task(lifespan_body())
+        try:
+            await asyncio.wait_for(leaving.wait(), 1)
+            assert not finished.is_set()
+            assert not lifespan.done()
+        finally:
+            unblock.set()
+            if raise_in_lifespan:
+                with pytest.raises(RuntimeError, match="test lifespan error"):
+                    await asyncio.wait_for(lifespan, 1)
+            else:
+                await asyncio.wait_for(lifespan, 1)
+        assert finished.is_set()
+
+    asyncio.run(scenario())
+
+
 def test_lifespan_cancels_and_joins_all_owned_worker_registries(jobs, tmp_path, monkeypatch):
     # Isolate boot side effects; exercise the real lifespan shutdown body.
     monkeypatch.setattr(proxy, "ADMIN_STORE",
@@ -229,6 +306,7 @@ def test_lifespan_cancels_and_joins_all_owned_worker_registries(jobs, tmp_path, 
                         Mock(side_effect=RuntimeError("disabled test sampler")))
     monkeypatch.setattr(proxy.metrics_sampler, "close_writer", Mock())
     monkeypatch.setattr(proxy.receipt_store, "maintain", Mock(return_value=0))
+    monkeypatch.setattr(proxy, "_prune_media_staging", AsyncMock())
     for name in ("_fail_orphaned_identity_jobs", "_hydrate_video_job_records",
                  "_recover_media_jobs", "_provision_existing_user_personal_apps"):
         monkeypatch.setattr(proxy, name, Mock(return_value=0))

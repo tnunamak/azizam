@@ -1,0 +1,14 @@
+# Only these reviewed bindings and uncompiled graph templates may put an
+# output in the gateway's disposable scratch namespace. The definition digest
+# also binds the workflow ID; an edited template or binding needs new review.
+output_root_env: AZIZAM_COMFY_AUDIO_OUTPUT_ROOT
+workflows:
+  audio.generate.ace-music-v1-flash:
+    definition: sha256:d07d783de3f1e1314be771539ef543168ed42e7b590164737c06d36008c34c0a
+    output: audio
+  audio.generate.sa3-small-sfx:
+    definition: sha256:b8249426653742ab8495976075fd175314057ab384da233141d3299f03532a87
+    output: audio
+  audio.generate.yue2-song:
+    definition: sha256:dae3db00f932cdb7a68f4f5501b8ac9792ea6202baab7dd4ea12b2620e20b0ad
+    output: audio

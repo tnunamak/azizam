@@ -168,6 +168,14 @@ class MetricsWriter:
                 else:
                     raise ValueError("unknown metrics operation")
                 conn.commit()
+                if operation == "prune":
+                    try:
+                        reclaimed = metrics_store.reclaim_pruned_pages(conn)
+                        if reclaimed:
+                            print(f"[metrics_sampler] reclaimed {reclaimed} free pages", flush=True)
+                    except sqlite3.Error as error:
+                        # Pruning already committed. Optional compaction must not stop the writer.
+                        print(f"[metrics_sampler] page reclamation skipped: {type(error).__name__}", flush=True)
                 if operation == "samples_state":
                     payload[2]._settle(True)
                 return

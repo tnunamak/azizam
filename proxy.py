@@ -143,7 +143,7 @@ from gateway.engine_protocol.types import ResultContext
 from gateway.workflow_runtime_types import (
     IDEMPOTENCY_CONFLICT, SERVICE_DISABLED, SERVICE_NOT_ADMITTING, SERVICE_REASONS, JobDeleteConflict, JobNotFound, MediaRef,
     ResultUnavailable, RunRefused)
-from gateway import chat_asset_refs, media_input_assets, media_input_leases, media_inputs
+from gateway import chat_asset_refs, generated_media_retention, media_input_assets, media_input_leases, media_inputs
 from gateway.outbound_request import backend_request_headers, backend_query_string, canonical_native_path
 from gateway import decisions_api, decision_provider_execution
 from gateway import model_routes, subscription_api, subscription_execution, subscription_kinds, subscription_oauth, subscription_store
@@ -156,7 +156,7 @@ from gateway import engine_check, engine_lifecycle
 from gateway.engine_connection import InferenceConnectionError, inference_connection
 from gateway import speech_stream
 from gateway.engine_protocol import inline_tts as tts_adapter
-from gateway.engine_protocol import audio_graph, node_graph
+from gateway.engine_protocol import audio_graph, audio_spill_policy, node_graph
 from gateway.engine_protocol import reviewed as reviewed_adapters
 from gateway.engine_protocol.types import JobRef, JobState
 from gateway.engine_protocol.errors import (TransportFailure, ProtocolError, MappingError as ProtocolMappingError, ValueRefused as ProtocolValueRefused,
@@ -14753,7 +14753,8 @@ async def _serve(app: FastAPI):
     status_endpoint.open_snapshot(_build_status_snapshot)
     status_endpoint.start_backend_samples(lambda: config)
 
-    yield
+    async with _media_staging_maintenance(IMAGE_CACHE_DIR):
+        yield
 
     await SUBSCRIPTIONS.close()
     await status_endpoint.stop_snapshot()
@@ -30302,6 +30303,9 @@ class _PreparedAudioGeneration:
     suffix: str = dataclasses.field(init=False)
     selected_name: str = dataclasses.field(init=False)
     assets: list[dict[str, Any]] = dataclasses.field(init=False)
+    spill_output: str | None = None
+    spill: generated_media_retention.AudioSpill | None = dataclasses.field(init=False, default=None)
+    spill_result: tuple[dict[str, Any], str, int] | None = dataclasses.field(init=False, default=None)
 
     @property
     def adapter(self):
@@ -30346,6 +30350,9 @@ class _PreparedAudioGeneration:
         except Exception:
             self._fail_unpublished_job()
             raise
+        finally:
+            if self.spill is not None:
+                self.spill.close()
 
     def _fail_unpublished_job(self):
         current = media_jobs.get(self.job_id, audience="internal", path=media_jobs.DB_PATH)
@@ -30379,9 +30386,16 @@ class _PreparedAudioGeneration:
 
     async def start(self, conn, op, request):
         from gateway.engine_protocol.types import Pending
+        workflow = self.workflow
+        endpoint = getattr(getattr(conn, "conn", None), "address", None)
+        if endpoint and self.spill_output is not None:
+            root = _managed_audio_spill_root(self.graph_adapter, endpoint=endpoint)
+            if root is not None:
+                workflow, self.spill = generated_media_retention.tag_audio_spill(
+                    root, workflow, self.graph_binding, output=self.spill_output)
         try:
             response = await conn.submit(
-                _build_graph_submit_payload(self.workflow, _AUDIO_GRAPH_CAPABILITY, client_id=GRAPH_CLIENT_ID), headers=self.headers)
+                _build_graph_submit_payload(workflow, _AUDIO_GRAPH_CAPABILITY, client_id=GRAPH_CLIENT_ID), headers=self.headers)
         except TransportFailure as error:
             raise _AudioWireResponse(_audio_transport_failure_response(error, self.graph_adapter)) from error
         if response.status != 200:
@@ -30446,6 +30460,9 @@ class _PreparedAudioGeneration:
         self.delivery_metadata = _job_metadata_mode_patch()
         self.content_type = response.headers.get("content-type", "audio/wav")
         self.content = response.raw
+        if (self.spill is not None and self.selected_name == self.spill_output
+                and isinstance(self.content, bytes) and file.get("type") == "output"):
+            self.spill_result = dict(params), hashlib.sha256(self.content).hexdigest(), len(self.content)
         peak = self.workflow_cfg.get("normalize_peak_db")
         if peak is not None:
             self.content = await private_tmp.run_worker(_peak_normalize_audio, self.content, self.content_type, float(peak))
@@ -30481,7 +30498,25 @@ class _PreparedAudioGeneration:
                 backend=_graph_service_id(_AUDIO_GRAPH_CAPABILITY), seed=self.seed_val,
                 parameters={**media_delivery.current().parameters, "type": self.audio_type, "duration": self.duration_value}))
 
+    def _release_copied_spill(self) -> None:
+        if self.spill is None or self.spill_result is None:
+            return
+        descriptor, digest, size = self.spill_result
+        with prompt_metadata_migration.CACHE_MUTATION_LOCK:
+            for asset in self.assets:
+                asset_id = asset.get("asset_id")
+                if not isinstance(asset_id, str) or asset_id != f"aud_{digest}":
+                    continue
+                durable = asset_cache_path(asset_id)
+                if durable is not None and generated_media_retention.remove_copied_audio(
+                    self.spill.root, self.spill.nonce, descriptor, durable,
+                    raw_digest=digest, raw_size=size,
+                ):
+                    return
+
     async def deliver(self, bundle):
+        if bundle is not None and self.spill_result is not None:
+            await asyncio.to_thread(self._release_copied_spill)
         if not self.store_full:
             if media_delivery.current_mode() == provenance.METADATA_NONE:
                 self.content = await asyncio.to_thread(media_delivery.deliver_bytes, self.content, self.suffix, provenance.METADATA_NONE)
@@ -30657,6 +30692,8 @@ async def proxy_audio_generate(
     if target_decision is not None and target_decision.denied:
         return _policy_denied_response(target_decision)
 
+    spill_output = (audio_spill_policy.reviewed_output(workflow_id, graph_binding, workflow)
+                    if audio_spill_policy.configured_output_root() else None)
     try:
         workflow = node_graph.compile_workflow(effective, DERIVED._GRAPH_BINDING, workflow, inputs)
     except node_graph.InputRefused as error:
@@ -30681,7 +30718,7 @@ async def proxy_audio_generate(
                 graph=graph, graph_adapter=adapter, workflow=workflow, graph_binding=graph_binding, manifest=manifest,
                 workflow_cfg=workflow_cfg, model=model, workflow_name=workflow_name, workflow_id=workflow_id,
                 audio_type=audio_type, duration_value=duration_value, seed_val=seed_val, headers=headers,
-                auth_context=auth_context, receipt=receipt, store_full=store_full)
+                auth_context=auth_context, receipt=receipt, store_full=store_full, spill_output=spill_output)
             return await prepared.run(body)
     except _AudioWireResponse as error:
         return error.response
@@ -32383,6 +32420,68 @@ async def status_dashboard_raw(request: Request):
 # computer_use) are rejected with 400 — the proxy backs onto a local llama
 # server with no first-party hosted-tool surface.
 # =============================================================================
+
+def _managed_audio_spill_root(adapter: Any, *, endpoint: str) -> Path | None:
+    configured = audio_spill_policy.configured_output_root()
+    if not configured or not node_graph.owns_shipped_output_layout(adapter):
+        return None
+    service = _graph_service(_AUDIO_GRAPH_CAPABILITY)
+    if not service.enabled or endpoint != service.host:
+        return None
+    return generated_media_retention.local_audio_root(configured, endpoint)
+
+
+_AUDIO_SPILL_SWEEP = generated_media_retention.AudioSpillSweep()
+
+
+async def _prune_media_staging(cache_dir: Path) -> None:
+    try:
+        removed = await asyncio.to_thread(generated_media_retention.prune_staging, cache_dir)
+        if removed:
+            print(f"[proxy] reclaimed {removed} abandoned media staging files", flush=True)
+    except OSError as error:
+        print(f"[proxy] media staging cleanup skipped: {type(error).__name__}", flush=True)
+    if not audio_spill_policy.configured_output_root():
+        return
+    try:
+        root = _managed_audio_spill_root(
+            _graph_adapter(_AUDIO_GRAPH_CAPABILITY), endpoint=_graph_service(_AUDIO_GRAPH_CAPABILITY).host)
+        if root is not None:
+            spills = await asyncio.to_thread(_AUDIO_SPILL_SWEEP.prune, root)
+            if spills:
+                print(f"[proxy] reclaimed {spills} abandoned engine output files", flush=True)
+    except Exception as error:
+        print(f"[proxy] engine output cleanup skipped: {type(error).__name__}", flush=True)
+
+
+async def _media_staging_maintenance_loop(stop_event: asyncio.Event, cache_dir: Path) -> None:
+    """Sweep at startup and hourly, independently of receipt maintenance."""
+    while True:
+        try:
+            await _prune_media_staging(cache_dir)
+        except Exception as exc:
+            print(f"[proxy] media staging maintenance failed: {type(exc).__name__}", flush=True)
+        try:
+            await asyncio.wait_for(stop_event.wait(), timeout=3600)
+        except asyncio.TimeoutError:
+            if not stop_event.is_set():
+                continue
+        return
+
+
+@asynccontextmanager
+async def _media_staging_maintenance(cache_dir: Path):
+    stop_event = asyncio.Event()
+    # Keep the startup location fixed without following symlinks before the guarded sweep.
+    task = asyncio.create_task(
+        _media_staging_maintenance_loop(stop_event, cache_dir.absolute()), name="media-staging-maintenance")
+    try:
+        yield
+    finally:
+        stop_event.set()
+        # A cancelled to_thread await does not stop the sweep; let an in-flight pass finish.
+        await task
+
 
 async def _start_receipts_maintenance(stop_event: asyncio.Event) -> asyncio.Task:
     """Schedule retries before the first cleanup, including when startup cleanup fails."""

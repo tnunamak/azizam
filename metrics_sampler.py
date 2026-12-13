@@ -452,9 +452,9 @@ async def sampler_loop(get_config: Optional[Callable[[], Mapping[str, Any]]] = N
                         except Exception as e:  # noqa: BLE001
                             print(f"[metrics_sampler] downsample_hour failed: {e}", flush=True)
 
-                    # Prune once per day at the first cycle past midnight UTC.
+                    # Prune on the first healthy cycle each UTC day, including after a restart.
                     cur_day = now_int // 86400
-                    if cur_day != _state["last_prune_day"] and (now_int % 86400) < 60:
+                    if cur_day != _state["last_prune_day"]:
                         try:
                             if writer.maintain("prune", now_int):
                                 _state["last_prune_day"] = cur_day

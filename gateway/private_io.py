@@ -1,12 +1,19 @@
 """Create private content files and same-directory replacements."""
 from __future__ import annotations
 
+import fcntl
 import os
+import re
 import shutil
 import stat
 import tempfile
 from pathlib import Path
 from typing import BinaryIO
+
+
+# Keep recognizing abandoned stages from the previous writer.
+_STAGE_PREFIX = ".azizam-atomic-write-"
+ATOMIC_STAGE_NAME = re.compile(re.escape(_STAGE_PREFIX) + r"[0-9a-f]{32}\.tmp\Z")
 
 
 def ensure_private_dir(path: Path | str) -> Path:
@@ -82,9 +89,23 @@ def prepare_private_database(path: Path | str) -> Path:
 
 def _stage(path: Path) -> tuple[int, Path]:
     ensure_private_dir(path.parent)
-    fd, name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
-    os.fchmod(fd, 0o600)
-    return fd, Path(name)
+    while True:
+        fd, name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+        temporary = Path(name)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            os.fchmod(fd, 0o600)
+            # A writer suspended between create and lock may wake after the janitor
+            # reaped the still-empty stage. Never write to a vanished pathname.
+            if os.fstat(fd).st_nlink == 1:
+                return fd, temporary
+        except BaseException:
+            try:
+                temporary.unlink(missing_ok=True)
+            finally:
+                os.close(fd)
+            raise
+        os.close(fd)
 
 
 def atomic_write_bytes(path: Path | str, content: bytes) -> Path:
@@ -96,7 +117,7 @@ def atomic_write_bytes(path: Path | str, content: bytes) -> Path:
             handle.write(content)
             handle.flush()
             os.fchmod(handle.fileno(), 0o600)
-        os.replace(temporary, path)
+            os.replace(temporary, path)
     except BaseException:
         temporary.unlink(missing_ok=True)
         raise
@@ -118,7 +139,7 @@ def atomic_copy_stream(source: BinaryIO, target: Path | str) -> Path:
             shutil.copyfileobj(source, target_file)
             target_file.flush()
             os.fchmod(target_file.fileno(), 0o600)
-        os.replace(temporary, target)
+            os.replace(temporary, target)
     except BaseException:
         temporary.unlink(missing_ok=True)
         raise

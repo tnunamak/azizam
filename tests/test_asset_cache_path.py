@@ -25,6 +25,45 @@ def cache(monkeypatch, tmp_path):
     directory_index.forget()
 
 
+def test_signed_content_survives_abandoned_media_cleanup(cache, monkeypatch):
+    import asyncio
+    import hashlib
+    import io
+    from urllib.parse import urlencode
+
+    from PIL import Image
+    from starlette.requests import Request
+    from gateway import generated_media_retention as retention
+
+    monkeypatch.setattr(proxy, "_image_signing_secret", lambda: b"test-only-signing-input" * 2)
+    stream = io.BytesIO()
+    Image.new("RGB", (2, 2), "blue").save(stream, format="PNG")
+    content = stream.getvalue()
+    digest = hashlib.sha256(content).hexdigest()
+    name = f"{digest}.png"
+    retention.write_asset(cache, name, content)
+    os.utime(cache / name, (0, 0))
+    # Stages are now owned files beside the destination, not a directory
+    # inside the Library listing. Simulate a crashed write of this asset.
+    old = cache / f".{name}.deadbeef.tmp"
+    old.touch(mode=0o600)
+    old.write_bytes(b"abandoned")
+    os.utime(old, (0, 0))
+    assert retention.prune_staging(cache, now=20 * 86400) == 1
+
+    asset_id = f"img_{digest}"
+    expires = int(time.time()) + 600
+    signature = proxy._sign_asset_token(asset_id, expires, "none")
+    request = Request({
+        "type": "http", "method": "GET", "scheme": "http", "path": "/v1/assets/content",
+        "headers": [], "query_string": urlencode({"sig": signature, "expires": expires, "md": "none"}).encode(),
+        "server": ("testserver", 80), "client": ("127.0.0.1", 1234),
+    })
+    response = asyncio.run(proxy.assets_content(asset_id, request))
+    assert response.status_code == 200
+    assert Image.open(io.BytesIO(response.body)).getpixel((0, 0)) == (0, 0, 255)
+
+
 def settle(directory):
     """Age the directory so its listing is trusted (see gateway/directory_index.py)."""
     old = time.time() - 60

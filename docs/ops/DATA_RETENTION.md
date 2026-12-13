@@ -55,6 +55,44 @@ actions. This change adds no bulk cleanup command or hidden disk-pressure expiry
 
 Inventory totals: **16 class (a), 14 class (b), 2 class (c)**. Totals count audited paths; most class (a) rows no longer delete anything.
 
+### Generated media and database space
+
+The image-cache directory is also the durable Library store. Cleanup never
+expires published assets, sidecars, job references, or signed links. Atomic
+writes use locked, mode-0600 temporaries beside the destination, using the
+existing `.<destination>.<nonce>.tmp` form. A successful write leaves no
+staging directory or temporary entry. Startup and hourly maintenance remove
+only recognized temporary names for hash-addressed assets or their sidecars,
+plus the earlier exact `.azizam-atomic-write-<nonce>.tmp` format. Stages must
+be owned, unlocked and older than seven days (override with
+`AZIZAM_MEDIA_STAGING_DAYS`). Cleanup only enters a
+real, private image cache, never follows a symlink or changes directory
+permissions. Old unclassified files and durable Library files remain unchanged.
+
+If the selected audio ComfyUI backend is on the same machine and runs under
+the gateway's user, the operator may set `AZIZAM_COMFY_AUDIO_OUTPUT_ROOT` to
+that exact backend's absolute output directory. Only outputs explicitly
+allowed by `registry/audio_spill_policy.yml` for the exact workflow binding
+and graph template use locked gateway scratch directories. After publication a
+named output can be removed immediately if the gateway verifies a separately
+persisted byte-for-byte Library copy. Failed jobs and changed copies are kept
+until both the gateway's marker and the scratch file are older than seven
+days (override with `AZIZAM_MEDIA_SPILL_DAYS`). Startup and hourly maintenance
+only sweep this private namespace, never a live job's lock, a symlink, a
+shared directory, unmarked output, or an asset the gateway serves directly.
+Each pass visits at most 1,024 job directories and removes at most 256 output
+files, resuming the scan on the next pass. Disable the mapping to stop the
+sweep and leave future backend outputs in their original locations.
+
+Raw and minute metrics still expire only after the documented coverage.
+New databases use incremental vacuum; daily maintenance after pruning
+reclaims at most 128 free pages without waiting on other writers. WAL
+readers can delay visible main-file shrink. Existing non-incremental
+databases keep their pages for reuse; the owner can back one up, stop
+gateway/database users and run `python scripts/compact-metrics --db /path/to/metrics.db`
+once to compact and enable incremental reuse. The command refuses a
+database used by another gateway. No automatic full rebuild runs.
+
 Library deletion is scoped to the signed-in person's own assets, including for
 an owner. The response's `deleted` field records the person's deletion.
 `physical_removed` separately reports whether the deleter removed files.

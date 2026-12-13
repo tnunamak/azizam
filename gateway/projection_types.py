@@ -232,6 +232,14 @@ PROVIDER_VIEW = register(Obj("ProviderView", {
     "cap_guarantee": JSON, "concurrency": JSON, "recommendations": JSON, "catalog": JSON,
 }))
 
+# The shipped audio spill sidecar names a local-directory environment variable, never its value. The same closed
+# carrier validates the release file before runtime can use it; it is not a service setting or a response body key.
+AUDIO_SPILL_RELEASE_POLICY = register(Obj("AudioSpillReleasePolicy", {
+    "output_root_env": STR,
+    "workflows": mapping(Obj("AudioSpillWorkflow", {"definition": STR, "output": STR})),
+}))
+
+
 # --- overrides ------------------------------------------------------------------------------------------------------------
 
 OVERRIDES = register(Obj("Overrides", {
