@@ -5,6 +5,7 @@ import copy
 import json
 import os
 import unittest
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from fastapi import Response
@@ -607,6 +608,102 @@ class InternalCurrentLoadedCancellationTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(task.released.is_set())
         self.assertTrue(upstream.closed)
         self.assertTrue(client.closed)
+
+
+class InternalLitellmLocalSerialTests(unittest.IsolatedAsyncioTestCase):
+    async def test_same_backend_waits_for_first_response_to_finish(self) -> None:
+        first_read_started = asyncio.Event()
+        release_first = asyncio.Event()
+        sent: list[str] = []
+        active = 0
+        max_active = 0
+
+        class Response:
+            status_code = 200
+            headers = {"content-type": "application/json"}
+
+            def __init__(self, request_id: str) -> None:
+                self.request_id = request_id
+
+            async def aread(self) -> bytes:
+                nonlocal active, max_active
+                active += 1
+                max_active = max(max_active, active)
+                sent.append(self.request_id)
+                if self.request_id == "first":
+                    first_read_started.set()
+                    await release_first.wait()
+                return json.dumps({"id": self.request_id, "choices": []}).encode()
+
+            async def aclose(self) -> None:
+                nonlocal active
+                active -= 1
+
+        async def fake_send(execution_request, *, cancellation_token=None):
+            request_id = json.loads(execution_request.body)["request_id"]
+            return _FakeExecutionClient(), Response(request_id)
+
+        def request(request_id: str) -> Request:
+            body = json.dumps({"model": "model.gguf", "request_id": request_id}).encode()
+            delivered = False
+
+            async def receive() -> dict:
+                nonlocal delivered
+                if delivered:
+                    return {"type": "http.request", "body": b"", "more_body": False}
+                delivered = True
+                return {"type": "http.request", "body": body, "more_body": False}
+
+            return _NonBlockingDisconnectRequest(
+                {
+                    "type": "http",
+                    "asgi": {"version": "3.0", "spec_version": "2.3"},
+                    "http_version": "1.1",
+                    "method": "POST",
+                    "scheme": "http",
+                    "path": "/internal/litellm/local/local/v1/chat/completions",
+                    "raw_path": b"/internal/litellm/local/local/v1/chat/completions",
+                    "query_string": b"",
+                    "headers": [(b"content-type", b"application/json")],
+                    "client": ("127.0.0.1", 12345),
+                    "server": ("testserver", 80),
+                },
+                receive=receive,
+            )
+
+        patches = (
+            patch.object(proxy, "_is_internal_litellm_lifecycle_request", return_value=True),
+            patch.object(proxy, "inner_hop_backend_hosts", return_value={"local": "http://upstream.test"}),
+            patch.object(proxy, "_service_availability_response", return_value=None),
+            patch.object(proxy, "_backend_serves_inner_endpoint", return_value=True),
+            patch.object(proxy, "_litellm_local_activation_target", return_value=proxy.LocalModelActivation(
+                backend="local", model="model.gguf"
+            )),
+            patch.object(proxy, "_ensure_target_leased", AsyncMock(return_value=(True, None))),
+            patch.object(proxy, "_inference_connection", return_value=SimpleNamespace(
+                url="http://upstream.test/v1/chat/completions", headers={}, read_timeout=30
+            )),
+            patch.object(proxy, "_dispatch_admission_response", return_value=None),
+            patch.object(proxy, "send_llm_execution_request", fake_send),
+            patch.object(proxy.ADMIN_STORE, "get_service_registry", return_value={"services": {}}),
+            patch.object(proxy, "_record_internal_hop_receipt"),
+        )
+        for mock_patch in patches:
+            mock_patch.start()
+        self.addCleanup(lambda: [mock_patch.stop() for mock_patch in reversed(patches)])
+
+        first = asyncio.create_task(proxy.internal_litellm_local_chat_completions("local", request("first")))
+        await asyncio.wait_for(first_read_started.wait(), timeout=_HANG_GUARD_S)
+        second = asyncio.create_task(proxy.internal_litellm_local_chat_completions("local", request("second")))
+        try:
+            await asyncio.sleep(0.02)
+            self.assertEqual(sent, ["first"], "the second upstream request overlapped the first")
+        finally:
+            release_first.set()
+            await asyncio.wait_for(asyncio.gather(first, second), timeout=_HANG_GUARD_S)
+
+        self.assertEqual(sent, ["first", "second"])
+        self.assertEqual(max_active, 1)
 
     async def test_current_loaded_non_stream_response_completes_without_a_second_body_read(self) -> None:
         receiver = _BodyThenDisconnect(
