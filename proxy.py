@@ -69,7 +69,8 @@ import contextlib
 import dataclasses
 import contextvars
 import io
-from contextlib import asynccontextmanager
+import weakref
+from contextlib import aclosing, asynccontextmanager
 from typing import Any, AsyncIterator, BinaryIO, Awaitable, Callable, Collection, Iterable, Iterator, Mapping, Optional, Sequence
 from urllib.parse import parse_qs, parse_qsl, quote, urlencode, urlsplit
 
@@ -1870,6 +1871,49 @@ def _llm_backend_candidates() -> list[str]:
 # setdefault() call below makes this explicit and reduces the window to one
 # atomic C-level operation.
 _service_swap_locks: dict[str, asyncio.Lock] = {}
+
+# The internal local chat hop is the only inference path that can have several
+# callers arrive at the same engine through one upstream router. Keep one
+# FIFO lock per backend so a slow request holds its place through the complete
+# response, without coupling independent backends.
+_internal_llm_request_locks: dict[str, asyncio.Lock] = {}
+
+
+def _internal_llm_request_lock(backend: str) -> asyncio.Lock:
+    lock = _internal_llm_request_locks.get(backend)
+    if lock is None:
+        lock = _internal_llm_request_locks.setdefault(backend, asyncio.Lock())
+    return lock
+
+
+class _InternalLlmRequestLease:
+    """Own a backend's single-flight slot, including a response stream."""
+
+    def __init__(self, lock: asyncio.Lock) -> None:
+        self._lock = lock
+        self.handed_off = False
+        self._released = False
+
+    def release(self) -> None:
+        if self._released:
+            return
+        self._released = True
+        self._lock.release()
+
+    def hand_off(self, stream: AsyncIterator[bytes]) -> AsyncIterator[bytes]:
+        self.handed_off = True
+
+        async def owned() -> AsyncIterator[bytes]:
+            try:
+                async with aclosing(stream) as source:
+                    async for chunk in source:
+                        yield chunk
+            finally:
+                self.release()
+
+        wrapped = owned()
+        weakref.finalize(wrapped, self.release)
+        return wrapped
 
 
 def _transition_policy(name: str) -> TransitionPolicy:
@@ -36634,8 +36678,12 @@ async def _forward_internal_litellm_local_upstream(
         else None
     )
     cancellation_token = cancellation_handle.token if cancellation_handle else None
+    request_lease: _InternalLlmRequestLease | None = None
 
     try:
+        request_lock = _internal_llm_request_lock(backend)
+        await request_lock.acquire()
+        request_lease = _InternalLlmRequestLease(request_lock)
         try:
             client, resp = await send_llm_execution_request(
                 execution_request, cancellation_token=cancellation_token
@@ -36721,8 +36769,11 @@ async def _forward_internal_litellm_local_upstream(
 
             # The stream outlives this handler: it releases the lease after
             # the final upstream byte, on error, or on cancellation.
+            stream: AsyncIterator[bytes] = stream_response()
+            if lease is not None:
+                stream = lease.hand_off(stream)
             return StreamingResponse(
-                lease.hand_off(stream_response()) if lease is not None else stream_response(),
+                request_lease.hand_off(stream),
                 status_code=resp.status_code,
                 headers=response_headers,
                 media_type=content_type,
@@ -36783,6 +36834,8 @@ async def _forward_internal_litellm_local_upstream(
         # immediately since it has no generator to defer to).
         if cancellation_handle is not None and body.get("stream") is not True:
             cancellation_handle.release()
+        if request_lease is not None and not request_lease.handed_off:
+            request_lease.release()
 
 
 @app.post(
