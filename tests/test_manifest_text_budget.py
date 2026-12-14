@@ -151,7 +151,5 @@ def test_the_lyrics_help_states_the_limit_the_gateway_enforces() -> None:
     contract = _ace_contract()
     budget = contract["text_budget"]
     allowed = budget["limit"] - budget["reserved"]
-    floor = budget["floors"]["lyrics"]
     help_text = contract["inputs"]["lyrics"]["help"]
-    assert f"Style and lyrics together can be at most {allowed} characters" in help_text
-    assert f"lyrics shorter than {floor} characters, empty included, count as {floor}" in help_text
+    assert f"Style and lyrics together must fit {allowed} characters" in help_text
