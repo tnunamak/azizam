@@ -42,6 +42,8 @@ outputs:
 # The encoder keeps 4096 characters of the caption and lyrics together and cuts the rest without an error. The labels it
 # adds around them take 21 characters, so the text itself has 4075. Empty lyrics become the 14-character [Instrumental]
 # placeholder, so the lyrics count at least 14. The floor never lets the encoder cut text; it may refuse a little early.
+# It refuses early on purpose in two cases: lyrics with no words outside brackets are counted by their full length, though
+# the encoder swaps them for the placeholder; and whitespace the encoder strips is still counted.
 text_budget:
   inputs: [tags, lyrics]
   limit: 4096
