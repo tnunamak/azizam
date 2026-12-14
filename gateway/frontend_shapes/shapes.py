@@ -294,9 +294,9 @@ SECOND_CHOICE = ".multi_image"                   # DEFAULT_WORKFLOWS key suffix:
 
 
 def old_dimensions(text: Any) -> tuple[int, int]:
-    """``WIDTHxHEIGHT`` with a lower-case ``x`` and two whole numbers; anything else is 1024 square (what the generation
-    route always did with the text)."""
-    if not isinstance(text, str) or "x" not in text:
+    """``WIDTHxHEIGHT`` with an ``x`` in either case and two whole numbers; anything else is 1024 square (what the generation
+    route always did with the text). Same reading as proxy.parse_size, which the legacy route uses."""
+    if not isinstance(text, str) or "x" not in text.lower():
         return 1024, 1024
     try:
         width, height = text.lower().split("x")
