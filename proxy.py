@@ -36769,8 +36769,11 @@ async def _forward_internal_litellm_local_upstream(
 
             # The stream outlives this handler: it releases the lease after
             # the final upstream byte, on error, or on cancellation.
+            stream: AsyncIterator[bytes] = stream_response()
+            if lease is not None:
+                stream = lease.hand_off(stream)
             return StreamingResponse(
-                request_lease.hand_off(stream_response()),
+                request_lease.hand_off(stream),
                 status_code=resp.status_code,
                 headers=response_headers,
                 media_type=content_type,

@@ -5,6 +5,7 @@ import copy
 import json
 import os
 import unittest
+from contextlib import ExitStack
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -654,12 +655,131 @@ class InternalLitellmLocalSerialTests(unittest.IsolatedAsyncioTestCase):
             await anext(response_stream)
         self.assertFalse(lock.locked())
 
+    async def test_transition_lease_stays_held_for_stream_completion_error_and_cancel(self) -> None:
+        for outcome in ("complete", "error", "cancel"):
+            with self.subTest(outcome=outcome):
+                backend = f"transition-{outcome}"
+                drain = proxy.SwapDrain()
+                serving_lease = drain.lease(backend, admit=False)
+                release_stream = asyncio.Event()
+                next_read_started = asyncio.Event()
+
+                class StreamResponse:
+                    status_code = 200
+                    headers = {"content-type": "text/event-stream"}
+                    closed = False
+
+                    async def aiter_bytes(self):
+                        yield b"data: progress\n\n"
+                        next_read_started.set()
+                        await release_stream.wait()
+                        if outcome == "error":
+                            raise RuntimeError("upstream stream failed")
+                        yield b"data: [DONE]\n\n"
+
+                    async def aclose(self) -> None:
+                        self.closed = True
+
+                upstream = StreamResponse()
+                execution_client = _FakeExecutionClient()
+
+                def request() -> Request:
+                    body = json.dumps({"model": "model.gguf", "stream": True}).encode()
+                    delivered = False
+
+                    async def receive() -> dict:
+                        nonlocal delivered
+                        if delivered:
+                            return {"type": "http.request", "body": b"", "more_body": False}
+                        delivered = True
+                        return {"type": "http.request", "body": body, "more_body": False}
+
+                    return _NonBlockingDisconnectRequest(
+                        {
+                            "type": "http",
+                            "asgi": {"version": "3.0", "spec_version": "2.3"},
+                            "http_version": "1.1",
+                            "method": "POST",
+                            "scheme": "http",
+                            "path": f"/internal/litellm/local/{backend}/v1/chat/completions",
+                            "raw_path": f"/internal/litellm/local/{backend}/v1/chat/completions".encode(),
+                            "query_string": b"",
+                            "headers": [(b"content-type", b"application/json")],
+                            "client": ("127.0.0.1", 12345),
+                            "server": ("testserver", 80),
+                        },
+                        receive=receive,
+                    )
+
+                async def fake_send(_execution_request, *, cancellation_token=None):
+                    return execution_client, upstream
+
+                patches = (
+                    patch.object(proxy, "_is_internal_litellm_lifecycle_request", return_value=True),
+                    patch.object(proxy, "inner_hop_backend_hosts", return_value={backend: "http://upstream.test"}),
+                    patch.object(proxy, "_service_availability_response", return_value=None),
+                    patch.object(proxy, "_transition_policy", return_value=SimpleNamespace(enabled=True, domain=backend)),
+                    patch.object(proxy, "_backend_serves_inner_endpoint", return_value=True),
+                    patch.object(proxy, "_litellm_local_activation_target", return_value=proxy.LocalModelActivation(
+                        backend=backend, model="model.gguf"
+                    )),
+                    patch.object(proxy, "_ensure_target_leased", AsyncMock(return_value=(True, serving_lease))),
+                    patch.object(proxy, "_inference_connection", return_value=SimpleNamespace(
+                        url="http://upstream.test/v1/chat/completions", headers={}, read_timeout=30
+                    )),
+                    patch.object(proxy, "_dispatch_admission_response", return_value=None),
+                    patch.object(proxy, "send_llm_execution_request", fake_send),
+                    patch.object(proxy.ADMIN_STORE, "get_service_registry", return_value={"services": {}}),
+                    patch.object(proxy, "_record_internal_hop_receipt"),
+                )
+
+                with ExitStack() as stack:
+                    for mock_patch in patches:
+                        stack.enter_context(mock_patch)
+                    response = await proxy.internal_litellm_local_chat_completions(backend, request())
+                    stream = response.body_iterator
+                    self.assertTrue(serving_lease.handed_off)
+                    self.assertFalse(serving_lease.released)
+                    self.assertEqual(drain.in_flight(backend), 1)
+
+                    self.assertEqual(await anext(stream), b"data: progress\n\n")
+                    await asyncio.wait_for(next_read_started.wait(), timeout=_HANG_GUARD_S)
+                    self.assertFalse(serving_lease.released)
+                    self.assertTrue(proxy._internal_llm_request_lock(backend).locked())
+
+                    if outcome == "complete":
+                        release_stream.set()
+                        while True:
+                            try:
+                                await anext(stream)
+                            except StopAsyncIteration:
+                                break
+                    elif outcome == "error":
+                        release_stream.set()
+                        with self.assertRaisesRegex(RuntimeError, "upstream stream failed"):
+                            await anext(stream)
+                    else:
+                        pending_read = asyncio.create_task(anext(stream))
+                        await asyncio.sleep(0)
+                        pending_read.cancel()
+                        with self.assertRaises(asyncio.CancelledError):
+                            await pending_read
+
+                    self.assertTrue(serving_lease.released)
+                    self.assertEqual(drain.in_flight(backend), 0)
+                    self.assertFalse(proxy._internal_llm_request_lock(backend).locked())
+                    self.assertTrue(upstream.closed)
+                    self.assertTrue(execution_client.closed)
+
     async def test_same_backend_waits_for_first_response_to_finish(self) -> None:
         first_read_started = asyncio.Event()
+        second_reached_lock = asyncio.Event()
         release_first = asyncio.Event()
         sent: list[str] = []
         active = 0
         max_active = 0
+        lock_lookups = 0
+        get_backend_lock = proxy._internal_llm_request_lock
 
         class Response:
             status_code = 200
@@ -685,6 +805,13 @@ class InternalLitellmLocalSerialTests(unittest.IsolatedAsyncioTestCase):
         async def fake_send(execution_request, *, cancellation_token=None):
             request_id = json.loads(execution_request.body)["request_id"]
             return _FakeExecutionClient(), Response(request_id)
+
+        def tracked_backend_lock(backend: str) -> asyncio.Lock:
+            nonlocal lock_lookups
+            lock_lookups += 1
+            if lock_lookups == 2:
+                second_reached_lock.set()
+            return get_backend_lock(backend)
 
         def request(request_id: str) -> Request:
             body = json.dumps({"model": "model.gguf", "request_id": request_id}).encode()
@@ -723,6 +850,7 @@ class InternalLitellmLocalSerialTests(unittest.IsolatedAsyncioTestCase):
                 backend="local", model="model.gguf"
             )),
             patch.object(proxy, "_ensure_target_leased", AsyncMock(return_value=(True, None))),
+            patch.object(proxy, "_internal_llm_request_lock", tracked_backend_lock),
             patch.object(proxy, "_inference_connection", return_value=SimpleNamespace(
                 url="http://upstream.test/v1/chat/completions", headers={}, read_timeout=30
             )),
@@ -739,7 +867,7 @@ class InternalLitellmLocalSerialTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(first_read_started.wait(), timeout=_HANG_GUARD_S)
         second = asyncio.create_task(proxy.internal_litellm_local_chat_completions("local", request("second")))
         try:
-            await asyncio.sleep(0.02)
+            await asyncio.wait_for(second_reached_lock.wait(), timeout=_HANG_GUARD_S)
             self.assertEqual(sent, ["first"], "the second upstream request overlapped the first")
         finally:
             release_first.set()
