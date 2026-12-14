@@ -98,3 +98,11 @@ def test_a_malformed_text_budget_does_not_load(budget: object) -> None:
     contract["text_budget"] = budget
     with pytest.raises(manifests.ManifestError):
         manifests.validate_manifest(contract)
+
+
+def test_the_lyrics_help_states_the_limit_the_gateway_enforces() -> None:
+    """The number a user reads in the lyrics help is the number the budget refuses above (no second copy to drift)."""
+    contract = _ace_contract()
+    budget = contract["text_budget"]
+    allowed = budget["limit"] - budget["reserved"]
+    assert f"Style and lyrics together can be at most {allowed} characters." in contract["inputs"]["lyrics"]["help"]

@@ -18,7 +18,7 @@ inputs:
     required: true
   lyrics:
     label: lyrics
-    help: Enter the words to sing, with section tags such as [Verse] and [Chorus]. Leave empty for an instrumental.
+    help: Enter the words to sing, with section tags such as [Verse] and [Chorus]. Leave empty for an instrumental. Style and lyrics together can be at most 4061 characters.
     type: string
   duration:
     label: maximum length
