@@ -743,24 +743,21 @@ class InternalLitellmLocalSerialTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(drain.in_flight(backend), 1)
 
                     self.assertEqual(await anext(stream), b"data: progress\n\n")
+                    pending_read = asyncio.create_task(anext(stream))
                     await asyncio.wait_for(next_read_started.wait(), timeout=_HANG_GUARD_S)
                     self.assertFalse(serving_lease.released)
                     self.assertTrue(proxy._internal_llm_request_lock(backend).locked())
 
                     if outcome == "complete":
                         release_stream.set()
-                        while True:
-                            try:
-                                await anext(stream)
-                            except StopAsyncIteration:
-                                break
+                        self.assertEqual(await pending_read, b"data: [DONE]\n\n")
+                        with self.assertRaises(StopAsyncIteration):
+                            await anext(stream)
                     elif outcome == "error":
                         release_stream.set()
                         with self.assertRaisesRegex(RuntimeError, "upstream stream failed"):
-                            await anext(stream)
+                            await pending_read
                     else:
-                        pending_read = asyncio.create_task(anext(stream))
-                        await asyncio.sleep(0)
                         pending_read.cancel()
                         with self.assertRaises(asyncio.CancelledError):
                             await pending_read
