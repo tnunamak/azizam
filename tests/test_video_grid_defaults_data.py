@@ -135,10 +135,12 @@ def test_shipped_defaults_preserve_base_behavior():
     (" 512 X 768 ", (512, 768)),
     ("0X512", (1024, 1024)),
     ("512x0", (1024, 1024)),
+    ("512x-1", (1024, 1024)),
     ("-512x768", (1024, 1024)),
+    ("-512X768", (1024, 1024)),
     ("wide", (1024, 1024)),
 ])
-def test_parse_size_reads_either_case_and_refuses_non_positive_sides(text, expected):
+def test_parse_size_reads_either_case_and_falls_back_on_non_positive_sides(text, expected):
     assert video_grid.parse_size(text) == expected
 
 
@@ -146,6 +148,7 @@ def test_capital_x_request_is_honoured_end_to_end():
     spec = video_grid.SizeSpec(default="512x512", max="1024x1024", multiple=32)
     assert video_grid.resolve_size("512X768", spec) == (512, 768)
     assert video_grid.resolve_size("0X512", spec) == (1024, 1024)
+    assert video_grid.resolve_size("512x0", spec) == (1024, 1024)
 
 
 @pytest.mark.parametrize("case", ["missing-default", "missing-fields", "string-index", "float-index"])

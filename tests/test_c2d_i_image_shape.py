@@ -107,6 +107,23 @@ def test_optional_asset_files_each_at_limit_are_accepted(tmp_path) -> None:
     assert set(run.media) == {"source_image", "mask"}
 
 
+@pytest.mark.parametrize(("text", "expected"), [
+    ("512x768", (512, 768)),
+    ("512X768", (512, 768)),
+    (" 512 X 768 ", (512, 768)),
+    ("0X512", (1024, 1024)),
+    ("-512X768", (1024, 1024)),
+    ("512x0", (1024, 1024)),
+    ("512x-1", (1024, 1024)),
+    ("auto", (1024, 1024)),
+    ("wide", (1024, 1024)),
+    (None, (1024, 1024)),
+])
+def test_picture_size_text_is_read_by_the_one_size_reader(text, expected) -> None:
+    # A capital X is honoured. A side of zero or less is not a size, so the picture is 1024 square, as for any text that names none.
+    assert frontend_shapes_module.old_dimensions(text) == expected
+
+
 def test_default_answer_is_route_data_checked_at_load() -> None:
     from dataclasses import replace
     from gateway.frontend_shapes import RowError, parse_rows
