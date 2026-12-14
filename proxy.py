@@ -30694,7 +30694,6 @@ async def proxy_audio_generate(
 
     # Service state comes after every body check (the inputs, the text budget and the graph compile), so a bad body is a
     # 400 whatever the service is doing (CODE_TO_DATA_S7_PARITY.md 6.4).
-    adapter = _graph_adapter(_AUDIO_GRAPH_CAPABILITY)
     admission = _graph_media_admission(intents.require_admission(), auth_context=auth_context)
     if admission is not None:
         return admission
@@ -30704,6 +30703,7 @@ async def proxy_audio_generate(
             status_code=503,
             media_type="application/json"
         )
+    adapter = _graph_adapter(_AUDIO_GRAPH_CAPABILITY)
     service_response = (await asyncio.to_thread(_service_availability_response, _graph_service_id(_AUDIO_GRAPH_CAPABILITY),
         service_label=adapter.label,))
     if service_response is not None:
