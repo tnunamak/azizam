@@ -609,8 +609,51 @@ class InternalCurrentLoadedCancellationTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(upstream.closed)
         self.assertTrue(client.closed)
 
+    async def test_current_loaded_non_stream_response_completes_without_a_second_body_read(self) -> None:
+        receiver = _BodyThenDisconnect(
+            {"model": "current", "messages": [{"role": "user", "content": "hi"}]}
+        )
+        upstream = _FakeExecutionResponse({"id": "chatcmpl_123", "choices": []})
+        client = _FakeExecutionClient()
+
+        async def fake_send(_execution_request, *, disconnect_watcher=None, cancellation_token=None, on_signal=None):
+            return client, upstream
+
+        patches = self._patches(fake_send)
+        with patches[0], patches[1], patches[2], patches[3]:
+            response = await asyncio.wait_for(
+                proxy.internal_litellm_current_chat_completions(
+                    _internal_current_request(receiver)
+                ),
+                timeout=_HANG_GUARD_S,
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(json.loads(response.body), {"id": "chatcmpl_123", "choices": []})
+        self.assertEqual(receiver.body_deliveries, 1)
+        self.assertLessEqual(receiver.receive_calls, 2)
+        self.assertTrue(upstream.closed)
+        self.assertTrue(client.closed)
+
 
 class InternalLitellmLocalSerialTests(unittest.IsolatedAsyncioTestCase):
+    async def test_stream_holds_backend_slot_until_it_finishes(self) -> None:
+        lock = proxy._internal_llm_request_lock("stream-slot-test")
+        await lock.acquire()
+        lease = proxy._InternalLlmRequestLease(lock)
+
+        async def chunks():
+            yield b"first chunk"
+            yield b"last chunk"
+
+        response_stream = lease.hand_off(chunks())
+        self.assertEqual(await anext(response_stream), b"first chunk")
+        self.assertTrue(lock.locked())
+        self.assertEqual(await anext(response_stream), b"last chunk")
+        with self.assertRaises(StopAsyncIteration):
+            await anext(response_stream)
+        self.assertFalse(lock.locked())
+
     async def test_same_backend_waits_for_first_response_to_finish(self) -> None:
         first_read_started = asyncio.Event()
         release_first = asyncio.Event()
@@ -704,29 +747,3 @@ class InternalLitellmLocalSerialTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(sent, ["first", "second"])
         self.assertEqual(max_active, 1)
-
-    async def test_current_loaded_non_stream_response_completes_without_a_second_body_read(self) -> None:
-        receiver = _BodyThenDisconnect(
-            {"model": "current", "messages": [{"role": "user", "content": "hi"}]}
-        )
-        upstream = _FakeExecutionResponse({"id": "chatcmpl_123", "choices": []})
-        client = _FakeExecutionClient()
-
-        async def fake_send(_execution_request, *, disconnect_watcher=None, cancellation_token=None, on_signal=None):
-            return client, upstream
-
-        patches = self._patches(fake_send)
-        with patches[0], patches[1], patches[2], patches[3]:
-            response = await asyncio.wait_for(
-                proxy.internal_litellm_current_chat_completions(
-                    _internal_current_request(receiver)
-                ),
-                timeout=_HANG_GUARD_S,
-            )
-
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(json.loads(response.body), {"id": "chatcmpl_123", "choices": []})
-        self.assertEqual(receiver.body_deliveries, 1)
-        self.assertLessEqual(receiver.receive_calls, 2)
-        self.assertTrue(upstream.closed)
-        self.assertTrue(client.closed)
