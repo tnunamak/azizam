@@ -565,6 +565,8 @@ def collect_manifest_errors(
             ):
                 errors.add(("bindings", backend, "edge_only_inputs"), "reference_unknown",
                            f"binding {backend} edge_only_inputs must name declared inputs")
+    if "text_budget" in manifest:
+        _text_budget_errors(manifest["text_budget"], inputs, errors)
     # A binding that declares output selectors is checked against its adapter's descriptor (CODE_TO_DATA_S2, D8).
     from gateway import output_selectors
 
@@ -605,6 +607,40 @@ def _enum_is_broken(spec: Mapping[str, Any]) -> bool:
         return False
     enum, bare = spec["enum"], {"type": spec.get("type")}
     return not isinstance(enum, list) or not enum or any(validate_input_value("enum", option, bare) is not None for option in enum)
+
+
+TEXT_BUDGET_FIELDS = ("inputs", "limit", "reserved")
+
+
+def _text_budget_errors(budget: Any, inputs: Any, errors: ErrorCollector) -> None:
+    """Check a workflow's ``text_budget``: string inputs whose lengths add up, against a limit less the characters the
+    workflow adds around them. Each broken field is reported at its place. The reserve is judged only against a valid limit."""
+    at = ("text_budget",)
+    if not isinstance(budget, dict):
+        errors.add(at, "type_mismatch", "manifest text_budget must be a mapping")
+        return
+    unknown = sorted(str(key) for key in budget if key not in TEXT_BUDGET_FIELDS)
+    if unknown:
+        errors.add(at, "unknown_field", f"text_budget has fields it does not declare: {unknown}")
+    names = budget.get("inputs")
+    if (not isinstance(names, list) or not names or not all(isinstance(name, str) for name in names)
+            or len(set(names)) != len(names)):
+        errors.add(at + ("inputs",), "type_mismatch", "text_budget inputs must be a list of distinct input names")
+    elif isinstance(inputs, dict):
+        for name in names:
+            spec = inputs.get(name)
+            if not isinstance(spec, dict):
+                errors.add(at + ("inputs",), "reference_unknown",
+                           f"text_budget names input {name}, which the manifest does not declare")
+            elif spec.get("type") != "string":
+                errors.add(at + ("inputs",), "type_mismatch", f"text_budget counts input {name}, which is not text")
+    limit, reserved = budget.get("limit"), budget.get("reserved")
+    if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1:
+        errors.add(at + ("limit",), "value_invalid", "text_budget limit must be a whole number of characters, at least 1")
+        return
+    if not isinstance(reserved, int) or isinstance(reserved, bool) or not 0 <= reserved < limit:
+        errors.add(at + ("reserved",), "value_invalid",
+                   "text_budget reserved must be a whole number of characters, at least 0 and below the limit")
 
 
 def _holds(value: Any, name: str) -> bool:
@@ -651,12 +687,41 @@ def validate_inputs(
         else:
             result.errors.append(ContractError(("inputs", name), "value_invalid", reason))
 
+    budget = manifest.get("text_budget")
+    if budget is not None:
+        _check_text_budget(budget, specs, supplied, result)
+
     for name, spec in specs.items():
         if spec.get("required") and name not in supplied:
             result.rejected[name] = "required input missing"
             result.errors.append(ContractError(("inputs", name), "required_missing", "required input missing"))
 
     return result
+
+
+def _check_text_budget(budget: Mapping[str, Any], specs: Mapping[str, Any], supplied: Mapping[str, Any],
+                       result: InputValidationResult) -> None:
+    """Refuse the budget's text when, together, it takes more than the budget allows. A budget input the request leaves out
+    counts at its declared default, when that default is text, so the total is what the workflow would be given."""
+    texts: dict[str, str] = {}
+    for name in budget["inputs"]:
+        value = supplied[name] if name in supplied else specs[name].get("default")
+        if isinstance(value, str):
+            texts[name] = value
+    allowed = budget["limit"] - budget["reserved"]
+    total = sum(len(text) for text in texts.values())
+    if total <= allowed:
+        return
+    message = f"{_listed(list(texts))} together take {total} characters; at most {allowed} fit"
+    for name in texts:
+        result.accepted.pop(name, None)
+        result.rejected.setdefault(name, message)
+        result.errors.append(ContractError(("inputs", name), "text_too_long", message))
+
+
+def _listed(names: list[str]) -> str:
+    """``a and b``, or ``a, b and c``."""
+    return " and ".join(names) if len(names) <= 2 else f"{', '.join(names[:-1])} and {names[-1]}"
 
 
 DEPLOYMENT_INPUT_KEYS = ("default", "minimum", "maximum")
