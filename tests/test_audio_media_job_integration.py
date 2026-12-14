@@ -155,6 +155,42 @@ class AudioMediaJobIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(media_jobs.recent(path=self.db), [])
         self.assertFalse(self.payload_dir.exists() and any(self.payload_dir.iterdir()))
 
+    async def test_an_over_budget_music_request_is_a_bad_body_even_while_admission_refuses(self) -> None:
+        # Body validation comes before the service state: a full queue or a stopped service does not turn an over-budget
+        # request into a retryable refusal.
+        body = {
+            "model": "ace-music-v1-flash",
+            "tags": "pop",
+            "lyrics": "x" * 4080,
+            "duration": 8,
+            "response_format": "native",
+        }
+        scheduled: list[str] = []
+        refused = proxy.Response(
+            content=json.dumps({"error": {"message": "Media jobs are paused.", "type": "service_unavailable"}}),
+            status_code=503,
+            media_type="application/json",
+        )
+
+        with patch.object(proxy, "_media_job_admission_response", lambda *_a, **_k: refused), patch.object(
+            proxy,
+            "_schedule_audio_media_job",
+            lambda job_id: scheduled.append(job_id) or True,
+        ):
+            response = await proxy._dispatch_gateway_media_job_submission(
+                request=_StubJsonRequest({}),  # type: ignore[arg-type]
+                payload={"intent": "music.generate", "parameters": body},
+                audience="client",
+            )
+
+        assert response is not None
+        self.assertEqual(response.status_code, 400)
+        error = json.loads(response.body.decode("utf-8"))["error"]
+        self.assertEqual((error["code"], error["param"]), ("text_too_long", "tags"))
+        self.assertEqual(scheduled, [])
+        self.assertEqual(media_jobs.recent(path=self.db), [])
+        self.assertFalse(self.payload_dir.exists() and any(self.payload_dir.iterdir()))
+
     async def test_direct_audio_submit_uses_resource_admission(self) -> None:
         body = {
             "model": "sa3-small-sfx",

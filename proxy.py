@@ -26494,9 +26494,6 @@ async def _submit_audio_media_job(
     )
     if policy_decision.denied:
         return _policy_denied_response(policy_decision)
-    admission_response = _media_job_admission_response(intent, auth_context=auth_context)
-    if admission_response is not None:
-        return admission_response
     target_decision = _workflow_target_policy_decision(
         auth_context,
         capability=_AUDIO_GRAPH_CAPABILITY,
@@ -26507,9 +26504,14 @@ async def _submit_audio_media_job(
     )
     if target_decision is not None and target_decision.denied:
         return _policy_denied_response(target_decision)
+    # Body validation before the service state: the text budget is checked here, before admission, so an over-budget
+    # request is a 400 whatever the queue or the service is doing (CODE_TO_DATA_S7_PARITY.md 6.4).
     budget_refusal = _audio_text_budget_refusal(body, manifest)
     if budget_refusal is not None:
         return budget_refusal
+    admission_response = _media_job_admission_response(intent, auth_context=auth_context)
+    if admission_response is not None:
+        return admission_response
     job = audio_media_jobs.audio_job_from_request(
         body,
         request_id=request_id,
@@ -30546,8 +30548,9 @@ async def proxy_audio_generate(
     registry or the workflow file; without it (the synchronous route) they are read live. ``pinned_workflow`` is the
     workflow the job row recorded at submit (``audio.generate.<name>``): the model must still resolve to it.
 
-    Refusal order (CODE_TO_DATA_S7_PARITY.md 6.4, delta ``refusal_precedence``): the body is read and checked before
-    the service state (admission, the service switch, its availability), so a bad body is a 400 whatever that state is.
+    Refusal order (CODE_TO_DATA_S7_PARITY.md 6.4, delta ``refusal_precedence``): every body check (the body, its metadata,
+    the inputs, the text budget and the graph compile) runs before the service state (admission, the service switch, its
+    availability), so a bad body is a 400 whatever that state is.
     """
     try:
         body = await request.json()
@@ -30561,21 +30564,6 @@ async def proxy_audio_generate(
     if body_refusal is not None:
         return body_refusal
 
-    admission = _graph_media_admission(intents.require_admission(), auth_context=auth_context)
-    if admission is not None:
-        return admission
-
-    if not _graph_service(_AUDIO_GRAPH_CAPABILITY).enabled:
-        return Response(
-            content=json.dumps({"error": {"message": "Audio generation not enabled", "type": "service_unavailable"}}),
-            status_code=503,
-            media_type="application/json"
-        )
-    adapter = _graph_adapter(_AUDIO_GRAPH_CAPABILITY)
-    service_response = (await asyncio.to_thread(_service_availability_response, _graph_service_id(_AUDIO_GRAPH_CAPABILITY),
-        service_label=adapter.label,))
-    if service_response is not None:
-        return service_response
     _begin_media_delivery(auth_context, receipt)
     metadata_error = _note_media_metadata_body(body)
     if metadata_error is not None:
@@ -30704,6 +30692,22 @@ async def proxy_audio_generate(
         return openai_error_response(f"Workflow binding for {workflow_name} does not fit its graph",
                                      status_code=500, error_type="api_error")
 
+    # Service state comes after every body check (the inputs, the text budget and the graph compile), so a bad body is a
+    # 400 whatever the service is doing (CODE_TO_DATA_S7_PARITY.md 6.4).
+    adapter = _graph_adapter(_AUDIO_GRAPH_CAPABILITY)
+    admission = _graph_media_admission(intents.require_admission(), auth_context=auth_context)
+    if admission is not None:
+        return admission
+    if not _graph_service(_AUDIO_GRAPH_CAPABILITY).enabled:
+        return Response(
+            content=json.dumps({"error": {"message": "Audio generation not enabled", "type": "service_unavailable"}}),
+            status_code=503,
+            media_type="application/json"
+        )
+    service_response = (await asyncio.to_thread(_service_availability_response, _graph_service_id(_AUDIO_GRAPH_CAPABILITY),
+        service_label=adapter.label,))
+    if service_response is not None:
+        return service_response
     if receipt is not None:
         receipt.backend = _graph_service_id(_AUDIO_GRAPH_CAPABILITY)
         _capture_retention_facts(receipt)

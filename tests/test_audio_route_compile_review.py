@@ -122,6 +122,24 @@ def test_the_route_answers_an_over_budget_text_with_its_code_and_never_reaches_t
     assert (error["code"], error["param"]) == ("text_too_long", "tags")
 
 
+def test_the_route_answers_an_over_budget_text_with_its_code_even_while_admission_refuses(fake_upstreams):
+    # Body validation comes before the service state: the budget answers 400 where admission would refuse with 503.
+    root = Path(proxy.__file__).parent
+    manifest = load_workflow_manifest(root / "manifests" / "workflows" / "ace-music-v1-flash.yml")
+    template = json.loads((root / manifest["bindings"]["comfyui"]["workflow"]).read_text(encoding="utf-8"))
+    refused = proxy.Response(
+        content=json.dumps({"error": {"message": "Media jobs are paused.", "type": "service_unavailable"}}),
+        status_code=503,
+        media_type="application/json",
+    )
+    with patch.object(proxy, "_graph_media_admission", lambda *_a, **_k: refused):
+        response = _call({"model": "fx", "tags": "x" * 4076}, manifest=manifest, template=template,
+                         fake_upstreams=fake_upstreams)
+    assert response.status_code == 400
+    error = json.loads(response.body)["error"]
+    assert (error["code"], error["param"]) == ("text_too_long", "tags")
+
+
 def test_the_route_answers_a_seed_manifest_fault_with_500_and_submits_nothing(fake_upstreams):
     manifest = audio_manifest("fx", {"prompt": [("1", "text")], "seed": [("1", "seed")]})
     manifest["inputs"]["seed"].update(minimum=2**32, maximum=2**33)
