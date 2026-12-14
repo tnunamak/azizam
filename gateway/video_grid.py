@@ -257,14 +257,18 @@ def frame_count(seconds: float, frame_rate: float | None, grid: GridSpec) -> int
 
 
 def parse_size(text: str) -> tuple[int, int]:
-    """``WxH`` to (width, height). Anything else uses the registry fallback size."""
-    if not text or "x" not in text:
+    """``WxH`` to (width, height), with the x in either case. Anything else, or a side of zero or less, uses the
+    registry fallback size."""
+    if not text or "x" not in text.lower():
         return DEFAULT_SIZE_WHEN_UNPARSED
     try:
         width, height = text.lower().split("x")
-        return int(width), int(height)
+        parsed = int(width), int(height)
     except ValueError:
         return DEFAULT_SIZE_WHEN_UNPARSED
+    if min(parsed) <= 0:
+        return DEFAULT_SIZE_WHEN_UNPARSED
+    return parsed
 
 
 def resolve_size(requested: str | None, size: SizeSpec) -> tuple[int, int]:
