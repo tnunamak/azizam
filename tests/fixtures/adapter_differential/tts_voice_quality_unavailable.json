@@ -140,6 +140,7 @@
       "step": 0
     }
   ],
+  "job_prefixes": [],
   "media_jobs": {
     "media_jobs_schema_version": [
       {

@@ -252,6 +252,10 @@
     }
   ],
   "gateway_sleeps": [],
+  "job_prefixes": [
+    "mj",
+    "mj"
+  ],
   "media_jobs": {
     "media_job_asset_origins": [
       {
