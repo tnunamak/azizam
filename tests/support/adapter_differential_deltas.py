@@ -386,6 +386,20 @@ MANIFEST: dict[str, tuple[Delta, ...]] = {
           for key, value in (("binding_key", "comfyui"), ("failure_text", "category_copy"), ("frontend", "image-jobs"),
                              ("resource_class", "image"), ("retries", "binding"), ("run_receipt_path", "/v1/images/generations"))),
     ),
+    # Refusal precedence (CODE_TO_DATA_S7_PARITY.md 6.4): the route policy and the metadata step run before the service state, so
+    # a request the service refuses now records the access plan decision and the library retention decision on its receipt, as an
+    # accepted request does. The refusal itself (503, its code, its body) is unchanged.
+    "s7_as_admission_refusal": (
+        Delta("refusal_precedence", "$.receipts.receipts[0].receipt_json.policy_reasons", ["route_authorized"],
+              ["route_authorized", "allowed by your access plan"],
+              "the access plan is evaluated before the service state refuses, so its reason is on the receipt"),
+        Delta("refusal_precedence", "$.receipts.receipts[0].receipt_json.policy_sources", ["runtime_route_policy"],
+              ["runtime_route_policy", "access_plan:plan_everything"],
+              "the access plan source is recorded with its decision, as it is for an accepted request"),
+        Delta("refusal_precedence", "$.receipts.receipts[0].receipt_json.retention", [],
+              [{"decision": "not_kept", "kind": "library_prompt", "reason": "no_person"}],
+              "the prompt retention decision is made by the metadata step, which now runs before the service state"),
+    ),
 }
 
 

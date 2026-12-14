@@ -15,6 +15,7 @@ from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 
 from gateway import domain_rows, frontend_mount, operation_security
+from tests.support.access import access_context
 
 MADE_UP = "frobnicate.widget"
 MADE_UP_RECEIPT = "quux.receipt"
@@ -170,7 +171,8 @@ HANDLERS = {
 def test_the_matched_rows_admission_intent_reaches_admission(operation, monkeypatch):
     seen = _spy_admission(monkeypatch, "audio" if operation == "audio.generate" else "image")
     intents = frontend_mount.ExecutionIntents(admission=MADE_UP, receipt=MADE_UP_RECEIPT)
-    asyncio.run(HANDLERS[operation](_request(("identity", operation), intents), object()))
+    # A real authenticated caller: the audio route checks route policy (which reads the caller's plans) before admission.
+    asyncio.run(HANDLERS[operation](_request(("identity", operation), intents), access_context()))
     assert seen == [MADE_UP]
 
 
@@ -182,7 +184,7 @@ def test_a_caller_outside_a_request_acts_under_the_mounted_row_of_the_operation(
         execution_intents=frontend_mount.ExecutionIntents(admission=MADE_UP),
     )
     monkeypatch.setattr(proxy.FRONTEND_MOUNTS, "_rows", [row])
-    asyncio.run(HANDLERS[operation](_request(None, None), object()))
+    asyncio.run(HANDLERS[operation](_request(None, None), access_context()))
     assert seen == [MADE_UP]
 
 
