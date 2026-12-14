@@ -12,8 +12,13 @@ are record data, read from ``record.facts`` and ``record.identity``), and each r
 
 For a reviewed additive workflow, capture with
 ``scripts/run-hermetic-pytest.sh --python-script scripts/generate_workflow_parity_fixtures.py --readers``.
-Save WORKFLOW_READERS_JSON as sorted, two-space JSON with a final newline, compressed with gzip mtime=0.
+Save WORKFLOW_READERS_JSON as compact JSON with sorted keys (json.dumps(..., sort_keys=True): ASCII escapes, no final
+newline), compressed with gzip mtime=0. The committed file has this form.
 Review every existing entry that changes before replacing it.
+
+Re-captured 2026-12-14 for ACE Music V1 Flash and Ideogram 4.6: both now declare typical times of 64 and 88 seconds, above the
+30-second sync limit, so their recommended route is async and their member-catalog examples use the media jobs route. The ACE
+lyrics help states the combined length limit. Their manifest hashes move with those edits. No other value changed.
 
 Re-captured 2026-11-26 for the privacy release: the workflows the release no longer bundles left the corpus; no other
 value changed.

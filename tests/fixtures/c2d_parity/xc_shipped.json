@@ -43,7 +43,7 @@
         },
         "identity": {
           "id": "audio.generate.ace-music-v1-flash",
-          "manifest_hash": "b1f4084dc3afa6d9655ba2174527b9e7b30a3cecef94d60628363004bd647207",
+          "manifest_hash": "582734ab11e54dad34b901a39a780794d7b66a2d90ee43b92e8a12dcaf3e5ea6",
           "source": null,
           "trusted": false,
           "version": "0.1.0"
@@ -206,7 +206,7 @@
         },
         "identity": {
           "id": "image.generate.ideogram-4.6",
-          "manifest_hash": "e494096a8fc56f6e7ff38ac52cb76e63e131f7df440fb7d290cf9bc4c0dd7794",
+          "manifest_hash": "250520bd32efe1aa9a098a559cff584277c94d3b557a3b9d607f761518e0013d",
           "source": null,
           "trusted": false,
           "version": "0.1.0"

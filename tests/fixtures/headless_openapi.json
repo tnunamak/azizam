@@ -1287,7 +1287,7 @@
             "type": "number"
           },
           "lyrics": {
-            "description": "Enter the words to sing, with section tags such as [Verse] and [Chorus]. Leave empty for an instrumental.",
+            "description": "Enter the words to sing, with section tags such as [Verse] and [Chorus]. Leave empty for an instrumental. Style and lyrics together can be at most 4061 characters.",
             "type": "string"
           },
           "seed": {
@@ -36986,7 +36986,7 @@
             "canceled"
           ]
         },
-        "recommended": "sync",
+        "recommended": "async",
         "sync": {
           "content_type": "application/json",
           "fields": {
@@ -37031,7 +37031,7 @@
       "short_id": "ace-music-v1-flash",
       "status": "current",
       "superseded_by": null,
-      "typical_seconds": 30.0
+      "typical_seconds": 64.0
     },
     {
       "aliases": [
@@ -37488,7 +37488,7 @@
             "canceled"
           ]
         },
-        "recommended": "sync",
+        "recommended": "async",
         "sync": {
           "content_type": "application/json",
           "fields": {
@@ -37552,7 +37552,7 @@
       "short_id": "ideogram-4.6",
       "status": "current",
       "superseded_by": null,
-      "typical_seconds": 30.0
+      "typical_seconds": 88.0
     },
     {
       "aliases": [

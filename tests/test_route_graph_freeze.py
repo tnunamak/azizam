@@ -226,5 +226,8 @@ def test_the_openapi_document_is_unchanged(monkeypatch) -> None:
     # ACE Flash duration default 60; the document publishes that default on the duration input.
     # Re-captured 2026-12-11: the frozen digest moved from 73202a89... to 9e05922b... because the Ideogram 4.6 width and height
     # inputs declare a step of 16 pixels; the document publishes that step on both inputs as x-azizam-step.
+    # Re-captured 2026-12-14: the frozen digest moved from 9e05922b... to ddd9883a... because the ACE Flash and Ideogram 4.6
+    # typical times (64 and 88 seconds) now exceed the 30-second sync limit, so both recommend the async route and publish its
+    # examples; the ACE lyrics help also states the combined length limit.
     proxy.app.openapi_schema = None
     assert route_graph.openapi_digest(proxy.app) == _frozen()["openapi_sha256"]
