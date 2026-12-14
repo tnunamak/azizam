@@ -18,7 +18,7 @@ inputs:
     required: true
   lyrics:
     label: lyrics
-    help: Enter the words to sing, with section tags such as [Verse] and [Chorus]. Leave empty for an instrumental. Style and lyrics together can be at most 4061 characters.
+    help: Enter the words to sing, with section tags such as [Verse] and [Chorus]. Leave empty for an instrumental. Style and lyrics together can be at most 4075 characters; lyrics shorter than 14 characters, empty included, count as 14.
     type: string
   duration:
     label: maximum length
@@ -40,11 +40,14 @@ outputs:
   audio:
     media_type: audio/flac
 # The encoder keeps 4096 characters of the caption and lyrics together and cuts the rest without an error. The labels it
-# adds around them take 21 characters, and the [Instrumental] placeholder 14, so the text itself has 4061.
+# adds around them take 21 characters, so the text itself has 4075. Empty lyrics become the 14-character [Instrumental]
+# placeholder, so the lyrics count at least 14. The floor never lets the encoder cut text; it may refuse a little early.
 text_budget:
   inputs: [tags, lyrics]
   limit: 4096
-  reserved: 35
+  reserved: 21
+  floors:
+    lyrics: 14
 bindings:
   comfyui:
     workflow: workflows/audio/ace-music-v1-flash.json

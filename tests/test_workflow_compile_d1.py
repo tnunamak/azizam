@@ -66,6 +66,17 @@ def test_one_operation_fills_declared_defaults_validates_then_binds():
     assert "_meta" not in graph, "the template's metadata reached the submitted graph"
 
 
+def test_a_too_long_text_budget_refusal_carries_its_code_and_other_refusals_carry_none():
+    manifest = _manifest("ace-music-v1-flash")
+    template = _template(manifest)
+    with pytest.raises(InputRefused) as too_long:
+        compile_workflow(manifest, "comfyui", template, {"tags": "x" * 4076, "lyrics": "la"})
+    assert (too_long.value.param, too_long.value.refusal_code) == ("tags", "text_too_long")
+    with pytest.raises(InputRefused) as unknown:
+        compile_workflow(manifest, "comfyui", template, {"tags": "pop", "flavour": "sour"})
+    assert unknown.value.refusal_code is None
+
+
 def test_unknown_and_out_of_range_inputs_are_refused_by_name():
     manifest = _manifest("sa3-small-sfx")
     template = _template(manifest)

@@ -108,7 +108,11 @@
           "items": {"type": "string"}
         },
         "limit": {"type": "integer", "minimum": 1},
-        "reserved": {"type": "integer", "minimum": 0}
+        "reserved": {"type": "integer", "minimum": 0},
+        "floors": {
+          "type": "object",
+          "additionalProperties": {"type": "integer", "minimum": 0}
+        }
       }
     },
     "typical_seconds": {

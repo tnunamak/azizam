@@ -119,6 +119,8 @@ def _request(scenario: str, name: str) -> tuple[str, dict]:
             fields["size"] = "auto"
         if scenario == "generate-off-grid":
             fields["size"] = "1000x1760"
+        if scenario == "generate-uppercase-size":
+            fields["size"] = "1184X1760"
         if scenario == "generate-numeric-size":
             fields["size"] = 1024
         if scenario == "generate-square":
@@ -299,6 +301,14 @@ def test_an_auto_size_takes_the_size_its_manifest_declares(tmp_path):
     assert (graph["19"]["inputs"]["value"], graph["20"]["inputs"]["value"]) == (1184, 1760)
 
 
+def test_an_upper_case_x_in_a_size_is_made_at_the_size_it_names(tmp_path):
+    # The grid check ignores case, so the size reaches the engine. It must be the size named, not the 1024 square.
+    run = observe(tmp_path, "generate-uppercase-size", "ideogram-4.6", 1)
+    assert run["status"] == [200]
+    graph = run["graphs"][0]
+    assert (graph["19"]["inputs"]["value"], graph["20"]["inputs"]["value"]) == (1184, 1760)
+
+
 def test_a_size_off_the_declared_grid_is_refused_before_the_engine_runs(tmp_path):
     # Ideogram renders on a grid of 16: a picture 1000 wide comes back 992 wide. The request is refused, not run.
     run = observe(tmp_path, "generate-off-grid", "ideogram-4.6", 1)
@@ -390,6 +400,20 @@ def test_the_size_check_reads_width_by_height_and_holds_each_side_to_its_declare
     assert proxy._image_size_grid_problem(ideogram, "0x0") == "width must be >= 256"
     assert proxy._image_size_grid_problem(ideogram, "1184x4096") == "height must be <= 2048"
     assert proxy._image_size_grid_problem(ideogram, "1000x1000") == "width must be a multiple of 16"
+
+
+def test_an_upper_case_x_is_read_as_the_size_it_names_and_passes_the_grid():
+    # parse_size used to look for a lower-case x before it lowered the case, so 1184X1760 was read as the 1024 square.
+    assert proxy.parse_size("1184X1760") == (1184, 1760)
+    assert proxy.parse_size("1184x1760") == (1184, 1760)
+    assert proxy.parse_size("banana") == (1024, 1024)
+    assert proxy._image_size_grid_problem(MANIFESTS["ideogram-4.6"], "1184X1760") is None
+
+
+def test_a_size_with_more_digits_than_a_picture_can_have_is_refused_not_converted():
+    # A number of thousands of digits used to pass the text check and then fail Python's integer conversion, a server error.
+    assert proxy._image_size_grid_problem(MANIFESTS["ideogram-4.6"], "9" * 5000 + "x1024") == (
+        "size must be WIDTHxHEIGHT such as 1184x1760, or auto")
 
 
 def test_the_job_metadata_names_only_a_size_the_caller_sent():

@@ -83,6 +83,13 @@ class FailureClassificationTests(unittest.TestCase):
         _message, info = proxy._media_job_failure(_json(503, {"message": "x", "code": "vram_exhausted"}))
         self.assertEqual(info["error_code"], "vram_exhausted")
 
+    def test_a_too_long_text_keeps_its_code_as_an_invalid_input(self) -> None:
+        # The gateway's own budget refusal answers with text_too_long; the job failure keeps that code, not a generic one.
+        message, info = proxy._media_job_failure(_json(400, {"message": "tags and lyrics together take 4090 characters",
+                                                             "code": "text_too_long", "param": "tags"}))
+        self.assertEqual((info["error_code"], info["error_category"]), ("text_too_long", "invalid_input"))
+        self.assertNotIn("4090", message)
+
     def test_access_errors_are_the_gateways_refusal(self) -> None:
         for code in proxy.ACCESS_ERROR_MESSAGES:
             with self.subTest(code=code):

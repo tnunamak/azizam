@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from pathlib import Path
 
 import httpx
 
@@ -21,7 +22,7 @@ import proxy
 from tests.support.config_snapshot import derived_patch
 from gateway import generated_defaults
 from gateway.engine_protocol.audio_graph import AudioLimits, effective_manifest, manifest_inputs
-from gateway.manifests import ManifestError
+from gateway.manifests import ManifestError, load_workflow_manifest
 from tests.support.access import access_context
 from tests.support.audio_workflow import audio_manifest
 from tests.support.fake_upstream import HandlerTransport, fake_upstreams  # noqa: F401 - fixture
@@ -109,6 +110,16 @@ def test_seed_bounds_outside_the_public_range_are_a_manifest_fault():
     manifest["inputs"]["seed"].update(minimum=2**32, maximum=2**33)
     with pytest.raises(ManifestError):
         manifest_inputs({"prompt": "x"}, manifest=effective_manifest(manifest, AudioLimits()))
+
+
+def test_the_route_answers_an_over_budget_text_with_its_code_and_never_reaches_the_engine(fake_upstreams):
+    root = Path(proxy.__file__).parent
+    manifest = load_workflow_manifest(root / "manifests" / "workflows" / "ace-music-v1-flash.yml")
+    template = json.loads((root / manifest["bindings"]["comfyui"]["workflow"]).read_text(encoding="utf-8"))
+    response = _call({"model": "fx", "tags": "x" * 4076}, manifest=manifest, template=template, fake_upstreams=fake_upstreams)
+    assert response.status_code == 400
+    error = json.loads(response.body)["error"]
+    assert (error["code"], error["param"]) == ("text_too_long", "tags")
 
 
 def test_the_route_answers_a_seed_manifest_fault_with_500_and_submits_nothing(fake_upstreams):

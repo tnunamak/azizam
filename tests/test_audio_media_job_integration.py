@@ -123,6 +123,38 @@ class AudioMediaJobIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(body["error"]["code"], "model_not_found")
         self.assertEqual(body["error"]["param"], "model")
 
+    async def test_an_over_budget_music_request_is_refused_before_any_job_exists(self) -> None:
+        # The worker would refuse this text once it compiled the request; the route refuses it at submit instead, so no
+        # job, payload or schedule is made for it.
+        body = {
+            "model": "ace-music-v1-flash",
+            "tags": "pop",
+            "lyrics": "x" * 4080,
+            "duration": 8,
+            "response_format": "native",
+        }
+        scheduled: list[str] = []
+
+        with patch.object(
+            proxy,
+            "_schedule_audio_media_job",
+            lambda job_id: scheduled.append(job_id) or True,
+        ):
+            response = await proxy._dispatch_gateway_media_job_submission(
+                request=_StubJsonRequest({}),  # type: ignore[arg-type]
+                payload={"intent": "music.generate", "parameters": body},
+                audience="client",
+            )
+
+        assert response is not None
+        self.assertEqual(response.status_code, 400)
+        error = json.loads(response.body.decode("utf-8"))["error"]
+        self.assertEqual((error["code"], error["param"]), ("text_too_long", "tags"))
+        self.assertIn("together take", error["message"])
+        self.assertEqual(scheduled, [])
+        self.assertEqual(media_jobs.recent(path=self.db), [])
+        self.assertFalse(self.payload_dir.exists() and any(self.payload_dir.iterdir()))
+
     async def test_direct_audio_submit_uses_resource_admission(self) -> None:
         body = {
             "model": "sa3-small-sfx",

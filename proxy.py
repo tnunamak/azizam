@@ -437,9 +437,11 @@ from gateway.manifests import (
     ManifestIdentity,
     Provenance,
     accepts_of,
+    TEXT_TOO_LONG,
     bind_backend_request,
     load_workflow_manifest,
     manifest_identity,
+    text_budget_errors,
     validate_input_value,
     validate_inputs,
 )
@@ -6843,13 +6845,14 @@ async def check_graph_engine_health(capability: str) -> bool:
 
 
 def parse_size(size_str: str) -> tuple[int, int]:
-    """Parse OpenAI size string like '1024x1024' to (width, height)."""
-    if not size_str or "x" not in size_str:
+    """Parse OpenAI size string like '1024x1024' to (width, height). The separator is an ``x`` in either case."""
+    text = (size_str or "").lower()
+    if "x" not in text:
         return 1024, 1024
     try:
-        w, h = size_str.lower().split("x")
+        w, h = text.split("x")
         return int(w), int(h)
-    except:
+    except ValueError:
         return 1024, 1024
 
 
@@ -6883,7 +6886,8 @@ def _image_route_size(manifest: Mapping[str, Any] | None, requested: Any) -> Any
     return requested
 
 
-_PICTURE_SIZE_TEXT = re.compile(r"([0-9]+)x([0-9]+)", re.IGNORECASE)
+# Six digits a side is far past any picture size; a longer number is refused as a size, not converted.
+_PICTURE_SIZE_TEXT = re.compile(r"([0-9]{1,6})x([0-9]{1,6})", re.IGNORECASE)
 
 
 def _picture_size_dimensions(size: str) -> tuple[int, int] | None:
@@ -24948,6 +24952,7 @@ _JOB_KNOWN_ERROR_CODES = frozenset({
     *ACCESS_ERROR_MESSAGES, NO_ACCESS_PLAN, NOT_IN_ACCESS_PLAN, CANNOT_START_MODEL, workflow_run.WORKFLOW_DISABLED,
     "resource_admission_denied", "vram_exhausted", "model_not_found", "invalid_value", "unknown_parameter",
     "invalid_prompt_mode", "unsupported_media_job_intent", "content_policy_violation", "rate_limit_exceeded",
+    TEXT_TOO_LONG,
 })
 
 
@@ -26402,6 +26407,21 @@ def _audio_job_replay_response(existing: Mapping[str, Any], intent: str, request
     return refusal if refusal is not None else _image_media_job_response(existing, request)
 
 
+def _audio_text_budget_refusal(body: Mapping[str, Any], manifest: Mapping[str, Any]) -> Response | None:
+    """The text-budget refusal of an audio request, checked before a job is accepted, so an over-budget request never
+    becomes a job. The worker runs the same check when it compiles the request (node_graph.compile_workflow)."""
+    budget = manifest.get("text_budget")
+    if budget is None:
+        return None
+    errors = text_budget_errors(budget, manifest["inputs"], audio_graph.text_inputs(body, manifest=manifest))
+    if not errors:
+        return None
+    first = errors[0]
+    return _gateway_input_refusal(
+        openai_error_response(first.message, status_code=400, param=str(first.path[1]), code=first.code),
+        first.message)
+
+
 async def _submit_audio_media_job(
     *,
     request: Request,
@@ -26487,6 +26507,9 @@ async def _submit_audio_media_job(
     )
     if target_decision is not None and target_decision.denied:
         return _policy_denied_response(target_decision)
+    budget_refusal = _audio_text_budget_refusal(body, manifest)
+    if budget_refusal is not None:
+        return budget_refusal
     job = audio_media_jobs.audio_job_from_request(
         body,
         request_id=request_id,
@@ -30673,7 +30696,8 @@ async def proxy_audio_generate(
     try:
         workflow = node_graph.compile_workflow(effective, DERIVED._GRAPH_BINDING, workflow, inputs)
     except node_graph.InputRefused as error:
-        return _gateway_input_refusal(openai_error_response(str(error), param=error.param), str(error))
+        return _gateway_input_refusal(openai_error_response(str(error), param=error.param, code=error.refusal_code),
+                                      str(error))
     except ManifestError as error:
         # The manifest's map does not fit its template: a deployment fault, not the caller's.
         print(f"[proxy] audio workflow {workflow_name} binding does not fit its template: {error}", flush=True)
