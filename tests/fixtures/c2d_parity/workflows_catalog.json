@@ -166,7 +166,7 @@
         "sha256": "17572837f121bf3b5ffbd799e3885519dd0bb8c188f9b85cb916d1630528dfec"
       },
       "row": {
-        "bytes": 9770,
+        "bytes": 9554,
         "full": {
           "aliases": [],
           "availability": {
@@ -274,8 +274,8 @@
             {
               "accepted": true,
               "applies": "Request body",
-              "description": "Enter the words to sing, with section tags such as [Verse] and [Chorus]. Leave empty for an instrumental. Style and lyrics together can be at most 4075 characters; lyrics shorter than 14 characters, empty included, count as 14.",
-              "help": "Enter the words to sing, with section tags such as [Verse] and [Chorus]. Leave empty for an instrumental. Style and lyrics together can be at most 4075 characters; lyrics shorter than 14 characters, empty included, count as 14.",
+              "description": "Words to sing, with tags such as [Verse]. Empty means instrumental. Style and lyrics together must fit 4075 characters.",
+              "help": "Words to sing, with tags such as [Verse]. Empty means instrumental. Style and lyrics together must fit 4075 characters.",
               "ignored": false,
               "label": "lyrics",
               "name": "lyrics",
@@ -424,7 +424,7 @@
           "try_url": "/try/?workflow=audio.generate.ace-music-v1-flash",
           "typical_seconds": 64
         },
-        "sha256": "e23ebf2330c35a8c6e5612d05106e10c69ba2dd94198ddc3b1527989619f4789"
+        "sha256": "a061d848fb8812f41f9191f64c00406b9d09c89e2abb3af7d9435d0bd46e1c27"
       }
     },
     "audio.generate.ace-step-1.5-xl-turbo": {

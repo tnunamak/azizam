@@ -1412,7 +1412,7 @@
   },
   "workflows": {
     "audio.generate.ace-music-v1-flash": {
-      "bytes": 4312,
+      "bytes": 4204,
       "full": {
         "catalog_entry": {
           "aliases": [],
@@ -1534,7 +1534,7 @@
                 "type": "number"
               },
               "lyrics": {
-                "description": "Enter the words to sing, with section tags such as [Verse] and [Chorus]. Leave empty for an instrumental. Style and lyrics together can be at most 4075 characters; lyrics shorter than 14 characters, empty included, count as 14.",
+                "description": "Words to sing, with tags such as [Verse]. Empty means instrumental. Style and lyrics together must fit 4075 characters.",
                 "type": "string"
               },
               "seed": {
@@ -1566,7 +1566,7 @@
         "extension_ref": "#/components/schemas/WorkflowInputs_audio_generate_ace_music_v1_flash",
         "run_path": null
       },
-      "sha256": "e58ee3a644306ab152cc63f760a68d5425bffdae08fc04638cc4b057cc21ea18"
+      "sha256": "e56133fac7970cfc5d81f3e33e56f557da6a7da4a3bc2cecc9e1a8ddc4abe812"
     },
     "audio.generate.ace-step-1.5-xl-turbo": {
       "bytes": 10481,

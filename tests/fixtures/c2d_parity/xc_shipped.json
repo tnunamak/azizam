@@ -43,7 +43,7 @@
         },
         "identity": {
           "id": "audio.generate.ace-music-v1-flash",
-          "manifest_hash": "79397b2c3d96352c504ef4dcf5b5aa0ef1a0da3337f9aa673dd74394005e4641",
+          "manifest_hash": "168891ad2eefb7444175430df421a7d1cf4ff7eb4cba0af118b43bac1d0caef8",
           "source": null,
           "trusted": false,
           "version": "0.1.0"
