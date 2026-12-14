@@ -6883,20 +6883,33 @@ def _image_route_size(manifest: Mapping[str, Any] | None, requested: Any) -> Any
     return requested
 
 
+_PICTURE_SIZE_TEXT = re.compile(r"([0-9]+)x([0-9]+)", re.IGNORECASE)
+
+
+def _picture_size_dimensions(size: str) -> tuple[int, int] | None:
+    """The width and height that WIDTHxHEIGHT text of whole numbers names, or None for any other text."""
+    match = _PICTURE_SIZE_TEXT.fullmatch(size)
+    return (int(match.group(1)), int(match.group(2))) if match else None
+
+
 def _image_size_grid_problem(manifest: Mapping[str, Any] | None, size: Any) -> str | None:
-    """Why ``size`` is off the grid (``step``) the manifest declares for its width or height, or None. Minimum and maximum
-    stay unchecked here: enforcing them would change every picture route, not only the one this declares them for."""
+    """Why ``size`` is not a size the picture can be made at, or None. A picture whose manifest declares a grid (a step on
+    its width or height) takes WIDTHxHEIGHT in whole numbers, and each side it declares a step for must sit within the
+    declared minimum and maximum and on the step. A picture with no grid is not checked here."""
     stepped = _image_size_grid(manifest)
     if not stepped:
         return None
+    default = _image_route_default_size(manifest)
     if not isinstance(size, str):
-        return f"size must be text such as {_image_route_default_size(manifest)}, or auto"
-    width, height = parse_size(size)
-    for name, value in (("width", width), ("height", height)):
+        return f"size must be text such as {default}, or auto"
+    dimensions = _picture_size_dimensions(size)
+    if dimensions is None:
+        return f"size must be WIDTHxHEIGHT such as {default}, or auto"
+    for name, value in zip(("width", "height"), dimensions):
         if name in stepped:
             spec = stepped[name]
-            reason = validate_input_value(
-                name, value, {"type": "integer", "step": spec["step"], "offset": spec.get("offset", 0)})
+            rules = {key: spec[key] for key in ("minimum", "maximum", "step", "offset") if key in spec}
+            reason = validate_input_value(name, value, {"type": "integer", **rules})
             if reason is not None:
                 return reason
     return None
