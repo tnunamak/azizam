@@ -358,6 +358,40 @@ def test_a_number_sent_as_a_size_is_refused_on_a_stepped_picture_and_passes_on_t
     assert proxy._image_size_grid_problem(None, "1000x1000") is None
 
 
+@pytest.mark.parametrize("size", ["banana", "1184", "1184x", "x1760", "1184x1760x2", "-1184x1760", "1184.5x1760", " 1184x1760"],
+                         ids=["word", "one-number", "no-height", "no-width", "three-parts", "negative", "fraction", "padded"])
+@pytest.mark.parametrize("path", [GEN, JOB_PATH], ids=["picture", "job"])
+def test_a_size_that_is_not_width_by_height_in_whole_numbers_is_refused_on_a_stepped_picture(tmp_path, path, size):
+    # The size reader used to take any text it could not split into two numbers as 1024 square, so the picture came out
+    # 1024 square with no error, not the 2:3 portrait the caller left the size out for.
+    _, call = _request("generate-off-grid", "ideogram-4.6")
+    status, error = _refused(tmp_path, path, {**call["json_body"], "size": size})
+    assert status == 400
+    assert (error["code"], error["param"]) == ("invalid_value", "size")
+
+
+@pytest.mark.parametrize("size", ["0x0", "16x1184", "1184x16", "4096x1184", "1184x4096"],
+                         ids=["zero", "small-width", "small-height", "wide", "tall"])
+@pytest.mark.parametrize("path", [GEN, JOB_PATH], ids=["picture", "job"])
+def test_a_size_outside_the_declared_bounds_is_refused_on_a_stepped_picture(tmp_path, path, size):
+    # The grid check tested the step only, so 0 by 0 (a multiple of 16) and 4096 wide passed and went to the engine.
+    _, call = _request("generate-off-grid", "ideogram-4.6")
+    status, error = _refused(tmp_path, path, {**call["json_body"], "size": size})
+    assert status == 400
+    assert (error["code"], error["param"]) == ("invalid_value", "size")
+    assert "must be" in error["message"]
+
+
+def test_the_size_check_reads_width_by_height_and_holds_each_side_to_its_declared_bounds_and_step():
+    ideogram = MANIFESTS["ideogram-4.6"]
+    for size in ("256x256", "1184x1760", "2048x2048"):
+        assert proxy._image_size_grid_problem(ideogram, size) is None, size
+    assert proxy._image_size_grid_problem(ideogram, "banana") == "size must be WIDTHxHEIGHT such as 1184x1760, or auto"
+    assert proxy._image_size_grid_problem(ideogram, "0x0") == "width must be >= 256"
+    assert proxy._image_size_grid_problem(ideogram, "1184x4096") == "height must be <= 2048"
+    assert proxy._image_size_grid_problem(ideogram, "1000x1000") == "width must be a multiple of 16"
+
+
 def test_the_job_metadata_names_only_a_size_the_caller_sent():
     # The job does not know the manifest's default size, so it must not write one down as if the caller had sent it.
     assert "size" not in proxy._safe_image_media_job_metadata(body={"prompt": "a lighthouse"}, request_hash="h", idempotency="request")
