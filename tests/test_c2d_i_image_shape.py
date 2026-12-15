@@ -124,6 +124,20 @@ def test_picture_size_text_is_read_by_the_one_size_reader(text, expected) -> Non
     assert frontend_shapes_module.old_dimensions(text) == expected
 
 
+def test_a_picture_is_made_and_reported_at_the_size_its_request_names() -> None:
+    snap = snapshot("krea2-turbo")
+    named = json_request({"prompt": "p", "size": "768X512"})
+    run = ok(run_request("images-generations", named, snap))
+    assert (run.inputs["width"], run.inputs["height"]) == (768, 512)
+    assert named.state.answer_form["size"] == "768x512"
+    # A zero side is not a size: the picture is 1024 square, and the answer says the size was adjusted.
+    zero = json_request({"prompt": "p", "size": "0X512"})
+    run = ok(run_request("images-generations", zero, snap))
+    assert (run.inputs["width"], run.inputs["height"]) == (1024, 1024)
+    assert zero.state.answer_form["size"] == "1024x1024"
+    assert zero.state.answer_form["size_adjusted"] == "0X512->1024x1024"
+
+
 def test_default_answer_is_route_data_checked_at_load() -> None:
     from dataclasses import replace
     from gateway.frontend_shapes import RowError, parse_rows

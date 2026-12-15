@@ -257,8 +257,8 @@ def frame_count(seconds: float, frame_rate: float | None, grid: GridSpec) -> int
 
 
 def parse_size(text: str) -> tuple[int, int]:
-    """``WxH`` to (width, height), with the x in either case. Anything else, or a side of zero or less, uses the
-    registry fallback size."""
+    """``WxH`` to (width, height), with the x in either case. Anything else, or a side of zero or less, is not a size: it
+    gives the registry's ``size_when_unparsed``, not the workflow's own default."""
     if not text or "x" not in text.lower():
         return DEFAULT_SIZE_WHEN_UNPARSED
     try:

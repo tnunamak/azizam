@@ -144,11 +144,17 @@ def test_parse_size_reads_either_case_and_falls_back_on_non_positive_sides(text,
     assert video_grid.parse_size(text) == expected
 
 
-def test_capital_x_request_is_honoured_end_to_end():
+def test_capital_x_request_resolves_to_the_size_it_names():
     spec = video_grid.SizeSpec(default="512x512", max="1024x1024", multiple=32)
     assert video_grid.resolve_size("512X768", spec) == (512, 768)
-    assert video_grid.resolve_size("0X512", spec) == (1024, 1024)
-    assert video_grid.resolve_size("512x0", spec) == (1024, 1024)
+
+
+def test_a_size_the_reader_cannot_use_takes_the_registry_fallback_not_the_workflow_default():
+    # The fallback is the registry's size_when_unparsed (1024 square), on purpose: not this workflow's own 768x512 default.
+    spec = video_grid.SizeSpec(default="768x512", max="1024x1024", multiple=32)
+    for text in ("wide", "512X", "0X512", "512x0", "-512X768"):
+        assert video_grid.resolve_size(text, spec) == (1024, 1024), text
+    assert video_grid.resolve_size("512X768", spec) == (512, 768)
 
 
 @pytest.mark.parametrize("case", ["missing-default", "missing-fields", "string-index", "float-index"])
