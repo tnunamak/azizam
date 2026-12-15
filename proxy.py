@@ -18474,14 +18474,9 @@ def _with_usage_ask(request: Request, request_path: str, body: Mapping[str, Any]
     return asked
 
 
-def _edge_serves_locally(snapshot, runtime_view, edge) -> bool:
-    """The route edge goes to a local engine through the local executor (not a paid provider or a plan)."""
-    row = next((row for row in model_routes.model_records(snapshot.services[edge.service_id].get("config") or {})
-                if row.get("id") == edge.model_id), None)
-    if row is None:
-        return False
-    return _configured_litellm_local_model_target(str(row.get("model_group") or edge.model_id), service_id=edge.service_id,
-                                                  runtime_config=runtime_view, route_edge=True) is not None
+def _edge_takes_usage_ask(snapshot, edge, surface: str) -> bool:
+    """Only streamed chat on a local engine edge gets the ask: plan and paid edges, and Responses, treat the field their own way."""
+    return surface == "chat" and model_routes.route_step(snapshot.services, edge).kind == "local"
 
 
 async def _model_route_response(request: Request, auth_context: AuthContext, body: Mapping[str, Any], *, surface: str) -> Response | None:
@@ -18522,7 +18517,7 @@ async def _model_route_response(request: Request, auth_context: AuthContext, bod
             auth_context=context, service_id=edge.service_id, resource_class="chat", receipt=receipt)
 
     async def prepare(edge, original):
-        if _edge_serves_locally(snapshot, runtime_view, edge):
+        if _edge_takes_usage_ask(snapshot, edge, surface):
             original = _with_usage_ask(request, "/v1/chat/completions", original)
         scoped = _pure_resolve_request_target(edge.model_id, runtime_config=runtime_view, service_id=edge.service_id,
                                                route_index=snapshot.model_routes, required=True)
@@ -36625,7 +36620,8 @@ async def _handle_openai_litellm_request_once(
             "/v1/chat/completions",
             "/v1/completions",
         }:
-            parsed_body = _with_usage_ask(request, request_path, parsed_body)
+            if _configured_litellm_local_model_target(str(parsed_body.get("model") or "")) is not None:
+                parsed_body = _with_usage_ask(request, request_path, parsed_body)
             activation_error, litellm_body = await _prepare_litellm_local_llm_request(
                 auth_context,
                 request_path=request_path,
@@ -36846,7 +36842,9 @@ async def _forward_internal_litellm_local_upstream(
         response_headers = {
             key: value for key, value in resp.headers.items() if key.lower() not in excluded
         }
-        engine_tap = receipt_telemetry.UsageTap(hide=False) if endpoint in {"/chat/completions", "/completions"} else None
+        # Reported when read, not when the stream ends: LiteLLM can finish and the outer receipt settle before this hop closes.
+        engine_tap = (receipt_telemetry.UsageTap(hide=False, on_usage=lambda usage: receipt_telemetry.report_engine_usage(internal_request_id, usage))
+                      if endpoint in {"/chat/completions", "/completions"} else None)
         if body.get("stream") is True:
             async def stream_response():
                 stream_error: BaseException | None = None
@@ -36857,7 +36855,7 @@ async def _forward_internal_litellm_local_upstream(
                         cancellation_token=cancellation_token,
                     )
                     if engine_tap is not None and 200 <= resp.status_code < 300:
-                        wire = engine_tap.wrap(wire, on_done=lambda usage: receipt_telemetry.report_engine_usage(internal_request_id, usage))
+                        wire = engine_tap.wrap(wire)
                     async for chunk in wire:
                         yield chunk
                 except asyncio.CancelledError:

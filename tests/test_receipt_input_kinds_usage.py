@@ -60,17 +60,13 @@ def test_the_outer_reply_is_not_the_engines_word_so_it_never_lands_as_usage(fake
     assert receipt["usage"] is None
 
 
-def test_stream_without_the_ask_is_sent_the_ask_and_the_client_sees_no_extra_chunk(fake_upstreams, monkeypatch, tmp_path) -> None:
+def test_a_stream_to_a_model_that_is_not_a_local_group_is_not_given_the_ask(fake_upstreams, monkeypatch, tmp_path) -> None:
     fake = _serve(fake_upstreams, monkeypatch, tmp_path, "chat-stream")
     response, receipt = _post({"model": MODEL, "messages": MESSAGES, "stream": True})
     assert receipt["usage"] is None  # the outer stream is LiteLLM's word; only the engine hop reports usage
     [forwarded] = fake.calls("chat")
-    assert forwarded.json["stream_options"] == {"include_usage": True}  # the gateway asked
-    events = [block for block in response.text.split("\n\n") if block]
-    chunks = [json.loads(block[len("data: "):]) for block in events if block != "data: [DONE]"]
-    assert all(chunk["choices"] for chunk in chunks)  # the usage-only chunk never reached the client
-    assert all("usage" not in chunk for chunk in chunks)
-    assert events[-1] == "data: [DONE]"
+    assert "stream_options" not in forwarded.json  # no engine hop behind this group to read the totals: no ask, no hiding
+    assert b"[DONE]" in response.content
 
 
 def test_a_client_that_asked_for_usage_gets_every_byte(fake_upstreams, monkeypatch, tmp_path) -> None:
@@ -240,8 +236,7 @@ def test_usage_tap_hides_only_what_the_ask_added_and_survives_split_chunks() -> 
     wire = _sse(text, last, b"[DONE]")
     tap = receipt_telemetry.UsageTap(hide=True)
     seen = b"".join(tap.feed(wire[i:i + 7]) for i in range(0, len(wire), 7)) + tap.flush()  # cut anywhere, inside events too
-    assert seen == _sse({k: v for k, v in text.items() if k != "usage"}, b"[DONE]").replace(b'", "', b'","') or \
-        [json.loads(e[6:]) for e in seen.split(b"\n\n") if e and e != b"data: [DONE]"] == [{k: v for k, v in text.items() if k != "usage"}]
+    assert seen == _sse(text, b"[DONE]")  # the content chunk (null usage) is byte for byte; only the totals chunk is gone
     assert seen.endswith(b"data: [DONE]\n\n")
     assert tap.usage == {"prompt_tokens": 3, "completion_tokens": 1, "total_tokens": 4}
     keep = receipt_telemetry.UsageTap(hide=False)  # the client asked: every byte passes
@@ -363,3 +358,30 @@ def test_picture_headers_of_other_formats_give_their_size() -> None:
     webp = b"RIFF" + b"\x00" * 4 + b"WEBPVP8X" + b"\x00" * 8 + (799).to_bytes(3, "little") + (599).to_bytes(3, "little")
     assert size(webp) == (800, 600)
     assert size(b"not a picture at all, just bytes") is None
+
+
+def test_the_tap_reports_totals_when_it_reads_them_not_when_the_stream_ends() -> None:
+    seen: list[dict] = []
+    tap = receipt_telemetry.UsageTap(hide=False, on_usage=seen.append)
+    tail = _sse({"id": "c", **CHUNK, "choices": [], "usage": ENGINE_TOTALS})
+    assert tap.feed(tail[:20]) == b"" and seen == []
+    kept = tap.feed(tail[20:])
+    assert kept == tail and len(seen) == 1 and seen[0]["total_tokens"] == 16  # reported before the event moves on
+
+
+def test_a_streamed_receipt_is_stored_with_the_usage_reported_while_the_stream_ran(fake_upstreams, monkeypatch, tmp_path) -> None:
+    """The engine hop reports at read time, so the totals are on the receipt when the outer stream settles and stores it."""
+    _serve(fake_upstreams, monkeypatch, tmp_path, "chat-stream")
+    real = proxy.iter_llm_response_bytes
+
+    async def engine_hop_reporting(client, resp, **kw):
+        request_id = resp.request.headers["x-azizam-request-id"]
+        async for chunk in real(client, resp, **kw):
+            if b'"usage"' in chunk:
+                receipt_telemetry.report_engine_usage(request_id, ENGINE_TOTALS)
+            yield chunk
+
+    monkeypatch.setattr(proxy, "iter_llm_response_bytes", engine_hop_reporting)
+    response, stored = _post({"model": MODEL, "messages": MESSAGES, "stream": True, "stream_options": {"include_usage": True}})
+    assert response.status_code == 200 and b"[DONE]" in response.content
+    assert stored["usage"] == ENGINE_TOTALS  # read back from the receipt store, not the in-memory object
