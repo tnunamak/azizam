@@ -416,6 +416,16 @@ def test_a_size_with_more_digits_than_a_picture_can_have_is_refused_not_converte
         "size must be WIDTHxHEIGHT such as 1184x1760, or auto")
 
 
+def test_a_picture_with_no_grid_refuses_a_side_that_is_not_positive_and_passes_the_rest():
+    # A picture with no step still cannot be made at a side of zero or less: the engine would be asked for a width of zero.
+    plain = {"inputs": {"width": {"default": 1024}, "height": {"default": 1024}}}
+    for size in ("0X512", "512x0", "-512x768", "512x-1"):
+        assert proxy._image_size_grid_problem(plain, size) == (
+            "size must be WIDTHxHEIGHT with positive sides such as 1024x1024, or auto"), size
+    for size in ("512X768", " 512 x 768 ", "wide"):
+        assert proxy._image_size_grid_problem(plain, size) is None, size
+
+
 def test_the_job_metadata_names_only_a_size_the_caller_sent():
     # The job does not know the manifest's default size, so it must not write one down as if the caller had sent it.
     assert "size" not in proxy._safe_image_media_job_metadata(body={"prompt": "a lighthouse"}, request_hash="h", idempotency="request")
