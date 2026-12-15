@@ -480,6 +480,7 @@ from gateway.policy import (
     CANNOT_START_MODEL, DENIED, NO_ACCESS, NO_ACCESS_PLAN, NOT_IN_ACCESS_PLAN, RULE_PROVIDER_UNAVAILABLE,
     DecidingRule, EffectiveAccess, PolicyDecision, evaluate,
 )
+from gateway import receipt_telemetry
 from gateway.receipts import (ReceiptLifecycleOwner, RouteReceipt, new_request_id,
                               configure_retention_fact_capture, record_retention_fact_failure, run_receipt_write)
 from gateway.runtime_auth import (
@@ -18431,6 +18432,24 @@ def _names_subscription_plan(model: Any) -> bool:
     return isinstance(model, str) and any(model.startswith(f"{kind.model_prefix}/") for kind in SUBSCRIPTIONS.kinds.values())
 
 
+def _with_usage_ask(request: Request, request_path: str, body: Mapping[str, Any]) -> Mapping[str, Any]:
+    """A streamed local chat asks the engine for its token counts when the client did not (see gateway.receipt_telemetry).
+
+    Chat only: with no ``stream_options`` LiteLLM stamps all-zero usage on every ``/v1/completions`` chunk and with the
+    ask it does not, so asking there would change the bytes an app gets. Its engine hop still records usage an engine sends.
+    """
+    if body.get("stream") is not True or request_path != "/v1/chat/completions":
+        return body
+    asked, by_gateway = receipt_telemetry.with_usage_requested(body)
+    request.state.usage_asked_by_gateway = by_gateway
+    return asked
+
+
+def _edge_takes_usage_ask(snapshot, edge, surface: str) -> bool:
+    """Only streamed chat on a local engine edge gets the ask: plan and paid edges, and Responses, treat the field their own way."""
+    return surface == "chat" and model_routes.route_step(snapshot.services, edge).kind == "local"
+
+
 async def _model_route_response(request: Request, auth_context: AuthContext, body: Mapping[str, Any], *, surface: str) -> Response | None:
     """Declared groups/pins enter one dispatcher before either legacy executor."""
     snapshot = registry_snapshot.snapshot_of(request, GATEWAY_REGISTRY_PROVIDER)
@@ -18469,6 +18488,8 @@ async def _model_route_response(request: Request, auth_context: AuthContext, bod
             auth_context=context, service_id=edge.service_id, resource_class="chat", receipt=receipt)
 
     async def prepare(edge, original):
+        if _edge_takes_usage_ask(snapshot, edge, surface):
+            original = _with_usage_ask(request, "/v1/chat/completions", original)
         scoped = _pure_resolve_request_target(edge.model_id, runtime_config=runtime_view, service_id=edge.service_id,
                                                route_index=snapshot.model_routes, required=True)
         scoped = replace(scoped, alias_overlay_specs=target.alias_overlay_specs)
@@ -34142,6 +34163,7 @@ async def create_response(request: Request):
             resolved_model=(str(cc_body["model"]) if isinstance(cc_body.get("model"), str) else None),
             visibility=access.receipt_detail,
             stream=stream,
+            input_parts=receipt_telemetry.input_parts(req_body),
             effective_output_limit=effective_output_limit(cc_body),
         )
         if store:
@@ -34175,6 +34197,7 @@ async def create_response(request: Request):
                 )
 
         request.state.retention_receipt = outer_receipt
+        receipt_telemetry.expect_engine_usage(outer_receipt)  # its chat hop's engine hop reports to it (the hop receipt names it as parent)
         owner = ReceiptLifecycleOwner(outer_receipt)
         async with owner:
             if stream:
@@ -35686,9 +35709,19 @@ async def _forward_litellm_proxy_request(
         receipt.metadata["service_id"] = resolved_service_id
     _capture_retention_facts(receipt, auth_context=auth_context, service_id=resolved_service_id)
     receipt.stream = bool(body_for_litellm.get("stream"))
+    if receipt.input_parts is None:  # a routed request already counted the client's own body
+        receipt.input_parts = receipt_telemetry.input_parts(body_for_litellm)
     receipt.effective_output_limit = effective_output_limit(body_for_litellm)
     receipt.metadata["request_shape"] = request_shape_fields(body_for_litellm)
     receipt.metadata["request_shape"]["body_bytes"] = request_body_byte_count(body)
+    # The engine's token counts reach the receipt from the inner hop (engine truth), never from this LiteLLM reply, which
+    # writes its own last chunk and estimates when an engine reports nothing. The inner hop finds this receipt by id.
+    receipt_telemetry.expect_engine_usage(receipt)
+    # A stream carries the gateway's usage ask when the client made none (added before the service transforms ran, so a
+    # service that drops the field still wins). Hide what that ask adds to the reply, if the ask is still in the body.
+    sent_ask = (body_for_litellm.get("stream_options") or {}).get("include_usage") is True
+    usage_tap = (receipt_telemetry.UsageTap(hide=True)
+                 if receipt.stream and sent_ask and getattr(request.state, "usage_asked_by_gateway", False) else None)
     record_request_shape_stage(
         receipt.metadata,
         "accepted",
@@ -35845,14 +35878,15 @@ async def _forward_litellm_proxy_request(
 
             async def stream_response():
                 try:
-                    async for chunk in _tc_detector.wrap(
-                        iter_llm_response_bytes(
-                            client,
-                            resp,
-                            cancellation_token=cancellation_span.token,
-                            on_signal=cancellation_span._signal,
-                        )
-                    ):
+                    wire = iter_llm_response_bytes(
+                        client,
+                        resp,
+                        cancellation_token=cancellation_span.token,
+                        on_signal=cancellation_span._signal,
+                    )
+                    if usage_tap is not None:
+                        wire = usage_tap.wrap(wire)
+                    async for chunk in _tc_detector.wrap(wire):
                         if sse_repair is not None:
                             chunk = sse_repair.feed(chunk)
                         if chunk:
@@ -36513,6 +36547,8 @@ async def _handle_openai_litellm_request_once(
             "/v1/chat/completions",
             "/v1/completions",
         }:
+            if _configured_litellm_local_model_target(str(parsed_body.get("model") or "")) is not None:
+                parsed_body = _with_usage_ask(request, request_path, parsed_body)
             activation_error, litellm_body = await _prepare_litellm_local_llm_request(
                 auth_context,
                 request_path=request_path,
@@ -36733,15 +36769,21 @@ async def _forward_internal_litellm_local_upstream(
         response_headers = {
             key: value for key, value in resp.headers.items() if key.lower() not in excluded
         }
+        # Reported when read, not when the stream ends: LiteLLM can finish and the outer receipt settle before this hop closes.
+        engine_tap = (receipt_telemetry.UsageTap(hide=False, on_usage=lambda usage: receipt_telemetry.report_engine_usage(internal_request_id, usage))
+                      if endpoint in {"/chat/completions", "/completions"} else None)
         if body.get("stream") is True:
             async def stream_response():
                 stream_error: BaseException | None = None
                 try:
-                    async for chunk in iter_llm_response_bytes(
+                    wire = iter_llm_response_bytes(
                         client,
                         resp,
                         cancellation_token=cancellation_token,
-                    ):
+                    )
+                    if engine_tap is not None and 200 <= resp.status_code < 300:
+                        wire = engine_tap.wrap(wire)
+                    async for chunk in wire:
                         yield chunk
                 except asyncio.CancelledError:
                     raise
@@ -36795,6 +36837,11 @@ async def _forward_internal_litellm_local_upstream(
             )
             return Response(status_code=499)
         await close_llm_response(client, resp)
+        if engine_tap is not None and 200 <= resp.status_code < 300:
+            try:
+                receipt_telemetry.report_engine_usage(internal_request_id, receipt_telemetry.usage_from_payload(json.loads(content).get("usage")))
+            except (ValueError, AttributeError):
+                pass  # not JSON, or not an object: no usage to read
         _record_internal_hop_receipt(
             request_path=hop_path,
             parent_request_id=internal_request_id,
