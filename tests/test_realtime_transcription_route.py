@@ -283,13 +283,50 @@ class ModelTests(RealtimeTranscriptionCase):
         event = self.send_update(self.connect(), "gpt-live-transcribe", turn_detection={"type": "server_vad"})
         self.assertEqual(event["error"]["code"], "server_vad_unavailable")
 
-    def test_the_model_level_policy_is_judged_at_each_update(self) -> None:
+    def test_the_model_level_policy_is_judged_at_each_session_update_not_only_at_the_first(self) -> None:
+        """Covers ``session.update`` only: a refused update changes nothing and a later one is judged again.
+
+        The session's default model never passes through an update; its judgement is in the next test."""
         sock = self.connect()
         denied = MagicMock(denied=True)
         with patch.object(proxy, "_apply_selected_stt_policy", return_value=denied):
             event = self.send_update(sock, "gpt-live-transcribe")
         self.assertEqual(event["error"]["code"], "model_not_allowed")
         self.assertEqual(self.send_update(sock, "gpt-live-transcribe")["type"], "session.updated")
+
+    def test_the_default_model_is_judged_by_the_policy_when_its_audio_reaches_an_engine(self) -> None:
+        """No ``session.update``: the session runs on its default model. A policy that denies every model must still stop it,
+        and no engine request is made."""
+        real = proxy.domain_rows.route_request_default
+
+        def default(path, field):
+            return "gpt-live-transcribe" if field == "model" else real(path, field)
+        with patch.object(proxy.domain_rows, "route_request_default", side_effect=default), \
+                patch.object(proxy, "_apply_selected_stt_policy", return_value=MagicMock(denied=True)):
+            sock = self.connect()
+            self.assertEqual(sock.events[0]["session"]["audio"]["input"]["transcription"]["model"], "gpt-live-transcribe")
+            sock.send({"type": "input_audio_buffer.append", "audio": PLACEHOLDERS["SPEECH_200MS"]})
+            sock.send({"type": "input_audio_buffer.commit"})
+            sock.wait(lambda events: sock.settled() and sock.of("input_audio_buffer.committed"))
+        failed = sock.of("conversation.item.input_audio_transcription.failed")[0]
+        self.assertEqual(failed["error"]["code"], "model_not_allowed")
+        self.assertEqual(sock.of(COMPLETED), [])
+        self.assertEqual(sock.of(DELTA), [])
+        self.assertEqual(self.engine.requests, [])
+        self.assertFalse(sock.closed)
+
+    def test_the_same_default_model_runs_when_the_policy_allows_it(self) -> None:
+        """The control for the test above: only the policy differs."""
+        real = proxy.domain_rows.route_request_default
+
+        def default(path, field):
+            return "gpt-live-transcribe" if field == "model" else real(path, field)
+        with patch.object(proxy.domain_rows, "route_request_default", side_effect=default):
+            sock = self.connect()
+            sock.send({"type": "input_audio_buffer.append", "audio": PLACEHOLDERS["SPEECH_200MS"]})
+            sock.send({"type": "input_audio_buffer.commit"})
+            sock.wait(lambda events: sock.settled() and sock.of(COMPLETED))
+        self.assertEqual(len(self.engine.requests), 1)
 
     def test_an_engine_that_is_not_ready_fails_the_item_and_the_session_goes_on(self) -> None:
         sock = self.connect()

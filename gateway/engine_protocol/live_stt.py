@@ -229,9 +229,11 @@ class _SseTurn:
             self._reader_task.cancel()
         with contextlib.suppress(Exception):
             self._writer.close()
-        with contextlib.suppress(Exception, asyncio.CancelledError):
-            await asyncio.wait_for(self._writer.wait_closed(), 2.0)
-        await self._release.aclose()
+        try:
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(self._writer.wait_closed(), 2.0)
+        finally:
+            await self._release.aclose()
 
     async def _read(self) -> None:
         try:
@@ -382,10 +384,12 @@ class LivePcmSseAdapter:
                     ("Host", parts.netloc), ("Content-Type", "application/octet-stream"), ("Accept", "text/event-stream"),
                     ("Transfer-Encoding", "chunked"), ("Connection", "close")])) or b"")
                 await asyncio.wait_for(writer.drain(), conn.timeouts.connect_s)
-            except (ConnectionError, OSError, asyncio.TimeoutError, h11.ProtocolError) as error:
+            except BaseException as error:   # a cancelled invoke must not leave the socket open either
                 with contextlib.suppress(Exception):
                     writer.close()
-                raise stt_chunking.SttBackendConnectionLost(f"{self.label} dropped the connection") from error
+                if isinstance(error, (ConnectionError, OSError, asyncio.TimeoutError, h11.ProtocolError)):
+                    raise stt_chunking.SttBackendConnectionLost(f"{self.label} dropped the connection") from error
+                raise
         except BaseException:
             await release.aclose()
             raise

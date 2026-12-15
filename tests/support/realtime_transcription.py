@@ -77,6 +77,7 @@ class Rig:
         self.turn_records: list[rt.TurnRecord] = []
         self.session_records: list[rt.SessionRecord] = []
         self.opened: list[rt.TurnPlan] = []
+        self.turns: list[Any] = []         # the live turns the engine opened, to look at them after the fact
         self.vad_made = 0
         self.fail_open: rt.EngineOpenFailure | None = None
         fields: dict[str, Any] = dict(
@@ -101,6 +102,7 @@ class Rig:
         turn = await LivePcmSseAdapter().invoke(
             Connection(address=self.engine.base_url), "stt.live",
             LiveTurnRequest(op="stt.live", model="stream-model", input_rate=16000, language=plan.language, prompt=plan.prompt))
+        self.turns.append(turn)
         return rt.OpenedTurn(turn=turn, input_rate=16000, backend="fake-stt", shape="live-pcm-sse", resolved_model="stream-model")
 
     async def start(self) -> "Rig":

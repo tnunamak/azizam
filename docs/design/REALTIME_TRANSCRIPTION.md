@@ -92,7 +92,7 @@ Same as the relay, at the handshake, before `accept()`:
 | Event | Effect | Reply |
 |---|---|---|
 | `session.update` with `session.type: "transcription"` | Validates the whole update, then applies only the fields present (OpenAI's merge rule; `null` clears `turn_detection`). | `session.updated` with the full effective session, or one `error` with the client `event_id` and nothing changed. |
-| `input_audio_buffer.append` `{audio}` | Base64 PCM appended to the open turn (opens one if none). At most 15 MiB per event (OpenAI's limit). | None on success. `error` (`param: audio`) for bad base64, an odd byte count, or too large. |
+| `input_audio_buffer.append` `{audio}` | Base64 PCM appended to the open turn (opens one if none). At most 15 MiB per event (OpenAI's limit); in practice about 12 MiB of PCM, because the server closes a frame over 16 MiB with 1009 (see §8). | None on success. `error` (`param: audio`) for bad base64, an odd byte count, or too large. |
 | `input_audio_buffer.commit` | Ends the open turn (manual mode, or a final commit in `server_vad` mode). | `input_audio_buffer.committed`, later the item's terminal event. `error` `input_audio_buffer_commit_empty` when under 100 ms is buffered. |
 | `input_audio_buffer.clear` | Drops the open turn's audio and cancels its engine request. | `input_audio_buffer.cleared` (also when already empty). |
 | `conversation.item.delete` `{item_id}` | Forgets a settled item (OpenWhispr prunes old items). | `conversation.item.deleted`, or `error` `item_delete_invalid_item_id`. |
@@ -510,7 +510,7 @@ fails the item (or falls back, row 16).
 | Live requests per engine | `max_sessions` on the record (1 for audio.cpp: it holds the model lock for the request) | data |
 | Native transcription sessions, gateway-wide | 16 | gateway setting |
 | Sessions per key | 4 | gateway setting |
-| Append size | 15 MiB per event (OpenAI); frame cap 32 MiB (relay's `MAX_FRAME_BYTES`) | code constant |
+| Append size | 15 MiB per event (OpenAI), checked by the session. The real inbound limit is lower: the server's WebSocket frame limit (uvicorn `ws_max_size`, 16 MiB by default, shared with the relay and left as it is) closes a bigger frame with 1009 and no error event, so one append holds about 12 MiB of PCM (16 MiB of base64 text less the JSON). 32 MiB is the relay's *upstream* limit (`MAX_FRAME_BYTES`), not this one | code constant; server setting |
 | Item audio | 600 s, rotation beyond (row 18) | data |
 | Replay buffer | item audio at 16 kHz: 32 kB/s, at most 19.2 MB per session | derived |
 | Session length | 60 min | constant |

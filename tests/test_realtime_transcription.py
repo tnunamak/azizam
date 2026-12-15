@@ -13,7 +13,7 @@ from gateway import realtime_transcription as rt
 from gateway.pcm_resample import LinearResampler
 from tests.support.fake_upstream.live_engine import FakeLiveEngine
 from tests.support.realtime_transcription import (
-    DELTA, PLACEHOLDERS, RATE, Rig, b64, check_global_invariants, fixture, load_sequences, match_expected, pcm, replay,
+    DELTA, PLACEHOLDERS, RATE, TERMINAL, Rig, b64, check_global_invariants, fixture, load_sequences, match_expected, pcm, replay,
 )
 
 SEQUENCES = load_sequences()
@@ -447,6 +447,46 @@ class FailureAndLimitTests(EngineCase):
         await rig.settle_all()
         self.assertEqual(len(self.engine.requests), 2)
         self.assertEqual(len(rig.of("input_audio_buffer.committed")), 1)
+
+    async def test_a_slow_item_goes_on_in_a_new_request_before_the_request_deadline_even_with_little_audio(self) -> None:
+        # Push-to-talk with short gaps: the audio cap is far away, but the engine call has a wall-clock deadline.
+        now = [1000.0]
+        rig = await self.rig(clock=lambda: now[0], max_request_seconds=600, idle_rotate_s=3600)
+        await rig.send(UPDATE_MANUAL)
+        await rig.append(200, speech=True)
+        now[0] += 599
+        await rig.append(200, speech=True)
+        self.assertEqual(len(rig.opened), 1)                 # 599 s old: still inside its limit
+        now[0] += 2
+        await rig.append(200, speech=True)
+        self.assertEqual(len(rig.opened), 2)                 # 601 s old: the item went on in a new request
+        now[0] += 1
+        await rig.append(200, speech=True)
+        self.assertEqual(len(rig.opened), 2)                 # the new request starts its own age
+        await rig.send({"type": "input_audio_buffer.commit"})
+        await rig.settle_all()
+        self.assertEqual(len(rig.of("input_audio_buffer.committed")), 1)
+        self.assertEqual(len(rig.of(COMPLETED)), 1)
+        self.assertEqual(rig.turn_records[0].engine_requests, 2)
+
+    async def test_clear_cuts_every_request_of_the_item_and_no_delta_follows_cleared(self) -> None:
+        # An idle rotation leaves an earlier request still answering; clear must cut it too.
+        self.engine.mode, self.engine.delay_s = "slow", 0.15
+        rig = await self.rig(idle_rotate_s=0.05)
+        await rig.send(UPDATE_MANUAL)
+        await rig.append(200, speech=True, count=3)
+        await rig.wait_for(lambda: self.engine.requests and self.engine.requests[0].terminated)
+        await rig.append(200, speech=True)                    # a second request under the same item
+        await rig.wait_for(lambda: len(self.engine.requests) == 2)
+        await rig.send({"type": "input_audio_buffer.clear"})
+        await rig.wait_for("input_audio_buffer.cleared")
+        self.assertEqual(len(rig.turns), 2)
+        self.assertTrue(all(turn._closed for turn in rig.turns), "an earlier request of the item was left open")
+        seen = len(rig.events)
+        await asyncio.sleep(0.6)                              # longer than the engine's own delay between answers
+        self.assertEqual(rig.types()[seen:], [])              # nothing after cleared: no delta, no terminal event
+        self.assertEqual(rig.types().count("input_audio_buffer.cleared"), 1)
+        self.assertEqual([t for t in rig.types() if t in TERMINAL], [])
 
     async def test_closing_with_an_item_still_settling_cuts_its_request_and_records_it_cancelled(self) -> None:
         self.engine.mode = "slow"

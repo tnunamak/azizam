@@ -337,6 +337,7 @@ class Item:
     open_failure: Failure | None = None
     audio16_bytes: int = 0                # item audio at 16 kHz
     request_audio16: int = 0              # of it, in the live request (rotation resets it)
+    request_opened_at: float = 0.0        # when the live request opened, on the session clock
     last_audio_at: float = 0.0
     audio_bytes_out: int = 0
     engine_requests: int = 0
@@ -355,9 +356,6 @@ class Item:
     shape: str = ""
     resolved_model: str = ""
     deadline: asyncio.TimerHandle | None = None
-    rotating: bool = False
-    turn_ready: asyncio.Event = field(default_factory=asyncio.Event)
-    pending: bytearray = field(default_factory=bytearray)   # 16 kHz audio waiting for the next send
 
     @property
     def audio_ms(self) -> int:
@@ -549,6 +547,7 @@ class TranscriptionSession:
         item.backend, item.shape, item.resolved_model = opened.backend, opened.shape, opened.resolved_model
         item.engine_requests += 1
         item.request_audio16 = 0
+        item.request_opened_at = self._deps.clock()
         if item.started_wall_ms is None:
             item.started_wall_ms = self._deps.wall_ms()
         item.turns.put_nowait(opened)
@@ -568,8 +567,11 @@ class TranscriptionSession:
             await self._open_engine_request(item)
             if item.live is None:
                 return
-        # Row 18: one engine request carries at most max_request_seconds of audio; the item goes on in a new one.
-        if item.request_audio16 // 2 >= (item.live.max_request_seconds or self._deps.max_request_seconds) * VAD_RATE:
+        # Row 18: one engine request carries at most max_request_seconds of audio, and lives at most that long on the
+        # clock (the engine call has a wall-clock deadline, and a slow push-to-talk item reaches it before the audio cap).
+        # The item goes on in a new request.
+        limit = item.live.max_request_seconds or self._deps.max_request_seconds
+        if item.request_audio16 // 2 >= limit * VAD_RATE or self._deps.clock() - item.request_opened_at >= limit:
             await self._rotate(item)
             if item.live is None:
                 return
@@ -759,9 +761,10 @@ class TranscriptionSession:
             item.state = "abandoned"
             self._items_abandoned += 1
             item.committed.set()
-            if item.live is not None:
-                await item.live.turn.abort()
-                item.live = None
+            item.live = None
+            for opened in item.opened:   # an earlier request of the item (idle rotation) may still be answering
+                with contextlib.suppress(Exception):
+                    await opened.turn.abort()
             item.turns.put_nowait(None)
             self._cancel_idle(item)
         self._reset_vad_state()
@@ -833,7 +836,7 @@ class TranscriptionSession:
             item.failure = Failure("engine_ended_early", "The transcription engine ended without a final transcript.")
 
     async def _send_delta(self, item: Item, text: str) -> None:
-        if not text:
+        if not text or item.state == "abandoned":
             return
         now = self._deps.clock()
         if item.first_delta_at is None:

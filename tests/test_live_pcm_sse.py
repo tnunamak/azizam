@@ -188,6 +188,42 @@ class OpeningTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(engine_egress._IN_FLIGHT.get(key))
 
 
+    async def test_an_invoke_cancelled_while_the_request_head_is_sent_closes_its_socket_and_its_count(self) -> None:
+        async with FakeLiveEngine() as engine:
+            key = engine_egress.destination_key("127.0.0.1", engine.port, "http")
+            stuck, writers = asyncio.Event(), []
+
+            async def drain(self_writer) -> None:
+                writers.append(self_writer)
+                stuck.set()
+                await asyncio.sleep(60)
+            with mock.patch.object(asyncio.StreamWriter, "drain", drain):
+                task = asyncio.ensure_future(LivePcmSseAdapter().invoke(connection(engine), "stt.live", request()))
+                await asyncio.wait_for(stuck.wait(), 3)
+                task.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await task
+            self.assertTrue(writers[0].is_closing())              # closed at once, not left to the garbage collector
+            await until(lambda: engine.requests and engine.requests[0].finished)
+            self.assertTrue(engine.requests[0].cut)               # the engine saw the socket close
+            self.assertIsNone(engine_egress._IN_FLIGHT.get(key))  # and the in-flight count was released
+
+    async def test_cancelling_the_task_that_closes_a_turn_is_not_swallowed(self) -> None:
+        async with FakeLiveEngine() as engine:
+            turn = await LivePcmSseAdapter().invoke(connection(engine), "stt.live", request())
+            real = turn._writer.wait_closed
+
+            async def slow() -> None:
+                await asyncio.sleep(60)
+            turn._writer.wait_closed = slow
+            task = asyncio.ensure_future(turn.abort())
+            await asyncio.sleep(0.05)
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+            turn._writer.wait_closed = real
+
+
 class SelectionTests(unittest.TestCase):
     def test_a_record_selects_the_adapter_by_its_protocol_name(self) -> None:
         adapter = reviewed.adapter_for_backend({"protocol": "live-pcm-sse"}, "transcriptions.live")

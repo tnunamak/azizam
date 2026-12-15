@@ -22465,14 +22465,19 @@ async def _handle_realtime_transcription(websocket: WebSocket, offered: list[str
     turn_writes: list[asyncio.Future] = []
     vad_factory = _realtime_vad_factory()
 
-    def choose_model(name: str) -> realtime_transcription.ModelChoice:
-        resolution, service_id, _record, _live = _live_transcription_target(name)
+    def judge_model(name: str, resolution: ModelResolution, service_id: str) -> None:
+        """The per-model policy for ``name``: a refusal the session reports, whatever route reached the model."""
         alias = resolution.alias
         session_receipt.backend = service_id
         decision = _apply_selected_stt_policy(
             session_receipt, auth_context, operation="transcriptions", model=alias.engine if alias else None, requested_model=name)
         if decision is not None and decision.denied:
             raise refused("model_not_allowed", f"This key may not use the model '{name}'.")
+
+    def choose_model(name: str) -> realtime_transcription.ModelChoice:
+        resolution, service_id, _record, _live = _live_transcription_target(name)
+        judge_model(name, resolution, service_id)
+        alias = resolution.alias
         spec = (alias.engine_spec if alias is not None else None) or {}
         return realtime_transcription.ModelChoice(
             model=name, server_vad_default=str(spec.get("realtime_turn_detection") or "server_vad").lower() != "none", service_id=service_id)
@@ -22482,6 +22487,8 @@ async def _handle_realtime_transcription(websocket: WebSocket, offered: list[str
         unavailable = failure("engine_unavailable", "The transcription engine is not available.")
         try:
             resolution, service_id, _record, live = _live_transcription_target(plan.model)
+            # The session's own default model is never judged by session.update, and the policy may have changed since.
+            judge_model(plan.model, resolution, service_id)
         except refused as error:
             raise failure(error.code, error.message) from None
         admission = _dispatch_admission_response(
@@ -22507,6 +22514,7 @@ async def _handle_realtime_transcription(websocket: WebSocket, offered: list[str
                 op=live_stt.OPERATION, model=engine_model, input_rate=input_rate, language=plan.language, prompt=plan.prompt,
                 path=str(live.get("path") or live_stt.DEFAULT_PATH), query={str(k): str(v) for k, v in (live.get("query") or {}).items()},
                 deadline_at=time.monotonic() + (max_seconds or 600.0) + 60.0)
+            await engine_egress.refresh_remote_destinations_async()   # the adapter refuses an engine the registry marks remote
             turn = await adapter.invoke(_stt_connection(execution), live_stt.OPERATION, request)
         except (ProtocolError, stt_chunking.SttExecutionError, TransitionUnavailable, OSError, ValueError, TypeError):
             raise unavailable from None
