@@ -1,0 +1,242 @@
+"""Receipts say what a chat request carried and what the upstream counted for it.
+
+End to end through the in-process gateway against a fake openai-compatible upstream:
+the receipt gets ``input_parts`` at routing time and ``usage`` when the upstream
+answers, for streamed and plain replies. Usage is read by response shape only.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+import struct
+import zlib
+from typing import Any
+
+import httpx
+import pytest
+
+import proxy
+from gateway import receipt_store, receipt_telemetry
+from tests.support.fake_upstream import FakeUpstream, fake_upstreams, load_scenario  # noqa: F401 - fixture
+from tests.support.gateway import gateway_client, register_litellm, use_admin_db
+
+MODEL = "fk-model"
+MESSAGES = [{"role": "user", "content": "hi"}]
+CHUNK = {"object": "chat.completion.chunk", "created": 1767225600, "model": MODEL}
+
+
+def _serve(fakes, monkeypatch, tmp_path, name: str, **values: Any) -> FakeUpstream:
+    fake = fakes.asgi(load_scenario(f"openai-compatible/{name}", model=MODEL, **values), host="litellm.fk.test")
+    register_litellm(monkeypatch, use_admin_db(monkeypatch, tmp_path), fake.base_url)
+    receipt_store.init_db()
+    return fake
+
+
+def _post(body: dict) -> tuple[httpx.Response, dict]:
+    """The gateway's answer and the receipt it left (the store is shared across tests; the id picks ours)."""
+    async def call():
+        async with gateway_client() as client:
+            return await client.post("/v1/chat/completions", json=body)
+    response = asyncio.run(call())
+    receipt = receipt_store.get(response.headers["x-azizam-request-id"], audience="internal")
+    assert receipt is not None
+    return response, receipt
+
+
+def _png(width: int, height: int) -> str:
+    def block(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    raw = b"\x89PNG\r\n\x1a\n" + block(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+    return "data:image/png;base64," + base64.b64encode(raw + block(b"IEND", b"")).decode()
+
+
+def test_stream_receipt_carries_the_upstream_usage(fake_upstreams, monkeypatch, tmp_path) -> None:
+    _serve(fake_upstreams, monkeypatch, tmp_path, "chat-stream")
+    response, receipt = _post({"model": MODEL, "messages": MESSAGES, "stream": True, "stream_options": {"include_usage": True}})
+    assert response.status_code == 200 and b"[DONE]" in response.content
+    assert receipt["usage"] == {"prompt_tokens": 7, "completion_tokens": 2, "total_tokens": 9}
+
+
+def test_stream_without_the_ask_still_gets_usage_and_the_client_sees_no_extra_chunk(fake_upstreams, monkeypatch, tmp_path) -> None:
+    fake = _serve(fake_upstreams, monkeypatch, tmp_path, "chat-stream")
+    response, receipt = _post({"model": MODEL, "messages": MESSAGES, "stream": True})
+    [forwarded] = fake.calls("chat")
+    assert forwarded.json["stream_options"] == {"include_usage": True}  # the gateway asked
+    events = [block for block in response.text.split("\n\n") if block]
+    chunks = [json.loads(block[len("data: "):]) for block in events if block != "data: [DONE]"]
+    assert all(chunk["choices"] for chunk in chunks)  # the usage-only chunk never reached the client
+    assert all("usage" not in chunk for chunk in chunks)
+    assert events[-1] == "data: [DONE]"
+    assert receipt["usage"] == {"prompt_tokens": 7, "completion_tokens": 2, "total_tokens": 9}
+
+
+def test_plain_receipt_carries_the_upstream_usage(fake_upstreams, monkeypatch, tmp_path) -> None:
+    _serve(fake_upstreams, monkeypatch, tmp_path, "chat-text", content="Hello there")
+    response, receipt = _post({"model": MODEL, "messages": MESSAGES})
+    assert response.status_code == 200
+    assert receipt["usage"] == {"prompt_tokens": 7, "completion_tokens": 3, "total_tokens": 10}
+
+
+def test_receipt_counts_the_parts_of_the_request(fake_upstreams, monkeypatch, tmp_path) -> None:
+    _serve(fake_upstreams, monkeypatch, tmp_path, "chat-text", content="ok")
+    _, receipt = _post({"model": MODEL, "messages": [
+        {"role": "system", "content": "be brief"},
+        {"role": "user", "content": [{"type": "text", "text": "what is this"}, {"type": "text", "text": "and this"}]}]})
+    assert receipt["input_parts"] == {"counts": {"text": 3}}
+    assert "what is this" not in json.dumps(receipt["input_parts"])
+
+
+def test_pictures_report_size_and_dimensions_but_never_their_address_or_content() -> None:
+    picture = _png(640, 480)
+    parts = receipt_telemetry.input_parts({"messages": [{"role": "user", "content": [
+        {"type": "text", "text": "what is this"},
+        {"type": "image_url", "image_url": {"url": picture}},
+        {"type": "image_url", "image_url": {"url": "https://example.test/private/photo.png"}}]}]})
+    assert parts == {"counts": {"text": 1, "image": 2},
+                     "media": [{"kind": "image", "bytes": len(base64.b64decode(picture.split(",")[1])), "width": 640, "height": 480}]}
+    assert "example.test" not in json.dumps(parts)
+
+
+# -- the pure readers: shapes the fake upstream does not cover
+
+def test_usage_reads_every_common_shape_and_never_reports_zero() -> None:
+    read = receipt_telemetry.usage_from_payload
+    assert read({"prompt_tokens": 5, "completion_tokens": 2, "prompt_tokens_details": {"cached_tokens": 3, "audio_tokens": 1},
+                 "completion_tokens_details": {"reasoning_tokens": 1}, "secret": "x"}) == {
+        "prompt_tokens": 5, "completion_tokens": 2, "total_tokens": 7,
+        "prompt_tokens_details": {"cached_tokens": 3, "audio_tokens": 1}, "completion_tokens_details": {"reasoning_tokens": 1}}
+    assert read({"input_tokens": 4, "output_tokens": 6, "input_tokens_details": {"cached_tokens": 2}}) == {
+        "prompt_tokens": 4, "completion_tokens": 6, "total_tokens": 10, "prompt_tokens_details": {"cached_tokens": 2}}
+    assert read({"input_tokens": 4, "output_tokens": 6, "cache_read_input_tokens": 3})["prompt_tokens_details"] == {"cached_tokens": 3}
+    assert read({"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}) is None
+    assert read({"prompt_tokens": "7"}) is None and read(None) is None and read({}) is None
+
+
+def test_input_parts_across_request_shapes() -> None:
+    read = receipt_telemetry.input_parts
+    assert read({"input": "hello"}) == {"counts": {"text": 1}}
+    assert read({"input": ["a", "b"]}) == {"counts": {"text": 2}}
+    assert read({"prompt": "complete me"}) == {"counts": {"text": 1}}
+    assert read({"input": [{"role": "user", "content": [
+        {"type": "input_text", "text": "x"}, {"type": "input_image", "image_url": "https://e.test/a.png"},
+        {"type": "input_file", "file_id": "f"}, {"type": "input_audio", "input_audio": {"data": "QUJD", "format": "wav"}}]}]}) == {
+        "counts": {"text": 1, "image": 1, "audio": 1, "file": 1}, "media": [{"kind": "audio", "bytes": 3}]}
+    assert read({"messages": [{"role": "user", "content": [{"type": "image", "source": {"type": "base64", "data": "QUJD"}},
+                                                           {"type": "document"}, {"type": "mystery"}]}]}) == {
+        "counts": {"image": 1, "file": 1, "other": 1}, "media": [{"kind": "image", "bytes": 3}]}
+    assert read({"messages": []}) is None and read("x") is None
+
+
+def _sse(*events: Any) -> bytes:
+    return b"".join(b"data: " + (e if isinstance(e, bytes) else json.dumps(e).encode()) + b"\n\n" for e in events)
+
+
+def test_usage_tap_hides_only_what_the_ask_added_and_survives_split_chunks() -> None:
+    text = {"id": "c", **CHUNK, "choices": [{"index": 0, "delta": {"content": "hi"}, "finish_reason": None}], "usage": None}
+    last = {"id": "c", **CHUNK, "choices": [], "usage": {"prompt_tokens": 3, "completion_tokens": 1, "total_tokens": 4}}
+    wire = _sse(text, last, b"[DONE]")
+    tap = receipt_telemetry.UsageTap(hide=True)
+    seen = b"".join(tap.feed(wire[i:i + 7]) for i in range(0, len(wire), 7)) + tap.flush()  # cut anywhere, inside events too
+    assert seen == _sse({k: v for k, v in text.items() if k != "usage"}, b"[DONE]").replace(b'", "', b'","') or \
+        [json.loads(e[6:]) for e in seen.split(b"\n\n") if e and e != b"data: [DONE]"] == [{k: v for k, v in text.items() if k != "usage"}]
+    assert seen.endswith(b"data: [DONE]\n\n")
+    assert tap.usage == {"prompt_tokens": 3, "completion_tokens": 1, "total_tokens": 4}
+    keep = receipt_telemetry.UsageTap(hide=False)  # the client asked: every byte passes
+    assert keep.feed(wire) + keep.flush() == wire and keep.usage == tap.usage
+
+
+def test_an_upstream_that_ignores_the_ask_leaves_usage_unknown_not_zero() -> None:
+    tap = receipt_telemetry.UsageTap(hide=True)
+    wire = _sse({"id": "c", **CHUNK, "choices": [{"index": 0, "delta": {"content": "hi"}, "finish_reason": "stop"}]}, b"[DONE]")
+    assert tap.feed(wire) + tap.flush() == wire and tap.usage is None
+
+
+def test_with_usage_requested_respects_the_client() -> None:
+    ask = receipt_telemetry.with_usage_requested
+    assert ask({"stream": True}) == ({"stream": True, "stream_options": {"include_usage": True}}, True)
+    assert ask({"stream_options": {"include_usage": False}}) == ({"stream_options": {"include_usage": False}}, False)
+    assert ask({"stream_options": {"include_usage": True}})[1] is False
+    assert ask({"stream_options": {"continuous_usage_stats": True}})[0]["stream_options"] == {"continuous_usage_stats": True, "include_usage": True}
+
+
+# -- asking: "requests with pictures to model X in the last 14 days"
+
+def _seed(path, *, model: str, parts: dict | None, age_days: float, usage: dict | None = None):
+    from gateway.receipts import RouteReceipt
+
+    receipt = RouteReceipt(protocol="openai.chat", intent="chat.generate", path="/v1/chat/completions",
+                           requested_model=model, resolved_model=model, input_parts=parts, usage=usage)
+    receipt_store.begin(receipt, now_ms=int((__import__("time").time() - age_days * 86400) * 1000), path=path)
+    receipt.finish("succeeded")
+    receipt_store.finalize(receipt, path=path)
+    return receipt.request_id
+
+
+def test_one_call_finds_the_pictures_sent_to_a_model_in_the_last_fourteen_days(tmp_path) -> None:
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from gateway.api import create_gateway_router
+    from tests.test_gateway_api import _build_registry
+    from tests.support.registry_provider import provider_of
+
+    db = tmp_path / "receipts.db"
+    receipt_store.init_db(db)
+    picture = {"counts": {"text": 1, "image": 1}}
+    want = _seed(db, model="vision-a", parts=picture, age_days=3, usage={"prompt_tokens": 9, "completion_tokens": 1, "total_tokens": 10})
+    _seed(db, model="vision-a", parts={"counts": {"text": 1}}, age_days=3)  # no picture
+    _seed(db, model="vision-b", parts=picture, age_days=3)  # other model
+    _seed(db, model="vision-a", parts=picture, age_days=20)  # too old
+    _seed(db, model="vision-a", parts=None, age_days=1)  # route that does not read parts: unknown, not "no picture"
+
+    app = FastAPI()
+    app.include_router(create_gateway_router(provider_of(_build_registry()), audience_resolver=lambda _r: "admin", receipt_store_path=db))
+    client = TestClient(app)
+    answer = client.get("/gateway/v1/receipts", params={"input_kind": "image", "model": "vision-a", "since_s": 14 * 86400})
+    assert answer.status_code == 200
+    [row] = answer.json()["receipts"]
+    assert row["request_id"] == want
+    assert row["input_parts"] == picture and row["usage"]["total_tokens"] == 10
+    assert client.get("/gateway/v1/receipts", params={"input_kind": "pictures"}).status_code == 400
+    assert len(client.get("/gateway/v1/receipts", params={"input_kind": "text"}).json()["receipts"]) == 4  # every receipt that read its parts
+
+
+@pytest.mark.parametrize("stream", [False, True], ids=["plain", "stream"])
+def test_responses_receipt_carries_usage_and_parts(monkeypatch, tmp_path, stream: bool) -> None:
+    """/v1/responses translates to chat and loops back to the gateway; the loopback is stubbed with a chat answer."""
+    register_litellm(monkeypatch, use_admin_db(monkeypatch, tmp_path), "http://litellm.fk.test")
+    receipt_store.init_db()
+    usage = {"prompt_tokens": 7, "completion_tokens": 2, "total_tokens": 9}
+    chunk = {"id": "c", **CHUNK, "choices": [{"index": 0, "delta": {"content": "ok"}, "finish_reason": None}]}
+    done = {"id": "c", **CHUNK, "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}
+    answer = {"id": "c", **CHUNK, "choices": [{"index": 0, "message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}], "usage": usage}
+    wire = b"".join(b"data: " + json.dumps(e).encode() + b"\n\n" for e in (chunk, done, {"id": "c", **CHUNK, "choices": [], "usage": usage})) + b"data: [DONE]\n\n"
+
+    async def chat_loopback(_request, _auth, _body, *, stream):
+        if stream:
+            return httpx.AsyncClient(), httpx.Response(200, content=wire, headers={"content-type": "text/event-stream"})
+        return httpx.Response(200, json=answer)
+
+    monkeypatch.setattr(proxy, "_forward_chat_completions", chat_loopback)
+
+    async def call():
+        async with gateway_client() as client:
+            return await client.post("/v1/responses", json={"model": MODEL, "stream": stream, "store": False, "input": [
+                {"role": "user", "content": [{"type": "input_text", "text": "hi"}, {"type": "input_text", "text": "there"}]}]})
+    assert asyncio.run(call()).status_code == 200
+    mine = [row for row in receipt_store.recent(50, audience="internal") if row["path"] == "/v1/responses" and row["stream"] is stream]
+    receipt = max(mine, key=lambda row: row["accepted_at_ms"])
+    assert receipt["input_parts"] == {"counts": {"text": 2}}
+    assert receipt["usage"] == usage
+
+
+def test_picture_headers_of_other_formats_give_their_size() -> None:
+    size = receipt_telemetry._image_size
+    assert size(b"GIF89a" + struct.pack("<HH", 320, 200) + b"\x00" * 8) == (320, 200)
+    jpeg = b"\xff\xd8" + b"\xff\xe0" + struct.pack(">H", 16) + b"JFIF\x00" + b"\x00" * 9 + b"\xff\xc0" + struct.pack(">HBHH", 17, 8, 90, 120) + b"\x00" * 8
+    assert size(jpeg) == (120, 90)
+    webp = b"RIFF" + b"\x00" * 4 + b"WEBPVP8X" + b"\x00" * 8 + (799).to_bytes(3, "little") + (599).to_bytes(3, "little")
+    assert size(webp) == (800, 600)
+    assert size(b"not a picture at all, just bytes") is None

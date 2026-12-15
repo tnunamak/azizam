@@ -16,6 +16,7 @@
   "finished_at_ms",
   "first_output_at_ms",
   "ignored_inputs",
+  "input_parts",
   "intent",
   "job_id",
   "latency_ms",

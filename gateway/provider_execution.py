@@ -19,7 +19,7 @@ from fastapi import Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from starlette.background import BackgroundTask
 
-from gateway import category_enforcement, client_errors, protocol_family, providers
+from gateway import category_enforcement, client_errors, protocol_family, providers, receipt_telemetry
 from gateway.backends.llm_execution import (
     ClientDisconnectedBeforeHeaders, LlmExecutionPredispatchError,
     LiteLlmRuntimeConfig, LlmExecutionRequest, RequestDisconnectWatcher,
@@ -564,7 +564,7 @@ async def execute_paid_litellm(
         protocol=protocol, intent=intent, path=request_path, backend=provider.id,
         app_profile="+".join(access.plan_ids) or None, app_id=app_id, api_key_name=app_name,
         requested_model=requested_model or model, resolved_model=model,
-        stream=bool(body.get("stream")), visibility=access.receipt_detail,
+        stream=bool(body.get("stream")), visibility=access.receipt_detail, input_parts=receipt_telemetry.input_parts(body),
     )
     providers.attach_cost_to_receipt(receipt, providers.Cost(None, "unknown", provider.id))
     if paid_fallback:
