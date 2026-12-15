@@ -2,13 +2,16 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import gc
 import json
 import os
+import threading
 import unittest
 from contextlib import ExitStack
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+import httpx
 from fastapi import Response
 from fastapi.testclient import TestClient
 from starlette.requests import Request
@@ -637,7 +640,41 @@ class InternalCurrentLoadedCancellationTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(client.closed)
 
 
+def _local_chat_request(backend: str, body: dict) -> Request:
+    payload = json.dumps(body).encode()
+    delivered = False
+
+    async def receive() -> dict:
+        nonlocal delivered
+        if delivered:
+            return {"type": "http.request", "body": b"", "more_body": False}
+        delivered = True
+        return {"type": "http.request", "body": payload, "more_body": False}
+
+    path = f"/internal/litellm/local/{backend}/v1/chat/completions"
+    return _NonBlockingDisconnectRequest(
+        {
+            "type": "http",
+            "asgi": {"version": "3.0", "spec_version": "2.3"},
+            "http_version": "1.1",
+            "method": "POST",
+            "scheme": "http",
+            "path": path,
+            "raw_path": path.encode(),
+            "query_string": b"",
+            "headers": [(b"content-type", b"application/json")],
+            "client": ("127.0.0.1", 12345),
+            "server": ("testserver", 80),
+        },
+        receive=receive,
+    )
+
+
 class InternalLitellmLocalSerialTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.addCleanup(proxy._internal_llm_request_locks.clear)
+
     async def test_stream_holds_backend_slot_until_it_finishes(self) -> None:
         lock = proxy._internal_llm_request_lock("stream-slot-test")
         await lock.acquire()
@@ -872,3 +909,95 @@ class InternalLitellmLocalSerialTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(sent, ["first", "second"])
         self.assertEqual(max_active, 1)
+
+    async def test_a_busy_backend_does_not_hold_another_backend(self) -> None:
+        busy = proxy._internal_llm_request_lock("busy-backend-test")
+        other = proxy._internal_llm_request_lock("other-backend-test")
+        await busy.acquire()
+        self.addCleanup(busy.release)
+        await asyncio.wait_for(other.acquire(), timeout=_HANG_GUARD_S)
+        self.assertTrue(other.locked())
+        other.release()
+
+    async def test_dropped_started_stream_releases_only_after_upstream_closes(self) -> None:
+        lock = proxy._internal_llm_request_lock("dropped-stream-test")
+        await lock.acquire()
+        lease = proxy._InternalLlmRequestLease(lock)
+        upstream_closed = False
+
+        async def chunks():
+            nonlocal upstream_closed
+            try:
+                yield b"first chunk"
+                yield b"second chunk"
+            finally:
+                upstream_closed = True
+
+        response_stream = lease.hand_off(chunks())
+        self.assertEqual(await anext(response_stream), b"first chunk")
+        del response_stream
+        gc.collect()
+        for _ in range(20):
+            if not lock.locked():
+                break
+            await asyncio.sleep(0)
+        self.assertTrue(upstream_closed, "the slot was released before the upstream response closed")
+        self.assertFalse(lock.locked())
+
+    async def test_unstarted_stream_dropped_on_another_thread_releases_on_the_loop(self) -> None:
+        lock = proxy._internal_llm_request_lock("unstarted-stream-test")
+        await lock.acquire()
+        lease = proxy._InternalLlmRequestLease(lock)
+        release_threads: list[int] = []
+        real_release = lock.release
+
+        def recording_release() -> None:
+            release_threads.append(threading.get_ident())
+            real_release()
+
+        lock.release = recording_release
+
+        async def chunks():
+            yield b"never read"
+
+        holder = [lease.hand_off(chunks())]
+        dropper = threading.Thread(target=holder.clear)
+        dropper.start()
+        dropper.join()
+        for _ in range(20):
+            if not lock.locked():
+                break
+            await asyncio.sleep(0)
+        self.assertFalse(lock.locked())
+        self.assertEqual(release_threads, [threading.get_ident()])
+
+    async def test_connect_failure_releases_the_backend_slot(self) -> None:
+        backend = "connect-failure-test"
+        send = AsyncMock(side_effect=httpx.ConnectError("refused"))
+        lock = proxy._internal_llm_request_lock(backend)
+        patches = (
+            patch.object(proxy, "_is_internal_litellm_lifecycle_request", return_value=True),
+            patch.object(proxy, "inner_hop_backend_hosts", return_value={backend: "http://upstream.test"}),
+            patch.object(proxy, "_service_availability_response", return_value=None),
+            patch.object(proxy, "_backend_serves_inner_endpoint", return_value=True),
+            patch.object(proxy, "_litellm_local_activation_target", return_value=proxy.LocalModelActivation(
+                backend=backend, model="model.gguf"
+            )),
+            patch.object(proxy, "_ensure_target_leased", AsyncMock(return_value=(True, None))),
+            patch.object(proxy, "_inference_connection", return_value=SimpleNamespace(
+                url="http://upstream.test/v1/chat/completions", headers={}, read_timeout=30
+            )),
+            patch.object(proxy, "_dispatch_admission_response", return_value=None),
+            patch.object(proxy, "send_llm_execution_request", send),
+            patch.object(proxy.ADMIN_STORE, "get_service_registry", return_value={"services": {}}),
+            patch.object(proxy, "_record_internal_hop_receipt"),
+        )
+        with ExitStack() as stack:
+            for mock_patch in patches:
+                stack.enter_context(mock_patch)
+            response = await proxy.internal_litellm_local_chat_completions(
+                backend, _local_chat_request(backend, {"model": "model.gguf"})
+            )
+        self.assertEqual(response.status_code, 503)
+        send.assert_awaited_once()
+        self.assertFalse(lock.locked())

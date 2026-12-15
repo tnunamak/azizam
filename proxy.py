@@ -1904,8 +1904,12 @@ class _InternalLlmRequestLease:
 
     def hand_off(self, stream: AsyncIterator[bytes]) -> AsyncIterator[bytes]:
         self.handed_off = True
+        loop = asyncio.get_running_loop()
+        started = False
 
         async def owned() -> AsyncIterator[bytes]:
+            nonlocal started
+            started = True
             try:
                 async with aclosing(stream) as source:
                     async for chunk in source:
@@ -1913,8 +1917,17 @@ class _InternalLlmRequestLease:
             finally:
                 self.release()
 
+        def on_collect() -> None:
+            # A stream that never started has no finally block to run, so it
+            # is released here. A started stream dropped while suspended is
+            # closed by the loop's async-generator finalizer, which releases
+            # only after the upstream response has closed. Collection can run
+            # on any thread, so the release is handed to the loop.
+            if not started and not loop.is_closed():
+                loop.call_soon_threadsafe(self.release)
+
         wrapped = owned()
-        weakref.finalize(wrapped, self.release)
+        weakref.finalize(wrapped, on_collect)
         return wrapped
 
 
