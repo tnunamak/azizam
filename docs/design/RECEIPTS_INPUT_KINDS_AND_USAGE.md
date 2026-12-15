@@ -52,7 +52,7 @@ that shape. The two shapes differ by route until those writers move to the OpenA
   never read for usage: with `include_usage` LiteLLM writes its own last chunk, and for a silent engine it estimates
   (measured with the pinned 1.86.2: 8 and 2 for an engine that sent none). If the engine reported nothing, `usage` is
   unset.
-* The stream ask: a streamed chat gets `stream_options.include_usage = true` when the client set no `include_usage`
+* The stream ask: a streamed chat (`/v1/chat/completions` only) gets `stream_options.include_usage = true` when the client set no `include_usage`
   (`_with_usage_ask`), only on a route edge that runs on the local executor (`route_step(...).kind == "local"`, surface
   chat; plan and paid edges and every Responses request keep their own handling) or, off the route path, only for a model
   that resolves to a local group. It is added before the service-record transforms run, so a service whose `drop-params`
@@ -78,3 +78,10 @@ engine (reports usage / silent, chat and completions streams) and compares the c
 ask. Not proven against a real engine, and not through the gateway's full outer hop with a running LiteLLM proxy.
 
 Known: a client that did not ask for usage no longer sees an upstream usage chunk it did not ask for (OpenAI's contract).
+
+## Known gaps
+
+* A LiteLLM-side alias for a local deployment does not match `_configured_litellm_local_model_target`, so a stream to
+  it gets no ask and its receipt has no usage (unless the engine sends totals unasked: the engine hop records those).
+* `/v1/completions` is never asked: with no `stream_options` LiteLLM stamps all-zero usage on every chunk and with the
+  ask it does not, so asking would change the app's bytes. Its receipt has usage only when the engine sends it unasked.

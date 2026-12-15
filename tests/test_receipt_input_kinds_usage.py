@@ -385,3 +385,38 @@ def test_a_streamed_receipt_is_stored_with_the_usage_reported_while_the_stream_r
     response, stored = _post({"model": MODEL, "messages": MESSAGES, "stream": True, "stream_options": {"include_usage": True}})
     assert response.status_code == 200 and b"[DONE]" in response.content
     assert stored["usage"] == ENGINE_TOTALS  # read back from the receipt store, not the in-memory object
+
+
+def test_an_upstream_failure_inside_an_event_passes_the_held_bytes_on_first() -> None:
+    async def source():
+        yield b'data: {"choices":[{"index":0,"delta":{"content":"hi"}}]}\n\ndata: {"choices":[{"in'
+        raise ConnectionError("cut")
+
+    async def drain():
+        got, tap = [], receipt_telemetry.UsageTap(hide=True)
+        with pytest.raises(ConnectionError):
+            async for piece in tap.wrap(source()):
+                got.append(piece)
+        return b"".join(got)
+
+    assert asyncio.run(drain()) == b'data: {"choices":[{"index":0,"delta":{"content":"hi"}}]}\n\ndata: {"choices":[{"in'
+
+
+def test_the_real_gateway_path_asks_a_local_stream_and_hides_the_ask_from_the_app(fake_upstreams, monkeypatch, tmp_path) -> None:
+    """Only the non-route ask gate is patched (the fake model is no local group): the rest is the real path."""
+    fake = _serve(fake_upstreams, monkeypatch, tmp_path, "chat-stream")
+    real, calls = proxy._configured_litellm_local_model_target, []
+
+    def gate_only(*args, **kwargs):  # the ask gate is the first lookup; every later one is the real answer
+        calls.append(args)
+        return proxy.LocalModelActivation(backend="fk-engine", model="m") if len(calls) == 1 else real(*args, **kwargs)
+
+    monkeypatch.setattr(proxy, "_configured_litellm_local_model_target", gate_only)
+    async def call():
+        async with gateway_client() as client:
+            return await client.post("/v1/chat/completions", json={"model": MODEL, "messages": MESSAGES, "stream": True})
+    response = asyncio.run(call())
+    assert response.status_code == 200, response.text
+    [forwarded] = fake.calls("chat")
+    assert forwarded.json["stream_options"] == {"include_usage": True}
+    assert b"usage" not in response.content and b"[DONE]" in response.content
