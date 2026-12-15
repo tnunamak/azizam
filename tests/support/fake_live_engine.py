@@ -65,10 +65,11 @@ class FakeLiveEngine:
     async def stop(self) -> None:
         if self._server is not None:
             self._server.close()
-            await self._server.wait_closed()
         for task in list(self._handlers):
             task.cancel()
         await asyncio.gather(*self._handlers, return_exceptions=True)
+        if self._server is not None:
+            await self._server.wait_closed()
 
     async def __aenter__(self) -> "FakeLiveEngine":
         return await self.start()
