@@ -620,6 +620,30 @@ a recorded speech file paced at real time through the gateway (`scripts/perf`),
 reporting first-delta, update interval and commit-to-final. Red tests: the derived
 alias table golden; a data-only diff check (no `.py` changes).
 
+*Slice 2 as built (2026-12-15).* The release defaults name no engine and no service, so the slice has no shipped
+seed to edit: its data is an owner edit, `tests/fixtures/realtime/slice2_owner_edit.yml`, in the way of
+`live_like_alias_edit.yml`. The owner applies it with the service registry (`live_transcription` on `stt-nemotron`:
+`live-pcm-sse`, `/v1/audio/transcriptions/live`, model `nemotron-3.5-asr-streaming-0.6b-stream`, 16 kHz,
+`max_sessions: 1`) and the config API (the two names below). Differences from the text above: `gpt-live-transcribe` is
+an engine row on `stt-nemotron` (with `realtime_turn_detection: none`), not a name for the `stt-fast` tier. A name in both
+`stable` and `engines` resolves through `stable`, which would lose the row's `realtime_turn_detection`, and a live
+request must not fall back to Parakeet, which cannot stream. `gpt-transcribe` is an OpenAI pattern to `stt-quality`,
+placed before `*transcribe*`; a `stable` row cannot hold a tier name (the rule wants an engine list). The red tests are
+`tests/test_realtime_slice2_data.py` and its golden of the transcription alias table; the data-only check reads the
+git log for the commits that carry the trailer `Slice: realtime-transcription-2` and skips where there is no history
+(the hermetic sandbox). Nothing was applied to the live gateway.
+
+*Measured run (2026-12-15).* The adapter was driven straight at the live engine (`127.0.0.1:8012`, no gateway): a 47 s
+public-domain LibriVox recording (Gettysburg Address, with its spoken intro) at 24 kHz s16 mono, resampled to 16 kHz by
+`gateway/pcm_resample.py`, sent in 30 ms chunks paced at real time, then `finish()`. Three runs: first delta 781, 812 and
+811 ms after the first audio byte; update interval inside continuous speech 331, 330 and 350 ms median and 678, 694 and
+696 ms p90; end of audio (0.44 s after the last word) to the final text 263, 236 and 356 ms; the final text differs from
+the engine's batch transcript of the same file by 1.1 percent of words (one: "Four" against "for"). The engine streams
+deltas as it goes. The first delta and the update interval do not meet the 0.5 s and 100-300 ms targets: the median
+delta spacing is about 330 ms, which fits a 320 ms decode step, not the 160 ms the budget in section 9 assumed. The
+engine's chunk size is not in its config file or `--help`; 320 ms is inferred from the spacing and unverified. The
+final-within-0.5-s target held in all three runs.
+
 **Slice 3: Silero VAD and resampling.** `onnxruntime`, `numpy`, `soxr` as lazily
 imported dependencies; VAD state per stream; CPU budget test in `scripts/perf` (ceiling
 5 percent of a core per stream, from the 3.1 percent claim times about 1.5). Red tests:
