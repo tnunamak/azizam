@@ -482,6 +482,7 @@ from gateway.policy import (
     CANNOT_START_MODEL, DENIED, NO_ACCESS, NO_ACCESS_PLAN, NOT_IN_ACCESS_PLAN, RULE_PROVIDER_UNAVAILABLE,
     DecidingRule, EffectiveAccess, PolicyDecision, evaluate,
 )
+from gateway import receipt_telemetry
 from gateway.receipts import (ReceiptLifecycleOwner, RouteReceipt, new_request_id,
                               configure_retention_fact_capture, record_retention_fact_failure, run_receipt_write)
 from gateway.runtime_auth import (
@@ -34219,6 +34220,7 @@ async def create_response(request: Request):
             resolved_model=(str(cc_body["model"]) if isinstance(cc_body.get("model"), str) else None),
             visibility=access.receipt_detail,
             stream=stream,
+            input_parts=receipt_telemetry.input_parts(req_body),
             effective_output_limit=effective_output_limit(cc_body),
         )
         if store:
@@ -34297,6 +34299,7 @@ async def create_response(request: Request):
                         for ev in translator.finish(emit_terminal=False):
                             yield ev
                         final_obj = translator.build_final_response()
+                        outer_receipt.usage = receipt_telemetry.usage_from_payload(translator.upstream_usage)
                         if store:
                             try:
                                 retention.write(
@@ -34383,6 +34386,7 @@ async def create_response(request: Request):
                     str(error) if isinstance(error, responses_translator.UpstreamShapeError) else responses_translator.UPSTREAM_UNREADABLE,
                     code="upstream_error", status=502)
 
+            outer_receipt.usage = receipt_telemetry.usage_from_payload(cc_json.get("usage") if isinstance(cc_json, dict) else None)
             if store:
                 try:
                     retention.write(
@@ -35763,9 +35767,16 @@ async def _forward_litellm_proxy_request(
         receipt.metadata["service_id"] = resolved_service_id
     _capture_retention_facts(receipt, auth_context=auth_context, service_id=resolved_service_id)
     receipt.stream = bool(body_for_litellm.get("stream"))
+    receipt.input_parts = receipt_telemetry.input_parts(body_for_litellm)
     receipt.effective_output_limit = effective_output_limit(body_for_litellm)
     receipt.metadata["request_shape"] = request_shape_fields(body_for_litellm)
     receipt.metadata["request_shape"]["body_bytes"] = request_body_byte_count(body)
+    # A stream reports its token counts only when asked. Ask when the client did not, and hide the extra chunk it adds.
+    usage_tap = None
+    if receipt.stream and request_path in {"/v1/chat/completions", "/v1/completions"}:
+        wire_body, asked_by_gateway = receipt_telemetry.with_usage_requested(body_for_litellm)
+        body = json.dumps(wire_body).encode()
+        usage_tap = receipt_telemetry.UsageTap(hide=asked_by_gateway)
     record_request_shape_stage(
         receipt.metadata,
         "accepted",
@@ -35922,14 +35933,15 @@ async def _forward_litellm_proxy_request(
 
             async def stream_response():
                 try:
-                    async for chunk in _tc_detector.wrap(
-                        iter_llm_response_bytes(
-                            client,
-                            resp,
-                            cancellation_token=cancellation_span.token,
-                            on_signal=cancellation_span._signal,
-                        )
-                    ):
+                    wire = iter_llm_response_bytes(
+                        client,
+                        resp,
+                        cancellation_token=cancellation_span.token,
+                        on_signal=cancellation_span._signal,
+                    )
+                    if usage_tap is not None:
+                        wire = usage_tap.wrap(wire, on_done=lambda usage: setattr(receipt, "usage", usage or receipt.usage))
+                    async for chunk in _tc_detector.wrap(wire):
                         if sse_repair is not None:
                             chunk = sse_repair.feed(chunk)
                         if chunk:
@@ -36017,6 +36029,7 @@ async def _forward_litellm_proxy_request(
                 if isinstance(response_json, dict):
                     _clean_success_error_object(response_json, resp.status_code, body_json)
                     if 200 <= resp.status_code < 300:
+                        receipt.usage = receipt_telemetry.usage_from_payload(response_json.get("usage")) or receipt.usage
                         if request_path == "/v1/chat/completions":
                             # Step 4a: delegate to the registered transform function.
                             _normalize_chat_completion_payload(response_json)

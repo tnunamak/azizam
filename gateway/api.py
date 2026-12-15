@@ -153,6 +153,12 @@ def _internal_error(audience: str, exc: BaseException) -> JSONResponse:
     )
 
 
+def _receipt_input_kinds() -> frozenset[str]:
+    from gateway.receipt_store import INPUT_KINDS
+
+    return INPUT_KINDS
+
+
 def _build_receipt_providers(
     *,
     receipt_getter: ReceiptGetter | None,
@@ -195,6 +201,8 @@ def _build_receipt_providers(
         app_ids: list[str] | None = None,
         owner_key_hashes: list[str] | None = None,
         since_s: int | None = None,
+        input_kind: str | None = None,
+        model: str | None = None,
     ) -> list[dict[str, Any]]:
         return _receipt_store.recent(
             limit=limit,
@@ -204,6 +212,8 @@ def _build_receipt_providers(
             app_ids=app_ids,
             owner_key_hashes=owner_key_hashes,
             since_s=since_s,
+            input_kind=input_kind,
+            model=model,
             path=store_path,
         )
 
@@ -631,8 +641,13 @@ def create_gateway_router(
         ),
         app_profile: str | None = Query(None),
         since_s: int | None = Query(None, ge=0),
+        input_kind: str | None = Query(None, description="Only requests that carried this kind of input: text, image, audio, video, file or other."),
+        model: str | None = Query(None, description="Only requests asked for, or served by, this model id."),
     ) -> JSONResponse:
         audience = _resolve_request_audience(resolve_audience, request)
+        if input_kind is not None and input_kind not in _receipt_input_kinds():
+            return JSONResponse(status_code=status.HTTP_400_BAD_REQUEST, content=_error_payload(
+                "invalid_input_kind", f"input_kind must be one of {sorted(_receipt_input_kinds())}"))
         try:
             if receipt_lister is None:
                 rows: list[dict[str, Any]] = []
@@ -644,6 +659,8 @@ def create_gateway_router(
                         limit=limit,
                         app_profile=app_profile,
                         since_s=since_s,
+                        **({"input_kind": input_kind} if input_kind is not None else {}),
+                        **({"model": model} if model is not None else {}),
                         **(record_scope_provider(request) if record_scope_provider else {}),
                     )
                 )

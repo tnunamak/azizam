@@ -302,6 +302,7 @@ async def dispatch_routes(*, snapshot, target, request, body, surface, identity,
     from gateway.backends.llm_execution import RequestDisconnectWatcher
     from gateway.policy import ALLOWED, APP_SIDE, NOT_IN_ACCESS_PLAN, PERSON_SIDE, PolicyDecision, PolicyRequest, evaluate, not_in_plan
     from gateway.provider_protocols import AttemptResult, RequestError
+    from gateway import receipt_telemetry
     from gateway.receipts import AttemptRecorder, ReceiptLifecycleOwner, RouteReceipt
 
     clock = asyncio.get_running_loop().time
@@ -315,7 +316,7 @@ async def dispatch_routes(*, snapshot, target, request, body, surface, identity,
                            app_id=getattr(identity, "app_id", None), api_key_name=getattr(identity, "name", None),
                            maker_person_id=getattr(identity, "person_id", None), owner_key_hash=getattr(identity, "key_hash", None),
                            app_profile="+".join(identity.access.plan_ids), stream=bool(body.get("stream")),
-                           visibility=identity.access.receipt_detail)
+                           visibility=identity.access.receipt_detail, input_parts=receipt_telemetry.input_parts(body))
     receipt.metadata.update(logical_model=logical, route_attempts=[])
     def plain(value):
         if isinstance(value, Mapping):

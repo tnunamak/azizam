@@ -65,6 +65,8 @@ curl -fsS "$BASE/gateway/v1/receipts/$REQUEST_ID" \
   -H "Authorization: Bearer $AZIZAM_API_KEY"
 ```
 
+To find requests by what they carried, filter the list: `?input_kind=image&model=<model id>&since_s=1209600` returns requests with pictures sent to that model in the last 14 days (`input_kind` is text, image, audio, video, file or other). Each chat receipt has `input_parts` (part counts by kind, plus byte size and picture size of inline media) and `usage` (the token counts the engine reported; absent when it reported none).
+
 Receipts record field names and reasons, not raw prompts or media bytes. Use them to understand policy denials, accepted inputs, rejected inputs, ignored namespaced workflow controls, and manifest provenance.
 
 ## Workflow Controls

@@ -56,6 +56,7 @@ CLIENT_VISIBLE_FIELDS = {
     "remote",
     "cost",
     "usage",
+    "input_parts",
     "source",
     "source_kind",
     "source_label",
@@ -455,6 +456,8 @@ class RouteReceipt:
     remote: bool = False
     cost: dict[str, Any] | None = None
     usage: dict[str, Any] | None = None
+    # Counts of the request's input parts by kind (gateway.receipt_telemetry); None when the route does not read them.
+    input_parts: dict[str, Any] | None = None
     effective_output_limit: int | None = None
     refusal: dict[str, Any] | None = None
     # None means a submit receipt defers the content outcome to its work receipt.
@@ -727,6 +730,7 @@ class RouteReceipt:
             "remote": self.remote,
             "cost": dict(self.cost) if isinstance(self.cost, Mapping) else self.cost,
             "usage": dict(self.usage) if isinstance(self.usage, Mapping) else self.usage,
+            "input_parts": dict(self.input_parts) if isinstance(self.input_parts, Mapping) else None,
             "effective_output_limit": self.effective_output_limit,
             "accepted_at_ms": self.accepted_at_ms,
             "updated_at_ms": self.updated_at_ms,
