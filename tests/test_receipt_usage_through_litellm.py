@@ -83,35 +83,33 @@ def _shape(events: list[bytes]) -> list[Any]:
     return out
 
 
-def _has_totals_dict(payload: dict) -> bool:
-    return any((payload.get("usage") or {}).get(name) for name in TOTALS)
-
-
-def _has_totals(event: bytes) -> bool:
-    text = event[len(b"data: "):].strip()
-    return text != b"[DONE]" and any((json.loads(text).get("usage") or {}).get(name) for name in TOTALS)
-
-
 @pytest.mark.parametrize("chat", [True, False], ids=["chat", "completions"])
 @pytest.mark.parametrize("reports_usage", [True, False], ids=["engine-reports", "engine-silent"])
-def test_the_client_sees_the_same_stream_with_or_without_the_gateways_ask(chat: bool, reports_usage: bool) -> None:
+def test_the_client_sees_the_same_stream_with_or_without_the_gateway_in_the_path(chat: bool, reports_usage: bool) -> None:
+    from types import SimpleNamespace
+
+    import proxy
+
     server = _engine(reports_usage)
     try:
         port = server.server_address[1]
         plain = asyncio.run(_litellm_stream(port, chat=chat, ask=False))
-        asked = asyncio.run(_litellm_stream(port, chat=chat, ask=True))
+        # what the gateway sends for a streamed request with no stream_options of its own
+        request = SimpleNamespace(state=SimpleNamespace())
+        body = {"stream": True, **({"messages": []} if chat else {"prompt": "hi"})}
+        sent = proxy._with_usage_ask(request, "/v1/chat/completions" if chat else "/v1/completions", body)
+        through = asyncio.run(_litellm_stream(port, chat=chat, ask=bool(sent.get("stream_options"))))
     finally:
         server.shutdown()
         server.server_close()
-    tap = receipt_telemetry.UsageTap(hide=True)
-    seen = [event for event in ([tap.feed(event) for event in asked] + [tap.flush()]) if event]
     if chat:
-        # what the ask added is gone: the client's stream is the stream it would have had without the ask
+        # the gateway's ask is sent and hidden: the app's stream is the stream it would have had without the ask
+        assert sent["stream_options"] == {"include_usage": True} and request.state.usage_asked_by_gateway is True
+        tap = receipt_telemetry.UsageTap(hide=True)
+        seen = [event for event in ([tap.feed(event) for event in through] + [tap.flush()]) if event]
         assert _shape(seen) == _shape(plain)
     else:
-        # LiteLLM stamps all-zero usage on every text-completion chunk of an unasked stream and not of an asked one: its
-        # own difference, not ours to undo. What the tap does is exact: every chunk that carried none of the ask passes
-        # byte for byte, and the totals chunk (the only one with non-zero usage) is the only one gone.
-        assert seen == [event for event in asked if not _has_totals(event)]
-        unstamped = [{k: v for k, v in e.items() if k != "usage"} if isinstance(e, dict) and not _has_totals_dict(e) else e for e in _shape(plain)]
-        assert _shape(seen) == unstamped
+        # /v1/completions is never asked (LiteLLM stamps all-zero usage on its chunks only when nobody asks), so the
+        # gateway adds nothing and hides nothing: the app's stream is exactly what it was without the gateway.
+        assert sent is body and not hasattr(request.state, "usage_asked_by_gateway")
+        assert _shape(through) == _shape(plain)

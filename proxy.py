@@ -18433,8 +18433,12 @@ def _names_subscription_plan(model: Any) -> bool:
 
 
 def _with_usage_ask(request: Request, request_path: str, body: Mapping[str, Any]) -> Mapping[str, Any]:
-    """A streamed local chat asks the engine for its token counts when the client did not (see gateway.receipt_telemetry)."""
-    if body.get("stream") is not True or request_path not in {"/v1/chat/completions", "/v1/completions"}:
+    """A streamed local chat asks the engine for its token counts when the client did not (see gateway.receipt_telemetry).
+
+    Chat only: with no ``stream_options`` LiteLLM stamps all-zero usage on every ``/v1/completions`` chunk and with the
+    ask it does not, so asking there would change the bytes an app gets. Its engine hop still records usage an engine sends.
+    """
+    if body.get("stream") is not True or request_path != "/v1/chat/completions":
         return body
     asked, by_gateway = receipt_telemetry.with_usage_requested(body)
     request.state.usage_asked_by_gateway = by_gateway

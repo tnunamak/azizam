@@ -339,6 +339,13 @@ class UsageTap:
             kept = self.flush()
             if kept:
                 yield kept
+        except Exception:
+            # The upstream failed part-way through an event: the bytes held back go on first, as they did before the
+            # tap existed, and then the failure is the caller's to handle.
+            kept = self.flush()
+            if kept:
+                yield kept
+            raise
         finally:
             if on_done is not None:
                 on_done(self.usage)

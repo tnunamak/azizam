@@ -88,6 +88,7 @@ async def test_only_streamed_chat_on_a_local_edge_gets_the_ask(harness, monkeypa
     monkeypatch.setattr(proxy, "_target_activation", lambda context: "existing_only")
     request, response = await _route(harness, monkeypatch, tmp_path, surface=surface, body=_stream_body(surface, "lg"), services=LOCAL)
     assert response.status_code == 200 and len(sent) == 1
-    # a Responses request carries the translator's own ask; only chat gets the gateway's
-    assert asked or surface == "responses"
+    # both surfaces reach the engine edge asking for usage: Responses through its translator, chat through the gateway.
+    # Only the gateway's ask is flagged, because only that one is hidden from the app.
+    assert sent[0]["stream_options"] == {"include_usage": True}
     assert bool(getattr(request.state, "usage_asked_by_gateway", False)) is asked
