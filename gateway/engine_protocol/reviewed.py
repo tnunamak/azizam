@@ -56,11 +56,17 @@ def _chunked_stt(doc: Any) -> EngineAdapter:
     return chunked_stt.ChunkedSttAdapter(doc)
 
 
+def _live_pcm_sse(doc: Any) -> EngineAdapter:
+    from gateway.engine_protocol import live_stt
+    return live_stt.LivePcmSseAdapter(doc)
+
+
 # The reviewed in-tree adapters. "builtin" is provenance only: a package adapter registers the same way.
 _BUILTIN_FACTORIES: dict[str, AdapterFactory] = {
     "inline_speech": _inline_tts,
     "graph_submission": _node_graph,
     "chunked_transcription": _chunked_stt,
+    "live_pcm_sse": _live_pcm_sse,
 }
 
 

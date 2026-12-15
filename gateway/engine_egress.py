@@ -27,8 +27,8 @@ the record, so the names agree.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Iterator, Mapping
-from contextlib import contextmanager
+from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping
+from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from types import MappingProxyType
 from typing import Any
@@ -648,6 +648,24 @@ def _counted(created: Any) -> Any:
 
     created.send = counted_send  # httpx's request, get, post and stream all go through send
     return created
+
+
+@asynccontextmanager
+async def count_request(host: str, port: int | None, scheme: str = "http") -> AsyncIterator[None]:
+    """Count one request that a reviewed adapter sends over its own socket, as ``async_client`` counts each httpx request.
+
+    A request to an address an unload is running on waits for the unload to end; one that is open keeps an unload from
+    starting. The adapter leaves the context when its request ends."""
+    key = destination_key(host, port, scheme)
+    if _owned(key):
+        yield
+        return
+    while (gate := _enter(key)) is not None:
+        await gate.wait()
+    try:
+        yield
+    finally:
+        _count(key, -1)
 
 
 def async_client(*, _remote_bound=None, **kwargs: Any) -> httpx.AsyncClient:

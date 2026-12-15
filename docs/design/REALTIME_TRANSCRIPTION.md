@@ -362,10 +362,22 @@ the terminating chunk on `finish()`, a cut connection on `abort()`. Response: SS
 `Partial` (replace semantics: "Replace the displayed provisional transcript. Do not
 append to finalized deltas."), `transcript.text.done` -> `Final(text)`, `error` ->
 `Failure`, `[DONE]` ends. HTTP status before the stream maps through the existing
-STT error table. The full-duplex request needs `httpx` with a streamed request body
-(async generator) on HTTP/1.1; slice 1 proves that against the fake engine. The
-engine holds its model lock for the whole request, hence `max_sessions: 1` and
-closing the request at every commit.
+STT error table. The engine holds its model lock for the whole request, hence
+`max_sessions: 1` and closing the request at every commit.
+
+*Transport (settled in slice 1, 2026-12-15).* The shape needs full duplex: read deltas
+while the chunked body is still being sent. A loopback experiment against a real local
+HTTP/1.1 server (the fake engine, which answers its first delta after 12,800 body
+bytes; the client sends ten 6,400-byte chunks 50 ms apart) gave: **httpx 0.28.1 cannot**
+(httpcore writes the whole body before it reads, so the first delta was seen only after
+all ten chunks were sent); **aiohttp 3.14.1 can** (first delta after two chunks), but it
+is not a declared gateway dependency; **an h11 0.16.0 client on asyncio streams can**
+(first delta after two chunks) and uses only declared dependencies (httpx needs h11).
+The adapter therefore speaks HTTP/1.1 itself with h11. It keeps its own sockets, like the
+node-graph adapter, so it serves local engines only (a connection marked remote is
+refused) and it counts each open request on `engine_egress.count_request`, so an engine
+unload waits for a dictation and a request waits for an unload. The permanent evidence is
+`tests/test_live_pcm_sse.py::FullDuplexTests`.
 
 **`realtime-ws`.** The gateway opens a WS to `{base}/v1/realtime?intent=transcription`
 with the record's credential, sends `session.update` with the engine model id, and

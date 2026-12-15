@@ -1,0 +1,15 @@
+# How Azizam streams audio to an engine that answers with server-sent events while the audio is still arriving.
+#
+# This file is data. The reviewed adapter `live-pcm-sse`
+# (gateway/engine_protocol/live_stt.py) sends one HTTP/1.1 request per dictated item: the PCM goes out as a chunked body
+# as it arrives, and the engine's `transcript.text.delta`, `.partial` and `.done` events are read back from the same
+# connection before the body ends. Sessions, voice-activity turns, item ids and events stay in core
+# (gateway/realtime_transcription.py). A service record selects this shape with `live_transcription.protocol`.
+protocol_version: 1
+id: live-pcm-sse
+title: Live PCM request, server-sent events back
+label: live transcription engine
+executor: adapter:live-pcm-sse
+implementation: live_pcm_sse
+operations:
+  stt.live: {class: generate}
