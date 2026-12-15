@@ -10,7 +10,6 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
-import re
 import time
 from array import array
 from pathlib import Path
@@ -19,7 +18,7 @@ from typing import Any, Awaitable, Callable, Sequence
 from gateway import realtime_transcription as rt
 from gateway.engine_protocol.live_stt import LivePcmSseAdapter, LiveTurnRequest
 from gateway.engine_protocol.types import Connection
-from tests.support.fake_live_engine import FakeLiveEngine
+from tests.support.fake_upstream.live_engine import FakeLiveEngine
 
 FIXTURE = Path(__file__).parent.parent / "fixtures" / "realtime_transcription" / "ga_event_sequences.json"
 RATE = 24000
@@ -189,7 +188,11 @@ async def replay(sequence: dict[str, Any], send: Callable[[str], Awaitable[None]
                 event["audio"] = resolve_audio(event["audio"])
             if event.get("item_id") == "$committed.item_id":
                 event["item_id"] = next(e["item_id"] for e in events() if e["type"] == "input_audio_buffer.committed")
+            answered = lambda: sum(1 for e in events() if e["type"] in ("input_audio_buffer.committed", "error"))  # noqa: E731
+            before = answered()
             await send(json.dumps(event))
+            if event.get("type") == "input_audio_buffer.commit":
+                await wait(lambda: answered() > before, 5.0)  # a commit is acknowledged (or refused) before the next step
             if step.get("_paced_ms") or event.get("type") == "input_audio_buffer.append":
                 await asyncio.sleep(pace_s)  # let the engine's answers interleave as they would on a real clock
 

@@ -1,4 +1,4 @@
-"""The ``live-pcm-sse`` adapter against a real local HTTP/1.1 engine (tests/support/fake_live_engine.py).
+"""The ``live-pcm-sse`` adapter against a real local HTTP/1.1 engine (tests/support/fake_upstream/live_engine.py).
 
 The first test is the one the whole shape rests on: a delta must reach the caller while the request body is still
 being sent. httpx cannot do that (it writes the whole body before it reads), so the adapter speaks HTTP/1.1 itself.
@@ -17,7 +17,7 @@ from gateway.engine_protocol.live_stt import (
     Delta, Failure, Final, LivePcmSseAdapter, LiveTurnRequest, Partial,
 )
 from gateway.engine_protocol.types import Connection, Timeouts
-from tests.support.fake_live_engine import FakeLiveEngine
+from tests.support.fake_upstream.live_engine import FakeLiveEngine
 
 CHUNK = b"\x01\x02" * 3200  # 200 ms of mono s16le at 16 kHz
 
@@ -146,35 +146,17 @@ class EndingTests(unittest.IsolatedAsyncioTestCase):
                     self.assertNotIn("secret", events[0].message)
 
     async def test_an_engine_that_ends_without_a_final_is_a_failure(self) -> None:
-        async def serve(reader, writer):
-            await reader.readuntil(b"\r\n\r\n")
-            writer.write(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: 0\r\n\r\n")
-            await writer.drain()
-            writer.close()
-        server = await asyncio.start_server(serve, "127.0.0.1", 0)
-        try:
-            port = server.sockets[0].getsockname()[1]
-            turn = await LivePcmSseAdapter().invoke(Connection(address=f"http://127.0.0.1:{port}"), "stt.live", request())
+        async with FakeLiveEngine(mode="truncated") as engine:
+            turn = await LivePcmSseAdapter().invoke(connection(engine), "stt.live", request())
             await turn.finish()
             events = await asyncio.wait_for(collect(turn), 3)
             self.assertEqual([e.code for e in events], ["engine_ended_early"])
-        finally:
-            server.close()
-            await server.wait_closed()
 
     async def test_the_deadline_ends_a_silent_engine_with_a_timeout_failure(self) -> None:
-        async def serve(reader, writer):
-            await reader.read(1)
-            await asyncio.sleep(10)
-        server = await asyncio.start_server(serve, "127.0.0.1", 0)
-        try:
-            port = server.sockets[0].getsockname()[1]
-            turn = await LivePcmSseAdapter().invoke(
-                Connection(address=f"http://127.0.0.1:{port}"), "stt.live", request(deadline_at=time.monotonic() + 0.2))
+        async with FakeLiveEngine() as engine:  # it answers only once audio arrives, and none is sent
+            turn = await LivePcmSseAdapter().invoke(connection(engine), "stt.live", request(deadline_at=time.monotonic() + 0.2))
             events = await asyncio.wait_for(collect(turn), 3)
             self.assertEqual([e.code for e in events], ["engine_timeout"])
-        finally:
-            server.close()
 
 
 class OpeningTests(unittest.IsolatedAsyncioTestCase):

@@ -47,6 +47,7 @@ INVALID_REQUEST = "invalid_request_error"
 SERVER_ERROR = "server_error"
 IGNORED_INPUTS = ("keywords", "delay", "noise_reduction")
 _PARAM = "session.audio.input"
+AUDIO = "audio"   # the wire field that carries base64 PCM, and the receipt input name for it
 
 
 class SessionRefused(Exception):
@@ -91,6 +92,7 @@ class OpenedTurn:
     backend: str = ""
     shape: str = ""
     resolved_model: str = ""
+    max_request_seconds: float | None = None   # the record's cap on audio in one request; None = the session default
 
 
 class Vad(Protocol):
@@ -147,6 +149,7 @@ class SessionDeps:
     choose_model: Callable[[str], ModelChoice]
     open_turn: Callable[[TurnPlan], Awaitable[OpenedTurn]]
     make_vad: Callable[[], Vad]
+    vad_available: bool = True              # False until a detector ships: server_vad is refused and manual commit is the default
     record_turn: Callable[[TurnRecord], None] = lambda record: None
     record_session: Callable[[SessionRecord], None] = lambda record: None
     final_wait_s: float = 25.0              # design 1.7: after commit, the engine's final is awaited this long
@@ -202,14 +205,14 @@ def _clean_text(value: Any, param: str) -> str | None:
     return value
 
 
-def parse_session_update(update: Any, current: Config, choose_model: Callable[[str], ModelChoice]) -> Config:
+def parse_session_update(update: Any, current: Config, choose_model: Callable[[str], ModelChoice], vad_available: bool = True) -> Config:
     """The effective config after ``update``, or a ``SessionRefused`` that changes nothing (OpenAI's merge rule)."""
     if not isinstance(update, Mapping):
         raise SessionRefused("missing_required_parameter", "The 'session' field is required.", "session")
     if update.get("type") != "transcription":
         raise SessionRefused("invalid_value", "session.type must be 'transcription'.", "session.type")
     config = current
-    audio = update.get("audio")
+    audio = update.get(AUDIO)
     audio_input: Mapping[str, Any] = {}
     if audio is not None:
         if not isinstance(audio, Mapping) or not isinstance(audio.get("input", {}), Mapping):
@@ -257,9 +260,9 @@ def parse_session_update(update: Any, current: Config, choose_model: Callable[[s
         if "delay" in transcription:
             config = replace(config, delay=transcription["delay"])
     if "turn_detection" in audio_input:
-        config = replace(config, turn_detection=_parse_turn_detection(audio_input["turn_detection"]), turn_detection_explicit=True)
+        config = replace(config, turn_detection=_parse_turn_detection(audio_input["turn_detection"], vad_available), turn_detection_explicit=True)
     elif model_changed and not config.turn_detection_explicit:
-        config = replace(config, turn_detection=default_turn_detection(choose_model(config.model)))
+        config = replace(config, turn_detection=default_turn_detection(choose_model(config.model), vad_available))
     if "noise_reduction" in audio_input:
         config = replace(config, noise_reduction=audio_input["noise_reduction"])
     if "include" in update:
@@ -270,7 +273,7 @@ def parse_session_update(update: Any, current: Config, choose_model: Callable[[s
     return config
 
 
-def _parse_turn_detection(value: Any) -> TurnDetection | None:
+def _parse_turn_detection(value: Any, vad_available: bool = True) -> TurnDetection | None:
     param = f"{_PARAM}.turn_detection"
     if value is None:
         return None
@@ -278,6 +281,9 @@ def _parse_turn_detection(value: Any) -> TurnDetection | None:
         raise SessionRefused("invalid_type", "Expected an object or null.", param)
     if value.get("type") != "server_vad":
         raise SessionRefused("invalid_value", "Only server_vad (or null) is accepted.", f"{param}.type")
+    if not vad_available:
+        raise SessionRefused("server_vad_unavailable", "Voice-activity turn detection is not available on this gateway yet; "
+                             "set turn_detection to null and commit the audio buffer by hand.", f"{param}.type")
     threshold = value.get("threshold", DEFAULT_THRESHOLD)
     prefix = value.get("prefix_padding_ms", DEFAULT_PREFIX_MS)
     silence = value.get("silence_duration_ms", DEFAULT_SILENCE_MS)
@@ -290,8 +296,8 @@ def _parse_turn_detection(value: Any) -> TurnDetection | None:
     return TurnDetection(float(threshold), prefix, silence)
 
 
-def default_turn_detection(choice: ModelChoice) -> TurnDetection | None:
-    return TurnDetection() if choice.server_vad_default else None
+def default_turn_detection(choice: ModelChoice, vad_available: bool = True) -> TurnDetection | None:
+    return TurnDetection() if choice.server_vad_default and vad_available else None
 
 
 def session_object(session_id: str, config: Config, expires_at: int) -> dict[str, Any]:
@@ -308,7 +314,7 @@ def session_object(session_id: str, config: Config, expires_at: int) -> dict[str
         transcription["delay"] = config.delay
     return {
         "type": "transcription", "object": "realtime.transcription_session", "id": session_id, "expires_at": expires_at,
-        "audio": {"input": {
+        AUDIO: {"input": {
             "format": {"type": "audio/pcm", "rate": config.rate}, "transcription": transcription,
             "turn_detection": config.turn_detection.as_event() if config.turn_detection else None,
             "noise_reduction": config.noise_reduction}},
@@ -370,9 +376,9 @@ class TranscriptionSession:
         self._created_at_s = int(time.time())
         self._config = Config(model=deps.default_model)
         try:
-            self._config = replace(self._config, turn_detection=default_turn_detection(deps.choose_model(deps.default_model)))
+            self._config = replace(self._config, turn_detection=default_turn_detection(deps.choose_model(deps.default_model), deps.vad_available))
         except SessionRefused:
-            self._config = replace(self._config, turn_detection=TurnDetection())
+            self._config = replace(self._config, turn_detection=TurnDetection() if deps.vad_available else None)
         self._pending_rate: int | None = None
         self._items: dict[str, Item] = {}
         self._open: Item | None = None
@@ -398,7 +404,6 @@ class TranscriptionSession:
         self._items_committed = 0
         self._items_failed = 0
         self._items_abandoned = 0
-        self._mode_seen = "manual" if self._config.turn_detection is None else "server_vad"
 
     # -- events out -------------------------------------------------------------------------------------------------
 
@@ -459,7 +464,7 @@ class TranscriptionSession:
 
     async def _session_update(self, event: Mapping[str, Any]) -> None:
         # Row 2 and row 3: the whole update is validated first; a refusal changes nothing.
-        updated = parse_session_update(event.get("session"), self._config, self._deps.choose_model)
+        updated = parse_session_update(event.get("session"), self._config, self._deps.choose_model, self._deps.vad_available)
         self._config = updated
         if updated.rate != self._rate:
             self._pending_rate = updated.rate
@@ -476,19 +481,19 @@ class TranscriptionSession:
     # -- audio in ---------------------------------------------------------------------------------------------------
 
     async def _append(self, event: Mapping[str, Any]) -> None:
-        audio = event.get("audio")
+        audio = event.get(AUDIO)
         if not isinstance(audio, str):
-            raise SessionRefused("invalid_type", "The audio field must be a base64 string.", "audio")
+            raise SessionRefused("invalid_type", "The audio field must be a base64 string.", AUDIO)
         if len(audio) > MAX_APPEND_BYTES * 4 // 3 + 4:
-            raise SessionRefused("invalid_value", "The audio is larger than 15 MiB.", "audio")
+            raise SessionRefused("invalid_value", "The audio is larger than 15 MiB.", AUDIO)
         try:
             pcm = base64.b64decode(audio, validate=True)
         except (binascii.Error, ValueError):
-            raise SessionRefused("invalid_value", "The audio is not valid base64.", "audio") from None
+            raise SessionRefused("invalid_value", "The audio is not valid base64.", AUDIO) from None
         if len(pcm) % 2:
-            raise SessionRefused("invalid_value", "The audio must hold whole 16-bit samples.", "audio")
+            raise SessionRefused("invalid_value", "The audio must hold whole 16-bit samples.", AUDIO)
         if len(pcm) > MAX_APPEND_BYTES:
-            raise SessionRefused("invalid_value", "The audio is larger than 15 MiB.", "audio")
+            raise SessionRefused("invalid_value", "The audio is larger than 15 MiB.", AUDIO)
         if not pcm:
             return
         self._audio_bytes_in += len(pcm)
@@ -564,7 +569,7 @@ class TranscriptionSession:
             if item.live is None:
                 return
         # Row 18: one engine request carries at most max_request_seconds of audio; the item goes on in a new one.
-        if item.request_audio16 // 2 >= self._deps.max_request_seconds * VAD_RATE:
+        if item.request_audio16 // 2 >= (item.live.max_request_seconds or self._deps.max_request_seconds) * VAD_RATE:
             await self._rotate(item)
             if item.live is None:
                 return
@@ -868,7 +873,7 @@ class TranscriptionSession:
         def ms(a: float | None, b: float | None) -> int | None:
             return None if a is None or b is None else max(0, int((b - a) * 1000))
         config = self._config
-        accepted = ("audio",) + tuple(name for name, present in (
+        accepted = (AUDIO,) + tuple(name for name, present in (
             ("language", config.language is not None or config.languages is not None), ("prompt", config.prompt is not None)) if present)
         ignored = tuple(name for name, present in (
             ("keywords", config.keywords is not None), ("delay", config.delay is not None),

@@ -15,6 +15,8 @@ Modes:
   ``fail_after_first_delta``  after the first delta the stream carries an ``error`` event and ends.
   ``slow``                    ``settled`` with ``delay_s`` before every event.
   ``status``                  answers ``status_code`` with a small JSON error before any stream.
+  ``hang``                    reads the body but never answers; ``client_closed`` shows when the client gave up.
+  ``truncated``               answers 200 and ends the response at once, with no event and no final.
 """
 from __future__ import annotations
 
@@ -35,6 +37,7 @@ class LiveRequest:
     body: bytearray = field(default_factory=bytearray)
     body_chunks: list[int] = field(default_factory=list)
     terminated: bool = False  # the terminating chunk arrived: a real end of audio
+    client_closed: bool = False  # ``hang`` mode: the client closed the connection after the end of its body
     cut: bool = False  # the connection ended without it
     finished: bool = False  # the response is complete or the request is over
     started_at: float = field(default_factory=time.monotonic)
@@ -141,6 +144,13 @@ class FakeLiveEngine:
                         headers={k.decode().lower(): v.decode() for k, v in event.headers},
                     )
                     self.requests.append(request)
+                    if self.mode == "truncated":
+                        writer.write(conn.send(h11.Response(status_code=200, headers=[
+                            ("content-type", "text/event-stream"), ("content-length", "0")])))
+                        writer.write(conn.send(h11.EndOfMessage()))
+                        await writer.drain()
+                        request.finished = True
+                        return
                     if self.mode == "status":
                         body = json.dumps({"error": {"message": self.fail_text}}).encode()
                         writer.write(conn.send(h11.Response(status_code=self.status_code, headers=[
@@ -178,6 +188,11 @@ class FakeLiveEngine:
                             break
                 elif isinstance(event, h11.EndOfMessage):
                     request.terminated = True
+                    if self.mode == "hang":
+                        while await reader.read(65536):
+                            pass
+                        request.client_closed = True
+                        return
                     if not failed:
                         await emit("done", {"type": "transcript.text.done", "text": " ".join(words)})
                         if not response_started:  # pragma: no cover - emit always starts it
@@ -195,3 +210,34 @@ class FakeLiveEngine:
                 if not request.terminated and not request.finished:
                     request.cut = True  # a reset, or any end before the terminating chunk, is a cut body
                 request.finished = True
+
+
+class ThreadedFakeLiveEngine:
+    """The fake engine on its own thread and event loop, for tests whose gateway runs on another loop (a TestClient)."""
+
+    def __init__(self, **options) -> None:
+        self.engine = FakeLiveEngine(**options)
+        self._loop = asyncio.new_event_loop()
+        self._thread = None
+
+    def start(self) -> "ThreadedFakeLiveEngine":
+        import threading
+        self._thread = threading.Thread(target=self._loop.run_forever, name="fake-live-engine", daemon=True)
+        self._thread.start()
+        asyncio.run_coroutine_threadsafe(self.engine.start(), self._loop).result(10)
+        return self
+
+    def stop(self) -> None:
+        asyncio.run_coroutine_threadsafe(self.engine.stop(), self._loop).result(10)
+        self._loop.call_soon_threadsafe(self._loop.stop)
+        if self._thread is not None:
+            self._thread.join(10)
+        self._loop.close()
+
+    @property
+    def port(self) -> int:
+        return self.engine.port
+
+    @property
+    def requests(self) -> list[LiveRequest]:
+        return self.engine.requests

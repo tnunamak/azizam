@@ -1,20 +1,19 @@
 """The realtime transcription session core against a real fake engine: the fixture's sequences A-K, and the rules around them.
 
-The session talks to the real ``live-pcm-sse`` adapter, which talks HTTP/1.1 to ``tests/support/fake_live_engine.py`` on a
+The session talks to the real ``live-pcm-sse`` adapter, which talks HTTP/1.1 to ``tests/support/fake_upstream/live_engine.py`` on a
 loopback port. The VAD is scripted (``MarkedVad``). Sequence L (key and coexistence) is in ``test_realtime_transcription_route.py``.
 """
 from __future__ import annotations
 
 import asyncio
 import json
-import time
 import unittest
 
 from gateway import realtime_transcription as rt
 from gateway.pcm_resample import LinearResampler
-from tests.support.fake_live_engine import FakeLiveEngine
+from tests.support.fake_upstream.live_engine import FakeLiveEngine
 from tests.support.realtime_transcription import (
-    DELTA, PLACEHOLDERS, RATE, TERMINAL, Rig, b64, check_global_invariants, fixture, load_sequences, match_expected, pcm, replay,
+    DELTA, PLACEHOLDERS, RATE, Rig, b64, check_global_invariants, fixture, load_sequences, match_expected, pcm, replay,
 )
 
 SEQUENCES = load_sequences()
@@ -409,15 +408,14 @@ class FailureAndLimitTests(EngineCase):
         self.assertEqual(rig.of(FAILED)[0]["error"]["code"], "engine_unavailable")
 
     async def test_a_final_that_does_not_come_in_time_fails_the_item_and_cuts_the_request(self) -> None:
-        self.engine.mode = "slow"
-        self.engine.delay_s = 5.0
+        self.engine.mode = "hang"
         rig = await self.rig(final_wait_s=0.15)
         await rig.send(UPDATE_MANUAL)
         await rig.append(200, speech=True, count=2)
         await rig.send({"type": "input_audio_buffer.commit"})
         await rig.wait_for(FAILED)
         self.assertEqual(rig.of(FAILED)[0]["error"]["code"], "engine_timeout")
-        await rig.wait_for(lambda: self.engine.requests[0].finished)
+        await rig.wait_for(lambda: self.engine.requests[0].client_closed)
         self.assertEqual(rig.types().count(FAILED) + rig.types().count(COMPLETED), 1)
 
     async def test_an_item_past_the_request_cap_goes_on_in_a_new_request_with_the_same_item_id(self) -> None:
