@@ -240,8 +240,8 @@ class UsageTap:
     """Read the usage out of a chat-completions SSE stream, and hide what ``include_usage`` added when asked to.
 
     ``hide`` is set when the gateway asked the upstream for usage and the client did not. Then the usage-only chunk is
-    dropped, ``usage`` is removed from any chunk that carries it with choices, and the ``"usage": null`` that
-    ``include_usage`` puts on every other chunk is removed, so the client sees what it would have seen without the ask.
+    dropped and the ``"usage": null`` that ``include_usage`` puts on every other chunk is removed, so the client sees
+    what it would have seen without the ask. Totals an engine sends unasked on a chunk with choices pass unchanged.
     Events pass through byte for byte unless one of those edits applies to them.
     """
 
@@ -292,6 +292,8 @@ class UsageTap:
                 return event
             if not payload.get("choices"):
                 return b""  # the chunk include_usage added: no choices, only the totals
+            if payload["usage"] is not None:
+                return event  # totals the engine sends on its own on a content chunk: the client saw these before the ask
             del payload["usage"]
             ending = b"\r" if line.endswith(b"\r") else b""
             lines[number] = b"data: " + json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8") + ending

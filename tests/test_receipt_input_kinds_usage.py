@@ -153,6 +153,13 @@ def test_an_upstream_that_ignores_the_ask_leaves_usage_unknown_not_zero() -> Non
     assert tap.feed(wire) + tap.flush() == wire and tap.usage is None
 
 
+def test_totals_an_engine_sends_unasked_on_its_last_content_chunk_still_reach_the_client() -> None:
+    usage = {"prompt_tokens": 5, "completion_tokens": 2, "total_tokens": 7}
+    wire = _sse({"id": "c", **CHUNK, "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}], "usage": usage}, b"[DONE]")
+    tap = receipt_telemetry.UsageTap(hide=True)
+    assert tap.feed(wire) + tap.flush() == wire and tap.usage == usage
+
+
 def test_with_usage_requested_respects_the_client() -> None:
     ask = receipt_telemetry.with_usage_requested
     assert ask({"stream": True}) == ({"stream": True, "stream_options": {"include_usage": True}}, True)
