@@ -52,16 +52,18 @@ def _png(width: int, height: int) -> str:
     return "data:image/png;base64," + base64.b64encode(raw + block(b"IEND", b"")).decode()
 
 
-def test_stream_receipt_carries_the_upstream_usage(fake_upstreams, monkeypatch, tmp_path) -> None:
-    _serve(fake_upstreams, monkeypatch, tmp_path, "chat-stream")
-    response, receipt = _post({"model": MODEL, "messages": MESSAGES, "stream": True, "stream_options": {"include_usage": True}})
-    assert response.status_code == 200 and b"[DONE]" in response.content
-    assert receipt["usage"] == {"prompt_tokens": 7, "completion_tokens": 2, "total_tokens": 9}
+def test_the_outer_reply_is_not_the_engines_word_so_it_never_lands_as_usage(fake_upstreams, monkeypatch, tmp_path) -> None:
+    """LiteLLM writes its own totals (and estimates when an engine is silent): the engine hop reports usage, not this reply."""
+    _serve(fake_upstreams, monkeypatch, tmp_path, "chat-text", content="Hello there")
+    response, receipt = _post({"model": MODEL, "messages": MESSAGES})
+    assert response.status_code == 200 and response.json()["usage"]["prompt_tokens"] == 7
+    assert receipt["usage"] is None
 
 
-def test_stream_without_the_ask_still_gets_usage_and_the_client_sees_no_extra_chunk(fake_upstreams, monkeypatch, tmp_path) -> None:
+def test_stream_without_the_ask_is_sent_the_ask_and_the_client_sees_no_extra_chunk(fake_upstreams, monkeypatch, tmp_path) -> None:
     fake = _serve(fake_upstreams, monkeypatch, tmp_path, "chat-stream")
     response, receipt = _post({"model": MODEL, "messages": MESSAGES, "stream": True})
+    assert receipt["usage"] is None  # the outer stream is LiteLLM's word; only the engine hop reports usage
     [forwarded] = fake.calls("chat")
     assert forwarded.json["stream_options"] == {"include_usage": True}  # the gateway asked
     events = [block for block in response.text.split("\n\n") if block]
@@ -69,14 +71,113 @@ def test_stream_without_the_ask_still_gets_usage_and_the_client_sees_no_extra_ch
     assert all(chunk["choices"] for chunk in chunks)  # the usage-only chunk never reached the client
     assert all("usage" not in chunk for chunk in chunks)
     assert events[-1] == "data: [DONE]"
-    assert receipt["usage"] == {"prompt_tokens": 7, "completion_tokens": 2, "total_tokens": 9}
 
 
-def test_plain_receipt_carries_the_upstream_usage(fake_upstreams, monkeypatch, tmp_path) -> None:
-    _serve(fake_upstreams, monkeypatch, tmp_path, "chat-text", content="Hello there")
-    response, receipt = _post({"model": MODEL, "messages": MESSAGES})
-    assert response.status_code == 200
-    assert receipt["usage"] == {"prompt_tokens": 7, "completion_tokens": 3, "total_tokens": 10}
+def test_a_client_that_asked_for_usage_gets_every_byte(fake_upstreams, monkeypatch, tmp_path) -> None:
+    _serve(fake_upstreams, monkeypatch, tmp_path, "chat-stream")
+    response, _ = _post({"model": MODEL, "messages": MESSAGES, "stream": True, "stream_options": {"include_usage": True}})
+    last = json.loads([block for block in response.text.split("\n\n") if block][-2][len("data: "):])
+    assert last["choices"] == [] and last["usage"]["total_tokens"] == 9
+
+
+# -- engine truth: the hop that talks to the engine reports usage to the waiting receipt
+
+ENGINE_TOTALS = {"prompt_tokens": 11, "completion_tokens": 5, "total_tokens": 16,
+                 "prompt_tokens_details": {"cached_tokens": 4}, "completion_tokens_details": {"reasoning_tokens": 2}}
+
+
+class _EngineReply:
+    def __init__(self, status: int = 200) -> None:
+        self.status_code = status
+        self.headers = {"content-type": "application/json"}
+
+    async def aclose(self) -> None:
+        return None
+
+
+class _EngineClient:
+    async def aclose(self) -> None:
+        return None
+
+
+def _hop(monkeypatch, tmp_path, *, stream: bool, endpoint: str, engine_says: Any):
+    """POST to the inner hop as LiteLLM would, with the gateway request id header; return (receipt, response)."""
+    import os
+    from unittest.mock import AsyncMock, patch
+
+    from fastapi.testclient import TestClient
+
+    from gateway.receipts import RouteReceipt
+    from tests.support.config_snapshot import publish_config
+
+    publish_config(monkeypatch, {**proxy.config, "backends": {**(proxy.config.get("backends") or {}),
+        "eng": {"host": "127.0.0.1", "port": 5099, "capabilities": ["chat"], "enabled": True}}})
+    sse = b"".join(b"data: " + json.dumps(e).encode() + b"\n\n" for e in engine_says) + b"data: [DONE]\n\n" if stream else b""
+    reply = _EngineReply()
+    reply.headers = {"content-type": "text/event-stream" if stream else "application/json"}
+
+    async def send(_request, *, cancellation_token=None):
+        return _EngineClient(), reply
+
+    async def read(_client, _resp, **_kw):
+        return json.dumps(engine_says).encode()
+
+    async def wire(_client, _resp, **_kw):
+        yield sse
+
+    monkeypatch.setattr(proxy, "send_llm_execution_request", send)
+    monkeypatch.setattr(proxy, "read_llm_response_body", read)
+    monkeypatch.setattr(proxy, "iter_llm_response_bytes", wire)
+    monkeypatch.setattr(proxy, "_service_availability_response", lambda *a, **k: None)
+    monkeypatch.setattr(proxy, "ensure_target", AsyncMock(return_value=True))
+    receipt = RouteReceipt(protocol="openai.chat", intent="chat.generate", path="/v1/chat/completions")
+    receipt_telemetry.expect_engine_usage(receipt)
+    body = {"model": "openai/m", "stream": stream, **({"messages": []} if endpoint == "/chat/completions" else {"prompt": "hi"})}
+    with patch.dict(os.environ, {"AZIZAM_INTERNAL_LITELLM_KEY": "internal-secret"}, clear=False):
+        response = TestClient(proxy.app).post(f"/internal/litellm/local/eng/v1{endpoint}", json=body, headers={
+            "Authorization": "Bearer internal-secret", proxy.GATEWAY_REQUEST_ID_HEADER: receipt.request_id})
+    assert response.status_code == 200, response.text
+    return receipt, response
+
+
+@pytest.mark.parametrize("endpoint", ["/chat/completions", "/completions"])
+@pytest.mark.parametrize("stream", [False, True], ids=["plain", "stream"])
+def test_usage_the_engine_reports_reaches_the_waiting_receipt(monkeypatch, tmp_path, stream: bool, endpoint: str) -> None:
+    final = {"id": "e", "choices": [], "usage": ENGINE_TOTALS}
+    says = [{"id": "e", "choices": [{"index": 0, "delta": {"content": "hi"}}]}, final] if stream else {"id": "e", "choices": [], "usage": ENGINE_TOTALS}
+    receipt, _ = _hop(monkeypatch, tmp_path, stream=stream, endpoint=endpoint, engine_says=says)
+    assert receipt.usage == ENGINE_TOTALS
+
+
+def test_the_engine_hop_of_a_responses_request_reports_to_the_responses_receipt_too() -> None:
+    from gateway.receipts import RouteReceipt
+
+    outer = RouteReceipt(protocol="openai.responses", intent="chat.responses", path="/v1/responses")
+    hop = RouteReceipt(protocol="openai.chat", intent="chat.generate", path="/v1/chat/completions", parent_request_id=outer.request_id)
+    receipt_telemetry.expect_engine_usage(outer)
+    receipt_telemetry.expect_engine_usage(hop)
+    receipt_telemetry.report_engine_usage(hop.request_id, ENGINE_TOTALS)
+    assert outer.usage == ENGINE_TOTALS and hop.usage == ENGINE_TOTALS
+    receipt_telemetry.report_engine_usage(hop.request_id, None)  # nothing reported changes nothing
+
+
+@pytest.mark.parametrize("stream", [False, True], ids=["plain", "stream"])
+def test_an_engine_that_reports_nothing_leaves_the_receipt_without_usage(monkeypatch, tmp_path, stream: bool) -> None:
+    says = [{"id": "e", "choices": [{"index": 0, "delta": {"content": "hi"}}]}] if stream else {"id": "e", "choices": []}
+    receipt, _ = _hop(monkeypatch, tmp_path, stream=stream, endpoint="/chat/completions", engine_says=says)
+    assert receipt.usage is None
+
+
+def test_a_service_that_drops_stream_options_removes_the_ask() -> None:
+    """The ask is added before the service transforms run, so a record's drop-params wins and the ask never goes out."""
+    from types import SimpleNamespace
+
+    asked, by_gateway = receipt_telemetry.with_usage_requested({"model": "m", "stream": True})
+    assert by_gateway
+    drop = {"kind": "drop-params", "drop": ["stream_options"], "phase": "request"}
+    target = SimpleNamespace(base_transform_specs=[drop], alias_overlay_specs=[])
+    error, prepared, _ = proxy._prepare_resolved_openai_request(asked, request_path="/v1/chat/completions", target=target)
+    assert error is None and "stream_options" not in prepared
 
 
 def test_receipt_counts_the_parts_of_the_request(fake_upstreams, monkeypatch, tmp_path) -> None:
@@ -153,11 +254,26 @@ def test_an_upstream_that_ignores_the_ask_leaves_usage_unknown_not_zero() -> Non
     assert tap.feed(wire) + tap.flush() == wire and tap.usage is None
 
 
-def test_totals_an_engine_sends_unasked_on_its_last_content_chunk_still_reach_the_client() -> None:
+def test_when_the_gateway_asked_totals_are_removed_from_every_chunk_and_empty_leftovers_dropped() -> None:
     usage = {"prompt_tokens": 5, "completion_tokens": 2, "total_tokens": 7}
-    wire = _sse({"id": "c", **CHUNK, "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}], "usage": usage}, b"[DONE]")
+    finish = {"id": "c", **CHUNK, "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}
+    tail = {"id": "c", **CHUNK, "choices": [{"index": 0, "delta": {}}], "usage": usage}  # the shape LiteLLM writes last
+    wire = _sse({**finish, "usage": usage}, tail, b"[DONE]")
     tap = receipt_telemetry.UsageTap(hide=True)
-    assert tap.feed(wire) + tap.flush() == wire and tap.usage == usage
+    assert [json.loads(e[6:]) for e in (tap.feed(wire) + tap.flush()).split(b"\n\n") if e.startswith(b"data: {")] == [finish]
+    assert tap.usage == usage
+    asked_by_client = receipt_telemetry.UsageTap(hide=False)
+    assert asked_by_client.feed(wire) + asked_by_client.flush() == wire
+
+
+def test_a_huge_event_is_scanned_once_not_once_per_wire_chunk() -> None:
+    import time
+
+    big = b"data: " + json.dumps({"choices": [{"index": 0, "delta": {"content": "x" * 8_000_000}}]}).encode() + b"\n\n"
+    tap = receipt_telemetry.UsageTap(hide=True)
+    started = time.perf_counter()
+    out = b"".join(tap.feed(big[i:i + 4096]) for i in range(0, len(big), 4096)) + tap.flush()
+    assert out == big and time.perf_counter() - started < 1.0  # was 2.25 s per 16 MB with a rescan per chunk
 
 
 def test_with_usage_requested_respects_the_client() -> None:
@@ -236,7 +352,7 @@ def test_responses_receipt_carries_usage_and_parts(monkeypatch, tmp_path, stream
     mine = [row for row in receipt_store.recent(50, audience="internal") if row["path"] == "/v1/responses" and row["stream"] is stream]
     receipt = max(mine, key=lambda row: row["accepted_at_ms"])
     assert receipt["input_parts"] == {"counts": {"text": 2}}
-    assert receipt["usage"] == usage
+    assert receipt["usage"] is None  # the chat reply here is not the engine's word; the engine hop reports to this receipt
 
 
 def test_picture_headers_of_other_formats_give_their_size() -> None:

@@ -1136,11 +1136,6 @@ class StreamTranslator:
 
         self._done_sent = False
 
-    @property
-    def upstream_usage(self) -> Optional[dict]:
-        """The usage object the upstream reported, as it reported it (``build_final_response`` fills gaps with zeros)."""
-        return self._usage
-
     def _next_seq(self) -> int:
         self._seq += 1
         return self._seq

@@ -22,6 +22,7 @@ import base64
 import binascii
 import json
 import struct
+import weakref
 from collections.abc import AsyncIterator, Mapping
 from typing import Any
 
@@ -148,8 +149,7 @@ def _walk(content: Any, counts: dict[str, int], media: list[dict[str, Any]]) -> 
             counts["other"] = counts.get("other", 0) + 1
             continue
         counts[kind] = counts.get(kind, 0) + 1
-        entry = _media_entry(kind, part)
-        if entry is not None and len(media) < MAX_MEDIA_ENTRIES:
+        if len(media) < MAX_MEDIA_ENTRIES and (entry := _media_entry(kind, part)) is not None:
             media.append(entry)
 
 
@@ -223,6 +223,28 @@ def usage_from_payload(usage: Any) -> dict[str, Any] | None:
     return out
 
 
+# ---------------------------------------------------------------- engine truth
+
+# Receipts waiting for their engine's token counts, by request id. The LiteLLM reply is not the engine's word (it writes
+# its own last chunk and estimates when an engine reports nothing), so the hop that talks to the engine reports them.
+_AWAITING_ENGINE_USAGE: "weakref.WeakValueDictionary[str, Any]" = weakref.WeakValueDictionary()
+
+
+def expect_engine_usage(receipt: Any) -> None:
+    _AWAITING_ENGINE_USAGE[receipt.request_id] = receipt
+
+
+def report_engine_usage(request_id: str, usage: Mapping[str, Any] | None) -> None:
+    """Put what the engine reported on the receipt that is waiting for it; nothing reported leaves the receipt alone."""
+    receipt = _AWAITING_ENGINE_USAGE.get(request_id) if request_id else None
+    if receipt is None or not usage:
+        return
+    receipt.usage = dict(usage)
+    parent = _AWAITING_ENGINE_USAGE.get(getattr(receipt, "parent_request_id", None) or "")
+    if parent is not None:  # a Responses request answered through a chat hop is the same engine call
+        parent.usage = dict(usage)
+
+
 # ---------------------------------------------------------------- streams
 
 
@@ -237,35 +259,34 @@ def with_usage_requested(body: Mapping[str, Any]) -> tuple[dict[str, Any], bool]
 
 
 class UsageTap:
-    """Read the usage out of a chat-completions SSE stream, and hide what ``include_usage`` added when asked to.
+    """Read the usage out of a chat-completions SSE stream, and hide what the gateway's ``include_usage`` ask added.
 
-    ``hide`` is set when the gateway asked the upstream for usage and the client did not. Then the usage-only chunk is
-    dropped and the ``"usage": null`` that ``include_usage`` puts on every other chunk is removed, so the client sees
-    what it would have seen without the ask. Totals an engine sends unasked on a chunk with choices pass unchanged.
-    Events pass through byte for byte unless one of those edits applies to them.
+    ``hide`` is set when the gateway made the ask and the client did not. Then ``usage`` is removed from every chunk that
+    has it, and a chunk left with no choices, or with only empty deltas and no finish reason, is dropped: that is the
+    shape of the totals chunk, whether the engine sent it or the layer between wrote its own. Events with no ``usage``
+    key, and every event when ``hide`` is off, pass through byte for byte. ``usage`` is the last non-empty total seen.
     """
 
     def __init__(self, *, hide: bool) -> None:
         self.hide = hide
         self.usage: dict[str, Any] | None = None
-        self._pending = b""
+        self._pending = bytearray()  # appended in place: an event spread over many wire chunks is not copied per chunk
+        self._scanned = 0  # bytes of ``_pending`` already searched for an event end
 
     def feed(self, chunk: bytes) -> bytes:
-        data = self._pending + chunk
+        self._pending += chunk
         out: list[bytes] = []
-        while True:
-            boundary = _boundary(data)
-            if boundary is None:
-                break
-            event, data = data[:boundary], data[boundary:]
-            kept = self._event(event)
-            if kept:
-                out.append(kept)
-        self._pending = data
+        start = 0
+        search = max(0, self._scanned - 3)  # an event end can straddle the previous chunk's tail
+        while (boundary := _boundary(self._pending, search)) is not None:
+            out.append(self._event(bytes(self._pending[start:boundary])))
+            start = search = boundary
+        del self._pending[:start]
+        self._scanned = len(self._pending)
         return b"".join(out)
 
     def flush(self) -> bytes:
-        rest, self._pending = self._pending, b""
+        rest, self._pending, self._scanned = bytes(self._pending), bytearray(), 0
         return self._event(rest) if rest else b""
 
     def _event(self, event: bytes) -> bytes:
@@ -290,11 +311,11 @@ class UsageTap:
                 self.usage = reported
             if not self.hide:
                 return event
-            if not payload.get("choices"):
-                return b""  # the chunk include_usage added: no choices, only the totals
-            if payload["usage"] is not None:
-                return event  # totals the engine sends on its own on a content chunk: the client saw these before the ask
             del payload["usage"]
+            choices = payload.get("choices")
+            if not choices or all(isinstance(choice, dict) and not choice.get("delta") and not choice.get("text")
+                                  and not choice.get("finish_reason") for choice in choices):
+                return b""
             ending = b"\r" if line.endswith(b"\r") else b""
             lines[number] = b"data: " + json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8") + ending
             return b"\n".join(lines)
@@ -315,7 +336,7 @@ class UsageTap:
                 on_done(self.usage)
 
 
-def _boundary(data: bytes) -> int | None:
-    """End of the first complete SSE event in ``data`` (blank-line terminated), or None."""
-    ends = [position + len(mark) for mark in (b"\n\n", b"\r\n\r\n") if (position := data.find(mark)) != -1]
+def _boundary(data: bytes | bytearray, start: int = 0) -> int | None:
+    """End of the first complete SSE event (blank-line terminated) at or after ``start``, or None."""
+    ends = [position + len(mark) for mark in (b"\n\n", b"\r\n\r\n") if (position := data.find(mark, start)) != -1]
     return min(ends) if ends else None
