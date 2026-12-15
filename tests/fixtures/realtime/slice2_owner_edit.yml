@@ -1,8 +1,11 @@
 # Slice 2 of live transcription (docs/design/REALTIME_TRANSCRIPTION.md, section 10): the real engine as data.
 #
 # The release defaults name no engine and no service, so this is an owner edit, in the way of live_like_alias_edit.yml:
-# a sparse mapping the owner applies through the service registry (`backends.stt-nemotron`) and the config API
-# (`model_aliases.transcriptions`). Merged over the deployment fixture, it is what tests/test_realtime_slice2_data.py
+# a sparse mapping the owner applies through the service registry and the config API. In the registry the block goes
+# under the record's config, `services.stt-nemotron.config.live_transcription`: a top-level key is dropped by the
+# record normalizer while the PUT still answers 200. The registry GET view does not show it; check it with a session.
+# `backends.stt-nemotron` below is this fixture's merge key over the deployment fixture; the config API takes
+# `model_aliases.transcriptions`. Merged over the deployment fixture, it is what tests/test_realtime_slice2_data.py
 # holds to its golden.
 backends:
   stt-nemotron:

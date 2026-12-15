@@ -27,7 +27,7 @@ from tests import config_homes_golden as golden_tools  # noqa: E402
 OVERLAY = ROOT / "tests" / "fixtures" / "realtime" / "slice2_owner_edit.yml"
 ALIAS_GOLDEN = ROOT / "tests" / "fixtures" / "realtime" / "slice2_transcription_aliases.json"
 SLICE_TRAILER = "Slice: realtime-transcription-2"
-SLICE_BASE = "7aa5a151f"   # the last commit of slice 1
+SLICE_BASE = "9c295231a"   # the last commit of slice 1
 
 
 @pytest.fixture(scope="module")
