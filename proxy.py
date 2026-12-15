@@ -77,6 +77,7 @@ from urllib.parse import parse_qs, parse_qsl, quote, urlencode, urlsplit
 import httpx
 import yaml
 from fastapi import FastAPI, Request, Response, WebSocket, WebSocketDisconnect
+from starlette.websockets import WebSocketState
 from fastapi.responses import StreamingResponse, FileResponse, HTMLResponse, RedirectResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import FormData, Headers, UploadFile
@@ -131,7 +132,7 @@ from gateway import video_subject, thumbnails, output_availability
 from gateway import gateway_messages, video_grid, video_source
 from gateway import video_job_records, prompt_metadata_migration
 from gateway import image_graph_roles, image_map_targets
-from gateway import realtime_proxy
+from gateway import realtime_proxy, realtime_transcription
 from gateway import definition_store, generated_defaults, job_envelope, output_selectors, pinned_definitions, result_bundle
 from gateway import pinned_runtime, request_spool, workflow_run
 from gateway.engine_protocol import graph_round
@@ -159,6 +160,7 @@ from gateway import speech_stream
 from gateway.engine_protocol import inline_tts as tts_adapter
 from gateway.engine_protocol import audio_graph, audio_spill_policy, node_graph
 from gateway.engine_protocol import reviewed as reviewed_adapters
+from gateway.engine_protocol import live_stt
 from gateway.engine_protocol.types import JobRef, JobState
 from gateway.engine_protocol.errors import (TransportFailure, ProtocolError, MappingError as ProtocolMappingError, ValueRefused as ProtocolValueRefused,
     MalformedResponse as ProtocolMalformedResponse, UpstreamError as ProtocolUpstreamError)
@@ -22349,6 +22351,8 @@ async def _handle_realtime(websocket: WebSocket) -> None:
     auth_context = (await asyncio.to_thread(authenticate_request, caller, "/v1/realtime"))
     if isinstance(auth_context, Response):
         return await _deny_realtime(websocket, auth_context)
+    if websocket.query_params.get("intent") == "transcription":
+        return await _handle_realtime_transcription(websocket, offered, auth_context)
     denied = _realtime_policy_denial(auth_context)
     if denied is not None:
         return await _deny_realtime(websocket, denied)
@@ -22392,6 +22396,179 @@ async def _handle_realtime(websocket: WebSocket) -> None:
         print(f"[proxy] Realtime service refused the session: {type(exc).__name__}", flush=True)
         return await _fail_open_realtime(websocket, "The Realtime service did not accept the session.", "realtime_unavailable")
     await realtime_proxy.relay(websocket, upstream)
+
+
+# ---------------------------------------------------------------------------
+# Realtime transcription sessions (gateway/realtime_transcription.py): the gateway answers
+# ``/v1/realtime?intent=transcription`` itself. This is the glue: auth, model resolution, the engine
+# adapter and receipts. The session state machine knows none of it.
+# ---------------------------------------------------------------------------
+
+_REALTIME_TRANSCRIPTION_PATH = "/v1/audio/transcriptions"
+
+
+def _realtime_vad_factory() -> Callable[[], realtime_transcription.Vad] | None:
+    """The voice-activity detector sessions use for ``server_vad``; none until the detector slice ships (design 4)."""
+    return None
+
+
+def _live_transcription_target(model: str) -> tuple[ModelResolution, str, Mapping[str, Any], Mapping[str, Any]]:
+    """The service and ``live_transcription`` record data a model name selects, or the refusal a session reports."""
+    refused = realtime_transcription.SessionRefused
+    try:
+        resolution = resolve_model_for_operation("transcriptions", model)
+    except ModelCompatibilityError as exc:
+        raise refused(exc.code or "model_not_found", str(exc)) from None
+    alias = resolution.alias
+    service_id = (alias.service if alias is not None else None) or ""
+    record = (config.get("backends") or {}).get(service_id) if service_id else None
+    live = record.get("live_transcription") if isinstance(record, Mapping) else None
+    if not isinstance(live, Mapping) or not isinstance(live.get("protocol"), str) or not live["protocol"]:
+        raise refused("model_unavailable", f"Model '{model}' has no live transcription engine on this gateway.")
+    return resolution, service_id, record, live
+
+
+def _realtime_receipt(auth_context: AuthContext, *, protocol: str, path: str, intent: str, **fields: Any) -> RouteReceipt:
+    identity = auth_context.identity
+    return RouteReceipt(
+        protocol=protocol, path=path, intent=intent, app_profile=plan_ref(identity), app_id=identity.app_id if identity else None,
+        owner_key_hash=identity.key_hash if identity else None, api_key_name=identity.name if identity else None,
+        visibility=_access_for_auth_context(auth_context).receipt_detail, stream=True, **fields)
+
+
+def _turn_receipt(session: RouteReceipt, auth_context: AuthContext, record: realtime_transcription.TurnRecord) -> RouteReceipt:
+    receipt = _realtime_receipt(
+        auth_context, protocol="openai.audio", path=_REALTIME_TRANSCRIPTION_PATH, intent=f"{domain_rows.AUDIO}.transcriptions",
+        parent_request_id=session.request_id, requested_model=record.requested_model, resolved_model=record.resolved_model or None,
+        backend=record.backend or None)
+    for name in record.accepted_inputs:
+        receipt.accept_input(name)
+    for name in record.ignored_inputs:
+        receipt.ignore_input(name, "accepted and not acted on")
+    receipt.started_at_ms, receipt.first_output_at_ms = record.started_at_ms, record.first_output_at_ms
+    receipt.usage = {"type": "duration", "seconds": record.audio_seconds}
+    receipt.metadata["realtime"] = {
+        "item_id": record.item_id, "shape": record.shape, "engine_requests": record.engine_requests, "audio_bytes": record.audio_bytes,
+        "commit_to_final_ms": record.commit_to_final_ms, "first_delta_ms": record.first_delta_ms, "revisions": record.revisions}
+    return receipt
+
+
+async def _handle_realtime_transcription(websocket: WebSocket, offered: list[str], auth_context: AuthContext) -> None:
+    """A native transcription session: refuse at the handshake, accept, run the session, and write its receipts."""
+    denied = _enforce_runtime_route_policy(auth_context, _REALTIME_TRANSCRIPTION_PATH)
+    if denied is not None:
+        return await _deny_realtime(websocket, denied)
+    await websocket.accept(subprotocol=realtime_proxy.accepted_subprotocol(offered))
+    refused = realtime_transcription.SessionRefused
+    session_receipt = _realtime_receipt(auth_context, protocol="openai.realtime", path=websocket.url.path, intent="realtime.session")
+    owner = ReceiptLifecycleOwner(session_receipt)
+    turn_writes: list[asyncio.Future] = []
+    vad_factory = _realtime_vad_factory()
+
+    def choose_model(name: str) -> realtime_transcription.ModelChoice:
+        resolution, service_id, _record, _live = _live_transcription_target(name)
+        alias = resolution.alias
+        session_receipt.backend = service_id
+        decision = _apply_selected_stt_policy(
+            session_receipt, auth_context, operation="transcriptions", model=alias.engine if alias else None, requested_model=name)
+        if decision is not None and decision.denied:
+            raise refused("model_not_allowed", f"This key may not use the model '{name}'.")
+        spec = (alias.engine_spec if alias is not None else None) or {}
+        return realtime_transcription.ModelChoice(
+            model=name, server_vad_default=str(spec.get("realtime_turn_detection") or "server_vad").lower() != "none", service_id=service_id)
+
+    async def open_turn(plan: realtime_transcription.TurnPlan) -> realtime_transcription.OpenedTurn:
+        failure = realtime_transcription.EngineOpenFailure
+        unavailable = failure("engine_unavailable", "The transcription engine is not available.")
+        try:
+            resolution, service_id, _record, live = _live_transcription_target(plan.model)
+        except refused as error:
+            raise failure(error.code, error.message) from None
+        admission = _dispatch_admission_response(
+            f"{domain_rows.AUDIO}.transcriptions", auth_context=auth_context, resource_class=domain_rows.AUDIO,
+            service_id=service_id, service_available=True)
+        if admission is not None:
+            raise unavailable
+        try:
+            if await asyncio.to_thread(_service_availability_response, service_id, service_label=service_id) is not None:
+                raise unavailable
+            if await _ensure_speech_service_ready(service_id, label="STT engine") is not None:
+                raise unavailable
+            execution = _stt_execution_snapshot("transcriptions", service_id)
+            if execution is None:
+                raise unavailable
+            adapter = reviewed_adapters.adapter_for_backend({"protocol": live["protocol"]}, "transcriptions.live")
+            alias = resolution.alias
+            spec = (alias.engine_spec if alias is not None else None) or {}
+            engine_model = str(live.get("model") or spec.get("stream_model") or (alias.upstream_model if alias else "") or execution.default_model or "")
+            input_rate = int(live.get("input_rate") or 16000)
+            max_seconds = float(live.get("max_request_seconds") or 0) or None
+            request = live_stt.LiveTurnRequest(
+                op=live_stt.OPERATION, model=engine_model, input_rate=input_rate, language=plan.language, prompt=plan.prompt,
+                path=str(live.get("path") or live_stt.DEFAULT_PATH), query={str(k): str(v) for k, v in (live.get("query") or {}).items()},
+                deadline_at=time.monotonic() + (max_seconds or 600.0) + 60.0)
+            turn = await adapter.invoke(_stt_connection(execution), live_stt.OPERATION, request)
+        except (ProtocolError, stt_chunking.SttExecutionError, TransitionUnavailable, OSError, ValueError, TypeError):
+            raise unavailable from None
+        return realtime_transcription.OpenedTurn(
+            turn=turn, input_rate=input_rate, backend=service_id, shape=str(live["protocol"]), resolved_model=engine_model,
+            max_request_seconds=max_seconds)
+
+    def record_turn(record: realtime_transcription.TurnRecord) -> None:
+        turn_owner = ReceiptLifecycleOwner(_turn_receipt(session_receipt, auth_context, record))
+        turn_owner.report(status=record.status, reason=record.error_code or ("cancelled" if record.status == "cancelled" else "completed"))
+        turn_writes.append(asyncio.ensure_future(turn_owner.settle()))
+
+    session_record: list[realtime_transcription.SessionRecord] = []
+    gone = asyncio.Event()
+
+    async def send_text(text: str) -> None:
+        try:
+            await websocket.send_text(text)
+        except (WebSocketDisconnect, RuntimeError):
+            gone.set()
+
+    deps = realtime_transcription.SessionDeps(
+        default_model=str(domain_rows.route_request_default(_REALTIME_TRANSCRIPTION_PATH, "model")), choose_model=choose_model,
+        open_turn=open_turn, make_vad=vad_factory or (lambda: (_ for _ in ()).throw(RuntimeError("no VAD"))),
+        vad_available=vad_factory is not None, record_turn=record_turn, record_session=session_record.append)
+    session = realtime_transcription.TranscriptionSession(deps, send_text)
+    code, reason, client_gone, failed = 1000, "", False, False
+    try:
+        await session.start()
+        while not gone.is_set():
+            message = await websocket.receive()
+            if message["type"] == "websocket.disconnect":
+                client_gone, code = True, message.get("code") or 1000
+                break
+            await session.handle(message.get("text"))
+        else:
+            client_gone = True
+    except WebSocketDisconnect:
+        client_gone = True
+    except Exception as exc:  # noqa: BLE001 - one session's bug ends that session, not the gateway
+        print(f"[proxy] realtime transcription session failed: {type(exc).__name__}", flush=True)
+        failed, code, reason = True, 1011, "server_error"
+        with contextlib.suppress(Exception):
+            await websocket.send_text(json.dumps(realtime_proxy.error_event("server_error", "The transcription session failed.")))
+    finally:
+        await session.close(code=code, reason=reason, client_gone=client_gone, failed=failed)
+        if turn_writes:
+            await asyncio.gather(*turn_writes, return_exceptions=True)
+        summary = session_record[0] if session_record else None
+        if summary is not None:
+            session_receipt.metadata["realtime"] = {
+                "kind": "transcription", "turn_mode": summary.turn_mode, "input_rate": summary.input_rate,
+                "items_committed": summary.items_committed, "items_failed": summary.items_failed,
+                "items_abandoned": summary.items_abandoned, "audio_bytes_in": summary.audio_bytes_in,
+                "audio_seconds_in": summary.audio_seconds_in, "close_code": summary.close_code,
+                "close_reason": summary.close_reason, "revisions": summary.revisions}
+        status = summary.status if summary is not None else "failed"
+        owner.report(status=status, reason=reason or ("cancelled" if status == "cancelled" else "completed"))
+        await owner.settle()
+        if websocket.application_state == WebSocketState.CONNECTED:
+            with contextlib.suppress(Exception):
+                await websocket.close(code=code if 1000 <= code < 5000 else 1000)
 
 
 async def realtime_v1(websocket: WebSocket):

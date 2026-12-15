@@ -12,7 +12,7 @@ def test_shipped_protocol_selection_golden():
     assert {key: doc.executor for key, doc in documents.items()} == {
         "chunked-stt": "adapter:chunked-stt", "gateway-compose": "adapter:gateway-compose",
         "http-multipart": "adapter:http-multipart", "inline-tts": "adapter:inline-tts",
-        "node-graph": "adapter:node-graph", "ollama-native": "http-v1", "openai-compatible": "http-v1",
+        "live-pcm-sse": "adapter:live-pcm-sse", "node-graph": "adapter:node-graph", "ollama-native": "http-v1", "openai-compatible": "http-v1",
         "sdapi": "http-v1",
     }
     for protocol, implementation in [("chunked-stt", "ChunkedSttAdapter"),

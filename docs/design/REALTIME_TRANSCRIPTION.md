@@ -579,7 +579,7 @@ new Python.
 **Slice 1: session core, `live-pcm-sse` adapter, fake engine (no GPU).**
 Build: `gateway/realtime_transcription.py`; `live_stt.py` with `live-pcm-sse`; the
 description YAML; the `intent` branch in `_handle_realtime`; receipts; a fake engine
-(`tests/support/fake_live_engine.py`: a real local HTTP/1.1 server that reads a chunked
+(`tests/support/fake_upstream/live_engine.py`: a real local HTTP/1.1 server that reads a chunked
 PCM body and writes scripted SSE deltas keyed to received byte offsets, with modes
 `settled`, `partials`, `fail_after_first_delta`, `slow`); a VAD seam with a scripted
 fake; a scripted WS client that replays `ga_event_sequences.json`.
@@ -597,6 +597,21 @@ Red tests first:
 - receipts: one session receipt, one turn receipt per committed item with
   `parent_request_id`, no audio or text in either (canary test);
 - the ratchet count does not rise.
+
+*Slice 1 as built (2026-12-15).* Rows 1-15, 17 and 18 of the state machine, plus the 20 s
+idle rotation of 1.7, are built; row 16 (replay through `segmented-batch`) waits for slice 4
+and row 20 (60 min, 15 min idle, shutdown) for slice 7. Differences from the text above:
+the model alias row's `realtime_turn_detection: none` is read from the engine row of
+`model_aliases.transcriptions.engines` (that is what the alias resolution carries), so
+`gpt-live-transcribe` in slice 2 is an engine row naming the Nemotron service; a model whose
+service has no `live_transcription.protocol` is refused with `model_unavailable` until the
+floor shape exists; `server_vad` is refused with `server_vad_unavailable`, and every model
+defaults to manual commit, until slice 3 supplies a detector (the seam, `Vad`, is in
+`gateway/realtime_transcription.py`; a test supplies a scripted one); the 24 kHz to 16 kHz
+resampler is linear interpolation without an anti-alias filter (`gateway/pcm_resample.py`);
+revisable `partial` events are ignored until slice 5; `max_sessions` and the session caps
+of section 8 are not enforced yet; rotation at the request cap cuts at the next frame, not at
+the quietest recent frame.
 
 **Slice 2: the real engine as data.** A record diff only: `live_transcription` on the
 Nemotron service, alias rows `gpt-live-transcribe` -> `stt-fast` and

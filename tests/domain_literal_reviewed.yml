@@ -278,3 +278,8 @@ sites:
     count: 1
     category: wire_enum
     reason: "The A1111 facade's own published route prefix and discovery text (a wire name clients call); the word became a protocol id when the sdapi description was added, and this site selects no protocol, engine or workflow."
+  - file: gateway/realtime_transcription.py
+    literal: audio
+    count: 1
+    category: wire_enum
+    reason: Names the audio field of the OpenAI Realtime wire format (session.audio, input_audio_buffer.append) and the receipt input name for it; the module names it once.
