@@ -93,9 +93,12 @@ class OpenAIImagesJson(Shape):
                                     param="model")
 
     def dimensions(self, text: Any) -> tuple[int, int] | None:
-        """The picture size this request runs at: the text read the way this wire always read it, 1024 square when the text is
-        not a size. None: this wire leaves the size to the workflow."""
-        return old_dimensions(text)
+        """The picture size this request asks for. None when it asks for none (absent, or ``auto``): the workflow's declared size
+        is made, as the generation route makes it. A text that is not a size is 1024 square, as this wire always read it."""
+        size = read_size(text)
+        if size is None:
+            return None
+        return size if isinstance(size, tuple) else (1024, 1024)
 
     def fill_inputs(self, entry: WorkflowEntry, inputs: dict[str, Any], wire: Mapping[str, Any]) -> dict[str, Any]:
         extensions = wire.get("extensions")
@@ -111,6 +114,18 @@ class OpenAIImagesJson(Shape):
             if _wire.declared(entry, name):
                 inputs[name] = value
         return inputs
+
+    async def prepare_uploads(self, entry: WorkflowEntry, uploads: list[tuple[str, Any]], request: Request, fields: dict[str, Any]
+                              ) -> list[tuple[str, Any]] | Response:
+        """A request that names no size is made at the size its workflow declares, and the answer says that size. The answer is
+        read before the workflow is known, so the size is filled in here, once it is (the multipart wire does the same)."""
+        if self.dimensions(fields.get("size")) is None and _wire.declared(entry, "width") and _wire.declared(entry, "height"):
+            width, height = declared_dimensions(entry)
+            fields["size"] = f"{width}x{height}"
+            answer = getattr(request.state, "answer_form", None)
+            if isinstance(answer, dict):
+                answer["size"] = fields["size"]
+        return uploads
 
     # The top-level wire fields this route accepts; any other is refused (a workflow's own inputs go under ``extensions``).
     standard_fields: ClassVar[frozenset[str]] = image_extensions.STANDARD_IMAGE_GENERATE_FIELDS
@@ -293,11 +308,13 @@ MASK_PART = "mask"
 SECOND_CHOICE = ".multi_image"                   # DEFAULT_WORKFLOWS key suffix: the default when several pictures arrive
 
 
-def old_dimensions(text: Any) -> tuple[int, int]:
-    """The size a picture is made at, read by the one size reader (``read_size``). Anything that names no size, or a size
-    whose sides are not positive whole numbers, is 1024 square (what the generation route always did with the text)."""
-    size = read_size(text)
-    return size if isinstance(size, tuple) else (1024, 1024)
+def declared_dimensions(entry: WorkflowEntry) -> tuple[int, int]:
+    """The size a picture is made at when its request names none: the width and height its workflow declares, else 1024
+    square. The generation route makes the same choice (``_image_route_default_size``)."""
+    inputs = entry.contract.get("inputs") or {}
+    width = (inputs.get("width") or {}).get("default")
+    height = (inputs.get("height") or {}).get("default")
+    return (width, height) if isinstance(width, int) and isinstance(height, int) else (1024, 1024)
 
 
 class OpenAIImagesMultipart(OpenAIImagesJson):

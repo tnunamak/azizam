@@ -115,13 +115,30 @@ def test_optional_asset_files_each_at_limit_are_accepted(tmp_path) -> None:
     ("-512X768", (1024, 1024)),
     ("512x0", (1024, 1024)),
     ("512x-1", (1024, 1024)),
-    ("auto", (1024, 1024)),
+    ("auto", None),
     ("wide", (1024, 1024)),
-    (None, (1024, 1024)),
+    (None, None),
 ])
 def test_picture_size_text_is_read_by_the_one_size_reader(text, expected) -> None:
-    # A capital X is honoured. A side of zero or less is not a size, so the picture is 1024 square, as for any text that names none.
-    assert frontend_shapes_module.old_dimensions(text) == expected
+    # A capital X is honoured. Text that names no size asks for none (None), so the workflow's own size is made. Text that is not
+    # a size, such as a side of zero or less, is 1024 square, as this wire always made it.
+    assert frontend_shapes_module.OpenAIImagesJson().dimensions(text) == expected
+
+
+def test_a_size_less_request_is_made_and_answered_at_the_size_its_workflow_declares() -> None:
+    # The generation route makes a picture that names no size at the size its workflow declares, and this wire does the same:
+    # its answer says that size. A workflow that declares its sides with no default is made 1024 square.
+    request = json_request({"prompt": "p"})
+    run = ok(run_request("images-generations", request, snapshot("ideogram-4.6")))
+    assert (run.inputs["width"], run.inputs["height"]) == (1184, 1760)
+    assert request.state.answer_form["size"] == "1184x1760"
+    bare = contract("ideogram-4.6")
+    del bare["inputs"]["width"]["default"], bare["inputs"]["height"]["default"]
+    bare_entry = entry(bare)
+    request = json_request({"prompt": "p"})
+    run = ok(run_request("images-generations", request, FakeSnapshot(1, MappingProxyType({bare_entry.id: bare_entry}))))
+    assert (run.inputs["width"], run.inputs["height"]) == (1024, 1024)
+    assert request.state.answer_form["size"] == "1024x1024"
 
 
 def test_a_picture_is_made_and_reported_at_the_size_its_request_names() -> None:
