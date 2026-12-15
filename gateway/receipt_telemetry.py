@@ -261,14 +261,16 @@ def with_usage_requested(body: Mapping[str, Any]) -> tuple[dict[str, Any], bool]
 class UsageTap:
     """Read the usage out of a chat-completions SSE stream, and hide what the gateway's ``include_usage`` ask added.
 
-    ``hide`` is set when the gateway made the ask and the client did not. Then ``usage`` is removed from every chunk that
-    has it, and a chunk left with no choices, or with only empty deltas and no finish reason, is dropped: that is the
-    shape of the totals chunk, whether the engine sent it or the layer between wrote its own. Events with no ``usage``
-    key, and every event when ``hide`` is off, pass through byte for byte. ``usage`` is the last non-empty total seen.
+    ``hide`` is set when the gateway made the ask and the client did not. Then non-zero ``usage`` is removed from every
+    chunk that has it, and a chunk left with no choices, or with only empty deltas and no finish reason, is dropped: that
+    is the shape of the totals chunk, whether the engine sent it or the layer between wrote its own. Every other event
+    (no ``usage`` key, or null or all-zero usage on a chunk with choices), and every event when ``hide`` is off, passes
+    through byte for byte. ``usage`` is the last non-empty total seen.
     """
 
-    def __init__(self, *, hide: bool) -> None:
+    def __init__(self, *, hide: bool, on_usage: Any = None) -> None:
         self.hide = hide
+        self._on_usage = on_usage  # called with each non-empty total the moment it is read, before the event moves on
         self.usage: dict[str, Any] | None = None
         self._pending = bytearray()  # appended in place: an event spread over many wire chunks is not copied per chunk
         self._scanned = 0  # bytes of ``_pending`` already searched for an event end
@@ -309,10 +311,16 @@ class UsageTap:
             reported = usage_from_payload(payload["usage"])
             if reported is not None:
                 self.usage = reported
+                if self._on_usage is not None:
+                    self._on_usage(reported)
             if not self.hide:
                 return event
-            del payload["usage"]
             choices = payload.get("choices")
+            if reported is None:
+                # Null or all-zero usage is not what the ask added (LiteLLM stamps zeros on text-completion chunks asked or
+                # not): such a chunk passes byte for byte, unless it carries nothing else.
+                return event if choices else b""
+            del payload["usage"]
             if not choices or all(isinstance(choice, dict) and not choice.get("delta") and not choice.get("text")
                                   and not choice.get("finish_reason") for choice in choices):
                 return b""

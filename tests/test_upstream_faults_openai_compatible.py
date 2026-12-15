@@ -25,8 +25,6 @@ MODEL = "fk-model"
 MESSAGES = [{"role": "user", "content": "hi"}]
 # Bounds a hang that only a broken gateway produces; clean code never waits on it.
 HANG_BOUND_SECONDS = 10
-# A stream the client did not ask usage for is forwarded with the ask: the receipt needs the totals, the client never sees them.
-ASKED_FOR_USAGE = {"stream_options": {"include_usage": True}}
 CHUNK = {"object": "chat.completion.chunk", "created": 1767225600, "model": MODEL}
 
 
@@ -106,10 +104,11 @@ def test_chat_stream_relays_every_event_and_the_done_marker(fake_upstreams, monk
         _delta("chatcmpl-fk-stream", {"content": "Hello"}),
         _delta("chatcmpl-fk-stream", {"content": " café"}),
         _delta("chatcmpl-fk-stream", {}, "stop"),
-        "[DONE]",  # the totals chunk is the gateway's own ask, not the client's: it is read for the receipt and not relayed
+        {"id": "chatcmpl-fk-stream", **CHUNK, "choices": [], "usage": {"prompt_tokens": 7, "completion_tokens": 2, "total_tokens": 9}},
+        "[DONE]",
     ]
     [forwarded] = fake.calls("chat")
-    assert forwarded.json == {"model": MODEL, "messages": MESSAGES, "stream": True, **ASKED_FOR_USAGE}
+    assert forwarded.json == {"model": MODEL, "messages": MESSAGES, "stream": True}
 
 
 def test_events_cut_across_wire_chunks_reach_the_client_whole(fake_upstreams, monkeypatch, tmp_path) -> None:
@@ -126,7 +125,7 @@ def test_events_cut_across_wire_chunks_reach_the_client_whole(fake_upstreams, mo
         _delta("chatcmpl-fk-split", {}, "stop"),
         "[DONE]",
     ]
-    assert _forwarded_stream(fake) == {"model": MODEL, "messages": MESSAGES, "stream": True, **ASKED_FOR_USAGE}
+    assert _forwarded_stream(fake) == {"model": MODEL, "messages": MESSAGES, "stream": True}
 
 
 def _forwarded_stream(fake: FakeUpstream) -> dict:
@@ -140,7 +139,7 @@ def test_think_leak_cut_across_wire_chunks_is_repaired_like_an_uncut_event(fake_
     response, raw = asyncio.run(_stream(fake_upstreams, release_after=[1]))
 
     assert response.status_code == 200
-    assert _forwarded_stream(fake) == {"model": MODEL, "messages": MESSAGES, "stream": True, **ASKED_FOR_USAGE}
+    assert _forwarded_stream(fake) == {"model": MODEL, "messages": MESSAGES, "stream": True}
     events = _events(raw)
     expected = [
         _delta("chatcmpl-fk-think", {"role": "assistant", "content": ""}),
@@ -159,7 +158,7 @@ def test_upstream_drop_mid_stream_ends_with_an_error_event(fake_upstreams, monke
     response, raw = asyncio.run(_stream(fake_upstreams, release_after=[]))
 
     assert response.status_code == 200
-    assert _forwarded_stream(fake) == {"model": MODEL, "messages": MESSAGES, "stream": True, **ASKED_FOR_USAGE}
+    assert _forwarded_stream(fake) == {"model": MODEL, "messages": MESSAGES, "stream": True}
     events = _events(raw)
     assert events[:2] == [
         _delta("chatcmpl-fk-drop", {"role": "assistant", "content": "Partial"}),
@@ -189,7 +188,7 @@ def test_rate_limit_keeps_status_retry_after_and_machine_fields_in_our_words(fak
     assert response.json() == {"error": {"message": "The engine is busy or limiting requests. Try again later.", "type": "requests",
                                          "param": None, "code": "rate_limit_exceeded"}}
     [forwarded] = fake.calls("chat")
-    assert forwarded.json == {"model": MODEL, "messages": MESSAGES, "stream": stream, **(ASKED_FOR_USAGE if stream else {})}
+    assert forwarded.json == {"model": MODEL, "messages": MESSAGES, "stream": stream}
 
 
 def _slow_first_byte_call(stream: bool):
@@ -214,7 +213,7 @@ def test_first_byte_past_the_read_budget_gives_a_504_error_envelope(fake_upstrea
     assert deadline.read_fired == 1
     assert response.status_code == 504
     assert response.headers["content-type"].startswith("application/json")
-    assert _forwarded_stream(fake) == {"model": MODEL, "messages": MESSAGES, "stream": stream, **(ASKED_FOR_USAGE if stream else {})}
+    assert _forwarded_stream(fake) == {"model": MODEL, "messages": MESSAGES, "stream": stream}
     expect_fixed("FK-B3", response.json(), _B3_ENVELOPE)
 
 

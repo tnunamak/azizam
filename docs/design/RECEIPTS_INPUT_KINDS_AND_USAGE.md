@@ -52,11 +52,16 @@ that shape. The two shapes differ by route until those writers move to the OpenA
   never read for usage: with `include_usage` LiteLLM writes its own last chunk, and for a silent engine it estimates
   (measured with the pinned 1.86.2: 8 and 2 for an engine that sent none). If the engine reported nothing, `usage` is
   unset.
-* The stream ask: a streamed local chat gets `stream_options.include_usage = true` when the client set no
-  `include_usage` (`_with_usage_ask`), before the service-record transforms run, so a service whose `drop-params`
-  names `stream_options` removes it and nothing is hidden. The outer reply is hidden only when the ask was sent: `usage`
-  is removed from every chunk and a chunk left with no choices, or only empty deltas and no finish reason, is dropped.
-  A client that asked itself gets every byte.
+* The stream ask: a streamed chat gets `stream_options.include_usage = true` when the client set no `include_usage`
+  (`_with_usage_ask`), only on a route edge that runs on the local executor (`route_step(...).kind == "local"`, surface
+  chat; plan and paid edges and every Responses request keep their own handling) or, off the route path, only for a model
+  that resolves to a local group. It is added before the service-record transforms run, so a service whose `drop-params`
+  names `stream_options` removes it and nothing is hidden. The outer reply is hidden only when the ask was sent:
+  non-zero `usage` is removed from every chunk and a chunk left with no choices, or only empty deltas and no finish
+  reason, is dropped. Null or all-zero usage on a chunk with choices (LiteLLM stamps zeros on text-completion chunks of an
+  unasked stream) passes byte for byte. A client that asked itself gets every byte.
+* The engine hop reports each total the moment its tap reads it, not when the stream closes, so the receipt holds it
+  before the outer stream settles and stores the receipt.
 
 ## Queries
 

@@ -79,10 +79,17 @@ def _shape(events: list[bytes]) -> list[Any]:
         payload = json.loads(text)
         for volatile in ("id", "created", "system_fingerprint"):
             payload.pop(volatile, None)
-        if not any((payload.get("usage") or {}).get(name) for name in TOTALS):
-            payload.pop("usage", None)  # LiteLLM's text-completion path stamps all-zero usage on every chunk, asked or not
         out.append(payload)
     return out
+
+
+def _has_totals_dict(payload: dict) -> bool:
+    return any((payload.get("usage") or {}).get(name) for name in TOTALS)
+
+
+def _has_totals(event: bytes) -> bool:
+    text = event[len(b"data: "):].strip()
+    return text != b"[DONE]" and any((json.loads(text).get("usage") or {}).get(name) for name in TOTALS)
 
 
 @pytest.mark.parametrize("chat", [True, False], ids=["chat", "completions"])
@@ -97,5 +104,14 @@ def test_the_client_sees_the_same_stream_with_or_without_the_gateways_ask(chat: 
         server.shutdown()
         server.server_close()
     tap = receipt_telemetry.UsageTap(hide=True)
-    seen = [kept for event in asked if (kept := tap.feed(event))] + [tap.flush()]
-    assert _shape([event for event in seen if event]) == _shape(plain)
+    seen = [event for event in ([tap.feed(event) for event in asked] + [tap.flush()]) if event]
+    if chat:
+        # what the ask added is gone: the client's stream is the stream it would have had without the ask
+        assert _shape(seen) == _shape(plain)
+    else:
+        # LiteLLM stamps all-zero usage on every text-completion chunk of an unasked stream and not of an asked one: its
+        # own difference, not ours to undo. What the tap does is exact: every chunk that carried none of the ask passes
+        # byte for byte, and the totals chunk (the only one with non-zero usage) is the only one gone.
+        assert seen == [event for event in asked if not _has_totals(event)]
+        unstamped = [{k: v for k, v in e.items() if k != "usage"} if isinstance(e, dict) and not _has_totals_dict(e) else e for e in _shape(plain)]
+        assert _shape(seen) == unstamped
