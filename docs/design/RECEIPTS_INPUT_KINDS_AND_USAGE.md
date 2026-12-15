@@ -43,16 +43,20 @@ that shape. The two shapes differ by route until those writers move to the OpenA
 
 ## Where each is captured
 
-* `input_parts`: when the receipt is opened, from the body (`_forward_litellm_proxy_request`, the Responses outer
-  receipt, the route dispatcher, the direct paid route). Reader: `gateway/receipt_telemetry.py`.
-* `usage`, plain reply: from the JSON `usage` of a 2xx reply, before any gateway repair.
-* `usage`, stream: the outbound body gets `stream_options.include_usage = true` when the client did not set it
-  (`with_usage_requested`). `UsageTap` wraps the upstream byte stream, parses whole SSE events, keeps the last usage it
-  sees and, when the gateway made the ask, removes what the ask added: the usage-only chunk (empty `choices`), `usage` on
-  a chunk with choices, and `"usage": null`. A client that set `include_usage` itself sees every byte. The receipt is
-  settled when the wrapped stream ends or closes, before the lifecycle owner finalizes it.
-* `/v1/responses`: the outer receipt takes usage from the chat usage the translator saw (not the translated Responses
-  usage, which fills gaps with zeros).
+* `input_parts`: when the receipt is opened, from the client's own body (route dispatcher, Responses outer receipt,
+  chat forwarder, direct paid route); a routed request counts once. Media entries stop being read at 16.
+* `usage` is the engine's word, read at the inner hop (`_forward_internal_litellm_local_upstream`), which talks to the
+  engine directly. Plain: the JSON `usage`. Stream: `UsageTap` passes the bytes through and keeps the last usage seen. The
+  hop finds the waiting receipt by the gateway request id LiteLLM forwards (`receipt_telemetry.expect_engine_usage` /
+  `report_engine_usage`); a Responses request's chat hop also reports to the Responses receipt. The LiteLLM reply is
+  never read for usage: with `include_usage` LiteLLM writes its own last chunk, and for a silent engine it estimates
+  (measured with the pinned 1.86.2: 8 and 2 for an engine that sent none). If the engine reported nothing, `usage` is
+  unset.
+* The stream ask: a streamed local chat gets `stream_options.include_usage = true` when the client set no
+  `include_usage` (`_with_usage_ask`), before the service-record transforms run, so a service whose `drop-params`
+  names `stream_options` removes it and nothing is hidden. The outer reply is hidden only when the ask was sent: `usage`
+  is removed from every chunk and a chunk left with no choices, or only empty deltas and no finish reason, is dropped.
+  A client that asked itself gets every byte.
 
 ## Queries
 
@@ -63,10 +67,9 @@ before this change simply have no `input_parts` and never match an `input_kind` 
 
 ## Likeliest-wrong assumption
 
-That every OpenAI-shaped engine honours `include_usage` and puts usage in a final chunk. Handled both ways: usage on a
-chunk with choices is read too, and an engine that never sends it leaves `usage` unset (tested:
-`test_an_upstream_that_ignores_the_ask_leaves_usage_unknown_not_zero`). Not proven against any real engine: the tests use
-the fake upstream only.
+That every OpenAI-shaped engine honours `include_usage`. An engine that does not leaves `usage` unset (tested at the
+engine hop). `tests/test_receipt_usage_through_litellm.py` drives the real pinned LiteLLM in process against a fake
+engine (reports usage / silent, chat and completions streams) and compares the client's stream with a run without the
+ask. Not proven against a real engine, and not through the gateway's full outer hop with a running LiteLLM proxy.
 
-A second change to know: an upstream that sends a usage chunk on its own, though the client did not ask, no longer has
-that chunk reach a client that did not ask. That is what OpenAI's contract says a client sees.
+Known: a client that did not ask for usage no longer sees an upstream usage chunk it did not ask for (OpenAI's contract).
