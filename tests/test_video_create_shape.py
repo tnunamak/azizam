@@ -181,7 +181,7 @@ def test_a_capital_x_size_is_the_size_it_names_and_a_zero_side_takes_the_fallbac
     assert named.options["size"] == named.facts["size"] == "960x512"
     # A zero side is not a size: it takes the registry fallback (1024 square), cut to this workflow's maximum.
     fallback = read({"prompt": "x", "model": "ltx-2.5-t2v", "size": "0X512"})
-    assert fallback.facts["size"] == "1024x704"
+    assert fallback.options["size"] == fallback.facts["size"] == "1024x704"
 
 
 def _with_rate(fps: int | None, seconds: float = 3) -> Any:
