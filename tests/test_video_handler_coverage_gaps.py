@@ -11,7 +11,7 @@ from fastapi import Response
 import proxy
 from tests.support.graph_service import set_derived
 from tests.support.access import access_context  # noqa: E402
-from gateway import media_jobs
+from gateway import client_errors, media_jobs
 from tests.support.fake_upstream import fake_upstreams, load_scenario, scenario_from_data  # noqa: F401
 
 
@@ -130,7 +130,7 @@ def test_reconcile_distinguishes_unavailable_active_terminal_and_orphan(
             assert entry["percent"] == 100
         else:
             assert entry["error"]
-            assert ("orphaned" in entry["error"]) == (mode == "orphan")
+            assert (entry["error"] == client_errors.REASONS["upstream_orphaned"]) == (mode == "orphan")
 
 
 def test_status_fallback_never_regresses_and_terminal_error_wins(video_state, monkeypatch, fake_upstreams):
