@@ -166,8 +166,8 @@
         "sha256": "17572837f121bf3b5ffbd799e3885519dd0bb8c188f9b85cb916d1630528dfec"
       },
       "row": {
-        "bytes": 28198,
-        "sha256": "72c4543bfe50191aea11fc88c0e884e5133ef635dcfb20a4202b03ff30d0640c"
+        "bytes": 28197,
+        "sha256": "cb0f82146dab61750fe3ade40e717692f5ceac4e4414e9cd9b1ed9f177e66df3"
       }
     },
     "audio.generate.ace-step-1.5-xl-turbo": {
@@ -522,7 +522,7 @@
         "sha256": "1ae7aafa5648a647c953345b1817ba167c2f15196e001cad14dc99b0f9987a0e"
       },
       "row": {
-        "bytes": 9195,
+        "bytes": 9192,
         "full": {
           "aliases": [],
           "availability": {
@@ -564,7 +564,7 @@
               "resource_tier": "batch",
               "secondary_profile": false,
               "streaming": false,
-              "summary": "Songs and instrumentals from a prompt.",
+              "summary": "Full songs with vocals from lyrics.",
               "tags": [],
               "title": "YuE2 Song",
               "trust_tier": "stable",
@@ -778,7 +778,7 @@
           "try_url": "/try/?workflow=audio.generate.yue2-song",
           "typical_seconds": 30
         },
-        "sha256": "f0c9ecc7e4f89866d46fbd3fdede9089f40813329f6692346fe019d42feaf607"
+        "sha256": "b27d8aaa1d061ce369e17d6a9cfb852d3dcd7c8aed125cfb3ab72d13d74daca5"
       }
     },
     "image.edit.qwen-image-2.1-edit": {
@@ -816,7 +816,7 @@
         "sha256": "5cff7cc88a06cbdea93bf1ba8f5661d75da32c4219aca70d0b0b6c6bfef04b68"
       },
       "row": {
-        "bytes": 16995,
+        "bytes": 16990,
         "full": {
           "aliases": [
             "image-edit-fast"
@@ -861,7 +861,7 @@
               "resource_tier": "batch",
               "secondary_profile": false,
               "streaming": false,
-              "summary": "Generate or edit images from your prompts.",
+              "summary": "Edit a photo from a text instruction.",
               "tags": [],
               "title": "Qwen-Image 2.1 Edit",
               "trust_tier": "stable",
@@ -1251,7 +1251,7 @@
           "try_url": "/try/?workflow=image.edit.qwen-image-2.1-edit",
           "typical_seconds": 20
         },
-        "sha256": "6d65364b0e8547c9829375a1a61efdf99e97f70d36cad34bf5bb7c7078e03dc5"
+        "sha256": "f57308289b890d729b1811aa4d75065f677b68699c8d5d6c55d73bc8e38e2334"
       }
     },
     "image.edit.seedvr2-upscale": {
@@ -1288,7 +1288,7 @@
         "sha256": "d6200d82d29277a15923ab20440ebf9093bd32cd8edcda0cd52419c0f972f2a4"
       },
       "row": {
-        "bytes": 10496,
+        "bytes": 10483,
         "full": {
           "aliases": [],
           "availability": {
@@ -1331,7 +1331,7 @@
               "resource_tier": "batch",
               "secondary_profile": false,
               "streaming": false,
-              "summary": "Generate or edit images from your prompts.",
+              "summary": "Upscale and restore an image.",
               "tags": [],
               "title": "SeedVR2 7B Sharp Upscale",
               "trust_tier": "stable",
@@ -1557,7 +1557,7 @@
           "try_url": "/try/?workflow=image.edit.seedvr2-upscale",
           "typical_seconds": 3
         },
-        "sha256": "aaa455045a25eaaad6b80683f1c920e7070bf60d4b3b3617be67f59c81d92226"
+        "sha256": "d8ff43e615c1d949b18089acbb53be667701ce0aa867f863402fa053fd8be246"
       }
     },
     "image.generate.ideogram-4.6": {
@@ -1597,7 +1597,7 @@
         "sha256": "dace4aa39b85ad40139cf3a3b450404aa960078bc5cdb776ffc840226400108d"
       },
       "row": {
-        "bytes": 11113,
+        "bytes": 11116,
         "full": {
           "aliases": [],
           "availability": {
@@ -1639,7 +1639,7 @@
               "resource_tier": "batch",
               "secondary_profile": false,
               "streaming": false,
-              "summary": "Generate or edit images from your prompts.",
+              "summary": "Posters and pictures with accurate lettering.",
               "tags": [],
               "title": "Ideogram 4.6",
               "trust_tier": "stable",
@@ -1902,7 +1902,7 @@
           "try_url": "/try/?workflow=image.generate.ideogram-4.6",
           "typical_seconds": 88
         },
-        "sha256": "cc8075fdc0544082e69f627fff94932f35af1b127215a7365a06db90717766ad"
+        "sha256": "ef4994ec4b6622112800ee499a29338cbae48104b4360b77d123392b6e474bca"
       }
     },
     "image.generate.krea2-turbo": {
@@ -2479,8 +2479,8 @@
         "sha256": "7bb998190989a5c8515b1359397faff2ce7db3cebb592edaa9eab0a9f683e85b"
       },
       "row": {
-        "bytes": 21388,
-        "sha256": "cb0fe49c1a7a027bb642f3ae3cd1f70312302f84497a04fd8f5a0774df99f1ba"
+        "bytes": 21387,
+        "sha256": "7f33dd7e074025f37599414bb93362f8b6f81131a37bf0bf8cf5a3e94c306fca"
       }
     },
     "video.edit.video-mux": {
@@ -2600,7 +2600,7 @@
               "resource_tier": "batch",
               "secondary_profile": false,
               "streaming": false,
-              "summary": "Video from a prompt or image.",
+              "summary": "Animate an image, with sound.",
               "tags": [],
               "title": "LTX 2.5 Distilled I2V",
               "trust_tier": "stable",
@@ -2903,7 +2903,7 @@
           "try_url": "/try/?workflow=video.generate.ltx-2.5-i2v",
           "typical_seconds": 56
         },
-        "sha256": "e3645d4bfc96c3d3530f1086a795a70a3af2635a3bec4bbfdacdf4ea1dab02a6"
+        "sha256": "95cf522aae2952c1762da6b8cf0db5ec07f1cb9b7cad06cb86919fc5b7e39ecf"
       }
     },
     "video.generate.ltx-2.5-keyframes": {
@@ -2947,7 +2947,7 @@
         "sha256": "d5e0f585e06ef0ebbaeccb5986f8f2ae53fdb4673f77ef52e6b48b3c10fcdfd6"
       },
       "row": {
-        "bytes": 15638,
+        "bytes": 15650,
         "full": {
           "aliases": [],
           "availability": {
@@ -2990,7 +2990,7 @@
               "resource_tier": "batch",
               "secondary_profile": false,
               "streaming": false,
-              "summary": "Video from a prompt or image.",
+              "summary": "Animate between two pictures, with sound.",
               "tags": [],
               "title": "LTX 2.5 Distilled Keyframes",
               "trust_tier": "stable",
@@ -3358,7 +3358,7 @@
           "try_url": "/try/?workflow=video.generate.ltx-2.5-keyframes",
           "typical_seconds": 40
         },
-        "sha256": "48b8b4d37543f734049c4255ae751e204e8579a45fd1fe7a3985138dfa63dc8f"
+        "sha256": "d67b31eb36581fcbfb4fed59f1ad11d968e18a3982c7f0daebde2c984cda9518"
       }
     },
     "video.generate.ltx-2.5-keyframes-mid": {
@@ -3405,7 +3405,7 @@
         "sha256": "54a97e6a897002753a9005bc9aaa0c43a69961b70faddc7100297b644d407059"
       },
       "row": {
-        "bytes": 18359,
+        "bytes": 18373,
         "full": {
           "aliases": [],
           "availability": {
@@ -3448,7 +3448,7 @@
               "resource_tier": "batch",
               "secondary_profile": false,
               "streaming": false,
-              "summary": "Video from a prompt or image.",
+              "summary": "Animate through three pictures, with sound.",
               "tags": [],
               "title": "LTX 2.5 Distilled Keyframes + Middle",
               "trust_tier": "stable",
@@ -3874,7 +3874,7 @@
           "try_url": "/try/?workflow=video.generate.ltx-2.5-keyframes-mid",
           "typical_seconds": 45
         },
-        "sha256": "b83578be6bc27a330dd269fb259a4aea91ec25db4ee8803676c811bd8eb81e37"
+        "sha256": "454ff0965e19a96ca279724ee9770a50f6414f7c6fa05fcd61a9736e3a70e720"
       }
     },
     "video.generate.ltx-2.5-long": {
@@ -4562,7 +4562,7 @@
         "sha256": "332cd6121fcdeaa7660fcc4b50e3e2cc49441039d8002143e94679637565780c"
       },
       "row": {
-        "bytes": 11759,
+        "bytes": 11765,
         "full": {
           "aliases": [],
           "availability": {
@@ -4605,7 +4605,7 @@
               "resource_tier": "batch",
               "secondary_profile": false,
               "streaming": false,
-              "summary": "Video from a prompt or image.",
+              "summary": "Animate an image with stereo sound.",
               "tags": [],
               "title": "MiniMax H3 I2V",
               "trust_tier": "stable",
@@ -4895,7 +4895,7 @@
           "try_url": "/try/?workflow=video.generate.minimax-h3-i2v",
           "typical_seconds": 135
         },
-        "sha256": "b86e748b2bc4dd6577a47895220eee096051fd4eee2773f84336615089544126"
+        "sha256": "ff937cbd8430d204ed613156ba2a8ddf90f6bf152696919752986a0e8c25cb59"
       }
     },
     "video.generate.minimax-h3-keyframes": {
@@ -4936,7 +4936,7 @@
         "sha256": "fa5fa137510b2332460f740b1e3aa45c37c84905ba32f94701451cb68a918d6f"
       },
       "row": {
-        "bytes": 13079,
+        "bytes": 13098,
         "full": {
           "aliases": [],
           "availability": {
@@ -4979,7 +4979,7 @@
               "resource_tier": "batch",
               "secondary_profile": false,
               "streaming": false,
-              "summary": "Video from a prompt or image.",
+              "summary": "Animate between two pictures, with stereo sound.",
               "tags": [],
               "title": "MiniMax H3 Keyframes",
               "trust_tier": "stable",
@@ -5290,7 +5290,7 @@
           "try_url": "/try/?workflow=video.generate.minimax-h3-keyframes",
           "typical_seconds": 120
         },
-        "sha256": "b192ce9bb666790158c0f05e43b6c111dc25beb73faca454bb3dc7671688fe2c"
+        "sha256": "4b74260ddbceda98724b51ea9947c5fb49f73cb0577e4f8ca204a3c17a842102"
       }
     },
     "video.generate.minimax-h3-keyframes-mid": {
@@ -5333,7 +5333,7 @@
         "sha256": "cb13d7ccf785efbc82332f0d1a40fc50ad2bc11558f7c47fc2415b0f8d320f88"
       },
       "row": {
-        "bytes": 15038,
+        "bytes": 15059,
         "full": {
           "aliases": [],
           "availability": {
@@ -5376,7 +5376,7 @@
               "resource_tier": "batch",
               "secondary_profile": false,
               "streaming": false,
-              "summary": "Video from a prompt or image.",
+              "summary": "Animate through three pictures, with stereo sound.",
               "tags": [],
               "title": "MiniMax H3 Keyframes + Middle",
               "trust_tier": "stable",
@@ -5725,7 +5725,7 @@
           "try_url": "/try/?workflow=video.generate.minimax-h3-keyframes-mid",
           "typical_seconds": 120
         },
-        "sha256": "df161f86165d5273ddcc53e4b206cc273ae247bb6bccdd01e98f201c504222d6"
+        "sha256": "19645ad1959ab6ea5c25e829a2bb48295c1c62ebea9af226e9ae7ddf6e93cce7"
       }
     },
     "video.generate.minimax-h3-long": {
@@ -5758,7 +5758,7 @@
         "sha256": "8d6df8ba2880686083410a555629faa38f6f0e08a776c8a789c5896f3c171951"
       },
       "row": {
-        "bytes": 8864,
+        "bytes": 8858,
         "full": {
           "aliases": [],
           "availability": {
@@ -5800,7 +5800,7 @@
               "resource_tier": "batch",
               "secondary_profile": false,
               "streaming": false,
-              "summary": "Video from a prompt or image.",
+              "summary": "Long videos with sound.",
               "tags": [],
               "title": "MiniMax H3 Long",
               "trust_tier": "stable",
@@ -6012,7 +6012,7 @@
           "try_url": "/try/?workflow=video.generate.minimax-h3-long",
           "typical_seconds": null
         },
-        "sha256": "fd1f914a48762bc57b7817756299a945a073fafc31b9fd9e3f2eaac3ffa4a3ea"
+        "sha256": "f6c28d0ca8f34ff99ace6b73c69eed8fe1f5fc6fde4f834ee47c209cab6efd07"
       }
     },
     "video.generate.minimax-h3-t2v": {
@@ -6050,7 +6050,7 @@
         "sha256": "4098056ef899df77052052cadfa2c50bc6a7985a56630764f9d6c7495fb28893"
       },
       "row": {
-        "bytes": 10780,
+        "bytes": 10789,
         "full": {
           "aliases": [],
           "availability": {
@@ -6092,7 +6092,7 @@
               "resource_tier": "batch",
               "secondary_profile": false,
               "streaming": false,
-              "summary": "Video from a prompt or image.",
+              "summary": "Video with stereo sound from a prompt.",
               "tags": [],
               "title": "MiniMax H3 T2V",
               "trust_tier": "stable",
@@ -6363,7 +6363,7 @@
           "try_url": "/try/?workflow=video.generate.minimax-h3-t2v",
           "typical_seconds": 122
         },
-        "sha256": "0e1e8a516e477250ad88ebc4abdc3b068916d15972e307db85904cb491e2705c"
+        "sha256": "305ff384a7da6c755999b289a8af08827b6a49c54a438ff237222cd917845930"
       }
     }
   }
