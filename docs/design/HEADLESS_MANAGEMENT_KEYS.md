@@ -1,0 +1,116 @@
+# Headless management: everything the dashboard does, by API key
+
+Status: design, 2026-12-18. Owner: the Azizam lead thread.
+
+## The ask
+
+The owner wants every dashboard operation to work through an API key, the way OpenRouter's
+management keys work, without weakening the rule that an App and its keys belong to a person.
+The first gap an agent hit: with an admin key it cannot make a Service App's runtime key, rotate it
+or revoke it. The gateway answers `403 not_your_app`, because only the App's accountable person may
+issue a key for it, and an admin key is not a person.
+
+## Prior art (research job research-headless-mgmt-keys-20261218, official docs)
+
+| Product | Management credential | Bound to | Scope | Can it run inference | Can it mint keys | Expiry |
+|---|---|---|---|---|---|---|
+| OpenRouter | Management API key | org or one workspace | read-write, read-only, or per-resource | no | inference keys only, never a wider management key | fixed at creation |
+| Stripe | restricted key (`rk_`) | the account | per resource: none, read, write | it is the runtime key | only with the elevated "API keys" permission | edited in the Dashboard |
+| OpenAI | Admin API key; project service account | org; project | the administration plane | no | yes, inside the org | org/project maximum lifetime |
+| Anthropic | Console admin key | org, no scopes | everything administrative | no | manages developer keys; admin keys are made in the Console only | chosen at creation |
+| GitHub | fine-grained PAT | **one person**, one resource owner | per permission, per repository | n/a | no | org maximum (366 days default) |
+| LiteLLM | master key; virtual keys | the proxy; owner role | models, budget, routes | yes | yes (`/key/generate`) | virtual keys have `duration` |
+
+What they share: the first management credential is made by a person in the dashboard; scope is a
+container plus a read/write level; making keys is the sensitive power and a management key never
+mints a wider one; the secret is shown once and rotation is "make new, revoke old"; audit is a
+first-class read. Where they differ, the deciding question for us is who the key acts as. The
+org-level products (OpenRouter, OpenAI, Anthropic) have an org that owns resources. Azizam has no
+org: an App answers to a person (product decision 2026-10-07, ownership by principal). GitHub is the
+product with the same shape, and its answer is a key that acts as the person who made it, narrowed by
+scope.
+
+## Decision: a person key
+
+A **management key** is a control-plane key that acts as the person who made it.
+
+- It is a `credentials` row with `subject_kind = "user"`, `subject_id` = the person, and
+  `scopes_json` = `["manage"]` or `["read"]`. The storage already allows this subject kind for
+  control-plane keys (`admin_store.create_credential_hash`, subject invariants).
+- `AdminAuthenticator` already turns such a row into `AdminContext(actor_kind="user",
+  actor_id=<person>, roles=<the person's live roles>, auth_method="bearer")`. Every permission check in
+  `admin_runtime` reads those fields, so the key passes exactly the checks its person passes, and no
+  others. `_require_accountable_person` passes for an App that answers to that person, and still refuses
+  an App that answers to someone else. That is the personal-ownership protection, unchanged.
+- The key stops working the moment its person loses the role (the existing `effective_admin_roles`
+  rule with `minted_by`), is removed, or the key expires or is revoked.
+
+Rejected: letting an admin (service-account) key be an App's accountable person. It would make
+"who spends" a machine, which the ownership model refuses, and it would give every admin key power
+over every App.
+
+### Rules
+
+1. **Made in the browser only.** A management key is made from a signed-in browser session with a
+   recent sign-in (the route goes in `step_up.SENSITIVE_ROUTES`). A key never makes a key: a request
+   authenticated by any key (`auth_method != "session"`) to the mint route gets
+   `403 key_cannot_make_keys`. Same for `POST /admin/api/admin-keys` when the caller is a management
+   key. (Existing service-account admin keys keep their current behaviour; changing them is a separate
+   decision.)
+2. **Always for yourself.** The mint route takes no person id. The key's subject is the signed-in
+   person.
+3. **Two access levels.** `manage`: every operation the person can do in the dashboard. `read`: only
+   `GET`/`HEAD`; any other method gets `403 read_only_key`, checked once in the authenticator, not per
+   route. Per-area scopes (Stripe/OpenRouter "custom") are deferred until someone needs one.
+4. **Expiry is required and fixed.** Default 90 days, maximum 366, chosen at creation (GitHub's org
+   maximum). Rotation is "make a new key, revoke the old one".
+5. **Control plane only.** The data plane (`/v1/...`) accepts App keys only, as today. A management key
+   sent to `/v1` is refused with a message that says to use an App key.
+6. **Step-up does not ask a key.** `step_up.py` already treats a key as its own proof. A management key
+   can therefore do the owner's risky actions if its person is the owner. This is the owner's explicit
+   ask ("everything through an API key"); the protection is rule 1 (only a fresh browser sign-in makes
+   one) plus expiry and revocation.
+7. **Audit names the person and the key.** The audit actor is the person; the label reads
+   "Ada · key build-agent" and the metadata carries the credential id, so Activity → Changes shows
+   which key acted.
+8. **Shown once.** The secret is in the create response only, like every Azizam key.
+
+## Slices
+
+1. **Mint, use, revoke (admin API).** `POST /me/api/management-keys` (session only, step-up),
+   `GET /me/api/management-keys` (the person's own, no secrets), `DELETE /me/api/management-keys/{id}`.
+   The authenticator enforces `read` and expiry and adds the key label to the audit actor; the two mint
+   routes refuse keys. Acceptance test, through HTTP: a management key made by an App's accountable
+   person creates a Service App, issues its runtime key, rotates it and revokes it; the same calls with
+   an admin key still answer `not_your_app`; a read key's write answers `read_only_key`; an expired key
+   answers 401; a key whose person lost the admin role answers 403; a key cannot make a key.
+2. **The member API.** `/me/api/...` routes accept a management key as the person
+   (`_require_user_session` resolves a bearer management key to the person). A member with no admin
+   role gets headless access to their own Apps, keys, Library and receipts. The origin/CSRF check stays
+   session-only, as `_require_user_action_header` already notes.
+3. **Coverage guarantee.** A test in the style of `tests/test_step_up_coverage.py` lists every
+   `/admin/api` and `/me/api` route the app serves and fails when a route neither accepts a management
+   key nor is listed as session-only with a reason (today: `/setup/first-app`, the sign-in and logout
+   routes, the two mint routes). This turns "everything by API key" into a CI fact.
+4. **Dashboard.** Account → Management keys: name, access (Manage / Read only), expiry, shown-once
+   secret, list with last used, revoke. The owner sees everyone's management keys on Keys and can
+   revoke any.
+
+## Expect it to work because
+
+The authenticator already resolves a control-plane credential to an actor without looking at the key
+format, and every admin permission check reads only `actor_kind`, `audit_actor_id` and `roles`.
+A `subject_kind = "user"` row therefore yields the same actor as that person's browser session,
+minus `session_id` and `authenticated_at`. The likeliest-wrong assumption is that some route treats
+"actor_kind user" as "browser session" and breaks on a missing session. Checked on 2026-12-18: the code
+that branches on the session reads `auth_method` (`admin_api.py:1324` origin check, `provider_admin.py:1388`,
+`proxy.py` step-up, `/setup/first-app`, logout), and each of those either skips keys on purpose or is
+session-only by design. Writers pass `session=actor.browser_session`, which is `None` for any key and
+already accepted (admin keys use that path today). Slice 1's acceptance test runs the agent's exact
+failing sequence through HTTP, so the claim is proven on the real routes, not by reading.
+
+## Open
+
+- Should existing service-account admin keys keep the power to make admin keys? (Rule 1 leaves them
+  as they are.)
+- Per-area scopes: only when a real caller needs less than `manage` and more than `read`.
