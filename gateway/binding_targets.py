@@ -53,6 +53,13 @@ def check_graph_targets(*, field: str, kind: str, value: Any, at: tuple[PathPart
                 errors.add(here, "type_mismatch", "an input's targets must be a list")
                 continue
             for index, mapping in enumerate(targets):
+                if isinstance(mapping, Mapping):
+                    if "fallback_input" in mapping and (index or not isinstance(mapping["fallback_input"], str)
+                            or inputs is None or mapping["fallback_input"] not in inputs):
+                        errors.add(here + (index,), "reference_unknown", "fallback_input must name an input on the first mapping")
+                    if "option" in mapping or "sub_input" in mapping:
+                        if not all(isinstance(mapping.get(k), str) and mapping[k] for k in ("option", "sub_input", "input")):
+                            errors.add(here + (index,), "mapping_incomplete", "a dynamic option needs an input, option and sub_input")
                 _check_graph_mapping(mapping, here + (index,), template, written, errors)
     elif kind == "target":
         problem = _node_problem(template, value)

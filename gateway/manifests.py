@@ -880,7 +880,14 @@ def bind_backend_request(
     ignored: dict[str, str] = {}
 
     specs = manifest.get("inputs")
-    for input_name, value in accepted_inputs.items():
+    # Selecting a dynamic branch removes the inactive widgets. Apply its selector last,
+    # regardless of the order of fields in the caller's JSON.
+    def switches_branch(name):
+        targets = binding_map.get(name)
+        return isinstance(targets, list) and any(isinstance(t, dict) and "option" in t for t in targets)
+
+    for input_name in sorted(accepted_inputs, key=switches_branch):
+        value = accepted_inputs[input_name]
         spec = specs.get(input_name) if isinstance(specs, Mapping) else None
         if spec is not None and spec.get("type") != "asset" and media_bearing(spec):
             # A scalar asset reaches here as the name its route gave the uploaded file. No route resolves the references
@@ -1103,6 +1110,16 @@ def _apply_mapping(request: dict[str, Any], mapping: dict[str, Any], value: Any,
                 if kind is not None:
                     from gateway.engine_protocol.node_graph import make_node  # the adapter owns the node envelope
                     node.update(make_node(kind, inputs))
+        if "option" in mapping:
+            # A dynamic option owns a nested widget. Switch branches only on an explicit value.
+            if not all(isinstance(mapping.get(k), str) and mapping[k] for k in ("option", "sub_input")):
+                raise refusal(at, "mapping_incomplete", "an option needs a sub_input")
+            inputs[input_name] = mapping["option"]
+            prefix = input_name + "."
+            for key in list(inputs):
+                if key.startswith(prefix):
+                    del inputs[key]
+            input_name = prefix + mapping["sub_input"]
         inputs[input_name] = value
         return
 

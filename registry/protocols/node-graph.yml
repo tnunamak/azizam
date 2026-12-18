@@ -29,6 +29,11 @@ binding_fields:
   selectors: {kind: selectors}
   graph_roles: {kind: graph_roles}
   requires: {kind: requirements}
+  preview_nodes: {kind: target_list}
+  preview_inputs: {kind: input_list}
+  preview_type: {kind: text}
+  preview_slot: {kind: text}
+  preview_key: {kind: text}
   edge_only_inputs: {kind: input_list}
   route_bound_inputs: {kind: input_list}
   mask_to_source_alpha: {kind: boolean}

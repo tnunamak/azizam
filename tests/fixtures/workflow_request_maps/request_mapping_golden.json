@@ -27,6 +27,195 @@
         "field": "seed",
         "in": "body"
       }
+    ],
+    [
+      "plan",
+      {
+        "field": "plan",
+        "in": "extension"
+      }
+    ],
+    [
+      "abc",
+      {
+        "field": "abc",
+        "in": "extension"
+      }
+    ],
+    [
+      "music_seed",
+      {
+        "field": "music_seed",
+        "in": "extension"
+      }
+    ],
+    [
+      "render_seed",
+      {
+        "field": "render_seed",
+        "in": "extension"
+      }
+    ],
+    [
+      "max_abc_tokens",
+      {
+        "field": "max_abc_tokens",
+        "in": "extension"
+      }
+    ],
+    [
+      "plan_temperature",
+      {
+        "field": "plan_temperature",
+        "in": "extension"
+      }
+    ],
+    [
+      "plan_top_k",
+      {
+        "field": "plan_top_k",
+        "in": "extension"
+      }
+    ],
+    [
+      "plan_top_p",
+      {
+        "field": "plan_top_p",
+        "in": "extension"
+      }
+    ],
+    [
+      "plan_repetition_penalty",
+      {
+        "field": "plan_repetition_penalty",
+        "in": "extension"
+      }
+    ],
+    [
+      "plan_penalty_window",
+      {
+        "field": "plan_penalty_window",
+        "in": "extension"
+      }
+    ],
+    [
+      "abc_temperature",
+      {
+        "field": "abc_temperature",
+        "in": "extension"
+      }
+    ],
+    [
+      "abc_top_k",
+      {
+        "field": "abc_top_k",
+        "in": "extension"
+      }
+    ],
+    [
+      "abc_top_p",
+      {
+        "field": "abc_top_p",
+        "in": "extension"
+      }
+    ],
+    [
+      "abc_repetition_penalty",
+      {
+        "field": "abc_repetition_penalty",
+        "in": "extension"
+      }
+    ],
+    [
+      "abc_penalty_window",
+      {
+        "field": "abc_penalty_window",
+        "in": "extension"
+      }
+    ],
+    [
+      "music_temperature",
+      {
+        "field": "music_temperature",
+        "in": "extension"
+      }
+    ],
+    [
+      "music_top_k",
+      {
+        "field": "music_top_k",
+        "in": "extension"
+      }
+    ],
+    [
+      "music_top_p",
+      {
+        "field": "music_top_p",
+        "in": "extension"
+      }
+    ],
+    [
+      "music_repetition_penalty",
+      {
+        "field": "music_repetition_penalty",
+        "in": "extension"
+      }
+    ],
+    [
+      "music_penalty_window",
+      {
+        "field": "music_penalty_window",
+        "in": "extension"
+      }
+    ],
+    [
+      "composition_depth",
+      {
+        "field": "composition_depth",
+        "in": "extension"
+      }
+    ],
+    [
+      "music_depth",
+      {
+        "field": "music_depth",
+        "in": "extension"
+      }
+    ],
+    [
+      "steps",
+      {
+        "field": "steps",
+        "in": "extension"
+      }
+    ],
+    [
+      "cfg",
+      {
+        "field": "cfg",
+        "in": "extension"
+      }
+    ],
+    [
+      "denoise",
+      {
+        "field": "denoise",
+        "in": "extension"
+      }
+    ],
+    [
+      "sampler_name",
+      {
+        "field": "sampler_name",
+        "in": "extension"
+      }
+    ],
+    [
+      "scheduler",
+      {
+        "field": "scheduler",
+        "in": "extension"
+      }
     ]
   ],
   "audio.generate.ace-music-v1-flash sync": [
@@ -56,6 +245,195 @@
       {
         "field": "seed",
         "in": "body"
+      }
+    ],
+    [
+      "plan",
+      {
+        "field": "plan",
+        "in": "extension"
+      }
+    ],
+    [
+      "abc",
+      {
+        "field": "abc",
+        "in": "extension"
+      }
+    ],
+    [
+      "music_seed",
+      {
+        "field": "music_seed",
+        "in": "extension"
+      }
+    ],
+    [
+      "render_seed",
+      {
+        "field": "render_seed",
+        "in": "extension"
+      }
+    ],
+    [
+      "max_abc_tokens",
+      {
+        "field": "max_abc_tokens",
+        "in": "extension"
+      }
+    ],
+    [
+      "plan_temperature",
+      {
+        "field": "plan_temperature",
+        "in": "extension"
+      }
+    ],
+    [
+      "plan_top_k",
+      {
+        "field": "plan_top_k",
+        "in": "extension"
+      }
+    ],
+    [
+      "plan_top_p",
+      {
+        "field": "plan_top_p",
+        "in": "extension"
+      }
+    ],
+    [
+      "plan_repetition_penalty",
+      {
+        "field": "plan_repetition_penalty",
+        "in": "extension"
+      }
+    ],
+    [
+      "plan_penalty_window",
+      {
+        "field": "plan_penalty_window",
+        "in": "extension"
+      }
+    ],
+    [
+      "abc_temperature",
+      {
+        "field": "abc_temperature",
+        "in": "extension"
+      }
+    ],
+    [
+      "abc_top_k",
+      {
+        "field": "abc_top_k",
+        "in": "extension"
+      }
+    ],
+    [
+      "abc_top_p",
+      {
+        "field": "abc_top_p",
+        "in": "extension"
+      }
+    ],
+    [
+      "abc_repetition_penalty",
+      {
+        "field": "abc_repetition_penalty",
+        "in": "extension"
+      }
+    ],
+    [
+      "abc_penalty_window",
+      {
+        "field": "abc_penalty_window",
+        "in": "extension"
+      }
+    ],
+    [
+      "music_temperature",
+      {
+        "field": "music_temperature",
+        "in": "extension"
+      }
+    ],
+    [
+      "music_top_k",
+      {
+        "field": "music_top_k",
+        "in": "extension"
+      }
+    ],
+    [
+      "music_top_p",
+      {
+        "field": "music_top_p",
+        "in": "extension"
+      }
+    ],
+    [
+      "music_repetition_penalty",
+      {
+        "field": "music_repetition_penalty",
+        "in": "extension"
+      }
+    ],
+    [
+      "music_penalty_window",
+      {
+        "field": "music_penalty_window",
+        "in": "extension"
+      }
+    ],
+    [
+      "composition_depth",
+      {
+        "field": "composition_depth",
+        "in": "extension"
+      }
+    ],
+    [
+      "music_depth",
+      {
+        "field": "music_depth",
+        "in": "extension"
+      }
+    ],
+    [
+      "steps",
+      {
+        "field": "steps",
+        "in": "extension"
+      }
+    ],
+    [
+      "cfg",
+      {
+        "field": "cfg",
+        "in": "extension"
+      }
+    ],
+    [
+      "denoise",
+      {
+        "field": "denoise",
+        "in": "extension"
+      }
+    ],
+    [
+      "sampler_name",
+      {
+        "field": "sampler_name",
+        "in": "extension"
+      }
+    ],
+    [
+      "scheduler",
+      {
+        "field": "scheduler",
+        "in": "extension"
       }
     ]
   ],

@@ -30394,6 +30394,7 @@ class _PreparedAudioGeneration:
     polls: int = 0
     record_lifecycle = False
     publication_started: bool = False
+    preview: bool = False
     body: Mapping[str, Any] = dataclasses.field(init=False)
     job_id: str = dataclasses.field(init=False)
     content: bytes = dataclasses.field(init=False)
@@ -30534,6 +30535,15 @@ class _PreparedAudioGeneration:
     async def results(self, conn, ref, status, request, context):
         from gateway.engine_protocol.types import AssetRef, AssetsResult, ResultBundle
         job, history = status.record
+        if self.preview:
+            from gateway.engine_protocol.types import JsonResult
+            try:
+                document = audio_graph.preview_result(self.graph_binding, job, self.seed_val, self.duration_value,
+                                                      len(history.raw or b""), context.limits)
+            except ValueError as exc:
+                raise _audio_wire_error("Invalid or missing workflow preview") from exc
+            self.assets = []
+            return ResultBundle({"preview": JsonResult(document)})
         try:
             picked = self.graph_adapter.collect(job, self.graph_binding, self.manifest.get("outputs") or {},
                                                 limits=context.limits, history_bytes=len(history.raw or b""))
@@ -30615,6 +30625,9 @@ class _PreparedAudioGeneration:
     async def deliver(self, bundle):
         if bundle is not None and self.spill_result is not None:
             await asyncio.to_thread(self._release_copied_spill)
+        if self.preview:
+            return Response(content=bundle.results["preview"].raw, media_type="application/json",
+                            headers={"X-Audio-Model": self.workflow_name, "Cache-Control": "no-store"})
         if not self.store_full:
             if media_delivery.current_mode() == provenance.METADATA_NONE:
                 self.content = await asyncio.to_thread(media_delivery.deliver_bytes, self.content, self.suffix, provenance.METADATA_NONE)
@@ -30789,6 +30802,13 @@ async def proxy_audio_generate(
         return openai_error_response(f"Workflow binding for {workflow_name} does not fit its graph",
                                      status_code=500, error_type="api_error")
 
+    preview = not store_full and getattr(request, "headers", {}).get("accept") == audio_graph.PREVIEW_MEDIA_TYPE
+    if preview:
+        try:
+            workflow = audio_graph.preview_graph(graph_binding, workflow)
+        except ValueError as exc:
+            return openai_error_response(str(exc), param="Accept")
+
     # Service state comes after every body check (the inputs, the text budget and the graph compile), so a bad body is a
     # 400 whatever the service is doing (CODE_TO_DATA_S7_PARITY.md 6.4).
     admission = _graph_media_admission(intents.require_admission(), auth_context=auth_context)
@@ -30816,7 +30836,7 @@ async def proxy_audio_generate(
             if admission is not None:
                 return admission
             prepared = _PreparedAudioGeneration(
-                graph=graph, graph_adapter=adapter, workflow=workflow, graph_binding=graph_binding, manifest=manifest,
+                graph=graph, graph_adapter=adapter, workflow=workflow, graph_binding=graph_binding, manifest=manifest, preview=preview,
                 workflow_cfg=workflow_cfg, model=model, workflow_name=workflow_name, workflow_id=workflow_id,
                 audio_type=audio_type, duration_value=duration_value, seed_val=seed_val, headers=headers,
                 auth_context=auth_context, receipt=receipt, store_full=store_full, spill_output=spill_output)

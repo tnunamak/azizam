@@ -397,6 +397,14 @@ def compile_workflow(manifest: Mapping[str, Any], binding: str, template: Mappin
     supplied = {name: spec["default"] for name, spec in graph_manifest["inputs"].items()
                 if "default" in spec and name not in inputs}
     supplied.update(inputs)
+    # One request seed can drive several independent stages until the caller overrides one.
+    mappings = selected.get("map", {}) if isinstance(selected, Mapping) else {}
+    for name, targets in mappings.items():
+        if (name not in supplied and isinstance(targets, list) and targets
+                and isinstance(targets[0], Mapping) and "fallback_input" in targets[0]):
+            source = targets[0]["fallback_input"]
+            if source in inputs:
+                supplied[name] = inputs[source]
     checked = validate_inputs(graph_manifest, supplied)
     if checked.rejected:
         name = next(iter(checked.rejected))
@@ -408,6 +416,12 @@ def compile_workflow(manifest: Mapping[str, Any], binding: str, template: Mappin
         name = next(iter(bound.ignored_inputs))
         raise InputRefused(f"{name} has no effect: {bound.ignored_inputs[name]}", param=name)
     graph = bound.request
+    for name in inputs:
+        for target in mappings.get(name, []):
+            # An explicit setting for a branch that another input switched off is a caller error.
+            if "node" in target and "input" in target and "chain" not in target:
+                if target["input"] not in graph[str(target["node"])]["inputs"]:
+                    raise InputRefused(f"{name} is inactive with the selected option", param=name)
     graph.pop("_meta", None)
     return graph
 

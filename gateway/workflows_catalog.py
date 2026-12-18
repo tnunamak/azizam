@@ -400,6 +400,11 @@ def _example_body(
     mapping: Mapping[str, Mapping[str, Any]],
     model: str | None = None,
 ) -> dict[str, Any]:
+    # A preview supplies real intermediate values. Dummy text in their place can
+    # disable generation or be unparseable. Show the ordinary first request.
+    if any(block.get("preview_inputs") for block in record.contract.get("bindings", {}).values()):
+        inputs = [item for item in inputs if item.get("required") or "default" in item
+                  or mapping.get(item.get("name"), {}).get("in") != "extension"]
     values = _example_values(inputs)
     body: dict[str, Any] = {}
     if model:
