@@ -11622,6 +11622,12 @@ async def _fetch_media_url(
     )
 
 
+async def _mcp_fetch_url(request: Request, auth: Any, url: str) -> tuple[bytes, str]:
+    """A public URL given as an MCP file input, fetched with the same guards the HTTP media routes use."""
+    fetched = await _fetch_media_url(url, auth if isinstance(auth, AuthContext) else None, request=request)
+    return fetched.data, fetched.content_type
+
+
 _media_input_ledgers: dict[Path, media_input_leases.MediaInputLedger] = {}
 
 
@@ -17224,6 +17230,7 @@ def _mount_mcp(app: FastAPI) -> None:
             visible=lambda _request, auth, entry: isinstance(auth, AuthContext) and _category_entry_visible(auth, entry),
             store_asset=_mcp_store_asset,
             read_asset=_mcp_read_asset,
+            fetch_url=_mcp_fetch_url,
             read_preview_asset=lambda request, auth, asset_id: _mcp_read_asset(
                 request, auth, asset_id, max_bytes=mcp_server.MCP_PREVIEW_SOURCE_MAX_BYTES),
             public_base_url=lambda request: _public_base_url(request),
