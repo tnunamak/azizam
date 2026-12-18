@@ -20587,6 +20587,14 @@ async def setup_claim_admin_key(request: Request):
             claim_error="That key is not an admin key.",
             status_code=400,
         )
+    if subject_kind == "user":
+        # A person's management key is for the API, within its own access: a browser session from it would
+        # escape its read limit and could make more keys (docs/design/HEADLESS_MANAGEMENT_KEYS.md).
+        return await _setup_page_response(
+            request,
+            claim_error="A management key cannot open the browser. Sign in instead.",
+            status_code=403,
+        )
     role_names = admin_store.effective_admin_roles(
         subject_kind, subject_id, path=ADMIN_STORE.path,
     )

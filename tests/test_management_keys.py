@@ -189,3 +189,56 @@ def test_a_management_key_is_no_model_key(db):
 
     owner = _person(db, "ada@example.test")
     assert runtime_identity_for_app_credential_hash(hash_api_key(_management_key(db, owner)), path=db) is None
+
+
+def test_a_person_key_without_management_access_is_refused_not_unlimited(db):
+    owner = _person(db, "ada@example.test")
+    key = generate_admin_api_key()
+    admin_store.create_credential_hash(subject_kind="user", subject_id=owner["id"], hash=hash_api_key(key),
+                                       prefix=key[:18], display_name="no access", scopes=[], created_by=owner["id"],
+                                       path=db)
+    response = _client(db).get("/admin/api/apps", headers=_bearer(key))
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "not_a_management_key"
+
+
+# Through the real gateway app: the routes, their middleware and the setup page.
+from tests.test_signin_who_can_enter import OWNER, gateway, signed_in  # noqa: E402,F401  (gateway is a fixture)
+
+
+def _gateway_management_key(g, access: str) -> str:
+    client, response = signed_in(g, sub="owner", email=OWNER)
+    assert response.status_code == 302, response.text
+    client.close()
+    return _management_key(g.path, g.user(OWNER), access=access)
+
+
+@pytest.mark.parametrize("access", ["manage", "read"])
+def test_a_management_key_cannot_claim_a_browser_session(gateway, access):
+    key = _gateway_management_key(gateway, access)
+    client = gateway.client()
+    response = client.post("/setup/claim", data={"admin_key": key}, follow_redirects=False)
+    assert response.status_code == 403
+    assert "opx_admin_session" not in response.headers.get("set-cookie", "")
+    assert client.get("/admin/api/session").json().get("authenticated") is not True
+
+
+def test_a_read_key_cannot_fetch_an_invite_join_link(gateway):
+    key = _gateway_management_key(gateway, "read")
+    response = gateway.client().get("/admin/api/invites/any-link/link", headers=_bearer(key))
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "read_only_key"
+
+
+def test_a_management_key_cannot_make_a_key_through_the_persons_own_route(gateway):
+    key = _gateway_management_key(gateway, "manage")
+    response = gateway.client().post("/me/api/management-keys", json={"name": "more", "access": "manage"},
+                                     headers=_bearer(key))
+    assert response.status_code in (401, 403), response.text
+    assert "api_key" not in response.text
+
+
+def test_a_management_key_is_refused_as_a_model_key(gateway):
+    key = _gateway_management_key(gateway, "manage")
+    response = gateway.client().get("/v1/models", headers=_bearer(key))
+    assert response.status_code in (401, 403), response.text

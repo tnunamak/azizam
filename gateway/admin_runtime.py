@@ -13,6 +13,8 @@ It intentionally keeps two planes separate:
 
 from __future__ import annotations
 
+import re
+
 import copy
 import ipaddress
 from dataclasses import dataclass, replace
@@ -67,6 +69,8 @@ ADMIN_KEY_CREATABLE_ROLES = frozenset({"owner", "admin"})
 # A management key acts as the person who made it, at one of these levels (docs/design/HEADLESS_MANAGEMENT_KEYS.md).
 MANAGEMENT_KEY_ACCESS = ("manage", "read")
 _READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+# Reads that hand out a secret: a read key may not call them (an invite's join link).
+_READ_KEY_REFUSED_PATHS = (re.compile(r"^/admin/api/invites/[^/]+/link$"),)
 _ROLE_RANK = {"admin": 1, "superadmin": 2, "owner": 3}
 LOCAL_ADMIN_KEY_ISSUER = "local-admin-key"
 # The name the media admission revision goes by in the overrides view (``revisions``); the setting itself is a
@@ -2394,11 +2398,15 @@ class AdminAuthenticator:
         if credential.get("subject_kind") == "user":
             scopes = credential.get("scopes") or ()
             key_access = next((level for level in MANAGEMENT_KEY_ACCESS if level in scopes), None)
-            if key_access == "read" and request.method not in _READ_METHODS:
+            if key_access is None:
+                # A person's key always carries its access; one without it is refused, never unlimited.
+                raise AdminAuthError("this key has no management access", status_code=status.HTTP_403_FORBIDDEN,
+                                     code="not_a_management_key")
+            if key_access == "read" and (request.method not in _READ_METHODS
+                                         or any(p.match(request.url.path) for p in _READ_KEY_REFUSED_PATHS)):
                 raise AdminAuthError("this management key can only read", status_code=status.HTTP_403_FORBIDDEN,
                                      code="read_only_key")
-            if key_access is not None:
-                label = f"{label or credential['subject_id']} · key {credential.get('display_name') or credential.get('prefix')}"
+            label = f"{label or credential['subject_id']} · key {credential.get('display_name') or credential.get('prefix')}"
         return AdminContext(
             subject=str(credential["subject_id"]),
             actor_kind=str(credential["subject_kind"]),
