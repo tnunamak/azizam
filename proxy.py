@@ -35246,6 +35246,9 @@ def _prepare_resolved_openai_request(
 ) -> tuple[Response | None, Mapping[str, Any], bytes | None]:
     """Apply only the transforms attached to the resolved service and model."""
     prepared = copy.deepcopy(dict(body))
+    # Callers must not pick an adapter; only an operator's model row may (its overlay sets `lora`
+    # below). Dropping it here, before any transform, keeps that true for every local record.
+    prepared.pop("lora", None)
     if target is None:
         return None, prepared, None
     source = runtime_config if runtime_config is not None else config
