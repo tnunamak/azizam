@@ -26,7 +26,7 @@ per model):
 * ``run``: start a workflow or an OpenAI-style media operation. Returns
   the result, or a job id when the work outlives ``wait_seconds``.
 * ``job``: poll, wait for, or cancel a job; fetches the result.
-* ``view_asset``: view a reduced preview of one of the caller's image assets,
+* ``view_asset``: view a reduced preview of one of the caller's image or video assets,
   optionally cropped in original pixel coordinates.
 * ``stt_measurement`` (when wired): owner long-audio settings and measurement jobs.
 * ``rename_app`` and ``rename_key``: give one of the signed-in person's own Apps or keys a new name. They
@@ -42,7 +42,7 @@ the core cannot do returns an explicit tool error.
 """
 from __future__ import annotations
 
-from gateway import run_tag
+from gateway import off_loop_spawn, run_tag
 from gateway.media_jobs import ERROR_FIELDS, PHASE_FIELDS, is_terminal
 
 import asyncio
@@ -51,7 +51,11 @@ import binascii
 import copy
 import io
 import json
+import os
 import re
+import shutil
+import subprocess
+import tempfile
 import time
 import warnings
 from dataclasses import dataclass
@@ -116,6 +120,11 @@ MCP_PREVIEW_MAX_BYTES = 192 * 1024
 MCP_PREVIEW_TOTAL_IMAGE_BYTES = 512 * 1024
 MCP_PREVIEW_MAX_COUNT = 4
 MCP_PREVIEW_MAX_CANDIDATES = 8
+MCP_VIDEO_SOURCE_MAX_BYTES = 256 * 1024 * 1024
+MCP_VIDEO_FRAME_COUNT = 6
+MCP_VIDEO_SHEET_COLUMNS = 3
+MCP_VIDEO_FRAME_WIDTH = 256
+MCP_VIDEO_COMMAND_TIMEOUT_SECONDS = 20
 
 @dataclass(frozen=True)
 class McpTarget:
@@ -489,21 +498,23 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "view_asset",
-        "title": "View an image asset",
+        "title": "View an image or video asset",
         "description": (
-            "View a reduced preview of an image asset from an earlier result. Pass its asset_id, never a URL. "
-            "An optional crop is [left, top, right, bottom] in original pixels; right and bottom are exclusive. "
+            "View a reduced preview of an image or video asset from an earlier result. Pass its asset_id, never a URL. "
+            "For an image, an optional crop is [left, top, right, bottom] in original pixels; right and bottom are exclusive. "
+            "For a video (up to 256 MiB; crop is refused), the preview is one contact sheet of 6 evenly spaced frames, "
+            "and the text gives each frame's time in seconds with the video's duration and size. "
             "The preview is limited to 768 pixels per side and 192 KiB."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "asset_id": {"type": "string", "minLength": 68, "maxLength": 68,
-                             "pattern": "^img_[0-9a-f]{64}$",
-                             "description": "Image asset id returned by this gateway."},
+                             "pattern": "^(img|vid)_[0-9a-f]{64}$",
+                             "description": "Image or video asset id returned by this gateway."},
                 "crop": {"type": "array", "minItems": 4, "maxItems": 4,
                          "items": {"type": "integer", "minimum": 0},
-                         "description": "Optional [left, top, right, bottom] box in original pixels; right and bottom are exclusive."},
+                         "description": "Images only: optional [left, top, right, bottom] box in original pixels; right and bottom are exclusive."},
             },
             "required": ["asset_id"],
             "additionalProperties": False,
@@ -727,6 +738,81 @@ def _view_asset_crop(value: Any) -> tuple[int, int, int, int] | None:
     return left, top, right, bottom
 
 
+async def _run_video_command(argv: list[str]) -> str:
+    """Run ffmpeg or ffprobe off the event loop under a hard timeout; return stdout."""
+    try:
+        done = await off_loop_spawn.run(argv, capture_output=True, text=True,
+                                        timeout=MCP_VIDEO_COMMAND_TIMEOUT_SECONDS, check=False)
+    except FileNotFoundError:
+        raise CallError("video previews need ffmpeg, which is not installed on this gateway") from None
+    except subprocess.TimeoutExpired:
+        raise CallError("the video took too long to read for a preview") from None
+    if done.returncode != 0:
+        raise CallError("the video could not be read for a preview")
+    return done.stdout
+
+
+def _video_frame_times(duration: float) -> list[float]:
+    count = MCP_VIDEO_FRAME_COUNT
+    return [round(duration * (2 * index + 1) / (2 * count), 3) for index in range(count)]
+
+
+def _tile_video_frames(frames: list[bytes]) -> bytes:
+    images = []
+    try:
+        for raw in frames:
+            images.append(Image.open(io.BytesIO(raw)).convert("RGB"))
+        cell_w = max(image.width for image in images)
+        cell_h = max(image.height for image in images)
+        columns = MCP_VIDEO_SHEET_COLUMNS
+        rows = -(-len(images) // columns)
+        sheet = Image.new("RGB", (cell_w * columns, cell_h * rows), (0, 0, 0))
+        for index, image in enumerate(images):
+            sheet.paste(image, ((index % columns) * cell_w, (index // columns) * cell_h))
+        output = io.BytesIO()
+        sheet.save(output, format="PNG")
+        return output.getvalue()
+    finally:
+        for image in images:
+            image.close()
+
+
+async def _video_contact_sheet(raw: bytes) -> tuple[bytes, float, list[float]]:
+    """A PNG contact sheet of evenly spaced frames, the video's duration, and each frame's time."""
+    workdir = await asyncio.to_thread(tempfile.mkdtemp, prefix="mcp-video-")
+    try:
+        source = os.path.join(workdir, "source")
+        await asyncio.to_thread(Path(source).write_bytes, raw)
+        probe = await _run_video_command(["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                                          "-of", "json", source])
+        try:
+            duration = float(json.loads(probe)["format"]["duration"])
+        except (ValueError, KeyError, TypeError):
+            duration = 0.0
+        if not duration > 0 or duration == float("inf"):
+            raise CallError("the video has no readable duration")
+        times = _video_frame_times(duration)
+
+        async def grab(index: int, at: float) -> bytes | None:
+            target = os.path.join(workdir, f"frame{index}.png")
+            try:
+                await _run_video_command(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-ss", str(at),
+                                          "-i", source, "-frames:v", "1",
+                                          "-vf", f"scale={MCP_VIDEO_FRAME_WIDTH}:-2", target])
+                return await asyncio.to_thread(Path(target).read_bytes)
+            except (CallError, OSError):
+                return None
+
+        grabbed = await asyncio.gather(*(grab(index, at) for index, at in enumerate(times)))
+        kept = [(at, frame) for at, frame in zip(times, grabbed) if frame]
+        if not kept:
+            raise CallError("no frame could be read from the video")
+        sheet = await asyncio.to_thread(_tile_video_frames, [frame for _, frame in kept])
+        return sheet, duration, [at for at, _ in kept]
+    finally:
+        await asyncio.to_thread(shutil.rmtree, workdir, True)
+
+
 async def _view_asset(deps: McpDeps, request: Request, auth: Any,
                       args: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, str]]:
     unknown = sorted(set(args) - {"asset_id", "crop"})
@@ -734,8 +820,11 @@ async def _view_asset(deps: McpDeps, request: Request, auth: Any,
         raise CallError(f"unknown argument {unknown[0]!r}")
     asset_id = args.get("asset_id")
     if (not isinstance(asset_id, str) or len(asset_id) != 68
-            or asset_id_in(asset_id) != asset_id or not asset_id.startswith("img_")):
-        raise CallError("`asset_id` must be an image asset id returned by this gateway")
+            or asset_id_in(asset_id) != asset_id or not asset_id.startswith(("img_", "vid_"))):
+        raise CallError("`asset_id` must be an image or video asset id returned by this gateway")
+    is_video = asset_id.startswith("vid_")
+    if is_video and args.get("crop") is not None:
+        raise CallError("`crop` applies to images only; a video preview is a contact sheet of its frames")
     crop = _view_asset_crop(args.get("crop"))
     if deps.read_preview_asset is None:
         raise CallError("bounded image previews are unavailable on this gateway")
@@ -743,11 +832,18 @@ async def _view_asset(deps: McpDeps, request: Request, auth: Any,
         raw = await asyncio.to_thread(deps.read_preview_asset, request, auth, asset_id)
     except Exception:  # noqa: BLE001 - don't disclose asset store details.
         raw = None
-    if not isinstance(raw, bytes):
-        raise CallError("the image is missing, unavailable to this caller, or too large to preview")
-    preview = await asyncio.to_thread(_reduced_image_preview, raw, "image/*", crop)
+    kind = "video" if is_video else "image"
+    if not isinstance(raw, bytes) or (is_video and len(raw) > MCP_VIDEO_SOURCE_MAX_BYTES):
+        raise CallError(f"the {kind} is missing, unavailable to this caller, or too large to preview")
+    video_info: dict[str, Any] | None = None
+    if is_video:
+        sheet, duration, times = await _video_contact_sheet(raw)
+        video_info = {"duration_seconds": round(duration, 3), "size_bytes": len(raw), "frame_times_seconds": times}
+        preview = await asyncio.to_thread(_reduced_image_preview, sheet, "image/png")
+    else:
+        preview = await asyncio.to_thread(_reduced_image_preview, raw, "image/*", crop)
     if preview is None:
-        raise CallError("the image could not be previewed within the supported format and size limits")
+        raise CallError(f"the {kind} could not be previewed within the supported format and size limits")
     payload: dict[str, Any] = {
         "status": "succeeded",
         "asset_id": asset_id,
@@ -760,6 +856,8 @@ async def _view_asset(deps: McpDeps, request: Request, auth: Any,
             "crop": list(preview.crop) if preview.crop is not None else None,
         },
     }
+    if video_info is not None:
+        payload["video"] = video_info
     block = {"type": "image", "data": base64.b64encode(preview.content).decode("ascii"),
              "mimeType": preview.media_type}
     return payload, block
@@ -1376,13 +1474,13 @@ async def call_tool(deps: McpDeps, request: Request, auth: Any, name: str, args:
         try:
             payload, preview = await _view_asset(deps, request, auth, args)
             return tool_result(payload, version=version, image_previews=[preview],
-                               image_preview_note="Reduced image preview. Crop coordinates refer to original pixels; source bytes are not included in text.")
+                               image_preview_note="Reduced image preview (a video shows a contact sheet of frames at the listed times). Crop coordinates refer to original pixels; source bytes are not included in text.")
         except CallError as exc:
             return tool_result({"status": "error", "error": str(exc), **exc.details},
                                is_error=True, version=version)
         except Exception as exc:  # noqa: BLE001 - never leak a traceback or asset-store detail to the client.
             print(f"[mcp] tool view_asset failed: {type(exc).__name__}: {exc}", flush=True)
-            return tool_result({"status": "error", "error": "the adapter could not preview this image"},
+            return tool_result({"status": "error", "error": "the adapter could not preview this asset"},
                                is_error=True, version=version)
     handler = {"capabilities": tools.capabilities, "run": tools.run, "job": tools.job,
                "rename_app": lambda a: tools.rename("rename_app", a), "rename_key": lambda a: tools.rename("rename_key", a)}[name]

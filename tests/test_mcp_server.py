@@ -1693,3 +1693,90 @@ def test_benchmark_control_does_not_replace_an_active_or_starting_probe():
             await asyncio.gather(*made, return_exceptions=True)
 
     asyncio.run(exercise())
+
+
+# ---- view_asset on a video: one contact sheet of evenly spaced frames ----
+
+def _make_test_video(path, seconds=3):
+    import subprocess
+    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi",
+                    "-i", f"testsrc=duration={seconds}:size=320x180:rate=10", "-pix_fmt", "yuv420p", str(path)],
+                   check=True, timeout=60)
+    return path.read_bytes()
+
+
+@pytest.fixture
+def test_video(tmp_path):
+    import shutil
+    if not (shutil.which("ffmpeg") and shutil.which("ffprobe")):
+        pytest.skip("ffmpeg is not installed")
+    return _make_test_video(tmp_path / "clip.mp4")
+
+
+def test_view_asset_video_returns_one_bounded_contact_sheet_with_frame_times(env, test_video):
+    asset_id = f"vid_{'a' * 64}"
+    env.core.assets[asset_id] = test_video
+    result = call(env, "view_asset", {"asset_id": asset_id})
+    assert not result.get("isError"), result
+    blocks = _image_blocks(result)
+    assert len(blocks) == 1
+    data = base64.b64decode(blocks[0]["data"])
+    assert len(data) <= mcp_server.MCP_PREVIEW_MAX_BYTES
+    with Image.open(io.BytesIO(data)) as image:
+        assert max(image.size) <= mcp_server.MCP_PREVIEW_MAX_SIDE
+    detail = json.loads(result["content"][0]["text"])
+    video = detail["video"]
+    times = video["frame_times_seconds"]
+    assert len(times) == mcp_server.MCP_VIDEO_FRAME_COUNT
+    assert times == sorted(set(times)) and 0 < times[0] and times[-1] < video["duration_seconds"]
+    assert abs(video["duration_seconds"] - 3) < 0.5
+    assert video["size_bytes"] == len(test_video)
+
+
+def test_view_asset_video_refuses_crop_and_oversize(env, test_video, monkeypatch):
+    asset_id = f"vid_{'b' * 64}"
+    env.core.assets[asset_id] = test_video
+    refused = call(env, "view_asset", {"asset_id": asset_id, "crop": [0, 0, 10, 10]})
+    assert refused["isError"] and "images only" in refused["structuredContent"]["error"]
+    monkeypatch.setattr(mcp_server, "MCP_VIDEO_SOURCE_MAX_BYTES", len(test_video) - 1)
+    big = call(env, "view_asset", {"asset_id": asset_id})
+    assert big["isError"] and "too large" in big["structuredContent"]["error"]
+    assert _image_blocks(big) == []
+
+
+def test_view_asset_video_of_another_caller_is_refused_like_an_image():
+    core = Core()
+    deps = McpDeps(authenticate=lambda _request, _path: SimpleNamespace(identity="other"),
+                   call=core.call, catalog=lambda: CATALOG, aliases=lambda: ALIASES,
+                   store_asset=core.store_asset, read_asset=core.read_asset,
+                   read_preview_asset=lambda _request, _auth, _asset_id: None,
+                   public_base_url=lambda _request: "https://gw.test")
+    app = FastAPI()
+    mcp_server.register_mcp_routes(app, deps)
+    client = TestClient(app)
+    asset_id = f"vid_{'c' * 64}"
+    result = client.post("/mcp", headers={**H, "mcp-protocol-version": "2025-11-25"}, json={
+        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": {"name": "view_asset", "arguments": {"asset_id": asset_id}},
+    }).json()["result"]
+    assert result["isError"] is True and _image_blocks(result) == []
+    assert "missing, unavailable to this caller" in result["structuredContent"]["error"]
+    assert asset_id not in json.dumps(result)
+
+
+def test_view_asset_video_without_ffmpeg_or_with_garbage_is_a_clear_error(env, monkeypatch):
+    asset_id = f"vid_{'d' * 64}"
+    env.core.assets[asset_id] = b"not a video"
+    garbage = call(env, "view_asset", {"asset_id": asset_id})
+    assert garbage["isError"] and _image_blocks(garbage) == []
+
+    def missing(*_args, **_kwargs):
+        raise FileNotFoundError("ffprobe")
+
+    monkeypatch.setattr(mcp_server.off_loop_spawn, "run", lambda *a, **k: _raise_async(missing))
+    absent = call(env, "view_asset", {"asset_id": asset_id})
+    assert absent["isError"] and "ffmpeg" in absent["structuredContent"]["error"]
+
+
+async def _raise_async(fn):
+    fn()
