@@ -180,15 +180,14 @@ def test_under_uvloop_a_child_pipe_is_closed_once_and_its_pipes_still_work(monke
     for original, given in handed:
         assert original.closed, "the child's own file was left open for a second close later"
         assert given is not original, "the loop got the child's file, which it would close a second time"
-        # Another thread's file now holds the number the loop used. The loop's later close() must not shut it.
-        sentinel = os.open(os.devnull, os.O_RDONLY)
-        try:
-            os.dup2(sentinel, given.fileno())
-            given.close()
-            os.fstat(given.fileno())
-        finally:
-            os.close(given.fileno())
-            os.close(sentinel)
+        # By now another thread may hold the number the loop used, so the loop's later close() must close
+        # nothing. Watch for a close instead of planting a file on that number: in a busy test process the
+        # number can already belong to someone else, and closing it here would be the very bug under test.
+        closed: list[int] = []
+        monkeypatch.setattr(os, "close", closed.append)
+        given.close()
+        monkeypatch.undo()
+        assert closed == [], "the loop's object closed an fd number it no longer owns"
 
 
 def test_under_asyncio_the_loop_gets_the_child_file_and_closes_it(monkeypatch):
