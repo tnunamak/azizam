@@ -390,38 +390,32 @@ See [REMOTE_ENGINES.md](../design/REMOTE_ENGINES.md) for the design and its test
 
 Some local chat engines accept a top-level request field that selects a
 LoRA adapter, for example `"lora": "jam:1"` (name and scale) or
-`"lora": "none"`. You can offer one adapter as its own model with two edits to
+`"lora": "none"`. You can offer one adapter as its own model with one edit to
 the service record you already have. No code and no second record.
 
-1. **Drop the caller's field on the whole service.** Add this to the record's
-   `config.transforms`:
+**Add an alias row to `config.models`.** It names the plain model as its
+`base_model_id` and sets the trusted value in `policy_overlay`:
 
-   ```json
-   {"kind": "drop-params", "drop": ["lora"]}
-   ```
-
-2. **Add an alias row to `config.models`.** It names the plain model as its
-   `base_model_id` and sets the trusted value in `policy_overlay`:
-
-   ```json
-   {
-     "id": "default-jam",
-     "model_group": "default-jam",
-     "base_model_id": "default",
-     "upstream_model": "<same upstream_model as the plain row>",
-     "activation_model": "<same activation_model as the plain row>",
-     "policy_overlay": [{"kind": "default-params", "set": {"lora": "jam:1"}}]
-   }
-   ```
+```json
+{
+  "id": "default-jam",
+  "model_group": "default-jam",
+  "base_model_id": "default",
+  "upstream_model": "<same upstream_model as the plain row>",
+  "activation_model": "<same activation_model as the plain row>",
+  "policy_overlay": [{"kind": "default-params", "set": {"lora": "jam:1"}}]
+}
+```
 
 Callers then choose the adapter only by choosing the model name.
 
-- **A caller cannot pick the adapter.** A request runs the service's
-  transforms, then the base row's, then the alias row's overlay, each list in
-  order. The drop runs first, so a `lora` sent on either model is removed. The
-  overlay then sets the trusted value on the adapter model. `default-params`
-  never overwrites, so the drop is what keeps a caller from winning: do not
-  remove it.
+- **A caller cannot pick the adapter.** The gateway removes a `lora` sent by a
+  caller before any transform runs, on every local model, whether or not you
+  offer an adapter. A request then runs the service's transforms, then the base
+  row's, then the alias row's overlay, each list in order, and the overlay sets
+  the trusted value on the adapter model. You need no `drop-params` rule for
+  this. A `drop-params` rule for `lora` in `config.transforms` does no harm, but
+  it adds nothing.
 - **One engine, one request at a time.** Plain and adapter requests are two
   models of one record, so they share the record's turn at the engine. The engine
   applies one adapter scale to all its slots, so they must not overlap. The turn
@@ -440,7 +434,6 @@ Callers then choose the adapter only by choosing the model name.
 If you want the adapter model as a second service record instead, point it at
 the same host and port as the plain record. Give it `capabilities` that include
 `chat` and no `lifecycle` block (an absent block is an external engine, which the
-gateway only health-checks). Set its `config.transforms` to `drop-params` for
-`lora`, then `default-params` with the adapter value, in that order. Add the same
-`drop-params` to the plain record. Only the plain record owns the engine's start,
-stop and unload.
+gateway only health-checks). Set its `config.transforms` to one `default-params`
+rule with the adapter value. Only the plain record owns the engine's start, stop
+and unload.

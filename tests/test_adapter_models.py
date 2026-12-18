@@ -1,7 +1,8 @@
-"""An operator offers a LoRA adapter as its own model, as data: one alias row, one drop rule.
+"""An operator offers a LoRA adapter as its own model, as data: one alias row.
 
-The caller never picks the adapter. The service drops any caller `lora`; the alias row's
-overlay then sets the trusted one. Plain and adapter requests share the service's slot.
+The caller never picks the adapter. The gateway drops any caller `lora` before the transforms
+run, so no operator rule is needed; the alias row's overlay then sets the trusted one. Plain
+and adapter requests share the service's slot.
 """
 
 from __future__ import annotations
@@ -21,8 +22,7 @@ from tests.support.config_snapshot import derived_patch
 
 ADAPTER = "jam:1"
 
-# The two additions an operator makes to an existing local chat service record.
-DROP_CALLER_ADAPTER = {"kind": "drop-params", "drop": ["lora"]}
+# The one addition an operator makes to an existing local chat service record.
 ADAPTER_ROW = {
     "id": "default-jam",
     "model_group": "default-jam",
@@ -33,9 +33,9 @@ ADAPTER_ROW = {
 }
 
 
-def _service_config(*, drop: bool = True) -> dict[str, Any]:
+def _service_config(*, transforms: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     return {
-        "transforms": [DROP_CALLER_ADAPTER] if drop else [],
+        "transforms": list(transforms or []),
         "model_policy_schema_version": service_registry.MODEL_POLICY_SCHEMA_VERSION,
         "models": [
             {
@@ -50,8 +50,8 @@ def _service_config(*, drop: bool = True) -> dict[str, Any]:
     }
 
 
-def _prepared(model: str, body_extra: dict[str, Any], *, drop: bool = True) -> dict[str, Any]:
-    runtime = {"backends": {"local": _service_config(drop=drop)}}
+def _prepared(model: str, body_extra: dict[str, Any], *, transforms: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    runtime = {"backends": {"local": _service_config(transforms=transforms)}}
     target = proxy._resolve_request_target(model, runtime_config=runtime)
     assert target is not None
     error, prepared, _ = proxy._prepare_resolved_openai_request(
@@ -80,8 +80,20 @@ def test_a_caller_cannot_choose_the_adapter(model: str, caller_value: Any) -> No
         assert "lora" not in prepared
 
 
-def test_without_the_drop_rule_the_caller_would_win_so_the_rule_is_load_bearing() -> None:
-    assert _prepared("default-jam", {"lora": "other:9"}, drop=False)["lora"] == "other:9"
+def test_a_plain_record_with_no_drop_rule_still_never_sends_a_caller_adapter() -> None:
+    """The gateway drops the caller's `lora` itself; the operator's service has no transforms at all."""
+    assert _service_config()["transforms"] == []
+    assert "lora" not in _prepared("default", {"lora": "nope:1"})
+
+
+def test_the_alias_overlay_still_sets_the_adapter_after_the_callers_value_is_dropped() -> None:
+    assert _prepared("default-jam", {"lora": "nope:1"})["lora"] == ADAPTER
+
+
+def test_an_operator_drop_rule_is_harmless_belt_and_braces() -> None:
+    drop = [{"kind": "drop-params", "drop": ["lora"]}]
+    assert _prepared("default-jam", {"lora": "other:9"}, transforms=drop)["lora"] == ADAPTER
+    assert "lora" not in _prepared("default", {"lora": "other:9"}, transforms=drop)
 
 
 def test_the_registry_accepts_the_alias_row_with_its_overlay() -> None:
@@ -155,11 +167,8 @@ def test_the_chat_route_sends_the_trusted_adapter_whatever_the_caller_asked() ->
     assert "lora" not in plain_request
 
 
-def test_a_second_service_record_with_drop_then_default_also_ends_with_the_trusted_adapter() -> None:
-    """The guide's second-record shape: the transform list runs in order, so drop comes before default."""
-    from gateway.transforms import run_request_pipeline
-
-    specs = [DROP_CALLER_ADAPTER, {"kind": "default-params", "set": {"lora": ADAPTER}}]
+def test_a_second_service_record_with_one_default_rule_ends_with_the_trusted_adapter() -> None:
+    """The guide's second-record shape: its own `default-params` is the only rule it needs."""
+    second = [{"kind": "default-params", "set": {"lora": ADAPTER}}]
     for caller in ({}, {"lora": "other:9"}, {"lora": "none"}):
-        body = run_request_pipeline(specs, {"model": "m", "messages": [], **caller})
-        assert body["lora"] == ADAPTER
+        assert _prepared("default", caller, transforms=second)["lora"] == ADAPTER
