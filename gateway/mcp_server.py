@@ -834,18 +834,17 @@ async def _view_asset(deps: McpDeps, request: Request, auth: Any,
         raw = await asyncio.to_thread(deps.read_preview_asset, request, auth, asset_id)
     except Exception:  # noqa: BLE001 - don't disclose asset store details.
         raw = None
-    kind = "video" if is_video else "image"
     if not isinstance(raw, bytes) or (is_video and len(raw) > MCP_VIDEO_SOURCE_MAX_BYTES):
-        raise CallError(f"the {kind} is missing, unavailable to this caller, or too large to preview")
-    video_info: dict[str, Any] | None = None
+        raise CallError("the asset is missing, unavailable to this caller, or too large to preview")
+    sheet_info: dict[str, Any] | None = None
     if is_video:
         sheet, duration, times = await _video_contact_sheet(raw)
-        video_info = {"duration_seconds": round(duration, 3), "size_bytes": len(raw), "frame_times_seconds": times}
+        sheet_info = {"duration_seconds": round(duration, 3), "size_bytes": len(raw), "frame_times_seconds": times}
         preview = await asyncio.to_thread(_reduced_image_preview, sheet, "image/png")
     else:
         preview = await asyncio.to_thread(_reduced_image_preview, raw, "image/*", crop)
     if preview is None:
-        raise CallError(f"the {kind} could not be previewed within the supported format and size limits")
+        raise CallError("the asset could not be previewed within the supported format and size limits")
     payload: dict[str, Any] = {
         "status": "succeeded",
         "asset_id": asset_id,
@@ -858,8 +857,8 @@ async def _view_asset(deps: McpDeps, request: Request, auth: Any,
             "crop": list(preview.crop) if preview.crop is not None else None,
         },
     }
-    if video_info is not None:
-        payload["video"] = video_info
+    if sheet_info is not None:
+        payload["contact_sheet"] = sheet_info
     block = {"type": "image", "data": base64.b64encode(preview.content).decode("ascii"),
              "mimeType": preview.media_type}
     return payload, block

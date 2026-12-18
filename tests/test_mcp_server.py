@@ -1772,7 +1772,7 @@ def test_view_asset_video_returns_one_bounded_contact_sheet_with_frame_times(env
     with Image.open(io.BytesIO(data)) as image:
         assert max(image.size) <= mcp_server.MCP_PREVIEW_MAX_SIDE
     detail = json.loads(result["content"][0]["text"])
-    video = detail["video"]
+    video = detail["contact_sheet"]
     times = video["frame_times_seconds"]
     assert len(times) == mcp_server.MCP_VIDEO_FRAME_COUNT
     assert times == sorted(set(times)) and 0 < times[0] and times[-1] < video["duration_seconds"]
