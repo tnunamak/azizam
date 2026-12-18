@@ -174,11 +174,11 @@ def test_a_history_that_shows_the_prompt_again_clears_a_streak(monkeypatch):
     assert failed.kind == graph_round.WAIT_EXCEEDED
 
 
-def test_an_orphaned_round_is_the_old_upstream_failure_with_the_old_text():
+def test_an_orphaned_round_is_an_upstream_failure_with_plain_text():
     failed = failure_of(graph_round.RoundFailure(graph_round.ORPHANED, prompt_id="p1"), SimpleNamespace(label="Engine"), None, "binding")
     assert isinstance(failed, RunFailed)
     assert (failed.code, failed.category, failed.upstream_status) == ("upstream_orphaned", "upstream", 502)
-    assert failed.client_message == "orphaned: Engine does not report this prompt_id"
+    assert failed.client_message == "The engine restarted and lost this job. Run it again."
     assert failed.retry_reason is None
 
 
@@ -920,3 +920,10 @@ def test_cancel_during_threaded_pin_withdraws_late_ticket(monkeypatch, tmp_path)
             await asyncio.gather(task, return_exceptions=True)
             store.close()
     asyncio.run(scenario())
+
+
+def test_a_job_the_engine_lost_reads_plainly_and_can_be_run_again():
+    failed = failure_of(graph_round.RoundFailure(graph_round.ORPHANED), SimpleNamespace(label="Engine"), None, "binding")
+    assert (failed.code, failed.upstream_status, failed.retryable) == ("upstream_orphaned", 502, True)
+    assert failed.client_message == "The engine restarted and lost this job. Run it again."
+    assert "prompt_id" not in failed.client_message and "ComfyUI" not in failed.client_message

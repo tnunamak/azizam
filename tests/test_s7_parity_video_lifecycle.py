@@ -89,7 +89,7 @@ def test_video_62_absent_engine_job_is_orphaned(tmp_path):
         assert response.status_code == 200
         body = response.json()
         assert body["status"] == "failed"
-        assert body["error"]["message"] == "orphaned: ComfyUI does not report this prompt_id"
+        assert body["error"]["message"] == "The engine restarted and lost this job. Run it again."
         assert w.engine.calls("GET", "/queue")
     run(tmp_path, exercise)
 

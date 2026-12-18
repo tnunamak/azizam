@@ -3496,6 +3496,24 @@
       "access": "own-account"
     },
     {
+      "handler": "proxy.user_portal_list_management_keys",
+      "method": "GET",
+      "path": "/me/api/management-keys",
+      "access": "own-account"
+    },
+    {
+      "handler": "proxy.user_portal_mint_management_key",
+      "method": "POST",
+      "path": "/me/api/management-keys",
+      "access": "own-account"
+    },
+    {
+      "handler": "proxy.user_portal_revoke_management_key",
+      "method": "DELETE",
+      "path": "/me/api/management-keys/{credential_id}",
+      "access": "own-account"
+    },
+    {
       "handler": "proxy.user_portal_add_trusted_address",
       "method": "POST",
       "path": "/me/api/apps/{app_id}/trusted-addresses",
@@ -3918,13 +3936,13 @@
     "waiting_for_gpu": "content:job:read"
   },
   "mcp_dispatch": {
-    "<module>": "c0fd9b18e248b8e868e703eff99b59a903e7696a2add1145ebf3d9a66a002b19",
+    "<module>": "07c0d8e0c322dfdd0a3d76bbf2b31f1b47ac760be8fef58bdf6e2babe9f2b8d8",
     "ImagePreview": "8f44951015df28c66372989c4069505718b02231b49826bf7a57cd16b7e67350",
     "McpDeps": "26890be97f0f653c2c7bf15dac272f2579db571a7d912dc69f6f09434c3469d3",
     "McpJobProfile": "f472c2045b00112bb38d5489834312870b93f7bedfc064ca5361de0b5241e0f8",
     "McpRegistry": "11408d732b0e6dfc48065755bd363e67ea95a1236a6c83f0c2e53f3ea68148fb",
     "McpTarget": "42afb40adfc28ae672f14ffe3925163e2d23e686e00e32b0ff16202b9e649cb4",
-    "Tools": "8720f5d1e3d7c2de1e4e5e2dfed22dbe266f04ef664a3a10f1605f9cd6c428a3",
+    "Tools": "f244cd981e2a4df7bfee982b8835beb2e3a5a84ae34508a0ec2e131d138f2efb",
     "__init__": "0a016fe90dfe9a244de7100c3cfb558d5f48d8ecc692a80bca3d35ed2eff2479",
     "_asset": "bdeb44dadbbd2f2bb8186cf7a2112a938431337c60f64edb4569e44c46e49f7e",
     "_assets_from_response": "cf283156a090b1a96432eb757ba933193baa4661e69a480b818b7bf5b35ada20",
@@ -3958,6 +3976,7 @@
     "_reduced_image_preview": "3f8bc420807bb7bbef2f50d210ba20102ca3378cf96fffc48be4fc6b1d5b05e3",
     "_run_tag": "1f71df421d5eaa633bd8a419568c6af9b2062f26a0ce6e11ee5cb44ccff04738",
     "_send": "1d51e900b2ff00a75fd18358817ca28a5dc65f85ca895299ffd9efed077b4f52",
+    "_target_haystack": "e0b01aa8cd5fcf38a2b19ca473046efce8cbfc8ac96a9e7b864ab2cafa08b5c6",
     "_tool_argument_error": "3f32675ba4c92fb3b901967a8cca48cf5fe7bcdbd69b673d88e05b51de80b1ae",
     "_valid_envelope": "22fc29e2742465753487013398e5186278267ef295aa1bc64093a58d5fda2587",
     "_validate_modern": "432f7895202e0642c6fa654e8220a821e5df44273f09d0619cca939675224d58",
@@ -3968,7 +3987,7 @@
     "base": "0d79c831f9739e2fffcef5e991fe1c26c61d0f9f70a6f446f46cadb7358bca8e",
     "bearer_challenge": "39a19c7740529da1df86cb38aad57a7e54ed8b3220ab24d7134c2f626a44e63c",
     "call_tool": "5c3048ce5d80bcf07bc53fef838a3a295c400f523d6d9fef5da7361ee4dee152",
-    "capabilities": "04201b808ef432fbc9e295d2499213142e79d9d7dcc4cbbaef1f07f5844c2787",
+    "capabilities": "c1cb1d864368e737a467658ad1ded099dbb77f725134799bfd36cad0623ee56b",
     "compile_mcp_registry": "afdc6227f343927ed13c155c995d55da5aa84a9bbfb3877a86bb37819f626f14",
     "dispatch": "53ccec55be40dacbb05313d7625f8cf06d11ed24f923ac934792f0cbdf3821d9",
     "handle_message": "b5971f988c4af35fbdd3656d49bd1c8277642bb0deff73e454124949390ef5a4",

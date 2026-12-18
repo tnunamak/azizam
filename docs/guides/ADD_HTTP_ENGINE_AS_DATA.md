@@ -385,3 +385,55 @@ Path templates cannot change origin or traverse directories.
 User path values reject percent and semicolon.
 Engine-returned IDs may contain them and are encoded again as literal path values.
 See [REMOTE_ENGINES.md](../design/REMOTE_ENGINES.md) for the design and its tests.
+
+## Offer an adapter as its own model
+
+Some local chat engines accept a top-level request field that selects a
+LoRA adapter, for example `"lora": "jam:1"` (name and scale) or
+`"lora": "none"`. You can offer one adapter as its own model with one edit to
+the service record you already have. No code and no second record.
+
+**Add an alias row to `config.models`.** It names the plain model as its
+`base_model_id` and sets the trusted value in `policy_overlay`:
+
+```json
+{
+  "id": "default-jam",
+  "model_group": "default-jam",
+  "base_model_id": "default",
+  "upstream_model": "<same upstream_model as the plain row>",
+  "activation_model": "<same activation_model as the plain row>",
+  "policy_overlay": [{"kind": "default-params", "set": {"lora": "jam:1"}}]
+}
+```
+
+Callers then choose the adapter only by choosing the model name.
+
+- **A caller cannot pick the adapter.** The gateway removes a `lora` sent by a
+  caller before any transform runs, on every local model, whether or not you
+  offer an adapter. A request then runs the service's transforms, then the base
+  row's, then the alias row's overlay, each list in order, and the overlay sets
+  the trusted value on the adapter model. You need no `drop-params` rule for
+  this. A `drop-params` rule for `lora` in `config.transforms` does no harm, but
+  it adds nothing.
+- **One engine, one request at a time.** Plain and adapter requests are two
+  models of one record, so they share the record's turn at the engine. The engine
+  applies one adapter scale to all its slots, so they must not overlap. The turn
+  is kept per engine address (scheme, host and port), so two records that point
+  at one address also take turns. Records at different addresses do not wait for
+  each other. The turn is taken in the gateway's own hop between LiteLLM and the
+  engine, and a record gets that hop only when it sets `"gateway_lifecycle": true`.
+  Without the flag, LiteLLM calls the engine directly and a plain request and an
+  adapter request can run at the same moment.
+- **Nothing to start or stop.** The alias row uses the same activation as the
+  plain row, so choosing it loads, swaps or unloads nothing.
+- **An unknown adapter name is an error.** The engine refuses it and the caller
+  gets a 4xx error (a 400 "The engine rejected the request."; the engine's own
+  text is not passed on). The gateway never re-sends the request without the field.
+
+If you want the adapter model as a second service record instead, point it at
+the same host and port as the plain record. Give it `capabilities` that include
+`chat` and no `lifecycle` block (an absent block is an external engine, which the
+gateway only health-checks). Set its `config.transforms` to one `default-params`
+rule with the adapter value. Only the plain record owns the engine's start, stop
+and unload.

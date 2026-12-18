@@ -35,7 +35,10 @@ from gateway import content_makers
 from gateway.receipt_context import person_label, receipt_context
 from gateway.admin_oidc import AdminSession
 from gateway.admin_api import AdminContext
-from gateway.admin_runtime import AdminSQLiteStore, app_key_prompt_memory, generate_app_api_key
+from gateway.admin_runtime import (
+    ADMIN_CONTROL_ROLES, MANAGEMENT_KEY_ACCESS, AdminSQLiteStore, app_key_prompt_memory, generate_admin_api_key,
+    generate_app_api_key,
+)
 from gateway.access_plans import CategoryLabels
 from gateway.category_enforcement import category_labels
 from gateway.runtime_auth import hash_api_key
@@ -1331,6 +1334,125 @@ def request_user_access(
         path=path,
     )
     return {"app": _app_payload(app, path=path)}
+
+
+# A management key acts as the person who made it (docs/design/HEADLESS_MANAGEMENT_KEYS.md).
+MANAGEMENT_KEY_DEFAULT_DAYS = 90
+MANAGEMENT_KEY_MAX_DAYS = 366
+
+
+def _management_key_view(record: Mapping[str, Any]) -> dict[str, Any]:
+    out = _sanitize_credential(record)
+    scopes = record.get("scopes") or []
+    out["access"] = next((level for level in MANAGEMENT_KEY_ACCESS if level in scopes), None)
+    return out
+
+
+def mint_management_key(
+    session: AdminSession,
+    *,
+    name: Any,
+    access: Any = "manage",
+    expires_in_days: Any = None,
+    now: int | None = None,
+    path: Path = admin_store.DB_PATH,
+) -> dict[str, Any]:
+    """Make a key that acts as the signed-in person on the management API, within ``access``.
+
+    Always for the signed-in person (the route takes no person id). Only a browser sign-in reaches this: the
+    route reads the cookie, never a bearer key, so a key never makes a key. The key needs a control role
+    while the management API is the only place it works; it stops when the person loses that role.
+    """
+    user = _user_from_session(session, path=path)
+    person_id = str(user["id"])
+    label = str(name or "").strip()[:80]
+    if not label:
+        raise UserPortalError("invalid_management_key", "Give the key a name.", status_code=400)
+    if access not in MANAGEMENT_KEY_ACCESS:
+        raise UserPortalError("invalid_management_key", "Access must be manage or read.", status_code=400)
+    days = MANAGEMENT_KEY_DEFAULT_DAYS if expires_in_days in (None, "") else expires_in_days
+    if isinstance(days, bool) or not isinstance(days, int) or not 1 <= days <= MANAGEMENT_KEY_MAX_DAYS:
+        raise UserPortalError("invalid_management_key",
+                              f"A key lasts between 1 and {MANAGEMENT_KEY_MAX_DAYS} days.", status_code=400)
+    if not ADMIN_CONTROL_ROLES & admin_store.effective_admin_roles("user", person_id, path=path):
+        raise UserPortalError("management_key_needs_admin",
+                              "Management keys are for administrators for now.", status_code=403)
+    ts = int(time.time()) if now is None else int(now)
+    api_key = generate_admin_api_key()
+    try:
+        record = admin_store.create_credential_hash(
+            subject_kind="user",
+            subject_id=person_id,
+            hash=hash_api_key(api_key),
+            prefix=_key_prefix(api_key),
+            display_name=label,
+            scopes=[access],
+            created_by=person_id,
+            expires_at=ts + days * 86400,
+            session=session_guard.BrowserSession.of(session, person_id),
+            now=ts,
+            path=path,
+        )
+    except session_guard.SessionEnded as exc:
+        raise UserPortalError(exc.code, exc.message, status_code=exc.status_code) from None
+    admin_store.record_audit(
+        "credential.management_key.create",
+        actor_kind="user",
+        actor_id=person_id,
+        target_kind="credential",
+        target_id=record["id"],
+        metadata={"prefix": record["prefix"], "access": access, "expires_at": record.get("expires_at")},
+        path=path,
+    )
+    out = _management_key_view(record)
+    out["active"] = True
+    out["api_key"] = api_key
+    return out
+
+
+def _own_management_keys(person_id: str, *, path: Path) -> list[dict[str, Any]]:
+    return [record for record in admin_store.list_credentials(path=path)
+            if record.get("subject_kind") == "user" and str(record.get("subject_id")) == person_id
+            and set(record.get("scopes") or ()) & set(MANAGEMENT_KEY_ACCESS)]
+
+
+def list_management_keys(session: AdminSession, *, path: Path = admin_store.DB_PATH) -> list[dict[str, Any]]:
+    """The signed-in person's management keys, live and ended, without secrets."""
+    user = _user_from_session(session, path=path)
+    now = int(time.time())
+    out = []
+    for record in _own_management_keys(str(user["id"]), path=path):
+        view = _management_key_view(record)
+        expires_at = record.get("expires_at")
+        view["active"] = record.get("revoked_at") is None and (expires_at is None or int(expires_at) > now)
+        out.append(view)
+    return out
+
+
+def revoke_management_key(
+    session: AdminSession, credential_id: str, *, path: Path = admin_store.DB_PATH,
+) -> dict[str, Any]:
+    """Revoke one of the signed-in person's own management keys. Anything else is the same 404."""
+    user = _user_from_session(session, path=path)
+    person_id = str(user["id"])
+    before = next((record for record in _own_management_keys(person_id, path=path)
+                   if record.get("id") == credential_id), None)
+    if before is None:
+        raise UserPortalError("credential_not_found", "No such management key.", status_code=404)
+    admin_store.revoke_credential(credential_id, path=path)
+    after = admin_store.get_credential(credential_id, path=path) or before
+    admin_store.record_audit(
+        "credential.management_key.revoke",
+        actor_kind="user",
+        actor_id=person_id,
+        target_kind="credential",
+        target_id=credential_id,
+        metadata={"prefix": before.get("prefix")},
+        path=path,
+    )
+    out = _management_key_view(after)
+    out["active"] = False
+    return out
 
 
 def get_user_app_credential(

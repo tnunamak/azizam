@@ -13,6 +13,8 @@ It intentionally keeps two planes separate:
 
 from __future__ import annotations
 
+import re
+
 import copy
 import ipaddress
 from dataclasses import dataclass, replace
@@ -64,6 +66,11 @@ APP_KEY_PREFIX = "opk_"
 ADMIN_KEY_PREFIX = "oak_"
 ADMIN_CONTROL_ROLES = frozenset({"owner", "admin", "superadmin"})
 ADMIN_KEY_CREATABLE_ROLES = frozenset({"owner", "admin"})
+# A management key acts as the person who made it, at one of these levels (docs/design/HEADLESS_MANAGEMENT_KEYS.md).
+MANAGEMENT_KEY_ACCESS = ("manage", "read")
+_READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+# Reads that hand out a secret: a read key may not call them (an invite's join link).
+_READ_KEY_REFUSED_PATHS = (re.compile(r"^/admin/api/invites/[^/]+/link$"),)
 _ROLE_RANK = {"admin": 1, "superadmin": 2, "owner": 3}
 LOCAL_ADMIN_KEY_ISSUER = "local-admin-key"
 # The name the media admission revision goes by in the overrides view (``revisions``); the setting itself is a
@@ -2386,14 +2393,27 @@ class AdminAuthenticator:
                 status_code=status.HTTP_403_FORBIDDEN,
                 code="admin_forbidden",
             )
+        label = self._principal_label(str(credential["subject_kind"]), str(credential["subject_id"]), None)
+        key_access = None
+        if credential.get("subject_kind") == "user":
+            scopes = credential.get("scopes") or ()
+            key_access = next((level for level in MANAGEMENT_KEY_ACCESS if level in scopes), None)
+            if key_access is None:
+                # A person's key always carries its access; one without it is refused, never unlimited.
+                raise AdminAuthError("this key has no management access", status_code=status.HTTP_403_FORBIDDEN,
+                                     code="not_a_management_key")
+            if key_access == "read" and (request.method not in _READ_METHODS
+                                         or any(p.match(request.scope.get("path", "")) for p in _READ_KEY_REFUSED_PATHS)):
+                raise AdminAuthError("this management key can only read", status_code=status.HTTP_403_FORBIDDEN,
+                                     code="read_only_key")
+            label = f"{label or credential['subject_id']} · key {credential.get('display_name') or credential.get('prefix')}"
         return AdminContext(
             subject=str(credential["subject_id"]),
             actor_kind=str(credential["subject_kind"]),
-            actor_label=self._principal_label(
-                str(credential["subject_kind"]), str(credential["subject_id"]), None
-            ),
+            actor_label=label,
             roles=role_names,
             auth_method="bearer",
+            key_access=key_access,
         )
 
     def _principal_label(self, kind: str, subject_id: str, email: str | None) -> str | None:

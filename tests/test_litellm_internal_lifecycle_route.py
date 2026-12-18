@@ -640,6 +640,10 @@ class InternalCurrentLoadedCancellationTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(client.closed)
 
 
+# The slot key of a backend whose inner hop goes to the fake upstream the tests below patch in.
+_FAKE_UPSTREAM_KEY = proxy._internal_llm_request_key("any", "http://upstream.test/v1/chat/completions")
+
+
 def _local_chat_request(backend: str, body: dict) -> Request:
     payload = json.dumps(body).encode()
     delivered = False
@@ -783,7 +787,7 @@ class InternalLitellmLocalSerialTests(unittest.IsolatedAsyncioTestCase):
                     pending_read = asyncio.create_task(anext(stream))
                     await asyncio.wait_for(next_read_started.wait(), timeout=_HANG_GUARD_S)
                     self.assertFalse(serving_lease.released)
-                    self.assertTrue(proxy._internal_llm_request_lock(backend).locked())
+                    self.assertTrue(proxy._internal_llm_request_lock(_FAKE_UPSTREAM_KEY).locked())
 
                     if outcome == "complete":
                         release_stream.set()
@@ -801,7 +805,7 @@ class InternalLitellmLocalSerialTests(unittest.IsolatedAsyncioTestCase):
 
                     self.assertTrue(serving_lease.released)
                     self.assertEqual(drain.in_flight(backend), 0)
-                    self.assertFalse(proxy._internal_llm_request_lock(backend).locked())
+                    self.assertFalse(proxy._internal_llm_request_lock(_FAKE_UPSTREAM_KEY).locked())
                     self.assertTrue(upstream.closed)
                     self.assertTrue(execution_client.closed)
 
@@ -974,7 +978,7 @@ class InternalLitellmLocalSerialTests(unittest.IsolatedAsyncioTestCase):
     async def test_connect_failure_releases_the_backend_slot(self) -> None:
         backend = "connect-failure-test"
         send = AsyncMock(side_effect=httpx.ConnectError("refused"))
-        lock = proxy._internal_llm_request_lock(backend)
+        lock = proxy._internal_llm_request_lock(_FAKE_UPSTREAM_KEY)
         patches = (
             patch.object(proxy, "_is_internal_litellm_lifecycle_request", return_value=True),
             patch.object(proxy, "inner_hop_backend_hosts", return_value={backend: "http://upstream.test"}),
@@ -1001,3 +1005,139 @@ class InternalLitellmLocalSerialTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 503)
         send.assert_awaited_once()
         self.assertFalse(lock.locked())
+
+
+class InternalLitellmSharedEngineTests(unittest.IsolatedAsyncioTestCase):
+    """Two service records that point at one engine address take turns; other addresses do not wait."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.addCleanup(proxy._internal_llm_request_locks.clear)
+
+    def _route_patches(self, hosts: dict[str, str], send) -> tuple:
+        def connection(service_id, record, endpoint, **kwargs):
+            return SimpleNamespace(
+                url=f"{hosts[service_id]}/v1/chat/completions", headers={}, read_timeout=30
+            )
+
+        return (
+            patch.object(proxy, "_is_internal_litellm_lifecycle_request", return_value=True),
+            patch.object(proxy, "inner_hop_backend_hosts", return_value=hosts),
+            patch.object(proxy, "_service_availability_response", return_value=None),
+            patch.object(proxy, "_backend_serves_inner_endpoint", return_value=True),
+            patch.object(
+                proxy, "_litellm_local_activation_target",
+                side_effect=lambda backend, model: proxy.LocalModelActivation(backend=backend, model="model.gguf"),
+            ),
+            patch.object(proxy, "_ensure_target_leased", AsyncMock(return_value=(True, None))),
+            patch.object(proxy, "_inference_connection", side_effect=connection),
+            patch.object(proxy, "_dispatch_admission_response", return_value=None),
+            patch.object(proxy, "send_llm_execution_request", send),
+            patch.object(proxy.ADMIN_STORE, "get_service_registry", return_value={"services": {}}),
+            patch.object(proxy, "_record_internal_hop_receipt"),
+        )
+
+    async def _run_two(self, hosts: dict[str, str]) -> tuple[list[str], int]:
+        """Start 'first' on one backend, then 'second' on the other; return what reached the engine and the peak overlap."""
+        first_read_started = asyncio.Event()
+        release_first = asyncio.Event()
+        sent: list[str] = []
+        active = 0
+        max_active = 0
+
+        class Response:
+            status_code = 200
+            headers = {"content-type": "application/json"}
+
+            def __init__(self, request_id: str) -> None:
+                self.request_id = request_id
+
+            async def aread(self) -> bytes:
+                nonlocal active, max_active
+                active += 1
+                max_active = max(max_active, active)
+                sent.append(self.request_id)
+                if self.request_id == "first":
+                    first_read_started.set()
+                    await release_first.wait()
+                return json.dumps({"id": self.request_id, "choices": []}).encode()
+
+            async def aclose(self) -> None:
+                nonlocal active
+                active -= 1
+
+        async def fake_send(execution_request, *, cancellation_token=None):
+            return _FakeExecutionClient(), Response(json.loads(execution_request.body)["request_id"])
+
+        with ExitStack() as stack:
+            for mock_patch in self._route_patches(hosts, fake_send):
+                stack.enter_context(mock_patch)
+            first = asyncio.create_task(proxy.internal_litellm_local_chat_completions(
+                "plain", _local_chat_request("plain", {"model": "model.gguf", "request_id": "first"})))
+            await asyncio.wait_for(first_read_started.wait(), timeout=_HANG_GUARD_S)
+            second = asyncio.create_task(proxy.internal_litellm_local_chat_completions(
+                "adapter", _local_chat_request("adapter", {"model": "model.gguf", "request_id": "second"})))
+            # Let the second request run as far as it can while the first is still on the engine.
+            for _ in range(50):
+                await asyncio.sleep(0)
+            seen_while_first_runs = list(sent)
+            release_first.set()
+            await asyncio.wait_for(asyncio.gather(first, second), timeout=_HANG_GUARD_S)
+        self.assertEqual(sent, ["first", "second"])
+        return seen_while_first_runs, max_active
+
+    async def test_two_service_ids_on_one_engine_address_take_turns(self) -> None:
+        seen_while_first_runs, max_active = await self._run_two(
+            {"plain": "http://engine.test:8080", "adapter": "http://engine.test:8080"}
+        )
+        self.assertEqual(seen_while_first_runs, ["first"], "the adapter request reached the engine during the plain request")
+        self.assertEqual(max_active, 1)
+
+    async def test_two_engine_addresses_do_not_wait_for_each_other(self) -> None:
+        seen_while_first_runs, max_active = await self._run_two(
+            {"plain": "http://engine.test:8080", "adapter": "http://engine.test:8081"}
+        )
+        self.assertEqual(seen_while_first_runs, ["first", "second"])
+        self.assertEqual(max_active, 2)
+
+    def test_lock_key_is_the_upstream_origin_and_falls_back_to_the_backend(self) -> None:
+        key = proxy._internal_llm_request_key
+        self.assertEqual(key("a", "http://Engine.test:8080/v1/chat/completions"), key("b", "http://engine.test:8080/v1/completions?x=1"))
+        self.assertEqual(key("a", "http://engine.test/v1/x"), key("b", "http://engine.test:80/v1/x"))
+        self.assertNotEqual(key("a", "http://engine.test:8080/v1/x"), key("a", "http://engine.test:8081/v1/x"))
+        self.assertNotEqual(key("a", "http://engine.test:8080/v1/x"), key("a", "https://engine.test:8080/v1/x"))
+        for unresolvable in ("", "not a url", "/v1/chat/completions", None):
+            self.assertEqual(key("a", unresolvable), "a")
+            self.assertNotEqual(key("a", unresolvable), key("b", unresolvable))
+
+    async def test_engine_refusal_of_an_unknown_adapter_reaches_the_caller(self) -> None:
+        """The engine's error status and body come back unchanged; the gateway does not re-send without the field."""
+        calls: list[dict] = []
+
+        class Response:
+            status_code = 400
+            headers = {"content-type": "application/json"}
+
+            async def aread(self) -> bytes:
+                return json.dumps({"error": {"message": "unknown lora 'nope'"}}).encode()
+
+            async def aclose(self) -> None:
+                pass
+
+        async def fake_send(execution_request, *, cancellation_token=None):
+            calls.append(json.loads(execution_request.body))
+            body = calls[-1]
+            if body.get("lora") != "jam:1":
+                raise AssertionError("the engine was sent a request without the adapter field")
+            return _FakeExecutionClient(), Response()
+
+        with ExitStack() as stack:
+            for mock_patch in self._route_patches({"adapter": "http://engine.test:8080"}, fake_send):
+                stack.enter_context(mock_patch)
+            response = await proxy.internal_litellm_local_chat_completions(
+                "adapter", _local_chat_request("adapter", {"model": "model.gguf", "lora": "jam:1"})
+            )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("unknown lora", response.body.decode())
+        self.assertEqual(len(calls), 1, "the gateway re-sent the request after the engine refused it")
+        self.assertFalse(proxy._internal_llm_request_lock(proxy._internal_llm_request_key("adapter", "http://engine.test:8080/v1/x")).locked())

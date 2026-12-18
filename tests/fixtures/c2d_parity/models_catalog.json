@@ -2007,7 +2007,7 @@
       "sha256": "f79926baad7fd692f92d971bdc05373b371cb03a6352fc48ee58188d7bd1e7c1"
     },
     {
-      "bytes": 2115,
+      "bytes": 2110,
       "full": {
         "alias": true,
         "availability": {
@@ -2046,7 +2046,7 @@
           "kind": "unknown",
           "price": null
         },
-        "description": "Generate or edit images from your prompts.",
+        "description": "Edit a photo from a text instruction.",
         "display_name": "Qwen-Image 2.1 Edit",
         "engine_label": null,
         "examples": [
@@ -2113,7 +2113,7 @@
         "workflow": "image.edit.qwen-image-2.1-edit"
       },
       "id": "image-edit-fast",
-      "sha256": "0b5ad710ce1e7b54cc637323e30340f924624f90a5d7f4be023c36040774d9da"
+      "sha256": "7b3ee78cd5ab61eb016ddc1b0dd7027f017d622a0362d5ef9eb34c4b55dace94"
     },
     {
       "bytes": 2179,
@@ -2326,7 +2326,7 @@
       "sha256": "475872224e133ec43e87e222f52d63e42c962edeedc1e64e463e8cbacbfd138f"
     },
     {
-      "bytes": 2240,
+      "bytes": 2239,
       "full": {
         "alias": false,
         "availability": {
@@ -2364,7 +2364,7 @@
           "kind": "unknown",
           "price": null
         },
-        "description": "Songs and instrumentals from a prompt.",
+        "description": "Songs with vocals, up to ten minutes.",
         "display_name": "ACE Music V1 Flash",
         "engine_label": null,
         "examples": [
@@ -2422,7 +2422,7 @@
         "workflow": "audio.generate.ace-music-v1-flash"
       },
       "id": "audio.generate.ace-music-v1-flash",
-      "sha256": "1d41d82126d49c7374ed8addf3c46b9a62bcf91dc5c467ba6884ed70d444ff7b"
+      "sha256": "3ba4b006d31d6a1f54e75312734b01039220b88a12c0d0297c921cb5c0c894bd"
     },
     {
       "bytes": 2276,
@@ -2623,7 +2623,7 @@
       "sha256": "17481f99742c1cf56d12aa4cacbc519b5a37c20fceef6de692b8d69d6840bd45"
     },
     {
-      "bytes": 2132,
+      "bytes": 2129,
       "full": {
         "alias": false,
         "availability": {
@@ -2661,7 +2661,7 @@
           "kind": "unknown",
           "price": null
         },
-        "description": "Songs and instrumentals from a prompt.",
+        "description": "Full songs with vocals from lyrics.",
         "display_name": "YuE2 Song",
         "engine_label": null,
         "examples": [
@@ -2719,7 +2719,7 @@
         "workflow": "audio.generate.yue2-song"
       },
       "id": "audio.generate.yue2-song",
-      "sha256": "bab36a7ff7f5a2e01f7c6ce1708f71a42bb53a3e5c74efff167b7cba2981d644"
+      "sha256": "43b76d836f22c33e896f60fba89ff695b2d56c20bec3db42798b21812845961b"
     },
     {
       "bytes": 2187,
@@ -3026,7 +3026,7 @@
       "sha256": "2f5fa63f34cc846df4259d9273d4db919fc80d632c3320effd0618442f111f8a"
     },
     {
-      "bytes": 2084,
+      "bytes": 2071,
       "full": {
         "alias": false,
         "availability": {
@@ -3065,7 +3065,7 @@
           "kind": "unknown",
           "price": null
         },
-        "description": "Generate or edit images from your prompts.",
+        "description": "Upscale and restore an image.",
         "display_name": "SeedVR2 7B Sharp Upscale",
         "engine_label": null,
         "examples": [
@@ -3127,10 +3127,10 @@
         "workflow": "image.edit.seedvr2-upscale"
       },
       "id": "image.edit.seedvr2-upscale",
-      "sha256": "69d16e112c182d640a30585bd7e37d438d9c5fd27be63b51d4533c27136df0ba"
+      "sha256": "263aa58757818eee4b449c382387b5fd8636acb21e06344cf8a8d1093d2e9ef2"
     },
     {
-      "bytes": 2190,
+      "bytes": 2193,
       "full": {
         "alias": false,
         "availability": {
@@ -3168,7 +3168,7 @@
           "kind": "unknown",
           "price": null
         },
-        "description": "Generate or edit images from your prompts.",
+        "description": "Posters and pictures with accurate lettering.",
         "display_name": "Ideogram 4.6",
         "engine_label": null,
         "examples": [
@@ -3226,7 +3226,7 @@
         "workflow": "image.generate.ideogram-4.6"
       },
       "id": "image.generate.ideogram-4.6",
-      "sha256": "40b8d695a37110b1ac48679a83b672d3587b01f90f4cfb7e903711be44d20f56"
+      "sha256": "01dd97e8a2d4c3cf95dcb02d1fd801aafbe07be06af289031e9d8cb0f7c82f98"
     },
     {
       "bytes": 2049,
@@ -4042,7 +4042,7 @@
       "sha256": "908ef262ce20c779303208b46bdff3856a0bc63c30fd20318c2c0b3795916929"
     },
     {
-      "bytes": 1749,
+      "bytes": 1748,
       "full": {
         "alias": false,
         "availability": {
@@ -4080,7 +4080,7 @@
           "kind": "unknown",
           "price": null
         },
-        "description": "Video from a prompt or image.",
+        "description": "Double a video's frame rate.",
         "display_name": "RIFE 2x Frame Interpolation",
         "engine_label": null,
         "examples": [
@@ -4129,7 +4129,7 @@
         "workflow": "video.edit.rife-interpolate"
       },
       "id": "video.edit.rife-interpolate",
-      "sha256": "3cdb77c85963aac20bf0df327172db2449e67c88f76f14981ccd4df4deb167d1"
+      "sha256": "566c5802b11f624c9a4d7d9523cc3770af9e642396ca26210e316b36cc7579b2"
     },
     {
       "bytes": 1756,
@@ -4263,7 +4263,7 @@
           "kind": "unknown",
           "price": null
         },
-        "description": "Video from a prompt or image.",
+        "description": "Animate an image, with sound.",
         "display_name": "LTX 2.5 Distilled I2V",
         "engine_label": null,
         "examples": [
@@ -4322,10 +4322,10 @@
         "workflow": "video.generate.ltx-2.5-i2v"
       },
       "id": "video.generate.ltx-2.5-i2v",
-      "sha256": "16e33a40ddd6b286eb292ccc0ffc25acfddcb10af2d505b9ccebeefb3ae218cb"
+      "sha256": "fa299d5039d1741432e4bae2fca1b0d49a52e664b36ccdc4b970803a1095480c"
     },
     {
-      "bytes": 2265,
+      "bytes": 2277,
       "full": {
         "alias": false,
         "availability": {
@@ -4364,7 +4364,7 @@
           "kind": "unknown",
           "price": null
         },
-        "description": "Video from a prompt or image.",
+        "description": "Animate between two pictures, with sound.",
         "display_name": "LTX 2.5 Distilled Keyframes",
         "engine_label": null,
         "examples": [
@@ -4423,10 +4423,10 @@
         "workflow": "video.generate.ltx-2.5-keyframes"
       },
       "id": "video.generate.ltx-2.5-keyframes",
-      "sha256": "db526963daac12fab23c946c1c9a4cc8f3eef0174b2cb3fc7b88693d077f19d0"
+      "sha256": "bccf5b8852be2e85a1018a46dbe047ac53515947205464007647b35594d26945"
     },
     {
-      "bytes": 2333,
+      "bytes": 2347,
       "full": {
         "alias": false,
         "availability": {
@@ -4465,7 +4465,7 @@
           "kind": "unknown",
           "price": null
         },
-        "description": "Video from a prompt or image.",
+        "description": "Animate through three pictures, with sound.",
         "display_name": "LTX 2.5 Distilled Keyframes + Middle",
         "engine_label": null,
         "examples": [
@@ -4524,7 +4524,7 @@
         "workflow": "video.generate.ltx-2.5-keyframes-mid"
       },
       "id": "video.generate.ltx-2.5-keyframes-mid",
-      "sha256": "a464b46a06b584e22ff43c7613fa4a3a4bc460894eae39ef74926321451ef364"
+      "sha256": "b8be4ac01be2949a815a38562fc31a2552c43516a5fb97715d80401872015a32"
     },
     {
       "bytes": 2143,
@@ -4725,7 +4725,7 @@
       "sha256": "890e6a6576d321dde06ff9eefecc242ea90670f413c7894793ebb0637e9121b3"
     },
     {
-      "bytes": 2189,
+      "bytes": 2195,
       "full": {
         "alias": false,
         "availability": {
@@ -4764,7 +4764,7 @@
           "kind": "unknown",
           "price": null
         },
-        "description": "Video from a prompt or image.",
+        "description": "Animate an image with stereo sound.",
         "display_name": "MiniMax H3 I2V",
         "engine_label": null,
         "examples": [
@@ -4823,10 +4823,10 @@
         "workflow": "video.generate.minimax-h3-i2v"
       },
       "id": "video.generate.minimax-h3-i2v",
-      "sha256": "3aa30480fe420f3694b4fab95801a138d77244ecdb744d456c004de7c201913b"
+      "sha256": "2e301015c98732761649f90cff9a45dc7bf5243bef9e70ce83839acf45c0c5e5"
     },
     {
-      "bytes": 2261,
+      "bytes": 2280,
       "full": {
         "alias": false,
         "availability": {
@@ -4865,7 +4865,7 @@
           "kind": "unknown",
           "price": null
         },
-        "description": "Video from a prompt or image.",
+        "description": "Animate between two pictures, with stereo sound.",
         "display_name": "MiniMax H3 Keyframes",
         "engine_label": null,
         "examples": [
@@ -4924,10 +4924,10 @@
         "workflow": "video.generate.minimax-h3-keyframes"
       },
       "id": "video.generate.minimax-h3-keyframes",
-      "sha256": "3c25360274e856f4ad92bbae8b65bd5bf8f38b7469c272068e960df3d8915d0a"
+      "sha256": "a9d1d274109fd27ba382abcc1a34ed748c7e38feb5eb0bf9f5e6ff2c564d173e"
     },
     {
-      "bytes": 2329,
+      "bytes": 2350,
       "full": {
         "alias": false,
         "availability": {
@@ -4966,7 +4966,7 @@
           "kind": "unknown",
           "price": null
         },
-        "description": "Video from a prompt or image.",
+        "description": "Animate through three pictures, with stereo sound.",
         "display_name": "MiniMax H3 Keyframes + Middle",
         "engine_label": null,
         "examples": [
@@ -5025,10 +5025,10 @@
         "workflow": "video.generate.minimax-h3-keyframes-mid"
       },
       "id": "video.generate.minimax-h3-keyframes-mid",
-      "sha256": "b77e39c079ab3e3cbe78a5ca4950e8cc2dc7222dec65b223c617e7370ed3f860"
+      "sha256": "df6def9255878348b71bfed8251a6780e3b82bc2ec6c79fe175c27f6d118c7c6"
     },
     {
-      "bytes": 2169,
+      "bytes": 2163,
       "full": {
         "alias": false,
         "availability": {
@@ -5066,7 +5066,7 @@
           "kind": "unknown",
           "price": null
         },
-        "description": "Video from a prompt or image.",
+        "description": "Long videos with sound.",
         "display_name": "MiniMax H3 Long",
         "engine_label": null,
         "examples": [
@@ -5124,10 +5124,10 @@
         "workflow": "video.generate.minimax-h3-long"
       },
       "id": "video.generate.minimax-h3-long",
-      "sha256": "3395f7fd40a0ddf4a6e1a8f81bf3b3c10a1d5b243b1fc6e671da9aa5d79afdac"
+      "sha256": "db3adbb04bc3f962b3df4ebb0dc0fe8c7288d54161f9981343418d832aa50cc3"
     },
     {
-      "bytes": 2157,
+      "bytes": 2166,
       "full": {
         "alias": false,
         "availability": {
@@ -5165,7 +5165,7 @@
           "kind": "unknown",
           "price": null
         },
-        "description": "Video from a prompt or image.",
+        "description": "Video with stereo sound from a prompt.",
         "display_name": "MiniMax H3 T2V",
         "engine_label": null,
         "examples": [
@@ -5223,7 +5223,7 @@
         "workflow": "video.generate.minimax-h3-t2v"
       },
       "id": "video.generate.minimax-h3-t2v",
-      "sha256": "3c22a821325fbfba8b4b8a03c859d64aaed4bc293d7426bc1831a494d79f2aad"
+      "sha256": "707968c1f1638be62d2940fd27b1620ac8db091239e80145f6a3eb8580af21ed"
     }
   ],
   "empty_inputs": {
@@ -5479,10 +5479,22 @@
         "kind": "music"
       }
     ],
+    "music.analyze": [
+      {
+        "body": null,
+        "kind": "music.analyze"
+      }
+    ],
     "music.generate": [
       {
         "body": null,
         "kind": "music.generate"
+      }
+    ],
+    "realtime.session": [
+      {
+        "body": null,
+        "kind": "realtime.session"
       }
     ],
     "rerank": [
@@ -6090,7 +6102,9 @@
     "mesh.edit",
     "mesh.generate",
     "music",
+    "music.analyze",
     "music.generate",
+    "realtime.session",
     "rerank",
     "responses.x",
     "sfx",
@@ -6206,7 +6220,9 @@
     "mesh.edit": null,
     "mesh.generate": null,
     "music": null,
+    "music.analyze": null,
     "music.generate": null,
+    "realtime.session": null,
     "rerank": null,
     "responses.x": null,
     "sfx": null,
@@ -6267,6 +6283,7 @@
       "policy_sources": [],
       "prompt_hint": null,
       "protocol": null,
+      "purpose": null,
       "reason": null,
       "recordable_inputs": [],
       "resolved_workflow": null,
@@ -6315,6 +6332,7 @@
       "policy_sources": [],
       "prompt_hint": null,
       "protocol": null,
+      "purpose": null,
       "reason": null,
       "recordable_inputs": [],
       "resolved_workflow": null,
@@ -6363,6 +6381,7 @@
       "policy_sources": [],
       "prompt_hint": null,
       "protocol": null,
+      "purpose": null,
       "reason": null,
       "recordable_inputs": [],
       "resolved_workflow": null,
@@ -6411,6 +6430,7 @@
       "policy_sources": [],
       "prompt_hint": null,
       "protocol": null,
+      "purpose": null,
       "reason": null,
       "recordable_inputs": [],
       "resolved_workflow": null,
@@ -6459,6 +6479,7 @@
       "policy_sources": [],
       "prompt_hint": null,
       "protocol": null,
+      "purpose": null,
       "reason": null,
       "recordable_inputs": [],
       "resolved_workflow": null,
@@ -6508,6 +6529,7 @@
       "policy_sources": [],
       "prompt_hint": null,
       "protocol": null,
+      "purpose": null,
       "reason": null,
       "recordable_inputs": [],
       "resolved_workflow": null,
@@ -6556,6 +6578,7 @@
       "policy_sources": [],
       "prompt_hint": null,
       "protocol": null,
+      "purpose": null,
       "reason": null,
       "recordable_inputs": [],
       "resolved_workflow": null,

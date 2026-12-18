@@ -39,6 +39,8 @@ SENSITIVE_ROUTES: tuple[tuple[str, str], ...] = (
     ("POST", "/admin/api/operator/litellm/keys"),
     ("POST", "/admin/api/operator/litellm/keys/delete"),
     ("POST", "/admin/api/admin-keys"),
+    # A key that acts as the person on the management API (docs/design/HEADLESS_MANAGEMENT_KEYS.md).
+    ("POST", "/me/api/management-keys"),
     ("PUT", "/me/api/credentials/*/privacy-permission"),
     ("PUT", "/me/api/mcp/connections/*/privacy-permission"),
     # Where problem reports go, with the bearer token sent there: a thief could point it at their own host.

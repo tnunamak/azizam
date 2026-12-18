@@ -410,6 +410,12 @@ class InputModalityTests(unittest.TestCase):
         self.assertEqual(cap.input_modalities, ("text", "audio"))
         self.assertEqual(cap.recordable_inputs, ("audio",))
 
+    def test_workflow_purpose_reaches_the_capability(self) -> None:
+        manifest = yaml.safe_load(CHAT_WORKFLOW_YAML)
+        manifest["purpose"] = "Describe a picture in words"
+        cap = capability_from_workflow_record(_record(yaml.safe_dump(manifest)))
+        self.assertEqual(cap.purpose, "Describe a picture in words")
+
     def test_nested_assets_preserve_first_seen_order_and_deduplicate(self) -> None:
         for list_type in ("list", "array"):
             with self.subTest(list_type=list_type):

@@ -31,7 +31,7 @@ from gateway.workflow_identity import compatibility_name, find_workflow_record, 
 from gateway.workflow_projections import SnapshotRegistry
 from gateway.compat import get_env
 from gateway import browser_origin, client_errors, gateway_lifetime, host_memory_admission, log_egress, log_scrub, off_loop_spawn, private_tmp, request_forms
-from gateway.public_failure import PublicFailure
+from gateway.public_failure import PublicFailure, describe as describe_failure
 
 # Every log line, print and warning leaves through one scrubbing egress, whoever makes it (decision D44).
 log_egress.install()
@@ -311,7 +311,10 @@ from gateway.user_runtime import (
     add_user_trusted_address,
     adopt_user_app_key,
     adopt_user_trusted_address,
+    list_management_keys,
+    mint_management_key,
     mint_user_app_key,
+    revoke_management_key,
     readd_user_trusted_address,
     remove_user_trusted_address,
     rename_person_app,
@@ -1880,15 +1883,35 @@ _service_swap_locks: dict[str, asyncio.Lock] = {}
 
 # The internal local chat hop is the only inference path that can have several
 # callers arrive at the same engine through one upstream router. Keep one
-# FIFO lock per backend so a slow request holds its place through the complete
-# response, without coupling independent backends.
+# FIFO lock per engine address so a slow request holds its place through the
+# complete response, without coupling engines at different addresses. Records
+# that share an address share the engine, so they share the lock.
 _internal_llm_request_locks: dict[str, asyncio.Lock] = {}
 
 
-def _internal_llm_request_lock(backend: str) -> asyncio.Lock:
-    lock = _internal_llm_request_locks.get(backend)
+def _internal_llm_request_key(backend: str, upstream_url: str | None) -> str:
+    """The turn-taking key for one inner hop: the engine's origin, else the backend id.
+
+    Two service records that point at one engine address share an engine, so
+    they share a slot. A URL with no usable scheme and host keeps the older
+    per-backend behavior.
+    """
+    try:
+        parts = urlsplit(upstream_url or "")
+        host = parts.hostname
+        port = parts.port
+    except ValueError:
+        return backend
+    if parts.scheme not in {"http", "https"} or not host:
+        return backend
+    port = port or (443 if parts.scheme == "https" else 80)
+    return f"{parts.scheme}://{host.lower()}:{port}"
+
+
+def _internal_llm_request_lock(key: str) -> asyncio.Lock:
+    lock = _internal_llm_request_locks.get(key)
     if lock is None:
-        lock = _internal_llm_request_locks.setdefault(backend, asyncio.Lock())
+        lock = _internal_llm_request_locks.setdefault(key, asyncio.Lock())
     return lock
 
 
@@ -11200,7 +11223,7 @@ async def _reconcile_video_progress() -> None:
             # have been GC'd from /history but already terminal locally).
             if current_status in ("queued", "running", None):
                 entry["status"] = "failed"
-                entry["error"] = f"orphaned: {_graph_adapter('videos').label} does not report this prompt_id"
+                entry["error"] = client_errors.REASONS["upstream_orphaned"]
                 entry.setdefault("ended_at", now)
                 entry["updated_at"] = now
 
@@ -11813,13 +11836,18 @@ async def _resolve_input_reference(
     if s.startswith(_DATA_URI_PREFIX):
         try:
             header, _, b64 = s.partition(",")
-            data = base64.b64decode(b64, validate=False)
+            try:
+                data = base64.b64decode("".join(b64.split()), validate=True)
+            except ValueError as decode_error:  # binascii.Error is a ValueError
+                raise _InputReferenceError("the data URI's base64 does not decode") from decode_error
             ext = "png"
             # data:image/jpeg;base64,...
             if "image/" in header:
                 mime = header.split("image/", 1)[1].split(";", 1)[0].strip().lower()
                 if mime in ("jpeg", "jpg", "png", "webp", "gif"):
                     ext = "jpg" if mime == "jpeg" else mime
+        except _InputReferenceError:
+            raise
         except Exception as e:
             raise _InputReferenceError(f"failed to decode data: URI: {e}") from e
         return await asyncio.to_thread(_resolve_reference_upload, data, auth_context, holder, accepts), f"input_reference.{ext}"
@@ -12061,7 +12089,7 @@ async def _resolve_video_workflow_asset(
             if not mime.startswith("video/"):
                 raise _VideoAssetError(f"{param} data URI must be video/*", param=param)
             try:
-                data = base64.b64decode(b64, validate=False)
+                data = base64.b64decode("".join(b64.split()), validate=True)
             except Exception as exc:
                 raise _VideoAssetError(f"{param} is not valid base64", param=param) from exc
             return data, f"source{video_inputs.suffix_for_video(None, mime)}", mime
@@ -19698,6 +19726,57 @@ async def user_portal_mint_key(app_id: str, request: Request):
     )
 
 
+@app.get("/me/api/management-keys", include_in_schema=False)
+async def user_portal_list_management_keys(request: Request):
+    """The signed-in person's management keys (docs/design/HEADLESS_MANAGEMENT_KEYS.md), without secrets."""
+    try:
+        session = (await asyncio.to_thread(_require_user_session, request))
+        keys = await asyncio.to_thread(list_management_keys, session, path=ADMIN_STORE.path)
+    except UserPortalError as exc:
+        return _user_action_response_error(exc)
+    return JSONResponse(status_code=200, content={"keys": keys}, headers={"cache-control": "no-store"})
+
+
+@app.post("/me/api/management-keys", include_in_schema=False)
+async def user_portal_mint_management_key(request: Request):
+    """Make a key that acts as the signed-in person. A browser sign-in only: this route never reads a bearer key."""
+    try:
+        session = (await asyncio.to_thread(_require_user_session, request))
+    except UserPortalError as exc:
+        return _user_action_response_error(exc)
+    header_error = _require_user_action_header(request, session)
+    if header_error is not None:
+        return header_error
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    fields = body if isinstance(body, Mapping) else {}
+    try:
+        credential = await asyncio.to_thread(
+            mint_management_key, session, name=fields.get("name"), access=fields.get("access", "manage"),
+            expires_in_days=fields.get("expires_in_days"), path=ADMIN_STORE.path)
+    except UserPortalError as exc:
+        return _user_action_response_error(exc)
+    return JSONResponse(status_code=201, content={"credential": credential}, headers={"cache-control": "no-store"})
+
+
+@app.delete("/me/api/management-keys/{credential_id}", include_in_schema=False)
+async def user_portal_revoke_management_key(credential_id: str, request: Request):
+    try:
+        session = (await asyncio.to_thread(_require_user_session, request))
+    except UserPortalError as exc:
+        return _user_action_response_error(exc)
+    header_error = _require_user_action_header(request, session)
+    if header_error is not None:
+        return header_error
+    try:
+        credential = await asyncio.to_thread(revoke_management_key, session, credential_id, path=ADMIN_STORE.path)
+    except UserPortalError as exc:
+        return _user_action_response_error(exc)
+    return JSONResponse(status_code=200, content={"credential": credential}, headers={"cache-control": "no-store"})
+
+
 @app.post("/me/api/apps/{app_id}/trusted-addresses", include_in_schema=False)
 async def user_portal_add_trusted_address(app_id: str, request: Request):
     """Trust a client address for an App the signed-in person answers for (owner visibility step 2)."""
@@ -20533,6 +20612,14 @@ async def setup_claim_admin_key(request: Request):
             request,
             claim_error="That key is not an admin key.",
             status_code=400,
+        )
+    if subject_kind == "user":
+        # A person's management key is for the API, within its own access: a browser session from it would
+        # escape its read limit and could make more keys (docs/design/HEADLESS_MANAGEMENT_KEYS.md).
+        return await _setup_page_response(
+            request,
+            claim_error="A management key cannot open the browser. Sign in instead.",
+            status_code=403,
         )
     role_names = admin_store.effective_admin_roles(
         subject_kind, subject_id, path=ADMIN_STORE.path,
@@ -24056,7 +24143,11 @@ def _image_extension_error_response(
     )
 
 
+# One text for an id nobody can read with this key: a wrong id and another key's file read the same, so the text
+# never says whether the file exists for someone else. The MCP door tells the same fact with the input's name added.
 _IMAGE_ASSET_REFUSALS = {
+    media_inputs.MISSING: describe_failure("input_file_unavailable")[1],
+    media_inputs.FORBIDDEN: describe_failure("input_file_unavailable")[1],
     media_inputs.INVALID: "asset_id must reference a cached image asset",
     media_inputs.UNSUPPORTED: "asset_id must reference a cached image asset",
 }
@@ -35155,6 +35246,9 @@ def _prepare_resolved_openai_request(
 ) -> tuple[Response | None, Mapping[str, Any], bytes | None]:
     """Apply only the transforms attached to the resolved service and model."""
     prepared = copy.deepcopy(dict(body))
+    # Callers must not pick an adapter; only an operator's model row may (its overlay sets `lora`
+    # below). Dropping it here, before any transform, keeps that true for every local record.
+    prepared.pop("lora", None)
     if target is None:
         return None, prepared, None
     source = runtime_config if runtime_config is not None else config
@@ -37032,7 +37126,7 @@ async def _forward_internal_litellm_local_upstream(
     request_lease: _InternalLlmRequestLease | None = None
 
     try:
-        request_lock = _internal_llm_request_lock(backend)
+        request_lock = _internal_llm_request_lock(_internal_llm_request_key(backend, connection.url))
         await request_lock.acquire()
         request_lease = _InternalLlmRequestLease(request_lock)
         try:
@@ -38417,6 +38511,9 @@ from gateway.browser_cache import BrowserCacheMiddleware
 app.add_middleware(BrowserCacheMiddleware)
 # Bind the current config snapshot to each request at its start (docs/design/CONFIG_HOMES.md, 5.2).
 app.add_middleware(config_runtime.SnapshotMiddleware, current=runtime)
+# A malformed Host would let request.url.path differ from the routed path, so it is refused before any check reads it.
+from gateway.host_header import HostHeaderMiddleware
+app.add_middleware(HostHeaderMiddleware)
 # Outermost: whatever answers with a web page, the app, its 404 or an error, says "do not index".
 from gateway.noindex import NoIndexHeaderMiddleware
 app.add_middleware(NoIndexHeaderMiddleware)

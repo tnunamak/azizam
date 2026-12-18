@@ -119,6 +119,9 @@ _OPENAI_LITELLM_EXECUTION_BODY_KEYS = frozenset({
     "n_probs",
     "cache_prompt",
     "thinking_budget_tokens",
+    # Adapter selection. A caller never reaches this key: the operator's service
+    # transforms drop the caller's value and a model row sets the trusted one.
+    "lora",
 })
 
 

@@ -42,7 +42,7 @@ the core cannot do returns an explicit tool error.
 """
 from __future__ import annotations
 
-from gateway import run_tag
+from gateway import capability_ids, run_tag
 from gateway.media_jobs import ERROR_FIELDS, PHASE_FIELDS, is_terminal
 
 import asyncio
@@ -841,6 +841,17 @@ class Tools:
 
     # -- resolution -----------------------------------------------------
 
+    @staticmethod
+    def _target_haystack(descriptor: McpTarget) -> str:
+        """What a search for an operation target reads: its own words plus the capability words the registry gives
+        its intent (label, task name, summary, and every word that names the same capability)."""
+        capability = capability_ids.INTENT_CAPABILITIES.get(descriptor.intent)
+        words = [name for name, mapped in capability_ids.INTENT_CAPABILITIES.items() if mapped == capability] if capability else []
+        row = [capability_ids.CAPABILITY_LABELS.get(capability), capability_ids.CAPABILITY_TASK_NAMES.get(capability),
+               capability_ids.CAPABILITY_DESCRIPTIONS.get(capability)] if capability else []
+        return " ".join(str(part) for part in (descriptor.target, descriptor.intent, descriptor.summary,
+                                               descriptor.description, *row, *words) if part).lower()
+
     def _operation_names(self, descriptor: McpTarget) -> list[str]:
         section = (self.deps.aliases().get("operations") or self.deps.aliases()).get(descriptor.operation) or {}
         return [str(item["alias"]) for item in section.get("stable") or [] if item.get("alias")
@@ -921,7 +932,7 @@ class Tools:
                 "status": entry.get("status") or "current", "superseded_by": entry.get("superseded_by"),
             })
         for descriptor in self.registry.targets:
-            if query and query not in descriptor.target.lower():
+            if query and query not in self._target_haystack(descriptor):
                 continue
             if intent and (not descriptor.filter_by_intent or intent != descriptor.intent):
                 continue
