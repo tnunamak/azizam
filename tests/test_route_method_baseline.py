@@ -134,6 +134,7 @@ MESH_LIVE = {
 }
 DELETED_PRESETS = "/admin/api/operator/service-presets"
 HOST_COMMANDS = "/admin/api/operator/host-commands"
+MANAGEMENT_KEYS_PATH = "/me/api/management-keys"  # docs/design/HEADLESS_MANAGEMENT_KEYS.md
 ADAPTER_UPLOAD_PATH = "/me/api/adapters"  # a member's adapter upload; tests/test_adapter_upload_route.py covers it
 ADAPTER_UPLOADS = "/admin/api/operator/adapter-uploads"  # the owner's switch for member adapter uploads; tests/test_adapter_upload_setting.py covers it
 MODEL_ROUTES = "/admin/api/operator/model-routes"  # the owner's ordered targets of one model, saved as one registry edit; tests/test_model_route_editor.py covers it
@@ -214,6 +215,8 @@ def _deliberate(key: str) -> str | None:
         return "subscriptions"  # the owner connects the gateway's subscription plans (gateway/subscription_api.py)
     if path.startswith(ACCESS_PLAN_API_PREFIXES) or (path.startswith("/admin/api/providers/") and path.endswith("/allowed-plans")):
         return "access-plans"
+    if path == MANAGEMENT_KEYS_PATH or path.startswith(MANAGEMENT_KEYS_PATH + "/"):
+        return "management_keys"  # a person makes, lists and revokes their own management keys; tests/test_management_keys.py
     if path.startswith("/admin/api/apps/") and "/trusted-addresses" in path:
         return "trusted-addresses"  # owner routes added after the baseline (gateway/trusted_addresses.py)
     if path.startswith("/me/api/apps/") and path.endswith("/trusted-addresses"):
@@ -350,6 +353,8 @@ def test_routing_differs_from_baseline_only_where_reviewed(current):
             continue
         if kind == "access-plans":
             continue  # the access plan API replaced /admin/api/profiles
+        if kind == "management_keys" and key not in old:
+            continue  # new person routes; tests/test_management_keys.py covers who may use them
         if kind == "trusted-addresses":
             continue  # new owner routes; tests/test_trusted_addresses.py covers them
         if kind == "adopt":
@@ -510,7 +515,7 @@ def test_live_outcomes_differ_from_baseline_only_where_reviewed(current, live_cl
         if old.get(key) == new.get(key):
             continue
         kind = _deliberate(key)
-        if kind in {"ui", "deleted", "new", "access-plans", "mcp_oauth", "trusted-addresses", "adopt", "rename", "signin", "engines", "host_commands", "sessions", "session_end_token", "browser_people", "secret_entries", "native", "avatar", "adapter_upload", "remembered", "request_history", "provider_sign_out", "problem_report_rest"}:
+        if kind in {"ui", "deleted", "new", "access-plans", "mcp_oauth", "trusted-addresses", "adopt", "rename", "signin", "engines", "host_commands", "sessions", "session_end_token", "browser_people", "secret_entries", "native", "avatar", "adapter_upload", "remembered", "request_history", "provider_sign_out", "problem_report_rest", "management_keys"}:
             continue
         if kind == "retention_ledger" and key not in old:
             continue
