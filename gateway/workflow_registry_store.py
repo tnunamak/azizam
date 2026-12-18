@@ -206,7 +206,7 @@ def contract_problems(contract: Mapping[str, Any]) -> list[ContractError]:
     ``enforce_contract`` raises at the first stage that fails; this returns the errors of all stages."""
     problems: list[ContractError] = []
     document = copy.deepcopy(dict(contract))
-    descriptors = binding_descriptors.cached_shipped_binding_descriptors()
+    descriptors = binding_descriptors.active_binding_descriptors()
     _collect(problems, lambda: manifests.validate_manifest(copy.deepcopy(document), binding_descriptors=descriptors))
     problems.extend(check_contract(document).errors)
     _collect(problems, lambda: frontend_profiles.check(document))
@@ -225,7 +225,7 @@ def _selector_save_problems(contract: Mapping[str, Any], descriptors: Mapping[st
     bindings = contract.get("bindings")
     if not isinstance(bindings, Mapping) or not isinstance(contract.get("outputs"), Mapping):
         return []
-    shipped = output_selectors._cached_shipped()
+    known = output_selectors.active_descriptors()
     cardinalities = manifests._cardinalities(bindings, descriptors)
     inline = {key: template for key, _field, template in inline_templates(contract)}
     problems: list[ContractError] = []
@@ -235,7 +235,7 @@ def _selector_save_problems(contract: Mapping[str, Any], descriptors: Mapping[st
         form = output_selectors.selector_form(key, block)
         template = inline.get(str(key))
         try:
-            output_selectors.check_for_save(shipped.get(form), contract, key,
+            output_selectors.check_for_save(known.get(form), contract, key,
                                             template=template if isinstance(template, Mapping) else None,
                                             cardinality=cardinalities.get(form))
         except ContractErrors as error:

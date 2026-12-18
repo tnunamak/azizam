@@ -210,6 +210,18 @@ def _cached_shipped() -> dict[str, SelectorDescriptor]:
     return _SHIPPED[PROTOCOL_DIR]
 
 
+def active_descriptors() -> dict[str, SelectorDescriptor]:
+    """The shipped selector descriptors, and those of the http-v1 descriptions the operator installed under a binding key
+    no shipped description names. A shipped key keeps its shipped form."""
+    from gateway.engine_protocol import description   # the loader imports this module
+
+    found = dict(_cached_shipped())
+    for doc in description.load_registry().values():
+        if doc.binding and doc.result_selectors is not None and doc.executor == "http-v1":
+            found.setdefault(doc.binding, doc.result_selectors)
+    return found
+
+
 # ------------------------------------------------------------------------------------------------------ selectors
 
 def normalize(descriptor: SelectorDescriptor, name: str, raw: Any) -> dict[str, str]:
@@ -445,7 +457,7 @@ def collect_manifest_errors(manifest: Mapping[str, Any], errors: ErrorCollector,
     outputs = manifest.get("outputs")
     if not isinstance(bindings, Mapping) or not isinstance(outputs, Mapping):
         return
-    known = _cached_shipped() if descriptors is None else descriptors
+    known = active_descriptors() if descriptors is None else descriptors
     for key, block in bindings.items():
         if not isinstance(block, Mapping) or "selectors" not in block:
             continue

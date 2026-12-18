@@ -635,6 +635,13 @@
     },
     {
       "kind": "family",
+      "word": "music.analyze",
+      "family": "music",
+      "context": "route",
+      "order": 23
+    },
+    {
+      "kind": "family",
       "word": "language",
       "family": "chat",
       "context": "type",

@@ -168,6 +168,7 @@ from gateway.engine_protocol.types import StreamReply as ProtocolStreamReply
 from gateway.engine_switch import SwitchUnavailable as ProtocolSwitchUnavailable
 from gateway.engine_protocol.types import CanonicalRequest as AdapterRequest
 from gateway.engine_protocol.types import Connection as AdapterConnection
+from gateway.engine_protocol.types import AssetRef as AdapterAssetRef
 from gateway.engine_protocol.types import Reply as AdapterReply
 from gateway.engine_protocol.types import Timeouts as AdapterTimeouts
 from gateway.engine_protocol.errors import UnsupportedByAdapter as ProtocolUnsupportedByAdapter
@@ -28955,28 +28956,67 @@ class _WorkflowRunPort:
         service_id, record, protocol, _ = engine
         # The result files are kept for the person who asked, so the adapter is built over that person's asset store.
         owner = _asset_owner_key(ctx.caller) if ctx.caller is not None else None
-        adapter = reviewed_adapters.adapter_for_backend(
-            record, next(iter(protocol.serves), ""),
-            assets=GatewayAssetStore(store=store_asset_bytes, path_for=asset_cache_path, owner=owner,
-                                     origin=workflow_run.asset_origin(ctx.pin.contract, ctx.request_id)))
+        assets = GatewayAssetStore(store=store_asset_bytes, path_for=asset_cache_path, owner=owner,
+                                   origin=workflow_run.asset_origin(ctx.pin.contract, ctx.request_id))
+        adapter = reviewed_adapters.adapter_for_backend(record, next(iter(protocol.serves), ""), assets=assets)
 
         family = _workflow_graph_family(workflow_run.plain(ctx.pin.contract))
 
         def connection() -> AdapterConnection:
             return _graph_service_connection(service_id, record, family)
 
-        runtime_ = pinned_runtime.PinnedRuntime(
-            job_id=ctx.job_id, adapter=adapter, protocol=protocol, connection=connection,
-            timing=(2.0, connection().timeouts.total_s), jobs_path=media_jobs.DB_PATH,
-            context=ResultContext(self.result_limits()))
         # The operation is the pinned contract's own intent: the adapter compiles the pinned manifest and template for
         # it. No operation of the protocol is picked by position.
         op = str(ctx.pin.contract["intent"])
         # The adapter compiles the pinned manifest over the typed inputs and the generated values the job drew.
         body = {**dict(ctx.inputs), **dict(ctx.generated)}
-        if ctx.media:
+        files: dict[str, Any] = {}
+        if ctx.media and getattr(adapter, "stage_input", None) is not None:
             body.update(await self._stage_media(ctx, adapter, connection))
+        elif ctx.media:
+            files = await self._media_files(ctx, adapter, op, assets)
+        runtime_ = pinned_runtime.PinnedRuntime(
+            job_id=ctx.job_id, adapter=adapter, protocol=protocol, connection=connection,
+            timing=(2.0, connection().timeouts.total_s), jobs_path=media_jobs.DB_PATH,
+            context=ResultContext(self.result_limits()), files=files)
         await protocol_jobs.run(runtime_, op, body, job_id=ctx.job_id, caller=ctx.caller)
+
+    @staticmethod
+    def _engine_media(ctx: workflow_run.RunContext) -> list[tuple[str, Any, str]]:
+        """The media inputs the engine gets, in the caller's order: (input name, the one file, its file name). An input
+        kept at the edge is left out; an input with more than one file is refused, as no adapter here takes a list."""
+        kept_off_engine = set(ctx.pin.binding.get("edge_only_inputs") or ())
+        options = ((ctx.payload.get("body") or {}).get("options") or {})
+        filenames = options.get("input_filenames") or {}
+        order = options.get("input_order") or []
+        names = [name for name in order if name in ctx.media] + [name for name in ctx.media if name not in order]
+        found: list[tuple[str, Any, str]] = []
+        for name in names:
+            if name in kept_off_engine:
+                continue
+            refs = ctx.media[name]
+            if len(refs) != 1:
+                raise ProtocolError("The adapter for this job takes one file for an input.", code="media_input_unsupported")
+            suffix = asset_types.suffix_for_media_type(refs[0].media_type)
+            found.append((name, refs[0], filenames.get(name, "input" + suffix)))
+        return found
+
+    async def _media_files(self, ctx: workflow_run.RunContext, adapter: Any, op: str, assets: Any) -> dict[str, AdapterAssetRef]:
+        """Each media input of the run as a file the operation sends with its request (a declared file input). The bytes
+        are the ones the run accepted, held for the send; nothing is saved again. An adapter or operation that takes no
+        such file refuses the run, so an input is never dropped."""
+        takes = getattr(adapter, "file_inputs", None)
+        accepted = takes(op) if takes is not None else frozenset()
+        files: dict[str, AdapterAssetRef] = {}
+        for name, ref, filename in self._engine_media(ctx):
+            if name not in accepted:
+                raise ProtocolError("The adapter for this job takes no input files." if not accepted else
+                                    f"The engine operation takes no input file named '{name}'.", code="media_input_unsupported")
+            data = await self.read_media(ctx, ref)
+            held = AdapterAssetRef(f"input-{name}", ref.wire_media_type or ref.media_type, len(data), filename)
+            assets.hold(held.id, data)
+            files[name] = held
+        return files
 
     async def _stage_media(self, ctx: workflow_run.RunContext, adapter: Any, connection: Callable[[], Any]) -> dict[str, str]:
         """Each media input of the run, held by the engine, as the name the engine gives it. The files were accepted with
@@ -28985,22 +29025,10 @@ class _WorkflowRunPort:
         if stage is None:
             raise ProtocolError("The adapter for this job takes no input files.", code="media_input_unsupported")
         staged: dict[str, str] = {}
-        kept_off_engine = set(ctx.pin.binding.get("edge_only_inputs") or ())
-        options = ((ctx.payload.get("body") or {}).get("options") or {})
-        filenames = options.get("input_filenames") or {}
-        order = options.get("input_order") or []
-        names = [name for name in order if name in ctx.media] + [name for name in ctx.media if name not in order]
-        for name in names:
-            refs = ctx.media[name]
-            if name in kept_off_engine:
-                continue
-            if len(refs) != 1:
-                raise ProtocolError("The adapter for this job takes one file for an input.", code="media_input_unsupported")
-            ref = refs[0]
+        for name, ref, filename in self._engine_media(ctx):
             data = await self.read_media(ctx, ref)
-            suffix = asset_types.suffix_for_media_type(ref.media_type)
             try:
-                staged[name] = await stage(connection(), filename=filenames.get(name, "input" + suffix), data=data,
+                staged[name] = await stage(connection(), filename=filename, data=data,
                                            media_type=ref.wire_media_type or ref.media_type)
             except (TransportFailure, ProtocolUpstreamError) as exc:
                 # An engine that answered 200 without a name for the file is told apart from one that refused it.

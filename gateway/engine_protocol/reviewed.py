@@ -7,7 +7,9 @@ selects a factory in the reviewed code allow-list. Explicit factory registration
 may replace that factory by identity. A record that names no adapter
 protocol is answered by the reviewed adapter whose description lists the
 record's capability in ``serves``. That is how every record stored before this
-field existed keeps working without a migration.
+field existed keeps working without a migration. A workflow run asks with no
+capability; for it, a record may also name an http-v1 description that declares
+a workflow ``binding``, and the generic executor answers.
 
 Core calls ``adapter_for_backend(record, capability)``; nothing here knows what
 any engine is. The factories below are the reviewed in-tree adapters and the
@@ -106,7 +108,9 @@ def _adapter_description(documents: Mapping[str, description.ProtocolDescription
                          capability: str) -> description.ProtocolDescription | None:
     named = _named_protocol(record)
     chosen = documents.get(named) if named else None
-    if chosen is not None and chosen.adapter_id is not None:
+    # A workflow run asks with no capability. Then a record that names an http-v1 description holding a workflow binding
+    # speaks it: the description is the whole wire, and the generic executor runs it.
+    if chosen is not None and (chosen.adapter_id is not None or (not capability and chosen.binding)):
         return chosen
     for protocol_id in sorted(documents):
         candidate = documents[protocol_id]

@@ -136,7 +136,8 @@
     "inputs_via": {
       "enum": [
         "map",
-        "role"
+        "role",
+        "request"
       ],
       "description": "Whether the engine receives inputs only through the binding's input map, or the role's implementation reads them."
     },

@@ -413,12 +413,12 @@ def enforce_contract(manifest: Any, descriptors: Mapping[str, Any] | None = None
     """What a loader (and a save) refuses a workflow document for, all in one raise: the manifest checks, the schema 2
     contract (closed structure, typed inputs, outputs, generators) and the bindings against their adapters' descriptions.
     A schema 1 document is refused with ``schema_version_unsupported``; nothing converts it here (CODE_TO_DATA_S3, D3).
-    ``descriptors`` is the binding descriptor table to check against; the shipped one when not given."""
+    ``descriptors`` is the binding descriptor table to check against; the active one when not given."""
     from gateway import binding_descriptors
     from gateway.workflow_contract import check_contract
 
     if descriptors is None:
-        descriptors = binding_descriptors.cached_shipped_binding_descriptors()
+        descriptors = binding_descriptors.active_binding_descriptors()
     validate_manifest(manifest, binding_descriptors=descriptors)
     check_contract(manifest).raise_if_any()
 
