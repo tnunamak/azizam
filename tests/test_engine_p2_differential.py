@@ -35,6 +35,21 @@ def _mismatches(section: str, observed: dict, expected_changes: dict | None = No
     return problems
 
 
+def _whole_file_replies_without_timing() -> dict:
+    """The recorded golden, except that a whole-file reply no longer carries the engine's timing field.
+
+    Before, the service's response rows ran only on chunked replies; a whole-file reply passed the
+    engine's ``timing`` diagnostic to the caller. Every other byte of every case stays as recorded."""
+    changes = {}
+    for case, recorded in _GOLDEN["stt"].items():
+        response = recorded["response"]
+        if response.get("status") != 200 or '"timing"' not in response.get("body", ""):
+            continue
+        body = {key: value for key, value in json.loads(response["body"]).items() if key != "timing"}
+        changes[case] = {**recorded, "response": {**response, "body": json.dumps(body)}}
+    return changes
+
+
 class MigratedConfigurationTests(unittest.TestCase):
     def test_the_proven_configuration_is_the_shipped_configuration(self) -> None:
         shipped = yaml.safe_load((_ROOT / "tests/fixtures/config_homes/deployment_config.yml").read_text(encoding="utf-8"))
@@ -129,10 +144,10 @@ class SttChunkMigrationTests(unittest.TestCase):
 
     def test_owner_configuration_merges_byte_identical_transcripts(self) -> None:
         observed = observe(load_fixture("owner_config.migrated.json"), ("stt",))["stt"]
-        problems = _mismatches("stt", observed)
+        problems = _mismatches("stt", observed, _whole_file_replies_without_timing())
         self.assertFalse(problems, "\n".join(problems[:20]))
-        # Direct (single-request) answers keep the diagnostic; only chunk merging drops it.
-        self.assertIn('"timing"', observed["stt-canary timing x1"]["response"]["body"])
+        # The service's response rows now run on a whole-file reply too, so no answer carries the diagnostic.
+        self.assertNotIn('"timing"', observed["stt-canary timing x1"]["response"]["body"])
 
     def test_without_the_row_a_timing_chunk_cannot_be_merged(self) -> None:
         fixture = copy.deepcopy(load_fixture("owner_config.migrated.json"))

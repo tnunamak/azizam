@@ -6061,10 +6061,19 @@ def _stt_receipt(
     )
 
 
-def _stt_response_from_upstream(response: stt_chunking.UpstreamResponse, request_fields: Collection[str] | None = None) -> Response:
+def _stt_response_from_upstream(
+    response: stt_chunking.UpstreamResponse,
+    request_fields: Collection[str] | None = None,
+    *,
+    response_format: str | None = None,
+    response_transforms: Sequence[Any] = (),
+) -> Response:
     """Return an upstream STT response without dropping safe response metadata.
 
     ``request_fields`` are the form fields the caller sent: an error may name one of them as its ``param`` and no other.
+    A JSON success runs the service's response transform rows (data, as on a chunked reply), and when the caller
+    asked for ``response_format=text`` but the engine answered a JSON object with a string ``text``, the caller gets
+    that text as text/plain, as the OpenAI contract says. Bodies no row or format touches pass byte for byte.
     """
     if response.status_code >= 400:
         refusal = client_errors.upstream_error_response(response.status_code, response.body, response.headers,
@@ -6092,10 +6101,22 @@ def _stt_response_from_upstream(response: stt_chunking.UpstreamResponse, request
             parsed = json.loads(body)
         except (ValueError, TypeError):
             parsed = None
-        if isinstance(parsed, dict) and parsed.get("text") == "":
-            parsed["text"] = " "
-            body = json.dumps(parsed).encode("utf-8")
-            headers = {k: v for k, v in headers.items() if k.lower() != "content-length"}
+        if isinstance(parsed, dict):
+            original = copy.deepcopy(parsed)
+            if response_transforms:
+                try:
+                    parsed = _run_response_pipeline(list(response_transforms), parsed, _TransformContext(), _TRANSFORM_REGISTRY)
+                except (KeyError, TypeError, ValueError):
+                    parsed = copy.deepcopy(original)  # a row that cannot run leaves the engine's reply as it was
+            if response_format == "text" and isinstance(parsed.get("text"), str):
+                plain = {k: v for k, v in headers.items() if k.lower() not in {"content-length", "content-type"}}
+                return Response(content=(parsed["text"] + "\n").encode("utf-8"), status_code=200, headers=plain,
+                                media_type="text/plain; charset=utf-8")
+            if parsed.get("text") == "":
+                parsed["text"] = " "
+            if parsed != original:
+                body = json.dumps(parsed).encode("utf-8")
+                headers = {k: v for k, v in headers.items() if k.lower() != "content-length"}
 
     return Response(
         content=body,
@@ -6454,10 +6475,14 @@ async def proxy_stt_request(
                 return Response(content=json.dumps(reply.body), status_code=200, media_type="application/json")
             upstream = stt_chunking.UpstreamResponse(reply.status, reply.raw, reply.headers)
             form_fields = frozenset(name for name, _ in fields)
+            shaping = {
+                "response_format": next((value.strip().lower() for name, value in fields if name == "response_format"), None),
+                "response_transforms": stt_chunking.service_response_transforms(execution.backend_config),
+            }
             if reply.mode != "direct":
-                return _stt_response_from_upstream(upstream, form_fields)
+                return _stt_response_from_upstream(upstream, form_fields, **shaping)
             receipt.metadata["status_code"] = reply.status
-            response = _stt_response_from_upstream(upstream, form_fields)
+            response = _stt_response_from_upstream(upstream, form_fields, **shaping)
             if not wants_stream and reply.status == 200 and _stt_reply_lacks_verbose_segments(fields, reply.raw):
                 return _stt_error(stt_declared_options.format_not_returned_message(requested_model),
                                   status_code=502, code=stt_declared_options.FORMAT_NOT_RETURNED)

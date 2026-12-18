@@ -1369,6 +1369,11 @@ def request_supports_chunking(fields: Sequence[tuple[str, str]], *, file_count: 
     return not chunking_blockers(fields, file_count=file_count)
 
 
+def service_response_transforms(backend_config: Mapping[str, Any]) -> list[Any]:
+    """The transform rows a speech-to-text service declares; their response phase runs on every JSON reply."""
+    return transform_specs(_thaw(backend_config.get("transforms")))
+
+
 def _wants_verbose(fields: Sequence[tuple[str, str]]) -> bool:
     return any(name == "response_format" and value.strip().lower() == "verbose_json" for name, value in fields)
 
@@ -1604,7 +1609,7 @@ async def _execute_chunking(
     # a {"timing": ...} diagnostic) as response transform rows; they run on each
     # chunk before the merge check. A row that cannot run is a setup failure,
     # found by a trial run before any chunk is uploaded.
-    response_transforms = transform_specs(_thaw(config.backend_config.get("transforms")))
+    response_transforms = service_response_transforms(config.backend_config)
     try:
         run_response_pipeline(response_transforms, {"text": ""})
     except (KeyError, TypeError, ValueError) as error:
