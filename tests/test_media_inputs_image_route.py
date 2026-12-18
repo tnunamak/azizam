@@ -124,18 +124,14 @@ def test_a_stored_image_over_the_download_cap_still_goes_to_the_engine(rig, monk
 
 
 # Revert: the ``may_read`` check, or the call to the resolver.
-def test_another_apps_asset_is_refused_with_the_old_text_and_no_upload(rig):
+def test_another_apps_asset_and_a_wrong_id_get_the_same_plain_text_and_no_upload(rig):
+    plain = b"No file with this id is available to you. Upload the file again, or choose another one."
     asset_id = stored(image_bytes("PNG"))
-    _, error = run_extension(asset_id, app=OTHER_APP)
-    assert error is not None and error.status_code == 400
-    assert b"asset_id is not accessible for this API key" in error.body
+    _, foreign = run_extension(asset_id, app=OTHER_APP)
+    _, missing = run_extension("img_" + "e" * 64)
+    assert foreign is not None and foreign.status_code == 400 and plain in foreign.body
+    assert missing is not None and plain in missing.body
     assert rig.uploads == [] and lease_rows() == 0
-
-
-def test_a_missing_asset_is_refused_with_the_old_text(rig):
-    _, error = run_extension("img_" + "e" * 64)
-    assert error is not None and b"asset_id not found (may have been evicted)" in error.body
-    assert rig.uploads == []
 
 
 def test_an_asset_id_of_another_kind_is_refused_before_anything_else(rig):

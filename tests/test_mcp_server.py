@@ -1006,7 +1006,8 @@ def test_run_missing_or_foreign_asset_is_an_error(env):
     asset = f"img_{'e' * 64}"
     result = call(env, "run", {"target": "qwen-edit", "inputs": {"prompt": "x", "source_image": asset}})
     out = result["structuredContent"]
-    assert result["isError"] and out["error"].startswith("The file for input 'source_image' isn't available.")
+    assert result["isError"] and out["error"] == (
+        "No file with this id is available to this key (input 'source_image'). Upload it with the key you are using.")
     assert "expired" not in out["error"] and asset not in out["error"] and out["asset_id"] == asset
 
 
@@ -1693,3 +1694,9 @@ def test_benchmark_control_does_not_replace_an_active_or_starting_probe():
             await asyncio.gather(*made, return_exceptions=True)
 
     asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("word", ["transcribe", "speech", "transcription", "recorded", "stt"])
+def test_capabilities_search_finds_the_transcription_target_by_what_it_does(env, word):
+    rows = call(env, "capabilities", {"query": word})["structuredContent"]["workflows"]
+    assert "transcription" in [row["target"] for row in rows]
