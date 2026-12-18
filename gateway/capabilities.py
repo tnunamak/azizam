@@ -145,6 +145,8 @@ class Capability:
     # The input modalities a person can supply by recording on the spot (a microphone, a camera).
     recordable_inputs: tuple[str, ...] = ()
     description: str | None = None
+    # A workflow's one-line purpose; listings show it when the description is too long to be a summary.
+    purpose: str | None = None
     capability: str | None = None
     # The public protocol a client calls the route with (e.g. ``openai.mesh``), and the media types it returns.
     protocol: str | None = None
@@ -360,6 +362,7 @@ def canonicalize_workflow_capabilities(
             cap = replace(cap, model=public_id, workflow=workflow_id,
                           title=cap.title or (manifest.title if manifest else None),
                           description=cap.description or (manifest.description if manifest else None),
+                          purpose=cap.purpose or (manifest.purpose if manifest else None),
                           capability=cap.capability or (manifest.capability if manifest else None))
         out.append(cap)
     return out
@@ -411,6 +414,7 @@ def resolve_capability_targets(capabilities: Iterable[Capability], service_recor
                           streaming=concrete.streaming, execution=concrete.execution,
                           resolved_workflow=concrete.workflow or concrete.resolved_workflow,
                           title=cap.title or concrete.title, description=cap.description or concrete.description,
+                          purpose=cap.purpose or concrete.purpose,
                           action_label=cap.action_label or concrete.action_label,
                           prompt_hint=cap.prompt_hint or concrete.prompt_hint,
                           recordable_inputs=cap.recordable_inputs or concrete.recordable_inputs,
@@ -541,6 +545,7 @@ def capability_from_workflow_record(
         intent=record.intent,
         title=manifest.get("display_name") or manifest.get("name") or manifest.get("title"),
         description=manifest.get("description"),
+        purpose=manifest.get("purpose") if isinstance(manifest.get("purpose"), str) else None,
         capability=manifest.get("capability"),
         backend=chosen_backend,
         workflow=record.id,

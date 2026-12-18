@@ -96,6 +96,17 @@ def test_long_operator_description_uses_short_capability_summary():
     assert len(row["summary"].split()) <= 8
 
 
+def test_long_description_falls_back_to_the_workflows_own_purpose_before_the_generic_line():
+    from gateway.model_presentation import capability_presentation
+    cap = Capability(intent="mesh.edit", backend="one", workflow="retopo", capability="mesh",
+                     description="Rebuilds a dense scanned or generated 3D model with far fewer faces for games.",
+                     purpose="Cut a 3D model down to fewer faces")
+    assert capability_presentation(cap)["summary"] == "Cut a 3D model down to fewer faces."
+    too_long = Capability(intent="mesh.edit", backend="one", workflow="retopo", capability="mesh",
+                          description=cap.description, purpose="Cut any 3D model down to far fewer faces for real-time use")
+    assert capability_presentation(too_long)["summary"] == "A 3D model from one picture."
+
+
 def test_operator_authored_technical_description_survives_friendly_workflow_copy():
     catalog = build_models_catalog(
         capabilities=[Capability(intent="video.generate", backend="one", workflow="configured-video")],

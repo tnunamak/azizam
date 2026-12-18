@@ -416,11 +416,12 @@ def capability_presentation(capability: Any, metadata: Mapping[str, Any] | None 
     title = title or (_presentation_label(friendly_name(str(use_name))) if use_name else label)
     if title.casefold() in PRESENTATION_WORDS["bare_titles"]:
         title = label
-    description = metadata.get("description") or getattr(capability, "description", None)
-    if description:
-        description = re.split(r"(?<=[.!?])\s+", str(description).strip(), maxsplit=1)[0]
-    if description and (_is_technical_description(str(description)) or len(str(description).split()) > 8):
-        description = None
+    # The first sentence of the description, else the workflow's purpose line, if it is short and plain.
+    description = next((first for first in (
+        re.split(r"(?<=[.!?])\s+", str(text).strip(), maxsplit=1)[0]
+        for text in (metadata.get("description") or getattr(capability, "description", None),
+                     metadata.get("purpose") or getattr(capability, "purpose", None)) if text)
+        if not _is_technical_description(first) and len(first.split()) <= 8), None)
     if not description:
         if kind == "chat":
             profile_name = str(use_name or "chat").removeprefix("role:")

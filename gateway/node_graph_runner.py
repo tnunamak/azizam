@@ -256,7 +256,7 @@ def failure_of(failed: graph_round.RoundFailure, adapter: Any, conn: Any, bindin
         return RunFailed("upstream_out_of_memory" if out else "upstream_refused", "upstream", f"{engine}: {text}",
                          upstream_status=502)
     if kind == graph_round.ORPHANED:
-        return RunFailed("upstream_orphaned", "upstream", f"orphaned: {engine} does not report this prompt_id", upstream_status=502)
+        return RunFailed("upstream_orphaned", "upstream", client_errors.REASONS["upstream_orphaned"], upstream_status=502, retryable=True)
     if kind == graph_round.NO_PROMPT_ID:
         return RunFailed("upstream_no_prompt_id", "upstream", "No prompt_id returned", upstream_status=502, retryable=True, retry_reason=reason)
     if kind == graph_round.EXECUTION_FAILED:
