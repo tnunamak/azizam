@@ -427,11 +427,15 @@ Callers then choose the adapter only by choosing the model name.
   applies one adapter scale to all its slots, so they must not overlap. The turn
   is kept per engine address (scheme, host and port), so two records that point
   at one address also take turns. Records at different addresses do not wait for
-  each other.
+  each other. The turn is taken in the gateway's own hop between LiteLLM and the
+  engine, and a record gets that hop only when it sets `"gateway_lifecycle": true`.
+  Without the flag, LiteLLM calls the engine directly and a plain request and an
+  adapter request can run at the same moment.
 - **Nothing to start or stop.** The alias row uses the same activation as the
   plain row, so choosing it loads, swaps or unloads nothing.
 - **An unknown adapter name is an error.** The engine refuses it and the caller
-  gets that error. The gateway never re-sends the request without the field.
+  gets a 4xx error (a 400 "The engine rejected the request."; the engine's own
+  text is not passed on). The gateway never re-sends the request without the field.
 
 If you want the adapter model as a second service record instead, point it at
 the same host and port as the plain record. Give it `capabilities` that include
