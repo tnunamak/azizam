@@ -332,6 +332,7 @@
           "finished_at_ms": "<time>",
           "first_output_at_ms": null,
           "ignored_inputs": {},
+          "input_parts": null,
           "intent": "audio.generate",
           "job_id": null,
           "latency_ms": "<duration>",

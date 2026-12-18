@@ -21080,6 +21080,42 @@
               ],
               "title": "Since S"
             }
+          },
+          {
+            "description": "Only requests that carried this kind of input: text, image, audio, video, file or other.",
+            "in": "query",
+            "name": "input_kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only requests that carried this kind of input: text, image, audio, video, file or other.",
+              "title": "Input Kind"
+            }
+          },
+          {
+            "description": "Only requests asked for, or served by, this model id.",
+            "in": "query",
+            "name": "model",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only requests asked for, or served by, this model id.",
+              "title": "Model"
+            }
           }
         ],
         "responses": {

@@ -205,4 +205,6 @@ def test_policy_denial_receipt_is_frozen() -> None:
     # Slice 2 adds the structural field to every receipt, including a denial
     # that never reached a content writer.
     assert projections["client"]["retention"] == projections["admin"]["retention"] == []
-    assert _digest(projections) == "c6a8a1cdd6e4eadc58b55ce1661fea292da82aeb1ab5f1fa5ba26136b1b271ab"
+    # Re-captured 2026-12-18: every receipt now carries input_parts (null here: a denial reads no input). Before it was
+    # c6a8a1cdd6e4eadc58b55ce1661fea292da82aeb1ab5f1fa5ba26136b1b271ab.
+    assert _digest(projections) == "a4fd318ca3f6a87cf639377ee3c1d21482563a0db8dc68cca3fc14bcaff99f09"
