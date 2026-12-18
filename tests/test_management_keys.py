@@ -223,9 +223,12 @@ def test_a_management_key_cannot_claim_a_browser_session(gateway, access):
     assert client.get("/admin/api/session").json().get("authenticated") is not True
 
 
-def test_a_read_key_cannot_fetch_an_invite_join_link(gateway):
+@pytest.mark.parametrize("host", [None, "h?"], ids=["plain", "odd-host"])
+def test_a_read_key_cannot_fetch_an_invite_join_link(gateway, host):
+    # An odd Host header empties request.url.path but not the routed path; the refusal must follow the route.
     key = _gateway_management_key(gateway, "read")
-    response = gateway.client().get("/admin/api/invites/any-link/link", headers=_bearer(key))
+    headers = _bearer(key) | ({"Host": host} if host else {})
+    response = gateway.client().get("/admin/api/invites/any-link/link", headers=headers)
     assert response.status_code == 403
     assert response.json()["error"]["code"] == "read_only_key"
 

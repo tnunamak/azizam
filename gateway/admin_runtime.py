@@ -2403,7 +2403,7 @@ class AdminAuthenticator:
                 raise AdminAuthError("this key has no management access", status_code=status.HTTP_403_FORBIDDEN,
                                      code="not_a_management_key")
             if key_access == "read" and (request.method not in _READ_METHODS
-                                         or any(p.match(request.url.path) for p in _READ_KEY_REFUSED_PATHS)):
+                                         or any(p.match(request.scope.get("path", "")) for p in _READ_KEY_REFUSED_PATHS)):
                 raise AdminAuthError("this management key can only read", status_code=status.HTTP_403_FORBIDDEN,
                                      code="read_only_key")
             label = f"{label or credential['subject_id']} · key {credential.get('display_name') or credential.get('prefix')}"
