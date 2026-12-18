@@ -15,6 +15,8 @@ EXPECTED = {
     ("image.generate.krea2-turbo", "scheduler"),
     ("image.edit.qwen-image-2.1-edit", "sampler"),
     ("image.edit.qwen-image-2.1-edit", "scheduler"),
+    ("audio.generate.ace-music-v1-flash", "sampler_name"),
+    ("audio.generate.ace-music-v1-flash", "scheduler"),
 }
 ROOT = Path(__file__).resolve().parents[1]
 MANIFESTS = ROOT / "manifests" / "workflows"

@@ -192,8 +192,11 @@ def test_matching_renumbered_nodes_serve_the_glb_from_the_bound_output() -> None
             return httpx.Response(200, content=GLB)
         pytest.fail(f"Unexpected request: {method_path}")
 
+    async def _answer(request: httpx.Request) -> httpx.Response:
+        return upstream(request)
+
     app = svc.create_app("http://comfy.test", prompt=prompt, bindings=bindings,
-                         client_factory=lambda: httpx.AsyncClient(transport=httpx.MockTransport(upstream)))
+                         client_factory=lambda: httpx.AsyncClient(transport=HandlerTransport(_answer)))
     assert calls == []
     response = post(app, {"seed": "7", "resolution": "768"}, image=b"renumbered-image")
     assert (response.status_code, response.headers["content-type"], response.content) == (

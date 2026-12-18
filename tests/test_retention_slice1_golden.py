@@ -687,6 +687,14 @@ def _serialize(observed: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _without_input_parts(value):
+    if isinstance(value, dict):
+        return {key: _without_input_parts(item) for key, item in value.items() if key != "input_parts"}
+    if isinstance(value, list):
+        return [_without_input_parts(item) for item in value]
+    return value
+
+
 def test_slice1_behaviour_matches_golden(tmp_path, responses_gateway, fake_upstreams, monkeypatch):
     observed = {
         "decide_matrix": observe_decide_matrix(),
@@ -712,6 +720,9 @@ def test_slice1_behaviour_matches_golden(tmp_path, responses_gateway, fake_upstr
     assert len(got) == len(want) == len(actual) == len(baseline) == 9952
     assert actual.keys() == baseline.keys()
     changed = [key for key in actual if actual[key] != baseline[key]]
+    # Receipts now record the request's input parts (counts by kind, null when not counted). A cell whose
+    # only difference is that field is that change, not a retention change.
+    changed = [key for key in changed if _without_input_parts(actual[key]) != baseline[key]]
     # The new deleted-ID rule changes only old synthetic "bogus" period cases.
     # Keep the original golden immutable so every formerly valid input remains byte-identical.
     assert len(changed) == 117

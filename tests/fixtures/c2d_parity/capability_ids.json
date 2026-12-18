@@ -88,6 +88,9 @@
       "music.generate"
     ],
     "openai": [],
+    "realtime.session": [
+      "realtime.session"
+    ],
     "rerank": [
       "rerank"
     ],
@@ -193,6 +196,7 @@
     "music": "music",
     "music.generate": "music",
     "openai": "openai",
+    "realtime.session": "transcribe",
     "rerank": "rerank",
     "sfx": "sfx",
     "sfx.generate": "sfx",
@@ -323,6 +327,7 @@
     "music": [],
     "music.generate": [],
     "openai": [],
+    "realtime.session": [],
     "rerank": [],
     "sfx": [],
     "sfx.generate": [],
@@ -456,6 +461,7 @@
     "music": [],
     "music.generate": [],
     "openai": [],
+    "realtime.session": [],
     "rerank": [],
     "sfx": [],
     "sfx.generate": [],
@@ -541,6 +547,7 @@
     "music",
     "music.generate",
     "openai",
+    "realtime.session",
     "rerank",
     "sfx",
     "sfx.generate",

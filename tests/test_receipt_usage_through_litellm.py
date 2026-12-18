@@ -10,48 +10,46 @@ from __future__ import annotations
 
 import asyncio
 import json
-import threading
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 import pytest
 
 from gateway import receipt_telemetry
+from tests.support.fake_upstream.loopback import LoopbackServer
 
 TOTALS = {"prompt_tokens": 11, "completion_tokens": 5, "total_tokens": 16}
 
 
-def _engine(reports_usage: bool):
-    class Handler(BaseHTTPRequestHandler):
-        def log_message(self, *_args: Any) -> None:
-            pass
+def _engine(reports_usage: bool) -> LoopbackServer:
+    async def app(scope: dict, receive: Any, send: Any) -> None:
+        raw = b""
+        while True:
+            message = await receive()
+            raw += message.get("body", b"")
+            if not message.get("more_body"):
+                break
+        body = json.loads(raw)
+        chat = scope["path"].endswith("/chat/completions")
+        asked = bool((body.get("stream_options") or {}).get("include_usage"))
 
-        def do_POST(self) -> None:  # noqa: N802
-            body = json.loads(self.rfile.read(int(self.headers["content-length"])))
-            chat = self.path.endswith("/chat/completions")
-            asked = bool((body.get("stream_options") or {}).get("include_usage"))
+        def chunk(text: str | None, finish: str | None, **extra: Any) -> bytes:
+            choice = ({"index": 0, "delta": {"content": text} if text else {}, "finish_reason": finish} if chat
+                      else {"index": 0, "text": text or "", "finish_reason": finish})
+            event = {"id": "e1", "object": "chat.completion.chunk" if chat else "text_completion", "created": 1,
+                     "model": "fk", "choices": [choice], **extra}
+            return b"data: " + json.dumps(event).encode() + b"\n\n"
 
-            def chunk(text: str | None, finish: str | None, **extra: Any) -> bytes:
-                choice = ({"index": 0, "delta": {"content": text} if text else {}, "finish_reason": finish} if chat
-                          else {"index": 0, "text": text or "", "finish_reason": finish})
-                event = {"id": "e1", "object": "chat.completion.chunk" if chat else "text_completion", "created": 1,
-                         "model": "fk", "choices": [choice], **extra}
-                return b"data: " + json.dumps(event).encode() + b"\n\n"
+        out = [chunk("Hel", None), chunk("lo", None), chunk(None, "stop")]
+        if reports_usage and asked:
+            tail = {"id": "e1", "object": "chat.completion.chunk", "created": 1, "model": "fk", "choices": [], "usage": TOTALS}
+            out.append(b"data: " + json.dumps(tail).encode() + b"\n\n")
+        out.append(b"data: [DONE]\n\n")
+        await send({"type": "http.response.start", "status": 200, "headers": [(b"content-type", b"text/event-stream")]})
+        for part in out:
+            await send({"type": "http.response.body", "body": part, "more_body": True})
+        await send({"type": "http.response.body", "body": b"", "more_body": False})
 
-            out = [chunk("Hel", None), chunk("lo", None), chunk(None, "stop")]
-            if reports_usage and asked:
-                tail = {"id": "e1", "object": "chat.completion.chunk", "created": 1, "model": "fk", "choices": [], "usage": TOTALS}
-                out.append(b"data: " + json.dumps(tail).encode() + b"\n\n")
-            out.append(b"data: [DONE]\n\n")
-            self.send_response(200)
-            self.send_header("content-type", "text/event-stream")
-            self.end_headers()
-            for part in out:
-                self.wfile.write(part)
-
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    return server
+    return LoopbackServer(app).start()
 
 
 async def _litellm_stream(port: int, *, chat: bool, ask: bool) -> list[bytes]:
@@ -92,7 +90,7 @@ def test_the_client_sees_the_same_stream_with_or_without_the_gateway_in_the_path
 
     server = _engine(reports_usage)
     try:
-        port = server.server_address[1]
+        port = server.port
         plain = asyncio.run(_litellm_stream(port, chat=chat, ask=False))
         # what the gateway sends for a streamed request with no stream_options of its own
         request = SimpleNamespace(state=SimpleNamespace())
@@ -100,8 +98,7 @@ def test_the_client_sees_the_same_stream_with_or_without_the_gateway_in_the_path
         sent = proxy._with_usage_ask(request, "/v1/chat/completions" if chat else "/v1/completions", body)
         through = asyncio.run(_litellm_stream(port, chat=chat, ask=bool(sent.get("stream_options"))))
     finally:
-        server.shutdown()
-        server.server_close()
+        server.stop()
     if chat:
         # the gateway's ask is sent and hidden: the app's stream is the stream it would have had without the ask
         assert sent["stream_options"] == {"include_usage": True} and request.state.usage_asked_by_gateway is True

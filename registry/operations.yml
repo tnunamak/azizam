@@ -628,6 +628,13 @@
     },
     {
       "kind": "family",
+      "word": "realtime.session",
+      "family": "transcribe",
+      "context": "route",
+      "order": 22
+    },
+    {
+      "kind": "family",
       "word": "language",
       "family": "chat",
       "context": "type",
