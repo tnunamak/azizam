@@ -252,8 +252,8 @@ def test_add_manifest_rejects_ambiguous_variants_without_changing_contents(refer
         previous["clip"]["roles"]["anchor"] = "length"
         registry.add_manifest(previous)
     records, errors = registry.contents()
-    errors.append(RegistryLoadError(Path("existing.yml"), "existing load error"))
-    before_records, before_errors = dict(records), list(errors)
+    registry.restore((records, [*errors, RegistryLoadError(Path("existing.yml"), "existing load error")]))
+    before_records, before_errors = registry.contents()
 
     with pytest.raises(ValueError) as caught:
         registry.add_manifest(document(second), replace=replace)
@@ -261,8 +261,8 @@ def test_add_manifest_rejects_ambiguous_variants_without_changing_contents(refer
     assert str(caught.value) == (
         f"{owner.id}: multiple variants accept the reference: {sorted([first.id, second.id])!r}")
     after_records, after_errors = registry.contents()
-    assert after_records is records and after_records == before_records
-    assert after_errors is errors and after_errors == before_errors
+    assert after_records == before_records
+    assert after_errors == before_errors
     assert all(after_records[key] is value for key, value in before_records.items())
 
 
@@ -286,9 +286,26 @@ def test_adopt_rejects_ambiguous_variants_without_changing_contents(reference_va
     assert str(caught.value) == (
         f"{owner.id}: multiple variants accept the reference: {sorted([first.id, second.id])!r}")
     records, errors = registry.contents()
-    assert records is old_records and records == {first.id: first}
-    assert errors is old_errors and errors == [RegistryLoadError(Path("old.yml"), "old load error")]
-    assert incoming.contents()[0] is incoming_records and incoming.contents()[1] is incoming_errors
+    assert records == {first.id: first}
+    assert errors == [RegistryLoadError(Path("old.yml"), "old load error")]
+    assert incoming.contents() == (incoming_records, incoming_errors)
+
+
+def test_contents_is_a_snapshot_so_restoring_it_undoes_a_later_add() -> None:
+    from gateway.discovery import WorkflowRegistry
+
+    registry = WorkflowRegistry.from_directory(ROOT / "manifests" / "workflows")
+    before = registry.ids()
+    saved = registry.contents()
+    ideogram = registry.get("image.generate.ideogram-4.6")
+    assert ideogram is not None
+    extra = copy.deepcopy(ideogram.manifest)
+    extra["id"] = "probe-extra"
+    for _ in range(2):  # twice: restoring must not hand the registry the saved dict itself, which the next add would change
+        registry.add_manifest(extra)
+        assert "probe-extra" in registry.ids()
+        registry.restore(saved)
+        assert registry.ids() == before
 
 
 def test_shipped_registry_has_unambiguous_reference_variants() -> None:

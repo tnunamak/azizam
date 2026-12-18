@@ -96,6 +96,25 @@
       "type": "string",
       "pattern": "^[a-z][a-z0-9_-]{0,63}$"
     },
+    "text_budget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["inputs", "limit", "reserved"],
+      "properties": {
+        "inputs": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {"type": "string"}
+        },
+        "limit": {"type": "integer", "minimum": 1},
+        "reserved": {"type": "integer", "minimum": 0},
+        "floors": {
+          "type": "object",
+          "additionalProperties": {"type": "integer", "minimum": 0}
+        }
+      }
+    },
     "typical_seconds": {
       "type": "number",
       "exclusiveMinimum": 0,

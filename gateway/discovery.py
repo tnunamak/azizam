@@ -216,8 +216,9 @@ class WorkflowRegistry:
         return [current[id_] for id_ in sorted(current)]
 
     def contents(self) -> tuple[dict[str, WorkflowRecord], list[RegistryLoadError]]:
-        """What the registry holds now, for ``adopt`` or a test that puts it back."""
-        return self._records, self._errors
+        """What the registry holds now, as copies. A later add or restore does not change what was returned, so a test that
+        saves the contents and puts them back with ``restore`` gets the registry back as it was."""
+        return dict(self._records), list(self._errors)
 
     def adopt(self, other: "WorkflowRegistry") -> None:
         """Take the records of ``other``. The object stays the same, so every holder of it serves the new records.
@@ -229,7 +230,8 @@ class WorkflowRegistry:
         self.restore(contents)
 
     def restore(self, contents: tuple[dict[str, WorkflowRecord], list[RegistryLoadError]]) -> None:
-        self._records, self._errors = contents
+        records, errors = contents
+        self._records, self._errors = dict(records), list(errors)
 
     def get(self, workflow_id: str) -> WorkflowRecord | None:
         return self._records.get(workflow_id)

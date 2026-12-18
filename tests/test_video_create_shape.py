@@ -176,6 +176,14 @@ def test_an_unreadable_size_is_cut_to_the_maximum_and_not_refused() -> None:
     assert run_request.facts["size"] == "1024x704"
 
 
+def test_a_capital_x_size_is_the_size_it_names_and_a_zero_side_takes_the_fallback() -> None:
+    named = read({"prompt": "x", "model": "ltx-2.5-t2v", "size": "960X512"})
+    assert named.options["size"] == named.facts["size"] == "960x512"
+    # A zero side is not a size: it takes the registry fallback (1024 square), cut to this workflow's maximum.
+    fallback = read({"prompt": "x", "model": "ltx-2.5-t2v", "size": "0X512"})
+    assert fallback.options["size"] == fallback.facts["size"] == "1024x704"
+
+
 def _with_rate(fps: int | None, seconds: float = 3) -> Any:
     body: dict[str, Any] = {"prompt": "x", "model": "ltx-2.5-t2v", "seconds": seconds}
     if fps is not None:

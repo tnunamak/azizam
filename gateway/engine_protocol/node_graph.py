@@ -55,7 +55,7 @@ from gateway.engine_protocol.types import (
     AssetRef, AssetsResult, CanonicalRequest, Connection, Health, Inventory, JobEvent, JobRef, JobState, JobStatus, JsonResult,
     Pending, Reply, ResultBundle, ResultContext, StreamReply,
 )
-from gateway.manifests import bind_backend_request, validate_inputs
+from gateway.manifests import TEXT_TOO_LONG, bind_backend_request, validate_inputs
 from gateway import binding_registry, engine_egress, output_selectors
 from gateway.service_registry import join_base_path
 
@@ -359,13 +359,15 @@ UPLOAD_FIELD = UPLOAD_PATH.rpartition("/")[2]
 
 
 class InputRefused(ProtocolError):
-    """The typed inputs do not satisfy the manifest. ``param`` is the input's name."""
+    """The typed inputs do not satisfy the manifest. ``param`` is the input's name. ``refusal_code`` is the manifest check's
+    own code when it names one (``text_too_long``), so a caller can answer with it; otherwise it is None."""
 
     code = "invalid_request"
 
-    def __init__(self, message: str, *, param: str) -> None:
+    def __init__(self, message: str, *, param: str, refusal_code: str | None = None) -> None:
         super().__init__(message)
         self.param = param
+        self.refusal_code = refusal_code
 
 
 def compile_workflow(manifest: Mapping[str, Any], binding: str, template: Mapping[str, Any],
@@ -398,7 +400,9 @@ def compile_workflow(manifest: Mapping[str, Any], binding: str, template: Mappin
     checked = validate_inputs(graph_manifest, supplied)
     if checked.rejected:
         name = next(iter(checked.rejected))
-        raise InputRefused(checked.rejected[name], param=name)
+        # The first error for the input is the one its message came from; only a too-long text carries its code onward.
+        first = next((error.code for error in checked.errors if error.path == ("inputs", name)), None)
+        raise InputRefused(checked.rejected[name], param=name, refusal_code=first if first == TEXT_TOO_LONG else None)
     bound = bind_backend_request(graph_manifest, binding, dict(template), checked.accepted)
     if bound.ignored_inputs:
         name = next(iter(bound.ignored_inputs))

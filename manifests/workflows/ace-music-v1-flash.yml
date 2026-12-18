@@ -9,7 +9,7 @@ purpose: Songs with vocals, up to ten minutes
 prompt_hint: Describe the music you want
 description: Make a full song with vocals from a style and lyrics, up to ten minutes long.
 technical_description: Portable audio.generate contract bound to the ACE Music V1 Flash ComfyUI workflow. The length is a maximum; the model decides the real length.
-typical_seconds: 30
+typical_seconds: 64
 inputs:
   tags:
     label: music style
@@ -18,7 +18,7 @@ inputs:
     required: true
   lyrics:
     label: lyrics
-    help: Enter the words to sing, with section tags such as [Verse] and [Chorus]. Leave empty for an instrumental.
+    help: Words to sing, with tags such as [Verse]. Empty means instrumental. Style and lyrics together must fit 4075 characters.
     type: string
   duration:
     label: maximum length
@@ -39,6 +39,17 @@ inputs:
 outputs:
   audio:
     media_type: audio/flac
+# The encoder keeps 4096 characters of the caption and lyrics together and cuts the rest without an error. The labels it
+# adds around them take 21 characters, so the text itself has 4075. Empty lyrics become the 14-character [Instrumental]
+# placeholder, so the lyrics count at least 14. The floor never lets the encoder cut text; it may refuse a little early.
+# It refuses early on purpose in two cases: lyrics with no words outside brackets are counted by their full length, though
+# the encoder swaps them for the placeholder; and whitespace the encoder strips is still counted.
+text_budget:
+  inputs: [tags, lyrics]
+  limit: 4096
+  reserved: 21
+  floors:
+    lyrics: 14
 bindings:
   comfyui:
     workflow: workflows/audio/ace-music-v1-flash.json

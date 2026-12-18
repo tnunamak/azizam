@@ -839,8 +839,6 @@ def compare_golden(name: str, trace: Mapping[str, Any], *, fixture_dir: Path | N
                 f"docs/verification/ENGINE_W6B_DIFFERENTIAL.md and review it.")
     expected = json.loads(golden.read_text(encoding="utf-8"))
     actual = json.loads(text)
-    if "job_prefixes" not in expected:    # a golden recorded before the prefixes were kept is compared on the rest
-        actual.pop("job_prefixes", None)
     from tests.support import adapter_differential_deltas as listed
 
     try:  # the scenario's named differences (empty for a scenario that has none), applied to the OLD trace

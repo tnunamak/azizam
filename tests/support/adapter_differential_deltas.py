@@ -24,6 +24,8 @@ KINDS = frozenset({
     "job_row_metadata", "job_create_failure_text", "idempotency_key_reuse_conflict", "executor_crash_text", "engine_session_id", "remove",
     # The video move (CODE_TO_DATA_S7_VIDEO_MOVE.md section 5.4). Each names one thing that differs and nothing else.
     "video_id_namespace", "record_store_moved", "orphan_marked_by_runner", "receipt_names_job", "status_follows_runner",
+    # The refusal order (CODE_TO_DATA_S7_PARITY.md sections 4 and 6.4): a refused request's receipt names the policy it passed.
+    "refusal_precedence",
 })
 #: The video-move kinds. None of them may change an HTTP status or an error body: a delta of one of these kinds whose
 #: path goes through a ``status`` that follows ``response`` (the HTTP status) or through an ``error`` is refused.
@@ -385,6 +387,20 @@ MANIFEST: dict[str, tuple[Delta, ...]] = {
                 f"the run core records {key} on every job it runs; resume and failure text read it")
           for key, value in (("binding_key", "comfyui"), ("failure_text", "category_copy"), ("frontend", "image-jobs"),
                              ("resource_class", "image"), ("retries", "binding"), ("run_receipt_path", "/v1/images/generations"))),
+    ),
+    # Refusal precedence (CODE_TO_DATA_S7_PARITY.md 6.4): the route policy and the metadata step run before the service state, so
+    # a request the service refuses now records the access plan decision and the library retention decision on its receipt, as an
+    # accepted request does. The refusal itself (503, its code, its body) is unchanged.
+    "s7_as_admission_refusal": (
+        Delta("refusal_precedence", "$.receipts.receipts[0].receipt_json.policy_reasons", ["route_authorized"],
+              ["route_authorized", "allowed by your access plan"],
+              "the access plan is evaluated before the service state refuses, so its reason is on the receipt", subtree=True),
+        Delta("refusal_precedence", "$.receipts.receipts[0].receipt_json.policy_sources", ["runtime_route_policy"],
+              ["runtime_route_policy", "access_plan:plan_everything"],
+              "the access plan source is recorded with its decision, as it is for an accepted request", subtree=True),
+        Delta("refusal_precedence", "$.receipts.receipts[0].receipt_json.retention", [],
+              [{"decision": "not_kept", "kind": "library_prompt", "reason": "no_person"}],
+              "the prompt retention decision is made by the metadata step, which now runs before the service state", subtree=True),
     ),
 }
 

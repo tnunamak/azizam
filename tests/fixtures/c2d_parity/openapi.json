@@ -1412,7 +1412,7 @@
   },
   "workflows": {
     "audio.generate.ace-music-v1-flash": {
-      "bytes": 4189,
+      "bytes": 4204,
       "full": {
         "catalog_entry": {
           "aliases": [],
@@ -1474,7 +1474,7 @@
                 "canceled"
               ]
             },
-            "recommended": "sync",
+            "recommended": "async",
             "sync": {
               "content_type": "application/json",
               "fields": {
@@ -1519,7 +1519,7 @@
           "short_id": "ace-music-v1-flash",
           "status": "current",
           "superseded_by": null,
-          "typical_seconds": 30.0
+          "typical_seconds": 64.0
         },
         "components": {
           "WorkflowInputs_audio_generate_ace_music_v1_flash": {
@@ -1534,7 +1534,7 @@
                 "type": "number"
               },
               "lyrics": {
-                "description": "Enter the words to sing, with section tags such as [Verse] and [Chorus]. Leave empty for an instrumental.",
+                "description": "Words to sing, with tags such as [Verse]. Empty means instrumental. Style and lyrics together must fit 4075 characters.",
                 "type": "string"
               },
               "seed": {
@@ -1566,7 +1566,7 @@
         "extension_ref": "#/components/schemas/WorkflowInputs_audio_generate_ace_music_v1_flash",
         "run_path": null
       },
-      "sha256": "54c0a3c8d0805e4a409c8fe55d2f7b3723985dfca5a7d666cfc8e9f43fbfbc15"
+      "sha256": "e56133fac7970cfc5d81f3e33e56f557da6a7da4a3bc2cecc9e1a8ddc4abe812"
     },
     "audio.generate.ace-step-1.5-xl-turbo": {
       "bytes": 10481,
@@ -2684,7 +2684,7 @@
       "sha256": "500927fdac6555c16ce426a4827c05d55c97834a1631694235ab500e513d10ab"
     },
     "image.generate.ideogram-4.6": {
-      "bytes": 4702,
+      "bytes": 4703,
       "full": {
         "catalog_entry": {
           "aliases": [],
@@ -2754,7 +2754,7 @@
                 "canceled"
               ]
             },
-            "recommended": "sync",
+            "recommended": "async",
             "sync": {
               "content_type": "application/json",
               "fields": {
@@ -2818,7 +2818,7 @@
           "short_id": "ideogram-4.6",
           "status": "current",
           "superseded_by": null,
-          "typical_seconds": 30.0
+          "typical_seconds": 88.0
         },
         "components": {
           "WorkflowInputs_image_generate_ideogram_4_6": {
@@ -2863,7 +2863,7 @@
         "extension_ref": "#/components/schemas/WorkflowInputs_image_generate_ideogram_4_6",
         "run_path": null
       },
-      "sha256": "343cd60556e290b9a4208b9019d5296b12c9b838527920ea3ed6e14a7939821a"
+      "sha256": "e8f77350366c7ef2fdbb21f9b22bff4687e081e3e49980b066276b078484d77b"
     },
     "image.generate.krea2-turbo": {
       "bytes": 9192,

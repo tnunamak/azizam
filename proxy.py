@@ -438,9 +438,11 @@ from gateway.manifests import (
     ManifestIdentity,
     Provenance,
     accepts_of,
+    TEXT_TOO_LONG,
     bind_backend_request,
     load_workflow_manifest,
     manifest_identity,
+    text_budget_errors,
     validate_input_value,
     validate_inputs,
 )
@@ -6887,13 +6889,14 @@ async def check_graph_engine_health(capability: str) -> bool:
 
 
 def parse_size(size_str: str) -> tuple[int, int]:
-    """Parse OpenAI size string like '1024x1024' to (width, height)."""
-    if not size_str or "x" not in size_str:
+    """Parse OpenAI size string like '1024x1024' to (width, height). The separator is an ``x`` in either case."""
+    text = (size_str or "").lower()
+    if "x" not in text:
         return 1024, 1024
     try:
-        w, h = size_str.lower().split("x")
+        w, h = text.split("x")
         return int(w), int(h)
-    except:
+    except ValueError:
         return 1024, 1024
 
 
@@ -6927,20 +6930,37 @@ def _image_route_size(manifest: Mapping[str, Any] | None, requested: Any) -> Any
     return requested
 
 
+# Six digits a side is far past any picture size; a longer number is refused as a size, not converted.
+_PICTURE_SIZE_TEXT = re.compile(r"([0-9]{1,6})x([0-9]{1,6})", re.IGNORECASE)
+
+
+def _picture_size_dimensions(size: str) -> tuple[int, int] | None:
+    """The width and height that WIDTHxHEIGHT text of whole numbers names, or None for any other text."""
+    match = _PICTURE_SIZE_TEXT.fullmatch(size)
+    return (int(match.group(1)), int(match.group(2))) if match else None
+
+
 def _image_size_grid_problem(manifest: Mapping[str, Any] | None, size: Any) -> str | None:
-    """Why ``size`` is off the grid (``step``) the manifest declares for its width or height, or None. Minimum and maximum
-    stay unchecked here: enforcing them would change every picture route, not only the one this declares them for."""
+    """Why ``size`` is not a size the picture can be made at, or None. A picture whose manifest declares a grid (a step on
+    its width or height) takes WIDTHxHEIGHT in whole numbers, and each side it declares a step for must sit within the
+    declared minimum and maximum and on the step. A picture with no grid is checked for one thing: a side of zero or less is
+    refused, since the engine cannot make a picture of that size."""
     stepped = _image_size_grid(manifest)
     if not stepped:
+        if isinstance(size, str) and min(parse_size(size)) <= 0:
+            return f"size must be WIDTHxHEIGHT with positive sides such as {_image_route_default_size(manifest)}, or auto"
         return None
+    default = _image_route_default_size(manifest)
     if not isinstance(size, str):
-        return f"size must be text such as {_image_route_default_size(manifest)}, or auto"
-    width, height = parse_size(size)
-    for name, value in (("width", width), ("height", height)):
+        return f"size must be text such as {default}, or auto"
+    dimensions = _picture_size_dimensions(size)
+    if dimensions is None:
+        return f"size must be WIDTHxHEIGHT such as {default}, or auto"
+    for name, value in zip(("width", "height"), dimensions):
         if name in stepped:
             spec = stepped[name]
-            reason = validate_input_value(
-                name, value, {"type": "integer", "step": spec["step"], "offset": spec.get("offset", 0)})
+            rules = {key: spec[key] for key in ("minimum", "maximum", "step", "offset") if key in spec}
+            reason = validate_input_value(name, value, {"type": "integer", **rules})
             if reason is not None:
                 return reason
     return None
@@ -24980,6 +25000,7 @@ _JOB_KNOWN_ERROR_CODES = frozenset({
     *ACCESS_ERROR_MESSAGES, NO_ACCESS_PLAN, NOT_IN_ACCESS_PLAN, CANNOT_START_MODEL, workflow_run.WORKFLOW_DISABLED,
     "resource_admission_denied", "vram_exhausted", "model_not_found", "invalid_value", "unknown_parameter",
     "invalid_prompt_mode", "unsupported_media_job_intent", "content_policy_violation", "rate_limit_exceeded",
+    TEXT_TOO_LONG,
 })
 
 
@@ -26434,6 +26455,21 @@ def _audio_job_replay_response(existing: Mapping[str, Any], intent: str, request
     return refusal if refusal is not None else _image_media_job_response(existing, request)
 
 
+def _audio_text_budget_refusal(body: Mapping[str, Any], manifest: Mapping[str, Any]) -> Response | None:
+    """The text-budget refusal of an audio request, checked before a job is accepted, so an over-budget request never
+    becomes a job. The worker runs the same check when it compiles the request (node_graph.compile_workflow)."""
+    budget = manifest.get("text_budget")
+    if budget is None:
+        return None
+    errors = text_budget_errors(budget, manifest["inputs"], audio_graph.text_inputs(body, manifest=manifest))
+    if not errors:
+        return None
+    first = errors[0]
+    return _gateway_input_refusal(
+        openai_error_response(first.message, status_code=400, param=str(first.path[1]), code=first.code),
+        first.message)
+
+
 async def _submit_audio_media_job(
     *,
     request: Request,
@@ -26506,9 +26542,6 @@ async def _submit_audio_media_job(
     )
     if policy_decision.denied:
         return _policy_denied_response(policy_decision)
-    admission_response = _media_job_admission_response(intent, auth_context=auth_context)
-    if admission_response is not None:
-        return admission_response
     target_decision = _workflow_target_policy_decision(
         auth_context,
         capability=_AUDIO_GRAPH_CAPABILITY,
@@ -26519,6 +26552,14 @@ async def _submit_audio_media_job(
     )
     if target_decision is not None and target_decision.denied:
         return _policy_denied_response(target_decision)
+    # Body validation before the service state: the text budget is checked here, before admission, so an over-budget
+    # request is a 400 whatever the queue or the service is doing (CODE_TO_DATA_S7_PARITY.md 6.4).
+    budget_refusal = _audio_text_budget_refusal(body, manifest)
+    if budget_refusal is not None:
+        return budget_refusal
+    admission_response = _media_job_admission_response(intent, auth_context=auth_context)
+    if admission_response is not None:
+        return admission_response
     job = audio_media_jobs.audio_job_from_request(
         body,
         request_id=request_id,
@@ -30589,8 +30630,9 @@ async def proxy_audio_generate(
     registry or the workflow file; without it (the synchronous route) they are read live. ``pinned_workflow`` is the
     workflow the job row recorded at submit (``audio.generate.<name>``): the model must still resolve to it.
 
-    Refusal order (CODE_TO_DATA_S7_PARITY.md 6.4, delta ``refusal_precedence``): the body is read and checked before
-    the service state (admission, the service switch, its availability), so a bad body is a 400 whatever that state is.
+    Refusal order (CODE_TO_DATA_S7_PARITY.md 6.4, delta ``refusal_precedence``): every body check (the body, its metadata,
+    the inputs, the text budget and the graph compile) runs before the service state (admission, the service switch, its
+    availability), so a bad body is a 400 whatever that state is.
     """
     try:
         body = await request.json()
@@ -30604,21 +30646,6 @@ async def proxy_audio_generate(
     if body_refusal is not None:
         return body_refusal
 
-    admission = _graph_media_admission(intents.require_admission(), auth_context=auth_context)
-    if admission is not None:
-        return admission
-
-    if not _graph_service(_AUDIO_GRAPH_CAPABILITY).enabled:
-        return Response(
-            content=json.dumps({"error": {"message": "Audio generation not enabled", "type": "service_unavailable"}}),
-            status_code=503,
-            media_type="application/json"
-        )
-    adapter = _graph_adapter(_AUDIO_GRAPH_CAPABILITY)
-    service_response = (await asyncio.to_thread(_service_availability_response, _graph_service_id(_AUDIO_GRAPH_CAPABILITY),
-        service_label=adapter.label,))
-    if service_response is not None:
-        return service_response
     _begin_media_delivery(auth_context, receipt)
     metadata_error = _note_media_metadata_body(body)
     if metadata_error is not None:
@@ -30741,13 +30768,30 @@ async def proxy_audio_generate(
     try:
         workflow = node_graph.compile_workflow(effective, DERIVED._GRAPH_BINDING, workflow, inputs)
     except node_graph.InputRefused as error:
-        return _gateway_input_refusal(openai_error_response(str(error), param=error.param), str(error))
+        return _gateway_input_refusal(openai_error_response(str(error), param=error.param, code=error.refusal_code),
+                                      str(error))
     except ManifestError as error:
         # The manifest's map does not fit its template: a deployment fault, not the caller's.
         print(f"[proxy] audio workflow {workflow_name} binding does not fit its template: {error}", flush=True)
         return openai_error_response(f"Workflow binding for {workflow_name} does not fit its graph",
                                      status_code=500, error_type="api_error")
 
+    # Service state comes after every body check (the inputs, the text budget and the graph compile), so a bad body is a
+    # 400 whatever the service is doing (CODE_TO_DATA_S7_PARITY.md 6.4).
+    admission = _graph_media_admission(intents.require_admission(), auth_context=auth_context)
+    if admission is not None:
+        return admission
+    if not _graph_service(_AUDIO_GRAPH_CAPABILITY).enabled:
+        return Response(
+            content=json.dumps({"error": {"message": "Audio generation not enabled", "type": "service_unavailable"}}),
+            status_code=503,
+            media_type="application/json"
+        )
+    adapter = _graph_adapter(_AUDIO_GRAPH_CAPABILITY)
+    service_response = (await asyncio.to_thread(_service_availability_response, _graph_service_id(_AUDIO_GRAPH_CAPABILITY),
+        service_label=adapter.label,))
+    if service_response is not None:
+        return service_response
     if receipt is not None:
         receipt.backend = _graph_service_id(_AUDIO_GRAPH_CAPABILITY)
         _capture_retention_facts(receipt)

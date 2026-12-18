@@ -96,6 +96,15 @@ def generated_block(body: Mapping[str, Any], *, manifest: Mapping[str, Any],
     return generated_defaults.resolve_generated(declared, given, stored=stored, source=source)
 
 
+def text_inputs(body: Mapping[str, Any], *, manifest: Mapping[str, Any]) -> dict[str, Any]:
+    """The text the request places on the manifest's declared inputs (prompt, tags, lyrics), as ``manifest_inputs`` places
+    it. The job route reads it to check the text budget before it accepts a request."""
+    text, prompt = _read_request(body)
+    inputs: dict[str, Any] = {}
+    _place_text(inputs, manifest["inputs"], prompt=prompt, tags=text["tags"], lyrics=text["lyrics"])
+    return inputs
+
+
 def manifest_inputs(body: Mapping[str, Any], *, manifest: Mapping[str, Any],
                     stored: Mapping[str, Mapping[str, Any]] | None = None,
                     source: generated_defaults.Source | None = None) -> dict[str, Any]:
@@ -104,11 +113,9 @@ def manifest_inputs(body: Mapping[str, Any], *, manifest: Mapping[str, Any],
     ``manifest`` must be the ``effective_manifest`` of the workflow. ``stored`` and ``source`` are for generated inputs
     (``generated_block``)."""
     declared = manifest["inputs"]
-    text, prompt = _read_request(body)
+    inputs = text_inputs(body, manifest=manifest)
     duration = _duration(body, declared) if "duration" in declared else None
 
-    inputs: dict[str, Any] = {}
-    _place_text(inputs, declared, prompt=prompt, tags=text["tags"], lyrics=text["lyrics"])
     if duration is not None:
         inputs["duration"] = duration
     for name, spec in generated_defaults.generated_inputs(declared).items():
@@ -216,4 +223,5 @@ def _duration(body: Mapping[str, Any], declared: Mapping[str, Any]) -> float:
     return value
 
 
-__all__ = ["AUDIO_TYPES", "AudioLimits", "InvalidAudioRequest", "check_request", "effective_manifest", "manifest_inputs"]
+__all__ = ["AUDIO_TYPES", "AudioLimits", "InvalidAudioRequest", "check_request", "effective_manifest", "manifest_inputs",
+           "text_inputs"]
