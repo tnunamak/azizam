@@ -1024,7 +1024,8 @@ def test_a_host_header_that_reshapes_the_url_does_not_skip_the_confirmation(sg):
 
     for host in ("ai.example#", "ai.example?x=1", "ai.example/x"):
         response = stale.get("/admin/api/config/export", headers={"host": host})
-        assert asks_again(response), (host, response.status_code)
+        # The gateway now refuses a malformed Host outright (gateway/host_header.py); either refusal keeps the export closed.
+        assert response.status_code == 400 or asks_again(response), (host, response.status_code)
 
 
 def test_signing_out_an_old_cookie_also_stops_a_copy_that_was_renewed_before(sg):
