@@ -999,7 +999,49 @@ def test_run_accepts_a_data_uri_and_refuses_external_urls(env):
     ok = call(env, "run", {"target": "qwen-edit", "inputs": {"prompt": "x", "source_image": uri}})
     assert not ok.get("isError")
     bad = call(env, "run", {"target": "qwen-edit", "inputs": {"prompt": "x", "source_image": "https://example.com/a.png"}})
-    assert bad["isError"] and "external URLs" in bad["structuredContent"]["error"]
+    assert bad["isError"] and "only data URIs" in bad["structuredContent"]["error"]
+    assert "public http(s) URLs" not in bad["structuredContent"]["error"]  # no fetcher wired: the URL form is not offered
+
+
+def _fetcher(seen, *, refuse=None):
+    async def fetch(request, auth, url):
+        seen.append(url)
+        if refuse:
+            raise refuse
+        return PNG, "image/png"
+    return fetch
+
+
+def test_run_fetches_a_public_url_input_through_the_safe_fetcher():
+    from gateway import media_fetch  # noqa: F401
+    seen = []
+    env = _build_env(CATALOG, fetch_url=_fetcher(seen))
+    env.core.routes[("POST", "/v1/images/edits")] = lambda kw: _image_reply(kw)
+    ok = call(env, "run", {"target": "qwen-edit", "inputs": {"prompt": "x", "source_image": "https://example.com/a.png"}})
+    assert not ok.get("isError"), ok
+    assert seen == ["https://example.com/a.png"]
+    _, content, mime = env.core.calls[-1][2]["files"][0][1]
+    assert content == PNG and mime == "image/png"
+
+
+def test_run_names_the_input_when_the_fetcher_refuses_the_url():
+    from gateway import media_fetch
+    seen = []
+    env = _build_env(CATALOG, fetch_url=_fetcher(seen, refuse=media_fetch.MediaFetchError("media URL resolves to a blocked network address")))
+    out = call(env, "run", {"target": "qwen-edit", "inputs": {"prompt": "x", "source_image": "http://internal.example/a.png"}})
+    assert out["isError"] and "'source_image'" in out["structuredContent"]["error"]
+    assert "blocked network" not in out["structuredContent"]["error"]
+    assert not [c for c in env.core.calls if c[1] == "/v1/images/edits"]
+
+
+def test_a_gateway_signed_asset_url_still_reads_the_asset_not_the_fetcher():
+    seen = []
+    env = _build_env(CATALOG, fetch_url=_fetcher(seen))
+    asset = f"img_{'f' * 64}"
+    env.core.assets[asset] = PNG
+    env.core.routes[("POST", "/v1/images/edits")] = lambda kw: _image_reply(kw)
+    call(env, "run", {"target": "qwen-edit", "inputs": {"prompt": "x", "source_image": f"https://gw.test/v1/assets/{asset}/content?sig=1"}})
+    assert seen == [] and env.core.read_calls[-1][0] == asset
 
 
 def test_run_missing_or_foreign_asset_is_an_error(env):

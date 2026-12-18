@@ -359,6 +359,8 @@ class McpDeps:
     public_base_url: Callable[[Request], str | None]
     # Optional bounded read for image previews. Like read_asset, it must check ownership.
     read_preview_asset: Callable[[Request, Any, str], bytes | None] | None = None
+    # (request, auth, url) -> (bytes, media type): the gateway's safe media fetcher, for a public URL given as a file input.
+    fetch_url: Callable[[Request, Any, str], Awaitable[tuple[bytes, str]]] | None = None
     server_version: str = "1"
     # Browser origins that may call the endpoint (DNS-rebinding defence). The
     # request's own Host is not evidence: a rebinding page controls it.
@@ -452,7 +454,7 @@ TOOLS: list[dict[str, Any]] = [
             "with `target`. Fast work returns the result. Slow work (video, long music) returns a "
             "`job_id` after `wait_seconds`; call `job` to continue. Media comes back as signed URLs; "
             "available image assets also have reduced image previews. "
-            "Image and video inputs take a data URI or an asset id from an earlier result."
+            "Image and video inputs take a data URI, an asset id from an earlier result, or a public https URL."
         ),
         "inputSchema": {
             "type": "object",
@@ -995,7 +997,8 @@ class Tools:
         stem = entry["short_id"]
         if chosen == "sync":
             route = execution["sync"]
-            built = await build_request(self.deps.read_asset, self.request, self.auth, entry, route, inputs, wrap_intent=None)
+            built = await build_request(self.deps.read_asset, self.request, self.auth, entry, route, inputs, wrap_intent=None,
+                                        fetch_url=self.deps.fetch_url)
             resp = await self._send(built, SYNC_TIMEOUT_SECONDS)
             if resp.status_code >= 400:
                 raise error_from(resp)
@@ -1008,7 +1011,8 @@ class Tools:
         profile = _job_profile(route["kind"])
         wrap = route["submit"]["body"]["intent"] if profile.wrap_intent else None
         submit = {**route["submit"], "fields": route["fields"], "content_type": route["submit"].get("content_type", "")}
-        built = await build_request(self.deps.read_asset, self.request, self.auth, entry, submit, inputs, wrap_intent=wrap)
+        built = await build_request(self.deps.read_asset, self.request, self.auth, entry, submit, inputs, wrap_intent=wrap,
+                                    fetch_url=self.deps.fetch_url)
         resp = await self._send(built, 60.0)
         if resp.status_code >= 400:
             raise error_from(resp)
