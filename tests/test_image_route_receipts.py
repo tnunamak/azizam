@@ -443,7 +443,7 @@ class TestGeneratedImageAssets(unittest.IsolatedAsyncioTestCase):
 
         with self.assertRaisesRegex(
             proxy._InputReferenceError,
-            "not accessible",
+            "No file with this id is available to you",
         ):
             await proxy._resolve_input_reference(
                 {"asset_id": asset_id},

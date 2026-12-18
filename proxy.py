@@ -31,7 +31,7 @@ from gateway.workflow_identity import compatibility_name, find_workflow_record, 
 from gateway.workflow_projections import SnapshotRegistry
 from gateway.compat import get_env
 from gateway import browser_origin, client_errors, gateway_lifetime, host_memory_admission, log_egress, log_scrub, off_loop_spawn, private_tmp, request_forms
-from gateway.public_failure import PublicFailure
+from gateway.public_failure import PublicFailure, describe as describe_failure
 
 # Every log line, print and warning leaves through one scrubbing egress, whoever makes it (decision D44).
 log_egress.install()
@@ -11200,7 +11200,7 @@ async def _reconcile_video_progress() -> None:
             # have been GC'd from /history but already terminal locally).
             if current_status in ("queued", "running", None):
                 entry["status"] = "failed"
-                entry["error"] = f"orphaned: {_graph_adapter('videos').label} does not report this prompt_id"
+                entry["error"] = client_errors.REASONS["upstream_orphaned"]
                 entry.setdefault("ended_at", now)
                 entry["updated_at"] = now
 
@@ -11813,13 +11813,18 @@ async def _resolve_input_reference(
     if s.startswith(_DATA_URI_PREFIX):
         try:
             header, _, b64 = s.partition(",")
-            data = base64.b64decode(b64, validate=False)
+            try:
+                data = base64.b64decode("".join(b64.split()), validate=True)
+            except ValueError as decode_error:  # binascii.Error is a ValueError
+                raise _InputReferenceError("the data URI's base64 does not decode") from decode_error
             ext = "png"
             # data:image/jpeg;base64,...
             if "image/" in header:
                 mime = header.split("image/", 1)[1].split(";", 1)[0].strip().lower()
                 if mime in ("jpeg", "jpg", "png", "webp", "gif"):
                     ext = "jpg" if mime == "jpeg" else mime
+        except _InputReferenceError:
+            raise
         except Exception as e:
             raise _InputReferenceError(f"failed to decode data: URI: {e}") from e
         return await asyncio.to_thread(_resolve_reference_upload, data, auth_context, holder, accepts), f"input_reference.{ext}"
@@ -12061,7 +12066,7 @@ async def _resolve_video_workflow_asset(
             if not mime.startswith("video/"):
                 raise _VideoAssetError(f"{param} data URI must be video/*", param=param)
             try:
-                data = base64.b64decode(b64, validate=False)
+                data = base64.b64decode("".join(b64.split()), validate=True)
             except Exception as exc:
                 raise _VideoAssetError(f"{param} is not valid base64", param=param) from exc
             return data, f"source{video_inputs.suffix_for_video(None, mime)}", mime
@@ -24056,7 +24061,11 @@ def _image_extension_error_response(
     )
 
 
+# One text for an id nobody can read with this key: a wrong id and another key's file read the same, so the text
+# never says whether the file exists for someone else. The MCP door tells the same fact with the input's name added.
 _IMAGE_ASSET_REFUSALS = {
+    media_inputs.MISSING: describe_failure("input_file_unavailable")[1],
+    media_inputs.FORBIDDEN: describe_failure("input_file_unavailable")[1],
     media_inputs.INVALID: "asset_id must reference a cached image asset",
     media_inputs.UNSUPPORTED: "asset_id must reference a cached image asset",
 }

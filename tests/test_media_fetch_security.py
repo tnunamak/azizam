@@ -339,3 +339,21 @@ def test_legacy_gateway_video_url_checks_ownership_and_streams_under_cap(monkeyp
         monkeypatch.setenv("AZIZAM_MEDIA_FETCH_MAX_BYTES", "4")
         with pytest.raises(proxy._VideoAssetError, match="byte limit"):
             asyncio.run(proxy._load_completed_video_bytes(f"video_{SOURCE_PROMPT_ID}", owner))
+
+
+@pytest.mark.parametrize("damage", [lambda text: text[:20] + "!" + text[20:], lambda text: text[:-3]])
+def test_a_data_uri_whose_base64_does_not_decode_is_refused_with_a_clear_message(damage):
+    image = io.BytesIO()
+    Image.new("RGB", (2, 2), "red").save(image, format="PNG")
+    encoded = damage(base64.b64encode(image.getvalue()).decode("ascii"))
+    with pytest.raises(proxy._InputReferenceError, match="the data URI's base64 does not decode"):
+        asyncio.run(proxy._resolve_input_reference("data:image/png;base64," + encoded, accepts=("image/*",)))
+
+
+def test_a_data_uri_with_wrapped_base64_lines_still_decodes():
+    image = io.BytesIO()
+    Image.new("RGB", (2, 2), "red").save(image, format="PNG")
+    encoded = base64.b64encode(image.getvalue()).decode("ascii")
+    wrapped = "\n".join(encoded[i:i + 16] for i in range(0, len(encoded), 16))
+    data, _ = asyncio.run(proxy._resolve_input_reference("data:image/png;base64," + wrapped, accepts=("image/*",)))
+    assert data == image.getvalue()
