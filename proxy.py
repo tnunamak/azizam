@@ -1880,15 +1880,35 @@ _service_swap_locks: dict[str, asyncio.Lock] = {}
 
 # The internal local chat hop is the only inference path that can have several
 # callers arrive at the same engine through one upstream router. Keep one
-# FIFO lock per backend so a slow request holds its place through the complete
-# response, without coupling independent backends.
+# FIFO lock per engine address so a slow request holds its place through the
+# complete response, without coupling engines at different addresses. Records
+# that share an address share the engine, so they share the lock.
 _internal_llm_request_locks: dict[str, asyncio.Lock] = {}
 
 
-def _internal_llm_request_lock(backend: str) -> asyncio.Lock:
-    lock = _internal_llm_request_locks.get(backend)
+def _internal_llm_request_key(backend: str, upstream_url: str | None) -> str:
+    """The turn-taking key for one inner hop: the engine's origin, else the backend id.
+
+    Two service records that point at one engine address share an engine, so
+    they share a slot. A URL with no usable scheme and host keeps the older
+    per-backend behavior.
+    """
+    try:
+        parts = urlsplit(upstream_url or "")
+        host = parts.hostname
+        port = parts.port
+    except ValueError:
+        return backend
+    if parts.scheme not in {"http", "https"} or not host:
+        return backend
+    port = port or (443 if parts.scheme == "https" else 80)
+    return f"{parts.scheme}://{host.lower()}:{port}"
+
+
+def _internal_llm_request_lock(key: str) -> asyncio.Lock:
+    lock = _internal_llm_request_locks.get(key)
     if lock is None:
-        lock = _internal_llm_request_locks.setdefault(backend, asyncio.Lock())
+        lock = _internal_llm_request_locks.setdefault(key, asyncio.Lock())
     return lock
 
 
@@ -37032,7 +37052,7 @@ async def _forward_internal_litellm_local_upstream(
     request_lease: _InternalLlmRequestLease | None = None
 
     try:
-        request_lock = _internal_llm_request_lock(backend)
+        request_lock = _internal_llm_request_lock(_internal_llm_request_key(backend, connection.url))
         await request_lock.acquire()
         request_lease = _InternalLlmRequestLease(request_lock)
         try:

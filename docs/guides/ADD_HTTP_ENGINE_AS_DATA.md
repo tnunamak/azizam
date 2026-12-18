@@ -385,3 +385,58 @@ Path templates cannot change origin or traverse directories.
 User path values reject percent and semicolon.
 Engine-returned IDs may contain them and are encoded again as literal path values.
 See [REMOTE_ENGINES.md](../design/REMOTE_ENGINES.md) for the design and its tests.
+
+## Offer an adapter as its own model
+
+Some local chat engines accept a top-level request field that selects a
+LoRA adapter, for example `"lora": "jam:1"` (name and scale) or
+`"lora": "none"`. You can offer one adapter as its own model with two edits to
+the service record you already have. No code and no second record.
+
+1. **Drop the caller's field on the whole service.** Add this to the record's
+   `config.transforms`:
+
+   ```json
+   {"kind": "drop-params", "drop": ["lora"]}
+   ```
+
+2. **Add an alias row to `config.models`.** It names the plain model as its
+   `base_model_id` and sets the trusted value in `policy_overlay`:
+
+   ```json
+   {
+     "id": "default-jam",
+     "model_group": "default-jam",
+     "base_model_id": "default",
+     "upstream_model": "<same upstream_model as the plain row>",
+     "activation_model": "<same activation_model as the plain row>",
+     "policy_overlay": [{"kind": "default-params", "set": {"lora": "jam:1"}}]
+   }
+   ```
+
+Callers then choose the adapter only by choosing the model name.
+
+- **A caller cannot pick the adapter.** A request runs the service's
+  transforms, then the base row's, then the alias row's overlay, each list in
+  order. The drop runs first, so a `lora` sent on either model is removed. The
+  overlay then sets the trusted value on the adapter model. `default-params`
+  never overwrites, so the drop is what keeps a caller from winning: do not
+  remove it.
+- **One engine, one request at a time.** Plain and adapter requests are two
+  models of one record, so they share the record's turn at the engine. The engine
+  applies one adapter scale to all its slots, so they must not overlap. The turn
+  is kept per engine address (scheme, host and port), so two records that point
+  at one address also take turns. Records at different addresses do not wait for
+  each other.
+- **Nothing to start or stop.** The alias row uses the same activation as the
+  plain row, so choosing it loads, swaps or unloads nothing.
+- **An unknown adapter name is an error.** The engine refuses it and the caller
+  gets that error. The gateway never re-sends the request without the field.
+
+If you want the adapter model as a second service record instead, point it at
+the same host and port as the plain record. Give it `capabilities` that include
+`chat` and no `lifecycle` block (an absent block is an external engine, which the
+gateway only health-checks). Set its `config.transforms` to `drop-params` for
+`lora`, then `default-params` with the adapter value, in that order. Add the same
+`drop-params` to the plain record. Only the plain record owns the engine's start,
+stop and unload.
