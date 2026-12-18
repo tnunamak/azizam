@@ -846,6 +846,8 @@ def test_runner_identical_usage_readings_reuse_the_note_dedupe(env, monkeypatch)
     writes = []
     keep = env.store.record_usage
     monkeypatch.setattr(env.store, "record_usage", lambda *args: writes.append(args) or keep(*args))
+    # One clock reading: under load the two requests can straddle a second, and a new capture time is a new reading.
+    monkeypatch.setattr(claude_code_runner.time, "time", lambda: USAGE_NOW)
     env.scenario(rate_limit_events=[{"unifiedWindows": USAGE_WINDOWS}])
     assert usage_request(env).status_code == 200
     assert usage_request(env).status_code == 200

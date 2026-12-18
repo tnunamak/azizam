@@ -14,9 +14,11 @@ import binascii
 import json
 import re
 from dataclasses import dataclass
-from typing import Any, Callable, Mapping
+from typing import Any, Awaitable, Callable, Mapping
 
-from gateway import asset_types
+import httpx
+
+from gateway import asset_types, media_fetch
 from gateway.discovery_metadata import frontend_request_fields
 from gateway.public_failure import describe
 from gateway.workflow_openapi import WORKFLOW_EXTENSION_NAMESPACE
@@ -25,6 +27,8 @@ ASSET_ID_RE = re.compile(r"\b((?:img|aud|vid)_[0-9a-f]{64})\b")
 
 # (request, auth, asset_id) -> bytes, or None when missing or not the caller's
 ReadAsset = Callable[[Any, Any, str], "bytes | None"]
+# (request, auth, url) -> (bytes, media type); the gateway's safe media fetcher.
+FetchUrl = Callable[[Any, Any, str], Awaitable[tuple[bytes, str]]]
 
 
 class CallError(Exception):
@@ -142,10 +146,11 @@ def asset_id_in(value: str) -> str | None:
     return match.group(1) if match else None
 
 
-async def asset_bytes(read_asset: ReadAsset, request: Any, auth: Any, name: str, value: Any) -> tuple[bytes, str]:
-    """Bytes for an asset input: a data URI or a gateway asset id or signed URL."""
+async def asset_bytes(read_asset: ReadAsset, request: Any, auth: Any, name: str, value: Any,
+                      fetch_url: FetchUrl | None = None) -> tuple[bytes, str]:
+    """Bytes for an asset input: a data URI, a gateway asset id or signed URL, or (with ``fetch_url``) a public http(s) URL."""
     if not isinstance(value, str) or not value:
-        raise CallError(f"input {name!r} must be a data URI or an asset id from an earlier result")
+        raise CallError(f"input {name!r} must be a data URI, an asset id from an earlier result, or a public https URL")
     if value.startswith("data:"):
         head, _, payload = value.partition(",")
         try:
@@ -155,9 +160,17 @@ async def asset_bytes(read_asset: ReadAsset, request: Any, auth: Any, name: str,
         return raw, head[5:].split(";")[0]
     asset_id = asset_id_in(value)
     if asset_id is None:
+        if fetch_url is not None and value.lower().startswith(("http://", "https://")):
+            try:
+                return await fetch_url(request, auth, value)
+            except (media_fetch.MediaFetchError, httpx.HTTPError, OSError):
+                raise CallError(
+                    f"input {name!r}: the URL could not be fetched; it must be a public http(s) address "
+                    "that answers with a file of a supported type within the size limit"
+                ) from None
         raise CallError(
-            f"input {name!r}: only data URIs and gateway asset ids or signed asset URLs are accepted; "
-            "this adapter does not fetch external URLs"
+            f"input {name!r}: only data URIs, gateway asset ids or signed asset URLs"
+            + (", and public http(s) URLs" if fetch_url is not None else "") + " are accepted"
         )
     content = await asyncio.to_thread(read_asset, request, auth, asset_id)
     if content is None:
@@ -197,6 +210,7 @@ def _combine_size(inputs: Mapping[str, Any], mapping: Mapping[str, Any], body: d
 async def build_request(
     read_asset: ReadAsset, request: Any, auth: Any, entry: Mapping[str, Any], route: Mapping[str, Any],
     inputs: Mapping[str, Any], *, wrap_intent: str | None, response_format: str | None = "url",
+    fetch_url: FetchUrl | None = None,
 ) -> BuiltRequest:
     """Turn typed inputs into the request the core route expects, per the manifest field map."""
     mapping: dict[str, Any] = dict(route.get("fields") or {})
@@ -220,7 +234,7 @@ async def build_request(
             consumed.add(name)
             continue
         if where in ("file", "file+extension"):
-            raw, hint = await asset_bytes(read_asset, request, auth, name, value)
+            raw, hint = await asset_bytes(read_asset, request, auth, name, value, fetch_url)
             media_type, suffix = sniff(raw, hint)
             part = m["field"] if where == "file" else name
             # Keep the request's part order matching the manifest's: the edit
