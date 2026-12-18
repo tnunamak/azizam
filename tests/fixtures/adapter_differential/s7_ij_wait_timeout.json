@@ -141,7 +141,7 @@
             "contract": "sha256:764ca4dde1a2deca30db719d9e089337fa14c94d318dc0bc8e4d5a67fb9c73e4",
             "protocol": {
               "id": "node-graph",
-              "revision": "sha256:5a9b2125ecd3fe940050a457ab3707f64ed54bf9c4e9f39eb69464ee1121edd6"
+              "revision": "sha256:74ba3a05d7af71265f2e9d6622cd6490d14c5ee33df594f697a96154a07f8d52"
             },
             "template": "sha256:3e184a21a2998fcabb02869c6366af40ff6bc1a79a41fb47d49e159530c9f40e"
           },
@@ -515,6 +515,7 @@
           "finished_at_ms": "<time>",
           "first_output_at_ms": null,
           "ignored_inputs": {},
+          "input_parts": null,
           "intent": "image.generate",
           "job_id": "<job:1>",
           "latency_ms": "<duration>",

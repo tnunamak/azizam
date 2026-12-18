@@ -4,7 +4,9 @@
 output_root_env: AZIZAM_COMFY_AUDIO_OUTPUT_ROOT
 workflows:
   audio.generate.ace-music-v1-flash:
-    definition: sha256:d07d783de3f1e1314be771539ef543168ed42e7b590164737c06d36008c34c0a
+    # Reviewed 2026-12-18 after the score preview: the binding adds preview nodes and per-stage inputs; the audio
+    # selector (node 7, output_dir) and the graph template are unchanged, so the output stays in the scratch root.
+    definition: sha256:e2598f7f1688eceb7596fe762e4dcef2c08ed9d3c6656fe21d074031ce6eac91
     output: audio
   audio.generate.sa3-small-sfx:
     definition: sha256:b8249426653742ab8495976075fd175314057ab384da233141d3299f03532a87

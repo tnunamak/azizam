@@ -1279,6 +1279,59 @@
         "additionalProperties": false,
         "description": "Make a full song with vocals from a style and lyrics, up to ten minutes long.",
         "properties": {
+          "abc": {
+            "description": "ABC notation. Omit to compose, or pass an empty string to record without a score.",
+            "maxLength": 32768,
+            "type": "string"
+          },
+          "abc_penalty_window": {
+            "description": "Recent tokens to check. Zero disables the penalty.",
+            "maximum": 100,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "abc_repetition_penalty": {
+            "description": "Higher values discourage token repetition.",
+            "maximum": 2.0,
+            "minimum": 1.0,
+            "type": "number"
+          },
+          "abc_temperature": {
+            "description": "Higher values increase variation.",
+            "maximum": 2.0,
+            "minimum": 0.05,
+            "type": "number"
+          },
+          "abc_top_k": {
+            "description": "Number of candidate tokens.",
+            "maximum": 1000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "abc_top_p": {
+            "description": "Cumulative probability to keep.",
+            "maximum": 1.0,
+            "minimum": 0.01,
+            "type": "number"
+          },
+          "cfg": {
+            "description": "Guidance scale for the audio sampler.",
+            "maximum": 30.0,
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "composition_depth": {
+            "description": "Model passes per token. More passes take longer.",
+            "maximum": 3,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "denoise": {
+            "description": "Strength of the diffusion pass.",
+            "maximum": 1.0,
+            "minimum": 0.01,
+            "type": "number"
+          },
           "duration": {
             "default": 60,
             "description": "Longest length in seconds. The song can end sooner.",
@@ -1287,12 +1340,175 @@
             "type": "number"
           },
           "lyrics": {
-            "description": "Enter the words to sing, with section tags such as [Verse] and [Chorus]. Leave empty for an instrumental.",
+            "description": "Words to sing, with tags such as [Verse]. Empty means instrumental. Style and lyrics together must fit 4075 characters.",
+            "type": "string"
+          },
+          "max_abc_tokens": {
+            "description": "Maximum score tokens. Short limits may drop incomplete bars.",
+            "maximum": 8192,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "music_depth": {
+            "description": "Model passes per token. More passes take longer.",
+            "maximum": 3,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "music_penalty_window": {
+            "description": "Recent tokens to check. Zero disables the penalty.",
+            "maximum": 100,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "music_repetition_penalty": {
+            "description": "Higher values discourage token repetition.",
+            "maximum": 2.0,
+            "minimum": 1.0,
+            "type": "number"
+          },
+          "music_seed": {
+            "description": "Override the shared seed for this stage alone.",
+            "maximum": 4294967295,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "music_temperature": {
+            "description": "Higher values increase variation.",
+            "maximum": 2.0,
+            "minimum": 0.05,
+            "type": "number"
+          },
+          "music_top_k": {
+            "description": "Number of candidate tokens.",
+            "maximum": 1000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "music_top_p": {
+            "description": "Cumulative probability to keep.",
+            "maximum": 1.0,
+            "minimum": 0.01,
+            "type": "number"
+          },
+          "plan": {
+            "description": "YAML with bpm, keyscale, timesignature, language, caption and duration. Omit for automatic planning.",
+            "maxLength": 4096,
+            "minLength": 1,
+            "type": "string"
+          },
+          "plan_penalty_window": {
+            "description": "Recent tokens to check. Zero disables the penalty.",
+            "maximum": 100,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "plan_repetition_penalty": {
+            "description": "Higher values discourage token repetition.",
+            "maximum": 2.0,
+            "minimum": 1.0,
+            "type": "number"
+          },
+          "plan_temperature": {
+            "description": "Higher values increase variation.",
+            "maximum": 2.0,
+            "minimum": 0.05,
+            "type": "number"
+          },
+          "plan_top_k": {
+            "description": "Number of candidate tokens.",
+            "maximum": 1000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "plan_top_p": {
+            "description": "Cumulative probability to keep.",
+            "maximum": 1.0,
+            "minimum": 0.01,
+            "type": "number"
+          },
+          "render_seed": {
+            "description": "Override the shared seed for this stage alone.",
+            "maximum": 4294967295,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "sampler_name": {
+            "description": "Advanced diffusion choice. Some combinations may be unsuitable for audio.",
+            "enum": [
+              "euler",
+              "euler_cfg_pp",
+              "euler_ancestral",
+              "euler_ancestral_cfg_pp",
+              "heun",
+              "heunpp2",
+              "exp_heun_2_x0",
+              "exp_heun_2_x0_sde",
+              "dpm_2",
+              "dpm_2_ancestral",
+              "lms",
+              "ab3",
+              "dpm_fast",
+              "dpm_adaptive",
+              "dpmpp_2s_ancestral",
+              "dpmpp_2s_ancestral_cfg_pp",
+              "dpmpp_sde",
+              "dpmpp_sde_gpu",
+              "dpmpp_2m",
+              "dpmpp_2m_cfg_pp",
+              "dpmpp_2m_sde",
+              "dpmpp_2m_sde_gpu",
+              "dpmpp_2m_sde_heun",
+              "dpmpp_2m_sde_heun_gpu",
+              "dpmpp_3m_sde",
+              "dpmpp_3m_sde_gpu",
+              "ddpm",
+              "lcm",
+              "ipndm",
+              "ipndm_v",
+              "deis",
+              "cfgpp_ud10_ab",
+              "res_multistep",
+              "res_multistep_cfg_pp",
+              "res_multistep_ancestral",
+              "res_multistep_ancestral_cfg_pp",
+              "gradient_estimation",
+              "gradient_estimation_cfg_pp",
+              "er_sde",
+              "seeds_2",
+              "seeds_3",
+              "sa_solver",
+              "sa_solver_pece",
+              "ddim",
+              "uni_pc",
+              "uni_pc_bh2"
+            ],
+            "type": "string"
+          },
+          "scheduler": {
+            "description": "Advanced diffusion choice. Some combinations may be unsuitable for audio.",
+            "enum": [
+              "simple",
+              "sgm_uniform",
+              "karras",
+              "exponential",
+              "ddim_uniform",
+              "beta",
+              "normal",
+              "linear_quadratic",
+              "kl_optimal"
+            ],
             "type": "string"
           },
           "seed": {
             "description": "Reuse this number and the same settings for a similar result.",
             "minimum": 0,
+            "type": "integer"
+          },
+          "steps": {
+            "description": "Diffusion steps. Higher counts take longer.",
+            "maximum": 100,
+            "minimum": 1,
             "type": "integer"
           },
           "tags": {
@@ -20864,6 +21080,42 @@
               ],
               "title": "Since S"
             }
+          },
+          {
+            "description": "Only requests that carried this kind of input: text, image, audio, video, file or other.",
+            "in": "query",
+            "name": "input_kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only requests that carried this kind of input: text, image, audio, video, file or other.",
+              "title": "Input Kind"
+            }
+          },
+          {
+            "description": "Only requests asked for, or served by, this model id.",
+            "in": "query",
+            "name": "model",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only requests asked for, or served by, this model id.",
+              "title": "Model"
+            }
           }
         ],
         "responses": {
@@ -36941,6 +37193,42 @@
             "path": "/gateway/v1/media/jobs/{job_id}/content"
           },
           "fields": {
+            "abc": {
+              "field": "abc",
+              "in": "extension"
+            },
+            "abc_penalty_window": {
+              "field": "abc_penalty_window",
+              "in": "extension"
+            },
+            "abc_repetition_penalty": {
+              "field": "abc_repetition_penalty",
+              "in": "extension"
+            },
+            "abc_temperature": {
+              "field": "abc_temperature",
+              "in": "extension"
+            },
+            "abc_top_k": {
+              "field": "abc_top_k",
+              "in": "extension"
+            },
+            "abc_top_p": {
+              "field": "abc_top_p",
+              "in": "extension"
+            },
+            "cfg": {
+              "field": "cfg",
+              "in": "extension"
+            },
+            "composition_depth": {
+              "field": "composition_depth",
+              "in": "extension"
+            },
+            "denoise": {
+              "field": "denoise",
+              "in": "extension"
+            },
             "duration": {
               "field": "duration",
               "in": "body"
@@ -36949,9 +37237,81 @@
               "field": "lyrics",
               "in": "body"
             },
+            "max_abc_tokens": {
+              "field": "max_abc_tokens",
+              "in": "extension"
+            },
+            "music_depth": {
+              "field": "music_depth",
+              "in": "extension"
+            },
+            "music_penalty_window": {
+              "field": "music_penalty_window",
+              "in": "extension"
+            },
+            "music_repetition_penalty": {
+              "field": "music_repetition_penalty",
+              "in": "extension"
+            },
+            "music_seed": {
+              "field": "music_seed",
+              "in": "extension"
+            },
+            "music_temperature": {
+              "field": "music_temperature",
+              "in": "extension"
+            },
+            "music_top_k": {
+              "field": "music_top_k",
+              "in": "extension"
+            },
+            "music_top_p": {
+              "field": "music_top_p",
+              "in": "extension"
+            },
+            "plan": {
+              "field": "plan",
+              "in": "extension"
+            },
+            "plan_penalty_window": {
+              "field": "plan_penalty_window",
+              "in": "extension"
+            },
+            "plan_repetition_penalty": {
+              "field": "plan_repetition_penalty",
+              "in": "extension"
+            },
+            "plan_temperature": {
+              "field": "plan_temperature",
+              "in": "extension"
+            },
+            "plan_top_k": {
+              "field": "plan_top_k",
+              "in": "extension"
+            },
+            "plan_top_p": {
+              "field": "plan_top_p",
+              "in": "extension"
+            },
+            "render_seed": {
+              "field": "render_seed",
+              "in": "extension"
+            },
+            "sampler_name": {
+              "field": "sampler_name",
+              "in": "extension"
+            },
+            "scheduler": {
+              "field": "scheduler",
+              "in": "extension"
+            },
             "seed": {
               "field": "seed",
               "in": "body"
+            },
+            "steps": {
+              "field": "steps",
+              "in": "extension"
             },
             "tags": {
               "field": "tags",
@@ -36986,10 +37346,46 @@
             "canceled"
           ]
         },
-        "recommended": "sync",
+        "recommended": "async",
         "sync": {
           "content_type": "application/json",
           "fields": {
+            "abc": {
+              "field": "abc",
+              "in": "extension"
+            },
+            "abc_penalty_window": {
+              "field": "abc_penalty_window",
+              "in": "extension"
+            },
+            "abc_repetition_penalty": {
+              "field": "abc_repetition_penalty",
+              "in": "extension"
+            },
+            "abc_temperature": {
+              "field": "abc_temperature",
+              "in": "extension"
+            },
+            "abc_top_k": {
+              "field": "abc_top_k",
+              "in": "extension"
+            },
+            "abc_top_p": {
+              "field": "abc_top_p",
+              "in": "extension"
+            },
+            "cfg": {
+              "field": "cfg",
+              "in": "extension"
+            },
+            "composition_depth": {
+              "field": "composition_depth",
+              "in": "extension"
+            },
+            "denoise": {
+              "field": "denoise",
+              "in": "extension"
+            },
             "duration": {
               "field": "duration",
               "in": "body"
@@ -36998,9 +37394,81 @@
               "field": "lyrics",
               "in": "body"
             },
+            "max_abc_tokens": {
+              "field": "max_abc_tokens",
+              "in": "extension"
+            },
+            "music_depth": {
+              "field": "music_depth",
+              "in": "extension"
+            },
+            "music_penalty_window": {
+              "field": "music_penalty_window",
+              "in": "extension"
+            },
+            "music_repetition_penalty": {
+              "field": "music_repetition_penalty",
+              "in": "extension"
+            },
+            "music_seed": {
+              "field": "music_seed",
+              "in": "extension"
+            },
+            "music_temperature": {
+              "field": "music_temperature",
+              "in": "extension"
+            },
+            "music_top_k": {
+              "field": "music_top_k",
+              "in": "extension"
+            },
+            "music_top_p": {
+              "field": "music_top_p",
+              "in": "extension"
+            },
+            "plan": {
+              "field": "plan",
+              "in": "extension"
+            },
+            "plan_penalty_window": {
+              "field": "plan_penalty_window",
+              "in": "extension"
+            },
+            "plan_repetition_penalty": {
+              "field": "plan_repetition_penalty",
+              "in": "extension"
+            },
+            "plan_temperature": {
+              "field": "plan_temperature",
+              "in": "extension"
+            },
+            "plan_top_k": {
+              "field": "plan_top_k",
+              "in": "extension"
+            },
+            "plan_top_p": {
+              "field": "plan_top_p",
+              "in": "extension"
+            },
+            "render_seed": {
+              "field": "render_seed",
+              "in": "extension"
+            },
+            "sampler_name": {
+              "field": "sampler_name",
+              "in": "extension"
+            },
+            "scheduler": {
+              "field": "scheduler",
+              "in": "extension"
+            },
             "seed": {
               "field": "seed",
               "in": "body"
+            },
+            "steps": {
+              "field": "steps",
+              "in": "extension"
             },
             "tags": {
               "field": "tags",
@@ -37031,7 +37499,7 @@
       "short_id": "ace-music-v1-flash",
       "status": "current",
       "superseded_by": null,
-      "typical_seconds": 30.0
+      "typical_seconds": 64.0
     },
     {
       "aliases": [
@@ -37488,7 +37956,7 @@
             "canceled"
           ]
         },
-        "recommended": "sync",
+        "recommended": "async",
         "sync": {
           "content_type": "application/json",
           "fields": {
@@ -37552,7 +38020,7 @@
       "short_id": "ideogram-4.6",
       "status": "current",
       "superseded_by": null,
-      "typical_seconds": 30.0
+      "typical_seconds": 88.0
     },
     {
       "aliases": [

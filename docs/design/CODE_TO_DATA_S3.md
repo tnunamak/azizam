@@ -372,7 +372,10 @@ were already in the S3.2 contract; the registry is checked against the contract'
   | `text`, `enum`, `boolean` | As in the S2.4 selector grammar. |
 
   The descriptor also states `inputs_via: map | role`: whether inputs reach the engine only through the map (D4's
-  `input_unbound` rule applies) or the role's implementation reads them.
+  `input_unbound` rule applies) or the role's implementation reads them. An `http-v1` description can also close a
+  binding (`inputs_via: request`): its operation's request reads the inputs, so the binding holds only `selectors` and
+  `requirements`. An operator-installed description adds a binding under a key no shipped description names, never
+  changes a shipped one (`binding_descriptors.active_binding_descriptors`, `output_selectors.active_descriptors`).
 - **Roles.** A descriptor may list `roles`. Each role names one reviewed implementation and may add its own fields.
   The binding's `compose` field becomes a `role` kind field.
 - **An unknown binding or role never executes.**

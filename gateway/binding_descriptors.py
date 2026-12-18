@@ -33,7 +33,9 @@ KINDS = (
     "template", "input_map", "input_list", "target", "target_list", "relative_path", "selectors", "requirements",
     "service", "role", "text", "enum", "enum_list", "boolean", "retry", "graph_roles",
 )
-INPUTS_VIA = ("map", "role")
+INPUTS_VIA = ("map", "role", "request")
+# What an http-v1 description's binding can hold: its request reads the inputs, so a binding only names its results.
+_REQUEST_KINDS = frozenset({"selectors", "requirements"})
 MAX_TEXT = 256
 MAX_LIST = 64
 PROTOCOL_DIR = Path(__file__).resolve().parent.parent / "registry" / "protocols"
@@ -120,11 +122,18 @@ def parse_binding_descriptor(
     """Check the binding blocks of one description and compile them. Raises ``BindingDescriptorError``."""
     if not isinstance(binding, str) or not binding:
         raise _bad("a description that closes a binding must name its binding")
-    if not isinstance(executor, str) or not executor.startswith("adapter:"):
-        raise _bad("only a reviewed adapter has a binding")
     if not isinstance(binding_fields, Mapping) or not binding_fields:
         raise _bad("must be a non-empty mapping")
     fields = {name: _parse_field(name, raw, "binding", in_role=False) for name, raw in binding_fields.items()}
+    if executor == "http-v1":
+        # The description's own request reads the inputs, so its binding names only where each result comes from.
+        if roles is not None or check_targets is not None or inputs_via not in (None, "request"):
+            raise _bad("an http-v1 binding takes no roles or target check, and its request reads the inputs")
+        if any(spec.kind not in _REQUEST_KINDS for spec in fields.values()):
+            raise _bad(f"an http-v1 binding holds only fields of kinds {sorted(_REQUEST_KINDS)}")
+        return BindingDescriptor(binding, None, None, fields, {}, "request")
+    if not isinstance(executor, str) or not executor.startswith("adapter:"):
+        raise _bad("only a reviewed adapter or an http-v1 description has a binding")
     role_fields = [name for name, spec in fields.items() if spec.kind == "role"]
     if len(role_fields) > 1:
         raise _bad("at most one field can select a role")
@@ -150,8 +159,8 @@ def parse_binding_descriptor(
     elif role_fields:
         raise _bad("a field of kind role needs roles")
     via = "map" if inputs_via is None else inputs_via
-    if via not in INPUTS_VIA:
-        raise _bad(f"inputs_via must be one of {list(INPUTS_VIA)}")
+    if via not in ("map", "role"):
+        raise _bad("inputs_via must be one of ['map', 'role'] for an adapter; request is for an http-v1 description")
     if via == "role" and not parsed_roles:
         raise _bad("inputs_via role needs roles")
     if check_targets is not None and (not isinstance(check_targets, str) or not _NAME.fullmatch(check_targets)):
@@ -204,6 +213,20 @@ def _cached_shipped() -> dict[str, BindingDescriptor]:
     if PROTOCOL_DIR not in _SHIPPED:
         _SHIPPED[PROTOCOL_DIR] = shipped_binding_descriptors()
     return _SHIPPED[PROTOCOL_DIR]
+
+
+def active_binding_descriptors() -> dict[str, BindingDescriptor]:
+    """The shipped descriptors, and the binding of each http-v1 description the operator installed under a key no shipped
+    description names. A shipped key always keeps its shipped form; an operator description can add a binding, never
+    change one."""
+    from gateway.engine_protocol import description   # the loader imports this module
+
+    found = dict(cached_shipped_binding_descriptors())
+    for doc in description.load_registry().values():
+        parsed = doc.binding_descriptor
+        if parsed is not None and parsed.adapter_id is None:
+            found.setdefault(parsed.binding, parsed)
+    return found
 
 
 # ------------------------------------------------------------------------------------------------------- save-time

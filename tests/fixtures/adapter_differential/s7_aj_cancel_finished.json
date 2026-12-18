@@ -291,7 +291,7 @@
             "contract": "sha256:8b842d54fa94e658f35c750831b91ae1bf5370aad86fe377a61450a381e7827c",
             "protocol": {
               "id": "node-graph",
-              "revision": "sha256:5a9b2125ecd3fe940050a457ab3707f64ed54bf9c4e9f39eb69464ee1121edd6"
+              "revision": "sha256:74ba3a05d7af71265f2e9d6622cd6490d14c5ee33df594f697a96154a07f8d52"
             },
             "template": "sha256:ef498286194584cff0e8de3aa83b3f020391deca261df94c997538164adc0993"
           },
@@ -763,6 +763,7 @@
           "finished_at_ms": "<time>",
           "first_output_at_ms": null,
           "ignored_inputs": {},
+          "input_parts": null,
           "intent": "audio.generate",
           "job_id": "<job:1>",
           "latency_ms": "<duration>",

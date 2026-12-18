@@ -1,0 +1,339 @@
+[
+ {
+  "kind": "engine",
+  "operation": "transcriptions",
+  "requested": "canary",
+  "resolution": {
+   "chain": [
+    "canary"
+   ],
+   "engine": "canary",
+   "layer": "engine",
+   "operation": "transcriptions",
+   "requested": "canary",
+   "resolves_to": "canary",
+   "service": "stt-canary",
+   "upstream_model": "canary-180m-flash"
+  }
+ },
+ {
+  "kind": "engine",
+  "operation": "transcriptions",
+  "requested": "gpt-live-transcribe",
+  "resolution": {
+   "chain": [
+    "gpt-live-transcribe"
+   ],
+   "engine": "gpt-live-transcribe",
+   "layer": "engine",
+   "operation": "transcriptions",
+   "requested": "gpt-live-transcribe",
+   "resolves_to": "gpt-live-transcribe",
+   "service": "stt-nemotron",
+   "upstream_model": "nemotron-3.5-asr-streaming-0.6b"
+  }
+ },
+ {
+  "kind": "engine",
+  "operation": "transcriptions",
+  "requested": "nemotron-diarize",
+  "resolution": {
+   "chain": [
+    "nemotron-diarize"
+   ],
+   "engine": "nemotron-diarize",
+   "layer": "engine",
+   "operation": "transcriptions",
+   "requested": "nemotron-diarize",
+   "resolves_to": "nemotron-diarize",
+   "service": "stt-diarize",
+   "upstream_model": "nemotron-3-diarization"
+  }
+ },
+ {
+  "kind": "engine",
+  "operation": "transcriptions",
+  "requested": "nemotron-streaming",
+  "resolution": {
+   "chain": [
+    "nemotron-streaming"
+   ],
+   "engine": "nemotron-streaming",
+   "layer": "engine",
+   "operation": "transcriptions",
+   "requested": "nemotron-streaming",
+   "resolves_to": "nemotron-streaming",
+   "service": "stt-nemotron",
+   "upstream_model": "nemotron-3.5-asr-streaming-0.6b"
+  }
+ },
+ {
+  "kind": "engine",
+  "operation": "transcriptions",
+  "requested": "parakeet",
+  "resolution": {
+   "chain": [
+    "parakeet"
+   ],
+   "engine": "parakeet",
+   "layer": "engine",
+   "operation": "transcriptions",
+   "requested": "parakeet",
+   "resolves_to": "parakeet",
+   "service": "stt",
+   "upstream_model": "parakeet-tdt-0.6b-v3"
+  }
+ },
+ {
+  "kind": "engine",
+  "operation": "transcriptions",
+  "requested": "parakeet-gpu",
+  "resolution": {
+   "chain": [
+    "parakeet-gpu"
+   ],
+   "engine": "parakeet-gpu",
+   "layer": "engine",
+   "operation": "transcriptions",
+   "requested": "parakeet-gpu",
+   "resolves_to": "parakeet-gpu",
+   "service": "stt-parakeet-gpu",
+   "upstream_model": "parakeet-tdt-0.6b-v3"
+  }
+ },
+ {
+  "kind": "openai",
+  "operation": "transcriptions",
+  "requested": "gpt-4o-mini-transcribex",
+  "resolution": {
+   "chain": [
+    "gpt-4o-mini-transcribex (matches gpt-4o-mini-transcribe*)",
+    "stt-fast",
+    "nemotron-streaming"
+   ],
+   "engine": "nemotron-streaming",
+   "fallback_engines": [
+    "parakeet"
+   ],
+   "layer": "openai",
+   "operation": "transcriptions",
+   "requested": "gpt-4o-mini-transcribex",
+   "resolves_to": "nemotron-streaming",
+   "service": "stt-nemotron",
+   "upstream_model": "nemotron-3.5-asr-streaming-0.6b"
+  }
+ },
+ {
+  "kind": "openai",
+  "operation": "transcriptions",
+  "requested": "gpt-4oxtranscribex",
+  "resolution": {
+   "chain": [
+    "gpt-4oxtranscribex (matches gpt-4o*transcribe*)",
+    "stt-quality",
+    "parakeet-gpu"
+   ],
+   "engine": "parakeet-gpu",
+   "fallback_engines": [
+    "parakeet",
+    "canary"
+   ],
+   "layer": "openai",
+   "operation": "transcriptions",
+   "requested": "gpt-4oxtranscribex",
+   "resolves_to": "parakeet-gpu",
+   "service": "stt-parakeet-gpu",
+   "upstream_model": "parakeet-tdt-0.6b-v3"
+  }
+ },
+ {
+  "kind": "openai",
+  "operation": "transcriptions",
+  "requested": "gpt-transcribe",
+  "resolution": {
+   "chain": [
+    "gpt-transcribe (matches gpt-transcribe)",
+    "stt-quality",
+    "parakeet-gpu"
+   ],
+   "engine": "parakeet-gpu",
+   "fallback_engines": [
+    "parakeet",
+    "canary"
+   ],
+   "layer": "openai",
+   "operation": "transcriptions",
+   "requested": "gpt-transcribe",
+   "resolves_to": "parakeet-gpu",
+   "service": "stt-parakeet-gpu",
+   "upstream_model": "parakeet-tdt-0.6b-v3"
+  }
+ },
+ {
+  "kind": "openai",
+  "operation": "transcriptions",
+  "requested": "parakeet-x",
+  "resolution": {
+   "chain": [
+    "parakeet-x (matches parakeet-*)",
+    "stt",
+    "parakeet-gpu"
+   ],
+   "engine": "parakeet-gpu",
+   "fallback_engines": [
+    "parakeet"
+   ],
+   "layer": "openai",
+   "operation": "transcriptions",
+   "requested": "parakeet-x",
+   "resolves_to": "parakeet-gpu",
+   "service": "stt-parakeet-gpu",
+   "upstream_model": "parakeet-tdt-0.6b-v3"
+  }
+ },
+ {
+  "kind": "openai",
+  "operation": "transcriptions",
+  "requested": "whisperx",
+  "resolution": {
+   "chain": [
+    "whisperx (matches whisper*)",
+    "stt",
+    "parakeet-gpu"
+   ],
+   "engine": "parakeet-gpu",
+   "fallback_engines": [
+    "parakeet"
+   ],
+   "layer": "openai",
+   "operation": "transcriptions",
+   "requested": "whisperx",
+   "resolves_to": "parakeet-gpu",
+   "service": "stt-parakeet-gpu",
+   "upstream_model": "parakeet-tdt-0.6b-v3"
+  }
+ },
+ {
+  "kind": "openai",
+  "operation": "transcriptions",
+  "requested": "xtranscribe-diarizex",
+  "resolution": {
+   "chain": [
+    "xtranscribe-diarizex (matches *transcribe-diarize*)",
+    "stt-diarize",
+    "nemotron-diarize"
+   ],
+   "engine": "nemotron-diarize",
+   "layer": "openai",
+   "operation": "transcriptions",
+   "requested": "xtranscribe-diarizex",
+   "resolves_to": "nemotron-diarize",
+   "service": "stt-diarize",
+   "upstream_model": "nemotron-3-diarization"
+  }
+ },
+ {
+  "kind": "openai",
+  "operation": "transcriptions",
+  "requested": "xtranscribex",
+  "resolution": {
+   "chain": [
+    "xtranscribex (matches *transcribe*)",
+    "stt",
+    "parakeet-gpu"
+   ],
+   "engine": "parakeet-gpu",
+   "fallback_engines": [
+    "parakeet"
+   ],
+   "layer": "openai",
+   "operation": "transcriptions",
+   "requested": "xtranscribex",
+   "resolves_to": "parakeet-gpu",
+   "service": "stt-parakeet-gpu",
+   "upstream_model": "parakeet-tdt-0.6b-v3"
+  }
+ },
+ {
+  "kind": "stable",
+  "operation": "transcriptions",
+  "requested": "stt",
+  "resolution": {
+   "chain": [
+    "stt",
+    "parakeet-gpu"
+   ],
+   "engine": "parakeet-gpu",
+   "fallback_engines": [
+    "parakeet"
+   ],
+   "layer": "stable",
+   "operation": "transcriptions",
+   "requested": "stt",
+   "resolves_to": "parakeet-gpu",
+   "service": "stt-parakeet-gpu",
+   "upstream_model": "parakeet-tdt-0.6b-v3"
+  }
+ },
+ {
+  "kind": "stable",
+  "operation": "transcriptions",
+  "requested": "stt-diarize",
+  "resolution": {
+   "chain": [
+    "stt-diarize",
+    "nemotron-diarize"
+   ],
+   "engine": "nemotron-diarize",
+   "layer": "stable",
+   "operation": "transcriptions",
+   "requested": "stt-diarize",
+   "resolves_to": "nemotron-diarize",
+   "service": "stt-diarize",
+   "upstream_model": "nemotron-3-diarization"
+  }
+ },
+ {
+  "kind": "stable",
+  "operation": "transcriptions",
+  "requested": "stt-fast",
+  "resolution": {
+   "chain": [
+    "stt-fast",
+    "nemotron-streaming"
+   ],
+   "engine": "nemotron-streaming",
+   "fallback_engines": [
+    "parakeet"
+   ],
+   "layer": "stable",
+   "operation": "transcriptions",
+   "requested": "stt-fast",
+   "resolves_to": "nemotron-streaming",
+   "service": "stt-nemotron",
+   "upstream_model": "nemotron-3.5-asr-streaming-0.6b"
+  }
+ },
+ {
+  "kind": "stable",
+  "operation": "transcriptions",
+  "requested": "stt-quality",
+  "resolution": {
+   "chain": [
+    "stt-quality",
+    "parakeet-gpu"
+   ],
+   "engine": "parakeet-gpu",
+   "fallback_engines": [
+    "parakeet",
+    "canary"
+   ],
+   "layer": "stable",
+   "operation": "transcriptions",
+   "requested": "stt-quality",
+   "resolves_to": "parakeet-gpu",
+   "service": "stt-parakeet-gpu",
+   "upstream_model": "parakeet-tdt-0.6b-v3"
+  }
+ }
+]

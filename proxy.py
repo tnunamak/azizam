@@ -77,6 +77,7 @@ from urllib.parse import parse_qs, parse_qsl, quote, urlencode, urlsplit
 import httpx
 import yaml
 from fastapi import FastAPI, Request, Response, WebSocket, WebSocketDisconnect
+from starlette.websockets import WebSocketState
 from fastapi.responses import StreamingResponse, FileResponse, HTMLResponse, RedirectResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import FormData, Headers, UploadFile
@@ -131,7 +132,7 @@ from gateway import video_subject, thumbnails, output_availability
 from gateway import gateway_messages, video_grid, video_source
 from gateway import video_job_records, prompt_metadata_migration
 from gateway import image_graph_roles, image_map_targets
-from gateway import realtime_proxy
+from gateway import realtime_proxy, realtime_transcription
 from gateway import definition_store, generated_defaults, job_envelope, output_selectors, pinned_definitions, result_bundle
 from gateway import pinned_runtime, request_spool, workflow_run
 from gateway.engine_protocol import graph_round
@@ -159,6 +160,7 @@ from gateway import speech_stream
 from gateway.engine_protocol import inline_tts as tts_adapter
 from gateway.engine_protocol import audio_graph, audio_spill_policy, node_graph
 from gateway.engine_protocol import reviewed as reviewed_adapters
+from gateway.engine_protocol import live_stt
 from gateway.engine_protocol.types import JobRef, JobState
 from gateway.engine_protocol.errors import (TransportFailure, ProtocolError, MappingError as ProtocolMappingError, ValueRefused as ProtocolValueRefused,
     MalformedResponse as ProtocolMalformedResponse, UpstreamError as ProtocolUpstreamError)
@@ -166,6 +168,7 @@ from gateway.engine_protocol.types import StreamReply as ProtocolStreamReply
 from gateway.engine_switch import SwitchUnavailable as ProtocolSwitchUnavailable
 from gateway.engine_protocol.types import CanonicalRequest as AdapterRequest
 from gateway.engine_protocol.types import Connection as AdapterConnection
+from gateway.engine_protocol.types import AssetRef as AdapterAssetRef
 from gateway.engine_protocol.types import Reply as AdapterReply
 from gateway.engine_protocol.types import Timeouts as AdapterTimeouts
 from gateway.engine_protocol.errors import UnsupportedByAdapter as ProtocolUnsupportedByAdapter
@@ -438,9 +441,11 @@ from gateway.manifests import (
     ManifestIdentity,
     Provenance,
     accepts_of,
+    TEXT_TOO_LONG,
     bind_backend_request,
     load_workflow_manifest,
     manifest_identity,
+    text_budget_errors,
     validate_input_value,
     validate_inputs,
 )
@@ -480,6 +485,7 @@ from gateway.policy import (
     CANNOT_START_MODEL, DENIED, NO_ACCESS, NO_ACCESS_PLAN, NOT_IN_ACCESS_PLAN, RULE_PROVIDER_UNAVAILABLE,
     DecidingRule, EffectiveAccess, PolicyDecision, evaluate,
 )
+from gateway import receipt_telemetry
 from gateway.receipts import (ReceiptLifecycleOwner, RouteReceipt, new_request_id,
                               configure_retention_fact_capture, record_retention_fact_failure, run_receipt_write)
 from gateway.runtime_auth import (
@@ -1902,8 +1908,12 @@ class _InternalLlmRequestLease:
 
     def hand_off(self, stream: AsyncIterator[bytes]) -> AsyncIterator[bytes]:
         self.handed_off = True
+        loop = asyncio.get_running_loop()
+        started = False
 
         async def owned() -> AsyncIterator[bytes]:
+            nonlocal started
+            started = True
             try:
                 async with aclosing(stream) as source:
                     async for chunk in source:
@@ -1911,8 +1921,17 @@ class _InternalLlmRequestLease:
             finally:
                 self.release()
 
+        def on_collect() -> None:
+            # A stream that never started has no finally block to run, so it
+            # is released here. A started stream dropped while suspended is
+            # closed by the loop's async-generator finalizer, which releases
+            # only after the upstream response has closed. Collection can run
+            # on any thread, so the release is handed to the loop.
+            if not started and not loop.is_closed():
+                loop.call_soon_threadsafe(self.release)
+
         wrapped = owned()
-        weakref.finalize(wrapped, self.release)
+        weakref.finalize(wrapped, on_collect)
         return wrapped
 
 
@@ -6043,10 +6062,19 @@ def _stt_receipt(
     )
 
 
-def _stt_response_from_upstream(response: stt_chunking.UpstreamResponse, request_fields: Collection[str] | None = None) -> Response:
+def _stt_response_from_upstream(
+    response: stt_chunking.UpstreamResponse,
+    request_fields: Collection[str] | None = None,
+    *,
+    response_format: str | None = None,
+    response_transforms: Sequence[Any] = (),
+) -> Response:
     """Return an upstream STT response without dropping safe response metadata.
 
     ``request_fields`` are the form fields the caller sent: an error may name one of them as its ``param`` and no other.
+    A JSON success runs the service's response transform rows (data, as on a chunked reply), and when the caller
+    asked for ``response_format=text`` but the engine answered a JSON object with a string ``text``, the caller gets
+    that text as text/plain, as the OpenAI contract says. Bodies no row or format touches pass byte for byte.
     """
     if response.status_code >= 400:
         refusal = client_errors.upstream_error_response(response.status_code, response.body, response.headers,
@@ -6074,10 +6102,22 @@ def _stt_response_from_upstream(response: stt_chunking.UpstreamResponse, request
             parsed = json.loads(body)
         except (ValueError, TypeError):
             parsed = None
-        if isinstance(parsed, dict) and parsed.get("text") == "":
-            parsed["text"] = " "
-            body = json.dumps(parsed).encode("utf-8")
-            headers = {k: v for k, v in headers.items() if k.lower() != "content-length"}
+        if isinstance(parsed, dict):
+            original = copy.deepcopy(parsed)
+            if response_transforms:
+                try:
+                    parsed = _run_response_pipeline(list(response_transforms), parsed, _TransformContext(), _TRANSFORM_REGISTRY)
+                except (KeyError, TypeError, ValueError):
+                    parsed = copy.deepcopy(original)  # a row that cannot run leaves the engine's reply as it was
+            if response_format == "text" and isinstance(parsed.get("text"), str):
+                plain = {k: v for k, v in headers.items() if k.lower() not in {"content-length", "content-type"}}
+                return Response(content=(parsed["text"] + "\n").encode("utf-8"), status_code=200, headers=plain,
+                                media_type="text/plain; charset=utf-8")
+            if parsed.get("text") == "":
+                parsed["text"] = " "
+            if parsed != original:
+                body = json.dumps(parsed).encode("utf-8")
+                headers = {k: v for k, v in headers.items() if k.lower() != "content-length"}
 
     return Response(
         content=body,
@@ -6436,10 +6476,14 @@ async def proxy_stt_request(
                 return Response(content=json.dumps(reply.body), status_code=200, media_type="application/json")
             upstream = stt_chunking.UpstreamResponse(reply.status, reply.raw, reply.headers)
             form_fields = frozenset(name for name, _ in fields)
+            shaping = {
+                "response_format": next((value.strip().lower() for name, value in fields if name == "response_format"), None),
+                "response_transforms": stt_chunking.service_response_transforms(execution.backend_config),
+            }
             if reply.mode != "direct":
-                return _stt_response_from_upstream(upstream, form_fields)
+                return _stt_response_from_upstream(upstream, form_fields, **shaping)
             receipt.metadata["status_code"] = reply.status
-            response = _stt_response_from_upstream(upstream, form_fields)
+            response = _stt_response_from_upstream(upstream, form_fields, **shaping)
             if not wants_stream and reply.status == 200 and _stt_reply_lacks_verbose_segments(fields, reply.raw):
                 return _stt_error(stt_declared_options.format_not_returned_message(requested_model),
                                   status_code=502, code=stt_declared_options.FORMAT_NOT_RETURNED)
@@ -6887,13 +6931,14 @@ async def check_graph_engine_health(capability: str) -> bool:
 
 
 def parse_size(size_str: str) -> tuple[int, int]:
-    """Parse OpenAI size string like '1024x1024' to (width, height)."""
-    if not size_str or "x" not in size_str:
+    """Parse OpenAI size string like '1024x1024' to (width, height). The separator is an ``x`` in either case."""
+    text = (size_str or "").lower()
+    if "x" not in text:
         return 1024, 1024
     try:
-        w, h = size_str.lower().split("x")
+        w, h = text.split("x")
         return int(w), int(h)
-    except:
+    except ValueError:
         return 1024, 1024
 
 
@@ -6927,20 +6972,37 @@ def _image_route_size(manifest: Mapping[str, Any] | None, requested: Any) -> Any
     return requested
 
 
+# Six digits a side is far past any picture size; a longer number is refused as a size, not converted.
+_PICTURE_SIZE_TEXT = re.compile(r"([0-9]{1,6})x([0-9]{1,6})", re.IGNORECASE)
+
+
+def _picture_size_dimensions(size: str) -> tuple[int, int] | None:
+    """The width and height that WIDTHxHEIGHT text of whole numbers names, or None for any other text."""
+    match = _PICTURE_SIZE_TEXT.fullmatch(size)
+    return (int(match.group(1)), int(match.group(2))) if match else None
+
+
 def _image_size_grid_problem(manifest: Mapping[str, Any] | None, size: Any) -> str | None:
-    """Why ``size`` is off the grid (``step``) the manifest declares for its width or height, or None. Minimum and maximum
-    stay unchecked here: enforcing them would change every picture route, not only the one this declares them for."""
+    """Why ``size`` is not a size the picture can be made at, or None. A picture whose manifest declares a grid (a step on
+    its width or height) takes WIDTHxHEIGHT in whole numbers, and each side it declares a step for must sit within the
+    declared minimum and maximum and on the step. A picture with no grid is checked for one thing: a side of zero or less is
+    refused, since the engine cannot make a picture of that size."""
     stepped = _image_size_grid(manifest)
     if not stepped:
+        if isinstance(size, str) and min(parse_size(size)) <= 0:
+            return f"size must be WIDTHxHEIGHT with positive sides such as {_image_route_default_size(manifest)}, or auto"
         return None
+    default = _image_route_default_size(manifest)
     if not isinstance(size, str):
-        return f"size must be text such as {_image_route_default_size(manifest)}, or auto"
-    width, height = parse_size(size)
-    for name, value in (("width", width), ("height", height)):
+        return f"size must be text such as {default}, or auto"
+    dimensions = _picture_size_dimensions(size)
+    if dimensions is None:
+        return f"size must be WIDTHxHEIGHT such as {default}, or auto"
+    for name, value in zip(("width", "height"), dimensions):
         if name in stepped:
             spec = stepped[name]
-            reason = validate_input_value(
-                name, value, {"type": "integer", "step": spec["step"], "offset": spec.get("offset", 0)})
+            rules = {key: spec[key] for key in ("minimum", "maximum", "step", "offset") if key in spec}
+            reason = validate_input_value(name, value, {"type": "integer", **rules})
             if reason is not None:
                 return reason
     return None
@@ -18431,6 +18493,24 @@ def _names_subscription_plan(model: Any) -> bool:
     return isinstance(model, str) and any(model.startswith(f"{kind.model_prefix}/") for kind in SUBSCRIPTIONS.kinds.values())
 
 
+def _with_usage_ask(request: Request, request_path: str, body: Mapping[str, Any]) -> Mapping[str, Any]:
+    """A streamed local chat asks the engine for its token counts when the client did not (see gateway.receipt_telemetry).
+
+    Chat only: with no ``stream_options`` LiteLLM stamps all-zero usage on every ``/v1/completions`` chunk and with the
+    ask it does not, so asking there would change the bytes an app gets. Its engine hop still records usage an engine sends.
+    """
+    if body.get("stream") is not True or request_path != "/v1/chat/completions":
+        return body
+    asked, by_gateway = receipt_telemetry.with_usage_requested(body)
+    request.state.usage_asked_by_gateway = by_gateway
+    return asked
+
+
+def _edge_takes_usage_ask(snapshot, edge, surface: str) -> bool:
+    """Only streamed chat on a local engine edge gets the ask: plan and paid edges, and Responses, treat the field their own way."""
+    return surface == "chat" and model_routes.route_step(snapshot.services, edge).kind == "local"
+
+
 async def _model_route_response(request: Request, auth_context: AuthContext, body: Mapping[str, Any], *, surface: str) -> Response | None:
     """Declared groups/pins enter one dispatcher before either legacy executor."""
     snapshot = registry_snapshot.snapshot_of(request, GATEWAY_REGISTRY_PROVIDER)
@@ -18469,6 +18549,8 @@ async def _model_route_response(request: Request, auth_context: AuthContext, bod
             auth_context=context, service_id=edge.service_id, resource_class="chat", receipt=receipt)
 
     async def prepare(edge, original):
+        if _edge_takes_usage_ask(snapshot, edge, surface):
+            original = _with_usage_ask(request, "/v1/chat/completions", original)
         scoped = _pure_resolve_request_target(edge.model_id, runtime_config=runtime_view, service_id=edge.service_id,
                                                route_index=snapshot.model_routes, required=True)
         scoped = replace(scoped, alias_overlay_specs=target.alias_overlay_specs)
@@ -22295,6 +22377,8 @@ async def _handle_realtime(websocket: WebSocket) -> None:
     auth_context = (await asyncio.to_thread(authenticate_request, caller, "/v1/realtime"))
     if isinstance(auth_context, Response):
         return await _deny_realtime(websocket, auth_context)
+    if websocket.query_params.get("intent") == "transcription":
+        return await _handle_realtime_transcription(websocket, offered, auth_context)
     denied = _realtime_policy_denial(auth_context)
     if denied is not None:
         return await _deny_realtime(websocket, denied)
@@ -22338,6 +22422,187 @@ async def _handle_realtime(websocket: WebSocket) -> None:
         print(f"[proxy] Realtime service refused the session: {type(exc).__name__}", flush=True)
         return await _fail_open_realtime(websocket, "The Realtime service did not accept the session.", "realtime_unavailable")
     await realtime_proxy.relay(websocket, upstream)
+
+
+# ---------------------------------------------------------------------------
+# Realtime transcription sessions (gateway/realtime_transcription.py): the gateway answers
+# ``/v1/realtime?intent=transcription`` itself. This is the glue: auth, model resolution, the engine
+# adapter and receipts. The session state machine knows none of it.
+# ---------------------------------------------------------------------------
+
+_REALTIME_TRANSCRIPTION_PATH = "/v1/audio/transcriptions"
+
+
+def _realtime_vad_factory() -> Callable[[], realtime_transcription.Vad] | None:
+    """The voice-activity detector sessions use for ``server_vad``; none until the detector slice ships (design 4)."""
+    return None
+
+
+def _live_transcription_target(model: str) -> tuple[ModelResolution, str, Mapping[str, Any], Mapping[str, Any]]:
+    """The service and ``live_transcription`` record data a model name selects, or the refusal a session reports."""
+    refused = realtime_transcription.SessionRefused
+    try:
+        resolution = resolve_model_for_operation("transcriptions", model)
+    except ModelCompatibilityError as exc:
+        raise refused(exc.code or "model_not_found", str(exc)) from None
+    alias = resolution.alias
+    service_id = (alias.service if alias is not None else None) or ""
+    record = (config.get("backends") or {}).get(service_id) if service_id else None
+    live = record.get("live_transcription") if isinstance(record, Mapping) else None
+    if not isinstance(live, Mapping) or not isinstance(live.get("protocol"), str) or not live["protocol"]:
+        raise refused("model_unavailable", f"Model '{model}' has no live transcription engine on this gateway.")
+    return resolution, service_id, record, live
+
+
+def _realtime_receipt(auth_context: AuthContext, *, protocol: str, path: str, intent: str, **fields: Any) -> RouteReceipt:
+    identity = auth_context.identity
+    return RouteReceipt(
+        protocol=protocol, path=path, intent=intent, app_profile=plan_ref(identity), app_id=identity.app_id if identity else None,
+        owner_key_hash=identity.key_hash if identity else None, api_key_name=identity.name if identity else None,
+        visibility=_access_for_auth_context(auth_context).receipt_detail, stream=True, **fields)
+
+
+def _turn_receipt(session: RouteReceipt, auth_context: AuthContext, record: realtime_transcription.TurnRecord) -> RouteReceipt:
+    receipt = _realtime_receipt(
+        auth_context, protocol="openai.audio", path=_REALTIME_TRANSCRIPTION_PATH, intent=f"{domain_rows.AUDIO}.transcriptions",
+        parent_request_id=session.request_id, requested_model=record.requested_model, resolved_model=record.resolved_model or None,
+        backend=record.backend or None)
+    for name in record.accepted_inputs:
+        receipt.accept_input(name)
+    for name in record.ignored_inputs:
+        receipt.ignore_input(name, "accepted and not acted on")
+    receipt.started_at_ms, receipt.first_output_at_ms = record.started_at_ms, record.first_output_at_ms
+    receipt.usage = {"type": "duration", "seconds": record.audio_seconds}
+    receipt.metadata["realtime"] = {
+        "item_id": record.item_id, "shape": record.shape, "engine_requests": record.engine_requests, "audio_bytes": record.audio_bytes,
+        "commit_to_final_ms": record.commit_to_final_ms, "first_delta_ms": record.first_delta_ms, "revisions": record.revisions}
+    return receipt
+
+
+async def _handle_realtime_transcription(websocket: WebSocket, offered: list[str], auth_context: AuthContext) -> None:
+    """A native transcription session: refuse at the handshake, accept, run the session, and write its receipts."""
+    denied = _enforce_runtime_route_policy(auth_context, _REALTIME_TRANSCRIPTION_PATH)
+    if denied is not None:
+        return await _deny_realtime(websocket, denied)
+    await websocket.accept(subprotocol=realtime_proxy.accepted_subprotocol(offered))
+    refused = realtime_transcription.SessionRefused
+    session_receipt = _realtime_receipt(auth_context, protocol="openai.realtime", path=websocket.url.path, intent="realtime.session")
+    owner = ReceiptLifecycleOwner(session_receipt)
+    turn_writes: list[asyncio.Future] = []
+    vad_factory = _realtime_vad_factory()
+
+    def judge_model(name: str, resolution: ModelResolution, service_id: str) -> None:
+        """The per-model policy for ``name``: a refusal the session reports, whatever route reached the model."""
+        alias = resolution.alias
+        session_receipt.backend = service_id
+        decision = _apply_selected_stt_policy(
+            session_receipt, auth_context, operation="transcriptions", model=alias.engine if alias else None, requested_model=name)
+        if decision is not None and decision.denied:
+            raise refused("model_not_allowed", f"This key may not use the model '{name}'.")
+
+    def choose_model(name: str) -> realtime_transcription.ModelChoice:
+        resolution, service_id, _record, _live = _live_transcription_target(name)
+        judge_model(name, resolution, service_id)
+        alias = resolution.alias
+        spec = (alias.engine_spec if alias is not None else None) or {}
+        return realtime_transcription.ModelChoice(
+            model=name, server_vad_default=str(spec.get("realtime_turn_detection") or "server_vad").lower() != "none", service_id=service_id)
+
+    async def open_turn(plan: realtime_transcription.TurnPlan) -> realtime_transcription.OpenedTurn:
+        failure = realtime_transcription.EngineOpenFailure
+        unavailable = failure("engine_unavailable", "The transcription engine is not available.")
+        try:
+            resolution, service_id, _record, live = _live_transcription_target(plan.model)
+            # The session's own default model is never judged by session.update, and the policy may have changed since.
+            judge_model(plan.model, resolution, service_id)
+        except refused as error:
+            raise failure(error.code, error.message) from None
+        admission = _dispatch_admission_response(
+            f"{domain_rows.AUDIO}.transcriptions", auth_context=auth_context, resource_class=domain_rows.AUDIO,
+            service_id=service_id, service_available=True)
+        if admission is not None:
+            raise unavailable
+        try:
+            if await asyncio.to_thread(_service_availability_response, service_id, service_label=service_id) is not None:
+                raise unavailable
+            if await _ensure_speech_service_ready(service_id, label="STT engine") is not None:
+                raise unavailable
+            execution = _stt_execution_snapshot("transcriptions", service_id)
+            if execution is None:
+                raise unavailable
+            adapter = reviewed_adapters.adapter_for_backend({"protocol": live["protocol"]}, "transcriptions.live")
+            alias = resolution.alias
+            spec = (alias.engine_spec if alias is not None else None) or {}
+            engine_model = str(live.get("model") or spec.get("stream_model") or (alias.upstream_model if alias else "") or execution.default_model or "")
+            input_rate = int(live.get("input_rate") or 16000)
+            max_seconds = float(live.get("max_request_seconds") or 0) or None
+            request = live_stt.LiveTurnRequest(
+                op=live_stt.OPERATION, model=engine_model, input_rate=input_rate, language=plan.language, prompt=plan.prompt,
+                path=str(live.get("path") or live_stt.DEFAULT_PATH), query={str(k): str(v) for k, v in (live.get("query") or {}).items()},
+                deadline_at=time.monotonic() + (max_seconds or 600.0) + 60.0)
+            await engine_egress.refresh_remote_destinations_async()   # the adapter refuses an engine the registry marks remote
+            turn = await adapter.invoke(_stt_connection(execution), live_stt.OPERATION, request)
+        except (ProtocolError, stt_chunking.SttExecutionError, TransitionUnavailable, OSError, ValueError, TypeError):
+            raise unavailable from None
+        return realtime_transcription.OpenedTurn(
+            turn=turn, input_rate=input_rate, backend=service_id, shape=str(live["protocol"]), resolved_model=engine_model,
+            max_request_seconds=max_seconds)
+
+    def record_turn(record: realtime_transcription.TurnRecord) -> None:
+        turn_owner = ReceiptLifecycleOwner(_turn_receipt(session_receipt, auth_context, record))
+        turn_owner.report(status=record.status, reason=record.error_code or ("cancelled" if record.status == "cancelled" else "completed"))
+        turn_writes.append(asyncio.ensure_future(turn_owner.settle()))
+
+    session_record: list[realtime_transcription.SessionRecord] = []
+    gone = asyncio.Event()
+
+    async def send_text(text: str) -> None:
+        try:
+            await websocket.send_text(text)
+        except (WebSocketDisconnect, RuntimeError):
+            gone.set()
+
+    deps = realtime_transcription.SessionDeps(
+        default_model=str(domain_rows.route_request_default(_REALTIME_TRANSCRIPTION_PATH, "model")), choose_model=choose_model,
+        open_turn=open_turn, make_vad=vad_factory or (lambda: (_ for _ in ()).throw(RuntimeError("no VAD"))),
+        vad_available=vad_factory is not None, record_turn=record_turn, record_session=session_record.append)
+    session = realtime_transcription.TranscriptionSession(deps, send_text)
+    code, reason, client_gone, failed = 1000, "", False, False
+    try:
+        await session.start()
+        while not gone.is_set():
+            message = await websocket.receive()
+            if message["type"] == "websocket.disconnect":
+                client_gone, code = True, message.get("code") or 1000
+                break
+            await session.handle(message.get("text"))
+        else:
+            client_gone = True
+    except WebSocketDisconnect:
+        client_gone = True
+    except Exception as exc:  # noqa: BLE001 - one session's bug ends that session, not the gateway
+        print(f"[proxy] realtime transcription session failed: {type(exc).__name__}", flush=True)
+        failed, code, reason = True, 1011, "server_error"
+        with contextlib.suppress(Exception):
+            await websocket.send_text(json.dumps(realtime_proxy.error_event("server_error", "The transcription session failed.")))
+    finally:
+        await session.close(code=code, reason=reason, client_gone=client_gone, failed=failed)
+        if turn_writes:
+            await asyncio.gather(*turn_writes, return_exceptions=True)
+        summary = session_record[0] if session_record else None
+        if summary is not None:
+            session_receipt.metadata["realtime"] = {
+                "kind": "transcription", "turn_mode": summary.turn_mode, "input_rate": summary.input_rate,
+                "items_committed": summary.items_committed, "items_failed": summary.items_failed,
+                "items_abandoned": summary.items_abandoned, "audio_bytes_in": summary.audio_bytes_in,
+                "audio_seconds_in": summary.audio_seconds_in, "close_code": summary.close_code,
+                "close_reason": summary.close_reason, "revisions": summary.revisions}
+        status = summary.status if summary is not None else "failed"
+        owner.report(status=status, reason=reason or ("cancelled" if status == "cancelled" else "completed"))
+        await owner.settle()
+        if websocket.application_state == WebSocketState.CONNECTED:
+            with contextlib.suppress(Exception):
+                await websocket.close(code=code if 1000 <= code < 5000 else 1000)
 
 
 async def realtime_v1(websocket: WebSocket):
@@ -24980,6 +25245,7 @@ _JOB_KNOWN_ERROR_CODES = frozenset({
     *ACCESS_ERROR_MESSAGES, NO_ACCESS_PLAN, NOT_IN_ACCESS_PLAN, CANNOT_START_MODEL, workflow_run.WORKFLOW_DISABLED,
     "resource_admission_denied", "vram_exhausted", "model_not_found", "invalid_value", "unknown_parameter",
     "invalid_prompt_mode", "unsupported_media_job_intent", "content_policy_violation", "rate_limit_exceeded",
+    TEXT_TOO_LONG,
 })
 
 
@@ -26434,6 +26700,21 @@ def _audio_job_replay_response(existing: Mapping[str, Any], intent: str, request
     return refusal if refusal is not None else _image_media_job_response(existing, request)
 
 
+def _audio_text_budget_refusal(body: Mapping[str, Any], manifest: Mapping[str, Any]) -> Response | None:
+    """The text-budget refusal of an audio request, checked before a job is accepted, so an over-budget request never
+    becomes a job. The worker runs the same check when it compiles the request (node_graph.compile_workflow)."""
+    budget = manifest.get("text_budget")
+    if budget is None:
+        return None
+    errors = text_budget_errors(budget, manifest["inputs"], audio_graph.text_inputs(body, manifest=manifest))
+    if not errors:
+        return None
+    first = errors[0]
+    return _gateway_input_refusal(
+        openai_error_response(first.message, status_code=400, param=str(first.path[1]), code=first.code),
+        first.message)
+
+
 async def _submit_audio_media_job(
     *,
     request: Request,
@@ -26506,9 +26787,6 @@ async def _submit_audio_media_job(
     )
     if policy_decision.denied:
         return _policy_denied_response(policy_decision)
-    admission_response = _media_job_admission_response(intent, auth_context=auth_context)
-    if admission_response is not None:
-        return admission_response
     target_decision = _workflow_target_policy_decision(
         auth_context,
         capability=_AUDIO_GRAPH_CAPABILITY,
@@ -26519,6 +26797,14 @@ async def _submit_audio_media_job(
     )
     if target_decision is not None and target_decision.denied:
         return _policy_denied_response(target_decision)
+    # Body validation before the service state: the text budget is checked here, before admission, so an over-budget
+    # request is a 400 whatever the queue or the service is doing (CODE_TO_DATA_S7_PARITY.md 6.4).
+    budget_refusal = _audio_text_budget_refusal(body, manifest)
+    if budget_refusal is not None:
+        return budget_refusal
+    admission_response = _media_job_admission_response(intent, auth_context=auth_context)
+    if admission_response is not None:
+        return admission_response
     job = audio_media_jobs.audio_job_from_request(
         body,
         request_id=request_id,
@@ -28670,28 +28956,67 @@ class _WorkflowRunPort:
         service_id, record, protocol, _ = engine
         # The result files are kept for the person who asked, so the adapter is built over that person's asset store.
         owner = _asset_owner_key(ctx.caller) if ctx.caller is not None else None
-        adapter = reviewed_adapters.adapter_for_backend(
-            record, next(iter(protocol.serves), ""),
-            assets=GatewayAssetStore(store=store_asset_bytes, path_for=asset_cache_path, owner=owner,
-                                     origin=workflow_run.asset_origin(ctx.pin.contract, ctx.request_id)))
+        assets = GatewayAssetStore(store=store_asset_bytes, path_for=asset_cache_path, owner=owner,
+                                   origin=workflow_run.asset_origin(ctx.pin.contract, ctx.request_id))
+        adapter = reviewed_adapters.adapter_for_backend(record, next(iter(protocol.serves), ""), assets=assets)
 
         family = _workflow_graph_family(workflow_run.plain(ctx.pin.contract))
 
         def connection() -> AdapterConnection:
             return _graph_service_connection(service_id, record, family)
 
-        runtime_ = pinned_runtime.PinnedRuntime(
-            job_id=ctx.job_id, adapter=adapter, protocol=protocol, connection=connection,
-            timing=(2.0, connection().timeouts.total_s), jobs_path=media_jobs.DB_PATH,
-            context=ResultContext(self.result_limits()))
         # The operation is the pinned contract's own intent: the adapter compiles the pinned manifest and template for
         # it. No operation of the protocol is picked by position.
         op = str(ctx.pin.contract["intent"])
         # The adapter compiles the pinned manifest over the typed inputs and the generated values the job drew.
         body = {**dict(ctx.inputs), **dict(ctx.generated)}
-        if ctx.media:
+        files: dict[str, Any] = {}
+        if ctx.media and getattr(adapter, "stage_input", None) is not None:
             body.update(await self._stage_media(ctx, adapter, connection))
+        elif ctx.media:
+            files = await self._media_files(ctx, adapter, op, assets)
+        runtime_ = pinned_runtime.PinnedRuntime(
+            job_id=ctx.job_id, adapter=adapter, protocol=protocol, connection=connection,
+            timing=(2.0, connection().timeouts.total_s), jobs_path=media_jobs.DB_PATH,
+            context=ResultContext(self.result_limits()), files=files)
         await protocol_jobs.run(runtime_, op, body, job_id=ctx.job_id, caller=ctx.caller)
+
+    @staticmethod
+    def _engine_media(ctx: workflow_run.RunContext) -> list[tuple[str, Any, str]]:
+        """The media inputs the engine gets, in the caller's order: (input name, the one file, its file name). An input
+        kept at the edge is left out; an input with more than one file is refused, as no adapter here takes a list."""
+        kept_off_engine = set(ctx.pin.binding.get("edge_only_inputs") or ())
+        options = ((ctx.payload.get("body") or {}).get("options") or {})
+        filenames = options.get("input_filenames") or {}
+        order = options.get("input_order") or []
+        names = [name for name in order if name in ctx.media] + [name for name in ctx.media if name not in order]
+        found: list[tuple[str, Any, str]] = []
+        for name in names:
+            if name in kept_off_engine:
+                continue
+            refs = ctx.media[name]
+            if len(refs) != 1:
+                raise ProtocolError("The adapter for this job takes one file for an input.", code="media_input_unsupported")
+            suffix = asset_types.suffix_for_media_type(refs[0].media_type)
+            found.append((name, refs[0], filenames.get(name, "input" + suffix)))
+        return found
+
+    async def _media_files(self, ctx: workflow_run.RunContext, adapter: Any, op: str, assets: Any) -> dict[str, AdapterAssetRef]:
+        """Each media input of the run as a file the operation sends with its request (a declared file input). The bytes
+        are the ones the run accepted, held for the send; nothing is saved again. An adapter or operation that takes no
+        such file refuses the run, so an input is never dropped."""
+        takes = getattr(adapter, "file_inputs", None)
+        accepted = takes(op) if takes is not None else frozenset()
+        files: dict[str, AdapterAssetRef] = {}
+        for name, ref, filename in self._engine_media(ctx):
+            if name not in accepted:
+                raise ProtocolError("The adapter for this job takes no input files." if not accepted else
+                                    f"The engine operation takes no input file named '{name}'.", code="media_input_unsupported")
+            data = await self.read_media(ctx, ref)
+            held = AdapterAssetRef(f"input-{name}", ref.wire_media_type or ref.media_type, len(data), filename)
+            assets.hold(held.id, data)
+            files[name] = held
+        return files
 
     async def _stage_media(self, ctx: workflow_run.RunContext, adapter: Any, connection: Callable[[], Any]) -> dict[str, str]:
         """Each media input of the run, held by the engine, as the name the engine gives it. The files were accepted with
@@ -28700,22 +29025,10 @@ class _WorkflowRunPort:
         if stage is None:
             raise ProtocolError("The adapter for this job takes no input files.", code="media_input_unsupported")
         staged: dict[str, str] = {}
-        kept_off_engine = set(ctx.pin.binding.get("edge_only_inputs") or ())
-        options = ((ctx.payload.get("body") or {}).get("options") or {})
-        filenames = options.get("input_filenames") or {}
-        order = options.get("input_order") or []
-        names = [name for name in order if name in ctx.media] + [name for name in ctx.media if name not in order]
-        for name in names:
-            refs = ctx.media[name]
-            if name in kept_off_engine:
-                continue
-            if len(refs) != 1:
-                raise ProtocolError("The adapter for this job takes one file for an input.", code="media_input_unsupported")
-            ref = refs[0]
+        for name, ref, filename in self._engine_media(ctx):
             data = await self.read_media(ctx, ref)
-            suffix = asset_types.suffix_for_media_type(ref.media_type)
             try:
-                staged[name] = await stage(connection(), filename=filenames.get(name, "input" + suffix), data=data,
+                staged[name] = await stage(connection(), filename=filename, data=data,
                                            media_type=ref.wire_media_type or ref.media_type)
             except (TransportFailure, ProtocolUpstreamError) as exc:
                 # An engine that answered 200 without a name for the file is told apart from one that refused it.
@@ -30340,6 +30653,7 @@ class _PreparedAudioGeneration:
     polls: int = 0
     record_lifecycle = False
     publication_started: bool = False
+    preview: bool = False
     body: Mapping[str, Any] = dataclasses.field(init=False)
     job_id: str = dataclasses.field(init=False)
     content: bytes = dataclasses.field(init=False)
@@ -30480,6 +30794,15 @@ class _PreparedAudioGeneration:
     async def results(self, conn, ref, status, request, context):
         from gateway.engine_protocol.types import AssetRef, AssetsResult, ResultBundle
         job, history = status.record
+        if self.preview:
+            from gateway.engine_protocol.types import JsonResult
+            try:
+                document = audio_graph.preview_result(self.graph_binding, job, self.seed_val, self.duration_value,
+                                                      len(history.raw or b""), context.limits)
+            except ValueError as exc:
+                raise _audio_wire_error("Invalid or missing workflow preview") from exc
+            self.assets = []
+            return ResultBundle({"preview": JsonResult(document)})
         try:
             picked = self.graph_adapter.collect(job, self.graph_binding, self.manifest.get("outputs") or {},
                                                 limits=context.limits, history_bytes=len(history.raw or b""))
@@ -30561,6 +30884,9 @@ class _PreparedAudioGeneration:
     async def deliver(self, bundle):
         if bundle is not None and self.spill_result is not None:
             await asyncio.to_thread(self._release_copied_spill)
+        if self.preview:
+            return Response(content=bundle.results["preview"].raw, media_type="application/json",
+                            headers={"X-Audio-Model": self.workflow_name, "Cache-Control": "no-store"})
         if not self.store_full:
             if media_delivery.current_mode() == provenance.METADATA_NONE:
                 self.content = await asyncio.to_thread(media_delivery.deliver_bytes, self.content, self.suffix, provenance.METADATA_NONE)
@@ -30589,8 +30915,9 @@ async def proxy_audio_generate(
     registry or the workflow file; without it (the synchronous route) they are read live. ``pinned_workflow`` is the
     workflow the job row recorded at submit (``audio.generate.<name>``): the model must still resolve to it.
 
-    Refusal order (CODE_TO_DATA_S7_PARITY.md 6.4, delta ``refusal_precedence``): the body is read and checked before
-    the service state (admission, the service switch, its availability), so a bad body is a 400 whatever that state is.
+    Refusal order (CODE_TO_DATA_S7_PARITY.md 6.4, delta ``refusal_precedence``): every body check (the body, its metadata,
+    the inputs, the text budget and the graph compile) runs before the service state (admission, the service switch, its
+    availability), so a bad body is a 400 whatever that state is.
     """
     try:
         body = await request.json()
@@ -30604,21 +30931,6 @@ async def proxy_audio_generate(
     if body_refusal is not None:
         return body_refusal
 
-    admission = _graph_media_admission(intents.require_admission(), auth_context=auth_context)
-    if admission is not None:
-        return admission
-
-    if not _graph_service(_AUDIO_GRAPH_CAPABILITY).enabled:
-        return Response(
-            content=json.dumps({"error": {"message": "Audio generation not enabled", "type": "service_unavailable"}}),
-            status_code=503,
-            media_type="application/json"
-        )
-    adapter = _graph_adapter(_AUDIO_GRAPH_CAPABILITY)
-    service_response = (await asyncio.to_thread(_service_availability_response, _graph_service_id(_AUDIO_GRAPH_CAPABILITY),
-        service_label=adapter.label,))
-    if service_response is not None:
-        return service_response
     _begin_media_delivery(auth_context, receipt)
     metadata_error = _note_media_metadata_body(body)
     if metadata_error is not None:
@@ -30741,13 +31053,37 @@ async def proxy_audio_generate(
     try:
         workflow = node_graph.compile_workflow(effective, DERIVED._GRAPH_BINDING, workflow, inputs)
     except node_graph.InputRefused as error:
-        return _gateway_input_refusal(openai_error_response(str(error), param=error.param), str(error))
+        return _gateway_input_refusal(openai_error_response(str(error), param=error.param, code=error.refusal_code),
+                                      str(error))
     except ManifestError as error:
         # The manifest's map does not fit its template: a deployment fault, not the caller's.
         print(f"[proxy] audio workflow {workflow_name} binding does not fit its template: {error}", flush=True)
         return openai_error_response(f"Workflow binding for {workflow_name} does not fit its graph",
                                      status_code=500, error_type="api_error")
 
+    preview = not store_full and getattr(request, "headers", {}).get("accept") == audio_graph.PREVIEW_MEDIA_TYPE
+    if preview:
+        try:
+            workflow = audio_graph.preview_graph(graph_binding, workflow)
+        except ValueError as exc:
+            return openai_error_response(str(exc), param="Accept")
+
+    # Service state comes after every body check (the inputs, the text budget and the graph compile), so a bad body is a
+    # 400 whatever the service is doing (CODE_TO_DATA_S7_PARITY.md 6.4).
+    admission = _graph_media_admission(intents.require_admission(), auth_context=auth_context)
+    if admission is not None:
+        return admission
+    if not _graph_service(_AUDIO_GRAPH_CAPABILITY).enabled:
+        return Response(
+            content=json.dumps({"error": {"message": "Audio generation not enabled", "type": "service_unavailable"}}),
+            status_code=503,
+            media_type="application/json"
+        )
+    adapter = _graph_adapter(_AUDIO_GRAPH_CAPABILITY)
+    service_response = (await asyncio.to_thread(_service_availability_response, _graph_service_id(_AUDIO_GRAPH_CAPABILITY),
+        service_label=adapter.label,))
+    if service_response is not None:
+        return service_response
     if receipt is not None:
         receipt.backend = _graph_service_id(_AUDIO_GRAPH_CAPABILITY)
         _capture_retention_facts(receipt)
@@ -30759,7 +31095,7 @@ async def proxy_audio_generate(
             if admission is not None:
                 return admission
             prepared = _PreparedAudioGeneration(
-                graph=graph, graph_adapter=adapter, workflow=workflow, graph_binding=graph_binding, manifest=manifest,
+                graph=graph, graph_adapter=adapter, workflow=workflow, graph_binding=graph_binding, manifest=manifest, preview=preview,
                 workflow_cfg=workflow_cfg, model=model, workflow_name=workflow_name, workflow_id=workflow_id,
                 audio_type=audio_type, duration_value=duration_value, seed_val=seed_val, headers=headers,
                 auth_context=auth_context, receipt=receipt, store_full=store_full, spill_output=spill_output)
@@ -34142,6 +34478,7 @@ async def create_response(request: Request):
             resolved_model=(str(cc_body["model"]) if isinstance(cc_body.get("model"), str) else None),
             visibility=access.receipt_detail,
             stream=stream,
+            input_parts=receipt_telemetry.input_parts(req_body),
             effective_output_limit=effective_output_limit(cc_body),
         )
         if store:
@@ -34175,6 +34512,7 @@ async def create_response(request: Request):
                 )
 
         request.state.retention_receipt = outer_receipt
+        receipt_telemetry.expect_engine_usage(outer_receipt)  # its chat hop's engine hop reports to it (the hop receipt names it as parent)
         owner = ReceiptLifecycleOwner(outer_receipt)
         async with owner:
             if stream:
@@ -35686,9 +36024,19 @@ async def _forward_litellm_proxy_request(
         receipt.metadata["service_id"] = resolved_service_id
     _capture_retention_facts(receipt, auth_context=auth_context, service_id=resolved_service_id)
     receipt.stream = bool(body_for_litellm.get("stream"))
+    if receipt.input_parts is None:  # a routed request already counted the client's own body
+        receipt.input_parts = receipt_telemetry.input_parts(body_for_litellm)
     receipt.effective_output_limit = effective_output_limit(body_for_litellm)
     receipt.metadata["request_shape"] = request_shape_fields(body_for_litellm)
     receipt.metadata["request_shape"]["body_bytes"] = request_body_byte_count(body)
+    # The engine's token counts reach the receipt from the inner hop (engine truth), never from this LiteLLM reply, which
+    # writes its own last chunk and estimates when an engine reports nothing. The inner hop finds this receipt by id.
+    receipt_telemetry.expect_engine_usage(receipt)
+    # A stream carries the gateway's usage ask when the client made none (added before the service transforms ran, so a
+    # service that drops the field still wins). Hide what that ask adds to the reply, if the ask is still in the body.
+    sent_ask = (body_for_litellm.get("stream_options") or {}).get("include_usage") is True
+    usage_tap = (receipt_telemetry.UsageTap(hide=True)
+                 if receipt.stream and sent_ask and getattr(request.state, "usage_asked_by_gateway", False) else None)
     record_request_shape_stage(
         receipt.metadata,
         "accepted",
@@ -35845,14 +36193,15 @@ async def _forward_litellm_proxy_request(
 
             async def stream_response():
                 try:
-                    async for chunk in _tc_detector.wrap(
-                        iter_llm_response_bytes(
-                            client,
-                            resp,
-                            cancellation_token=cancellation_span.token,
-                            on_signal=cancellation_span._signal,
-                        )
-                    ):
+                    wire = iter_llm_response_bytes(
+                        client,
+                        resp,
+                        cancellation_token=cancellation_span.token,
+                        on_signal=cancellation_span._signal,
+                    )
+                    if usage_tap is not None:
+                        wire = usage_tap.wrap(wire)
+                    async for chunk in _tc_detector.wrap(wire):
                         if sse_repair is not None:
                             chunk = sse_repair.feed(chunk)
                         if chunk:
@@ -36513,6 +36862,8 @@ async def _handle_openai_litellm_request_once(
             "/v1/chat/completions",
             "/v1/completions",
         }:
+            if _configured_litellm_local_model_target(str(parsed_body.get("model") or "")) is not None:
+                parsed_body = _with_usage_ask(request, request_path, parsed_body)
             activation_error, litellm_body = await _prepare_litellm_local_llm_request(
                 auth_context,
                 request_path=request_path,
@@ -36733,15 +37084,21 @@ async def _forward_internal_litellm_local_upstream(
         response_headers = {
             key: value for key, value in resp.headers.items() if key.lower() not in excluded
         }
+        # Reported when read, not when the stream ends: LiteLLM can finish and the outer receipt settle before this hop closes.
+        engine_tap = (receipt_telemetry.UsageTap(hide=False, on_usage=lambda usage: receipt_telemetry.report_engine_usage(internal_request_id, usage))
+                      if endpoint in {"/chat/completions", "/completions"} else None)
         if body.get("stream") is True:
             async def stream_response():
                 stream_error: BaseException | None = None
                 try:
-                    async for chunk in iter_llm_response_bytes(
+                    wire = iter_llm_response_bytes(
                         client,
                         resp,
                         cancellation_token=cancellation_token,
-                    ):
+                    )
+                    if engine_tap is not None and 200 <= resp.status_code < 300:
+                        wire = engine_tap.wrap(wire)
+                    async for chunk in wire:
                         yield chunk
                 except asyncio.CancelledError:
                     raise
@@ -36795,6 +37152,11 @@ async def _forward_internal_litellm_local_upstream(
             )
             return Response(status_code=499)
         await close_llm_response(client, resp)
+        if engine_tap is not None and 200 <= resp.status_code < 300:
+            try:
+                receipt_telemetry.report_engine_usage(internal_request_id, receipt_telemetry.usage_from_payload(json.loads(content).get("usage")))
+            except (ValueError, AttributeError):
+                pass  # not JSON, or not an object: no usage to read
         _record_internal_hop_receipt(
             request_path=hop_path,
             parent_request_id=internal_request_id,

@@ -32,6 +32,8 @@ CONFIG_BASE = re.compile(r"(?i)(config|settings|cfg|conf)$")
 # "file::qualified function": why it need not register. Each reads a name from configuration but the value is not a
 # credential that can reach an upstream or a log, or its caller registers it.
 NO_REGISTRATION_NEEDED = {
+    "gateway/realtime_transcription.py::session_object": "reads config.keywords, the words a live transcription is asked to listen for; the name matches the secret pattern, the value is not a credential",
+    "gateway/realtime_transcription.py::TranscriptionSession._record_turn": "asks only whether config.keywords was set, to note it on the receipt; the words are not a credential",
     "gateway/subscription_oauth.py::SubscriptionService.status_one": "reads only credential_source kind and connection id from snapshot route config; never credential material",
     "proxy.py::_model_route_catalog": "reads credential_source kind and connection id, and the boolean SUBSCRIPTIONS.configured(); never credential material",
     "gateway/model_routes.py::route_step": "reads only the credential_source kind and the connection id to name what serves a route step; neither is credential material",

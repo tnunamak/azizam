@@ -44,6 +44,13 @@ class HttpV1Adapter:
                 return name
         return None
 
+    def file_inputs(self, op: str) -> frozenset[str]:
+        """The file inputs ``op`` declares (its ``files``): the ``request.files`` its multipart parts send. The loader holds
+        the declaration and the parts equal, so an input file the operation does not declare would never reach the engine;
+        a run refuses it rather than drop it."""
+        described = self._executor.description.operations.get(op)
+        return frozenset(described.files) if described is not None else frozenset()
+
     async def health(self, conn: Connection) -> Health:
         name = self._first_request_op(_HEALTH_OPS)
         if name is None:

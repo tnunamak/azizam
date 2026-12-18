@@ -171,6 +171,93 @@ from gateway request metadata. Model creation time is 0 (unknown). Tool calls,
 non-text messages and base64 embeddings need additional mappings or a reviewed
 adapter. Use native pass-through when you need the full native API.
 
+## A workflow that takes a file and returns JSON
+
+A description can also run a workflow, not only a public API route. Use this
+for an engine that takes a file and answers with structured data, for example
+a song analyser that returns beat times. Nothing about the engine goes into
+gateway code. You add three pieces of data: a description, a service record
+and a workflow.
+
+The description names a `binding`, says the binding holds only `selectors`,
+declares the `result_selectors` form, and has one operation named for the
+workflow's intent. The operation lists its file inputs under `files` and sends
+each one as a multipart part:
+
+```yaml
+protocol_version: 1
+id: file-measure
+title: File in, JSON out
+executor: http-v1
+binding: file-measure
+binding_fields:
+  selectors: {kind: selectors, required: true}
+result_selectors:
+  version: 1
+  identity: [source]
+  kind_field: decode
+  fields:
+    source: {type: text, required: true}
+    decode: {type: enum, default: json, values: [json, base64, binary], kinds: {json: json, base64: assets, binary: assets}}
+operations:
+  music.analyze:
+    class: generate
+    files:
+      sound: {accepts: ["audio/*"], required: true}
+    request:
+      method: POST
+      path: /v1/measure
+      body:
+        encoding: multipart
+        parts:
+          - {name: file, kind: file, from: /files/sound, required: true}
+    response:
+      framing: json
+      select: {measure: /analysis}
+```
+
+The service record names the description in `protocol` and gives the engine's
+address. The workflow's binding key is the description's `binding`. Its
+selectors name the response values (`select`), and its output says
+`media_type: application/json`:
+
+```yaml
+schema_version: 2
+id: music.analyze.measure
+version: "1"
+intent: music.analyze
+capability: music
+inputs:
+  sound: {type: asset, accepts: [audio/wav, audio/mpeg], required: true}
+outputs:
+  measure:
+    media_type: application/json
+    schema: {type: object, opaque: true}
+bindings:
+  file-measure:
+    selectors:
+      measure: {source: measure, decode: json}
+```
+
+Install the description first (`PUT /admin/api/engine-protocols/<id>`), so the
+workflow's binding is known. Then check the workflow with
+`POST /admin/api/workflows/check` and save it with `POST /admin/api/workflows`.
+The intent must map to a capability in `registry/capability_words.yml`;
+`music.analyze` maps to `music`.
+
+A run (`POST /gateway/v1/workflows/<id>/run`, multipart, with the file under
+its input name) sends the file to the engine under a neutral name such as
+`input.wav`; the caller's file name stays with the caller. The gateway checks
+the answer against the output's `schema` and publishes it. Read it with
+`GET /gateway/v1/media/jobs/<job id>/results/<output>`. An answer that does not
+fit the schema fails the job, and nothing is published. A schema array holds
+at most 256 items, so describe a larger result as `{type: object, opaque: true}`.
+The gateway then checks only that the result is a JSON object within the
+deployment's JSON limits (4 MiB and 100,000 items by default), and the engine
+answers for the rest of its shape.
+
+`tests/test_workflow_file_in_json_out.py` runs this example against a fake engine.
+
 ## Add a server from the Engines dialog with `record.dispatch`
 
 A definition in `registry/engine_definitions.json` can carry a `record.dispatch`

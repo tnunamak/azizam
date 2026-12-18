@@ -1,6 +1,6 @@
 schema_version: 2
 min_gateway_version: "0.1"
-version: "0.1.0"
+version: "0.2.0"
 id: audio.generate.ace-music-v1-flash
 intent: audio.generate
 capability: music
@@ -8,8 +8,8 @@ display_name: ACE Music V1 Flash
 purpose: Songs with vocals, up to ten minutes
 prompt_hint: Describe the music you want
 description: Make a full song with vocals from a style and lyrics, up to ten minutes long.
-technical_description: Portable audio.generate contract bound to the ACE Music V1 Flash ComfyUI workflow. The length is a maximum; the model decides the real length.
-typical_seconds: 30
+technical_description: Portable audio.generate contract bound to the ACE Music V1 Flash ComfyUI workflow. Use Accept application/vnd.azizam.preview+json to return the editable plan and ABC score without recording. The length is a maximum; the model decides the real length.
+typical_seconds: 64
 inputs:
   tags:
     label: music style
@@ -18,7 +18,7 @@ inputs:
     required: true
   lyrics:
     label: lyrics
-    help: Enter the words to sing, with section tags such as [Verse] and [Chorus]. Leave empty for an instrumental.
+    help: Words to sing, with tags such as [Verse]. Empty means instrumental. Style and lyrics together must fit 4075 characters.
     type: string
   duration:
     label: maximum length
@@ -36,12 +36,55 @@ inputs:
       generator: random_integer
       minimum: 0
       maximum: 4294967295
+  plan: {label: musical plan, help: 'YAML with bpm, keyscale, timesignature, language, caption and duration. Omit for automatic planning.', type: string, min_length: 1, max_length: 4096}
+  abc: {label: score, help: 'ABC notation. Omit to compose, or pass an empty string to record without a score.', type: string, max_length: 32768}
+  music_seed: {label: music seed, help: Override the shared seed for this stage alone., type: integer, minimum: 0, maximum: 4294967295}
+  render_seed: {label: render seed, help: Override the shared seed for this stage alone., type: integer, minimum: 0, maximum: 4294967295}
+  max_abc_tokens: {label: score length, help: Maximum score tokens. Short limits may drop incomplete bars., type: integer, minimum: 1, maximum: 8192}
+  plan_temperature: {label: plan temperature, help: Higher values increase variation., type: number, minimum: 0.05, maximum: 2.0}
+  plan_top_k: {label: plan top k, help: Number of candidate tokens., type: integer, minimum: 1, maximum: 1000}
+  plan_top_p: {label: plan top p, help: Cumulative probability to keep., type: number, minimum: 0.01, maximum: 1.0}
+  plan_repetition_penalty: {label: plan repetition penalty, help: Higher values discourage token repetition., type: number, minimum: 1.0, maximum: 2.0}
+  plan_penalty_window: {label: plan penalty window, help: Recent tokens to check. Zero disables the penalty., type: integer, minimum: 0, maximum: 100}
+  abc_temperature: {label: abc temperature, help: Higher values increase variation., type: number, minimum: 0.05, maximum: 2.0}
+  abc_top_k: {label: abc top k, help: Number of candidate tokens., type: integer, minimum: 1, maximum: 1000}
+  abc_top_p: {label: abc top p, help: Cumulative probability to keep., type: number, minimum: 0.01, maximum: 1.0}
+  abc_repetition_penalty: {label: abc repetition penalty, help: Higher values discourage token repetition., type: number, minimum: 1.0, maximum: 2.0}
+  abc_penalty_window: {label: abc penalty window, help: Recent tokens to check. Zero disables the penalty., type: integer, minimum: 0, maximum: 100}
+  music_temperature: {label: music temperature, help: Higher values increase variation., type: number, minimum: 0.05, maximum: 2.0}
+  music_top_k: {label: music top k, help: Number of candidate tokens., type: integer, minimum: 1, maximum: 1000}
+  music_top_p: {label: music top p, help: Cumulative probability to keep., type: number, minimum: 0.01, maximum: 1.0}
+  music_repetition_penalty: {label: music repetition penalty, help: Higher values discourage token repetition., type: number, minimum: 1.0, maximum: 2.0}
+  music_penalty_window: {label: music penalty window, help: Recent tokens to check. Zero disables the penalty., type: integer, minimum: 0, maximum: 100}
+  composition_depth: {label: composition depth, help: Model passes per token. More passes take longer., type: integer, minimum: 1, maximum: 3}
+  music_depth: {label: music depth, help: Model passes per token. More passes take longer., type: integer, minimum: 1, maximum: 3}
+  steps: {label: steps, help: Diffusion steps. Higher counts take longer., type: integer, minimum: 1, maximum: 100}
+  cfg: {label: cfg, help: Guidance scale for the audio sampler., type: number, minimum: 0.0, maximum: 30.0}
+  denoise: {label: denoise, help: Strength of the diffusion pass., type: number, minimum: 0.01, maximum: 1.0}
+  sampler_name: {label: sampler name, help: Advanced diffusion choice. Some combinations may be unsuitable for audio., type: string, enum: [euler, euler_cfg_pp, euler_ancestral, euler_ancestral_cfg_pp, heun, heunpp2, exp_heun_2_x0, exp_heun_2_x0_sde, dpm_2, dpm_2_ancestral, lms, ab3, dpm_fast, dpm_adaptive, dpmpp_2s_ancestral, dpmpp_2s_ancestral_cfg_pp, dpmpp_sde, dpmpp_sde_gpu, dpmpp_2m, dpmpp_2m_cfg_pp, dpmpp_2m_sde, dpmpp_2m_sde_gpu, dpmpp_2m_sde_heun, dpmpp_2m_sde_heun_gpu, dpmpp_3m_sde, dpmpp_3m_sde_gpu, ddpm, lcm, ipndm, ipndm_v, deis, cfgpp_ud10_ab, res_multistep, res_multistep_cfg_pp, res_multistep_ancestral, res_multistep_ancestral_cfg_pp, gradient_estimation, gradient_estimation_cfg_pp, er_sde, seeds_2, seeds_3, sa_solver, sa_solver_pece, ddim, uni_pc, uni_pc_bh2], choices_from: {node_type: KSampler, input: sampler_name}}
+  scheduler: {label: scheduler, help: Advanced diffusion choice. Some combinations may be unsuitable for audio., type: string, enum: [simple, sgm_uniform, karras, exponential, ddim_uniform, beta, normal, linear_quadratic, kl_optimal], choices_from: {node_type: KSampler, input: scheduler}}
 outputs:
   audio:
     media_type: audio/flac
+# The encoder keeps 4096 characters of the caption and lyrics together and cuts the rest without an error. The labels it
+# adds around them take 21 characters, so the text itself has 4075. Empty lyrics become the 14-character [Instrumental]
+# placeholder, so the lyrics count at least 14. The floor never lets the encoder cut text; it may refuse a little early.
+# It refuses early on purpose in two cases: lyrics with no words outside brackets are counted by their full length, though
+# the encoder swaps them for the placeholder; and whitespace the encoder strips is still counted.
+text_budget:
+  inputs: [tags, lyrics]
+  limit: 4096
+  reserved: 21
+  floors:
+    lyrics: 14
 bindings:
   comfyui:
     workflow: workflows/audio/ace-music-v1-flash.json
+    preview_nodes: ['1', '8']
+    preview_inputs: [plan, abc]
+    preview_type: PreviewAny
+    preview_slot: source
+    preview_key: text
     selectors:
       audio: {node: '7', key: audio, from: output_dir, decode: none, take: first}
     map:
@@ -61,12 +104,35 @@ bindings:
         - node: "8"
           input: duration
       seed:
-        - node: "2"
-          input: seed
-        - node: "5"
-          input: seed
         - node: "8"
           input: seed
+      plan: [{node: '2', input: plan_mode.plan}, {node: '8', input: plan_mode, option: use supplied plan, sub_input: plan}]
+      abc: [{node: '2', input: abc}]
+      music_seed: [{node: '2', input: seed, fallback_input: seed}]
+      render_seed: [{node: '5', input: seed, fallback_input: seed}]
+      max_abc_tokens: [{node: '8', input: max_abc_tokens}]
+      plan_temperature: [{node: '8', input: plan_mode.plan_temperature}]
+      plan_top_k: [{node: '8', input: plan_mode.plan_top_k}]
+      plan_top_p: [{node: '8', input: plan_mode.plan_top_p}]
+      plan_repetition_penalty: [{node: '8', input: plan_mode.plan_repetition_penalty}]
+      plan_penalty_window: [{node: '8', input: plan_mode.plan_penalty_window}]
+      abc_temperature: [{node: '8', input: abc_temperature}]
+      abc_top_k: [{node: '8', input: abc_top_k}]
+      abc_top_p: [{node: '8', input: abc_top_p}]
+      abc_repetition_penalty: [{node: '8', input: abc_repetition_penalty}]
+      abc_penalty_window: [{node: '8', input: abc_penalty_window}]
+      music_temperature: [{node: '2', input: music_temperature}]
+      music_top_k: [{node: '2', input: music_top_k}]
+      music_top_p: [{node: '2', input: music_top_p}]
+      music_repetition_penalty: [{node: '2', input: music_repetition_penalty}]
+      music_penalty_window: [{node: '2', input: music_penalty_window}]
+      composition_depth: [{node: '8', input: loop_depth}]
+      music_depth: [{node: '2', input: loop_depth}]
+      steps: [{node: '5', input: steps}]
+      cfg: [{node: '5', input: cfg}]
+      denoise: [{node: '5', input: denoise}]
+      sampler_name: [{node: '5', input: sampler_name}]
+      scheduler: [{node: '5', input: scheduler}]
     requires:
       models:
         - role: checkpoint

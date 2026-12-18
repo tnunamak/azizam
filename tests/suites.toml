@@ -65,6 +65,16 @@ framework = "pytest"
 case = "tests/test_fresh_instance_bootstrap.py::TestFreshInstanceBootstrap::test_harness_db_is_not_live_db"
 reason = "the sandbox hides the live database by design"
 
+[[skip]]
+framework = "pytest"
+case = "tests/test_realtime_slice2_data.py::test_the_slice_changes_no_python_file_outside_tests"
+reason = "the hermetic tree has no git history; it runs in a checkout"
+
+[[skip]]
+framework = "pytest"
+case = "tests/test_transition_failure_recovery.py::test_autotile_validator_refuses_oversize_tile_with_correct_quadrants"
+reason = "numpy is not in the hermetic lock"
+
 # Design captures (train r106): each saves built pages for a side-by-side check, and skips unless its
 # screenshot directory variable is set (the test.skip in the file names it). The gate never sets it.
 

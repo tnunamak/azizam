@@ -1,0 +1,291 @@
+{
+  "_about": "Conformance sequences for the OpenAI Realtime transcription session (GA). A scripted WebSocket client replays each sequence's client events against /v1/realtime?intent=transcription and checks the server events against the expectations. Event bodies are copied from the cited pages (accessed 2026-12-15); ids and audio are placeholders the harness fills in. 'expect' lists server event types in order; 'invariants' are checked over the whole session. See docs/design/REALTIME_TRANSCRIPTION.md, section 'Conformance test plan'.",
+  "_sources": {
+    "guide": "https://developers.openai.com/api/docs/guides/realtime-transcription.md",
+    "client_events": "https://developers.openai.com/api/reference/resources/realtime/client-events.md",
+    "server_events": "https://developers.openai.com/api/reference/resources/realtime/server-events.md",
+    "vad_guide": "https://developers.openai.com/api/docs/guides/realtime-vad.md",
+    "openwhispr": "https://github.com/OpenWhispr/openwhispr/blob/v1.12.6/src/helpers/openaiRealtimeStreaming.js",
+    "openwhispr_custom_url_pr": "https://github.com/OpenWhispr/openwhispr/pull/3347"
+  },
+  "audio_placeholders": {
+    "_about": "Base64 of mono s16le PCM at the session rate. The harness generates them; the fake VAD and the fake engine are told where speech is.",
+    "SPEECH_200MS": "200 ms of speech-marked audio (9600 bytes at 24 kHz; the guide appends in 9600-byte pieces)",
+    "SILENCE_200MS": "200 ms of zero samples",
+    "QUIET_60MS": "60 ms of zero samples (below the 100 ms commit minimum)"
+  },
+  "global_invariants": [
+    "The first server event on every connection is session.created, sent before any client event is read.",
+    "Every session.update that is valid gets exactly one session.updated; an invalid one gets one error carrying the client's event_id and changes nothing.",
+    "input_audio_buffer.append never gets a reply on success.",
+    "Every input_audio_buffer.committed item_id gets exactly one terminal event: conversation.item.input_audio_transcription.completed or .failed, with the same item_id, after the committed event.",
+    "Deltas carry the item_id of the open or committed item they belong to. With a fake engine in settled mode, concatenating an item's deltas equals its completed transcript after whitespace normalization; in partials mode a mismatch is allowed and is counted on the turn receipt (metadata.realtime.revisions).",
+    "No server event carries the caller's key, audio bytes or another session's ids.",
+    "error events have type 'error', a fresh event_id, and error.{type, code, message, param, event_id}."
+  ],
+  "sequences": [
+    {
+      "id": "A-guide-manual-commit",
+      "source": "guide (Create a transcription session; Stream audio; Handle transcript events)",
+      "turn_mode": "manual",
+      "client": [
+        {"type": "session.update", "session": {"type": "transcription", "audio": {"input": {"format": {"type": "audio/pcm", "rate": 24000}, "transcription": {"model": "gpt-live-transcribe"}, "turn_detection": null}}}},
+        {"type": "input_audio_buffer.append", "audio": "SPEECH_200MS", "_repeat": 10},
+        {"type": "input_audio_buffer.commit"}
+      ],
+      "expect": [
+        "session.created",
+        "session.updated",
+        "conversation.item.input_audio_transcription.delta*",
+        "input_audio_buffer.committed",
+        "conversation.item.input_audio_transcription.delta*",
+        "conversation.item.input_audio_transcription.completed"
+      ],
+      "checks": [
+        "session.updated.session.type == 'transcription' and .object == 'realtime.transcription_session' and .audio.input.turn_detection == null",
+        "completed.item_id == committed.item_id",
+        "every delta.item_id == committed.item_id (deltas may precede committed: the guide buffers them by item_id)",
+        "completed.usage.type == 'duration' and completed.usage.seconds == 2.0 (+-0.01)"
+      ],
+      "doc_examples": {
+        "delta": {"type": "conversation.item.input_audio_transcription.delta", "item_id": "item_003", "content_index": 0, "delta": "Hello,"},
+        "completed": {"type": "conversation.item.input_audio_transcription.completed", "item_id": "item_003", "content_index": 0, "transcript": "Hello, how are you?"}
+      }
+    },
+    {
+      "id": "B-reference-server-vad",
+      "source": "server_events (input_audio_buffer.speech_started / speech_stopped / committed examples); vad_guide",
+      "turn_mode": "server_vad",
+      "client": [
+        {"type": "session.update", "session": {"type": "transcription", "audio": {"input": {"format": {"type": "audio/pcm", "rate": 24000}, "transcription": {"model": "gpt-4o-mini-transcribe", "language": "en"}, "turn_detection": {"type": "server_vad", "threshold": 0.5, "prefix_padding_ms": 300, "silence_duration_ms": 500}}}}},
+        {"type": "input_audio_buffer.append", "audio": "SILENCE_200MS", "_repeat": 5},
+        {"type": "input_audio_buffer.append", "audio": "SPEECH_200MS", "_repeat": 5},
+        {"type": "input_audio_buffer.append", "audio": "SILENCE_200MS", "_repeat": 5}
+      ],
+      "expect": [
+        "session.created",
+        "session.updated",
+        "input_audio_buffer.speech_started",
+        "conversation.item.input_audio_transcription.delta*",
+        "input_audio_buffer.speech_stopped",
+        "input_audio_buffer.committed",
+        "conversation.item.input_audio_transcription.delta*",
+        "conversation.item.input_audio_transcription.completed"
+      ],
+      "checks": [
+        "speech_started.item_id == speech_stopped.item_id == committed.item_id == completed.item_id",
+        "speech_started.audio_start_ms == 700 (speech begins at 1000 ms of appended audio; the 300 ms prefix padding is included, per the schema text)",
+        "speech_stopped.audio_end_ms in [2500, 2532] (speech ends at 2000 ms; plus silence_duration_ms 500; plus at most one 32 ms VAD window)",
+        "committed.previous_item_id == null for the first item"
+      ],
+      "doc_examples": {
+        "speech_started": {"event_id": "event_1516", "type": "input_audio_buffer.speech_started", "audio_start_ms": 1000, "item_id": "msg_003"},
+        "speech_stopped": {"event_id": "event_1718", "type": "input_audio_buffer.speech_stopped", "audio_end_ms": 2000, "item_id": "msg_003"},
+        "committed": {"event_id": "event_1121", "type": "input_audio_buffer.committed", "previous_item_id": "msg_001", "item_id": "msg_002"}
+      }
+    },
+    {
+      "id": "C-openwhispr-live-transcribe",
+      "source": "openwhispr: connect() session.update branch for isLiveTranscribe(model); _markConnected flushes the cold-start buffer; _commitLiveInput sends one commit and waits up to 30 s for the committed item's terminal event, then closes the socket",
+      "turn_mode": "manual",
+      "client": [
+        {"type": "session.update", "session": {"type": "transcription", "audio": {"input": {"format": {"type": "audio/pcm", "rate": 24000}, "transcription": {"model": "gpt-live-transcribe", "languages": ["en"]}, "turn_detection": null}}}},
+        {"_wait_for": "session.updated"},
+        {"type": "input_audio_buffer.append", "audio": "SPEECH_200MS", "_repeat": 15, "_burst": true, "_note": "cold-start buffer: up to 3 s sent at once after session.updated"},
+        {"type": "input_audio_buffer.append", "audio": "SPEECH_200MS", "_repeat": 10, "_paced_ms": 200},
+        {"type": "input_audio_buffer.commit"},
+        {"_wait_for": "conversation.item.input_audio_transcription.completed", "_timeout_ms": 30000},
+        {"_close": 1000}
+      ],
+      "expect": [
+        "session.created",
+        "session.updated",
+        "conversation.item.input_audio_transcription.delta*",
+        "input_audio_buffer.committed",
+        "conversation.item.input_audio_transcription.delta*",
+        "conversation.item.input_audio_transcription.completed"
+      ],
+      "checks": [
+        "no speech_started or speech_stopped events (turn_detection null)",
+        "the client concatenates deltas across the whole session; with the settled-mode fake engine the concatenation equals the completed transcript",
+        "completed arrives within 500 ms of the commit with the fake engine (budget, not target)",
+        "the client close ends the session receipt with status succeeded"
+      ]
+    },
+    {
+      "id": "D-openwhispr-server-vad-legacy-model",
+      "source": "openwhispr: turnDetectionFor() for models that are not gpt-live-transcribe sends server_vad {threshold 0.6, silence_duration_ms 600, prefix_padding_ms 500}; disconnect() sends a final manual commit only when audible audio follows the last VAD commit, then waits up to 3 s (DISCONNECT_TIMEOUT_MS) for the commit ack and every pending item's terminal event",
+      "turn_mode": "server_vad",
+      "client": [
+        {"type": "session.update", "session": {"type": "transcription", "include": ["item.input_audio_transcription.logprobs"], "audio": {"input": {"format": {"type": "audio/pcm", "rate": 24000}, "transcription": {"model": "gpt-4o-mini-transcribe", "language": "en", "prompt": "Dictation."}, "turn_detection": {"type": "server_vad", "threshold": 0.6, "silence_duration_ms": 600, "prefix_padding_ms": 500}}}}},
+        {"_wait_for": "session.updated"},
+        {"type": "input_audio_buffer.append", "audio": "SPEECH_200MS", "_repeat": 6, "_paced_ms": 200},
+        {"type": "input_audio_buffer.append", "audio": "SILENCE_200MS", "_repeat": 5, "_paced_ms": 200},
+        {"type": "input_audio_buffer.append", "audio": "SPEECH_200MS", "_repeat": 3, "_paced_ms": 200},
+        {"type": "input_audio_buffer.commit", "_note": "user stops while still speaking: the last words must not be lost"},
+        {"_wait_for_all_terminal": true, "_timeout_ms": 3000},
+        {"_close": 1000}
+      ],
+      "expect": [
+        "session.created",
+        "session.updated",
+        "input_audio_buffer.speech_started",
+        "conversation.item.input_audio_transcription.delta*",
+        "input_audio_buffer.speech_stopped",
+        "input_audio_buffer.committed",
+        "conversation.item.input_audio_transcription.completed",
+        "input_audio_buffer.speech_started",
+        "conversation.item.input_audio_transcription.delta*",
+        "input_audio_buffer.committed",
+        "conversation.item.input_audio_transcription.completed"
+      ],
+      "checks": [
+        "the second item is committed by the client's manual commit during speech: no speech_stopped is sent for it (server_events: 'unless the client manually commits the audio buffer during VAD activation')",
+        "the second committed.item_id == the second speech_started.item_id",
+        "speech_stopped.audio_end_ms converts to bytes the client appended (audio_end_ms * 24000 * 2 / 1000), so the client's own accounting of committed audio is right",
+        "completed.logprobs is absent or null when the engine gives none; the session still works",
+        "both items settle within 3000 ms of the client's commit"
+      ]
+    },
+    {
+      "id": "E-empty-and-short-commits",
+      "source": "client_events (input_audio_buffer.commit: 'This event will produce an error if the input audio buffer is empty'); openwhispr treats code input_audio_buffer_commit_empty or a message containing 'buffer too small' as settled; speaches MIN_AUDIO_BUFFER_DURATION_MS = 100 'based on the OpenAI's API response'",
+      "turn_mode": "manual",
+      "client": [
+        {"type": "session.update", "session": {"type": "transcription", "audio": {"input": {"transcription": {"model": "gpt-live-transcribe"}, "turn_detection": null}}}},
+        {"type": "input_audio_buffer.commit", "event_id": "evt_empty"},
+        {"type": "input_audio_buffer.append", "audio": "QUIET_60MS"},
+        {"type": "input_audio_buffer.commit", "event_id": "evt_short"}
+      ],
+      "expect": ["session.created", "session.updated", "error", "error"],
+      "checks": [
+        "error.error.type == 'invalid_request_error' and error.error.code == 'input_audio_buffer_commit_empty'",
+        "error.error.message contains 'buffer too small' and names 100ms",
+        "error.error.event_id echoes 'evt_empty' then 'evt_short'",
+        "the session stays open and a later valid turn completes"
+      ]
+    },
+    {
+      "id": "F-clear",
+      "source": "client_events (input_audio_buffer.clear); server_events (input_audio_buffer.cleared)",
+      "turn_mode": "manual",
+      "client": [
+        {"type": "session.update", "session": {"type": "transcription", "audio": {"input": {"transcription": {"model": "gpt-live-transcribe"}, "turn_detection": null}}}},
+        {"type": "input_audio_buffer.append", "audio": "SPEECH_200MS", "_repeat": 5},
+        {"type": "input_audio_buffer.clear"},
+        {"type": "input_audio_buffer.commit"}
+      ],
+      "expect": ["session.created", "session.updated", "conversation.item.input_audio_transcription.delta*", "input_audio_buffer.cleared", "error"],
+      "checks": [
+        "after clear the open item is abandoned: no committed and no completed for it, and the engine request for it is cancelled",
+        "the commit after clear is the empty-commit error",
+        "clear on an empty buffer still answers cleared (speaches: 'OpenAI's doesn't send an error if the buffer is already empty')"
+      ]
+    },
+    {
+      "id": "G-invalid-events",
+      "source": "server_events (error example: code invalid_event, \"The 'type' field is missing.\")",
+      "turn_mode": "manual",
+      "client": [
+        {"_raw_text": "not json"},
+        {"event_id": "evt_notype"},
+        {"type": "response.create", "event_id": "evt_conv"},
+        {"type": "session.update", "event_id": "evt_badrate", "session": {"type": "transcription", "audio": {"input": {"format": {"type": "audio/pcm", "rate": 44100}}}}},
+        {"type": "session.update", "event_id": "evt_both", "session": {"type": "transcription", "audio": {"input": {"transcription": {"model": "gpt-live-transcribe", "language": "en", "languages": ["en"]}}}}},
+        {"type": "session.update", "event_id": "evt_model", "session": {"type": "transcription", "audio": {"input": {"transcription": {"model": "no-such-model"}}}}},
+        {"type": "input_audio_buffer.append", "event_id": "evt_b64", "audio": "%%%not-base64%%%"}
+      ],
+      "expect": ["session.created", "error", "error", "error", "error", "error", "error", "error"],
+      "checks": [
+        "every error after the first echoes the client's event_id",
+        "evt_notype: code invalid_event; evt_conv: code invalid_event (conversation events are not part of a transcription session)",
+        "evt_badrate: param session.audio.input.format.rate; evt_both: param session.audio.input.transcription.languages; evt_model: code model_not_found, param session.audio.input.transcription.model; evt_b64: param audio",
+        "no session.updated is sent for a refused update and the effective session is unchanged",
+        "the socket stays open"
+      ]
+    },
+    {
+      "id": "H-disconnect-mid-turn",
+      "source": "openwhispr disconnect({commit:false}) closes without committing",
+      "turn_mode": "manual",
+      "client": [
+        {"type": "session.update", "session": {"type": "transcription", "audio": {"input": {"transcription": {"model": "gpt-live-transcribe"}, "turn_detection": null}}}},
+        {"type": "input_audio_buffer.append", "audio": "SPEECH_200MS", "_repeat": 5},
+        {"_close": 1000}
+      ],
+      "expect": ["session.created", "session.updated", "conversation.item.input_audio_transcription.delta*"],
+      "checks": [
+        "the engine request is aborted without its end-of-body marker (the engine must not produce a final transcript for a cut stream)",
+        "the session receipt ends with status cancelled and the abandoned item has no turn receipt marked succeeded",
+        "no gateway task or engine connection outlives the socket by more than 1 s"
+      ]
+    },
+    {
+      "id": "I-backend-failure",
+      "source": "server_events (conversation.item.input_audio_transcription.failed example)",
+      "turn_mode": "manual",
+      "client": [
+        {"type": "session.update", "session": {"type": "transcription", "audio": {"input": {"transcription": {"model": "gpt-live-transcribe"}, "turn_detection": null}}}},
+        {"type": "input_audio_buffer.append", "audio": "SPEECH_200MS", "_repeat": 5, "_fake_engine": "fail_after_first_delta"},
+        {"type": "input_audio_buffer.commit"}
+      ],
+      "expect": ["session.created", "session.updated", "conversation.item.input_audio_transcription.delta*", "input_audio_buffer.committed", "conversation.item.input_audio_transcription.failed"],
+      "checks": [
+        "failed.item_id == committed.item_id; failed.error.type == 'transcription_error'; the message names no engine, host or path",
+        "the socket stays open; the next turn is served (by the tier's next engine when one is configured)"
+      ],
+      "doc_examples": {
+        "failed": {"event_id": "event_2324", "type": "conversation.item.input_audio_transcription.failed", "item_id": "msg_003", "content_index": 0, "error": {"type": "transcription_error", "code": "audio_unintelligible", "message": "The audio could not be transcribed.", "param": null}}
+      }
+    },
+    {
+      "id": "J-ping-and-idle-warm-socket",
+      "source": "openwhispr startKeepAlive(): a WebSocket ping every 15 s; a missed pong terminates the socket; a warm socket idles up to 5 minutes between dictations",
+      "turn_mode": "server_vad",
+      "client": [
+        {"type": "session.update", "session": {"type": "transcription", "audio": {"input": {"transcription": {"model": "gpt-4o-mini-transcribe"}, "turn_detection": {"type": "server_vad"}}}}},
+        {"_ping": true, "_repeat": 3, "_interval_ms": 15000, "_fast_clock": true},
+        {"type": "input_audio_buffer.append", "audio": "SPEECH_200MS", "_repeat": 5},
+        {"type": "input_audio_buffer.append", "audio": "SILENCE_200MS", "_repeat": 4}
+      ],
+      "expect": ["session.created", "session.updated", "input_audio_buffer.speech_started", "conversation.item.input_audio_transcription.delta*", "input_audio_buffer.speech_stopped", "input_audio_buffer.committed", "conversation.item.input_audio_transcription.completed"],
+      "checks": [
+        "every ping gets a pong",
+        "no engine request is open while the socket idles (a streaming engine holds its model lock for the length of a request)",
+        "the session is not closed for idleness before 15 minutes"
+      ]
+    },
+    {
+      "id": "K-item-delete",
+      "source": "openwhispr _pruneConversationItem() sends conversation.item.delete for old items and ignores error code item_delete_invalid_item_id",
+      "turn_mode": "manual",
+      "client": [
+        {"type": "session.update", "session": {"type": "transcription", "audio": {"input": {"transcription": {"model": "gpt-live-transcribe"}, "turn_detection": null}}}},
+        {"type": "input_audio_buffer.append", "audio": "SPEECH_200MS", "_repeat": 5},
+        {"type": "input_audio_buffer.commit"},
+        {"_wait_for": "conversation.item.input_audio_transcription.completed"},
+        {"type": "conversation.item.delete", "item_id": "$committed.item_id"},
+        {"type": "conversation.item.delete", "item_id": "item_unknown"}
+      ],
+      "expect": ["session.created", "session.updated", "conversation.item.input_audio_transcription.delta*", "input_audio_buffer.committed", "conversation.item.input_audio_transcription.delta*", "conversation.item.input_audio_transcription.completed", "conversation.item.deleted", "error"],
+      "checks": [
+        "deleted.item_id == the committed item_id",
+        "the unknown id is error code item_delete_invalid_item_id"
+      ]
+    },
+    {
+      "id": "L-subprotocol-key-and-coexistence",
+      "source": "gateway/realtime_proxy.py KEY_SUBPROTOCOL_PREFIX; OpenAI browser form 'openai-insecure-api-key.<key>'",
+      "turn_mode": "manual",
+      "client": [
+        {"_connect": {"path": "/v1/realtime?intent=transcription", "subprotocols": ["realtime", "openai-insecure-api-key.$KEY"], "no_authorization_header": true}}
+      ],
+      "expect": ["session.created"],
+      "checks": [
+        "the accepted subprotocol is 'realtime', never the key entry",
+        "/v1/realtime without intent=transcription still reaches the speech-to-speech relay unchanged (tests/test_realtime_proxy.py stays green)",
+        "a key without transcription route policy is refused with HTTP 403 before the upgrade; a missing key is HTTP 401"
+      ]
+    }
+  ]
+}

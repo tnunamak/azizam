@@ -13,7 +13,7 @@ display_name: Ideogram 4.6
 purpose: Posters and pictures with accurate lettering
 prompt_hint: Describe the picture you want
 description: Make a picture, including readable text, from a description.
-typical_seconds: 30
+typical_seconds: 88
 inputs:
   prompt:
     label: what to make

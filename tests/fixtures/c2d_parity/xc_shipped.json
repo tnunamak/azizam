@@ -35,39 +35,99 @@
         "applied_inputs": [
           "tags",
           "lyrics",
-          "duration"
+          "duration",
+          "abc",
+          "music_seed",
+          "render_seed",
+          "max_abc_tokens",
+          "plan_temperature",
+          "plan_top_k",
+          "plan_top_p",
+          "plan_repetition_penalty",
+          "plan_penalty_window",
+          "abc_temperature",
+          "abc_top_k",
+          "abc_top_p",
+          "abc_repetition_penalty",
+          "abc_penalty_window",
+          "music_temperature",
+          "music_top_k",
+          "music_top_p",
+          "music_repetition_penalty",
+          "music_penalty_window",
+          "composition_depth",
+          "music_depth",
+          "steps",
+          "cfg",
+          "denoise",
+          "sampler_name",
+          "scheduler",
+          "plan"
         ],
         "backend": "comfyui",
         "backend_metadata": {
+          "preview_inputs": [
+            "plan",
+            "abc"
+          ],
+          "preview_key": "text",
+          "preview_nodes": [
+            "1",
+            "8"
+          ],
+          "preview_slot": "source",
+          "preview_type": "PreviewAny",
           "workflow": "workflows/audio/ace-music-v1-flash.json"
         },
         "identity": {
           "id": "audio.generate.ace-music-v1-flash",
-          "manifest_hash": "b1f4084dc3afa6d9655ba2174527b9e7b30a3cecef94d60628363004bd647207",
+          "manifest_hash": "6214c6cc144bfd7a8da516a5742c3d072971de4b1f2be3871ed64f2c6a300f9c",
           "source": null,
           "trusted": false,
-          "version": "0.1.0"
+          "version": "0.2.0"
         },
         "ignored_inputs": {},
         "request": {
           "2": {
             "inputs": {
+              "abc": "sample",
               "caption": "sample",
               "duration": 60,
+              "loop_depth": 1,
               "lyrics": "sample",
-              "seed": "original"
+              "music_penalty_window": 1,
+              "music_repetition_penalty": 1.0,
+              "music_temperature": 1.0,
+              "music_top_k": 1,
+              "music_top_p": 1.0,
+              "plan_mode.plan": "sample",
+              "seed": 1
             }
           },
           "5": {
             "inputs": {
-              "seed": "original"
+              "cfg": 1.0,
+              "denoise": 1.0,
+              "sampler_name": "euler",
+              "scheduler": "simple",
+              "seed": 1,
+              "steps": 1
             }
           },
           "8": {
             "inputs": {
+              "abc_penalty_window": 1,
+              "abc_repetition_penalty": 1.0,
+              "abc_temperature": 1.0,
+              "abc_top_k": 1,
+              "abc_top_p": 1.0,
               "caption": "sample",
               "duration": 60,
+              "loop_depth": 1,
               "lyrics": "sample",
+              "max_abc_tokens": 1,
+              "plan_mode": "use supplied plan",
+              "plan_mode.plan": "sample",
               "seed": "original"
             }
           }
@@ -77,8 +137,35 @@
       "unknown_top_level": {},
       "validation": {
         "accepted": {
+          "abc": "sample",
+          "abc_penalty_window": 1,
+          "abc_repetition_penalty": 1.0,
+          "abc_temperature": 1.0,
+          "abc_top_k": 1,
+          "abc_top_p": 1.0,
+          "cfg": 1.0,
+          "composition_depth": 1,
+          "denoise": 1.0,
           "duration": 60,
           "lyrics": "sample",
+          "max_abc_tokens": 1,
+          "music_depth": 1,
+          "music_penalty_window": 1,
+          "music_repetition_penalty": 1.0,
+          "music_seed": 1,
+          "music_temperature": 1.0,
+          "music_top_k": 1,
+          "music_top_p": 1.0,
+          "plan": "sample",
+          "plan_penalty_window": 1,
+          "plan_repetition_penalty": 1.0,
+          "plan_temperature": 1.0,
+          "plan_top_k": 1,
+          "plan_top_p": 1.0,
+          "render_seed": 1,
+          "sampler_name": "euler",
+          "scheduler": "simple",
+          "steps": 1,
           "tags": "sample"
         },
         "gateway_controls": {},
@@ -206,7 +293,7 @@
         },
         "identity": {
           "id": "image.generate.ideogram-4.6",
-          "manifest_hash": "e494096a8fc56f6e7ff38ac52cb76e63e131f7df440fb7d290cf9bc4c0dd7794",
+          "manifest_hash": "250520bd32efe1aa9a098a559cff584277c94d3b557a3b9d607f761518e0013d",
           "source": null,
           "trusted": false,
           "version": "0.1.0"

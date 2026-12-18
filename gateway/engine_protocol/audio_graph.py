@@ -96,6 +96,15 @@ def generated_block(body: Mapping[str, Any], *, manifest: Mapping[str, Any],
     return generated_defaults.resolve_generated(declared, given, stored=stored, source=source)
 
 
+def text_inputs(body: Mapping[str, Any], *, manifest: Mapping[str, Any]) -> dict[str, Any]:
+    """The text the request places on the manifest's declared inputs (prompt, tags, lyrics), as ``manifest_inputs`` places
+    it. The job route reads it to check the text budget before it accepts a request."""
+    text, prompt = _read_request(body)
+    inputs: dict[str, Any] = {}
+    _place_text(inputs, manifest["inputs"], prompt=prompt, tags=text["tags"], lyrics=text["lyrics"])
+    return inputs
+
+
 def manifest_inputs(body: Mapping[str, Any], *, manifest: Mapping[str, Any],
                     stored: Mapping[str, Mapping[str, Any]] | None = None,
                     source: generated_defaults.Source | None = None) -> dict[str, Any]:
@@ -104,11 +113,9 @@ def manifest_inputs(body: Mapping[str, Any], *, manifest: Mapping[str, Any],
     ``manifest`` must be the ``effective_manifest`` of the workflow. ``stored`` and ``source`` are for generated inputs
     (``generated_block``)."""
     declared = manifest["inputs"]
-    text, prompt = _read_request(body)
+    inputs = text_inputs(body, manifest=manifest)
     duration = _duration(body, declared) if "duration" in declared else None
 
-    inputs: dict[str, Any] = {}
-    _place_text(inputs, declared, prompt=prompt, tags=text["tags"], lyrics=text["lyrics"])
     if duration is not None:
         inputs["duration"] = duration
     for name, spec in generated_defaults.generated_inputs(declared).items():
@@ -216,4 +223,52 @@ def _duration(body: Mapping[str, Any], declared: Mapping[str, Any]) -> float:
     return value
 
 
-__all__ = ["AUDIO_TYPES", "AudioLimits", "InvalidAudioRequest", "check_request", "effective_manifest", "manifest_inputs"]
+__all__ = ["AUDIO_TYPES", "AudioLimits", "InvalidAudioRequest", "check_request", "effective_manifest", "manifest_inputs",
+           "text_inputs"]
+
+
+PREVIEW_MEDIA_TYPE = "application/vnd.azizam.preview+json"
+
+
+def preview_graph(binding, graph):
+    """Render only the declared intermediate text. Never accept node IDs or paths from callers."""
+    from gateway.engine_protocol.node_graph import make_node
+
+    if not binding.get("preview_inputs"):
+        raise ValueError("This workflow does not provide a text preview")
+    try:
+        subset = {node: graph[node] for node in binding["preview_nodes"]}
+        for index, name in enumerate(binding["preview_inputs"]):
+            target = binding["map"][name][0]
+            source = graph[target["node"]]["inputs"][target["input"]]
+            if not (isinstance(source, str) or (isinstance(source, list) and len(source) == 2
+                    and source[0] in subset and isinstance(source[1], int))):
+                raise ValueError("Invalid preview source")
+            key = f"preview_{index}"
+            if key in graph:
+                raise ValueError("Reserved preview ID in use")
+            subset[key] = make_node(binding["preview_type"], {binding["preview_slot"]: source})
+        return subset
+    except (KeyError, IndexError, TypeError) as exc:
+        raise ValueError("Incomplete preview binding") from exc
+
+
+def preview_result(binding, job, seed, duration, history_bytes, limits):
+    """Return precisely one bounded text value per requested field. Never project engine history."""
+    import json
+    from gateway import result_bundle
+
+    if history_bytes > limits.max_history_bytes:
+        raise ValueError("Preview history exceeds the limit")
+    fields = {}
+    for index, name in enumerate(binding["preview_inputs"]):
+        try:
+            values = job["outputs"][f"preview_{index}"][binding["preview_key"]]
+        except (TypeError, KeyError) as exc:
+            raise ValueError("Missing preview output") from exc
+        if not isinstance(values, list) or len(values) != 1 or not isinstance(values[0], str):
+            raise ValueError("Expected one preview string")
+        fields[name] = values[0]
+    raw = json.dumps({"seed": seed, "duration": duration, "inputs": fields}, ensure_ascii=False).encode()
+    result_bundle.check_json(raw, limits)
+    return raw

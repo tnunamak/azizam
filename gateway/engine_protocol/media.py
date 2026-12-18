@@ -21,6 +21,10 @@ class GatewayAssetStore:
         self._owner = owner
         self._origin = dict(origin) if origin else None      # what made the file; the Library shows it
 
+    def hold(self, asset_id: str, data: bytes) -> None:
+        """Hold bytes core already read under the caller's own read check, to be sent as the file ``asset_id``."""
+        self._held[asset_id] = data
+
     async def save(self, chunks, *, content_type, max_bytes, name=None):
         data = bytearray()
         async for chunk in chunks:

@@ -26,7 +26,7 @@ from gateway import job_envelope, media_jobs, pinned_definitions
 from gateway.definition_store import DefinitionUnavailable
 from gateway.engine_protocol.adapter import AdapterOrigin
 from gateway.engine_protocol.description import ProtocolDescription
-from gateway.engine_protocol.types import CanonicalRequest, Connection, ResultContext
+from gateway.engine_protocol.types import AssetRef, CanonicalRequest, Connection, ResultContext
 from gateway.result_bundle import ResultLimits
 
 
@@ -56,6 +56,7 @@ class PinnedRuntime:
     def __init__(
         self, *, job_id: str, adapter: Any, protocol: ProtocolDescription, connection: Callable[[], Connection],
         timing: tuple[float, float], jobs_path: Path | None = None, context: ResultContext | None = None,
+        files: Mapping[str, AssetRef] | None = None,
     ) -> None:
         # The adapter must be the one built from this very description: an adapter built from another revision of the same
         # protocol would run that revision's request shape under this job's pin. One that cannot say what it was built
@@ -71,6 +72,8 @@ class PinnedRuntime:
         self._timing = timing
         self._jobs_path = jobs_path
         self._context = context or ResultContext(ResultLimits())
+        # The job's input files, for an adapter that sends them as files of the request (not staged on the engine first).
+        self._files = dict(files or {})
 
     @property
     def wait_s(self) -> float:
@@ -111,4 +114,4 @@ class PinnedRuntime:
         params: dict[str, Any] = {"manifest": pin.manifest(binding_key, {binding_key: selectors} if selectors is not None else {})}
         if pin.template is not None:
             params["template"] = pin.graph()
-        return CanonicalRequest(op=op, body=copy.deepcopy(dict(body)), params=params)
+        return CanonicalRequest(op=op, body=copy.deepcopy(dict(body)), params=params, files=dict(self._files))

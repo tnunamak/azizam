@@ -100,6 +100,9 @@
     }
   ],
   "gateway_sleeps": [],
+  "job_prefixes": [
+    "mj"
+  ],
   "media_jobs": {
     "media_job_asset_origins": [
       {
@@ -437,6 +440,7 @@
           "finished_at_ms": "<time>",
           "first_output_at_ms": null,
           "ignored_inputs": {},
+          "input_parts": null,
           "intent": "speech.synthesis",
           "job_id": "<job:1>",
           "latency_ms": "<duration>",

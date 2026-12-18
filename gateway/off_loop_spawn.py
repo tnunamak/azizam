@@ -7,12 +7,18 @@ uses vfork, which copies none of them, and takes about 5 ms at any size. So the 
 worker thread, and the child's pipes stay on the loop, as asyncio's own pipe transports do. One
 thread per child waits for its exit, as the stdlib's ThreadedChildWatcher does. Those threads are
 daemons, so a child still running at shutdown does not hold the process open.
+
+Under uvloop the loop must own each pipe's fd alone (see _for_loop): uvloop closes the fd and then
+closes the file object it was given, which closes the same fd number a second time. By then another
+thread may hold that number for its own file, and the second close shuts it. In the gateway that
+broke receipt and history writes ("Bad file descriptor") and then aborted the whole process.
 """
 from __future__ import annotations
 
 import asyncio
 import concurrent.futures
 import functools
+import os
 import subprocess
 import threading
 from typing import Any, Sequence
@@ -107,15 +113,46 @@ async def run(argv: Sequence[str], **kwargs: Any) -> subprocess.CompletedProcess
     raise value
 
 
+class _LoopOwnedFd:
+    """A pipe end that only the event loop closes: close() does nothing."""
+
+    def __init__(self, fd: int) -> None:
+        self._fd = fd
+
+    def fileno(self) -> int:
+        return self._fd
+
+    def close(self) -> None:
+        pass
+
+
+def _for_loop(loop: asyncio.AbstractEventLoop, pipe):
+    """What to hand loop.connect_read_pipe or connect_write_pipe for one of a child's pipes.
+
+    asyncio's pipe transports close the object they are given, once, and that closes the fd. uvloop's
+    close the fd themselves (libuv) and then also close the object they were given
+    (UVSocketHandle._close in uvloop/handles/handle.pyx). For a file object that is a second close(2)
+    of the same number, and in between another thread can have opened a file that got that number.
+    So under uvloop the loop gets its own duplicate of the fd, in an object whose close() does
+    nothing, and the child's file object is closed here, once. If the loop refuses the pipe before it
+    takes the fd, the duplicate stays open: a leaked fd is harmless, a second close is not.
+    """
+    if type(loop).__module__.partition(".")[0] != "uvloop":
+        return pipe
+    fd = os.dup(pipe.fileno())
+    pipe.close()
+    return _LoopOwnedFd(fd)
+
+
 async def _reader(loop: asyncio.AbstractEventLoop, pipe) -> asyncio.StreamReader:
     reader = asyncio.StreamReader(loop=loop)
-    await loop.connect_read_pipe(lambda: asyncio.StreamReaderProtocol(reader, loop=loop), pipe)
+    await loop.connect_read_pipe(lambda: asyncio.StreamReaderProtocol(reader, loop=loop), _for_loop(loop, pipe))
     return reader
 
 
 async def _writer(loop: asyncio.AbstractEventLoop, pipe) -> asyncio.StreamWriter:
     protocol = asyncio.StreamReaderProtocol(asyncio.StreamReader(loop=loop), loop=loop)
-    transport, _ = await loop.connect_write_pipe(lambda: protocol, pipe)
+    transport, _ = await loop.connect_write_pipe(lambda: protocol, _for_loop(loop, pipe))
     return asyncio.StreamWriter(transport, protocol, None, loop)
 
 

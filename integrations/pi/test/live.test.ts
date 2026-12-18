@@ -1,6 +1,6 @@
 // Opt-in live smoke test against a real gateway: runs only with AZIZAM_LIVE_TEST=1, never contacts anything otherwise.
 // Skips cleanly when the gateway is unreachable or no key is found.
-// Key source: $AZIZAM_API_KEY, else the file named by `!cat <file>` in ~/.config/pi-t3/models.json (providers["azizam"].apiKey).
+// Key source: $AZIZAM_API_KEY, else the file named by `!cat <file>` in models.json of the Pi agent dir ($PI_CODING_AGENT_DIR, default ~/.pi/agent; providers["azizam"].apiKey).
 // The key is never printed.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -15,7 +15,7 @@ const BASE_URL = process.env.AZIZAM_LIVE_BASE_URL ?? "http://127.0.0.1:5000/v1";
 function readKey(): string | undefined {
 	if (process.env.AZIZAM_API_KEY) return process.env.AZIZAM_API_KEY;
 	try {
-		const config = JSON.parse(readFileSync(join(homedir(), ".config/pi-t3/models.json"), "utf8"));
+		const config = JSON.parse(readFileSync(join(process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi/agent"), "models.json"), "utf8"));
 		const command: string = config.providers?.["azizam"]?.apiKey ?? "";
 		const match = /^!cat\s+(\S+)$/.exec(command);
 		return match ? readFileSync(match[1].replace(/^~/, homedir()), "utf8").trim() : undefined;

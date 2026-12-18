@@ -219,12 +219,21 @@ def test_the_openapi_document_is_unchanged(monkeypatch) -> None:
         # Re-captured 2026-12-11: the retired ACE 1.5 entry left the document (closed by policy, its manifest stays), and
         # its music alias now targets ACE Music V1 Flash. Before this change the digest was
         # 2aa9b2fb9fd4acd828d786acfdf0b06c0880d6864bb6c6ff60379e1d13d78c9d, with that entry open.
-        assert route_graph.openapi_digest(proxy.app) == "cd42287cf0d5d92333fe8e5028b967c35112b45255c1656fed40036fef884d0a"
+        # Re-captured 2026-12-18: GET /gateway/v1/receipts gains the input_kind and model filters; nothing else moved.
+        # Before, cd42287cf0d5d92333fe8e5028b967c35112b45255c1656fed40036fef884d0a.
+        assert route_graph.openapi_digest(proxy.app) == "44566ff02e87216d8ff957b43929b710ea3ae67bde74f2aa3efdbfde51d7ca6d"
     # Re-captured 2026-12-11: the frozen digest moved from a8de91f3... to 1c0ca46d... in commit 37c671b1f, which changed the
     # Ideogram 4.6 width and height help text that this document publishes. The reduced-set assertion above is unchanged.
     # Re-captured 2026-12-11: the frozen digest moved from 1c0ca46d... to 73202a89... in commit 491cbcb82, which makes the
     # ACE Flash duration default 60; the document publishes that default on the duration input.
     # Re-captured 2026-12-11: the frozen digest moved from 73202a89... to 9e05922b... because the Ideogram 4.6 width and height
     # inputs declare a step of 16 pixels; the document publishes that step on both inputs as x-azizam-step.
+    # Re-captured 2026-12-14: the frozen digest moved from 9e05922b... to ddd9883a... because the ACE Flash and Ideogram 4.6
+    # typical times (64 and 88 seconds) now exceed the 30-second sync limit, so both recommend the async route and publish its
+    # examples; the ACE lyrics help also states the combined length limit.
+    # Re-captured 2026-12-14: the frozen digest moved from a64b4e09... to 09d39711... because the ACE Flash lyrics help now states
+    # the combined limit in 19 words, not 38. (Commit 5a8798065 moved it from ddd9883a... to a64b4e09... with no comment here.)
+    # Re-captured 2026-12-18: 09d39711... to 2b6ebae1... because ACE Flash publishes its score preview inputs (the headless
+    # fixture already held them), then to 0bd2e66a... because GET /gateway/v1/receipts gains the input_kind and model filters.
     proxy.app.openapi_schema = None
     assert route_graph.openapi_digest(proxy.app) == _frozen()["openapi_sha256"]

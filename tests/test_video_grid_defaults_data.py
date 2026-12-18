@@ -129,6 +129,34 @@ def test_shipped_defaults_preserve_base_behavior():
     assert video_grid.seconds_to_length(5, 24) == 121
 
 
+@pytest.mark.parametrize(("text", "expected"), [
+    ("512x768", (512, 768)),
+    ("512X768", (512, 768)),
+    (" 512 X 768 ", (512, 768)),
+    ("0X512", (1024, 1024)),
+    ("512x0", (1024, 1024)),
+    ("512x-1", (1024, 1024)),
+    ("-512x768", (1024, 1024)),
+    ("-512X768", (1024, 1024)),
+    ("wide", (1024, 1024)),
+])
+def test_parse_size_reads_either_case_and_falls_back_on_non_positive_sides(text, expected):
+    assert video_grid.parse_size(text) == expected
+
+
+def test_capital_x_request_resolves_to_the_size_it_names():
+    spec = video_grid.SizeSpec(default="512x512", max="1024x1024", multiple=32)
+    assert video_grid.resolve_size("512X768", spec) == (512, 768)
+
+
+def test_a_size_the_reader_cannot_use_takes_the_registry_fallback_not_the_workflow_default():
+    # The fallback is the registry's size_when_unparsed (1024 square), on purpose: not this workflow's own 768x512 default.
+    spec = video_grid.SizeSpec(default="768x512", max="1024x1024", multiple=32)
+    for text in ("wide", "512X", "0X512", "512x0", "-512X768"):
+        assert video_grid.resolve_size(text, spec) == (1024, 1024), text
+    assert video_grid.resolve_size("512X768", spec) == (512, 768)
+
+
 @pytest.mark.parametrize("case", ["missing-default", "missing-fields", "string-index", "float-index"])
 def test_workflow_fact_rules_are_refused_at_load(tmp_path, case):
     data = document()

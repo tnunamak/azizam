@@ -84,10 +84,16 @@
     "music": [
       "music"
     ],
+    "music.analyze": [
+      "music.analyze"
+    ],
     "music.generate": [
       "music.generate"
     ],
     "openai": [],
+    "realtime.session": [
+      "realtime.session"
+    ],
     "rerank": [
       "rerank"
     ],
@@ -191,8 +197,10 @@
     "mesh.edit": "mesh",
     "mesh.generate": "mesh",
     "music": "music",
+    "music.analyze": "music",
     "music.generate": "music",
     "openai": "openai",
+    "realtime.session": "transcribe",
     "rerank": "rerank",
     "sfx": "sfx",
     "sfx.generate": "sfx",
@@ -321,8 +329,10 @@
     "mesh.edit": [],
     "mesh.generate": [],
     "music": [],
+    "music.analyze": [],
     "music.generate": [],
     "openai": [],
+    "realtime.session": [],
     "rerank": [],
     "sfx": [],
     "sfx.generate": [],
@@ -454,8 +464,10 @@
     "mesh.edit": [],
     "mesh.generate": [],
     "music": [],
+    "music.analyze": [],
     "music.generate": [],
     "openai": [],
+    "realtime.session": [],
     "rerank": [],
     "sfx": [],
     "sfx.generate": [],
@@ -539,8 +551,10 @@
     "mesh.edit",
     "mesh.generate",
     "music",
+    "music.analyze",
     "music.generate",
     "openai",
+    "realtime.session",
     "rerank",
     "sfx",
     "sfx.generate",

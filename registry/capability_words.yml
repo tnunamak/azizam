@@ -168,6 +168,8 @@ route_intents:
   "audio.transcribe": "transcribe"
   "audio.translations": "transcribe"
   "videos.generate": "video"
+  "realtime.session": "transcribe"
+  "music.analyze": "music"
 
 type_capabilities:
   language: chat

@@ -111,7 +111,9 @@ def test_the_compositions_list_the_fields_their_code_reads() -> None:
     ({"binding_fields": {"c": {"kind": "role"}}}, "needs roles"),
     ({"inputs_via": "role"}, "inputs_via role needs roles"),
     ({"inputs_via": "magic"}, "is not one of"),
-    ({"executor": "http-v1"}, "only a reviewed adapter has a binding"),
+    ({"executor": "http-v1"}, "an http-v1 binding holds only fields of kinds"),
+    ({"executor": "http-v1", "binding_fields": {"s": {"kind": "selectors"}}, "inputs_via": "map"}, "its request reads the inputs"),
+    ({"inputs_via": "request"}, "request is for an http-v1 description"),
 ])
 def test_a_malformed_description_does_not_load(change: dict[str, Any], message: str) -> None:
     doc = {"protocol_version": 1, "id": "x", "executor": "adapter:x", "binding": "x", "operations": {"o": {"class": "generate"}},

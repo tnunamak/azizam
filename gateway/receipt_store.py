@@ -29,7 +29,7 @@ the requested audience.
 
 from __future__ import annotations
 
-from gateway import request_connections, request_history_slot
+from gateway import receipt_telemetry, request_connections, request_history_slot
 from gateway.compat import get_env
 from gateway.sqlite_startup import connect, connect_readonly, store_startup
 
@@ -64,6 +64,8 @@ STALE_AFTER_MS = 5 * 60 * 1000
 SCHEMA_VERSION = 2
 
 _AUDIENCES = ("internal", "admin", "client")
+# The kinds a receipt counts input parts by (gateway.receipt_telemetry): what ``recent(input_kind=...)`` accepts.
+INPUT_KINDS = frozenset(receipt_telemetry.KINDS) | {"other"}
 _TERMINAL_STATUSES = frozenset({"succeeded", "failed", "cancelled", "disconnected", "timed_out", "rejected"})
 #: A route that opens its receipt before it reads the body learns the model the caller asked for later: that field may be
 #: filled once while the accepted value is empty. Once it holds a value it is immutable like the others.
@@ -812,6 +814,8 @@ def recent(
     maker_person_id: str | None = None,
     include_null_app_id: bool = False,
     since_s: int | None = None,
+    input_kind: str | None = None,
+    model: str | None = None,
     before: tuple[int, str] | None = None,
     outer_only: bool = True,
     now_ms: int | None = None,
@@ -822,7 +826,9 @@ def recent(
 
     Optional filters: ``app_profile`` (exact match), ``app_ids`` (member-scope:
     return only receipts whose ``app_id`` is in this allow-list), and
-    ``since_s`` (only receipts written within the last N seconds). ``before`` is a
+    ``since_s`` (only receipts written within the last N seconds). ``input_kind``
+    keeps requests that carried at least one input part of that kind (text, image,
+    audio, video, file) and ``model`` those asked for, or served by, that model id. ``before`` is a
     keyset cursor, ``(created_at, request_id)`` of the last row a caller read: only
     rows that sort after it in this order are returned.
 
@@ -861,6 +867,14 @@ def recent(
     if since_s is not None:
         clauses.append("created_at >= ?")
         params.append(int(time.time()) - int(since_s))
+    if input_kind is not None:
+        if input_kind not in INPUT_KINDS:
+            raise ValueError(f"input_kind must be one of {sorted(INPUT_KINDS)}")
+        clauses.append("json_extract(receipt_json, ?) > 0")
+        params.append(f"$.input_parts.counts.{input_kind}")
+    if model is not None:
+        clauses.append("(json_extract(receipt_json, '$.requested_model') = ? OR json_extract(receipt_json, '$.resolved_model') = ?)")
+        params.extend([model, model])
     if before is not None:
         clauses.append("(created_at < ? OR (created_at = ? AND request_id < ?))")
         params.extend([int(before[0]), int(before[0]), str(before[1])])

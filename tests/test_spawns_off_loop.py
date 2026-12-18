@@ -149,6 +149,62 @@ def test_a_start_cancelled_while_it_spawns_kills_the_child_it_started(monkeypatc
     assert spawned[0].poll() is not None, "the killed child was not reaped"
 
 
+def test_under_uvloop_a_child_pipe_is_closed_once_and_its_pipes_still_work(monkeypatch):
+    """uvloop closes a pipe's fd and then closes the object it was given. If that object were the child's
+    file, the second close would hit the same fd number, which another thread may already hold for its own
+    file. So the object the loop gets must close nothing, and the child's own file must already be closed."""
+    uvloop = pytest.importorskip("uvloop")
+    from gateway import off_loop_spawn
+
+    handed: list[object] = []
+    real_for_loop = off_loop_spawn._for_loop
+
+    def recording_for_loop(loop, pipe):
+        given = real_for_loop(loop, pipe)
+        handed.append((pipe, given))
+        return given
+
+    monkeypatch.setattr(off_loop_spawn, "_for_loop", recording_for_loop)
+
+    async def scenario():
+        child = await off_loop_spawn.start(["cat"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        child.stdin.write(b"ping")
+        await child.stdin.drain()
+        child.stdin.close()
+        return await child.stdout.read(), await child.wait()
+
+    with asyncio.Runner(loop_factory=uvloop.new_event_loop) as runner:
+        assert runner.run(scenario()) == (b"ping", 0)
+
+    assert len(handed) == 2, "stdin and stdout were not both handed to the loop"
+    for original, given in handed:
+        assert original.closed, "the child's own file was left open for a second close later"
+        assert given is not original, "the loop got the child's file, which it would close a second time"
+        # By now another thread may hold the number the loop used, so the loop's later close() must close
+        # nothing. Watch for a close instead of planting a file on that number: in a busy test process the
+        # number can already belong to someone else, and closing it here would be the very bug under test.
+        closed: list[int] = []
+        monkeypatch.setattr(os, "close", closed.append)
+        given.close()
+        monkeypatch.undo()
+        assert closed == [], "the loop's object closed an fd number it no longer owns"
+
+
+def test_under_asyncio_the_loop_gets_the_child_file_and_closes_it(monkeypatch):
+    """asyncio's own pipe transports close the object they are given exactly once, so they keep the file."""
+    from gateway import off_loop_spawn
+
+    async def scenario():
+        loop = asyncio.get_running_loop()
+        read_end, write_end = os.pipe()
+        pipe = os.fdopen(read_end, "rb")
+        os.close(write_end)
+        assert off_loop_spawn._for_loop(loop, pipe) is pipe
+        pipe.close()
+
+    asyncio.run(scenario())
+
+
 # --- the sites -----------------------------------------------------------------------------------
 
 def test_the_systemctl_call_on_the_swap_path_runs_off_the_loop(monkeypatch, tmp_path):

@@ -1,0 +1,43 @@
+# Slice 2 of live transcription (docs/design/REALTIME_TRANSCRIPTION.md, section 10): the real engine as data.
+#
+# The release defaults name no engine and no service, so this is an owner edit, in the way of live_like_alias_edit.yml:
+# a sparse mapping the owner applies through the service registry and the config API. In the registry the block goes
+# under the record's config, `services.stt-nemotron.config.live_transcription`: a top-level key is dropped by the
+# record normalizer while the PUT still answers 200. The registry GET view does not show it; check it with a session.
+# `backends.stt-nemotron` below is this fixture's merge key over the deployment fixture; the config API takes
+# `model_aliases.transcriptions`. Merged over the deployment fixture, it is what tests/test_realtime_slice2_data.py
+# holds to its golden.
+backends:
+  stt-nemotron:
+    # The engine's live route: raw PCM goes out as a chunked body and transcript events come back on the same
+    # connection. The engine serves one live request at a time. `model` is the weight file's streaming mode.
+    live_transcription:
+      protocol: live-pcm-sse
+      path: /v1/audio/transcriptions/live
+      model: nemotron-3.5-asr-streaming-0.6b-stream
+      input_rate: 16000
+      max_sessions: 1
+model_aliases:
+  transcriptions:
+    # A list replaces the owner's list whole, so this is the deployment's six patterns with one new row: gpt-transcribe is
+    # the quality tier, by the name a dictation app asks for. It sits before the catch-all `*transcribe*`.
+    openai:
+      - {match: "*transcribe-diarize*", to: stt-diarize}
+      - {match: "whisper*", to: stt}
+      - {match: "parakeet-*", to: stt}
+      - {match: "gpt-4o-mini-transcribe*", to: stt-fast}
+      - {match: "gpt-4o*transcribe*", to: stt-quality}
+      - {match: "gpt-transcribe", to: stt-quality}
+      - {match: "*transcribe*", to: stt}
+    engines:
+      # An engine row, not a tier name: a live session reads `realtime_turn_detection` from the engine row it resolves
+      # to, and a live request must not fall back to an engine that cannot stream (stt-fast's second member).
+      gpt-live-transcribe:
+        display_name: Live transcription
+        service: stt-nemotron
+        model: nemotron-3.5-asr-streaming-0.6b
+        stream_model: nemotron-3.5-asr-streaming-0.6b-stream
+        streaming: true
+        realtime_turn_detection: none   # the app commits by hand until a voice-activity detector ships (slice 3)
+        upload_format: wav16k
+        description: "Nemotron streaming, for a dictation app that wants words while the person speaks"

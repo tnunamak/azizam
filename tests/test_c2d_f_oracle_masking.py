@@ -118,10 +118,11 @@ def test_a_consistent_change_of_job_prefix_is_a_difference():
     assert compared(first, second) != ""
 
 
-def test_a_golden_recorded_without_prefixes_is_compared_on_everything_else():
-    golden = {"caller": [1]}
-    assert compared(golden, {"caller": [1], "job_prefixes": ["mj"]}) == ""
-    assert compared(golden, {"caller": [2], "job_prefixes": ["mj"]}) != ""
+def test_a_golden_without_job_prefixes_is_a_difference():
+    # Every saved golden records its job prefixes; one that lacks the key fails instead of being compared on the rest.
+    assert compared({"caller": [1]}, {"caller": [1], "job_prefixes": ["mj"]}) != ""
+    assert compared({"caller": [1], "job_prefixes": ["mj"]}, {"caller": [1], "job_prefixes": ["mj"]}) == ""
+    assert compared({"caller": [1], "job_prefixes": ["mj"]}, {"caller": [2], "job_prefixes": ["mj"]}) != ""
 
 
 # 5 -- text the caller wrote is not a clock reading --------------------------------------------------------------------

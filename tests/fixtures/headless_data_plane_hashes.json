@@ -41,7 +41,7 @@
     "/gateway/v1/models/{model}/capabilities": "206ca0ee36a4d6f944738014a277b68229ecea456e75652fec1f341b009e8dab",
     "/gateway/v1/providers": "7a8fb87124d2239368ca9085df5e5ad1271b023e8f04c8a1060a1c4712957bfe",
     "/gateway/v1/providers/{provider}": "d21a265bddb83a49c435cabf71f6ee0ba40870cfee90ca6fdefbef7234cdbf67",
-    "/gateway/v1/receipts": "0bc3375eb4bdb78d6b71ba6594f7044668302c0b3f0fac382178020ef520a6a8",
+    "/gateway/v1/receipts": "000d28aa938ad6027d591a6806d7e1a018b24ca197c467c3f41a767bbbd123d2",
     "/gateway/v1/receipts/{request_id}": "aa501d786c6087bc93524e43c82173475715475448f536480d407e20f8af2b85",
     "/gateway/v1/requests": "d8f4fc426f064f0bb9f3fa21a049606d2a427187438abbdf0da1d26dfcc1b3c6",
     "/gateway/v1/requests/{record_id}": "df6c29db90aec350ae6af84578df85435287ea10ea9036ceafc347823ab789f4",

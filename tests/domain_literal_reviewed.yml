@@ -278,3 +278,23 @@ sites:
     count: 1
     category: wire_enum
     reason: "The A1111 facade's own published route prefix and discovery text (a wire name clients call); the word became a protocol id when the sdapi description was added, and this site selects no protocol, engine or workflow."
+  - file: gateway/realtime_transcription.py
+    literal: audio
+    count: 1
+    category: wire_enum
+    reason: Names the audio field of the OpenAI Realtime wire format (session.audio, input_audio_buffer.append) and the receipt input name for it; the module names it once.
+  - file: gateway/receipt_telemetry.py
+    literal: image
+    count: 8
+    category: wire_enum
+    reason: The content part types of the OpenAI Chat, OpenAI Responses and Anthropic Messages wire formats (image, image_url, input_image) that a receipt counts, and the kind names of the receipt's own closed input-part vocabulary; each selects how that wire part carries its payload.
+  - file: gateway/receipt_telemetry.py
+    literal: audio
+    count: 6
+    category: wire_enum
+    reason: The content part types of the OpenAI Chat and Responses wire formats (audio, input_audio, audio_url) that a receipt counts, and the kind names of the receipt's own closed input-part vocabulary; each selects how that wire part carries its payload.
+  - file: gateway/receipt_telemetry.py
+    literal: video
+    count: 8
+    category: wire_enum
+    reason: The content part types of the chat wire formats (video, video_url, input_video) that a receipt counts, and the kind names of the receipt's own closed input-part vocabulary; each selects how that wire part carries its payload.

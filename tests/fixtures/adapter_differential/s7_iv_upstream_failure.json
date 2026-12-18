@@ -474,6 +474,7 @@
           "finished_at_ms": "<time>",
           "first_output_at_ms": null,
           "ignored_inputs": {},
+          "input_parts": null,
           "intent": "image.variation",
           "job_id": null,
           "latency_ms": "<duration>",

@@ -24,6 +24,7 @@ def test_shipped_traits_golden():
         "gateway-compose": ("", "", (), {}),
         "http-multipart": ("multipart_post", "", (), {"service": "service", "path": "path", "map": "map"}),
         "inline-tts": ("inline_speech", "", (), {}),
+        "live-pcm-sse": ("live_pcm_sse", "", (), {}),
         "node-graph": ("graph_submission", "", (), {}),
         "ollama-native": ("", "", (), {}),
         "openai-compatible": ("", "chat.completions", ("openai-chat", "anthropic-messages"), {}),

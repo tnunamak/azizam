@@ -705,9 +705,15 @@ async def test_a_pinned_plan_attempt_names_its_connection(harness):
 @async_test
 async def test_a_cancelled_sent_plan_attempt_names_its_connection(harness):
     harness.disconnect = asyncio.Event()
-    harness.upstream.routes[("POST", "/v1/responses")] = lambda req: httpx.Response(200, stream=EventStream([CREATED, COMPLETE], delay=.2), headers={"content-type": "text/event-stream"})
+    reached = asyncio.Event()
+
+    def answer(req):
+        reached.set()  # the attempt is sent once its request reaches the upstream
+        return httpx.Response(200, stream=EventStream([CREATED, COMPLETE], delay=.2), headers={"content-type": "text/event-stream"})
+
+    harness.upstream.routes[("POST", "/v1/responses")] = answer
     task = asyncio.create_task(harness.call())
-    await asyncio.sleep(.03)
+    await asyncio.wait_for(reached.wait(), 5)
     harness.disconnect.set()
     response = await task
     assert response.status_code == 499 and len(harness.receipts) == 1

@@ -77,6 +77,7 @@
         "fallback_reasons": [],
         "first_output_at_ms": null,
         "ignored_inputs": {},
+        "input_parts": null,
         "intent": "video.generate",
         "manifest_hash": null,
         "manifest_id": null,
