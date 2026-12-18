@@ -17232,7 +17232,9 @@ def _mount_mcp(app: FastAPI) -> None:
             read_asset=_mcp_read_asset,
             fetch_url=_mcp_fetch_url,
             read_preview_asset=lambda request, auth, asset_id: _mcp_read_asset(
-                request, auth, asset_id, max_bytes=mcp_server.MCP_PREVIEW_SOURCE_MAX_BYTES),
+                request, auth, asset_id,
+                max_bytes=(mcp_server.MCP_VIDEO_SOURCE_MAX_BYTES if asset_id.startswith("vid_")
+                           else mcp_server.MCP_PREVIEW_SOURCE_MAX_BYTES)),
             public_base_url=lambda request: _public_base_url(request),
             server_version=str((config.get("proxy") or {}).get("version") or "1"),
             allowed_origins=_mcp_allowed_origins,
