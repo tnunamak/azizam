@@ -69,6 +69,7 @@ tables:
     upstream_failed: The engine failed while handling this request.
     upstream_refused: The engine refused this request.
     upstream_dropped: The connection to the engine dropped.
+    upstream_orphaned: The engine restarted and lost this job. Run it again.
     upstream_out_of_memory: The engine ran out of memory. Try a smaller request.
     upstream_invalid_reply: The engine's reply could not be read.
     upload_failed: 'Image upload failed: the engine refused the file.'
@@ -299,8 +300,8 @@ tables:
       message: That task didn't produce a picture. Choose another source picture.
     input_file_unavailable:
       layer: library
-      message: The input file isn't available. Send the file again, or choose another one.
-      api_message: The file for input '{input}' isn't available. Send the file again, or choose another one.
+      message: No file with this id is available to you. Upload the file again, or choose another one.
+      api_message: No file with this id is available to this key (input '{input}'). Upload it with the key you are using.
     invalid_since:
       layer: request
       message: This list can't be refreshed from that point. Refresh the page.

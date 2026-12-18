@@ -283,7 +283,7 @@ def test_member_cannot_mint_another_members_asset_url_or_reuse_asset_input(peopl
         {"asset_id": people.alice.asset_id}, context, accepts=("image/*",)
     ))
     assert own_bytes == people.alice.raw
-    with pytest.raises(proxy._InputReferenceError, match="not accessible"):
+    with pytest.raises(proxy._InputReferenceError, match="No file with this id is available to you"):
         asyncio.run(proxy._resolve_input_reference({"asset_id": people.bob.asset_id}, context, accepts=("image/*",)))
 
 
