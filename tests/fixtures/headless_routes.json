@@ -1657,6 +1657,30 @@
   },
   {
     "auth": "session-only",
+    "gate": "Browser session; own management keys only",
+    "handler": "proxy.user_portal_list_management_keys",
+    "method": "GET",
+    "path": "/me/api/management-keys",
+    "schema": false
+  },
+  {
+    "auth": "session-only",
+    "gate": "Browser session; mutations require CSRF/action header and recent sign-in; for yourself only; never by a key",
+    "handler": "proxy.user_portal_mint_management_key",
+    "method": "POST",
+    "path": "/me/api/management-keys",
+    "schema": false
+  },
+  {
+    "auth": "session-only",
+    "gate": "Browser session; own management keys only; mutations require CSRF/action header",
+    "handler": "proxy.user_portal_revoke_management_key",
+    "method": "DELETE",
+    "path": "/me/api/management-keys/{credential_id}",
+    "schema": false
+  },
+  {
+    "auth": "session-only",
     "gate": "Browser session; own connections only",
     "handler": "gateway.mcp_oauth.connections",
     "method": "GET",

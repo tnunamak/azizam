@@ -87,6 +87,8 @@ class AdminContext:
     session_absolute_expires_at: int | None = None
     # An MCP owner operation keeps its connection binding while background work runs.
     connection_id: str | None = None
+    # "manage" or "read" when a management key made the request: it acts as its person (HEADLESS_MANAGEMENT_KEYS.md).
+    key_access: str | None = None
 
     @property
     def browser_session(self) -> BrowserSession | None:
@@ -2424,6 +2426,12 @@ def create_admin_router(
                 status.HTTP_403_FORBIDDEN,
                 "admin_role_forbidden",
                 "owner role required to mint owner keys",
+            ).as_response()
+        if ctx.key_access is not None:
+            return _RouteError(
+                status.HTTP_403_FORBIDDEN,
+                "key_cannot_make_keys",
+                "A management key cannot make an admin key; make it from a signed-in browser.",
             ).as_response()
         try:
             record = store.create_admin_automation_key(

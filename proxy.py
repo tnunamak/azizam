@@ -310,7 +310,10 @@ from gateway.user_runtime import (
     add_user_trusted_address,
     adopt_user_app_key,
     adopt_user_trusted_address,
+    list_management_keys,
+    mint_management_key,
     mint_user_app_key,
+    revoke_management_key,
     readd_user_trusted_address,
     remove_user_trusted_address,
     rename_person_app,
@@ -19695,6 +19698,57 @@ async def user_portal_mint_key(app_id: str, request: Request):
         content={"credential": credential},
         headers={"cache-control": "no-store"},
     )
+
+
+@app.get("/me/api/management-keys", include_in_schema=False)
+async def user_portal_list_management_keys(request: Request):
+    """The signed-in person's management keys (docs/design/HEADLESS_MANAGEMENT_KEYS.md), without secrets."""
+    try:
+        session = (await asyncio.to_thread(_require_user_session, request))
+        keys = await asyncio.to_thread(list_management_keys, session, path=ADMIN_STORE.path)
+    except UserPortalError as exc:
+        return _user_action_response_error(exc)
+    return JSONResponse(status_code=200, content={"keys": keys}, headers={"cache-control": "no-store"})
+
+
+@app.post("/me/api/management-keys", include_in_schema=False)
+async def user_portal_mint_management_key(request: Request):
+    """Make a key that acts as the signed-in person. A browser sign-in only: this route never reads a bearer key."""
+    try:
+        session = (await asyncio.to_thread(_require_user_session, request))
+    except UserPortalError as exc:
+        return _user_action_response_error(exc)
+    header_error = _require_user_action_header(request, session)
+    if header_error is not None:
+        return header_error
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    fields = body if isinstance(body, Mapping) else {}
+    try:
+        credential = await asyncio.to_thread(
+            mint_management_key, session, name=fields.get("name"), access=fields.get("access", "manage"),
+            expires_in_days=fields.get("expires_in_days"), path=ADMIN_STORE.path)
+    except UserPortalError as exc:
+        return _user_action_response_error(exc)
+    return JSONResponse(status_code=201, content={"credential": credential}, headers={"cache-control": "no-store"})
+
+
+@app.delete("/me/api/management-keys/{credential_id}", include_in_schema=False)
+async def user_portal_revoke_management_key(credential_id: str, request: Request):
+    try:
+        session = (await asyncio.to_thread(_require_user_session, request))
+    except UserPortalError as exc:
+        return _user_action_response_error(exc)
+    header_error = _require_user_action_header(request, session)
+    if header_error is not None:
+        return header_error
+    try:
+        credential = await asyncio.to_thread(revoke_management_key, session, credential_id, path=ADMIN_STORE.path)
+    except UserPortalError as exc:
+        return _user_action_response_error(exc)
+    return JSONResponse(status_code=200, content={"credential": credential}, headers={"cache-control": "no-store"})
 
 
 @app.post("/me/api/apps/{app_id}/trusted-addresses", include_in_schema=False)

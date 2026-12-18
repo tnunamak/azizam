@@ -71,7 +71,7 @@ over every App.
    ask ("everything through an API key"); the protection is rule 1 (only a fresh browser sign-in makes
    one) plus expiry and revocation.
 7. **Audit names the person and the key.** The audit actor is the person; the label reads
-   "Tim · key jam-agent" and the metadata carries the credential id, so Activity → Changes shows
+   "Ada · key build-agent" and the metadata carries the credential id, so Activity → Changes shows
    which key acted.
 8. **Shown once.** The secret is in the create response only, like every Azizam key.
 

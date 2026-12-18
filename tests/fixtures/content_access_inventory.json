@@ -3496,6 +3496,24 @@
       "access": "own-account"
     },
     {
+      "handler": "proxy.user_portal_list_management_keys",
+      "method": "GET",
+      "path": "/me/api/management-keys",
+      "access": "own-account"
+    },
+    {
+      "handler": "proxy.user_portal_mint_management_key",
+      "method": "POST",
+      "path": "/me/api/management-keys",
+      "access": "own-account"
+    },
+    {
+      "handler": "proxy.user_portal_revoke_management_key",
+      "method": "DELETE",
+      "path": "/me/api/management-keys/{credential_id}",
+      "access": "own-account"
+    },
+    {
       "handler": "proxy.user_portal_add_trusted_address",
       "method": "POST",
       "path": "/me/api/apps/{app_id}/trusted-addresses",
