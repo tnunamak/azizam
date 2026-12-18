@@ -38446,6 +38446,9 @@ from gateway.browser_cache import BrowserCacheMiddleware
 app.add_middleware(BrowserCacheMiddleware)
 # Bind the current config snapshot to each request at its start (docs/design/CONFIG_HOMES.md, 5.2).
 app.add_middleware(config_runtime.SnapshotMiddleware, current=runtime)
+# A malformed Host would let request.url.path differ from the routed path, so it is refused before any check reads it.
+from gateway.host_header import HostHeaderMiddleware
+app.add_middleware(HostHeaderMiddleware)
 # Outermost: whatever answers with a web page, the app, its 404 or an error, says "do not index".
 from gateway.noindex import NoIndexHeaderMiddleware
 app.add_middleware(NoIndexHeaderMiddleware)
