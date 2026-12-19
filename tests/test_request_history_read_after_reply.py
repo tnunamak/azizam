@@ -9,6 +9,7 @@ import threading
 import time
 
 import httpx
+import pytest
 
 from tests.support import gateway as gateway_support
 from tests.support.fake_upstream import fake_upstreams  # noqa: F401 - fixture
@@ -17,6 +18,12 @@ from tests.test_request_history_capture import _kept_rows, chat_gateway  # noqa:
 
 import proxy
 from gateway import request_history_capture
+
+
+@pytest.fixture(autouse=True)
+def _own_pending_replies(monkeypatch):
+    """Each test sees only the replies it makes, not one another test left unsettled."""
+    monkeypatch.setattr(request_history_capture, "_UNWRITTEN", {})
 
 
 def _chat(app):
@@ -79,3 +86,19 @@ def test_the_history_reads_wait_for_ended_replies(chat_gateway, monkeypatch):
                 await client.request(method, path)
     asyncio.run(call())
     assert len(calls) == 3
+
+
+def test_a_reply_that_is_never_settled_stops_delaying_reads_once_its_wait_has_passed():
+    request_history_capture._reply_ended(1)  # a capture driven outside the middleware: no write ever settles it
+    time.sleep(0.3)
+    started = time.monotonic()
+    request_history_capture.wait_for_ended_replies(timeout=0.2)
+    assert time.monotonic() - started < 0.1
+
+
+def test_a_read_waits_no_longer_than_its_timeout_after_the_reply_ended():
+    request_history_capture._reply_ended(1)
+    time.sleep(0.2)
+    started = time.monotonic()
+    request_history_capture.wait_for_ended_replies(timeout=0.5)
+    assert 0.2 < time.monotonic() - started < 0.45
