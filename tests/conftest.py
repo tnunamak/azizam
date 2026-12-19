@@ -154,6 +154,17 @@ _ASYNCIO_GLOBALS = ("sleep", "wait_for", "to_thread", "create_task")
 
 
 @pytest.fixture(autouse=True)
+def _the_server_has_memory_to_spare(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A test sees a server with memory to spare, whatever the host running it has: a transcription is refused or held
+    when memory is short, and the machine that runs the tests is often short. A test of that sets its own reading."""
+    from gateway import host_memory_admission, stt_failure
+
+    monkeypatch.setattr(stt_failure, "memory_pressure_avg10", lambda: 0.0)
+    monkeypatch.setattr(host_memory_admission, "read_mem_available", lambda: 64 << 30)
+    monkeypatch.setattr(host_memory_admission, "read_mem_total", lambda: 128 << 30)
+
+
+@pytest.fixture(autouse=True)
 def _log_scrub_registry_is_restored() -> Iterator[None]:
     """A test leaves the log scrubber's registered values as it found them. The registry is process-wide and a
     monkeypatched environment variable that holds a credential (``env_secret``) outlives the monkeypatch; a short

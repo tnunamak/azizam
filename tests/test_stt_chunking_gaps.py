@@ -41,6 +41,9 @@ class SttChunkingGapTests(unittest.IsolatedAsyncioTestCase):
             def kill(self):
                 raise AssertionError("scripted process already exited")
 
+            def close(self):
+                pass
+
         for failure_index in (0, 1):
             for policy in ("passthrough", "error"):
                 with self.subTest(failure_index=failure_index, policy=policy):
@@ -269,6 +272,9 @@ class SttChunkingGapTests(unittest.IsolatedAsyncioTestCase):
             def kill(self):
                 self.kills += 1
                 self.returncode = -9
+
+            def close(self):
+                pass
 
             async def wait(self):
                 self.waits += 1

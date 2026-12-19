@@ -17,11 +17,13 @@ from functools import lru_cache
 import threading
 import sqlite3
 from time import sleep
+import re
 from collections import OrderedDict
 from collections.abc import AsyncIterator
 from typing import Any, Callable, Mapping
 from uuid import uuid4
 
+from gateway import stt_failure
 from gateway.reasoning_efforts import EFFORTS
 from gateway.model_ids import display_model_id
 from gateway.resource_decisions import project_decision
@@ -34,6 +36,8 @@ from gateway.backends.request_shape import (
 # How often a handed-off receipt says its work is still going; a fifth of the stale limit (receipt_store.STALE_AFTER_MS).
 HEARTBEAT_INTERVAL_S = 60.0
 PHASE_FIELDS = ("queued_at_ms", "started_at_ms", "first_output_at_ms", "finished_at_ms")
+
+_CHUNK_SUFFIX = re.compile(r"@chunk\d+")
 
 CLIENT_VISIBLE_FIELDS = {
     "request_id",
@@ -310,20 +314,14 @@ def sanitize_admin_metadata(metadata: Any) -> dict[str, Any]:
         out["status_code"] = status_code
     stt = metadata.get("stt")
     if isinstance(stt, Mapping):
-        field_count = stt.get("field_count")
-        file_count = stt.get("file_count")
-        attempts_started = stt.get("attempts_started")
-        chunked = stt.get("chunked")
-        if (
-            all(isinstance(value, int) and not isinstance(value, bool) and value >= 0 for value in (field_count, file_count, attempts_started))
-            and isinstance(chunked, bool)
-        ):
-            out["stt"] = {
-                "field_count": field_count,
-                "file_count": file_count,
-                "attempts_started": attempts_started,
-                "chunked": chunked,
-            }
+        # The counts, then the plan, the progress and the failure: each is kept only when it is well formed.
+        names = ("field_count", "file_count", "attempts_started")
+        counted = all(isinstance(stt.get(name), int) and not isinstance(stt[name], bool) and stt[name] >= 0 for name in names)
+        facts = {name: stt[name] for name in names} if counted else {}
+        facts.update(stt_failure.sanitize_receipt_facts(stt))
+        facts.update(stt_failure.reader_facts(stt, owner=True))
+        if facts:
+            out["stt"] = facts
     decisions = _sanitize_decision_metadata(metadata.get("decisions"))
     if decisions:
         out["decisions"] = decisions
@@ -782,6 +780,10 @@ def serialize_receipt_for_audience(
     client_data.update(effort_facts)
     if isinstance(data.get("resource_decision"), Mapping):
         client_data["resource_decision"] = project_decision(data["resource_decision"])
+    if isinstance(client_data.get("fallback_reasons"), list):
+        # "@chunkN" says how far into a long recording the engine got: the owner's detail, not the person's.
+        client_data["fallback_reasons"] = [
+            _CHUNK_SUFFIX.sub("", note) if isinstance(note, str) else note for note in client_data["fallback_reasons"]]
     for model_field in ("requested_model", "resolved_model"):
         if isinstance(client_data.get(model_field), str):
             client_data[model_field] = display_model_id(client_data[model_field])
@@ -800,6 +802,13 @@ def serialize_receipt_for_audience(
     decisions = _sanitize_decision_metadata(metadata.get("decisions")) if isinstance(metadata, Mapping) else {}
     if decisions:
         client_data["decisions"] = decisions
+    stt = metadata.get("stt") if isinstance(metadata, Mapping) else None
+    # The cause, the person's sentence and the position: never the owner's words, the stage or the detail. Only the
+    # maker the receipt names reads them (the gate that decides ``retention_detail``): owning the App the request came
+    # through, or a receipt that names no maker, shows one person another person's failure.
+    stt_words = stt_failure.reader_facts(stt, owner=False) if retention_detail and isinstance(stt, Mapping) else {}
+    if stt_words:
+        client_data["stt"] = stt_words
     return client_data
 
 
@@ -957,7 +966,8 @@ class ReceiptLifecycleOwner:
         if self._beat is not None:
             self._beat.cancel()  # a beat already in the thread finds the receipt closed and writes nothing
             self._beat = None
-        if isinstance(exc, asyncio.CancelledError):
+        # A stream its consumer closed early (the client went away) ends in GeneratorExit: a cancellation, not a failure.
+        if isinstance(exc, (asyncio.CancelledError, GeneratorExit)):
             await run_receipt_write(self._close, "cancelled", "cancelled")
         elif exc is not None:
             await run_receipt_write(self._close, "failed", "internal_error")

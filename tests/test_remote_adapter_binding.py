@@ -53,12 +53,13 @@ def _registry(protocol: str, task: str) -> dict:
 
 
 class Rig:
-    def __init__(self, monkeypatch, protocol: str, task: str) -> None:
+    def __init__(self, monkeypatch, protocol: str, task: str, *, resolve=None) -> None:
         self.registry = _registry(protocol, task)
         self.recorder = SocketRecorder(monkeypatch)
 
-        async def resolve(host: str, port: int) -> list[str]:
+        async def public(host: str, port: int) -> list[str]:
             return [PUBLIC]
+        resolve = resolve or public
         self.factory = ClientFactory(lambda: self.registry,
                                      connector=lambda bound: RemoteNetworkTransport(bound, resolve=resolve))
         self.capability = self.factory.admit("voice-box")
@@ -193,6 +194,70 @@ def test_a_transcription_run_reaches_the_network_only_inside_a_guarded_send(monk
 
     assert reply.status == 200
     rig.assert_guarded()
+
+
+def _transcription_run(tmp_path):
+    from tests.test_engine_protocol_adapter import _stt_run
+    clip = tmp_path / "clip.wav"
+    clip.write_bytes(b"RIFF-audio")
+
+    class Upload:
+        def __init__(self) -> None:
+            self.file = open(clip, "rb")
+            self.filename, self.content_type = "clip.wav", "audio/wav"
+    request, _seen = _stt_run(tmp_path, [("file", Upload())])
+    request.headers = {}
+    return request
+
+
+def test_a_remote_engine_that_cannot_be_reached_fails_while_the_body_is_still_to_send(monkeypatch, tmp_path) -> None:
+    """The stage says "read" only once the body is on the connection: a name that does not resolve was never sent anything."""
+    from gateway import stt_failure
+    from tests.test_engine_protocol_adapter import _stt_adapter
+
+    async def unresolvable(host: str, port: int) -> list[str]:
+        raise OSError("no such host")
+    rig = Rig(monkeypatch, "chunked-stt", "transcription", resolve=unresolvable)
+    request = _transcription_run(tmp_path)
+
+    with pytest.raises(Exception) as error:
+        run(_stt_adapter().invoke(rig.conn, "stt.transcribe", request))
+
+    failure = stt_failure.classify(error.value, request.site)
+    assert (failure.cause, failure.stage, failure.retryable) == ("engine_unavailable", "send", True)
+    assert not rig.recorder.writes
+
+
+def test_a_remote_engine_that_refuses_the_connection_fails_while_the_body_is_still_to_send(monkeypatch, tmp_path) -> None:
+    from gateway import stt_failure
+    from tests.test_engine_protocol_adapter import _stt_adapter
+    rig = Rig(monkeypatch, "chunked-stt", "transcription")
+
+    def refuse(host: str, port: int) -> None:
+        import httpcore
+        raise httpcore.ConnectError("refused")
+    rig.recorder.on_connect = refuse
+    request = _transcription_run(tmp_path)
+
+    with pytest.raises(Exception) as error:
+        run(_stt_adapter().invoke(rig.conn, "stt.transcribe", request))
+
+    failure = stt_failure.classify(error.value, request.site)
+    assert (failure.stage, failure.retryable) == ("send", True), failure
+
+
+def test_a_remote_upload_turns_from_send_to_read_only_when_its_body_is_on_the_connection(monkeypatch, tmp_path) -> None:
+    from tests.test_engine_protocol_adapter import _stt_adapter
+    rig = Rig(monkeypatch, "chunked-stt", "transcription")
+    rig.recorder.responses = [_answer(b'{"text":"run words"}')]
+    request = _transcription_run(tmp_path)
+    seen: list[str] = []
+    rig.recorder.on_write = lambda: seen.append(request.site.stage)
+
+    assert run(_stt_adapter().invoke(rig.conn, "stt.transcribe", request)).status == 200
+
+    assert seen and seen[0] == "send", seen    # the request head went out while the body was still to come
+    assert request.site.stage == "read"        # and once the body was out, the stage moved on
 
 
 # --- a connection without authority opens nothing ---------------------------------------------------------------------

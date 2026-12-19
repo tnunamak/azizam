@@ -16,6 +16,7 @@ from starlette.requests import Request
 import proxy
 from tests.support.speech_roles import sole_transcription
 from gateway import custom_voices, stt_chunking as stt
+from gateway.stt_failure import RunSite
 from gateway.engine_protocol.chunked_stt import ChunkedSttAdapter, SttRun
 from tests.support.access import access_context
 from tests.support.fake_upstream import HandlerTransport, fake_upstreams  # noqa: F401
@@ -292,6 +293,63 @@ def test_internal_reference_attempt_is_counted_once(tmp_path, fake_upstreams, re
     asyncio.run(run())
 
 
+def _raise(error):
+    def handle(request):
+        raise error
+    return handle
+
+
+@pytest.mark.parametrize("answer,cause,stage,detail", [
+    (lambda request: httpx.Response(400, json={"error": "no"}), "engine_refused", "read", {"status": 400}),
+    (_raise(httpx.ReadTimeout("slow")), "engine_timeout", "read", {}),
+    (lambda request: httpx.Response(200, content=b"not json"), "invalid_backend_payload", "read", {}),
+    (lambda request: httpx.Response(200, json=["text"]), "invalid_backend_payload", "read", {}),
+], ids=["refused", "timeout", "not json", "json array"])
+def test_a_voice_reference_that_cannot_be_transcribed_names_its_cause(tmp_path, fake_upstreams, capsys, answer, cause, stage, detail):
+    """The speech request answers in its own words (a voice error); the receipt and the journal say why."""
+    source = wav(tmp_path / "reference.wav", 0.2)
+
+    async def handle(request):
+        await request.aread()
+        return answer(request)
+
+    fake_upstreams.router.add_transport("reference.fk.test:9876", HandlerTransport(handle))
+    service = {"host": "reference.fk.test", "port": 9876, "default_model": "test", "chunking": {"spool_dir": str(tmp_path / "spool")}}
+    receipt = proxy.RouteReceipt(path="/v1/audio/speech", protocol="openai.audio", intent="speech.synthesis")
+    with patch.dict(proxy.config["backends"], sole_transcription(proxy.config["backends"], service), clear=True), \
+         patch.object(proxy, "_voice_store"), patch.object(proxy, "_stt_adapter", return_value=ChunkedSttAdapter()):
+        with pytest.raises(custom_voices.VoiceError):
+            asyncio.run(proxy._reference_transcript(None, {"id": "test"}, source, receipt=receipt))
+    failure = receipt.metadata["stt"]["failure"]
+    assert (failure["cause"], failure["stage"], failure["detail"]) == (cause, stage, detail)
+    [line] = [line for line in capsys.readouterr().out.splitlines() if line.startswith("[stt] failed")]
+    assert f"request_id={receipt.request_id} cause={cause} stage={stage}" in line
+
+
+def test_the_voice_error_the_caller_gets_names_the_cause_too(tmp_path, fake_upstreams):
+    """The speech request answers in its own words and code; the cause, stage and retryable ride beside them."""
+    source = wav(tmp_path / "reference.wav", 0.2)
+
+    async def handle(request):
+        await request.aread()
+        return httpx.Response(400, json={"error": "no"})
+
+    fake_upstreams.router.add_transport("reference.fk.test:9876", HandlerTransport(handle))
+    service = {"host": "reference.fk.test", "port": 9876, "default_model": "test", "chunking": {"spool_dir": str(tmp_path / "spool")}}
+    receipt = proxy.RouteReceipt(path="/v1/audio/speech", protocol="openai.audio", intent="speech.synthesis")
+    with patch.dict(proxy.config["backends"], sole_transcription(proxy.config["backends"], service), clear=True), \
+         patch.object(proxy, "_voice_store") as store, patch.object(proxy, "_stt_adapter", return_value=ChunkedSttAdapter()):
+        store.return_value.get_voice.return_value = {"id": "test"}
+        store.return_value.reference_path.return_value = source
+        with patch.object(proxy, "_custom_voice_engines", return_value=["omnivoice"]):
+            response = asyncio.run(proxy._apply_custom_voice(
+                {}, "test", {"custom_voices": True, "custom_voice_transcript": True}, None, "omnivoice", receipt=receipt))
+    error = json.loads(response.body)["error"]
+    assert (response.status_code, error["code"]) == (503, "backend_unavailable")
+    assert (error["cause"], error["stage"], error["retryable"]) == ("engine_refused", "read", False)
+    assert receipt.metadata["stt"]["failure"]["cause"] == "engine_refused"
+
+
 @pytest.mark.parametrize("envelope", ["disabled", "timestamps", "streaming", "multiple_files", "setup_failure", "sample_boundary"])
 @pytest.mark.parametrize("policy", ["known", "unknown", "native_offline", "native_streaming"])
 def test_final_whole_file_guard_covers_every_run_path(tmp_path, fake_upstreams, envelope, policy):
@@ -535,7 +593,8 @@ def test_normalized_wav_decode_is_bounded_and_path_checked(tmp_path):
         cleanup = stt.SttCleanupOwner()
         execution = config(tmp_path, max_duration_seconds=0.3, max_decoded_bytes=32000)
         request = SimpleNamespace(resource_lease=None, workspace=tmp_path, cleanup=cleanup, execution=execution,
-            cancellation_waiters=(), deadline_at=asyncio.get_running_loop().time()+10, on_cancel=None)
+            cancellation_waiters=(), deadline_at=asyncio.get_running_loop().time()+10, on_cancel=None,
+            site=RunSite())
         wire = _RunWire("test", None, "unused", request)
         with source.open("rb") as handle:
             try:

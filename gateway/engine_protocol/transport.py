@@ -10,8 +10,8 @@ knows the origin a credential is bound to.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import AsyncIterator, Protocol
+from dataclasses import dataclass, field
+from typing import AsyncIterator, Callable, Protocol
 
 import httpx
 
@@ -27,6 +27,43 @@ class WireRequest:
     url: str
     headers: dict[str, str]
     body: bytes | None = None
+    # Called once the last byte of the body has been handed to the network. A transport that sends the request itself
+    # (which is where the connection is made) is the one that can say so; it attaches this to the request it builds.
+    body_sent: Callable[[], None] | None = field(default=None, compare=False, repr=False)
+
+
+class BodySent(httpx.AsyncByteStream):
+    """A request body that says when its last byte has been handed to the network.
+
+    Whoever sends the request iterates the body as it writes it, so the end of the iteration is the moment the body is
+    out. A transport that first reads the whole body into memory (the guarded one, which sends it later over its own
+    connection) takes the callback with ``detach`` and attaches it again to the request it really sends.
+    """
+
+    def __init__(self, inner: httpx.AsyncByteStream, sent: Callable[[], None]) -> None:
+        self._inner = inner
+        self._sent: Callable[[], None] | None = sent
+
+    @staticmethod
+    def attach(request: httpx.Request, sent: Callable[[], None]) -> None:
+        if isinstance(getattr(request, "stream", None), httpx.AsyncByteStream):
+            request.stream = BodySent(request.stream, sent)
+
+    def detach(self) -> Callable[[], None] | None:
+        """Take the callback: reading this body from now on says nothing."""
+        sent, self._sent = self._sent, None
+        return sent
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        async for chunk in self._inner:
+            yield chunk
+        if self._sent is not None:
+            self._sent()
+
+    async def aclose(self) -> None:
+        close = getattr(self._inner, "aclose", None)
+        if close is not None:
+            await close()
 
 
 class WireResponse(Protocol):
@@ -99,6 +136,8 @@ class HttpxTransport:
         )
         try:
             built = client.build_request(request.method, request.url, headers=request.headers, content=request.body)
+            if request.body_sent is not None:
+                BodySent.attach(built, request.body_sent)
             response = await client.send(built, stream=True)
         except httpx.TimeoutException as exc:
             await client.aclose()

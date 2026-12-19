@@ -547,9 +547,17 @@
             "stt": {
               "attempts_started": 4,
               "chunk_attempts": 4,
-              "chunked": true,
               "field_count": 2,
-              "file_count": 1
+              "file_count": 1,
+              "plan": {
+                "pieces": 4,
+                "target_s": 20.0,
+                "total_s": 75.0
+              },
+              "progress": {
+                "pieces_done": 4,
+                "seconds_done": 75.0
+              }
             },
             "terminal_reason": "completed"
           },

@@ -35,13 +35,14 @@ class VoiceError(Exception):
     """A request the voice API refuses. ``code`` is stable; ``status`` is the HTTP status."""
 
     def __init__(self, status: int, code: str, message: str, *, param: str | None = None,
-                 retry_after: int | None = None):
+                 retry_after: int | None = None, fields: dict | None = None):
         super().__init__(message)
         self.status = status
         self.code = code
         self.message = message
         self.param = param
         self.retry_after = retry_after
+        self.fields = fields  # further fields for the error object (the cause of a failed reference transcription)
 
 
 @dataclass(frozen=True)

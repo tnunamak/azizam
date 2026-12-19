@@ -194,18 +194,24 @@ async def transcode_pcm_stream(
         finished = True
     finally:
         feeder.cancel()
-        if finished and process.returncode is None:
-            # Output ended normally: ffmpeg is exiting on its own; give it a moment instead of killing it.
+        try:
+            if finished and process.returncode is None:
+                # Output ended normally: ffmpeg is exiting on its own; give it a moment instead of killing it.
+                try:
+                    await asyncio.wait_for(asyncio.shield(process.wait()), 5)
+                except asyncio.TimeoutError:
+                    pass
+        finally:
+            # Also when the grace wait above is cancelled: the child is killed and its pipes closed.
+            if process.returncode is None:
+                try:
+                    process.kill()
+                except ProcessLookupError:
+                    pass
             try:
-                await asyncio.wait_for(asyncio.shield(process.wait()), 5)
-            except asyncio.TimeoutError:
-                pass
-        if process.returncode is None:
-            try:
-                process.kill()
-            except ProcessLookupError:
-                pass
-        await asyncio.shield(process.wait())
+                await asyncio.shield(process.wait())
+            finally:
+                process.close()
     if process.returncode != 0:
         raise RuntimeError(f"ffmpeg exited with status {process.returncode}")
 

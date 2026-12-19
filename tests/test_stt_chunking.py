@@ -25,7 +25,7 @@ import proxy
 from tests.registry_test_helpers import seed_registry_document
 from tests.support.access import access_context
 from tests.support.stt_pcm import pcm_bytes, planning_pcm, write_pcm
-from gateway import stt_chunking
+from gateway import stt_chunking, stt_failure
 from gateway import client_errors
 from gateway import service_registry
 from gateway.backends.cancellation import CancellationRegistry
@@ -898,6 +898,9 @@ class ChunkExecutionTests(unittest.IsolatedAsyncioTestCase):
                 self.killed = True
                 self.returncode = -9
 
+            def close(self) -> None:
+                self.pipes_closed = True
+
             async def wait(self) -> None:
                 self.reaped = True
 
@@ -916,6 +919,7 @@ class ChunkExecutionTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.wait_for(task, 2)
         self.assertTrue(process.killed)
         self.assertTrue(process.reaped)
+        self.assertTrue(process.pipes_closed)
 
     async def test_chunk_typed_terminal_causes_and_redirects_are_preserved(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -1016,7 +1020,7 @@ class ChunkExecutionTests(unittest.IsolatedAsyncioTestCase):
                 planning_pcm(75, [20.0, 40.0, 60.0]),
                 patch.object(stt_chunking, "extract_segment", new=AsyncMock(side_effect=extract)),
             ):
-                with self.assertRaises(stt_chunking.SttChunkAttemptError):
+                with patch.object(stt_failure, "RETRY_DELAYS_S", (0, 0)), self.assertRaises(stt_chunking.SttChunkAttemptError):
                     await stt_chunking.execute_chunking(
                         source_path=source,
                         source_stem="source",
@@ -1027,7 +1031,9 @@ class ChunkExecutionTests(unittest.IsolatedAsyncioTestCase):
                         deadline_at=asyncio.get_running_loop().time() + 10,
                         on_cancel=None,
                     )
-            self.assertEqual(attempts, ["source.chunk000.wav", "source.chunk001.wav"])
+            # The part that failed went again (three tries, the engine being refused before any audio went out); the
+            # whole upload never did.
+            self.assertEqual(attempts, ["source.chunk000.wav"] + ["source.chunk001.wav"] * 3)
             self.assertFalse(any(root.glob("segment-*.wav")))
 
 
@@ -1745,7 +1751,9 @@ class PassthroughContractTests(unittest.IsolatedAsyncioTestCase):
                     response = await proxy.proxy_stt_request(request, access_context())
 
                 # The whole-file request is an upstream attempt, so the receipt does not say "0 attempts".
-                self.assertEqual((finalized[0].metadata["stt"]["attempts_started"], finalized[0].metadata["stt"]["chunked"]), (1, False))
+                self.assertEqual(finalized[0].metadata["stt"]["attempts_started"], 1)
+                # A request that was never cut names no plan, no progress and no failure; the old "chunked" flag is gone.
+                self.assertTrue({"chunked", "plan", "progress", "failure"}.isdisjoint(finalized[0].metadata["stt"]))
                 self.assertNotIn("chunk_attempts", finalized[0].metadata["stt"])
                 self.assertEqual(response.status_code, 203)
                 self.assertEqual(response.body, b'{"text":"direct","segments":[]}')
@@ -1915,13 +1923,14 @@ class PassthroughContractTests(unittest.IsolatedAsyncioTestCase):
                     response = await proxy.proxy_stt_request(request, access_context())
 
                 self.assertEqual(response.status_code, status)
-                if status >= 400:
-                    # an engine's error reply is not relayed, its words or its headers (decision D44)
+                if status >= 300:
+                    # an engine's error reply is not relayed, its words or its headers (decision D44); a redirect is not
+                    # followed or relayed either (it keeps its status, and the error object names the cause)
                     self.assertNotIn(b"decoded", response.body)
                     self.assertNotIn("x-safe", response.headers)
                     for header in ("content-encoding", "etag", "digest"):
                         self.assertNotIn(header, response.headers)
-                    self.assertEqual(json.loads(response.body)["error"]["message"], "The engine failed while handling the request.")
+                    self.assertEqual(json.loads(response.body)["error"]["message"], "The engine failed while handling the request." if status >= 500 else "The engine rejected the request.")
                     continue
                 self.assertEqual(response.body, decoded)
                 self.assertEqual(response.headers["x-safe"], "retained")

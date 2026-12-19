@@ -34,6 +34,20 @@ upgrades:
     allowed: {spool_dir: [null, data/stt-spool]}
     absent: [native_long_audio_offline, native_long_audio_streaming]
     set: {native_long_audio_offline: false, native_long_audio_streaming: true}
+  - note: >-
+      The streaming engine's own part limit, as data: it takes 6 minutes of audio at most. Declaring it makes the gateway
+      cut a long recording into parts of at most that length, and refuse one it cannot cut, in every mode (chunked, whole
+      file, streaming). It applies only while the record's cut and request budgets still match the shipped record
+      (`silence_search_seconds`, which an earlier rule drops, is not read here); operators who changed those values, or
+      who already declared a maximum, keep their choice. `step` names the one-time start-up run that applies it to a
+      record stored before this rule existed.
+    service_id: stt-nemotron
+    step: nemotron-segment-limit-v1
+    when: {enabled: true, target_seconds: 60, threshold_seconds: 110, max_segments: 64, max_duration_seconds: 3600,
+           backend_timeout_seconds: 180, deadline_seconds: 360}
+    allowed: {spool_dir: [null, data/stt-spool]}
+    absent: [max_segment_seconds]
+    set: {max_segment_seconds: 360}
   - note: Remove only the unused search value seeded on the default CPU transcription record.
     service_id: stt
     when: {silence_search_seconds: 120}
