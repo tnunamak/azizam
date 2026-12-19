@@ -144,7 +144,7 @@ earlyoom logs are clean.
 **Why this matters beyond transcription.** `off_loop_spawn` starts every
 child process the gateway runs. A stray close can hit any file another thread
 has just opened, including a database file, and a write after reuse can land
-in the wrong file. Fixing the race (slice 0) comes before everything else.
+in the wrong file. Fixing the race (slice 0) comes before everything else (done on main, 2c8b21e1c).
 
 ## 3. Prior art (what leading systems do)
 
@@ -494,21 +494,21 @@ mid-run, and check retry, cause, hold and run-again end to end.
 
 ## 9. Build slices
 
-0. **The fd race: no child pipe is ever adopted by the event loop.** The
-   first idea, `closefd=False` under uvloop, was rejected in review: it leaks
-   on asyncio and still leaves the Popen wrapper and cancellation paths to
-   handle. Instead, `off_loop_spawn` reads each child's stdout and stderr,
-   and writes its stdin, on worker threads with plain blocking I/O, and
-   feeds a `StreamReader` through `call_soon_threadsafe` under the same byte
-   bound. Python's file objects are then the only owners of those fds on
-   both loops, so there is nothing for uvloop to close twice. One module, and
-   every child process benefits (media tools, TTS stdin, measurement). Proof:
-   the race harness becomes a test on both loops that requires 0 victims in
-   N spawns under churn, plus deterministic tests for reuse, a partial
-   attach and cancellation after start. The current code is the mutant: it
-   fails on uvloop. Fallback if this proves hard: run the gateway on the
-   asyncio loop until uvloop #764 lands; that is a deploy setting and needs
-   Tim's yes.
+0. **The fd race, and a request that always lets go of its helper.** Settled on
+   main (2c8b21e1c) while this design was being built: under uvloop the loop
+   gets its own duplicate of each pipe's fd, in an object whose `close()` does
+   nothing, and the gateway closes the child's file once. That fix is kept.
+   An earlier draft of this slice had a different answer (the loop never
+   adopts a pipe: one owner per pipe, `add_reader` and `add_writer`, or
+   worker threads); it is not built, because main's fix does the same job
+   with less code and is proven live. What this slice adds on top of main's
+   fix: `Child.close()` (the request lets go of the pipes whatever a
+   descendant does with its end), a start that is cancelled or fails part way
+   cleans up from the spawn's own thread, and a started child that loses a
+   tie with cancellation is killed and closed, not dropped. Proof: the race
+   harness runs as a test on both loops (0 victims in 150 spawns under
+   churn; it passes on main's fix), and deterministic tests for each of the
+   additions fail on main without them.
 1. Causes: the cause module, typed raise sites, receipt fields, error body,
    the pattern lint, fault injection through dispatch, the person sentences. No behaviour change beyond words.
 2. Retry one piece.
