@@ -66,6 +66,7 @@ def test_a_history_read_with_no_write_outstanding_does_not_wait(chat_gateway):
 
 
 def test_the_history_reads_wait_for_ended_replies(chat_gateway, monkeypatch):
+    _chat(proxy.app)  # the fixture's upstream expects one chat
     calls = []
     monkeypatch.setattr(request_history_capture, "wait_for_ended_replies", lambda *a, **k: calls.append(1))
 
