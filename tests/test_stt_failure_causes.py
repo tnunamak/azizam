@@ -28,6 +28,7 @@ from gateway import off_loop_spawn, problem_reports, stt_chunking, stt_failure
 from gateway.backends.cancellation import CancellationRegistry, CancellationRegistryFull
 from tests.speech_tier_helpers import SttCase, _multipart, _wav_bytes
 from tests.support.access import access_context
+from tests.support.fake_upstream import HostRouter
 
 SECONDS = 0.9
 FIELDS = [("model", "stt-fast"), ("prompt", "never-in-a-log-or-a-body")]
@@ -89,10 +90,10 @@ class Wire(httpx.AsyncBaseTransport):
 
 
 def use_wire(rig, engine) -> None:
-    real = httpx.AsyncClient
-    patcher = patch.object(proxy.httpx, "AsyncClient", side_effect=lambda *args, **kwargs: real(transport=Wire(engine)))
-    patcher.start()
-    rig.addCleanup(patcher.stop)
+    """Every request the gateway sends to an engine on this machine (the rig's engines are all on 127.0.0.1) meets ``engine``."""
+    monkeypatch = pytest.MonkeyPatch()
+    rig.addCleanup(monkeypatch.undo)
+    HostRouter(monkeypatch).add_transport("127.0.0.1", Wire(engine))
 
 
 # ``phase``: where in the request the fault comes. before: the connection is refused. during: part of the body has gone
