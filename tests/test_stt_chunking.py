@@ -898,6 +898,9 @@ class ChunkExecutionTests(unittest.IsolatedAsyncioTestCase):
                 self.killed = True
                 self.returncode = -9
 
+            def close(self) -> None:
+                self.pipes_closed = True
+
             async def wait(self) -> None:
                 self.reaped = True
 
@@ -916,6 +919,7 @@ class ChunkExecutionTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.wait_for(task, 2)
         self.assertTrue(process.killed)
         self.assertTrue(process.reaped)
+        self.assertTrue(process.pipes_closed)
 
     async def test_chunk_typed_terminal_causes_and_redirects_are_preserved(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:

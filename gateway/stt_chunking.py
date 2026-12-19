@@ -884,8 +884,14 @@ async def await_with_cancellation(
     cancellation_waiters: Sequence[Callable[[], Awaitable[None]]] = (),
     deadline_at: float | None = None,
     on_cancel: Callable[[], None] | None = None,
+    discard: Callable[[_T], None] | None = None,
 ) -> _T:
-    """Await one operation while disconnect/cancellation always wins ties."""
+    """Await one operation while disconnect/cancellation always wins ties.
+
+    When the operation has finished with a result in the same step that cancellation or the deadline
+    wins, the result is passed to discard, so a resource it holds (a started child process) is not
+    lost with it.
+    """
     if deadline_at is not None and time.monotonic() >= deadline_at:
         raise SttDeadlineExceeded("STT request deadline exceeded")
     operation = asyncio.ensure_future(awaitable)
@@ -905,6 +911,7 @@ async def await_with_cancellation(
                 on_cancel()
             operation.cancel()
             await asyncio.gather(operation, return_exceptions=True)
+            _discard_result(operation, discard)
             if cancelled:
                 raise SttCancelled("STT request cancelled by client disconnect")
             raise SttDeadlineExceeded("STT request deadline exceeded")
@@ -913,6 +920,7 @@ async def await_with_cancellation(
         if not operation.done():
             operation.cancel()
             await asyncio.gather(operation, return_exceptions=True)
+        _discard_result(operation, discard)
         raise
     except Exception:
         if not operation.done():
@@ -924,7 +932,18 @@ async def await_with_cancellation(
             if not waiter.done():
                 waiter.cancel()
         if waiters:
-            await asyncio.gather(*waiters, return_exceptions=True)
+            try:
+                await asyncio.gather(*waiters, return_exceptions=True)
+            except BaseException:
+                # Cancelled while the waiters wind down: the caller will not receive the result, so
+                # a started child is discarded here rather than lost (discard is safe to repeat).
+                _discard_result(operation, discard)
+                raise
+
+
+def _discard_result(operation: asyncio.Future, discard: Callable[[Any], None] | None) -> None:
+    if discard is not None and operation.done() and not operation.cancelled() and operation.exception() is None:
+        discard(operation.result())
 
 
 async def run_media_command(
@@ -948,6 +967,7 @@ async def run_media_command(
             cancellation_waiters=cancellation_waiters,
             deadline_at=deadline_at,
             on_cancel=on_cancel,
+            discard=_discard_child,
         )
         try:
             stdout, stderr = await await_with_cancellation(
@@ -969,17 +989,30 @@ async def run_media_command(
     except FileNotFoundError as error:
         raise SttSetupFailure("Required local media utility is unavailable") from error
     finally:
-        if process is not None and process.returncode is None:
-            try:
-                process.kill()
-            except ProcessLookupError:
-                pass
-            try:
-                await asyncio.shield(process.wait())
-            except asyncio.CancelledError:
-                raise
-            except Exception as error:
-                _log_cleanup_failure("media_process", error)
+        try:
+            if process is not None and process.returncode is None:
+                try:
+                    process.kill()
+                except ProcessLookupError:
+                    pass
+                try:
+                    await asyncio.shield(process.wait())
+                except asyncio.CancelledError:
+                    raise
+                except Exception as error:
+                    _log_cleanup_failure("media_process", error)
+        finally:
+            if process is not None:
+                process.close()
+
+
+def _discard_child(process: off_loop_spawn.Child) -> None:
+    """A child that started but that no caller will use: kill it and close its pipes."""
+    try:
+        process.kill()
+    except ProcessLookupError:
+        pass
+    process.close()
 
 
 async def _read_media_output(

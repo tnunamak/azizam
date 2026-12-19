@@ -546,6 +546,8 @@ def test_cancel_during_preparation_kills_owned_process_group_and_reaps(setup, mo
         async def wait(self):
             self.returncode = -9
             return -9
+        def close(self):
+            self.pipes_closed = True
     process = Process()
     process.stdout.readline = process.readline
     spawn = AsyncMock(return_value=process)
@@ -565,6 +567,7 @@ def test_cancel_during_preparation_kills_owned_process_group_and_reaps(setup, mo
         with pytest.raises(asyncio.CancelledError):
             await task
         assert process.returncode == -9
+        assert process.pipes_closed
     asyncio.run(scenario())
     assert kill == [(9876, sm.signal.SIGKILL)]
     assert spawn.call_args.kwargs["start_new_session"] is True

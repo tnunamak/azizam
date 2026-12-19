@@ -477,13 +477,16 @@ class Measurements:
             if await process.wait() != 0:
                 raise EngineRouteError(502, "sample_failed", "The public sample could not be fetched, verified or prepared.")
         finally:
-            if process.returncode is None:
-                try:
-                    os.killpg(process.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass  # The owned group exited between the returncode check and signal.
-                finally:
-                    await process.wait()
+            try:
+                if process.returncode is None:
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass  # The owned group exited between the returncode check and signal.
+                    finally:
+                        await process.wait()
+            finally:
+                process.close()
         words = [measure.RefWord(*w) for w in json.loads((workspace / "reference.json").read_text())]
         return workspace / STAGED_SAMPLE, words
 

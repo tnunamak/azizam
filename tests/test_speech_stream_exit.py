@@ -48,6 +48,9 @@ class FakeProcess:
         self.status = -9
         self.returncode = -9
 
+    def close(self) -> None:
+        self.pipes_closed = True
+
 
 async def source():
     for chunk in (b"\x01\x02", b"", b"\x03\x04"):
@@ -72,6 +75,7 @@ class SpeechStreamExitTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(process.stdin.closed)
                 self.assertGreaterEqual(process.wait_calls, 1)
                 self.assertFalse(process.killed)
+                self.assertTrue(process.pipes_closed)
 
     async def test_exit_one_preserves_partial_output_then_raises(self) -> None:
         for exited in (False, True):
