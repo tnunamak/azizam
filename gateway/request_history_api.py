@@ -12,6 +12,7 @@ Deleting and delegated writes need the privacy permission (D52, section 10).
 """
 from __future__ import annotations
 
+import asyncio
 import functools
 import inspect
 import json
@@ -363,7 +364,7 @@ def create_request_history_router(
         except ValueError:
             return _error(400, "invalid_request", "The body must be a JSON object.")
         person = str(session.subject)
-        return _save_choice(person, body)
+        return await asyncio.to_thread(_save_choice, person, body)
 
     def _delegated_viewer(request: Request) -> content_access.Viewer | JSONResponse:
         auth = request.scope.get("auth_context")
@@ -396,7 +397,7 @@ def create_request_history_router(
             body = await request.json()
         except ValueError:
             return _error(400, "invalid_request", "The body must be a JSON object.")
-        result = _save_choice(viewer.person_id, body)
+        result = await asyncio.to_thread(_save_choice, viewer.person_id, body)
         if isinstance(result, JSONResponse):
             return result
         return JSONResponse(result, headers={"Cache-Control": "no-store"})

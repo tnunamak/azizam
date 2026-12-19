@@ -51,7 +51,10 @@ PROMPTS_VIEW_KEY = "prompt_memory"
 MEMBER_TABLE = "prompt_memory_preferences"
 ERASURE_CUTOFF_TABLE = "prompt_memory_erasure_cutoffs"
 ERASURE_INTENT_TABLE = "prompt_memory_erasure_intents"
-RETENTION_LOCK_TIMEOUT_SECONDS = 0.25
+#: How long a retention check waits for the household database's write lock. Every other store in the gateway waits 5 s.
+#: A shorter wait turned a moment of load into a failed job or a missing History row. Callers on the event loop
+#: run these checks in a worker thread, so the wait never stalls the gateway.
+RETENTION_LOCK_TIMEOUT_SECONDS = 5.0
 
 #: Per-request control: ``extensions["com.azizam.prompts"] = {"mode": "forget"}``.
 NAMESPACE = "com.azizam.prompts"

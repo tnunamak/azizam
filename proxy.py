@@ -34660,7 +34660,8 @@ async def create_response(request: Request):
                         final_obj = translator.build_final_response()
                         if store:
                             try:
-                                retention.write(
+                                await asyncio.to_thread(
+                                    retention.write,
                                     retention.CONVERSATION, admin_path=ADMIN_STORE.path,
                                     person_id=prompt_decision.person_id, decision=prompt_decision, created_at=created_at,
                                     commit=lambda _deadline: responses_store.save(
@@ -34746,7 +34747,8 @@ async def create_response(request: Request):
 
             if store:
                 try:
-                    retention.write(
+                    await asyncio.to_thread(
+                        retention.write,
                         retention.CONVERSATION, admin_path=ADMIN_STORE.path,
                         person_id=prompt_decision.person_id, decision=prompt_decision, created_at=created_at,
                         commit=lambda _deadline: responses_store.save(

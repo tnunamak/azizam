@@ -285,10 +285,10 @@ def create_settings_router(*, auth: AdminAuth, admin_path: Path,
         if pending:
             purge_info["pending"] = True
             purge_info["retry_scheduled"] = True
-            return prompt_memory_response(extra={"prompt_purge": purge_info}, status_code=202)
+            return await asyncio.to_thread(prompt_memory_response, extra={"prompt_purge": purge_info}, status_code=202)
         if purge_info:
-            return prompt_memory_response(extra={"prompt_purge": purge_info})
-        return prompt_memory_response()
+            return await asyncio.to_thread(prompt_memory_response, extra={"prompt_purge": purge_info})
+        return await asyncio.to_thread(prompt_memory_response)
 
     @router.put("/instance")
     async def put_instance(request: Request):
