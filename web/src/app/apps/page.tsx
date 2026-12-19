@@ -1,5 +1,6 @@
 "use client";
 
+import { ManagementKeysOwnerSection } from "./management-keys-owner";
 import {
   Fragment,
   Suspense,
@@ -1779,6 +1780,7 @@ function AppsContents() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      {viewer.admin ? <ManagementKeysOwnerSection /> : null}
     </div>
   );
 }
