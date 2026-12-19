@@ -22,6 +22,7 @@ import {
 } from "@/components/ui/select";
 import { SignOutEverywhereSection } from "./sign-out-everywhere";
 import { AccessSection } from "./access-section";
+import { ManagementKeysSection } from "./management-keys-section";
 import { RequestHistorySection } from "./request-history-section";
 import { accountApi } from "@/lib/account-api";
 import { useOwnerName } from "@/lib/use-owner-name";
@@ -79,6 +80,7 @@ export default function AccountPage() {
             <AccessSection />
             <PromptsSection />
             <RequestHistorySection />
+            {viewer.admin ? <ManagementKeysSection /> : null}
             <SignOutEverywhereSection />
           </>
         )}
