@@ -47,7 +47,7 @@ from starlette.formparsers import (
 )
 from starlette.requests import ClientDisconnect
 
-from gateway import gateway_messages, off_loop_spawn, private_io, private_tmp, service_registry
+from gateway import gateway_messages, off_loop_spawn, private_io, private_tmp, service_registry, stt_failure
 from gateway.client_errors import STT_SPLIT_BLOCKERS
 from gateway.alias_policy import transform_specs
 from gateway.resource_claims import (
@@ -114,11 +114,27 @@ _SDK_TOKEN_DETAIL_FIELDS = frozenset(UsageTokensInputTokenDetails.__annotations_
 
 
 class SttExecutionError(RuntimeError):
-    """Base class for safe STT execution failures."""
+    """Base class for safe STT execution failures.
+
+    Each failure names its ``cause`` (a member of ``stt_failure.CAUSES``): the class's ``default_cause``, or the one a
+    raise site passes. ``retryable`` (None: the cause's default) and ``detail`` (an errno name, an exit code or a
+    signal, an HTTP status: see ``stt_failure.safe_detail``) are optional. The message is never shown to a caller.
+    """
+
+    default_cause: str | None = None
+
+    def __init__(self, *args: Any, cause: str | None = None, retryable: bool | None = None,
+                 detail: Mapping[str, Any] | None = None) -> None:
+        super().__init__(*args)
+        self.cause = cause or self.default_cause
+        self.retryable = retryable
+        self.detail = stt_failure.safe_detail(detail)
 
 
 class SttConfigurationError(SttExecutionError):
     """The effective service record does not define a safe execution budget."""
+
+    default_cause = "configuration_refused"
 
 
 class SttNotConfigured(SttConfigurationError):
@@ -128,41 +144,65 @@ class SttNotConfigured(SttConfigurationError):
 class SttCancelled(SttExecutionError):
     """A client disconnect or correlated request cancellation won a race."""
 
+    default_cause = "cancelled"
+
 
 class SttDeadlineExceeded(SttExecutionError):
     """The immutable outer STT deadline elapsed."""
+
+    default_cause = "deadline"
 
 
 class SttResourceLimitExceeded(SttExecutionError):
     """Storage, upload, decode, segment, or concurrency budget was exceeded."""
 
-    def __init__(self, message: str, *, decision: AdmissionDecision | None = None) -> None:
-        super().__init__(message)
+    default_cause = "too_long"
+
+    def __init__(self, message: str, *, decision: AdmissionDecision | None = None, **facts: Any) -> None:
+        super().__init__(message, **facts)
         self.decision = decision
 
 
 class SttStorageUnavailable(SttResourceLimitExceeded):
     """Request spool capacity is temporarily unavailable."""
 
+    default_cause = "disk_full"
+
+    def __init__(self, message: str, **facts: Any) -> None:
+        facts.setdefault("retryable", True)  # an admission refusal clears when other requests finish
+        super().__init__(message, **facts)
+
 
 class SttConcurrencyUnavailable(SttResourceLimitExceeded):
     """The shared STT concurrency gate is temporarily full."""
+
+    default_cause = "capacity_busy"
 
 
 class SttChunkResponseError(SttExecutionError):
     """A started chunk did not return the safely mergeable response shape."""
 
+    default_cause = "invalid_backend_payload"
+
 
 class SttChunkAttemptError(SttExecutionError):
-    """A downstream chunk attempt failed after its body started sending."""
+    """A downstream chunk attempt failed after its body started sending.
+
+    The cause is the one of the failure it wraps (``stt_failure.adopt``), so the answer's code stays
+    ``stt_chunk_attempt_failed`` while the request names what failed.
+    """
 
 
 class SttSetupFailure(SttExecutionError):
     """Media setup failed before a downstream chunk attempt started."""
 
+    default_cause = "media_tool_failed"
+
 
 class SttInvalidAudio(SttExecutionError):
     """The uploaded file is not audio the decoder can read (the caller's input, not a server fault)."""
+
+    default_cause = "invalid_audio"
 
 
 class SttAudioNotSplittable(SttExecutionError):
@@ -175,11 +215,13 @@ class SttAudioNotSplittable(SttExecutionError):
     ``duration_seconds`` is the file's length when the probe reported one.
     """
 
+    default_cause = "split_incompatible"
+
     def __init__(
         self, reason: Literal["unknown_duration", "split_failed", "unsupported_request"], *, limit_seconds: float,
         blocked_by: Sequence[str] = (), duration_seconds: float | None = None,
     ) -> None:
-        super().__init__(reason)
+        super().__init__(reason, detail={"reason": reason})
         self.reason = reason
         self.limit_seconds = limit_seconds
         self.blocked_by = tuple(name for name in blocked_by if name in CHUNKING_BLOCKERS)
@@ -193,21 +235,31 @@ class SttMediaCommandFailed(SttSetupFailure):
 class SttBackendTimeout(SttExecutionError):
     """The selected backend did not complete one bounded request in time."""
 
+    default_cause = "engine_timeout"
+
 
 class SttBackendUnavailable(SttExecutionError):
     """The selected backend could not accept one direct STT request."""
+
+    default_cause = "engine_unavailable"
 
 
 class SttBackendConnectionLost(SttBackendUnavailable):
     """The backend accepted the request, then dropped the connection (its process died mid-request)."""
 
+    default_cause = "engine_connection_lost"
+
 
 class SttResponseLimitExceeded(SttExecutionError):
     """A backend or local media utility exceeded its configured output bound."""
 
+    default_cause = "response_too_large"
+
 
 class SttCleanupFailure(SttExecutionError):
     """A mandatory, already-attempted cleanup action failed."""
+
+    default_cause = "cleanup_failed"
 
 
 @functools.lru_cache(maxsize=4)
@@ -627,7 +679,7 @@ async def parse_bounded_multipart(
         if owns_workspace:
             _remove_workspace_after_parse_failure(active_workspace)
         if isinstance(error, OSError) and error.errno in (errno.ENOSPC, errno.EDQUOT):
-            raise SttStorageUnavailable("Configured STT spool storage is unavailable") from error
+            raise SttStorageUnavailable("Configured STT spool storage is unavailable", **stt_failure.adopt(error)) from error
         raise
     return ParsedMultipart(form=form, parser=parser, workspace=active_workspace)
 
@@ -884,8 +936,14 @@ async def await_with_cancellation(
     cancellation_waiters: Sequence[Callable[[], Awaitable[None]]] = (),
     deadline_at: float | None = None,
     on_cancel: Callable[[], None] | None = None,
+    discard: Callable[[_T], None] | None = None,
 ) -> _T:
-    """Await one operation while disconnect/cancellation always wins ties."""
+    """Await one operation while disconnect/cancellation always wins ties.
+
+    When the operation has finished with a result in the same step that cancellation or the deadline
+    wins, the result is passed to discard, so a resource it holds (a started child process) is not
+    lost with it.
+    """
     if deadline_at is not None and time.monotonic() >= deadline_at:
         raise SttDeadlineExceeded("STT request deadline exceeded")
     operation = asyncio.ensure_future(awaitable)
@@ -905,6 +963,7 @@ async def await_with_cancellation(
                 on_cancel()
             operation.cancel()
             await asyncio.gather(operation, return_exceptions=True)
+            _discard_result(operation, discard)
             if cancelled:
                 raise SttCancelled("STT request cancelled by client disconnect")
             raise SttDeadlineExceeded("STT request deadline exceeded")
@@ -913,6 +972,7 @@ async def await_with_cancellation(
         if not operation.done():
             operation.cancel()
             await asyncio.gather(operation, return_exceptions=True)
+        _discard_result(operation, discard)
         raise
     except Exception:
         if not operation.done():
@@ -924,7 +984,18 @@ async def await_with_cancellation(
             if not waiter.done():
                 waiter.cancel()
         if waiters:
-            await asyncio.gather(*waiters, return_exceptions=True)
+            try:
+                await asyncio.gather(*waiters, return_exceptions=True)
+            except BaseException:
+                # Cancelled while the waiters wind down: the caller will not receive the result, so
+                # a started child is discarded here rather than lost (discard is safe to repeat).
+                _discard_result(operation, discard)
+                raise
+
+
+def _discard_result(operation: asyncio.Future, discard: Callable[[Any], None] | None) -> None:
+    if discard is not None and operation.done() and not operation.cancelled() and operation.exception() is None:
+        discard(operation.result())
 
 
 async def run_media_command(
@@ -939,6 +1010,9 @@ async def run_media_command(
     """Run a child process and always kill/reap it on cancellation or timeout."""
     process: asyncio.subprocess.Process | None = None
     try:
+        # A child that could not start raises its OSError as it always did (the answer to the caller does not
+        # change); the failure's cause comes from the errno (``stt_failure.describe``), apart from the exit code and
+        # the signal that only a child that started can report.
         process = await await_with_cancellation(
             off_loop_spawn.start(
                 command,
@@ -948,6 +1022,7 @@ async def run_media_command(
             cancellation_waiters=cancellation_waiters,
             deadline_at=deadline_at,
             on_cancel=on_cancel,
+            discard=_discard_child,
         )
         try:
             stdout, stderr = await await_with_cancellation(
@@ -960,26 +1035,60 @@ async def run_media_command(
                 on_cancel=on_cancel,
             )
         except asyncio.TimeoutError as error:
-            raise SttSetupFailure("STT media command timed out") from error
+            raise SttSetupFailure("STT media command timed out", cause="media_tool_timeout") from error
         if process.returncode != 0:
-            raise SttMediaCommandFailed("STT media command failed")
+            raise SttMediaCommandFailed("STT media command failed", **_exit_facts(process.returncode))
         return stdout, stderr
     except (asyncio.CancelledError, SttCancelled, SttDeadlineExceeded, SttResponseLimitExceeded):
         raise
     except FileNotFoundError as error:
-        raise SttSetupFailure("Required local media utility is unavailable") from error
+        raise SttSetupFailure("Required local media utility is unavailable",
+                              detail={"errno": stt_failure.errno_name(error.errno)}) from error
     finally:
-        if process is not None and process.returncode is None:
-            try:
-                process.kill()
-            except ProcessLookupError:
-                pass
-            try:
-                await asyncio.shield(process.wait())
-            except asyncio.CancelledError:
-                raise
-            except Exception as error:
-                _log_cleanup_failure("media_process", error)
+        try:
+            if process is not None and process.returncode is None:
+                try:
+                    process.kill()
+                except ProcessLookupError:
+                    pass
+                try:
+                    await asyncio.shield(process.wait())
+                except asyncio.CancelledError:
+                    raise
+                except Exception as error:
+                    _log_cleanup_failure("media_process", error)
+        finally:
+            if process is not None:
+                process.close()
+
+
+def _discard_child(process: off_loop_spawn.Child) -> None:
+    """A child that started but that no caller will use: kill it and close its pipes."""
+    try:
+        process.kill()
+    except ProcessLookupError:
+        pass
+    process.close()
+
+
+def _exit_facts(returncode: int) -> dict[str, Any]:
+    """A child's end as a failure's facts: its exit code, or the signal that killed it (a negative return code)."""
+    if returncode >= 0:
+        return {"detail": {"exit_code": returncode}}
+    name = stt_failure.signal_name(-returncode)
+    facts: dict[str, Any] = {"detail": {"signal": name}}
+    if stt_failure.killed_for_memory(-returncode):
+        facts.update(cause="low_memory")
+    return facts
+
+
+def unreadable_audio_facts(error: SttSetupFailure) -> dict[str, Any]:
+    """The cause of "this file is not audio" built from a media tool's failure: the tool's refusal is the file's fault.
+
+    A tool that was killed (a signal) did not refuse anything, so the failure keeps its own cause, though the answer
+    to the caller stays the same.
+    """
+    return stt_failure.adopt(error) if "signal" in error.detail else {}
 
 
 async def _read_media_output(
@@ -1214,7 +1323,7 @@ def plan_quietest_frame_segments(
     previous = 0.0
     while _segment_sample_count(previous, duration_seconds, sample_rate) > math.floor(end_limit * sample_rate):
         if len(cuts) + 2 > max_segments:
-            raise SttResourceLimitExceeded("Audio requires more STT segments than configured")
+            raise SttResourceLimitExceeded("Audio requires more STT segments than configured", cause="too_many_segments")
         target = target_seconds * (len(cuts) + 1)
         safe_lowest = previous + min_segment_seconds
         safe_highest = min(previous + max_segment_seconds, duration_seconds - min_segment_seconds)
@@ -1389,6 +1498,7 @@ async def guard_uncut_uploads(
     on_cancel: Callable[[], None] | None, streaming: bool = False,
     resource_lease: SttResourceLease | None = None,
     fields: Sequence[tuple[str, str]] | None = None,
+    site: stt_failure.RunSite | None = None,
 ) -> None:
     """Refuse a whole file over a known maximum before sending it.
 
@@ -1404,8 +1514,12 @@ async def guard_uncut_uploads(
         pcm_path = path.parent / f"uncut-{index}-source.pcm"
         _validate_media_paths(path, config, pcm_path)
         try:
+            if site is not None:
+                site.at("probe")
             probed = await probe_audio(path, config=config, cancellation_waiters=cancellation_waiters,
                                        deadline_at=deadline_at, on_cancel=on_cancel)
+            if site is not None:
+                site.at("decode")
             await decode_planning_pcm(path, pcm_path, config=config, cancellation_waiters=cancellation_waiters,
                                       deadline_at=deadline_at, on_cancel=on_cancel,
                                       sample_rate=probed.sample_rate, channels=probed.channels,
@@ -1413,7 +1527,7 @@ async def guard_uncut_uploads(
                                       expected_duration_seconds=probed.duration_seconds)
             duration = pcm_path.stat().st_size / (probed.sample_rate * probed.channels * 2)
         except SttMediaCommandFailed as error:
-            raise SttInvalidAudio("STT input is not readable audio") from error
+            raise SttInvalidAudio("STT input is not readable audio", **unreadable_audio_facts(error)) from error
         finally:
             _unlink_chunk_path(pcm_path)
         if duration > config.max_segment_seconds:
@@ -1461,19 +1575,27 @@ async def execute_chunking(
     on_cancel: Callable[[], None] | None, on_attempt_started: Callable[[int], None] | None = None,
     cleanup: "SttCleanupOwner | None" = None,
     resource_lease: SttResourceLease | None = None,
+    site: stt_failure.RunSite | None = None,
 ) -> ChunkingOutcome:
-    """Release shared media as soon as chunk processing ends, even with an outer owner."""
+    """Release shared media as soon as chunk processing ends, even with an outer owner.
+
+    ``site`` follows the run (its stage, the piece, the plan and the progress) for whoever answers the request.
+    """
     owner = cleanup if cleanup is not None else SttCleanupOwner()
+    site = site if site is not None else stt_failure.RunSite()
     completed = False
     try:
         outcome = await _execute_chunking(source_path=source_path, source_stem=source_stem, fields=fields, config=config,
             post_file=post_file, cancellation_waiters=cancellation_waiters, deadline_at=deadline_at,
-            on_cancel=on_cancel, on_attempt_started=on_attempt_started, cleanup=owner, resource_lease=resource_lease)
+            on_cancel=on_cancel, on_attempt_started=on_attempt_started, cleanup=owner, resource_lease=resource_lease,
+            site=site)
         completed = True
         return outcome
     finally:
         await owner.release("extraction_pcm", lambda: _unlink_chunk_path(source_path.parent / "extraction-source.pcm"))
         if cleanup is None:
+            if completed:
+                site.at("cleanup")  # a failure in flight keeps the stage it happened in
             await owner.aclose()
             if completed and owner.failed:
                 raise SttCleanupFailure("STT request cleanup failed")
@@ -1492,6 +1614,7 @@ async def _execute_chunking(
     on_attempt_started: Callable[[int], None] | None = None,
     cleanup: "SttCleanupOwner",
     resource_lease: SttResourceLease | None = None,
+    site: stt_failure.RunSite,
 ) -> ChunkingOutcome:
     """Probe, plan, extract, and submit chunks without a whole-file replay."""
     _validate_media_paths(source_path, config, source_path.parent / "planning-16k.pcm")
@@ -1507,6 +1630,7 @@ async def _execute_chunking(
     source_is_pcm = False
     pcm_path = source_path.parent / "planning-16k.pcm"
     try:
+        site.at("probe")
         probed = await probe_audio(
             source_path,
             config=config,
@@ -1514,6 +1638,7 @@ async def _execute_chunking(
             deadline_at=deadline_at,
             on_cancel=on_cancel,
         )
+        site.at("decode")
         source_sample_rate = probed.sample_rate
         source_channels = probed.channels
         if resource_lease is not None:
@@ -1540,13 +1665,14 @@ async def _execute_chunking(
             if planning_duration <= 0:
                 raise SttMediaCommandFailed("STT planning decode holds no audio")
         except SttMediaCommandFailed as error:
-            raise SttInvalidAudio("STT input is not readable audio") from error
+            raise SttInvalidAudio("STT input is not readable audio", **unreadable_audio_facts(error)) from error
         probed = ProbedAudio(planning_duration, _PLANNING_SAMPLE_RATE, 1)
         if planning_duration <= config.chunk_above_seconds:
             return ChunkingOutcome("passthrough", 0, "below_threshold", verified_duration_seconds=verified_duration)
         plan_options = dict(quietest_frame=quietest_frame_reader(pcm_path), target_seconds=config.target_seconds,
             search_seconds=config.search_seconds, max_segment_seconds=config.max_segment_seconds,
             max_segments=config.max_segments, sample_rate=source_sample_rate)
+        site.at("plan")
         segments = await asyncio.to_thread(plan_quietest_frame_segments, duration_seconds=planning_duration, **plan_options)
         projected_source_bytes = math.ceil(verified_duration * source_sample_rate) * source_channels * 2
         use_shared_pcm = len(segments) > 1 and projected_source_bytes <= config.max_decoded_bytes
@@ -1588,8 +1714,8 @@ async def _execute_chunking(
         raise
     except SttSetupFailure as error:
         return _unplanned_outcome(config, probed, error, duration_verified=planning_duration is not None, verified_duration_seconds=verified_duration)
-    except OSError:
-        return _unplanned_outcome(config, probed, SttSetupFailure("STT planning could not read the decoded audio"),
+    except OSError as error:
+        return _unplanned_outcome(config, probed, SttSetupFailure("STT planning could not read the decoded audio", **stt_failure.os_facts(error)),
                                   duration_verified=planning_duration is not None, verified_duration_seconds=verified_duration)
     finally:
         await cleanup.release("planning_pcm", lambda: _unlink_chunk_path(pcm_path))
@@ -1603,7 +1729,7 @@ async def _execute_chunking(
     if not segments or len(segments) <= 1:
         return ChunkingOutcome("passthrough", 0, "single_segment_plan", verified_duration_seconds=verified_duration)
     if len(segments) > config.max_segments:
-        raise SttResourceLimitExceeded("Audio requires more STT segments than configured")
+        raise SttResourceLimitExceeded("Audio requires more STT segments than configured", cause="too_many_segments")
 
     # A service declares per-chunk fields its engine adds beside the text (such as
     # a {"timing": ...} diagnostic) as response transform rows; they run on each
@@ -1619,11 +1745,15 @@ async def _execute_chunking(
     payloads: list[Mapping[str, Any]] = []
     verbose = _wants_verbose(fields)
     attempts_started = 0
+    priced = engine_is_priced(config)
+    site.planned(len(segments), config.target_seconds, total_s=segments[-1][1])
     for index, (start, end) in enumerate(segments):
+        site.at("extract", index + 1)
         chunk_path = source_path.parent / f"segment-{index:03d}.wav"
         _validate_media_paths(source_path, config, chunk_path)
         cleanup.add(f"segment_{index:03d}", lambda path=chunk_path: _unlink_chunk_path(path))
         try:
+            await wait_for_memory(site, cancellation_waiters=cancellation_waiters, deadline_at=deadline_at, on_cancel=on_cancel)
             try:
                 await extract_segment(
                     extraction_source,
@@ -1643,43 +1773,121 @@ async def _execute_chunking(
                 # never silently replay the original audio.
                 if attempts_started == 0:
                     if _may_send_whole(config, probed, duration_verified=planning_duration is not None):
+                        site.unplanned()
                         return ChunkingOutcome("passthrough", 0, "setup_failed_before_attempt", verified_duration_seconds=verified_duration)
                     if config.setup_failure_policy == "passthrough":
                         raise SttAudioNotSplittable("split_failed", limit_seconds=config.max_segment_seconds,
                                                             duration_seconds=planning_duration) from error
-                raise SttChunkAttemptError("STT segment extraction failed after chunk progress") from error
+                raise SttChunkAttemptError("STT segment extraction failed after chunk progress",
+                                           **stt_failure.adopt(error)) from error
 
             attempts_started += 1
             if on_attempt_started is not None:
                 on_attempt_started(attempts_started)
-            try:
-                response = await post_file(chunk_path, f"{source_stem}.chunk{index:03d}.wav")
-            except (
-                asyncio.CancelledError,
-                SttCancelled,
-                SttDeadlineExceeded,
-                SttBackendTimeout,
-                SttBackendUnavailable,
-            ):
-                raise
-            except Exception as error:
-                raise SttChunkAttemptError("STT chunk request failed") from error
+            response = None
+            for part_try in range(1, stt_failure.MAX_TRIES_PER_PART + 1):
+                site.at("send")
+                try:
+                    response = await _send_part(post_file, chunk_path, f"{source_stem}.chunk{index:03d}.wav", site)
+                    break
+                except (SttBackendTimeout, SttBackendUnavailable, SttChunkAttemptError) as error:
+                    failure = stt_failure.classify(error, site)
+                    if (part_try == stt_failure.MAX_TRIES_PER_PART or site.retries >= stt_failure.MAX_RETRIES_PER_REQUEST
+                            or not stt_failure.may_retry(failure, engine_is_priced=priced)):
+                        raise
+                    site.retried(failure, part_try + 1)
+                    # The wait ends at the request's deadline or its cancellation, whichever comes first.
+                    await await_with_cancellation(
+                        asyncio.sleep(stt_failure.RETRY_DELAYS_S[part_try - 1]),
+                        cancellation_waiters=cancellation_waiters, deadline_at=deadline_at, on_cancel=on_cancel)
             if not upstream_response_succeeded(response.status_code):
+                site.at("read")  # the engine answered, and refused this piece
                 return ChunkingOutcome(
                     "upstream_error",
                     attempts_started,
                     upstream_response=response,
                 )
+            site.at("read")
             payloads.append(_parse_mergeable_chunk_payload(response.body, response_transforms, verbose=verbose))
+            site.piece_done(end - start)
         finally:
             await cleanup.release(f"segment_{index:03d}", lambda path=chunk_path: _unlink_chunk_path(path))
 
-    return ChunkingOutcome(
-        "chunked",
-        attempts_started,
-        merged_payload=merge_transcription_payloads(
-            payloads, pieces=segments if verbose else None, duration_seconds=verified_duration, sample_rate=source_sample_rate),
-    )
+    site.at("merge")
+    try:
+        merged = merge_transcription_payloads(
+            payloads, pieces=segments if verbose else None, duration_seconds=verified_duration, sample_rate=source_sample_rate)
+    except SttChunkResponseError as error:
+        raise SttChunkResponseError("STT chunk replies could not be merged", cause="merge_failed") from error
+    return ChunkingOutcome("chunked", attempts_started, merged_payload=merged)
+
+
+MEMORY_LOOK_EVERY_S = 1.0
+
+
+async def wait_for_memory(
+    site: stt_failure.RunSite, *, cancellation_waiters: Sequence[Callable[[], Awaitable[None]]],
+    deadline_at: float, on_cancel: Callable[[], None] | None,
+) -> None:
+    """Before a part is cut, wait while the server is short of memory, looking again every second.
+
+    The wait ends when memory has recovered, at the request's cancellation, or at its deadline: the deadline is a failure
+    of cause ``low_memory`` that says what memory looked like. A server that is not short costs one read.
+    """
+    reading = stt_failure.read_memory()
+    if not stt_failure.short_of_memory(reading):
+        return
+    started = time.monotonic()
+    try:
+        while not stt_failure.memory_recovered(reading):
+            try:
+                await await_with_cancellation(asyncio.sleep(MEMORY_LOOK_EVERY_S), cancellation_waiters=cancellation_waiters,
+                                              deadline_at=deadline_at, on_cancel=on_cancel)
+            except SttDeadlineExceeded as error:
+                raise SttChunkAttemptError("STT part could not start: the server stayed short of memory",
+                                           cause="low_memory", detail=reading.facts()) from error
+            reading = stt_failure.read_memory()
+    finally:
+        site.waited_for_memory(time.monotonic() - started)
+
+
+async def _send_part(post_file: Callable[[Path, str], Awaitable[UpstreamResponse]], path: Path, filename: str,
+                     site: stt_failure.RunSite) -> UpstreamResponse:
+    """One try of one part. A failure is raised as the typed error that names its cause (a timeout and an engine that
+    could not be reached keep their own types); cancellation and the deadline pass through untouched."""
+    try:
+        return await post_file(path, filename)
+    except (
+        asyncio.CancelledError,
+        SttCancelled,
+        SttDeadlineExceeded,
+        SttBackendTimeout,
+        SttBackendUnavailable,
+    ):
+        raise
+    except SttExecutionError as error:
+        raise SttChunkAttemptError("STT chunk request failed", **stt_failure.adopt(error)) from error
+    except OSError as error:
+        # The piece's own file could not be read (or opened) while it was sent: a file cause, not the engine's.
+        raise SttChunkAttemptError("STT chunk file could not be read",
+                                   **stt_failure.adopt(error, stage=site.stage)) from error
+    except Exception as error:
+        # Anything else is a bug: it names its class and place, never its text.
+        raise SttChunkAttemptError("STT chunk request failed", **stt_failure.adopt(error)) from error
+
+
+def engine_is_priced(config: SttExecutionConfig) -> bool:
+    """Whether a part sent twice could be charged twice. It is not when the service record says it costs nothing (a
+    local cost class) or when its address is on this machine, and says nothing paid or remote. Any record that says
+    neither is treated as priced: only a failure before the audio went out is then sent again."""
+    record = _thaw(config.backend_config)
+    if not isinstance(record, Mapping) or service_registry.is_remote_provider_config(record):
+        return True
+    cost_class = str(record.get("cost_class") or "").strip().lower()
+    if cost_class in service_registry.LOCAL_PROVIDER_CLASSES:
+        return False
+    from gateway.model_presentation import model_locality
+    return model_locality({"config": record, "base_url": service_registry.engine_base_address(record) or ""}, None) != "local"
 
 
 def merge_transcription_payloads(

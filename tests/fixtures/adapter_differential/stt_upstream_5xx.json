@@ -49,10 +49,10 @@
       "response": {
         "body": {
           "kind": "json",
-          "text": "{\"error\": {\"message\": \"The engine failed while handling the request.\", \"type\": \"api_error\", \"param\": null, \"code\": null}}"
+          "text": "{\"error\": {\"message\": \"The engine failed while handling the request.\", \"type\": \"api_error\", \"param\": null, \"code\": null, \"cause\": \"engine_refused\", \"stage\": \"read\", \"piece\": null, \"pieces\": null, \"retryable\": false}}"
         },
         "headers": {
-          "content-length": "121",
+          "content-length": "216",
           "content-type": "application/json",
           "retry-after": "9"
         },
@@ -393,7 +393,16 @@
             "status_code": 503,
             "stt": {
               "attempts_started": 1,
-              "chunked": false,
+              "failure": {
+                "cause": "engine_refused",
+                "detail": {
+                  "status": 503
+                },
+                "piece": null,
+                "pieces": null,
+                "retryable": false,
+                "stage": "read"
+              },
               "field_count": 2,
               "file_count": 1
             },

@@ -52,6 +52,54 @@ FAILURE = {"tool": "run", "target": "video-long", "error": "metadata dropped at 
            "code": "generation_failed", "category": "upstream", "http_status": 502}
 
 
+def test_taking_a_report_and_telling_the_operator_touch_no_setting_or_database_on_the_event_loop(tmp_path):
+    """Reading the destinations, resolving a secret and writing the delivery result are blocking: they run on a worker."""
+    import threading
+    where: dict[str, list] = {"settings": [], "database": [], "secret": []}
+
+    def destinations():
+        where["settings"].append(threading.current_thread())
+        return [{**WEBHOOK, "secret_ref": "ref-1"}]
+
+    def secret_for(ref, origin):
+        where["secret"].append(threading.current_thread())
+        return "token"
+
+    poster = FakePoster()
+    svc = ProblemReports(tmp_path / "problem_reports.db", destinations=destinations, post=poster, secret_for=secret_for)
+    real = svc._connect
+
+    def connect():
+        where["database"].append(threading.current_thread())
+        return real()
+    svc._connect = connect
+
+    async def go():
+        await svc.submit(A1, {"summary": "It broke."})
+        return threading.current_thread()
+
+    loop_thread = run(go())
+    assert poster.sent, "the operator was told"
+    for what, threads in where.items():
+        assert threads, what
+        assert loop_thread not in threads, f"{what} was read or written on the event loop"
+
+
+def test_a_caller_that_is_the_gateway_itself_is_not_capped_by_the_hourly_limit(tmp_path):
+    """The cap is for an app that floods the store with its own words; the gateway's own bugs fold by fingerprint."""
+    svc, _ = make(tmp_path, limit=1)
+    gateway = Caller(app_id="gateway", app_name="Azizam gateway", person_id=None, internal=True)
+    for name in ("KeyError", "ValueError", "TypeError"):
+        failure = {"tool": "stt", "target": "stt.transcribe", "code": "internal_error", "error": f"{name} at x.py"}
+        svc.note_failure(gateway, failure)
+        run(svc.submit(gateway, {"summary": "A bug.", "target": "stt.transcribe"}))
+    assert len(svc.list()) == 3
+    run(svc.submit(A1, {"summary": "First."}))
+    with pytest.raises(ProblemReportError) as err:
+        run(svc.submit(A1, {"summary": "Second, over the cap."}))
+    assert err.value.code == "rate_limited"
+
+
 def test_report_stores_what_the_agent_wrote_and_what_the_gateway_knows(tmp_path):
     svc, _ = make(tmp_path)
     svc.note_failure(A1, FAILURE)

@@ -158,16 +158,15 @@ def test_a_management_key_cannot_make_an_admin_key(db):
     assert response.json()["error"]["code"] == "key_cannot_make_keys"
 
 
-def test_minting_checks_name_access_lifetime_and_role(db):
+def test_minting_checks_name_access_and_lifetime(db):
     owner, member = _person(db, "ada@example.test"), _person(db, "sam@example.test", role=None)
     for kwargs in ({"name": ""}, {"name": "x", "access": "admin"}, {"name": "x", "expires_in_days": 367},
                    {"name": "x", "expires_in_days": 0}, {"name": "x", "expires_in_days": True}):
         with pytest.raises(UserPortalError) as refused:
             user_runtime.mint_management_key(_session(owner), path=db, **kwargs)
         assert refused.value.code == "invalid_management_key"
-    with pytest.raises(UserPortalError) as refused:
-        user_runtime.mint_management_key(_session(member), name="x", path=db)
-    assert refused.value.code == "management_key_needs_admin"
+    # A member with no admin role may make one: on /me/api it acts as them (tests/test_management_key_member_api.py).
+    assert user_runtime.mint_management_key(_session(member), name="x", path=db)["access"] == "manage"
     made = user_runtime.mint_management_key(_session(owner), name="x", now=1_000, path=db)
     assert made["expires_at"] == 1_000 + 90 * 86400 and made["access"] == "manage"
 

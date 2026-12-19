@@ -100,6 +100,11 @@ CREATE INDEX IF NOT EXISTS receipts_app_profile ON receipts(app_profile);
 CREATE INDEX IF NOT EXISTS receipts_app_id ON receipts(app_id);
 CREATE INDEX IF NOT EXISTS receipts_job_id ON receipts(job_id);
 CREATE INDEX IF NOT EXISTS receipts_parent ON receipts(parent_request_id);
+-- A row whose JSON is malformed holds no link and must not stop a write or the index.
+-- Only a speech attempt that a failed one handed over holds this link: a few rows, so the index is small, and opening an
+-- old receipt finds the attempt that took it over without reading everything newer (374 ms at 300k rows, 0.02 ms with it).
+CREATE INDEX IF NOT EXISTS receipts_fallback_from ON receipts(CASE WHEN json_valid(receipt_json) THEN json_extract(receipt_json, '$.metadata.stt.fallback_from') END)
+  WHERE CASE WHEN json_valid(receipt_json) THEN json_extract(receipt_json, '$.metadata.stt.fallback_from') END IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL);
 """
@@ -469,7 +474,8 @@ def _filter_for_audience(
 ) -> dict[str, Any]:
     if audience not in _AUDIENCES:
         raise ValueError(f"audience must be one of {_AUDIENCES}")
-    # Only the maker the receipt names reads the full entry. Owning the App the request came through is not enough.
+    # Only the maker the receipt names reads the full entry (and, for a transcription, why it failed). Owning the App
+    # the request came through is not enough.
     retention_detail = audience == "internal" or bool(
         viewer_person_id and data.get("maker_person_id") == viewer_person_id)
     return serialize_receipt_for_audience(
@@ -725,6 +731,41 @@ def _with_cost(data: Mapping[str, Any], cost: Mapping[str, Any]) -> dict[str, An
     return updated
 
 
+_FALLBACK_FROM = "CASE WHEN json_valid(receipt_json) THEN json_extract(receipt_json, '$.metadata.stt.fallback_from') END"
+
+
+def _followers(conn: sqlite3.Connection, rows: Iterable[tuple[str, Mapping[str, Any], int]]) -> dict[str, str]:
+    """``{request_id: later request id}`` for the speech attempts among ``rows`` that a later attempt names.
+
+    A later attempt of one request names the attempt before it (``metadata.stt.fallback_from``) when it is written, and
+    the earlier receipt is never written again, so the reader joins the two. The later receipt is created at or after
+    the earliest row asked about, which bounds the look-up to the page.
+    """
+    asked = {rid: created for rid, data, created in rows
+             if isinstance(data.get("metadata"), Mapping) and isinstance(data["metadata"].get("stt"), Mapping)}
+    if not asked:
+        return {}
+    floor, ids, found = min(asked.values()), sorted(asked), {}
+    for start in range(0, len(ids), 500):
+        chunk = ids[start:start + 500]
+        for earlier, later in conn.execute(
+            f"SELECT {_FALLBACK_FROM}, request_id FROM receipts "
+            f"WHERE created_at >= ? AND {_FALLBACK_FROM} IN ({','.join('?' for _ in chunk)})",
+            [int(floor), *chunk],
+        ):
+            found.setdefault(earlier, later)
+    return found
+
+
+def _followed(data: Mapping[str, Any], later: str | None) -> Mapping[str, Any]:
+    """``data`` with the request id of the attempt that took over, as a read-time fact; never stored."""
+    if not later:
+        return data
+    metadata = dict(data["metadata"])
+    metadata["stt"] = {**metadata["stt"], "fallback_to": later}
+    return {**data, "metadata": metadata}
+
+
 def get_many(
     request_ids: Iterable[str],
     *,
@@ -745,16 +786,16 @@ def get_many(
                 f"WHERE request_id IN ({','.join('?' for _ in chunk)})",
                 chunk,
             ).fetchall()
-            for row in rows:
-                data = _safe_loads(row[1])
-                if not isinstance(data, Mapping):
-                    continue
+            loaded = [(row[0], data, int(row[2])) for row in rows if isinstance(data := _safe_loads(row[1]), Mapping)]
+            later = _followers(conn, loaded)
+            for request_id, data, created_at in loaded:
+                data = _followed(data, later.get(request_id))
                 receipt = _filter_for_audience(
                     _project_incomplete(data, now_ms=now_ms, stale_after_ms=stale_after_ms), audience,
                     viewer_person_id=viewer_person_id,
                 )
-                receipt.setdefault("_stored_at", int(row[2]))
-                out[row[0]] = receipt
+                receipt.setdefault("_stored_at", created_at)
+                out[request_id] = receipt
     return out
 
 
@@ -790,11 +831,10 @@ def get_with_created_at(
             "SELECT receipt_json, created_at FROM receipts WHERE request_id = ?",
             (request_id,),
         ).fetchone()
-    if not row:
-        return None
-    data = _safe_loads(row[0])
-    if not isinstance(data, Mapping):
-        return None
+        data = _safe_loads(row[0]) if row else None
+        if not isinstance(data, Mapping):
+            return None
+        data = _followed(data, _followers(conn, [(request_id, data, int(row[1]))]).get(request_id))
     out = _filter_for_audience(
         _project_incomplete(data, now_ms=now_ms, stale_after_ms=stale_after_ms), audience,
         viewer_person_id=viewer_person_id,
@@ -900,11 +940,12 @@ def recent(
                 raise
             rows = conn.execute(query.replace(ordered, "", 1), params).fetchall()  # a database without the index
 
+        loaded = [(data["request_id"], data, int(created_at)) for receipt_json, created_at in rows
+                  if isinstance(data := _safe_loads(receipt_json), Mapping) and isinstance(data.get("request_id"), str)]
+        later = _followers(conn, loaded)
     out: list[dict[str, Any]] = []
-    for receipt_json, created_at in rows:
-        data = _safe_loads(receipt_json)
-        if not isinstance(data, Mapping):
-            continue
+    for request_id, data, created_at in loaded:
+        data = _followed(data, later.get(request_id))
         filtered = _filter_for_audience(
             _project_incomplete(data, now_ms=now_ms, stale_after_ms=stale_after_ms), audience,
             viewer_person_id=viewer_person_id,

@@ -467,6 +467,22 @@ class MeMediaRouterTests(unittest.TestCase):
         assert everyone.json()["receipts"][0]["retention"] == [
             {"kind": "conversation", "decision": "kept"}]
 
+    def test_usage_shows_why_a_transcription_failed_only_to_the_person_who_made_it(self) -> None:
+        stt = {"failure": {"cause": "engine_unavailable", "stage": "send", "piece": None, "pieces": None,
+                           "retryable": True, "detail": {}}}
+        base = {"status": "failed", "intent": "audio.transcriptions", "app_id": self.app_a["id"],
+                "metadata": {"stt": stt}}
+        receipt_store.record({**base, "request_id": "req_stt_alice", "maker_person_id": self.alice["id"]},
+                             path=self.receipts_db)
+        receipt_store.record({**base, "request_id": "req_stt_bob", "maker_person_id": self.bob["id"]},
+                             path=self.receipts_db)
+        receipt_store.record({**base, "request_id": "req_stt_shared"}, path=self.receipts_db)
+        rows = {row["request_id"]: row for row in self.client.get("/me/api/usage/summary").json()["receipts"]}
+        self.assertEqual(set(rows), {"req_stt_alice", "req_stt_bob", "req_stt_shared"})
+        self.assertEqual(rows["req_stt_alice"]["stt"]["failure"]["cause"], "engine_unavailable")
+        self.assertNotIn("stt", rows["req_stt_bob"])
+        self.assertNotIn("stt", rows["req_stt_shared"])
+
     def test_media_defaults_to_your_own_work_for_every_role(self) -> None:
         self._write_asset("img_" + "1" * 64, ["sha256:bob"])
         self.current_user = self.owner

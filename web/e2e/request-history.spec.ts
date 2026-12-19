@@ -76,6 +76,9 @@ for (const width of [1440, 390]) {
       await expect(confirm.getByText("Stop keeping request history?")).toBeVisible();
       await confirm.getByRole("button", { name: "Turn off" }).click();
       await expect(keep).not.toBeChecked();
+      // Turning history off erases everything started up to that second, a request started in the same second
+      // included (when a second cannot tell before from after, the erasure wins). Note when it was turned off.
+      const turnedOffAt = Date.now();
       await expect(page.getByText("Nothing your apps send is kept.")).toBeVisible();
       await keep.click();
       await expect(keep).toBeChecked();
@@ -92,6 +95,8 @@ for (const width of [1440, 390]) {
       await page.goto("/try/?capability=chat");
       await expect(page.getByRole("switch", { name: "Keep request history" })).toBeChecked();
       await page.getByRole("textbox", { name: "Prompt" }).fill(kept);
+      // A person takes longer than a second to get here; the test does not, so it waits out the erased second.
+      await expect.poll(() => Date.now(), { timeout: 5_000 }).toBeGreaterThan(turnedOffAt + 1_000);
       await page.getByRole("button", { name: "Run" }).click();
       await expect(page.getByRole("heading", { name: "Chat result" })).toBeVisible({ timeout: 60_000 });
 

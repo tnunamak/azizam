@@ -224,6 +224,25 @@ class TestReceiptLifecycleOwner(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(receipt.status, "cancelled")
         self.assertEqual(receipt.metadata["terminal_reason"], "cancelled")
 
+    async def test_a_stream_the_consumer_closes_is_cancelled_not_failed(self) -> None:
+        """Closing a stream early (the client went away) is a cancellation: the receipt has a status for that."""
+        finalized: list[RouteReceipt] = []
+        receipt = RouteReceipt(protocol="openai.chat", intent="chat.generate", stream=True)
+        owner = ReceiptLifecycleOwner(
+            receipt, begin=lambda _item: None, finalize=finalized.append, log=lambda _message: None
+        )
+
+        async def body():
+            yield b"one"
+            yield b"two"
+
+        async with owner:
+            stream = owner.handoff_stream(body())
+        self.assertEqual(await anext(stream), b"one")
+        await stream.aclose()
+        self.assertEqual(finalized, [receipt])
+        self.assertEqual((receipt.status, receipt.metadata["terminal_reason"]), ("cancelled", "cancelled"))
+
     async def test_normal_outcome_is_written_once_after_stream_handoff(self) -> None:
         finalized: list[RouteReceipt] = []
         receipt = RouteReceipt(protocol="openai.chat", intent="chat.generate", stream=True)

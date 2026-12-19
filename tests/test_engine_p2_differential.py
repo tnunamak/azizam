@@ -50,6 +50,26 @@ def _whole_file_replies_without_timing() -> dict:
     return changes
 
 
+def _with_failure_cause(changes: dict) -> dict:
+    """The expected answers, except that a chunk reply the gateway cannot merge now names its cause.
+
+    A failed transcription reports ``cause``, ``stage``, ``piece``, ``pieces`` and ``retryable`` in its error body
+    (docs/design/STT_FAILURE_CAUSE_AND_HOLD.md 4.1). Status, code, message and every engine request stay as recorded.
+    The merge fails on the first piece's reply, which the gateway has read by then, so a retry is not offered."""
+    out = dict(changes)
+    for case, recorded in _GOLDEN["stt"].items():
+        expected = changes.get(case, recorded)
+        response = expected["response"]
+        error = json.loads(response["body"]).get("error", {}) if response.get("status") != 200 else {}
+        if error.get("code") != "invalid_stt_chunk_response":
+            continue
+        pieces = int(case.rsplit(" x", 1)[1])
+        body = {"error": {**error, "cause": "invalid_backend_payload", "stage": "read", "piece": 1, "pieces": pieces,
+                          "retryable": False}}
+        out[case] = {**expected, "response": {**response, "body": json.dumps(body)}}
+    return out
+
+
 class MigratedConfigurationTests(unittest.TestCase):
     def test_the_proven_configuration_is_the_shipped_configuration(self) -> None:
         shipped = yaml.safe_load((_ROOT / "tests/fixtures/config_homes/deployment_config.yml").read_text(encoding="utf-8"))
@@ -144,7 +164,7 @@ class SttChunkMigrationTests(unittest.TestCase):
 
     def test_owner_configuration_merges_byte_identical_transcripts(self) -> None:
         observed = observe(load_fixture("owner_config.migrated.json"), ("stt",))["stt"]
-        problems = _mismatches("stt", observed, _whole_file_replies_without_timing())
+        problems = _mismatches("stt", observed, _with_failure_cause(_whole_file_replies_without_timing()))
         self.assertFalse(problems, "\n".join(problems[:20]))
         # The service's response rows now run on a whole-file reply too, so no answer carries the diagnostic.
         self.assertNotIn('"timing"', observed["stt-canary timing x1"]["response"]["body"])

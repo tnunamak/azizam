@@ -60,6 +60,9 @@ class Caller:
     app_id: str | None
     app_name: str | None
     person_id: str | None
+    # The gateway itself (not an app that can flood the store with its own words): its reports are not capped per hour,
+    # because they already fold into one report per failure and cannot grow past the places the gateway can fail.
+    internal: bool = False
 
     @property
     def key(self) -> str:
@@ -228,7 +231,8 @@ class ProblemReports:
 
     async def submit(self, caller: Caller, args: Mapping[str, Any]) -> dict[str, Any]:
         fields = self._validate(args)
-        self._take_slot(caller)
+        if not caller.internal:
+            self._take_slot(caller)
         failure = self._failure_for(caller, fields["target"], fields["job_id"])
         job_id = fields["job_id"] or failure.get("job_id")
         job = self._job_facts(caller, job_id) if job_id else {}
@@ -248,11 +252,13 @@ class ProblemReports:
             context["latest_summary"] = fields["summary"]  # the first summary stays on the row; this one is kept here
             basis = f"-|{target}|{fields['category']}|{_normal(fields['summary'], 120)}"
         fingerprint = hashlib.sha256(basis.encode("utf-8")).hexdigest()
-        row, event = self._upsert(fingerprint, fields, caller, context, tool=tool, target=target, code=code,
-                                  error=error, engine=job.get("engine"), keep_summary=not (code or error))
+        # The database writes are blocking: they run on a worker thread, not on the event loop that serves requests.
+        row, event = await asyncio.to_thread(
+            self._upsert, fingerprint, fields, caller, context, tool=tool, target=target, code=code,
+            error=error, engine=job.get("engine"), keep_summary=not (code or error))
         if event:
             await self._notify(row, event)
-            row = self.get(row["id"]) or row
+            row = await asyncio.to_thread(self.get, row["id"]) or row
         return {"status": "recorded", "report_id": row["id"], "duplicate": row["count"] > 1, "count": row["count"],
                 "known_workaround": row["operator_workaround"],
                 "note": ("The operator has been told. Use `known_workaround` if it is set." if row["operator_workaround"]
@@ -297,13 +303,15 @@ class ProblemReports:
 
     # -- notification ----------------------------------------------------------------
 
-    async def _notify(self, row: Mapping[str, Any], event: str) -> None:
-        failed = False
+    def _deliveries(self, row: Mapping[str, Any], event: str) -> list[tuple[str, Any, dict[str, str], bool] | None]:
+        """What to send, to whom (``None`` for a destination whose secret cannot be used). Blocking: it reads the owner's
+        settings and the secret store, so the caller runs it on a worker thread."""
         try:
             destinations = [d for d in self._destinations() if d.get("type") in DESTINATION_TYPES
                             and d.get("enabled", True) and d.get("url")]
         except Exception:  # noqa: BLE001
             destinations = []
+        deliveries: list[tuple[str, Any, dict[str, str], bool] | None] = []
         for destination in destinations:
             as_json = destination.get("format", "json") == "json"
             body: Any = self._json_body(row, event) if as_json else self._text_body(row)
@@ -316,14 +324,32 @@ class ProblemReports:
                     if origin is None:  # a secret with no origin to check is never sent
                         raise LookupError("no origin")
                     headers["Authorization"] = "Bearer " + self._secret_for(destination["secret_ref"], origin)
-                await asyncio.wait_for(self._post(destination["url"], body=body, headers=headers, as_json=as_json),
-                                       NOTIFY_TIMEOUT_S)
-            except Exception:  # noqa: BLE001 - delivery never fails the agent's call; the reason is a fixed word
-                failed = True
+            except Exception:  # noqa: BLE001 - delivery never fails the agent's call
+                deliveries.append(None)
+                continue
+            deliveries.append((destination["url"], body, headers, as_json))
+        return deliveries
+
+    def _record_delivery(self, report_id: str, failed: bool) -> None:
         with closing(self._connect()) as conn:
             conn.execute("UPDATE problem_reports SET last_notify_error=? WHERE id=?",
-                         ("delivery_failed" if failed else None, row["id"]))
+                         ("delivery_failed" if failed else None, report_id))
             conn.commit()
+
+    async def _notify(self, row: Mapping[str, Any], event: str) -> None:
+        """Tell the operator. Only the network post runs on the event loop: the settings, the secrets and the database
+        write that records the outcome are blocking and run on a worker thread."""
+        failed = False
+        for delivery in await asyncio.to_thread(self._deliveries, row, event):
+            if delivery is None:
+                failed = True
+                continue
+            url, body, headers, as_json = delivery
+            try:
+                await asyncio.wait_for(self._post(url, body=body, headers=headers, as_json=as_json), NOTIFY_TIMEOUT_S)
+            except Exception:  # noqa: BLE001 - delivery never fails the agent's call; the reason is a fixed word
+                failed = True
+        await asyncio.to_thread(self._record_delivery, row["id"], failed)
 
     @staticmethod
     def _title(row: Mapping[str, Any]) -> str:

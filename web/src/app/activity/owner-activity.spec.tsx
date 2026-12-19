@@ -719,3 +719,130 @@ it("renders backend_failed as failed in both the request row and its opened shee
   expect(sheet.getByText("Failed", { exact: true })).toBeVisible();
   expect(sheet.getByText("We couldn't tell where this stopped. Try again.")).toBeVisible();
 });
+
+// Receipts shaped as the gateway writes them (tests/test_stt_failure_words_by_reader.py).
+const PERSON = "The speech engine answered with an error.";
+const POSITION = "It stopped at 2:00 of 17:31, after 2 of 18 parts.";
+const memberStt = { failure: { cause: "engine_refused", person: PERSON }, position: POSITION };
+const ownerStt = {
+  plan: { pieces: 18, target_s: 60 }, progress: { pieces_done: 2, seconds_done: 120 }, position: POSITION,
+  failure: {
+    cause: "engine_refused", person: PERSON, stage: "send", piece: 3, pieces: 18, retryable: false,
+    owner: "The speech engine answered with an error. The detail has its status code when it sent one.", detail: { status: 502 },
+    where: "It failed while sending audio to the speech engine, on part 3 of 18.",
+  },
+};
+
+async function openFailedTranscription(stt: Record<string, unknown> | undefined, status = "failed", intent = "audio.transcriptions") {
+  serveCopyReceipt({ intent, status, ...(stt ? { stt } : {}) });
+  const name = intent === "audio.transcriptions" ? "Transcription" : "Chat";
+  await userEvent.setup().click(await screen.findByRole("button", { name: `Request details: ${name} by Sam` }));
+  return within(screen.getByRole("dialog"));
+}
+
+it("tells the person why a transcription failed, where it stopped, and that the recording was not kept", async () => {
+  const sheet = await openFailedTranscription(memberStt);
+  expect(sheet.getByText(PERSON)).toBeVisible();
+  expect(sheet.getByText(POSITION)).toBeVisible();
+  expect(sheet.getByText("The recording was not kept. Your app may still have a copy.")).toBeVisible();
+  expect(sheet.queryByText(/Try again/)).toBeNull();
+  expect(sheet.queryByText("We couldn't tell where this stopped. Try again.")).toBeNull();
+  expect(sheet.queryByText("For the owner")).toBeNull();
+  expect(sheet.queryByText(/stage/)).toBeNull();
+});
+
+it("shows the server's advice sentence after the cause, and offers no retry of its own", async () => {
+  const sentence = "The server did not let this request use the speech engine just now.";
+  const sheet = await openFailedTranscription({ failure: { cause: "engine_not_admitted", person: sentence, advice: "Try again in a few minutes." } });
+  const paragraphs = sheet.getAllByText(/./, { selector: "p" }).map((p) => p.textContent);
+  expect(paragraphs.indexOf("Try again in a few minutes.")).toBe(paragraphs.indexOf(sentence) + 1);
+  expect(sheet.queryByText(POSITION)).toBeNull();
+  expect(sheet.queryByRole("button", { name: /try again/i })).toBeNull();
+});
+
+it("gives no advice when the server sent none", async () => {
+  const sheet = await openFailedTranscription(memberStt);
+  expect(sheet.queryByText(/Try again/)).toBeNull();
+});
+
+it.each([
+  ["failed", "Failed", true],
+  ["timed_out", "Timed out", true],
+  ["rejected", "Rejected", false],
+  ["cancelled", "Cancelled", false],
+])("shows the recorded cause of a %s transcription under its own status label", async (status, label, notKept) => {
+  const sheet = await openFailedTranscription({ failure: { cause: "engine_refused", person: PERSON } }, status);
+  expect(sheet.getByText(label, { exact: true })).toBeVisible();
+  expect(sheet.getByText(PERSON)).toBeVisible();
+  expect(sheet.queryByText("The recording was not kept. Your app may still have a copy.") !== null).toBe(notKept);
+  for (const generic of [/We couldn't tell/, /did not record why/, /timed out before we recorded/, /Try again/, /receipt does not identify/]) {
+    expect(sheet.queryByText(generic)).toBeNull();
+  }
+});
+
+const MOVED = "This attempt failed, so Azizam sent the recording to another speech engine.";
+
+it("says a failed attempt was moved to another engine, not lost: no advice and no not-kept line", async () => {
+  const sheet = await openFailedTranscription({ failure: { cause: "engine_unavailable", person: PERSON, moved: MOVED } });
+  const paragraphs = sheet.getAllByText(/./, { selector: "p" }).map((p) => p.textContent);
+  expect(paragraphs.indexOf(MOVED)).toBe(paragraphs.indexOf(PERSON) + 1);
+  expect(sheet.queryByText(/not kept/)).toBeNull();
+  expect(sheet.queryByText(/Try again/)).toBeNull();
+  expect(sheet.queryByText(/It moved to request/)).toBeNull();
+});
+
+it("shows the owner which request a moved attempt went to", async () => {
+  const sheet = await openFailedTranscription({
+    failure: { ...ownerStt.failure, cause: "engine_unavailable", retryable: true, moved: MOVED, moved_to: "req_next9" },
+  });
+  expect(sheet.getByText("It moved to request req_next9.")).toBeVisible();
+});
+
+it("does not claim the recording was not kept when the server sent a kept record", async () => {
+  const sheet = await openFailedTranscription({ failure: { cause: "engine_refused", person: PERSON }, kept: { until: "2026-12-02T00:00:00Z" } });
+  expect(sheet.queryByText(/not kept/)).toBeNull();
+});
+
+it.each([null, "held", 7])("still says the recording was not kept when the server's kept record is not a record (%s)", async (kept) => {
+  const sheet = await openFailedTranscription({ failure: { cause: "engine_refused", person: PERSON }, kept });
+  expect(sheet.getByText("The recording was not kept. Your app may still have a copy.")).toBeVisible();
+});
+
+it.each(["failed", "timed_out"])("says Azizam did not record why an old %s transcription stopped", async (status) => {
+  const sheet = await openFailedTranscription(undefined, status);
+  expect(sheet.getByText("Azizam did not record why this transcription stopped. Your app may still have the recording.")).toBeVisible();
+  expect(sheet.queryByText(/Try again/)).toBeNull();
+  expect(sheet.queryByText(/not kept/)).toBeNull();
+});
+
+it("tells the owner, and only the owner, that a part was sent again", async () => {
+  const withRetry = { ...ownerStt, failure: { ...ownerStt.failure, retried: "It sent a part again 2 times." } };
+  const owner = await openFailedTranscription(withRetry);
+  expect(owner.getByText("It sent a part again 2 times.")).toBeVisible();
+  cleanup();
+  const member = await openFailedTranscription(memberStt);
+  expect(member.queryByText(/sent a part again/)).toBeNull();
+});
+
+it("tells the owner, and only the owner, how long a transcription waited for memory", async () => {
+  const withWait = { ...ownerStt, failure: { ...ownerStt.failure, waited: "It waited 12 s for memory." } };
+  const owner = await openFailedTranscription(withWait);
+  expect(owner.getByText("It waited 12 s for memory.")).toBeVisible();
+  cleanup();
+  const member = await openFailedTranscription(memberStt);
+  expect(member.queryByText(/waited/)).toBeNull();
+});
+
+it("keeps the generic sentence for an old failed receipt of another capability", async () => {
+  const sheet = await openFailedTranscription(undefined, "failed", "text.completions");
+  expect(sheet.getByText("We couldn't tell where this stopped. Try again.")).toBeVisible();
+});
+
+it("shows the owner the operator's words, the stage and the detail", async () => {
+  const sheet = await openFailedTranscription(ownerStt);
+  expect(sheet.getByText(PERSON)).toBeVisible();
+  expect(sheet.getByText("For the owner")).toBeVisible();
+  expect(sheet.getByText("The speech engine answered with an error. The detail has its status code when it sent one.")).toBeVisible();
+  expect(sheet.getByText("It failed while sending audio to the speech engine, on part 3 of 18.")).toBeVisible();
+  expect(sheet.getByText("status: 502")).toBeVisible();
+});

@@ -1077,9 +1077,12 @@ class InternalLitellmSharedEngineTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.wait_for(first_read_started.wait(), timeout=_HANG_GUARD_S)
             second = asyncio.create_task(proxy.internal_litellm_local_chat_completions(
                 "adapter", _local_chat_request("adapter", {"model": "model.gguf", "request_id": "second"})))
-            # Let the second request run as far as it can while the first is still on the engine.
-            for _ in range(50):
-                await asyncio.sleep(0)
+            # Let the second request run as far as it can while the first is still on the engine: up to half a second,
+            # so a busy machine that is slow to schedule it cannot pass for a lock that held it back.
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + 0.5
+            while len(sent) < 2 and loop.time() < deadline:
+                await asyncio.sleep(0.01)
             seen_while_first_runs = list(sent)
             release_first.set()
             await asyncio.wait_for(asyncio.gather(first, second), timeout=_HANG_GUARD_S)

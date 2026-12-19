@@ -185,10 +185,19 @@ def setting_view(policy: HostMemoryPolicy) -> dict[str, Any]:
 
 def read_mem_available() -> int | None:
     """MemAvailable in bytes, or None when the host does not say."""
+    return _meminfo_bytes("MemAvailable:")
+
+
+def read_mem_total() -> int | None:
+    """MemTotal in bytes, or None when the host does not say."""
+    return _meminfo_bytes("MemTotal:")
+
+
+def _meminfo_bytes(field: str) -> int | None:
     try:
         with open("/proc/meminfo", encoding="ascii") as handle:
             for line in handle:
-                if line.startswith("MemAvailable:"):
+                if line.startswith(field):
                     return int(line.split()[1]) * 1024
     except (OSError, ValueError, IndexError):
         pass

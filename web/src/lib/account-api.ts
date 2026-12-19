@@ -174,6 +174,22 @@ async function accountRequest<T>(
   }
   return payload as T;
 }
+/** A key that acts as the person who made it on the management API (docs/design/HEADLESS_MANAGEMENT_KEYS.md). */
+export type ManagementKey = {
+  id: string;
+  display_name: string;
+  prefix: string;
+  /** "manage" does everything the person can; "read" only looks. */
+  access: "manage" | "read" | null;
+  created_at: number;
+  expires_at: number | null;
+  revoked_at: number | null;
+  last_used_at: number | null;
+  /** False once the key is revoked or past its expiry. */
+  active: boolean;
+};
+/** What making a key answers: the secret is in `api_key`, this once. */
+export type MintedManagementKey = ManagementKey & { api_key: string };
 /** The parts of /.well-known/azizam the UI reads. */
 export type GatewayDiscovery = {
   recipes: Record<string, { canonical_base_url?: string } | undefined>;
@@ -298,6 +314,25 @@ export const accountApi = {
     accountRequest<{ credential: MintedCredential }>(
       `/me/api/apps/${encodeURIComponent(appId)}/keys`,
       { method: "POST", body: { label } },
+    ).then((r) => r.credential),
+  managementKeys: () =>
+    accountRequest<{ keys: ManagementKey[] }>("/me/api/management-keys").then(
+      (r) => r.keys,
+    ),
+  /** A recent sign-in is needed: an old one gets the shared confirm-it's-you prompt, then the request runs again. */
+  mintManagementKey: (body: {
+    name: string;
+    access: "manage" | "read";
+    expires_in_days: number;
+  }) =>
+    accountRequest<{ credential: MintedManagementKey }>(
+      "/me/api/management-keys",
+      { method: "POST", body },
+    ).then((r) => r.credential),
+  revokeManagementKey: (id: string) =>
+    accountRequest<{ credential: ManagementKey }>(
+      `/me/api/management-keys/${encodeURIComponent(id)}`,
+      { method: "DELETE" },
     ).then((r) => r.credential),
   /** Reuse this sign-in's Try key, or mint one that ends with the sign-in. */
   tryKey: (reuseId: string | null) =>

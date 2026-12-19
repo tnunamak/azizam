@@ -10,6 +10,7 @@ import pytest
 import proxy
 from gateway import client_errors, custom_voices, stt_chunking as stt
 from gateway.engine_protocol.chunked_stt import ChunkedSttAdapter, SttUpload
+from gateway.stt_failure import RunSite
 from tests.support.fake_upstream import HandlerTransport, fake_upstreams  # noqa: F401
 from tests.test_stt_d47_conformance import wav
 from tests.test_stt_round4_planner import config
@@ -234,7 +235,7 @@ def test_wav_preparation_still_accepts_high_rate_source_audio(tmp_path):
         lease.workspace = tmp_path
         request = SimpleNamespace(workspace=tmp_path, cleanup=cleanup, execution=execution,
             resource_lease=lease, cancellation_waiters=(),
-            deadline_at=asyncio.get_running_loop().time()+10, on_cancel=None)
+            deadline_at=asyncio.get_running_loop().time()+10, on_cancel=None, site=RunSite())
         try:
             with source.open("rb") as handle:
                 result = await _RunWire("test", None, "unused", request).prepared_wav(SimpleNamespace(file=handle))

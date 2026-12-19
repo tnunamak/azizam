@@ -162,12 +162,12 @@ def create_me_prompt_memory_router(
         if purge_failed or _has_pending_purge(purge_info):
             purge_info["pending"] = True
             purge_info["retry_scheduled"] = True
-            return _settings_response(
-                person_id, request, extra={"prompt_purge": purge_info}, status_code=202,
+            return await asyncio.to_thread(
+                _settings_response, person_id, request, extra={"prompt_purge": purge_info}, status_code=202,
             )
         if purge_info:
-            return _settings_response(person_id, request, extra={"prompt_purge": purge_info})
-        return _settings_response(str(session.subject), request)
+            return await asyncio.to_thread(_settings_response, person_id, request, extra={"prompt_purge": purge_info})
+        return await asyncio.to_thread(_settings_response, str(session.subject), request)
 
     @router.delete("/prompt-memory/prompts", include_in_schema=False)
     async def delete_prompt_memory(request: Request) -> JSONResponse:

@@ -12,6 +12,7 @@ Deleting and delegated writes need the privacy permission (D52, section 10).
 """
 from __future__ import annotations
 
+import asyncio
 import functools
 import inspect
 import json
@@ -24,7 +25,7 @@ from typing import Any
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse, Response
 
-from gateway import asset_types, content_access, request_history, retention, run_tag
+from gateway import asset_types, content_access, request_history, request_history_capture, retention, run_tag
 from gateway.public_failure import PublicFailure
 
 GROUP = retention.GROUP_REQUEST_HISTORY
@@ -184,6 +185,7 @@ def create_request_history_router(
     @_retry_when_busy
     def list_requests(request: Request, limit: int = Query(DEFAULT_LIMIT, ge=1, le=MAX_LIMIT),
                       cursor: str | None = Query(None), tag: str | None = Query(None)) -> Any:
+        request_history_capture.wait_for_ended_replies()  # a reply the caller already has is listed
         viewer = _viewer(request)
         if isinstance(viewer, JSONResponse):
             return viewer
@@ -234,6 +236,7 @@ def create_request_history_router(
     @router.get("/gateway/v1/requests/{record_id}")
     @_retry_when_busy
     def read_request(record_id: str, request: Request) -> Any:
+        request_history_capture.wait_for_ended_replies()  # a reply the caller already has is listed
         viewer = _viewer(request)
         if isinstance(viewer, JSONResponse):
             return viewer
@@ -271,6 +274,7 @@ def create_request_history_router(
     @router.delete("/gateway/v1/requests")
     @_retry_when_busy
     def delete_all_requests(request: Request) -> Any:
+        request_history_capture.wait_for_ended_replies()  # a reply the caller already has is listed
         viewer = _viewer(request)
         if isinstance(viewer, JSONResponse):
             return viewer
@@ -363,7 +367,7 @@ def create_request_history_router(
         except ValueError:
             return _error(400, "invalid_request", "The body must be a JSON object.")
         person = str(session.subject)
-        return _save_choice(person, body)
+        return await asyncio.to_thread(_save_choice, person, body)
 
     def _delegated_viewer(request: Request) -> content_access.Viewer | JSONResponse:
         auth = request.scope.get("auth_context")
@@ -396,7 +400,7 @@ def create_request_history_router(
             body = await request.json()
         except ValueError:
             return _error(400, "invalid_request", "The body must be a JSON object.")
-        result = _save_choice(viewer.person_id, body)
+        result = await asyncio.to_thread(_save_choice, viewer.person_id, body)
         if isinstance(result, JSONResponse):
             return result
         return JSONResponse(result, headers={"Cache-Control": "no-store"})

@@ -63,6 +63,42 @@ MAX_PENDING_CAPTURES = 32
 _PENDING = threading.BoundedSemaphore(MAX_PENDING_CAPTURES)
 
 
+# Replies whose last byte has gone out and whose record is not written yet, with the monotonic time each ended. A History
+# read waits for them (briefly), so a caller that has a whole reply finds its request listed, and no reply waits for its
+# own write. A read waits at most READ_AFTER_REPLY_WAIT_SECONDS after a reply ended, so an entry that is never settled
+# (a capture driven outside the middleware) costs no read anything once that time has passed.
+_UNWRITTEN: dict[int, float] = {}
+_UNWRITTEN_CHANGED = threading.Condition()
+READ_AFTER_REPLY_WAIT_SECONDS = 2.0
+
+
+def _reply_ended(capture_id: int) -> None:
+    now = time.monotonic()
+    with _UNWRITTEN_CHANGED:
+        for stale in [key for key, ended in _UNWRITTEN.items() if now - ended > 60 * READ_AFTER_REPLY_WAIT_SECONDS]:
+            del _UNWRITTEN[stale]
+        _UNWRITTEN[capture_id] = now
+
+
+def _settled(capture_id: int) -> None:
+    with _UNWRITTEN_CHANGED:
+        _UNWRITTEN.pop(capture_id, None)
+        _UNWRITTEN_CHANGED.notify_all()
+
+
+def wait_for_ended_replies(timeout: float = READ_AFTER_REPLY_WAIT_SECONDS) -> None:
+    """Block until every reply that had ended when this was called has its record settled, or until ``timeout`` after
+    the latest of those replies ended.
+
+    For History reads, which run on worker threads. It returns at once when no recent write is outstanding."""
+    with _UNWRITTEN_CHANGED:
+        now = time.monotonic()
+        waiting = {key: ended for key, ended in _UNWRITTEN.items() if now - ended < timeout}
+        if waiting:
+            remaining = max(waiting.values()) + timeout - now
+            _UNWRITTEN_CHANGED.wait_for(lambda: not waiting.keys() & _UNWRITTEN.keys(), remaining)
+
+
 def is_captured(method: str, path: str) -> bool:
     return method in CAPTURED_METHODS and path.startswith(DATA_PLANE_PREFIXES)
 
@@ -255,7 +291,10 @@ class RequestHistoryMiddleware:
                 slot = request_history_slot.current()
                 receipt_id = slot.receipt_id if slot is not None else None
                 request_history_slot.close_slot(slot_token)
-                await _settle(capture, receipt_id, slot)
+                try:
+                    await _settle(capture, receipt_id, slot)
+                finally:
+                    _settled(id(capture))
 
 
 class _Capture:
@@ -377,6 +416,8 @@ class _Capture:
                                                              budget=self.budget)
             elif message["type"] == "http.response.body" and self.reply is not None:
                 _quietly(self.reply.feed, message.get("body", b""))
+            if message["type"] == "http.response.body" and not message.get("more_body", False):
+                _reply_ended(id(self))  # before the last byte goes out, so no caller can list History ahead of it
             await send(message)
 
         return wrapped
