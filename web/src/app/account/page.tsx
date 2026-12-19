@@ -80,7 +80,7 @@ export default function AccountPage() {
             <AccessSection />
             <PromptsSection />
             <RequestHistorySection />
-            {viewer.admin ? <ManagementKeysSection /> : null}
+            <ManagementKeysSection />
             <SignOutEverywhereSection />
           </>
         )}
