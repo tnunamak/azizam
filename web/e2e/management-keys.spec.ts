@@ -40,7 +40,7 @@ for (const [width, theme] of [
     // The secret is on screen once, and Escape does not drop it.
     const reveal = page.getByRole("dialog", { name: "Your new key" });
     await expect(reveal.getByRole("textbox", { name: "Management key" })).toHaveValue(/\S{20,}/);
-    await expect(reveal).toContainText("You won’t see this key again");
+    await expect(reveal).toContainText("You can’t view it again after closing this step.");
     await page.keyboard.press("Escape");
     await expect(reveal).toBeVisible();
     await expect.poll(() => page.evaluate(noHorizontalScroll)).toBe(true);

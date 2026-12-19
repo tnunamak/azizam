@@ -148,7 +148,7 @@ describe("Management keys on your settings", () => {
     ]);
     expect(within(reveal).getByRole("textbox", { name: "Management key" })).toHaveValue("opk_mgmt_SECRET-VALUE-FOR-TEST");
     expect(within(reveal).getByRole("button", { name: /Copy/ })).toBeVisible();
-    expect(reveal).toHaveTextContent("You won’t see this key again");
+    expect(reveal).toHaveTextContent("You can’t view it again after closing this step.");
 
     await user.click(within(reveal).getByRole("button", { name: "I’ve saved it" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());

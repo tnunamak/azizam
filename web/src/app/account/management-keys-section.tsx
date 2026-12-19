@@ -209,8 +209,7 @@ function MakeKeyDialog({
             <DialogHeader>
               <DialogTitle>Your new key</DialogTitle>
               <DialogDescription>
-                “{made.display_name}” · {accessLabel(made.access)}. You won’t see
-                this key again after this step.
+                “{made.display_name}” · {accessLabel(made.access)}.
               </DialogDescription>
             </DialogHeader>
             <SecretReveal
