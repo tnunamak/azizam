@@ -4999,7 +4999,7 @@ async def _reference_transcript(
             print(failure.log_line("-"), flush=True)
             return
         stt_failure.record_on_receipt(receipt.metadata.setdefault("stt", {}), site, failure)
-        _stt_report(receipt, failure)
+        _stt_report(receipt, failure, site)
 
     try:
         clip = chunked_stt.SttUpload(
@@ -6324,11 +6324,14 @@ _STT_INCIDENT_TARGET = "stt.transcribe"
 _STT_INCIDENT_TASKS: set[asyncio.Task] = set()
 
 
-def _file_stt_incident(request_id: str, failure: stt_failure.Failure) -> None:
-    """Tell the operator, through the problem-report store, about a failure that is a bug (``internal_error``)."""
-    where = " at ".join(str(failure.detail[key]) for key in ("exception", "site") if key in failure.detail) or "an unknown place"
-    summary = (f"An unexpected error ({where}) failed speech-to-text request {request_id} at stage {failure.stage}"
-               + (f", piece {failure.piece} of {failure.pieces}." if failure.piece and failure.pieces else "."))
+def _file_stt_incident(request_id: str, failure: stt_failure.Failure, *, retrying: bool = False) -> None:
+    """Tell the operator, through the problem-report store, about a failure that is a bug (``Failure.is_bug``)."""
+    where = (" at ".join(str(failure.detail[key]) for key in ("exception", "site") if key in failure.detail)
+             or (f"errno {failure.detail['errno']}" if "errno" in failure.detail else "an unknown place"))
+    summary = (f"An unexpected error ({where}) {'hit' if retrying else 'failed'} speech-to-text request {request_id} "
+               f"at stage {failure.stage}"
+               + (f", piece {failure.piece} of {failure.pieces}" if failure.piece and failure.pieces else "")
+               + ("; the piece is being sent again, but the bug remains." if retrying else "."))
 
     async def file() -> None:
         try:
@@ -6359,10 +6362,10 @@ async def drain_stt_incidents() -> None:
         await asyncio.gather(*list(_STT_INCIDENT_TASKS), return_exceptions=True)
 
 
-def _stt_report(receipt: RouteReceipt, failure: stt_failure.Failure) -> None:
-    """The one journal line of a failed request, and an incident when the failure is a bug."""
+def _stt_report(receipt: RouteReceipt, failure: stt_failure.Failure, site: stt_failure.RunSite) -> None:
+    """The one journal line of a failed request, and an incident when the failure is a bug (once per request)."""
     print(failure.log_line(receipt.request_id), flush=True)
-    if failure.cause == "internal_error":
+    if failure.is_bug and site.first_bug():
         _file_stt_incident(receipt.request_id, failure)
 
 
@@ -6402,7 +6405,7 @@ def _stt_fail(
                else stt_failure.make("internal_error", site, stage=stage))
     stt_failure.record_on_receipt(receipt.metadata.setdefault("stt", {}), site, failure)
     response = _stt_with_cause(response, failure)
-    response.stt_outcome = (receipt, failure)  # type: ignore[attr-defined]
+    response.stt_outcome = (receipt, failure, site)  # type: ignore[attr-defined]
     return response
 
 
@@ -6418,7 +6421,7 @@ def _stt_conclude(response: Response) -> Response:
 def _stt_stream_failed(receipt: RouteReceipt, site: stt_failure.RunSite, failure: stt_failure.Failure) -> bytes:
     """A native stream failed after its status line went out: record it, and return the event that ends the stream."""
     stt_failure.record_on_receipt(receipt.metadata.setdefault("stt", {}), site, failure)
-    _stt_report(receipt, failure)
+    _stt_report(receipt, failure, site)
     return failure.sse_event()
 
 
@@ -6542,6 +6545,7 @@ async def _stt_attempt(
             return _policy_denied_response(decision)
     site = stt_failure.RunSite()  # where this request is: its stage, piece, plan and progress
     site.request_id = receipt.request_id
+    site.on_bug = lambda failure: _file_stt_incident(receipt.request_id, failure, retrying=True)
     unavailable = None if model_unpeeked else (await asyncio.to_thread(_service_availability_response, execution.service_id, service_label=execution.service_id))
     if unavailable is not None:
         return await _stt_terminal_response(
@@ -6781,7 +6785,7 @@ async def _stt_attempt(
                             cancelled = True
                             failure = stt_failure.make("cancelled", site)
                             stt_failure.record_on_receipt(receipt.metadata.setdefault("stt", {}), site, failure)
-                            _stt_report(receipt, failure)
+                            _stt_report(receipt, failure, site)
                         signal_cancellation()
 
                     try:

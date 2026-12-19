@@ -519,3 +519,35 @@ def test_cancelling_a_speech_stream_during_its_exit_grace_kills_the_encoder_and_
     assert len(children) == 1
     assert killed == [children[0].pid]
     assert all(pipe.closed for pipe in _pipes(children[0]))
+
+
+def test_a_start_cancelled_while_its_spawn_is_queued_never_forks_the_child(monkeypatch):
+    """Every spawn worker is busy, so the start waits in the queue; cancelled there, its child is never made."""
+    spawned_argv = []
+    real_popen = subprocess.Popen
+
+    class RecordingPopen(real_popen):
+        def __init__(self, args, *rest, **kwargs):
+            spawned_argv.append(list(args))
+            super().__init__(args, *rest, **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", RecordingPopen)
+    release = threading.Event()
+    workers = off_loop_spawn._SPAWN_POOL._max_workers
+    busy = [off_loop_spawn._SPAWN_POOL.submit(release.wait, 10) for _ in range(workers)]
+
+    async def scenario():
+        task = asyncio.ensure_future(off_loop_spawn.start(["true", "queued-spawn"]))
+        await asyncio.sleep(0.05)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    try:
+        asyncio.run(scenario())
+    finally:
+        release.set()
+    for future in busy:
+        future.result(10)
+    time.sleep(0.1)  # a spawn still queued would run now that the workers are free
+    assert ["true", "queued-spawn"] not in spawned_argv

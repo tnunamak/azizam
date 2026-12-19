@@ -19,7 +19,7 @@ import re
 import signal as _signal
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterator, Mapping
+from typing import Any, Callable, Iterator, Mapping
 
 import httpx
 import yaml
@@ -165,7 +165,7 @@ class RunSite:
     ``seconds_done`` count the pieces whose reply was accepted.
     """
 
-    __slots__ = ("stage", "piece", "pieces", "target_s", "total_s", "pieces_done", "seconds_done", "retries", "memory_waits_s", "request_id")
+    __slots__ = ("stage", "piece", "pieces", "target_s", "total_s", "pieces_done", "seconds_done", "retries", "memory_waits_s", "request_id", "on_bug", "bug_reported")
 
     def __init__(self) -> None:
         self.stage = "receive"
@@ -178,6 +178,8 @@ class RunSite:
         self.retries = 0  # parts sent again after a failure that was safe to send again, over the whole request
         self.memory_waits_s = 0.0  # seconds spent waiting between parts for the server to have memory again
         self.request_id: str | None = None  # names the request in the journal line of a part sent again
+        self.on_bug: Callable[["Failure"], None] | None = None  # tells the operator of a bug a part sent again hid
+        self.bug_reported = False
 
     def at(self, stage: str, piece: int | None = None) -> None:
         if stage not in STAGES:
@@ -200,6 +202,13 @@ class RunSite:
         """Count one part sent again (``attempt`` is the try that is about to start) and say so in the journal."""
         self.retries += 1
         print(failure.retry_log_line(self.request_id or "-", attempt), flush=True)
+        if failure.is_bug and self.on_bug is not None and self.first_bug():
+            self.on_bug(failure)  # the part may recover, but the bug that failed it is still there
+
+    def first_bug(self) -> bool:
+        """True the first time this request meets a bug: the operator gets one incident per request."""
+        first, self.bug_reported = not self.bug_reported, True
+        return first
 
     def waited_for_memory(self, seconds: float) -> None:
         """Count ``seconds`` spent waiting for memory and say so in the journal."""
@@ -263,6 +272,12 @@ class Failure:
     pieces: int | None
     retryable: bool
     detail: Mapping[str, Any]
+
+    @property
+    def is_bug(self) -> bool:
+        """A failure the operator must hear of: an unknown error, or a file handle closed under the gateway (a stray
+        close of a descriptor, which can break any other write in the process; it crashed the gateway on 12-18)."""
+        return self.cause == "internal_error" or self.detail.get("errno") in _CLOSED_UNDER_US
 
     def receipt_record(self) -> dict[str, Any]:
         return {**self.body_fields(), "detail": dict(self.detail)}
@@ -393,6 +408,7 @@ class StreamEvents:
 
 # File errors that sending the same piece again (its file reopened) is known to recover from.
 _REOPEN_RECOVERS = frozenset({_errno.EBADF})
+_CLOSED_UNDER_US = frozenset(errno_name(code) for code in _REOPEN_RECOVERS)
 def describe(error: BaseException, *, stage: str | None = None) -> Described:
     """The cause of ``error``: its own when it carries one, else what its kind says, else ``internal_error``."""
     cause = getattr(error, "cause", None)

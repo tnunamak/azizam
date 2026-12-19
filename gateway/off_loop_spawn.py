@@ -89,7 +89,8 @@ async def start(argv: Sequence[str], **kwargs: Any) -> Child:
     try:
         popen = await asyncio.shield(asyncio.wrap_future(spawned, loop=loop))
     except asyncio.CancelledError:
-        spawned.add_done_callback(_discard_child_of_cancelled_start)
+        if not spawned.cancel():  # a spawn still queued is dropped; one already running is discarded when it ends
+            spawned.add_done_callback(_discard_child_of_cancelled_start)
         raise
     held: list[tuple[Any, Callable[[], None]]] = []  # each pipe the loop took, with how to let it go
     try:
@@ -104,7 +105,10 @@ async def start(argv: Sequence[str], **kwargs: Any) -> Child:
         for pipe in (popen.stdin, popen.stdout, popen.stderr):  # one that the loop did not take
             if pipe is not None and id(pipe) not in taken and not pipe.closed:
                 pipe.close()
-        _SPAWN_POOL.submit(_kill_and_reap, popen)
+        try:
+            _SPAWN_POOL.submit(_kill_and_reap, popen)
+        except RuntimeError:  # the pool is shut down: the interpreter is exiting
+            _kill_and_reap(popen)
         raise
 
 
