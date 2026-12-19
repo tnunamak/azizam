@@ -284,7 +284,7 @@ owner-bearer**, **45 session-only**, **2 session-view**, **16 browser/public**; 
 FastAPI dependency lists are empty on these routes. Auth is an imperative
 handler call or injected callback, shown below. `owner-bearer` rejects app keys
 and member sessions; browser entry points can deny members by redirecting to `/`. `session-only` requires a cookie and rejects a standalone
-owner/app bearer key. `session-view` permits an unauthenticated snapshot.
+owner/app bearer key. `session-view` permits an unauthenticated snapshot. On `/me/api`, `session-only` means no owner key and no App key: a person's own **management key** (made in the browser, `docs/design/HEADLESS_MANAGEMENT_KEYS.md`) acts as that person on every `/me/api` route except the few that tests/test_management_key_coverage.py lists with a reason (a key never makes a key, and never reads or ends a browser sign-in).
 `browser/public` covers sign-in, first-run, redirect and health contracts;
 headers alone do not turn them into owner API operations. Routes outside these
 namespaces are explicitly listed in `tests/fixtures/headless_non_control_routes.json`;

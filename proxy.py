@@ -301,6 +301,7 @@ from gateway.user_runtime import (
     UserPortalError,
     build_user_activity_snapshot,
     build_user_portal_snapshot,
+    session_for_management_key,
     session_view_key_problem,
     create_user_app,
     delete_user_app,
@@ -16826,14 +16827,14 @@ _LIBRARY_ASSET_DELETER = me_media.conservative_asset_deleter(
 )
 
 app.include_router(me_adapters.create_me_adapters_router(
-    session_provider=lambda request: _oidc_session_from_request(request),
+    session_provider=lambda request: _person_session_from_request(request),
     mutation_validator=lambda request, session: _require_user_action_header(request, session),
     rules=_adapter_rules, engine_local=_adapter_engine_local, store=_store_adapter_upload,
     used_bytes=ADAPTER_LIBRARY.used_bytes))
 
 app.include_router(
     me_media.create_me_media_router(
-        session_provider=lambda request: _oidc_session_from_request(request),
+        session_provider=lambda request: _person_session_from_request(request),
         mutation_validator=lambda request, session: _require_user_action_header(request, session),
         signed_url_builder=lambda request, asset_id, mode: build_signed_asset_url(request, asset_id, mode),
         asset_deleter=_LIBRARY_ASSET_DELETER,
@@ -16845,7 +16846,7 @@ app.include_router(
 
 app.include_router(
     request_history_api.create_request_history_router(
-        session_provider=lambda request: _oidc_session_from_request(request),
+        session_provider=lambda request: _person_session_from_request(request),
         mutation_validator=lambda request, session: _require_user_action_header(request, session),
         admin_path=lambda: ADMIN_STORE.path,
         media_path=lambda: media_jobs.DB_PATH,
@@ -16854,7 +16855,7 @@ app.include_router(
 
 app.include_router(
     me_prompt_memory.create_me_prompt_memory_router(
-        session_provider=lambda request: _oidc_session_from_request(request),
+        session_provider=lambda request: _person_session_from_request(request),
         mutation_validator=lambda request, session: _require_user_action_header(request, session),
         household_provider=lambda: prompt_memory_settings(ADMIN_DB_PATH),
         on_person_prompt_purge=lambda person_id: _purge_person_prompt_memory(person_id),
@@ -16928,7 +16929,7 @@ def _avatar_picture_work_busy() -> bool:
 
 app.include_router(
     me_avatar.create_me_avatar_router(
-        session_provider=lambda request: _oidc_session_from_request(request),
+        session_provider=lambda request: _person_session_from_request(request),
         mutation_validator=lambda request, session: _require_user_action_header(request, session),
         admin_db_path=lambda: ADMIN_STORE.path,
         generation=me_avatar.AvatarGeneration(
@@ -17143,6 +17144,7 @@ MCP_OAUTH = mcp_oauth.McpOAuth(mcp_oauth.McpOAuthDeps(
     person=_mcp_oauth_person,
     check_action=lambda request, session: _require_user_action_header(request, session),
     require_recent_sign_in=lambda request, session: _mcp_require_recent_sign_in(request, session),
+    person_session=lambda request: _person_session_from_request(request),
     person_can_connect=_mcp_person_can_connect,
     plan=_mcp_plan,
     client_ip=lambda request: str(resolve_real_client_ip(request) or ""),
@@ -18345,7 +18347,36 @@ def _csrf_token_for_oidc_session(session) -> str:
         return ""
 
 
+def _management_key_session_from_request(request: Request):
+    """The person a bearer management key stands for, or None (no bearer, an App key, an ended key)."""
+    token = _authorization_bearer(request)
+    if not token:
+        return None
+    return session_for_management_key(token, path=ADMIN_STORE.path)
+
+
+def _person_session_from_request(request: Request):
+    """The person this request acts as: the signed-in browser session, else a live management key.
+
+    A browser session wins when both are sent. Routes a key may not use read ``_oidc_session_from_request``
+    (or ``_require_browser_session``) instead; ``tests/test_management_key_coverage.py`` lists them.
+    """
+    return _oidc_session_from_request(request) or _management_key_session_from_request(request)
+
+
 def _require_user_session(request: Request):
+    session = _person_session_from_request(request)
+    if session is None:
+        raise UserPortalError(
+            "login_required",
+            "Sign in before managing account keys",
+            status_code=401,
+        )
+    return session
+
+
+def _require_browser_session(request: Request):
+    """The browser sign-in only: a route that must never be reached by key (its own page, a sign-in, a key mint)."""
     session = _oidc_session_from_request(request)
     if session is None:
         raise UserPortalError(
@@ -18369,7 +18400,13 @@ def _confirms_administrators(body: Any) -> bool:
 
 
 def _require_user_action_header(request: Request, session) -> JSONResponse | None:
-    # Only session-authenticated writes reach this validator; explicit bearer credentials bypass it.
+    # A person acting by management key sent no cookie, so there is nothing a page on another site could ride on:
+    # no origin or CSRF check. A read key still may not write.
+    if getattr(session, "key_access", None):
+        if session.key_access == "read" and request.method not in {"GET", "HEAD", "OPTIONS"}:
+            return _user_action_response_error(UserPortalError(
+                "read_only_key", "This management key can only read.", status_code=403))
+        return None
     if request.method not in {"GET", "HEAD", "OPTIONS"} and not browser_origin.sent_from_this_gateway(
         request, _pinned_base_url(ADMIN_AUTH)
     ):
@@ -19019,6 +19056,8 @@ async def _step_up_gate(request: Request, call_next):
 
 
 def _mcp_require_recent_sign_in(request: Request, session) -> Response | None:
+    if getattr(session, "key_access", None):
+        return None  # a key is its own proof (gateway/step_up.py)
     try:
         step_up.require_recent(
             authenticated_at=session.last_authenticated, subject=session.subject, window_seconds=_step_up_window())
@@ -19267,7 +19306,7 @@ async def _models_catalog_health_evidence(
 
 
 async def _user_models_catalog_payload(request: Request) -> dict[str, Any]:
-    session = (await asyncio.to_thread(_oidc_session_from_request, request))
+    session = (await asyncio.to_thread(_person_session_from_request, request))
     if session is None:
         raise UserPortalError(
             "not_authenticated",
@@ -19475,7 +19514,7 @@ app.include_router(create_models_catalog_router(_user_models_catalog_payload))
 
 
 async def _user_workflows_catalog_payload(request: Request) -> dict[str, Any]:
-    session = (await asyncio.to_thread(_oidc_session_from_request, request))
+    session = (await asyncio.to_thread(_person_session_from_request, request))
     if session is None:
         raise UserPortalError(
             "not_authenticated",
@@ -19566,7 +19605,7 @@ async def user_portal_activity(request: Request):
     unauthenticated request returns an empty (unauthenticated) snapshot rather
     than leaking anyone's activity.
     """
-    session = (await asyncio.to_thread(_oidc_session_from_request, request))
+    session = (await asyncio.to_thread(_person_session_from_request, request))
     try:
         limit = int(request.query_params.get("limit") or 0) or None
     except (TypeError, ValueError):
@@ -19597,7 +19636,7 @@ async def user_portal_receipt_detail(request_id: str, request: Request):
     "why did this call fail" URL. Ownership is verified server-side; a receipt
     the caller doesn't own is reported as not found, never 403.
     """
-    session = (await asyncio.to_thread(_oidc_session_from_request, request))
+    session = (await asyncio.to_thread(_person_session_from_request, request))
     try:
         receipt = await asyncio.to_thread(
             get_user_receipt,
@@ -19748,10 +19787,13 @@ async def user_portal_list_management_keys(request: Request):
 
 @app.post("/me/api/management-keys", include_in_schema=False)
 async def user_portal_mint_management_key(request: Request):
-    """Make a key that acts as the signed-in person. A browser sign-in only: this route never reads a bearer key."""
+    """Make a key that acts as the signed-in person. A browser sign-in only: a key never makes a key."""
     try:
-        session = (await asyncio.to_thread(_require_user_session, request))
+        session = (await asyncio.to_thread(_require_browser_session, request))
     except UserPortalError as exc:
+        if _authorization_bearer(request):
+            return _user_action_response_error(UserPortalError(
+                "key_cannot_make_keys", "A key cannot make a key; make it from a signed-in browser.", status_code=403))
         return _user_action_response_error(exc)
     header_error = _require_user_action_header(request, session)
     if header_error is not None:
@@ -19934,7 +19976,7 @@ async def user_portal_replace_key(credential_id: str, request: Request):
 async def user_portal_try_key(request: Request):
     """Reuse or mint the Try page's key for this sign-in session."""
     try:
-        session = (await asyncio.to_thread(_require_user_session, request))
+        session = (await asyncio.to_thread(_require_browser_session, request))
     except UserPortalError as exc:
         return _user_action_response_error(exc)
     header_error = _require_user_action_header(request, session)

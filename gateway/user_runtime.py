@@ -22,13 +22,14 @@ from collections import deque
 from collections.abc import Callable, Iterator
 from functools import lru_cache
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from gateway import admin_store, avatars, provider_connections, retention, session_guard, session_policy, trusted_addresses
+from gateway import accounts, admin_store, avatars, provider_connections, retention, session_guard, session_policy, trusted_addresses
 from gateway import receipt_store
 from gateway.content_access import Own, ReceiptRecord, Viewer, decide
 from gateway import content_makers
@@ -36,7 +37,7 @@ from gateway.receipt_context import person_label, receipt_context
 from gateway.admin_oidc import AdminSession
 from gateway.admin_api import AdminContext
 from gateway.admin_runtime import (
-    ADMIN_CONTROL_ROLES, MANAGEMENT_KEY_ACCESS, AdminSQLiteStore, app_key_prompt_memory, generate_admin_api_key,
+    MANAGEMENT_KEY_ACCESS, AdminSQLiteStore, app_key_prompt_memory, generate_admin_api_key,
     generate_app_api_key,
 )
 from gateway.access_plans import CategoryLabels
@@ -1341,6 +1342,46 @@ MANAGEMENT_KEY_DEFAULT_DAYS = 90
 MANAGEMENT_KEY_MAX_DAYS = 366
 
 
+@dataclass(frozen=True)
+class KeySession(AdminSession):
+    """A person acting by management key: the same person a browser session names, with no browser sign-in.
+
+    ``BrowserSession.of`` gives None for it (no sign-in to check), the way an admin key writes. ``key_access``
+    is "manage" or "read"; a read key may only read (``proxy._require_user_action_header``).
+    """
+
+    key_access: str = "manage"
+    credential_id: str = ""
+
+
+def session_for_management_key(token: str, *, now: int | None = None, path: Path = admin_store.DB_PATH) -> KeySession | None:
+    """The person a live management key stands for, or None for anything else (an App key, an ended key, a
+    key whose person is disabled or gone). The key's own expiry and revocation are checked here, every time."""
+    if not token:
+        return None
+    credential = admin_store.find_credential_by_hash(hash_api_key(token), path=path)
+    ts = int(time.time()) if now is None else int(now)
+    if credential is None or credential.get("subject_kind") != "user" or not _credential_active(credential):
+        return None
+    if credential.get("expires_at") is not None and int(credential["expires_at"]) <= ts:
+        return None
+    scopes = credential.get("scopes") or ()
+    access = next((level for level in MANAGEMENT_KEY_ACCESS if level in scopes), None)
+    user = admin_store.get_user(str(credential["subject_id"]), path=path)
+    if access is None or user is None:
+        return None
+    state = accounts.access(str(user["id"]), path=path)
+    if state and (state["disabled_at"] is not None or state["removed_at"] is not None):
+        return None
+    expires_at = credential.get("expires_at")
+    return KeySession(
+        subject=str(user["id"]), email=str(user.get("email") or ""), role="none",
+        issued_at=float(credential.get("created_at") or ts),
+        expires_at=float(expires_at) if expires_at is not None else float(ts + 3600),
+        key_access=access, credential_id=str(credential["id"]),
+    )
+
+
 def _management_key_view(record: Mapping[str, Any]) -> dict[str, Any]:
     out = _sanitize_credential(record)
     scopes = record.get("scopes") or []
@@ -1360,8 +1401,8 @@ def mint_management_key(
     """Make a key that acts as the signed-in person on the management API, within ``access``.
 
     Always for the signed-in person (the route takes no person id). Only a browser sign-in reaches this: the
-    route reads the cookie, never a bearer key, so a key never makes a key. The key needs a control role
-    while the management API is the only place it works; it stops when the person loses that role.
+    route reads the cookie, never a bearer key, so a key never makes a key. Any person may make one: on
+    ``/me/api`` it acts as them, and on ``/admin/api`` it is as strong as the roles the person holds right now.
     """
     user = _user_from_session(session, path=path)
     person_id = str(user["id"])
@@ -1374,9 +1415,6 @@ def mint_management_key(
     if isinstance(days, bool) or not isinstance(days, int) or not 1 <= days <= MANAGEMENT_KEY_MAX_DAYS:
         raise UserPortalError("invalid_management_key",
                               f"A key lasts between 1 and {MANAGEMENT_KEY_MAX_DAYS} days.", status_code=400)
-    if not ADMIN_CONTROL_ROLES & admin_store.effective_admin_roles("user", person_id, path=path):
-        raise UserPortalError("management_key_needs_admin",
-                              "Management keys are for administrators for now.", status_code=403)
     ts = int(time.time()) if now is None else int(now)
     api_key = generate_admin_api_key()
     try:
