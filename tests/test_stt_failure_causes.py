@@ -410,13 +410,14 @@ def test_a_closed_file_under_the_third_piece_is_a_file_cause_at_send_that_can_be
 
 def test_a_closed_file_that_sending_again_cures_still_tells_the_operator(rig):
     """The retry hides a stray close from the person; the operator still hears of it, once."""
-    closes = []
+    real_open, opened = Path.open, []
 
-    def close_once(handle):
-        if not closes:
-            closes.append(handle)
-            os.close(handle.fileno())
-    with patch.object(Path, "open", _open_with_a_broken_piece("segment-002.wav", close_once)):
+    def opener(self, *args, **kwargs):  # the first try's handle reads as closed; the try after it reads the file
+        if self.name == "segment-002.wav" and "b" in (args[0] if args else "") and not opened:
+            opened.append(self)
+            return _BrokenFile(errno.EBADF)
+        return real_open(self, *args, **kwargs)
+    with patch.object(Path, "open", opener):
         response, _receipt = call(rig)
     assert response.status_code == 200, response.content
     [incident] = rig.incidents
