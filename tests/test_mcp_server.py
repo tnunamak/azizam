@@ -1569,6 +1569,55 @@ def test_mcp_transcription_refuses_paths_urls_and_partial_ids_before_dispatch(en
     assert not env.core.calls and not env.core.read_calls
 
 
+AUDIO = b"ID3" + b"\x00" * 20
+
+
+def _audio_fetcher(seen, *, refuse=None):
+    async def fetch(request, auth, url):
+        seen.append(url)
+        if refuse:
+            raise refuse
+        return AUDIO, "audio/mpeg"
+    return fetch
+
+
+def test_mcp_transcription_fetches_a_public_url_through_the_safe_fetcher():
+    seen = []
+    env = _build_env(CATALOG, fetch_url=_audio_fetcher(seen))
+    env.core.routes[("POST", "/v1/audio/transcriptions")] = httpx.Response(200, json={"text": "from url"})
+    result = call(env, "run", {"target": "transcription", "inputs": {"file": "https://example.com/talk.mp3"}})
+    assert not result.get("isError"), result
+    assert seen == ["https://example.com/talk.mp3"] and not env.core.read_calls
+    assert env.core.calls[-1][2]["files"] == [("file", ("input.mp3", AUDIO, "audio/mpeg"))]
+
+
+@pytest.mark.parametrize("value", ["ftp://example.com/a.mp3", "file:///tmp/a.mp3", "/tmp/a.mp3"])
+def test_mcp_transcription_refuses_non_http_values_even_with_a_fetcher(value):
+    seen = []
+    env = _build_env(CATALOG, fetch_url=_audio_fetcher(seen))
+    result = call(env, "run", {"target": "transcription", "inputs": {"file": value}})
+    assert result["isError"] and not seen and not env.core.calls
+
+
+def test_mcp_transcription_names_the_input_when_the_fetcher_refuses_the_url():
+    from gateway import media_fetch
+    err = media_fetch.MediaFetchError("media URL resolves to a blocked network address")
+    env = _build_env(CATALOG, fetch_url=_audio_fetcher([], refuse=err))
+    result = call(env, "run", {"target": "transcription", "inputs": {"file": "http://internal.example/a.mp3"}})
+    assert result["isError"] and "'file'" in result["structuredContent"]["error"]
+    assert "blocked network" not in result["structuredContent"]["error"] and not env.core.calls
+
+
+def test_mcp_transcription_asset_id_still_reads_the_asset_not_the_fetcher():
+    seen = []
+    env = _build_env(CATALOG, fetch_url=_audio_fetcher(seen))
+    asset_id = "aud_" + "a" * 64
+    env.core.assets[asset_id] = AUDIO
+    env.core.routes[("POST", "/v1/audio/transcriptions")] = httpx.Response(200, json={"text": "x"})
+    result = call(env, "run", {"target": "transcription", "inputs": {"file": asset_id}})
+    assert not result.get("isError") and seen == [] and env.core.read_calls[-1][0] == asset_id
+
+
 @pytest.mark.parametrize("asset_id", ["aud_" + "b" * 64, "aud_" + "c" * 64])
 def test_mcp_transcription_missing_or_foreign_asset_is_refused_before_dispatch(env, asset_id):
     # The owner-scoped read contract returns None for either absence or foreign ownership.
