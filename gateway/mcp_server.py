@@ -42,7 +42,7 @@ the core cannot do returns an explicit tool error.
 """
 from __future__ import annotations
 
-from gateway import capability_ids, off_loop_spawn, run_tag
+from gateway import capability_ids, media_fetch, off_loop_spawn, run_tag
 from gateway.media_jobs import ERROR_FIELDS, PHASE_FIELDS, is_terminal
 
 import asyncio
@@ -62,6 +62,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
+import httpx
 import yaml
 from typing import Any, Awaitable, Callable, Mapping
 from urllib.parse import quote, urlsplit
@@ -319,7 +320,7 @@ def _mcp_operation_body(descriptor: McpTarget, inputs: Mapping[str, Any], model:
 
 async def _mcp_file(deps: McpDeps, request: Request, auth: Any, value: Any,
                     spec: Mapping[str, Any]) -> tuple[str, bytes, str]:
-    """Resolve only an owned full asset ID or bounded inline data, never a path/URL."""
+    """Resolve an owned full asset ID, bounded inline data, or (when the gateway wires a fetcher) a public http(s) URL; never a path."""
     maximum = spec["max_bytes"]
     if not isinstance(value, str):
         raise CallError("file must be an owned asset id or a bounded data URI")
@@ -340,8 +341,19 @@ async def _mcp_file(deps: McpDeps, request: Request, auth: Any, value: Any,
         except (binascii.Error, ValueError):
             raise CallError("file contains invalid base64") from None
         hint = match[1]
+    elif deps.fetch_url is not None and value.lower().startswith(("http://", "https://")):
+        try:
+            raw, fetched_type = await deps.fetch_url(request, auth, value)
+        except (media_fetch.MediaFetchError, httpx.HTTPError, OSError):
+            raise CallError(
+                f"input {spec['field']!r}: the URL could not be fetched; it must be a public http(s) address "
+                "that answers with a file of a supported type within the size limit"
+            ) from None
+        hint = fetched_type if str(fetched_type).startswith(spec["media_prefix"]) else ""
     else:
-        raise CallError("file must be an owned asset id or a bounded data URI; paths and URLs are not accepted")
+        raise CallError("file must be an owned asset id or a bounded data URI"
+                        + ("; public http(s) URLs are also accepted" if deps.fetch_url is not None else "")
+                        + "; local paths are not accepted")
     if not isinstance(raw, bytes) or not raw or len(raw) > maximum:
         raise CallError("file is empty or exceeds the byte limit")
     media_type, suffix = sniff(raw, hint)
