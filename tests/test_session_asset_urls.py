@@ -2,6 +2,7 @@
 import hashlib
 import importlib.util
 import json
+import sys
 import time
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
@@ -329,12 +330,14 @@ def test_renewed_cookie_mints_urls_with_its_renewed_lifetime(media, monkeypatch)
     assert media.client().get(url).status_code == 200
 
 
-def test_session_view_id_survives_module_restart_with_persistent_secret(media):
+def test_session_view_id_survives_module_restart_with_persistent_secret(media, monkeypatch):
     client = owner_client(media)
     session = cookie_session(client)
     before = user_runtime.build_user_portal_snapshot(session, path=media.path)["session_view_id"]
     spec = importlib.util.spec_from_file_location("restarted_user_runtime", user_runtime.__file__)
     restarted = importlib.util.module_from_spec(spec)
+    # A module with a dataclass must be in sys.modules while it runs (dataclasses reads it for string annotations).
+    monkeypatch.setitem(sys.modules, spec.name, restarted)
     spec.loader.exec_module(restarted)
     assert restarted.build_user_portal_snapshot(session, path=media.path)["session_view_id"] == before
     other = cookie_session(owner_client(media))

@@ -14,7 +14,7 @@ import httpx
 import pytest
 
 from gateway import (
-    prompt_memory, stt_measurement, stt_samples, video_inputs,
+    prompt_memory, stt_failure, stt_measurement, stt_samples, video_inputs,
     video_job_records, voice_audio,
 )
 from gateway.stt_samples import Licence, Rights, SampleSpec, Source
@@ -271,6 +271,7 @@ def test_chunked_stt_ffmpeg_output_exists_private_before_execution(monkeypatch, 
     run = SimpleNamespace(
         execution=execution, workspace=workspace, cleanup=cleanup, resource_lease=None,
         cancellation_waiters=(), deadline_at=9999999999, on_cancel=lambda: None,
+        site=stt_failure.RunSite(),
     )
     seen = {}
 

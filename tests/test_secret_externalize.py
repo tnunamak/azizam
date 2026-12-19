@@ -38,6 +38,7 @@ def _schema15_expected_registry(registry: dict) -> dict:
     expected["services"]["stt-nemotron"]["config"]["chunking"].update(
         native_long_audio_offline=False,
         native_long_audio_streaming=True,
+        max_segment_seconds=360,  # step nemotron-segment-limit-v1: the engine's 6-minute part limit, as data
     )
     for service_id, seed in (("stt", 120), ("stt-canary", 40), ("stt-nemotron", 30)):
         chunking = expected["services"][service_id]["config"]["chunking"]

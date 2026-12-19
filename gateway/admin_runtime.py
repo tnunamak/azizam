@@ -2407,7 +2407,7 @@ class AdminAuthenticator:
                 raise AdminAuthError("this management key can only read", status_code=status.HTTP_403_FORBIDDEN,
                                      code="read_only_key")
             label = f"{label or credential['subject_id']} · key {credential.get('display_name') or credential.get('prefix')}"
-        _touch_key_last_used(str(credential["id"]), path=self.store.path)
+            _touch_key_last_used(str(credential["id"]), path=self.store.path)
         return AdminContext(
             subject=str(credential["subject_id"]),
             actor_kind=str(credential["subject_kind"]),
