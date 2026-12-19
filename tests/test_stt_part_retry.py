@@ -133,7 +133,7 @@ class PartRetryTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual([part for part, _ in post.calls].count(4), 1)  # the seventh was not sent
 
     async def test_a_priced_engine_is_not_sent_a_part_again_after_the_audio_went_out(self):
-        for record in ({"cost_class": "paid-remote"}, {"remote_provider": True}, {"host": "192.168.1.50"}):
+        for record in ({"cost_class": "paid-remote"}, {"remote_provider": True}, {"host": "198.51.100.50"}):
             with self.subTest(record=record), tempfile.TemporaryDirectory() as temp_dir:
                 root = Path(temp_dir)
                 post = _scripted({3: [_lost()]})
@@ -319,8 +319,8 @@ class PricedSignalTests(unittest.TestCase):
             expected = (
                 ({}, False),  # an address on this machine
                 ({"cost_class": "free-local"}, False),
-                ({"host": "192.168.1.50"}, True),  # a LAN host proves nothing about cost
-                ({"host": "192.168.1.50", "cost_class": "free-local"}, False),
+                ({"host": "198.51.100.50"}, True),  # a LAN host proves nothing about cost
+                ({"host": "198.51.100.50", "cost_class": "free-local"}, False),
                 ({"host": "api.example.test"}, True),
                 ({"cost_class": "paid-remote"}, True),
                 ({"provider_type": "cloud"}, True),

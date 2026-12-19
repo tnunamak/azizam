@@ -69,7 +69,7 @@ def test_detail_keeps_only_the_named_safe_facts():
     detail = stt_failure.safe_detail({
         "errno": "EBADF", "exit_code": 1, "signal": "SIGKILL", "status": 503, "exception": "ValueError",
         "site": "chunked_stt.py:212", "reason": "split_failed",
-        "path": "/home/me/secret.wav", "note": "free text",
+        "path": "/var/lib/app/secret.wav", "note": "free text",
     })
     assert set(detail) == {"errno", "exit_code", "signal", "status", "exception", "site", "reason"}
     for bad in ({"errno": "bad errno"}, {"exit_code": 256}, {"exit_code": True}, {"signal": "kill"}, {"status": 99},

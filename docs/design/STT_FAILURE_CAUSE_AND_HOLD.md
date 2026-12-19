@@ -1,9 +1,9 @@
 # Long transcriptions: say why they failed, and never lose the audio
 
 Status: DESIGN, not built. Owner: thread 1f333961 (owns the long-audio STT seam).
-Trigger: Tim's 17.5-minute OpenWhispr dictation on 2026-12-01 (request
+Trigger: The owner's 17.5-minute OpenWhispr dictation on 2026-12-01 (request
 `req_d5bb3ba1301d4a44a0a3eb4e77a35163`) failed after 3.4 s. Nothing said why,
-and the audio was gone 3 s later. Tim recovered the first 8:47 from a memory
+and the audio was gone 3 s later. The owner recovered the first 8:47 from a memory
 dump. The rest is lost.
 
 ## 0. In product words
@@ -308,7 +308,7 @@ It is a new retention kind, `failed_upload`, under the one contract in
   grants the App exception only to request history. `retention.write`
   routes unknown kinds through conversation logic today, so the kind gets
   its own capture and deletion paths.
-- **Default: Tim's decision (section 8).** My recommendation is on, 7
+- **Default: the owner's decision (section 8).** My recommendation is on, 7
   days, for the maker's own recordings: a failure the person never asked for
   should not cost them their recording. The reviewer recommends off until a
   member opts in to keeping audio, because no kind keeps audio today. Both
@@ -486,7 +486,7 @@ Live (once, to confirm, after the hermetic suite passes): replay the
 recovered 8:47 part through the deployed gateway with the engine stopped
 mid-run, and check retry, cause, hold and run-again end to end.
 
-## 8. Decisions for Tim
+## 8. Decisions for the owner
 
 1. **Default for the failure hold:** on, 7 days, maker-only (my
    recommendation), or off until a member turns it on (the reviewer's).
