@@ -4047,6 +4047,20 @@ def acting_key_scope():
         _ACTING_KEY.reset(token)
 
 
+class ActingKeyMiddleware:
+    """ASGI middleware: open ``acting_key_scope`` for each request, until its whole response is sent."""
+
+    def __init__(self, app) -> None:
+        self.app = app
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        with acting_key_scope():
+            await self.app(scope, receive, send)
+
+
 def note_acting_key(person_id: str, label: str, credential_id: str) -> None:
     """Record that this request acts as ``person_id`` by a management key (a no-op outside a request scope)."""
     box = _ACTING_KEY.get()

@@ -19047,13 +19047,6 @@ async def _account_session_revocation(request: Request, call_next):
 
 
 @app.middleware("http")
-async def _acting_key_audit_scope(request: Request, call_next):
-    """Let audit rows written by a management key name the key (gateway.admin_store.acting_key_scope)."""
-    with admin_store.acting_key_scope():
-        return await call_next(request)
-
-
-@app.middleware("http")
 async def _step_up_gate(request: Request, call_next):
     """Ask a browser session to prove itself again before a risky action (gateway.step_up)."""
     # The path the router will match (scope), not request.url: a Host header can reshape the URL.
@@ -38574,6 +38567,8 @@ from gateway.browser_cache import BrowserCacheMiddleware
 app.add_middleware(BrowserCacheMiddleware)
 # Bind the current config snapshot to each request at its start (docs/design/CONFIG_HOMES.md, 5.2).
 app.add_middleware(config_runtime.SnapshotMiddleware, current=runtime)
+# Let audit rows written by a management key name the key (gateway.admin_store.acting_key_scope).
+app.add_middleware(admin_store.ActingKeyMiddleware)
 # A malformed Host would let request.url.path differ from the routed path, so it is refused before any check reads it.
 from gateway.host_header import HostHeaderMiddleware
 app.add_middleware(HostHeaderMiddleware)
