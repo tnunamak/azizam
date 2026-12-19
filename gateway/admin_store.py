@@ -37,6 +37,7 @@ from gateway.compat import get_env
 from gateway.receipt_context import person_label
 from gateway.sqlite_startup import check_quarantine_pending, connect, store_startup
 
+import contextvars
 import json
 import os
 import secrets
@@ -4025,6 +4026,34 @@ def record_audit(
     return _audit_row_to_dict(row)
 
 
+class _ActingKey:
+    """The management key a request acts by, if any (one per request; see ``acting_key_scope``)."""
+    person_id: str | None = None
+    label: str | None = None
+    credential_id: str | None = None
+
+
+_ACTING_KEY: contextvars.ContextVar[_ActingKey | None] = contextvars.ContextVar("acting_key", default=None)
+
+
+@contextmanager
+def acting_key_scope():
+    """Open a request's scope. The box is shared with the threads the request spawns, so a key accepted
+    anywhere in it is seen by every audit row written later in the same request."""
+    token = _ACTING_KEY.set(_ActingKey())
+    try:
+        yield
+    finally:
+        _ACTING_KEY.reset(token)
+
+
+def note_acting_key(person_id: str, label: str, credential_id: str) -> None:
+    """Record that this request acts as ``person_id`` by a management key (a no-op outside a request scope)."""
+    box = _ACTING_KEY.get()
+    if box is not None:
+        box.person_id, box.label, box.credential_id = person_id, label, credential_id
+
+
 def _record_audit_in_transaction(
     conn: sqlite3.Connection,
     action: str,
@@ -4041,6 +4070,11 @@ def _record_audit_in_transaction(
     if not action:
         raise ValueError("action is required")
     aud_id = _gen_id("aud")
+    box = _ACTING_KEY.get()
+    if box is not None and box.credential_id and actor_id == box.person_id:
+        # Every audit row a management key writes names the key, the way the admin plane's rows do.
+        actor_label = actor_label or box.label
+        metadata = {**(metadata or {}), "credential_id": box.credential_id}
     payload = (
         json.dumps(dict(metadata), ensure_ascii=False, sort_keys=True)
         if metadata

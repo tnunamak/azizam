@@ -88,8 +88,9 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+let lastClient: QueryClient;
 function renderSection() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  const client = lastClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
       <ManagementKeysSection />
@@ -154,6 +155,8 @@ describe("Management keys on your settings", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(screen.queryByDisplayValue("opk_mgmt_SECRET-VALUE-FOR-TEST")).toBeNull();
     expect(document.body).not.toHaveTextContent("SECRET-VALUE-FOR-TEST");
+    // The secret is not kept in the mutation cache once it has been saved.
+    await waitFor(() => expect(JSON.stringify(lastClient.getMutationCache().getAll().map((m) => m.state.data))).not.toContain("SECRET-VALUE"));
     expect(await screen.findByText("Nightly job")).toBeVisible();
   });
 

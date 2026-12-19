@@ -12,7 +12,8 @@ import pytest
 
 from gateway import admin_store, receipt_store, user_runtime
 from tests.test_management_keys import _bearer, _management_key, _person
-from tests.test_signin_who_can_enter import OWNER, gateway, signed_in  # noqa: F401  (gateway is a fixture)
+from gateway.admin_oidc import csrf_token_for_session, decode_session_cookie
+from tests.test_signin_who_can_enter import OWNER, SIGNING_KEY, gateway, signed_in  # noqa: F401  (gateway is a fixture)
 
 
 @pytest.fixture(autouse=True)
@@ -158,3 +159,39 @@ def test_an_owners_key_works_on_both_planes(gateway, access):
     key = _management_key(gateway.path, gateway.user(OWNER), access=access)
     assert gateway.client().get("/me/api/home", headers=_bearer(key)).status_code == 200
     assert gateway.client().get("/admin/api/apps", headers=_bearer(key)).status_code == 200
+
+
+def test_a_key_that_renames_an_app_is_named_in_the_audit_and_a_browser_session_is_not(gateway):
+    member, app = _member_app(gateway)
+    key = _management_key(gateway.path, member)
+    client = gateway.client()
+    assert client.patch(f"/me/api/apps/{app['id']}", json={"name": "Studio"}, headers=_bearer(key)).status_code == 200
+    rows = [r for r in admin_store.list_audit(path=gateway.path) if r["target_id"] == app["id"] and r["action"] == "app.self_rename"]
+    assert len(rows) == 1
+    credential = next(c for c in admin_store.list_active_credentials(subject_kind="user", path=gateway.path)
+                      if c["subject_id"] == member["id"])
+    person = member.get("display_name") or member.get("email")
+    assert rows[0]["actor_label"] == f"{person} \u00b7 key build agent"
+    assert rows[0]["metadata"]["credential_id"] == credential["id"]
+    # A browser session renames the same App: its row has no key label and no credential id.
+    browser, signed = signed_in(gateway, sub="owner", email=OWNER)
+    assert signed.status_code == 302
+    owner = gateway.user(OWNER)
+    mine = admin_store.create_app("Desk", kind="personal", owner_user_id=owner["id"], access_plan="person", path=gateway.path)
+    session = decode_session_cookie(browser.cookies.get("opx_admin_session"),
+                                    signing_key=SIGNING_KEY)
+    done = browser.patch(f"/me/api/apps/{mine['id']}", json={"name": "Studio"},
+                         headers={"x-azizam-user-action": "1", "x-azizam-csrf": csrf_token_for_session(session, signing_key=SIGNING_KEY)})
+    assert done.status_code == 200, done.text
+    row = next(r for r in admin_store.list_audit(path=gateway.path) if r["target_id"] == mine["id"] and r["action"] == "app.self_rename")
+    assert row["actor_label"] is None and "credential_id" not in (row["metadata"] or {})
+
+
+def test_using_a_management_key_sets_its_last_used_time(gateway):
+    member, _app = _member_app(gateway)
+    key = _management_key(gateway.path, member)
+    client = gateway.client()
+    before = client.get("/me/api/management-keys", headers=_bearer(key)).json()["keys"][0]
+    assert client.get("/me/api/home", headers=_bearer(key)).status_code == 200
+    after = client.get("/me/api/management-keys", headers=_bearer(key)).json()["keys"][0]
+    assert after["last_used_at"] is not None

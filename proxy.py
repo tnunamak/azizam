@@ -18352,7 +18352,10 @@ def _management_key_session_from_request(request: Request):
     token = _authorization_bearer(request)
     if not token:
         return None
-    return session_for_management_key(token, path=ADMIN_STORE.path)
+    session = session_for_management_key(token, path=ADMIN_STORE.path)
+    if session is not None:
+        admin_store.note_acting_key(session.subject, session.key_label, session.credential_id)
+    return session
 
 
 def _person_session_from_request(request: Request):
@@ -19041,6 +19044,13 @@ async def _account_session_revocation(request: Request, call_next):
         await asyncio.to_thread(browser_people.remember_rotation, request, renewed, cookie=cookie, path=ADMIN_STORE.path)
         browser_sessions.set_cookie(response, renewed, cookie=cookie, signing_key=key)
     return response
+
+
+@app.middleware("http")
+async def _acting_key_audit_scope(request: Request, call_next):
+    """Let audit rows written by a management key name the key (gateway.admin_store.acting_key_scope)."""
+    with admin_store.acting_key_scope():
+        return await call_next(request)
 
 
 @app.middleware("http")

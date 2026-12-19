@@ -28,12 +28,19 @@ afterEach(() => {
 });
 
 describe("sign out everywhere", () => {
+  it("says management keys keep working and points to where to revoke them", () => {
+    render(<SignOutEverywhereSection />);
+    expect(screen.getByText(/Management keys keep working until you revoke them/)).toBeVisible();
+    expect(screen.getByRole("link", { name: "Management keys" })).toHaveAttribute("href", "#management-keys");
+  });
+
   it("asks first, then ends every sign-in and opens the sign-in page", async () => {
     const user = userEvent.setup();
     render(<SignOutEverywhereSection />);
     await user.click(screen.getByRole("button", { name: "Sign out everywhere" }));
     const dialog = await screen.findByRole("dialog", { name: "Sign out everywhere?" });
     expect(dialog).toHaveTextContent("including this one");
+    expect(dialog).toHaveTextContent("Management keys keep working until you revoke them");
     expect(sent).toEqual([]);
     await user.click(within(dialog).getByRole("button", { name: "Sign out everywhere" }));
     await waitFor(() => expect(replace).toHaveBeenCalledWith("/sign-in/?after=everywhere"));

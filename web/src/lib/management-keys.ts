@@ -38,7 +38,6 @@ export function keyState(key: {
 
 const NAMED: Record<string, string> = {
   key_cannot_make_keys: "A key can’t make keys. Sign in to the dashboard to make one.",
-  management_key_needs_admin: "Management keys are for administrators for now.",
   reauth_required: "Confirm it’s you to make or end a key.",
   credential_not_found: "That key is already gone. Refresh the list.",
 };

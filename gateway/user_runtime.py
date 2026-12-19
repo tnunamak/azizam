@@ -1352,6 +1352,7 @@ class KeySession(AdminSession):
 
     key_access: str = "manage"
     credential_id: str = ""
+    key_label: str = ""   # "<person> · key <name>": the actor label the admin plane writes for the same key
 
 
 def session_for_management_key(token: str, *, now: int | None = None, path: Path = admin_store.DB_PATH) -> KeySession | None:
@@ -1374,11 +1375,17 @@ def session_for_management_key(token: str, *, now: int | None = None, path: Path
     if state and (state["disabled_at"] is not None or state["removed_at"] is not None):
         return None
     expires_at = credential.get("expires_at")
+    try:
+        admin_store.touch_credential_last_used(str(credential["id"]), path=path)
+    except Exception:
+        pass   # a recency write never fails a request
+    person = str(user.get("display_name") or user.get("email") or user["id"]).strip()
+    key_name = credential.get("display_name") or credential.get("prefix")
     return KeySession(
         subject=str(user["id"]), email=str(user.get("email") or ""), role="none",
         issued_at=float(credential.get("created_at") or ts),
         expires_at=float(expires_at) if expires_at is not None else float(ts + 3600),
-        key_access=access, credential_id=str(credential["id"]),
+        key_access=access, credential_id=str(credential["id"]), key_label=f"{person} · key {key_name}",
     )
 
 

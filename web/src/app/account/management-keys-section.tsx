@@ -48,7 +48,7 @@ export const managementKeysKey = ["account", "management-keys"] as const;
 /**
  * A person's own management keys: a script or an agent that holds one can do
  * what they do in the dashboard (docs/design/HEADLESS_MANAGEMENT_KEYS.md).
- * Only administrators can make them for now, so everyone else sees no section.
+ * Every signed-in person can make them. Signing out everywhere does not end them; revoke them here.
  */
 export function ManagementKeysSection() {
   const queryClient = useQueryClient();
@@ -175,6 +175,7 @@ function MakeKeyDialog({
   const [made, setMade] = useState<MintedManagementKey | null>(null);
   const make = useMutation({
     mutationFn: accountApi.mintManagementKey,
+    gcTime: 0, // the minted secret must not outlive the dialog in the query cache
     onSuccess: (key) => {
       setMade(key);
       void queryClient.invalidateQueries({ queryKey: managementKeysKey });

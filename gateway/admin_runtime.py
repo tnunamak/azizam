@@ -2407,6 +2407,7 @@ class AdminAuthenticator:
                 raise AdminAuthError("this management key can only read", status_code=status.HTTP_403_FORBIDDEN,
                                      code="read_only_key")
             label = f"{label or credential['subject_id']} · key {credential.get('display_name') or credential.get('prefix')}"
+        _touch_key_last_used(str(credential["id"]), path=self.store.path)
         return AdminContext(
             subject=str(credential["subject_id"]),
             actor_kind=str(credential["subject_kind"]),
@@ -2424,6 +2425,14 @@ class AdminAuthenticator:
             service_account = admin_store.get_service_account(subject_id, path=self.store.path) or {}
             return str(service_account.get("name") or "").strip() or None
         return None
+
+
+def _touch_key_last_used(credential_id: str, *, path: Path) -> None:
+    """Show "last used" for a key that was just accepted. Debounced in the store; a recency write never fails a request."""
+    try:
+        admin_store.touch_credential_last_used(credential_id, path=path)
+    except Exception:
+        pass
 
 
 def _bearer_token(request: Request) -> str:
