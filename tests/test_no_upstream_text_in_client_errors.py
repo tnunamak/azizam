@@ -204,6 +204,8 @@ ALLOWED_READS: dict[str, str] = {
     "gateway/workflow_call.py::error_from": "the reply is the gateway's own route answer, built by gateway.client_errors",
     "proxy.py::_readiness_refusal": "reads the code of the gateway's own readiness refusal (a gate or lifecycle answer) to pass it on; no engine text",
     "proxy.py::_speech_fallback_reason": "reads the code to decide a fallback; nothing is sent on",
+    "proxy.py::_stt_not_ready_cause": "reads the code of the gateway's own readiness refusal (a gate or lifecycle answer) to pick the failure's cause word; nothing is sent on",
+    "proxy.py::_stt_refusal_retryable": "reads the reason and decision codes of the gateway's own admission or availability refusal to decide whether waiting helps; nothing is sent on",
     "proxy.py::_stt_resource_limit_response": "the body is the gateway's own refusal; the message is replaced by the gateway's projected reason",
     "proxy.py::_generate_images_with_adaptive_batching": "the text is lowercased to decide whether to retry; it is not sent on",
     "proxy.py::_resolve_gateway_media_url": "reads the gateway's own signed-asset response",
