@@ -84,11 +84,11 @@ over every App.
    person creates a Service App, issues its runtime key, rotates it and revokes it; the same calls with
    an admin key still answer `not_your_app`; a read key's write answers `read_only_key`; an expired key
    answers 401; a key whose person lost the admin role answers 403; a key cannot make a key.
-2. **The member API.** `/me/api/...` routes accept a management key as the person
+2. **The member API.** (Built: `_require_user_session` and the /me routers read a bearer management key through `_person_session_from_request`; a person with no admin role may make one; the session-only list is in tests/test_management_key_coverage.py.) `/me/api/...` routes accept a management key as the person
    (`_require_user_session` resolves a bearer management key to the person). A member with no admin
    role gets headless access to their own Apps, keys, Library and receipts. The origin/CSRF check stays
    session-only, as `_require_user_action_header` already notes.
-3. **Coverage guarantee.** A test in the style of `tests/test_step_up_coverage.py` lists every
+3. **Coverage guarantee.** (Built: tests/test_management_key_coverage.py.) A test in the style of `tests/test_step_up_coverage.py` lists every
    `/admin/api` and `/me/api` route the app serves and fails when a route neither accepts a management
    key nor is listed as session-only with a reason (today: `/setup/first-app`, the sign-in and logout
    routes, the two mint routes). This turns "everything by API key" into a CI fact.

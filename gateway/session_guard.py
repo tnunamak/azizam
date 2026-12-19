@@ -29,12 +29,17 @@ class BrowserSession:
     absolute_expires_at: float | None = None
 
     @classmethod
-    def of(cls, session, user_id: str) -> "BrowserSession":
+    def of(cls, session, user_id: str) -> "BrowserSession | None":
         """The sign-in behind an ``AdminSession`` (anything with ``session_id`` and ``family_id``).
+
+        None for a person acting by management key (``key_access`` is set): no browser sign-in started the
+        write, so none is checked, exactly as for an admin key.
 
         Raises ``TypeError`` for anything else, such as the bare person id a caller's session lookup might hand
         back: a write must never be checked against a sign-in that was built from the wrong object.
         """
+        if getattr(session, "key_access", None):
+            return None
         for field in ("session_id", "family_id"):
             if not isinstance(getattr(session, field, None), str):
                 raise TypeError(f"BrowserSession.of needs a sign-in session with a text {field}, "

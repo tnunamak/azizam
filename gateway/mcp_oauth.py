@@ -35,6 +35,7 @@ turning its ``(status, body, headers)`` answers into responses.
 from __future__ import annotations
 
 import asyncio
+from functools import partial
 import hmac
 import html
 import ipaddress
@@ -159,6 +160,9 @@ class McpOAuthDeps:
     settings: Callable[[], Settings] = Settings
     audit: Callable[..., None] = lambda *args, **kwargs: None
     mcp_path: str = "/mcp"
+    # The same, for the routes that manage a person's own connections: a browser sign-in or a management key.
+    # The consent routes (``/me/api/mcp/requests``) keep ``session``: they are bound to the browser that asked.
+    person_session: Callable[[Request], Any] | None = None
 
 
 class ClientDocumentError(ValueError):
@@ -998,8 +1002,9 @@ class McpOAuth:
 
         # ---- consent and connections (Azizam's browser session)
 
-        def session_person(request: Request) -> tuple[Any, Mapping[str, Any]] | None:
-            session = self.deps.session(request)
+        def session_person(request: Request, *, key_ok: bool = False) -> tuple[Any, Mapping[str, Any]] | None:
+            reader = self.deps.person_session if key_ok and self.deps.person_session else self.deps.session
+            session = reader(request)
             person = self.deps.person(session) if session is not None else None
             return (session, person) if person else None
 
@@ -1103,7 +1108,7 @@ class McpOAuth:
 
         @app.get("/me/api/mcp/connections", include_in_schema=False)
         async def connections(request: Request) -> Response:
-            found = await asyncio.to_thread(session_person, request)
+            found = await asyncio.to_thread(partial(session_person, key_ok=True), request)
             if found is None:
                 return login_required()
             grants = await asyncio.to_thread(self.deps.store.grants_for_person, str(found[1]["id"]))
@@ -1119,7 +1124,7 @@ class McpOAuth:
 
         @app.put("/me/api/mcp/connections/{grant_id}/privacy-permission", include_in_schema=False)
         async def privacy_permission(grant_id: str, request: Request) -> Response:
-            found = await asyncio.to_thread(session_person, request)
+            found = await asyncio.to_thread(partial(session_person, key_ok=True), request)
             if found is None:
                 return login_required()
             session, person = found
@@ -1155,7 +1160,7 @@ class McpOAuth:
 
         @app.post("/me/api/mcp/connections/{grant_id}/revoke", include_in_schema=False)
         async def revoke_connection(grant_id: str, request: Request) -> Response:
-            found = await asyncio.to_thread(session_person, request)
+            found = await asyncio.to_thread(partial(session_person, key_ok=True), request)
             if found is None:
                 return login_required()
             session, person = found
