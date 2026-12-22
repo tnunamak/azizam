@@ -856,15 +856,22 @@ def usage_facts(
 def _own_rows(
     conn: sqlite3.Connection, since: int, app_ids: Iterable[str], owner_key_hashes: Iterable[str],
 ) -> set[int] | None:
-    """The rows of these apps and keys since then, or None when they are so many that one read of all rows is quicker."""
+    """The rows of these apps and keys since then, or None when one read of all rows is quicker or safer."""
     rows: set[int] = set()
     # The indexes are named: with many keys the planner reads every request of the period instead.
     for index, column, owners in (("receipts_app_recent", "app_id", list(dict.fromkeys(app_ids))),
                                   ("receipts_owner_key_recent", _OWNER_KEY, list(dict.fromkeys(owner_key_hashes)))):
-        rows.update(row[0] for row in conn.execute(
-            f"SELECT rowid FROM receipts INDEXED BY {index} WHERE {column} IN ({','.join('?' for _ in owners)}) AND created_at >= ? "
-            "AND parent_request_id IS NULL LIMIT ?", (*owners, since, _MAX_OWN_USAGE_ROWS + 1),
-        ))
+        if not owners:
+            continue
+        if len(owners) > _MAX_OWN_USAGE_ROWS:  # more names than SQLite is sure to take in one query
+            return None
+        try:
+            rows.update(row[0] for row in conn.execute(
+                f"SELECT rowid FROM receipts INDEXED BY {index} WHERE {column} IN ({','.join('?' for _ in owners)}) AND created_at >= ? "
+                "AND parent_request_id IS NULL LIMIT ?", (*owners, since, _MAX_OWN_USAGE_ROWS + 1),
+            ))
+        except sqlite3.OperationalError:  # a store without the index: read all rows, as before
+            return None
         if len(rows) > _MAX_OWN_USAGE_ROWS:
             return None
     return rows

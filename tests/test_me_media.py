@@ -1258,6 +1258,12 @@ class MeMediaRouterTests(unittest.TestCase):
                 self.assertGreater(indexed["requests"], 0)
                 self.assertEqual(indexed, expected)
                 self.assertEqual(many, expected)
+        # The shortcut for a person with few requests needs two indexes; without them the answer stays the same.
+        self.current_user = self.alice
+        expected = self.client.get("/me/api/usage/summary").json()
+        with sqlite3.connect(str(self.receipts_db)) as conn:
+            conn.execute("DROP INDEX receipts_app_recent")
+        self.assertEqual(self.client.get("/me/api/usage/summary").json(), expected)
 
     def test_usage_reads_whole_only_the_requests_it_lists(self) -> None:
         for index in range(120):
