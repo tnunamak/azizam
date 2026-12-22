@@ -33527,6 +33527,8 @@ async def _forward_chat_completions(
         parent_request_id=parent_request_id,
         read_timeout=upstream_read_timeout(),
     )
+    if getattr(getattr(request, "state", None), "thinking_not_requested", False):
+        loopback_request.headers[_THINKING_NOT_REQUESTED_HEADER] = "1"
     client = engine_egress.async_client(timeout=loopback_request.timeout)
     if stream:
         # The caller owns the client only once it is returned.
@@ -34037,6 +34039,7 @@ async def anthropic_messages(request: Request):
             str(e), status_code=e.http_status, error_type=e.error_type
         )
 
+    request.state.thinking_not_requested = anthropic_protocol.thinking_off(body)
     decision = _protocol_policy_decision(
         auth_context,
         protocol="anthropic.messages",
@@ -34486,6 +34489,7 @@ async def ollama_chat(request: Request):
         canonical = ollama_protocol.chat_request_to_canonical(body)
     except ollama_protocol.OllamaTranslationError as e:
         return _ollama_error_response(str(e), status_code=e.http_status)
+    request.state.thinking_not_requested = ollama_protocol.thinking_off(body)
 
     if canonical.get("stream"):
         return await _ollama_forward_streaming(
@@ -34544,6 +34548,7 @@ async def ollama_generate(request: Request):
         canonical = ollama_protocol.generate_request_to_canonical(body)
     except ollama_protocol.OllamaTranslationError as e:
         return _ollama_error_response(str(e), status_code=e.http_status)
+    request.state.thinking_not_requested = ollama_protocol.thinking_off(body)
 
     if canonical.get("stream"):
         return await _ollama_forward_streaming(
@@ -35316,6 +35321,9 @@ _OPENAI_COMPAT_JSON_BODY_OPENAPI = {
 
 _INTERNAL_PROTOCOL_FORWARD_HEADER = "x-azizam-internal-protocol-forward"
 _INTERNAL_PROTOCOL_FORWARD_SECRET = secrets.token_urlsafe(32)
+# Set by a frontend whose caller asked for no thinking: the effort in the translated request is then the gateway's word
+# for "off", which some paid models read as a request to think. Believed only on an internal forward.
+_THINKING_NOT_REQUESTED_HEADER = "x-azizam-thinking-not-requested"
 _INTERNAL_PROTOCOL_FORWARD_HOSTS = frozenset({"127.0.0.1", "::1"})
 _INTERNAL_LITELLM_KEY_ENV = "AZIZAM_INTERNAL_LITELLM_KEY"
 
@@ -36401,6 +36409,8 @@ async def _forward_litellm_proxy_request(
             return admission
 
         identity = auth_context.identity
+        if request.headers.get(_THINKING_NOT_REQUESTED_HEADER) and _is_internal_protocol_forward(request):
+            body_json = {key: value for key, value in body_json.items() if key != "reasoning_effort"}
         return await provider_execution.execute_paid_litellm(
             request, request_path=request_path, body=body_json,
             provider=remote_provider, identity=identity,

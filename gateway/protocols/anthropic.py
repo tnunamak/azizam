@@ -126,6 +126,12 @@ def thinking_requested(body: Any) -> bool:
     )
 
 
+def thinking_off(body: dict[str, Any]) -> bool:
+    """True when the caller named no thinking or turned it off, so the translated effort is only the word for "off"."""
+    thinking = body.get("thinking")
+    return not isinstance(thinking, dict) or thinking.get("type") == "disabled"
+
+
 _OUTPUT_EFFORTS = {"none": "none", "minimal": "minimal", "low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "xhigh"}
 
 

@@ -119,6 +119,11 @@ def thinking_requested(body: Any) -> bool:
     }
 
 
+def thinking_off(body: Mapping[str, Any]) -> bool:
+    """True when the caller turned thinking off, so the translated effort is only the word for "off"."""
+    return body.get("think") is False
+
+
 def _apply_think(canonical: dict[str, Any], think: Any) -> None:
     if think is None:
         return

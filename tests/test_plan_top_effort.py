@@ -94,17 +94,16 @@ def test_lowering_reaches_header_and_receipt_without_dropped_effort(harness, sur
     assert 'plan_params_not_sent' not in receipt['metadata']
 
 
-def test_paid_fallback_refusal_does_not_disclose_plan_lowering(harness):
+def test_a_paid_fallback_carries_the_asked_effort_and_does_not_disclose_plan_lowering(harness):
     harness.service.store.set_top_effort('chatgpt', 'low')
     harness.upstream.routes[('POST', '/v1/responses')] = lambda req: httpx.Response(
         200, stream=EventStream([QUOTA]), headers={'content-type': 'text/event-stream'})
     response = asyncio.run(harness.call(surface='chat', body={'model': 'logical-test',
         'messages': [{'role': 'user', 'content': 'hi'}], 'reasoning_effort': 'high'}))
-    assert response.status_code == 400
-    assert json.loads(response.body)['error']['code'] == 'paid_option_unsupported'
+    assert response.status_code == 200
     assert 'x-azizam-plan-effort-lowered-from' not in response.headers
     assert 'plan_effort_lowered_from' not in harness.receipts[0]['metadata']
-    assert not harness.paid_calls
+    assert [call['reasoning_effort'] for call in harness.paid_calls] == ['high']
 
 
 @pytest.mark.parametrize('value', ['ultra', '', 1, [], {}])
