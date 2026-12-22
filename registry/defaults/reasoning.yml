@@ -9,3 +9,10 @@ effort_budgets:
   medium: 6144
   high: 8192
   xhigh: unlimited
+# What a client of the Anthropic or Ollama API gets when it names thinking its own way instead of an effort. A token
+# budget gives the highest effort whose number in effort_budgets fits in it, and at least least_when_on.
+client_thinking:
+  thinking_off: minimal
+  adaptive: medium
+  least_when_on: low
+  max: xhigh

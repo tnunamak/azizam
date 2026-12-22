@@ -45,9 +45,10 @@ import json
 import time
 import uuid
 from math import ceil
-from typing import Any, Iterable
+from typing import Any, Iterable, Mapping
 
 from gateway import frontend_loss
+from gateway.reasoning_efforts import EFFORTS, client_effort, effort_for_budget
 
 ANTHROPIC_DEFAULT_STOP_REASON = "end_turn"
 _TOOL_USE_STOP_REASON = "tool_use"
@@ -132,25 +133,26 @@ def thinking_off(body: dict[str, Any]) -> bool:
     return not isinstance(thinking, dict) or thinking.get("type") == "disabled"
 
 
-_OUTPUT_EFFORTS = {"none": "none", "minimal": "minimal", "low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "xhigh"}
-
-
-def _reasoning_effort_for_thinking(thinking: Any, output_config: Any = None) -> str:
-    """Map the Anthropic ``thinking`` parameter to a chat ``reasoning_effort``."""
+def _reasoning_effort_for_thinking(
+    thinking: Any, output_config: Any = None, reasoning: Mapping[str, Any] | None = None,
+) -> str:
+    """Map the Anthropic ``thinking`` parameter to a chat ``reasoning_effort``, by the owner's ``reasoning`` section."""
     if thinking is None:
-        return "minimal"
+        return client_effort("thinking_off", reasoning)
     if not isinstance(thinking, dict):
         raise AnthropicTranslationError("'thinking' must be an object")
     kind = thinking.get("type")
     if kind == "disabled":
-        return "minimal"
+        return client_effort("thinking_off", reasoning)
     if kind == "adaptive":
         if not isinstance(output_config, dict) or "effort" not in output_config:
-            return "medium"
+            return client_effort("adaptive", reasoning)
         effort = output_config["effort"]
-        if not isinstance(effort, str) or effort not in _OUTPUT_EFFORTS:
+        if effort == "max":
+            return client_effort("max", reasoning)
+        if effort not in EFFORTS:
             raise AnthropicTranslationError("'output_config.effort' must name a supported effort")
-        return _OUTPUT_EFFORTS[effort]
+        return effort
     if kind == "enabled":
         budget = thinking.get("budget_tokens")
         if not isinstance(budget, int) or isinstance(budget, bool) or budget <= 0:
@@ -158,11 +160,7 @@ def _reasoning_effort_for_thinking(thinking: Any, output_config: Any = None) -> 
                 "'thinking.budget_tokens' must be a positive integer when "
                 "thinking is enabled"
             )
-        if budget <= 2048:
-            return "low"
-        if budget <= 8192:
-            return "medium"
-        return "high"
+        return effort_for_budget(budget, reasoning)
     raise AnthropicTranslationError(
         "'thinking.type' must be 'enabled', 'disabled' or 'adaptive'"
     )
@@ -212,8 +210,12 @@ def estimate_count_tokens(body: dict[str, Any]) -> dict[str, Any]:
     return {"input_tokens": max(1, ceil(total_chars / 4))}
 
 
-def messages_request_to_canonical(body: dict[str, Any]) -> dict[str, Any]:
+def messages_request_to_canonical(
+    body: dict[str, Any], *, reasoning: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
     """Translate an Anthropic Messages request to the canonical shape.
+
+    ``reasoning`` is the owner's reasoning section; without it the release's values apply.
 
     Raises :class:`AnthropicTranslationError` for malformed inputs or for
     features we deliberately refuse to fake.
@@ -239,7 +241,7 @@ def messages_request_to_canonical(body: dict[str, Any]) -> dict[str, Any]:
             "'max_tokens' must be a positive integer"
         )
     reasoning_effort = _reasoning_effort_for_thinking(
-        body.get("thinking"), body.get("output_config")
+        body.get("thinking"), body.get("output_config"), reasoning
     )
 
     canonical_messages: list[dict[str, Any]] = []

@@ -25,6 +25,8 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Iterable, Mapping, NamedTuple
 
+from gateway.reasoning_efforts import client_effort
+
 
 # Clients compare this to semver floors, so it must parse as a version. The
 # number is the Ollama API revision the translators were checked against.
@@ -124,18 +126,17 @@ def thinking_off(body: Mapping[str, Any]) -> bool:
     return body.get("think") is False
 
 
-def _apply_think(canonical: dict[str, Any], think: Any) -> None:
+def _apply_think(canonical: dict[str, Any], think: Any, reasoning: Mapping[str, Any] | None) -> None:
     if think is None:
         return
     if think is True:
         return
     if think is False:
-        canonical["reasoning_effort"] = "minimal"
+        canonical["reasoning_effort"] = client_effort("thinking_off", reasoning)
         return
     if isinstance(think, str) and think.lower() in {"low", "medium", "high", "max"}:
-        # "max" is the top level, as on the Messages surface (anthropic._OUTPUT_EFFORTS).
         canonical["reasoning_effort"] = (
-            "xhigh" if think.lower() == "max" else think.lower()
+            client_effort("max", reasoning) if think.lower() == "max" else think.lower()
         )
         return
     raise OllamaTranslationError(
@@ -143,7 +144,9 @@ def _apply_think(canonical: dict[str, Any], think: Any) -> None:
     )
 
 
-def chat_request_to_canonical(body: dict[str, Any]) -> dict[str, Any]:
+def chat_request_to_canonical(
+    body: dict[str, Any], *, reasoning: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
     """Translate an Ollama ``/api/chat`` request to canonical shape."""
     if not isinstance(body, dict):
         raise OllamaTranslationError("request body must be a JSON object")
@@ -204,7 +207,7 @@ def chat_request_to_canonical(body: dict[str, Any]) -> dict[str, Any]:
 
     _apply_options(canonical, body.get("options"))
     _apply_format(canonical, body.get("format"))
-    _apply_think(canonical, body.get("think"))
+    _apply_think(canonical, body.get("think"), reasoning)
     if canonical["stream"]:
         # Ask for the usage chunk so the final object can report token counts.
         canonical["stream_options"] = {"include_usage": True}
@@ -339,7 +342,9 @@ def canonical_response_to_chat(
 # ---------------------------------------------------------------------------
 
 
-def generate_request_to_canonical(body: dict[str, Any]) -> dict[str, Any]:
+def generate_request_to_canonical(
+    body: dict[str, Any], *, reasoning: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
     """Translate an Ollama ``/api/generate`` request to canonical shape."""
     if not isinstance(body, dict):
         raise OllamaTranslationError("request body must be a JSON object")
@@ -381,7 +386,7 @@ def generate_request_to_canonical(body: dict[str, Any]) -> dict[str, Any]:
     }
     _apply_options(canonical, body.get("options"))
     _apply_format(canonical, body.get("format"))
-    _apply_think(canonical, body.get("think"))
+    _apply_think(canonical, body.get("think"), reasoning)
     if canonical["stream"]:
         # Ask for the usage chunk so the final object can report token counts.
         canonical["stream_options"] = {"include_usage": True}

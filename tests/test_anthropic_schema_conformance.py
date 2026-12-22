@@ -27,6 +27,7 @@ sys.path.insert(0, str(ROOT))
 
 import proxy  # noqa: E402
 from tests.support.access import authenticated, plan_for, access, auth_identity# noqa: E402
+from tests.support.config_snapshot import section_published  # noqa: E402
 
 FIXTURE = json.loads(
     (ROOT / "tests" / "fixtures" / "anthropic-sdk-schemas.json").read_text("utf-8")
@@ -326,6 +327,15 @@ class AnthropicConformanceTests(unittest.TestCase):
             ],
         )
         self.assertEqual(self.sent[0]["reasoning_effort"], "low")
+
+    def test_a_thinking_budget_uses_the_effort_levels_the_owner_set(self) -> None:
+        budgets = {**proxy.config["reasoning"]["effort_budgets"], "high": 12000}
+        with section_published("reasoning", {**proxy.config["reasoning"], "effort_budgets": budgets}):
+            self.post(
+                chat_completion({"role": "assistant", "content": "4"}),
+                {**self.USER, "max_tokens": 16000, "thinking": {"type": "enabled", "budget_tokens": 9000}},
+            )
+        self.assertEqual(self.sent[0]["reasoning_effort"], "medium")
 
     # -- streaming -----------------------------------------------------
 

@@ -34033,7 +34033,7 @@ async def anthropic_messages(request: Request):
         return _anthropic_error_response("Invalid JSON body", status_code=400)
 
     try:
-        canonical = anthropic_protocol.messages_request_to_canonical(body)
+        canonical = anthropic_protocol.messages_request_to_canonical(body, reasoning=config.get("reasoning"))
     except anthropic_protocol.AnthropicTranslationError as e:
         return _anthropic_error_response(
             str(e), status_code=e.http_status, error_type=e.error_type
@@ -34506,7 +34506,7 @@ async def ollama_chat(request: Request):
         return await _ollama_load_response(request, auth_context, body, endpoint="chat")
 
     try:
-        canonical = ollama_protocol.chat_request_to_canonical(body)
+        canonical = ollama_protocol.chat_request_to_canonical(body, reasoning=config.get("reasoning"))
     except ollama_protocol.OllamaTranslationError as e:
         return _ollama_error_response(str(e), status_code=e.http_status)
     request.state.thinking_not_requested = ollama_protocol.thinking_off(body)
@@ -34565,7 +34565,7 @@ async def ollama_generate(request: Request):
         )
 
     try:
-        canonical = ollama_protocol.generate_request_to_canonical(body)
+        canonical = ollama_protocol.generate_request_to_canonical(body, reasoning=config.get("reasoning"))
     except ollama_protocol.OllamaTranslationError as e:
         return _ollama_error_response(str(e), status_code=e.http_status)
     request.state.thinking_not_requested = ollama_protocol.thinking_off(body)
