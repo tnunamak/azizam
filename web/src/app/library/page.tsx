@@ -1559,10 +1559,11 @@ const AssetTile = memo(function AssetTile({
   const { ref: visibilityRef, visible } = usePreviewVisible();
   const playableAudio =
     asset.kind === "audio" && asset.download_url && asset.available !== false;
-  const hoverTitle = playableAudio
+  // A sound carries its own name, playable or not; its prompt is for the opened view.
+  const hoverTitle = asset.kind === "audio"
     ? null
     : captionTitle(asset.prompt, untitledName(asset), 56);
-  const sound = playableAudio ? soundName(asset) : null;
+  const sound = asset.kind === "audio" ? soundName(asset) : null;
   // The first tile of a day already wears the day chip.
   const hoverDate = day
     ? null
@@ -2503,7 +2504,7 @@ export default function LibraryPage() {
         ? 15_000
         : false,
   });
-  const serviceApps = (home?.apps ?? []).filter((app) => app.kind === "service").map((app) => app.name);
+  const serviceApps = (home?.apps ?? []).filter((app) => app.kind === "service" && !app.names_people).map((app) => app.name);
   const filters = { kind, model, date, search: debouncedSearch };
   const activeFilters = hasActiveFilters(filters);
   const mediaPath = buildMediaPath(filters);

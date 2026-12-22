@@ -255,7 +255,7 @@ from gateway.local_owner import (
     load_or_create_signing_key as local_load_signing_key,
 )
 from gateway.setup_render import render_setup_page
-from gateway import maker_stamp_migration, signin_admin, signin_rules_migration
+from gateway import maker_stamp_migration, signed_names, signin_admin, signin_rules_migration
 from gateway.signin_api import create_signin_api
 from gateway.admin_runtime import (
     ADMIN_CONTROL_ROLES,
@@ -2903,6 +2903,11 @@ class RuntimeRouteAuth:
     auth_context: AuthContext
 
 
+def _auth_named_person_id(auth_context: AuthContext | None) -> str | None:
+    """The person a service App named for this request: the maker of its finished files, and nothing else."""
+    return getattr(getattr(auth_context, "identity", None), "named_person_id", None) or None
+
+
 def hash_api_key(api_key: str) -> str:
     """Hash a client-facing proxy key for storage and lookup."""
     return runtime_hash_api_key(api_key)
@@ -3147,6 +3152,10 @@ def authenticate_request(request: Request, request_path: str) -> AuthContext | R
     """Resolve the caller, and leave the identity in the request state for request-history capture."""
     result = _authenticate_request(request, request_path)
     if isinstance(result, AuthContext):
+        if result.identity is not None and result.identity.auth_kind == "service_key" and result.identity.app_id:
+            named = signed_names.person_named(result.identity.app_id, request.headers, path=ADMIN_STORE.path)
+            if named:
+                result = replace(result, identity=replace(result.identity, named_person_id=named))
         setattr(request.state, request_history_capture.IDENTITY_STATE_KEY, result)
         if result.identity is not None:
             # Receipts this request makes name the person it ran as, and no one else (REQUEST_RETENTION.md 13.3).
@@ -8803,7 +8812,8 @@ def _store_asset_bytes(
         if not target.exists():
             private_io.atomic_write_bytes(target, content)
         _record_asset_owner(asset_id, owner_key_hash)
-        person_id = (getattr(delivery, "person_id", None) or getattr(decision, "person_id", None)) if maker_person_id is _CURRENT_MAKER else maker_person_id
+        person_id = (getattr(delivery, "person_id", None) or getattr(decision, "person_id", None)
+                     or getattr(delivery, "named_person_id", None)) if maker_person_id is _CURRENT_MAKER else maker_person_id
         metadata_sidecar = _read_asset_metadata(asset_id)
         makers = set(metadata_sidecar.get("maker_person_ids") or [])
         if person_id:
@@ -12854,6 +12864,7 @@ async def _submit_video_graph(
                         "app_profile": plan_ref(auth_context.identity),
                         "app_id": auth_context.identity.app_id if auth_context.identity else None,
                         "person_id": _auth_person_id(auth_context),
+                        "named_person_id": _auth_named_person_id(auth_context),
                         "api_key_name": auth_context.identity.name if auth_context.identity else None,
                         "owner_key_hash": _asset_owner_key(auth_context),
                         "deleted_at": None,
@@ -14416,7 +14427,7 @@ async def proxy_graph_video_content(
                         kind="vid",
                         suffix=ext,
                         owner_key_hash=record.get("owner_key_hash") if isinstance(record.get("owner_key_hash"), str) else None,
-                        maker_person_id=person_id,
+                        maker_person_id=person_id or record.get("named_person_id"),
                     )
                     if person_id:
                         await asyncio.to_thread(prompt_memory.move, f"video_{prompt_id}", asset_id, person_id,
@@ -15588,6 +15599,7 @@ def _begin_media_delivery(auth_context: AuthContext | None, receipt: Any = None)
     identity = getattr(auth_context, "identity", None)
     ctx.app_id = getattr(identity, "app_id", None)
     ctx.person_id = _auth_person_id(auth_context)
+    ctx.named_person_id = _auth_named_person_id(auth_context)
     if receipt is not None:
         receipt.maker_person_id = ctx.person_id
     return ctx
@@ -25649,6 +25661,7 @@ def _persist_image_media_job_payload(
         "auth": {"name": identity.name if identity else None,
                  "key_hash": identity.key_hash if identity else None,
                  "app_id": getattr(identity, "app_id", None), "person_id": _auth_person_id(auth_context),
+                 "named_person_id": _auth_named_person_id(auth_context),
                  "connection_id": getattr(identity, "connection_id", None),
                  "trusted_address": getattr(identity, "trusted_address", None)},
         "created_at": int(time.time()),
@@ -26225,6 +26238,9 @@ def _auth_context_from_image_job_payload(payload: Mapping[str, Any]) -> AuthCont
         identity = runtime_identity_for_app_credential_hash(key_hash, path=ADMIN_STORE.path)
     if identity is None or identity.denial:
         return None
+    named = auth.get("named_person_id")
+    if isinstance(named, str) and named and identity.auth_kind == "service_key":
+        identity = replace(identity, named_person_id=named)  # checked when the request came in
     name = auth.get("name")
     # The name is display only: an MCP sign-in shows its client ("ChatGPT (MCP)").
     return AuthContext(identity=replace(identity, name=name) if isinstance(name, str) and name else identity)

@@ -35,6 +35,7 @@ RISKY_PATHS = (
     (r"/engine-folders$", "chooses the folders engines may run programs from", CHANGES),
     (r"/adapter-uploads$", "lets members put files in the engine's folder", CHANGES),
     (r"/trusted-addresses$", "lets a device in with no key", CHANGES),
+    (r"/signed-names$", "makes the secret a shared app signs people's names with", {"PUT"}),
     (r"/extensions/enable$", "enables code that can read this computer", CHANGES),
     (r"/mcp/requests/\*$", "connects a client with a lasting grant", CHANGES),
 )
@@ -55,6 +56,8 @@ REVIEWED_SAFE = {
         "_persist_service_registry, which settles credential bindings and asks before any moves",
     ("PUT", "/admin/api/providers/*/models"): "edits a provider's model list and prices; the body cannot carry a "
         "credential, and the write goes through _persist_service_registry, which asks before any binding moves",
+    ("DELETE", "/admin/api/apps/*/signed-names"): "stops a shared app from naming people and deletes its secret; "
+        "it stores and shows nothing (the scan sees put_provider_secret in the branch that turns it on)",
     ("DELETE", "/admin/api/operator/services/*"): "removing a service moves no credential",
     ("DELETE", "/admin/api/operator/service-registry/excluded/*/*"): "dropping a left-out record moves no credential",
     ("GET", "/admin/api/operator/model-routes"): "a read; the one handler also saves, and its save is the PUT entry below",

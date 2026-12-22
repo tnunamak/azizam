@@ -1188,6 +1188,17 @@ def _cache_in_library(
     return isinstance(decide(_library_viewer(scope), record, "read"), Own)
 
 
+def _receipt_opens(receipt: Mapping[str, Any] | None, scope: _MediaScope, apps: _Apps) -> bool:
+    """Whether the viewer can open this receipt. A shared App's receipt names no person, so someone the App named as
+    the maker of a file has the file and not the receipt (gateway/signed_names.py)."""
+    if receipt is None or scope.viewer_person_id is None:
+        return True
+    return content_makers.row_makers(
+        explicit=[str(receipt.get("maker_person_id") or "")], app_id=str(receipt.get("app_id") or "") or None,
+        owner_keys=[str(receipt.get("owner_key_hash") or "")], apps=apps,
+    ) == (scope.viewer_person_id,)
+
+
 def _maker_jobs(
     scope: _MediaScope, *, jobs_path: Path, before: tuple[int, str] | None,
     updated_since: int | None, include_active: bool,
@@ -1341,6 +1352,7 @@ def _media_entries(
                     request=request, signed_url_builder=signed_url_builder,
                     asset_media_type_resolver=asset_media_type_resolver,
                     asset_path_resolver=asset_path_resolver, given_name=given_name,
+                    receipt_opens=_receipt_opens(receipt, scope, apps),
                 ),
             ))
     return sorted(out, key=lambda entry: entry.sort_key, reverse=True)
@@ -1478,11 +1490,12 @@ def _build_cache_item(
     asset_media_type_resolver: AssetMediaTypeResolver,
     asset_path_resolver: AssetPathResolver,
     given_name: str | None,
+    receipt_opens: bool,
 ) -> dict[str, Any]:
     embedded = _embedded_provenance_cached(path, probe=probe)
     prompt = prompt_record.get("prompt_text") if prompt_record else None
     origin = _origin_of(metadata)
-    request_id = (receipt or embedded).get("request_id") or origin.get("request_id")
+    request_id = ((receipt or embedded).get("request_id") or origin.get("request_id")) if receipt_opens else None
     media_type = asset_media_type_resolver(asset_id, path)
     sources = [_source_item(src, asset_media_type_resolver, asset_path_resolver) for src in origin.get("sources") or []]
     derived_title = f"{sources[0]['name']} → {asset_types.kind_names(kind)['label']}" if sources else given_name

@@ -412,6 +412,10 @@ REVIEWED_UNGUARDED_TABLES = {
     "operator_settings": "settings; the ones that hold a secret keep it in provider_secrets, and the registry and OIDC writers are guarded",
 }
 NOT_CREDENTIAL_TABLES = {
+    # Which program's signed names a shared app may send (gateway/signed_names.py). The row alone names nobody: the secret
+    # that checks a signature is in provider_secrets, and both writes recheck the sign-in in their own transaction
+    # (raced in tests/test_secret_writes_check_the_session.py).
+    "app_signed_names",
     # The owner's plan connection (gateway/subscription_store.py): subscription_connections (who connected, the account's
     # name, expiry times, the model list), subscription_attempts (a pending sign-in's state and nonce, plus the id of the
     # browser sign-in that began it) and subscription_hosts (this gateway's host id). No row holds a token or a verifier:
