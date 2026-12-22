@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import gc
+import threading
 
 import httpx
 import pytest
@@ -454,5 +455,29 @@ def test_one_client_reused_for_several_streamed_requests_leaves_none_counted() -
             del dropped
             gc.collect()
         return engine_egress.in_flight("speech-a")
+
+    assert asyncio.run(go()) == 0
+
+
+def test_a_dropped_response_collected_while_the_count_is_read_does_not_lock_the_gateway() -> None:
+    """Python can run a finalizer at any allocation, also in a thread that is inside the counting lock."""
+    async def handler(request):
+        return httpx.Response(200, stream=Body())
+
+    async def go():
+        async with client(handler) as c:
+            held = [await c.send(c.build_request("POST", f"{ADDRESS}/v1/audio/speech"), stream=True)]
+            assert engine_egress.in_flight("speech-a") == 1
+
+            def collected_inside_the_lock() -> None:
+                with engine_egress._IN_FLIGHT_LOCK:
+                    held.clear()
+                    gc.collect()
+
+            worker = threading.Thread(target=collected_inside_the_lock, daemon=True)
+            worker.start()
+            await asyncio.to_thread(worker.join, 5)
+            assert not worker.is_alive(), "the finalizer waits for the lock its own thread holds"
+            return engine_egress.in_flight("speech-a")
 
     assert asyncio.run(go()) == 0

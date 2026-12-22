@@ -27,6 +27,7 @@ the record, so the names agree.
 
 from __future__ import annotations
 
+from collections import deque
 from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
@@ -475,7 +476,27 @@ def _guard(created: Any, hook: Any) -> Any:
 # lease, so this is the one signal that says it is working. A request counts from its send to the close of its response
 # (the end of a stream), to its failure, or to its cancellation.
 _IN_FLIGHT: dict[str, int] = {}
-_IN_FLIGHT_LOCK = threading.Lock()
+
+
+class _CountLock:
+    """The lock over the counts. A finalizer must never take it: Python runs one at any allocation, also in a thread
+    that holds the lock, which would then wait for itself for good. It appends to ``dropped`` instead, and whoever
+    takes the lock next settles those counts first."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self.dropped: deque[Callable[[], None]] = deque()
+
+    def __enter__(self) -> None:
+        self._lock.acquire()
+        while self.dropped:
+            self.dropped.popleft()()
+
+    def __exit__(self, *_error: Any) -> None:
+        self._lock.release()
+
+
+_IN_FLIGHT_LOCK = _CountLock()
 
 
 def _count(key: str, change: int) -> None:
@@ -624,13 +645,15 @@ def _counted(created: Any) -> Any:
             await gate.wait()
         ended = False
 
-        def end() -> None:
+        def end_locked() -> None:
             nonlocal ended
-            with _IN_FLIGHT_LOCK:  # the finalizer may run on another thread; the flag and the count change together
-                if ended:
-                    return
+            if not ended:
                 ended = True
                 _count_locked(key, -1)
+
+        def end() -> None:
+            with _IN_FLIGHT_LOCK:
+                end_locked()
 
         try:
             response = await send(request, **kwargs)
@@ -642,8 +665,8 @@ def _counted(created: Any) -> Any:
         else:
             response.stream = _EndsOnce(response.stream, end)
             # A caller that drops the open response without closing it would keep the count up for good; the finalizer
-            # ends it then. ``end`` runs once, so a close and the finalizer together still count down once.
-            weakref.finalize(response, end).atexit = False
+            # ends it then. It counts once, so a close and the finalizer together still count down once.
+            weakref.finalize(response, _IN_FLIGHT_LOCK.dropped.append, end_locked).atexit = False
         return response
 
     created.send = counted_send  # httpx's request, get, post and stream all go through send
