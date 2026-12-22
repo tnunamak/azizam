@@ -957,7 +957,8 @@ def derive_admin_attention(snapshot: Mapping[str, Any]) -> list[dict[str, Any]]:
                 detail="It can't run anything. Choose a plan.",
                 target_kind="app", target_id=app_id, target_name=name,
             ))
-        elif active_keys_by_app.get(app_id, 0) < 1:
+        elif app.get("kind") != "personal" and active_keys_by_app.get(app_id, 0) < 1:
+            # A person's own app works when they sign in, so it needs no key. A service app has no other way in.
             items.append(_attention_item(
                 kind="app", severity="attention",
                 title=f"{name} has no active key",

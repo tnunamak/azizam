@@ -56,7 +56,7 @@ export function Stat({
       )}
     >
       <dt className="text-muted-foreground text-meta">{label}</dt>
-      <dd className="text-figure figures mt-1 truncate">{value}</dd>
+      <dd className="text-figure figures mt-1 break-words">{value}</dd>
       {note ? (
         <dd className="text-muted-foreground text-meta mt-0.5">{note}</dd>
       ) : null}

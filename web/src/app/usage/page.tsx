@@ -486,14 +486,10 @@ function PersonFilter({
   );
 }
 
-/** "count · share", or "Unknown" when the gateway cannot say how requests ended. */
-function failedFigure(summary: UsageSummary): string {
-  if (summary.failedRequests === null) return "Unknown";
-  const share =
-    summary.requests > 0
-      ? `${Math.round((summary.failedRequests / summary.requests) * 1000) / 10}%`
-      : "Unknown";
-  return `${formatRequests(summary.failedRequests)} · ${share === "Unknown" ? "share unknown" : `${share} of requests`}`;
+/** What part of this month's requests failed; nothing to say while there are none or the gateway does not know. */
+function failedShare(summary: UsageSummary): string {
+  if (summary.failedRequests === null || summary.requests <= 0) return "This month";
+  return `${Math.round((summary.failedRequests / summary.requests) * 1000) / 10}% of requests this month`;
 }
 
 function SummaryRow({ summary }: { summary: UsageSummary }) {
@@ -516,8 +512,8 @@ function SummaryRow({ summary }: { summary: UsageSummary }) {
       />
       <Stat
         label="Failed requests"
-        value={failedFigure(summary)}
-        note="This month"
+        value={summary.failedRequests === null ? "Unknown" : formatRequests(summary.failedRequests)}
+        note={failedShare(summary)}
       />
     </StatStrip>
   );

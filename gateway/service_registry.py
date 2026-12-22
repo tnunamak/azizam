@@ -3273,7 +3273,9 @@ def capability_from_registry_record(record: Mapping[str, Any]) -> Capability:
 
 
 def capabilities_from_registry(registry: Mapping[str, Any]) -> list[Capability]:
-    normalized = normalize_service_registry(registry)
+    # Only its own section: checking every service and workflow again took most of each page call's catalog (50 ms).
+    normalized = normalize_service_registry(
+        {"schema_version": registry.get("schema_version"), "capabilities": registry.get("capabilities")})
     capabilities: list[Capability] = []
     for record in (normalized.get("capabilities") or {}).values():
         if isinstance(record, Mapping) and record.get("enabled", True):

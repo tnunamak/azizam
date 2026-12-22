@@ -1,0 +1,13 @@
+# The words an engine uses when it ran out of graphics memory. They decide a retry or the next engine, and the sentence
+# the caller reads; the engine's own text is never passed on. An engine that words it differently needs a row here only.
+# Upper and lower case do not matter.
+schema_version: 1
+# A node graph engine's failed run. `phrases` are sure. `loose` is also inside other words ("boom"), so it only allows a
+# smaller retry and is never told to the caller.
+node_graph:
+  phrases: ["out of memory", "cuda oom"]
+  loose: ["oom"]
+# A speech engine's 500, 502 or 507. `phrases` match anywhere, `words` only as a whole word.
+speech:
+  phrases: ["alloc", "out of memory", "cuda error", "insufficient vram", "insufficient memory", "not enough vram", "not enough memory"]
+  words: ["oom"]

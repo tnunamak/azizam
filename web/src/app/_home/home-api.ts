@@ -39,6 +39,8 @@ export interface HomeCreation {
   /** Set by `homeApi.creations` from the page's kind words; a row without it reads as a neutral file. */
   kind_info?: HomeKindInfo;
   prompt?: string | null;
+  /** The name of a file nobody described in words: an uploaded song's, or a song part's with its song. */
+  derived_title?: string | null;
   model?: string | null;
   created_at?: number | string | null;
   download_url?: string | null;

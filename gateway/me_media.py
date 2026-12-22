@@ -1211,21 +1211,22 @@ def _scoped_jobs(
     scope: _MediaScope, *, jobs_path: Path, receipts_path: Path,
 ) -> list[tuple[dict[str, Any], Mapping[str, Any] | None]]:
     """Every finished job the viewer may read, newest first, with its receipt. Reads the jobs in one query and their receipts in a few."""
-    jobs = media_jobs.recent(
-        limit=media_jobs.count(path=jobs_path),
-        audience="internal",
-        status=media_jobs.STATUS_SUCCEEDED,
-        path=jobs_path,
-    )
+    jobs = [
+        job for job in media_jobs.recent(
+            limit=media_jobs.count(path=jobs_path),
+            audience="internal",
+            status=media_jobs.STATUS_SUCCEEDED,
+            # Only a job stamped with the viewer can be theirs, so the others are not read at all.
+            maker_person_ids=None if scope.app_ids is None else [scope.viewer_person_id or ""],
+            path=jobs_path,
+        )
+        if _job_in_library(job, scope)
+    ]
     receipts = receipt_store.get_many(
         [request_id for job in jobs for request_id in _job_receipt_ids(job)],
         audience="internal", path=receipts_path,
     )
-    scoped = []
-    for job in jobs:
-        if _job_in_library(job, scope):
-            scoped.append((job, _receipt_of(job, receipts)))
-    return scoped
+    return [(job, _receipt_of(job, receipts)) for job in jobs]
 
 
 def _media_entries(
@@ -2260,7 +2261,7 @@ def _usage_summary(
                                   status=media_jobs.STATUS_SUCCEEDED, path=media_jobs_path))
     # Every retained request of the period counts, not only the newest. A month holds many requests and few kinds of
     # them, so each kind is judged once.
-    rows = receipt_store.usage_facts(start, path=receipts_path)
+    rows = receipt_store.usage_facts(start, app_ids=app_ids, owner_key_hashes=owner_keys, path=receipts_path)
     kinds: dict[int, dict[str, Any] | None] = {}
     for _, _, facts in rows:
         if id(facts) not in kinds:

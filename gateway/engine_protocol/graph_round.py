@@ -17,6 +17,7 @@ from typing import Any, Awaitable, Callable, Mapping, Optional
 from gateway.gpu_admission import current_scope
 from gateway.engine_protocol import node_graph
 from gateway.engine_protocol.description import Poll
+from gateway import memory_failure_words
 from gateway.engine_protocol.errors import MalformedResponse, SelectionRefused, TransportFailure, UpstreamError
 from gateway.engine_protocol.node_validation import parse_refusal_body
 from gateway.engine_protocol.types import CanonicalRequest, JobRef, JobState
@@ -42,17 +43,6 @@ ORPHAN_GRACE_S = 15.0
 PROGRESS_IN_QUEUE = 25
 PROGRESS_IN_HISTORY = 50
 
-_OOM_MARKERS = ("cuda out of memory", "cuda oom", "out of memory")
-
-
-def says_out_of_memory(text: Any, *, plain: bool = False) -> bool:
-    """Whether an engine's error text reports that it ran out of memory (the text decides a retry; it is never passed on).
-
-    ``plain`` leaves out the bare ``oom`` marker (it is in "boom"): the retry accepts it, the sentence to the caller does not."""
-    lowered = str(text or "").lower()
-    return any(marker in lowered for marker in (*_OOM_MARKERS, *(() if plain else ("oom",))))
-
-
 class RoundFailure(Exception):
     """A round that produced no files. ``kind`` is one of the constants above."""
 
@@ -66,7 +56,7 @@ class RoundFailure(Exception):
 
     @property
     def out_of_memory(self) -> bool:
-        return says_out_of_memory(self.excerpt)
+        return memory_failure_words.node_graph_says(self.excerpt)
 
 
 @dataclass(frozen=True)

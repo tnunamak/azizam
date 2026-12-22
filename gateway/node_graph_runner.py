@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any, AsyncIterator, Awaitable, Callable, Mapping, Protocol
 
-from gateway import asset_types, generated_defaults, host_memory_admission, media_delivery, media_jobs, media_metadata, pinned_runtime, result_bundle
+from gateway import asset_types, generated_defaults, host_memory_admission, media_delivery, media_jobs, media_metadata, memory_failure_words, pinned_runtime, result_bundle
 from gateway.gpu_admission import AdmissionScope, AdmissionPlan, AdmissionExpired, AdmissionWithdrawn, pin_plan
 from gateway.frontend_shapes.media_job import GPU_BUSY_COPY
 from gateway.engine_protocol import graph_round
@@ -251,7 +251,7 @@ def failure_of(failed: graph_round.RoundFailure, adapter: Any, conn: Any, bindin
                 return RunFailed("invalid_input", "invalid_input",
                                  f"Input {name!r} is not accepted. Choose a value from the workflow input schema.",
                                  upstream_status=failed.status, retryable=False)
-        out = graph_round.says_out_of_memory(failed.excerpt, plain=True)
+        out = memory_failure_words.node_graph_says(failed.excerpt, plain=True)
         text = client_errors.REASONS["upstream_out_of_memory" if out else "upstream_refused"]
         return RunFailed("upstream_out_of_memory" if out else "upstream_refused", "upstream", f"{engine}: {text}",
                          upstream_status=502)
