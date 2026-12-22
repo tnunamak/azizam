@@ -217,6 +217,26 @@ class RelayTests(RealtimeRouteCase):
         self.ensure.assert_awaited_once()
         self.assertEqual(self.ensure.await_args.args[0], "realtime")
 
+    def _served_by(self, backends: dict) -> str:
+        others = {k: v for k, v in proxy.config["backends"].items() if k != "realtime"}
+        with patch.object(proxy, "config", {**proxy.config, "backends": {**others, **backends}}):
+            with self.client.websocket_connect("/v1/realtime") as ws:
+                ws.send_text("x")
+                settle(lambda: self.upstream.sent == ["x"])
+                finish(ws, self.upstream)
+        return self.ensure.await_args.args[0]
+
+    def test_a_service_declared_realtime_is_used_under_any_name(self) -> None:
+        """A declared service wins over the old fixed name, which only names it when nothing declares it."""
+        self.assertEqual(self._served_by({
+            "realtime": {"host": "127.0.0.1", "port": 8765},
+            "voice-live": {"host": "127.0.0.1", "port": 9100, "capabilities": ["realtime"]},
+        }), "voice-live")
+        self.assertEqual(self.connect.await_args.args[0], "ws://127.0.0.1:9100/v1/realtime")
+
+    def test_a_stored_service_that_declares_nothing_keeps_working_under_the_old_name(self) -> None:
+        self.assertEqual(self._served_by({"realtime": {"host": "127.0.0.1", "port": 8765}}), "realtime")
+
 
 class RefusalTests(RealtimeRouteCase):
     def _refused(self, path: str = "/v1/realtime") -> int:

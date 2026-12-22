@@ -11,9 +11,73 @@ profile:
   max_image_slots: 10
   max_refs_per_person: 5
   default_refs_per_person: 3
-  ref_match_min: 0.25
-  ref_match_min_infant: 0.15
   head_long_side: 896
   head_box_scale: 2.6
   head_rise: 0.12
   min_ref_face_px: 32
+  # Everything here is measured on these recognisers (cosine of their embeddings), so it changes as one block: an
+  # owner who runs another recogniser replaces the whole of it, names and numbers together.
+  recogniser:
+    models: [buffalo_l, antelopev2]
+    # match: at or above is the same person. uncertain: between this and match needs a human look. min_margin: a match
+    # must beat every other reference person by this much. Calibrated on LFW pairs and real family photos.
+    thresholds:
+      match: 0.45
+      uncertain: 0.30
+      min_margin: 0.10
+    ref_match_min: 0.25          # a further photo is used for a person only when a face in it is this close
+    ref_match_min_infant: 0.15
+    refine_min_gain: 0.03        # a refinement pass must raise the person's score by this much
+    refine_max_other_drop: 0.03  # and lower nobody else's by more than this
+    infant_max_age: 3            # estimated age at or below this flags low reliability
+    small_face_px: 48            # a face narrower than this carries little identity signal
+    low_det_score: 0.6           # a shaky detection is not a trustworthy crop
+    join_iou: 0.3                # box overlap that makes two models' detections the same face
+  # The identity scene's numbers and instructions, fitted to one edit model (the workflow bound to the identity
+  # route). It changes as one block: an owner who binds another edit model replaces the whole of it.
+  edit:
+    attempts: 3           # seeds tried by default
+    max_attempts: 8
+    refine_attempts: 2    # seeds tried per person in the refinement pass
+    max_people: 5
+    steps: 25
+    max_steps: 60
+    cfg: 1.0
+    resolution_steps:     # per-reference pixel budget by the number of reference images; first that fits
+      - {max_images: 3, pixels: 1536}
+      - {max_images: 5, pixels: 1280}
+    resolution: 1024      # beyond the last step
+    # {where}, {who} and {refs} are filled in per person.
+    refine_prompt: >-
+      Edit <image1>: the {where} person in <image1> ({who}) must become the person shown in {refs}.
+      Replace that person's face and head with the face and head from {refs}: the same face shape, hair colour
+      and style, eye colour and any glasses. Keep every other person, the poses, head angles, expressions,
+      clothing, lighting and background of <image1> unchanged.
+    steering_sentence: >-
+      Keep each person's whole face clearly visible, near-frontal or in three-quarter view with both eyes visible,
+      not in profile and not hidden behind the other person.
+  # The words that tell which face is which person, and the pose requests that are rewritten to keep likeness, one
+  # entry per language. An owner sets the lexicon to add a language; English is read beside it unless the owner's
+  # lexicon has its own `en`. Words are whole words, any case.
+  lexicon:
+    en:
+      # The first band whose word is found in a label or description gives the age range; specific words come first.
+      age_bands:
+        - {words: [baby, infant, newborn], low: 0, high: 3}
+        - {words: [toddler], low: 1, high: 5}
+        - {words: [child, kid, boy, girl, son, daughter, grandchild, grandson, granddaughter], low: 3, high: 14}
+        - {words: [grandma, grandmother, grandpa, grandfather, granny, nana, nanna, elderly, older, senior], low: 58, high: 100}
+        - {words: [teen, teenager], low: 13, high: 19}
+        - {words: [man, woman, adult, mom, mum, mother, dad, father, husband, wife, lady, guy], low: 22, high: 57}
+      female: [grandma, grandmother, granny, nana, nanna, woman, mom, mum, mother, wife, lady, girl, daughter, granddaughter, she, her]
+      male: [grandpa, grandfather, man, dad, father, husband, boy, son, grandson, guy, he, him]
+      # One of these just before a pose request means the opposite, so the request is left alone.
+      negations: [not, "no", never, without, avoid, "isn't", non]
+      # Pose requests that hide the features the recogniser needs, as regular expressions, and what replaces each.
+      profile_rules:
+        - {pattern: '\b(?:strict |full |pure )?profile(?: view| shot| portrait)?\b', replacement: three-quarter view}
+        - {pattern: '\bside[- ](?:view|on|profile)\b', replacement: three-quarter view}
+        - {pattern: '\bin silhouette\b', replacement: in three-quarter view}
+        - {pattern: '\bfore?heads?\s+(?:nearly |almost |gently |softly )?(?:touching|together|pressed|to\s+forehead)\b', replacement: heads close together}
+        - {pattern: '\bnose[- ]to[- ]nose\b|\beskimo kiss\b', replacement: heads close together}
+        - {pattern: '\bcheek[- ]to[- ]cheek\b', replacement: heads close together}

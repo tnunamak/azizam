@@ -8,10 +8,11 @@ from __future__ import annotations
 from typing import Mapping
 
 from gateway import config_layers as layers
-from gateway import config_runtime, stable_aliases
+from gateway import config_runtime, identity_scene, stable_aliases
 
 RULES: Mapping[str, layers.SemanticValidator] = {
     "model_aliases": stable_aliases.alias_problems,
+    "identity": identity_scene.profile_problems,
 }
 
 

@@ -515,5 +515,5 @@ def test_the_generic_config_modules_know_nothing_of_aliases(module):
 
 
 def test_the_only_place_that_names_a_rule_is_the_registration():
-    assert set(config_rules.RULES) == {SECTION} and config_rules.RULES[SECTION] is stable_aliases.alias_problems
+    assert set(config_rules.RULES) == {SECTION, "identity"} and config_rules.RULES[SECTION] is stable_aliases.alias_problems
     assert set(config_rules.config_home().sections) >= {SECTION}

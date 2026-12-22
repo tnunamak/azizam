@@ -22792,7 +22792,7 @@ async def rerank_root(request: Request):
 # Realtime: WebSocket relay to the sibling Realtime service (gateway/realtime_proxy.py)
 # ---------------------------------------------------------------------------
 
-_REALTIME_SERVICE_ID = "realtime"
+_REALTIME_CAPABILITY = "realtime"
 # A Realtime session listens, thinks and speaks, so a key needs all three routes the service calls.
 _REALTIME_POLICY_PATHS = ("/v1/audio/transcriptions", "/v1/chat/completions", "/v1/audio/speech")
 
@@ -22822,6 +22822,20 @@ def _realtime_policy_denial(auth_context: AuthContext) -> Response | None:
     return None
 
 
+def _realtime_service_id() -> str:
+    """The service that serves Realtime sessions: by what it declares, so it works under any name. The first by
+    priority of the enabled, addressed ones; release data names the id used when none declares it."""
+    declared = sorted(
+        (int(cfg.get("priority") or 100), service_id)
+        for service_id, cfg in (config.get("backends") or {}).items()
+        if _REALTIME_CAPABILITY in (cfg.get("capabilities") or ())
+        and cfg.get("host") and cfg.get("port") and bool_from_config(cfg.get("enabled"), True)
+    )
+    if declared:
+        return declared[0][1]
+    return model_metadata.SERVICE_CAPABILITY_METADATA.undeclared_services.get(_REALTIME_CAPABILITY, "")
+
+
 async def _handle_realtime(websocket: WebSocket) -> None:
     offered = [p.strip() for p in websocket.headers.get("sec-websocket-protocol", "").split(",") if p.strip()]
     subprotocol_key = realtime_proxy.key_from_subprotocols(offered)
@@ -22839,7 +22853,8 @@ async def _handle_realtime(websocket: WebSocket) -> None:
     if denied is not None:
         return await _deny_realtime(websocket, denied)
 
-    service = (config.get("backends") or {}).get(_REALTIME_SERVICE_ID)
+    service_id = _realtime_service_id()
+    service = (config.get("backends") or {}).get(service_id)
     if (not service or not service.get("port") or not service.get("host")
             or not bool_from_config(service.get("enabled"), True) or not service_registry.engine_base_address(service)):
         return await _deny_realtime(websocket, _tts_error("Realtime is not configured on this gateway.", 503, "realtime_not_configured"))
@@ -22853,7 +22868,7 @@ async def _handle_realtime(websocket: WebSocket) -> None:
         return await _deny_realtime(websocket, _protocol_failure(error))
     admission = _dispatch_admission_response(
         f"{domain_rows.AUDIO_PREFIX}realtime", auth_context=auth_context, resource_class=domain_rows.AUDIO,
-        service_id=_REALTIME_SERVICE_ID, service_available=True,
+        service_id=service_id, service_available=True,
     )
     if admission is not None:
         return await _deny_realtime(websocket, admission)
@@ -22861,12 +22876,12 @@ async def _handle_realtime(websocket: WebSocket) -> None:
     # Accept before starting the service: the server drops a handshake left open
     # for 10 s, and a cold start takes longer. Later failures are Realtime error events.
     await websocket.accept(subprotocol=realtime_proxy.accepted_subprotocol(offered))
-    not_ready = await _ensure_speech_service_ready(_REALTIME_SERVICE_ID, label="Realtime service")
+    not_ready = await _ensure_speech_service_ready(service_id, label="Realtime service")
     if not_ready is not None:
         return await _fail_open_realtime(
             websocket, "The Realtime service could not be started.", _readiness_refusal(not_ready)[0])
     try:
-        _require_egress_lease(_REALTIME_SERVICE_ID)
+        _require_egress_lease(service_id)
     except TransitionUnavailable as refused:
         return await _fail_open_realtime(websocket, "The Realtime service is not admitting sessions.", _transition_error_code(refused))
     url = realtime_proxy.upstream_url(str(service["host"]), int(service["port"]), dict(websocket.query_params))
@@ -38995,19 +39010,19 @@ def _gateway_openapi() -> dict[str, Any]:
     declared_intents = declared_operation_job.intents(ADMIN_STORE.get_service_registry())
     image_limit = _max_images_per_request()
     identity_profile = identity_scene.load_profile(overrides=_identity_cfg().get("profile") or {})
-    identity_fields = identity_api.identity_openapi(identity_profile)["requestBody"]["content"]["multipart/form-data"]["schema"]["properties"]
-    identity_refs = identity_fields["max_refs_per_person"]
-    inputs = json.dumps([aliases, limits, registry_view.digest, declared_intents, image_limit, identity_refs], sort_keys=True, default=str)
+    identity_fields = identity_api.profile_fields(identity_profile)
+    inputs = json.dumps([aliases, limits, registry_view.digest, declared_intents, image_limit, identity_fields], sort_keys=True, default=str)
     if app.openapi_schema and _OPENAPI_INPUTS[0] == inputs:
         return app.openapi_schema
     app.openapi_schema = None
     schema = _fastapi_openapi()
     identity_post = schema.get("paths", {}).get(identity_api.IDENTITY_PATH, {}).get("post")
     if identity_post is not None:
-        refs = identity_post["requestBody"]["content"]["multipart/form-data"]["schema"]["properties"]["max_refs_per_person"]
-        for key in ("default", "maximum"):
-            value = identity_refs[key]
-            refs[key] = float(value) if isinstance(refs.get(key), float) else value
+        properties = identity_post["requestBody"]["content"]["multipart/form-data"]["schema"]["properties"]
+        for name, facts in identity_fields.items():
+            field = properties[name]
+            for key, value in facts.items():
+                field[key] = float(value) if isinstance(field.get(key), float) else value
     for path, operation in schema.get("paths", {}).items():
         if not path.startswith("/v1/images/"):
             continue
