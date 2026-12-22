@@ -127,12 +127,13 @@ class ResolverTests(unittest.TestCase):
 
     def test_validate_catches_structural_mistakes(self):
         bad = {
-            "chat": {"stable": {"x": ["engine"]}, "openai": [{"match": "gpt-*", "to": "nope"}]},
+            "embeddings": {"stable": {"x": ["engine"]}},
+            "chat": {"stable": {"x": ["one"]}, "openai": [{"match": "gpt-*", "to": "nope"}]},
             "speech": {"engines": {"a": {"service": "s"}}, "stable": {"t": ["zzz"]}},
             "bogus": {},
         }
         problems = "\n".join(sa.validate_aliases(bad))
-        for needle in ("engine list not allowed", "is not a stable alias", "missing model", "unknown engine", "unknown operation"):
+        for needle in ("engine list not allowed", "a list needs 2 to 6 models", "is not a stable alias", "missing model", "unknown engine", "unknown operation"):
             self.assertIn(needle, problems)
 
     def test_describe_reports_resolution_candidates_and_engine_state(self):

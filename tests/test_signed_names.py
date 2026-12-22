@@ -204,7 +204,7 @@ def test_the_person_gets_the_file_and_not_the_apps_receipt(chat, through_the_sha
     number = None if through_the_shared_app else "req_1"
     assert (item["asset_id"], item["request_id"], item["provenance"]["request_id"]) == (asset_id, number, number)
     assert item["source"]["app_id"] == auth.identity.app_id
-    assert item["created_at"], "a file with no date sinks to the end of the Library"
+    assert item["created_at"] == 1_797_972_448, "a file with no date sinks to the end of the Library"
 
 
 @pytest.mark.parametrize("header", [None, (HEADER, "nonsense"), ("X-OpenWebUI-User-Email", "robin@x.test")])

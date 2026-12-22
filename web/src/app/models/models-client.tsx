@@ -14,6 +14,7 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import { cn } from "@/lib/cn";
+import { BackupModels } from "./backup-models";
 import { modelDates, modelSource } from "./model-facts";
 import { productApi, type CatalogRow, type ModelTag } from "@/lib/product-api";
 import { accountApi } from "@/lib/account-api";
@@ -1074,6 +1075,7 @@ export default function ModelsClient() {
               </Button>
             </div>
           )}
+          <BackupModels rows={allRows} onSaved={() => refetchCatalog()} />
           <section
             aria-label="Model filters"
             className="flex flex-wrap items-center gap-3"
