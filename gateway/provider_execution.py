@@ -79,6 +79,12 @@ def paid_option_unsupported_response(param: str, reason: str | None = None) -> J
 
 _EMBEDDING_ENCODING_FORMATS = frozenset({"float", "base64"})
 
+# The provider refused the key or the rate, so nothing is owed and the reserved money is given back.
+UNBILLED_REJECTIONS = frozenset({401, 403, 429})
+# Usually a refusal before any work, but not provably: a provider can fail inside an answer it charges for (OpenRouter
+# sends HTTP 200 with an error in the body), and LiteLLM turns that into one of these. The reserved amount is counted as
+# spent: the limit can only count too much, and later requests are not blocked.
+CHARGED_AS_RESERVED = frozenset({400, 404, 413, 422})
 _STREAM_ASSEMBLY_MAX_BYTES = 8 * 1024 * 1024
 _BILLING_WORD_RE = re.compile(r"(?:^|[_:/.-])(search|online|realtime)(?=$|[_:/.-])")
 
@@ -649,7 +655,9 @@ async def execute_paid_litellm(
             headers["retry-after"] = seconds
         if response.status_code >= 400:
             # Do not reflect vendor exception text, URLs or auth headers.
-            unbilled_rejection = cost.usd is None and response.status_code in {401, 403, 429}
+            unbilled_rejection = cost.usd is None and response.status_code in UNBILLED_REJECTIONS
+            if cost.usd is None and response.status_code in CHARGED_AS_RESERVED and reservation.estimated_usd > 0:
+                cost = providers.Cost(reservation.estimated_usd, "reserved_estimate", provider.id, "paid-remote")
             if unbilled_rejection:
                 providers.release_provider_spend(reservation, path=ledger_path)
             else:

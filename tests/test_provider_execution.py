@@ -799,6 +799,19 @@ class ProviderExecutionTests(unittest.IsolatedAsyncioTestCase):
             rows = conn.execute("SELECT status, actual_usd FROM provider_spend").fetchall()
         self.assertEqual(rows, [("released", None)])
 
+    async def test_a_request_the_provider_refuses_counts_as_its_reservation_and_blocks_nothing(self) -> None:
+        """One bad setting must not stop every later paid call. The refusal may hide billed work, so it is not free."""
+        for status in (400, 422, 500):
+            send = AsyncMock(return_value=(_Client(), _Response(
+                status_code=status, headers={"content-type": "application/json"}, body=b'{"error":{"message":"no"}}')))
+            response, _ = await self._execute(send=send)
+            self.assertEqual(response.status_code, status)
+        with sqlite3.connect(self.ledger) as conn:
+            rows = conn.execute("SELECT status, actual_usd, estimated_usd FROM provider_spend ORDER BY rowid").fetchall()
+        self.assertEqual([row[0] for row in rows], ["settled", "settled", "needs_reconciliation"])
+        self.assertGreater(float(rows[0][1]), 0)
+        self.assertEqual([row[1] for row in rows], [rows[0][2], rows[1][2], None])
+
     async def test_mixed_case_provider_prefix_uses_paid_provider_gate(self) -> None:
         registry = {
             "services": {
