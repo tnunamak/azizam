@@ -1099,8 +1099,8 @@ describe("Library honesty and access", () => {
     expect(screen.getByRole("link", { name: "service app" })).toHaveAttribute("href", expect.stringMatching(/^\/apps\/?$/));
   });
 
-  test("says nothing about service apps to a person who has none", async () => {
-    session.home = { receipts: [], user: { id: "alex" }, apps: [{ id: "a2", name: "Try", kind: "personal" }] };
+  test("says nothing about service apps to a person who has none, or whose apps say who makes things", async () => {
+    session.home = { receipts: [], user: { id: "alex" }, apps: [{ id: "a1", name: "Shared chat", kind: "service", names_people: true }, { id: "a2", name: "Try", kind: "personal" }] };
     routeFetch((path) => path.startsWith("/me/api/media?") ? list([picture("mine1", "My own kite")]) : undefined);
     renderLibrary();
     await screen.findByRole("button", { name: (name) => name.startsWith("Open My own kite, ") });

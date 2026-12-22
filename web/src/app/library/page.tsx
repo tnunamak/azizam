@@ -2504,7 +2504,7 @@ export default function LibraryPage() {
         ? 15_000
         : false,
   });
-  const serviceApps = (home?.apps ?? []).filter((app) => app.kind === "service").map((app) => app.name);
+  const serviceApps = (home?.apps ?? []).filter((app) => app.kind === "service" && !app.names_people).map((app) => app.name);
   const filters = { kind, model, date, search: debouncedSearch };
   const activeFilters = hasActiveFilters(filters);
   const mediaPath = buildMediaPath(filters);

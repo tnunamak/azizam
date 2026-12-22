@@ -984,7 +984,7 @@ it("lists service apps in their own section with who answers, the plan and no pr
   vi.mocked(accountApi.session).mockResolvedValue({
     ...snapshot,
     user: person("owner"),
-    apps: [{ ...app, id: "mine", name: "Phone" }, service],
+    apps: [{ ...app, id: "mine", name: "Phone" }, service, { ...service, id: "chat", name: "Family chat", names_people: true }],
   });
   renderApps(owner);
   const yours = await screen.findByRole("list", { name: "Your apps" });
@@ -993,9 +993,10 @@ it("lists service apps in their own section with who answers, the plan and no pr
   expect(within(yours).queryByText("Nightly job")).toBeNull();
   const card = within(services);
   expect(card.getByRole("heading", { name: "Nightly job" })).toBeVisible();
-  expect(card.getByText("Answers to Sam")).toBeVisible();
+  expect(card.getAllByText("Answers to Sam")[0]).toBeVisible();
   expect(card.getByText("No Library or prompt memory")).toBeVisible();
-  expect(card.getByText(/Access plan:/)).toBeVisible();
+  expect(card.getByText("In each person’s Library, no prompt memory")).toBeVisible();
+  expect(card.getAllByText(/Access plan:/)[0]).toBeVisible();
 });
 
 it("keeps the app and finishes the key when minting fails after the one-request create", async () => {

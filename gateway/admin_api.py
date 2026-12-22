@@ -2176,6 +2176,52 @@ def create_admin_router(
             status.HTTP_404_NOT_FOUND, "app_not_found", f"app {app_id!r} not found",
         ).as_response()
 
+    @router.get("/apps/{app_id}/signed-names")
+    def read_signed_names(app_id: str, request: Request) -> JSONResponse:
+        """Whether this service app names the person behind each request, and the programs that can."""
+        ctx = _guard(request)
+        if isinstance(ctx, JSONResponse):
+            return ctx
+        record = store.signed_names(app_id=app_id)
+        if record is None:
+            return _app_not_found(app_id)
+        return egress.plain_json_response(response_class="signed_names", status_code=status.HTTP_200_OK, content={"signed_names": record})
+
+    def _change_signed_names(app_id: str, program: str | None, ctx: AdminContext) -> JSONResponse:
+        try:
+            record = store.set_signed_names(app_id=app_id, program=program, actor=ctx)
+        except PermissionError as exc:
+            return _owner_required(exc)
+        except SessionEnded as exc:
+            return _RouteError(status.HTTP_401_UNAUTHORIZED, exc.code, exc.message).as_response()
+        except ValueError as exc:
+            return _RouteError(status.HTTP_400_BAD_REQUEST, "invalid_signed_names", str(exc)).as_response()
+        if record is None:
+            return _app_not_found(app_id)
+        return egress.plain_json_response(response_class="signed_names", status_code=status.HTTP_200_OK, content={"signed_names": record},
+                                          headers={"Cache-Control": "no-store"})
+
+    @router.put("/apps/{app_id}/signed-names")
+    async def turn_on_signed_names(app_id: str, request: Request) -> JSONResponse:
+        """Let this service app name the person behind each request, so what they make is in their own Library. The
+        answer's ``settings`` hold a new secret to copy into the app. They are shown this once."""
+        ctx = (await asyncio.to_thread(_guard, request))
+        if isinstance(ctx, JSONResponse):
+            return ctx
+        try:
+            body = await _read_json_body(request)
+        except _RouteError as exc:
+            return exc.as_response()
+        return await asyncio.to_thread(_change_signed_names, app_id, str(body.get("program") or ""), ctx)
+
+    @router.delete("/apps/{app_id}/signed-names")
+    def turn_off_signed_names(app_id: str, request: Request) -> JSONResponse:
+        """Stop this service app from naming people. What it already put in Libraries stays there."""
+        ctx = _guard(request)
+        if isinstance(ctx, JSONResponse):
+            return ctx
+        return _change_signed_names(app_id, None, ctx)
+
     @router.get("/apps/{app_id}/trusted-addresses")
     def list_trusted_addresses(app_id: str, request: Request) -> JSONResponse:
         ctx = _guard(request)

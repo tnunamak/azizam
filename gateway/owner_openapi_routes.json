@@ -72,6 +72,21 @@
     "gate": "AdminAuthenticator / _require_admin; owner/admin/superadmin",
     "owner_only": false
   },
+  "GET /admin/api/apps/{app_id}/signed-names": {
+    "tag": "apps and keys",
+    "gate": "AdminAuthenticator / _require_admin; owner/admin/superadmin",
+    "owner_only": false
+  },
+  "PUT /admin/api/apps/{app_id}/signed-names": {
+    "tag": "apps and keys",
+    "gate": "AdminAuthenticator / _require_admin; owner/admin/superadmin; owner role required",
+    "owner_only": true
+  },
+  "DELETE /admin/api/apps/{app_id}/signed-names": {
+    "tag": "apps and keys",
+    "gate": "AdminAuthenticator / _require_admin; owner/admin/superadmin; owner role required",
+    "owner_only": true
+  },
   "GET /admin/api/apps/{app_id}/trusted-addresses": {
     "tag": "apps and keys",
     "gate": "AdminAuthenticator / _require_admin; owner/admin/superadmin",
