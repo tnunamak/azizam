@@ -13,6 +13,7 @@ fetched files in engine order; version 2 bundles and terminal replays already be
 """
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
@@ -27,6 +28,7 @@ from gateway.engine_protocol.errors import ProtocolError, UnknownOperation
 from gateway.engine_protocol.types import AssetsResult, ResultBundle
 
 MODE = "declared_operation"
+_LOG = logging.getLogger(__name__)
 
 
 def resolve(registry: Mapping[str, Any], intent: str, model: Any) -> dispatch.Target | None:
@@ -61,19 +63,29 @@ def declared(registry: Mapping[str, Any]) -> list[tuple[str, str, str]]:
             continue
         if docs is None:
             docs = description.load_registry()
-        doc = docs.get(connection_config(service).get("protocol"))
-        if doc is None:
-            continue
-        for offering in dispatch.offerings_of(str(engine_id), service):
-            for operation in doc.operations:
-                if operation in media_job_intents.SUBMITTABLE_INTENTS:
-                    continue
-                try:
-                    target = resolve(registry, operation, offering.get("id"))
-                except ProtocolError:
-                    continue  # an ambiguous or refused record is not offered; the job route refuses it the same way
-                if target is not None and target.engine_id == str(engine_id):
-                    found.append((str(engine_id), str(offering["id"]), operation))
+        try:
+            found.extend(_declared_by(registry, str(engine_id), service, docs))
+        except (AttributeError, TypeError):  # a damaged record offers nothing, and never hides what the others offer
+            _LOG.warning("engine %s has a damaged record; its declared jobs are not offered", engine_id)
+    return found
+
+
+def _declared_by(registry: Mapping[str, Any], engine_id: str, service: Mapping[str, Any],
+                 docs: Mapping[str, description.ProtocolDescription]) -> list[tuple[str, str, str]]:
+    doc = docs.get(connection_config(service).get("protocol"))
+    if doc is None:
+        return []
+    found = []
+    for offering in dispatch.offerings_of(engine_id, service):
+        for operation in doc.operations:
+            if operation in media_job_intents.SUBMITTABLE_INTENTS:
+                continue
+            try:
+                target = resolve(registry, operation, offering.get("id"))
+            except ProtocolError:
+                continue  # an ambiguous or refused record is not offered; the job route refuses it the same way
+            if target is not None and target.engine_id == engine_id:
+                found.append((engine_id, str(offering["id"]), operation))
     return found
 
 
