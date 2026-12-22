@@ -1446,6 +1446,9 @@ class TestProxyComfyEditRequestMask(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(workflow_payload["10"]["inputs"]["image"], "uploaded-1.png")
         self.assertEqual(workflow_payload["42"]["inputs"]["image"], "uploaded-2.png")
         self.assertEqual(workflow_payload["44"]["inputs"]["strength"], 0.75)
+        # The size goes to the node the workflow names, and to no other node that happens to have a width.
+        self.assertNotEqual(workflow_payload["47"]["inputs"], {"width": 512, "height": 512})
+        self.assertEqual(workflow_payload["48"]["inputs"], {"width": 512, "height": 512})
         self.assertIn("control_image", receipt.accepted_inputs)
         self.assertIn(
             "com.azizam.workflow.control_image",
