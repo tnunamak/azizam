@@ -249,6 +249,20 @@ def test_spill_sweep_ages_out_only_reserved_unlocked_abandoned_outputs(tmp_path)
         entries[2][0].close()
 
 
+def test_an_output_folder_others_can_write_to_is_refused_and_said_once(tmp_path, caplog, monkeypatch):
+    monkeypatch.setattr(retention, "_UNUSABLE_ROOTS", set())
+    root = tmp_path / "engine"
+    root.mkdir()
+    root.chmod(0o775)
+    graph = {"8": {"class_type": "SaveAudio", "inputs": {"filename_prefix": "test"}}}
+    binding = {"selectors": {"clip": {"node": "8", "from": "output_dir"}}}
+    for _ in range(2):
+        assert retention.tag_audio_spill(root, graph, binding, output="clip") == (graph, None)
+    said = [record.getMessage() for record in caplog.records]
+    assert len(said) == 1 and "not shared-writable" in said[0]
+    assert list(root.iterdir()) == []
+
+
 def test_spill_sweep_resumes_a_small_scan_budget(tmp_path):
     a, first = _scratch(tmp_path)
     b, second = _scratch(tmp_path)

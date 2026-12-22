@@ -30,6 +30,7 @@ _MEDIA_STAGE_NAME = re.compile(r"\.[0-9a-f]{64}\.(?:meta\.json|[a-z0-9]{1,16})\.
 _DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 _FILE_FLAGS = os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW
 _LOG = logging.getLogger(__name__)
+_UNUSABLE_ROOTS: set[tuple[str, str]] = set()  # already reported in this process
 
 
 @contextmanager
@@ -185,6 +186,16 @@ class AudioSpill:
             self.marker = -1
 
 
+def _report_unusable_root(root: Path, error: OSError) -> None:
+    """Say once why generated files stay in the engine's folder: the operator turned the clean-up on and would not see it."""
+    seen = (str(root), type(error).__name__)
+    if seen in _UNUSABLE_ROOTS:
+        return
+    _UNUSABLE_ROOTS.add(seen)
+    reason = error.strerror or str(error)
+    _LOG.warning("Generated files are kept twice: the engine's output folder cannot be used for clean-up (%s)", reason)
+
+
 def tag_audio_spill(
     root: Path, workflow: Mapping[str, Any], binding: Mapping[str, Any], *, output: str | None,
 ) -> tuple[Mapping[str, Any], AudioSpill | None]:
@@ -203,7 +214,7 @@ def tag_audio_spill(
     except OSError as error:
         if marker >= 0:
             os.close(marker)
-        _LOG.debug("Engine scratch unavailable: %s", type(error).__name__)
+        _report_unusable_root(root, error)
         return workflow, None
     node = workflow[key]
     result = dict(workflow)

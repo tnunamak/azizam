@@ -71,7 +71,9 @@ permissions. Old unclassified files and durable Library files remain unchanged.
 
 If the selected audio ComfyUI backend is on the same machine and runs under
 the gateway's user, the operator may set `AZIZAM_COMFY_AUDIO_OUTPUT_ROOT` to
-that exact backend's absolute output directory. Only outputs explicitly
+that exact backend's absolute output directory. That directory must
+belong to the gateway's user and must not be writable by its group or others
+(`chmod go-w`); otherwise the gateway keeps both copies and logs one warning. Only outputs explicitly
 allowed by `registry/audio_spill_policy.yml` for the exact workflow binding
 and graph template use locked gateway scratch directories. After publication the
 named output is removed at once, when two things are proven: the Library file
