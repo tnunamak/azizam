@@ -233,7 +233,8 @@ test.each(["owner", "member"] as const)("Usage shows full-period failures in the
   }, undefined, {}, role);
   const label = await screen.findByText("Failed requests", { selector: "dt" });
   const stat = label.closest<HTMLElement>('[data-slot="stat"]')!;
-  expect(within(stat).getByText("3 requests · 2% of requests")).toBeVisible();
+  expect(within(stat).getByText("3 requests")).toBeVisible();
+  expect(within(stat).getByText("2% of requests this month")).toBeVisible();
   const strip = label.closest('[data-slot="stat-strip"]')!;
   expect(strip.querySelectorAll('[data-slot="stat"]')).toHaveLength(4);
   expect(strip.lastElementChild).toBe(stat);
@@ -241,7 +242,7 @@ test.each(["owner", "member"] as const)("Usage shows full-period failures in the
   expect(within(strip as HTMLElement).getByText("0 media items")).toBeVisible();
   expect(within(strip as HTMLElement).getByText("Spend this month (USD)")).toBeVisible();
   expect(within(strip as HTMLElement).getByText("Images, videos and audio this month")).toBeVisible();
-  expect(within(stat).getByText("This month")).toBeVisible();
+  expect(within(stat).getByText("2% of requests this month")).toBeVisible();
   expect(screen.queryByRole("button", { name: /Receipt details for/ })).not.toBeInTheDocument();
 });
 
@@ -252,13 +253,14 @@ test.each([undefined, null])("Usage keeps absent failure totals Unknown despite 
   });
   const stat = (await screen.findByText("Failed requests", { selector: "dt" })).closest<HTMLElement>('[data-slot="stat"]')!;
   expect(within(stat).getByText("Unknown")).toBeVisible();
-  expect(within(stat).queryByText("0 requests · 0% of requests")).not.toBeInTheDocument();
+  expect(within(stat).queryByText("0% of requests this month")).not.toBeInTheDocument();
 });
 
 test("Usage marks a failure count above zero with the warning badge", async () => {
   renderUsage({ requests: 20, failed_requests: 2 });
   const stat = (await screen.findByText("Failed requests", { selector: "dt" })).closest<HTMLElement>('[data-slot="stat"]')!;
-  expect(within(stat).getByText("2 requests · 10% of requests")).toBeVisible();
+  expect(within(stat).getByText("2 requests")).toBeVisible();
+  expect(within(stat).getByText("10% of requests this month")).toBeVisible();
   const badge = stat.querySelector('[data-slot="badge"]');
   expect(badge).toBeNull();
   expect(within(stat).getAllByText("Failed requests")).toHaveLength(1);
@@ -267,14 +269,16 @@ test("Usage marks a failure count above zero with the warning badge", async () =
 test("Usage keeps zero failures quiet", async () => {
   renderUsage({ failed_requests: 0 });
   const stat = (await screen.findByText("Failed requests", { selector: "dt" })).closest<HTMLElement>('[data-slot="stat"]')!;
-  expect(within(stat).getByText("0 requests · 0% of requests")).toBeVisible();
+  expect(within(stat).getByText("0 requests")).toBeVisible();
+  expect(within(stat).getByText("0% of requests this month")).toBeVisible();
   expect(stat.querySelector('[data-slot="badge"]')).toBeNull();
 });
 
 test("Usage does not divide a failure share by zero", async () => {
   renderUsage({ requests: 0, media_count: 1, failed_requests: 0 });
   const stat = (await screen.findByText("Failed requests", { selector: "dt" })).closest<HTMLElement>('[data-slot="stat"]')!;
-  expect(within(stat).getByText("0 requests · share unknown")).toBeVisible();
+  expect(within(stat).getByText("0 requests")).toBeVisible();
+  expect(within(stat).getByText("This month")).toBeVisible();
 });
 
 test.each([0, 4])(
@@ -1228,7 +1232,8 @@ test.each([null, "", false])("PF-040 an invalid daily total stays unknown: %s", 
 test("PF-040 accepts explicit numeric strings including genuine zero", async () => {
   renderUsage({ requests: "2", media_count: "0", failed_requests: "0" });
   const stat = (await screen.findByText("Failed requests", { selector: "dt" })).closest<HTMLElement>('[data-slot="stat"]')!;
-  expect(within(stat).getByText("0 requests · 0% of requests")).toBeVisible();
+  expect(within(stat).getByText("0 requests")).toBeVisible();
+  expect(within(stat).getByText("0% of requests this month")).toBeVisible();
 });
 
 // ---- Moved from the usage browser spec (e2e/usage.spec.ts) ----

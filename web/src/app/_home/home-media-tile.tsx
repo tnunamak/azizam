@@ -274,13 +274,13 @@ function CreationMedia({
 export function MediaTile({ creation, className }: { creation: HomeCreation; className?: string }) {
   const { ref: visibilityRef, visible } = useHomePreviewVisible();
   const label = mediaKindLabel(creation);
-  const prompt = firstWords(creation.prompt);
-  const title = prompt ?? (creation.kind_info?.untitled.trim() || label);
+  const name = firstWords(creation.prompt) ?? (creation.derived_title?.trim() || null);
+  const title = name ?? (creation.kind_info?.untitled.trim() || label);
   const at = parseEpochSeconds(creation.created_at);
   const href = `/library/?asset=${encodeURIComponent(creation.asset_id)}`;
   // A picture or video is one link, named by its caption (what is visible). Audio keeps its play control
   // apart, so its link covers the tile only and the caption stays text.
-  const linkName = prompt ? `Open ${label} in Library: ${prompt}` : `Open ${label} in Library`;
+  const linkName = name ? `Open ${label} in Library: ${name}` : `Open ${label} in Library`;
   const captionText = (
     <span className="flex min-h-0 min-w-0 flex-1 flex-col">
       <span className={CAPTION_TITLE}>{title}</span>

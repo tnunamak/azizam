@@ -40,6 +40,12 @@ describe("Recent media tiles", () => {
     expect(screen.getByRole("button", { name: "Play Garden reminder" })).toBeVisible();
     expect(screen.getByRole("link", { name: "Open Audio in Library: Garden reminder" })).toBeVisible();
   });
+
+  it("names a song part by its part and song, as Library does", () => {
+    tile({ asset_id: "aud-2", kind: "audio", derived_title: "Drums · Evening Check", download_url: "/drums.wav", kind_info: { label: "Audio", untitled: "Audio", recent: true } });
+    expect(screen.getByText("Drums · Evening Check")).toBeVisible();
+    expect(screen.getByRole("link", { name: "Open Audio in Library: Drums · Evening Check" })).toBeVisible();
+  });
 });
 
 describe("Recent kind words and generic previews", () => {
