@@ -31538,16 +31538,17 @@ class _PreparedAudioGeneration:
             return
         descriptor, digest, size = self.spill_result
         with prompt_metadata_migration.CACHE_MUTATION_LOCK:
-            for asset in self.assets:
-                asset_id = asset.get("asset_id")
-                if not isinstance(asset_id, str) or asset_id != f"aud_{digest}":
-                    continue
-                durable = asset_cache_path(asset_id)
-                if durable is not None and generated_media_retention.remove_copied_audio(
+            # One result may be stored as several files. Which one holds the song is not recorded, so only a result
+            # stored as exactly one file releases the engine's copy; the sweep removes the others after its grace.
+            stored = [parsed for asset in self.assets if (parsed := _parse_asset_id(str(asset.get("asset_id") or "")))]
+            if len(self.assets) != 1 or len(stored) != 1:
+                return
+            durable = asset_cache_path(str(self.assets[0]["asset_id"]))
+            if durable is not None:
+                generated_media_retention.remove_copied_audio(
                     self.spill.root, self.spill.nonce, descriptor, durable,
-                    raw_digest=digest, raw_size=size,
-                ):
-                    return
+                    raw_digest=digest, raw_size=size, durable_digest=stored[0][1],
+                )
 
     async def deliver(self, bundle):
         if bundle is not None and self.spill_result is not None:

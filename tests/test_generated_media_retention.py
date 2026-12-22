@@ -276,16 +276,22 @@ def test_copied_output_cleanup_only_with_exact_durable_copy_and_returned_descrip
     original.write_bytes(raw)
     durable = tmp_path / "durable.flac"
     descriptor = {"type": "output", "subfolder": key, "filename": original.name}
-    options = {"raw_digest": hashlib.sha256(raw).hexdigest(), "raw_size": len(raw)}
+    clean = b"the same sound without the engine's embedded prompt"
+    options = {"raw_digest": hashlib.sha256(raw).hexdigest(), "raw_size": len(raw),
+               "durable_digest": hashlib.sha256(clean).hexdigest()}
 
     assert not retention.remove_copied_audio(root, nonce, descriptor, durable, **options)
-    durable.write_bytes(b"converted output")
+    for damaged in (b"", clean[:-1], b"some other file"):  # an empty, cut short or different Library file proves nothing
+        durable.write_bytes(damaged)
+        assert not retention.remove_copied_audio(root, nonce, descriptor, durable, **options)
+    durable.write_bytes(clean)
+    original.write_bytes(raw + b"!")  # not what the gateway fetched
     assert not retention.remove_copied_audio(root, nonce, descriptor, durable, **options)
-    durable.write_bytes(raw)
+    original.write_bytes(raw)
     assert not retention.remove_copied_audio(root, nonce, {**descriptor, "filename": "../other"}, durable, **options)
     assert not retention.remove_copied_audio(root, nonce, {**descriptor, "type": "temp"}, durable, **options)
     other = spill / "output_00002_.flac"
     other.write_bytes(b"unselected")
     assert retention.remove_copied_audio(root, nonce, descriptor, durable, **options)
     assert not original.exists()
-    assert other.read_bytes() == b"unselected" and durable.read_bytes() == raw
+    assert other.read_bytes() == b"unselected" and durable.read_bytes() == clean

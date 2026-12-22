@@ -305,9 +305,11 @@ class AudioSpillSweep:
         return removed
 
 
-def _read_exact(fd: int, expected_len: int, expected_digest: str, *, owned: bool) -> os.stat_result | None:
+def _read_exact(fd: int, expected_len: int | None, expected_digest: str, *, owned: bool) -> os.stat_result | None:
+    """The file's stat when its bytes have this digest (and this length, when one is known), else None."""
     before = os.fstat(fd)
-    if (not stat.S_ISREG(before.st_mode) or before.st_size != expected_len
+    expected_len = before.st_size if expected_len is None else expected_len
+    if (not stat.S_ISREG(before.st_mode) or expected_len <= 0 or before.st_size != expected_len
             or (owned and (before.st_uid != os.geteuid() or before.st_nlink != 1))):
         return None
     digest = hashlib.sha256()
@@ -328,9 +330,14 @@ def _read_exact(fd: int, expected_len: int, expected_digest: str, *, owned: bool
 
 def remove_copied_audio(
     root: Path, nonce: str, descriptor: Mapping[str, Any], durable: Path,
-    *, raw_digest: str, raw_size: int,
+    *, raw_digest: str, raw_size: int, durable_digest: str,
 ) -> bool:
-    """Remove only this published job's proven byte-for-byte local duplicate."""
+    """Remove this published job's engine copy, once both files are proven.
+
+    The Library file must hold the bytes its asset id names (``durable_digest``). It is not compared with the engine's
+    bytes: the gateway takes the engine's embedded prompt out before it stores a file, so the two always differ. The
+    engine file must hold exactly the bytes the gateway fetched for this job (``raw_digest``, ``raw_size``).
+    """
     name = descriptor.get("filename")
     if (not _NONCE.fullmatch(nonce) or descriptor.get("type") != "output"
             or descriptor.get("subfolder") != f"{_ENGINE_DIR}/{nonce}"
@@ -341,7 +348,7 @@ def remove_copied_audio(
             with _dir(nonce, parent=namespace) as spill:
                 safe = os.open(durable.name, _FILE_FLAGS, dir_fd=dest_dir)
                 try:
-                    saved = _read_exact(safe, raw_size, raw_digest, owned=False)
+                    saved = _read_exact(safe, None, durable_digest, owned=False)
                     if saved is None:
                         return False
                     fd = os.open(name, _FILE_FLAGS, dir_fd=spill)
