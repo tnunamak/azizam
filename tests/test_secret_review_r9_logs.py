@@ -166,8 +166,8 @@ def test_a_long_traceback_keeps_its_end_and_no_secret_at_the_cut():
     def other_layer(depth: int) -> None:
         layer(depth - 1) if depth else layer(0)
 
-    secret = "sk-cut-in-the-middle-0123456789"
-    log_scrub.remember(secret, "test-long-traceback")
+    held = "held value cut-in-the-middle of a line"
+    log_scrub.remember(held, "test-long-traceback")
     try:
         try:
             layer(80)
@@ -178,7 +178,7 @@ def test_a_long_traceback_keeps_its_end_and_no_secret_at_the_cut():
         assert len(whole) > log_egress.LIMIT >= len(text) - len("\n  ...[middle cut]\n")
         assert text.startswith("Traceback (most recent call last):") and "...[middle cut]" in text
         assert text.endswith("KeyError") and 'raise KeyError("upstream text")' in text  # our own source line, not the text of the error
-        for at in range(log_egress.LIMIT // 4 - len(secret) - 2, log_egress.LIMIT // 4 + 2):
-            assert "cut-in-the-middle" not in log_egress._trace_text("x" * at + secret + "\ny" * log_egress.LIMIT)
+        for at in range(log_egress.LIMIT // 4 - len(held) - 2, log_egress.LIMIT // 4 + 2):
+            assert "cut-in-the-middle" not in log_egress._trace_text("x" * at + held + "\ny" * log_egress.LIMIT)
     finally:
         log_scrub.forget("test-long-traceback")
