@@ -6,6 +6,8 @@ No product code names the operation, a separator or a stem.
 """
 from __future__ import annotations
 
+import json
+import subprocess
 import time
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -15,9 +17,9 @@ import pytest
 from gateway.engine_protocol import description
 from tests.support.fake_upstream import fake_upstreams  # noqa: F401
 from tests.support.stems_engine import (
-    STEMS, WAV, app_and_key, headers, separate, song_in_library, start_engine, stem_wav, submit, wait,
+    ENGINE_ADDRESS, STEMS, WAV, StemsEngine, app_and_key, headers, separate, song_in_library, start_engine, stem_wav, submit, wait,
 )
-from tests.test_owner_engine_chain_smell import SmellEngine, _write_headers, owner, smell_engine  # noqa: F401
+from tests.test_owner_engine_chain_smell import EmptyModelCatalog, SmellEngine, _write_headers, owner, smell_engine  # noqa: F401
 from tests.test_signin_who_can_enter import csrf_for, gateway  # noqa: F401
 
 SHIPPED = Path(__file__).resolve().parent.parent / "registry" / "protocols" / "audio-separate.yml"
@@ -185,3 +187,59 @@ def test_f_swapping_the_offering_changes_only_the_model_part(rig):
     assert set(first) == set(second) == {"audio", "model"}
     assert first["audio"] == second["audio"]
     assert (first["model"]["bytes"], second["model"]["bytes"]) == (b"stems-a", b"stems-b")
+
+
+def test_g_the_library_titles_each_part_by_its_name(rig, owner):  # noqa: F811 - fixture
+    client, gateway, fake_upstreams, _, _ = rig
+    # A person's own key: what it makes is in that person's Library.
+    app_id, key = app_and_key(client, owner[2], owner[3], name="my-songs", kind="personal")
+    engine = start_engine(client, fake_upstreams)
+    # A FLAC part, as the shipped service sends: it is stored and played as FLAC.
+    engine.media = {"drums": subprocess.run(["ffmpeg", "-v", "error", "-i", "pipe:0", "-f", "flac", "pipe:1"],
+                                            input=stem_wav(9), capture_output=True, check=True).stdout}
+    with gateway.client() as public:
+        _, job = _run(public, key, song_in_library(app_id))
+    assert job["status"] == "succeeded", job
+    ids = {asset["name"]: asset["asset_id"] for asset in job["assets"]}
+    listed = client.get("/me/api/media", params={"limit": 50})
+    assert listed.status_code == 200, listed.text
+    rows = {row["asset_id"]: row for row in listed.json()["assets"]}
+    for name, asset_id in ids.items():
+        row = rows[asset_id]
+        assert row["title"].startswith(f"{name} · "), row["title"]
+        assert row["kind"] == "audio" and row["file_name"].startswith(name + "."), row
+    assert rows[ids["drums"]]["media_type"] == "audio/flac"
+
+
+def test_h_a_refused_submit_tells_the_caller_why_in_the_descriptions_words(rig):
+    client, gateway, fake_upstreams, app_id, key = rig
+    engine = start_engine(client, fake_upstreams)
+    engine.refuse = 503
+    with gateway.client() as public:
+        _, job = _run(public, key, song_in_library(app_id))
+    assert job["status"] == "failed", job
+    said = json.dumps(job)
+    assert "not running or short of memory" in said and "private detail" not in said, job
+
+
+def test_i_an_owner_adds_the_engine_from_the_suggestion_row_and_separates(rig):
+    client, gateway, fake_upstreams, app_id, key = rig
+    engine = StemsEngine()
+    engine.models = ["two-parts"]
+    fake_upstreams.router.add(ENGINE_ADDRESS, engine)
+    fake_upstreams.router.add("127.0.0.1:4011", EmptyModelCatalog())
+    address = f"http://{ENGINE_ADDRESS}"
+    checked = client.post("/admin/api/engines/check", headers=csrf_for(client),
+                          json={"definition": "audio-separator", "values": {"address": address}})
+    assert checked.status_code == 200, checked.text
+    check = checked.json()["check"]
+    assert check["outcome"] == "ok", check["findings"]
+    assert [row["id"] for row in check["models"]] == ["two-parts"], check
+    created = client.post("/admin/api/operator/services", headers=_write_headers(client), json={
+        "definition": "audio-separator", "name": "song-parts", "values": {"address": address},
+        "capabilities": [row["id"] for row in check["capabilities"] if row["ticked"]], "models": check["models"]})
+    assert created.status_code == 201, created.text
+    with gateway.client() as public:
+        _, job = _run(public, key, song_in_library(app_id), "two-parts")
+    assert job["status"] == "succeeded", job
+    assert engine.submits[0]["model"]["bytes"] == b"two-parts"

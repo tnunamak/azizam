@@ -6,6 +6,12 @@ id: audio-separate
 title: Audio separation (one file in, named stems out)
 executor: http-v1
 
+errors:
+  - {status: [400, 415], code: audio_refused, advice: "The separation service could not use this file as audio, or does not offer this model."}
+  - {status: 413, code: audio_too_large, advice: "The audio is too large or too long to separate."}
+  - {status: 429, code: engine_busy, advice: "The separation queue is full. Try again later."}
+  - {status: 503, code: engine_unavailable, advice: "The separation engine cannot take work now: it is not running or short of memory. Try again later."}
+
 operations:
   audio.separate:
     class: generate

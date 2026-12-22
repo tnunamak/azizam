@@ -43,6 +43,9 @@ class StemsEngine(SmellEngine):
         self.submits: list[dict[str, dict]] = []
         self.fetches: list[str] = []
         self.cancels: list[str] = []
+        self.refuse: int | None = None  # submit answers this status, with words only the engine knows
+        self.media: dict[str, bytes] = {}  # stem name -> FLAC bytes to serve in place of the WAV
+        self.models: list[str] = []
 
     def files(self) -> dict[str, bytes]:
         return {name: stem_wav(index) for index, name in enumerate(self.stems)}
@@ -69,7 +72,15 @@ class StemsEngine(SmellEngine):
                     "filename": part.get_filename(), "content_type": part.get_content_type(),
                     "bytes": part.get_payload(decode=True)}
             self.submits.append(parts)
+            if self.refuse is not None:
+                said = json.dumps({"error": {"message": "private detail /srv/engine"}}).encode()
+                await self._reply(send, self.refuse, said, "application/json")
+                return
             await self._reply(send, 200, json.dumps({"job": {"id": "sep-1"}}).encode(), "application/json")
+            return
+        if method == "GET" and path == "/v1/models":
+            listed = {"object": "list", "data": [{"id": model, "object": "model"} for model in self.models]}
+            await self._reply(send, 200, json.dumps(listed).encode(), "application/json")
             return
         if method == "GET" and path == "/v1/jobs/sep-1":
             answer = {"state": self.state, "stems": self.stems if self.state == "ready" else []}
@@ -79,6 +90,9 @@ class StemsEngine(SmellEngine):
             name = path.rsplit("/", 1)[1]
             self.fetches.append(name)
             files = self.files()
+            if name in self.media:
+                await self._reply(send, 200, self.media[name], "audio/flac")
+                return
             if name in files:
                 await self._reply(send, 200, files[name], "audio/wav")
                 return
@@ -92,6 +106,7 @@ class StemsEngine(SmellEngine):
 def start_engine(client, fake_upstreams, *, stems: list[str] | None = None, models=("stems-a",)) -> StemsEngine:
     """Add an engine record that names the shipped description and turn it on, through the owner routes the web UI uses."""
     engine = StemsEngine(stems)
+    engine.models = list(models)
     fake_upstreams.router.add(ENGINE_ADDRESS, engine)
     fake_upstreams.router.add("127.0.0.1:4011", EmptyModelCatalog())
     created = _add_engine(
@@ -108,10 +123,10 @@ def separate(asset_id: str, model: str = "stems-a") -> dict:
     return {"intent": "audio.separate", "model": model, "input": {}, "files": {"audio": {"asset_id": asset_id}}}
 
 
-def app_and_key(client, owner_id, plan_id, name: str = "stems-app") -> tuple[str, str]:
-    """A service app and one key for it: ``(app id, api key)``."""
+def app_and_key(client, owner_id, plan_id, name: str = "stems-app", kind: str = "service") -> tuple[str, str]:
+    """An app and one key for it: ``(app id, api key)``."""
     app = client.post("/admin/api/apps", headers=csrf_for(client),
-                      json={"name": name, "kind": "service", "access_plan": plan_id, "owner_user_id": owner_id})
+                      json={"name": name, "kind": kind, "access_plan": plan_id, "owner_user_id": owner_id})
     assert app.status_code == 201, app.text
     app_id = app.json()["app"]["id"]
     key = client.post(f"/admin/api/apps/{app_id}/keys", headers=csrf_for(client), json={"display_name": "k"})

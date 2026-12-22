@@ -1346,13 +1346,16 @@ def _build_job_item(
         user = admin_store.get_user(makers[0], path=admin_db_path)
         source = {**source, "label": str((user or {}).get("display_name") or (user or {}).get("email") or "Unknown maker"), "person_id": makers[0]}
     available = _file_is_stored(path)
+    # A job that returned several files names each one (a song's parts); the name is what tells them apart here.
+    part = str(asset.get("name") or "") if len(job.get("assets") or []) > 1 else ""
+    title = _media_title(prompt, kind, created_at, source)
     return {
         "asset_id": asset_id,
         "id": asset_id,
         "kind": kind,
         "media_type": media_type,
         "file_name": asset_types.download_file_name(
-            _prompt_title(prompt) or asset_types.kind_names(kind)["untitled"], path.suffix if path else "", media_type),
+            part or _prompt_title(prompt) or asset_types.kind_names(kind)["untitled"], path.suffix if path else "", media_type),
         "size_bytes": int(path.stat().st_size) if path and path.exists() else None,
         "created_at": created_at,
         "file_modified_at": _file_modified_at(path) if created_at is None else None,
@@ -1362,7 +1365,7 @@ def _build_job_item(
         "status": job.get("status"),
         "available": available,
         "prompt": prompt,
-        "title": _media_title(prompt, kind, created_at, source),
+        "title": f"{part} · {title}" if part else title,
         "model": model,
         "workflow": workflow,
         "seed": _first_present(asset.get("seed"), _nested(job, "metadata", "seed"), _nested(receipt, "metadata", "seed"), embedded.get("seed")),

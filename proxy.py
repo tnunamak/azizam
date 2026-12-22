@@ -28163,7 +28163,8 @@ async def _submit_declared_operation_job(*, request: Request, payload: Mapping[s
             canceled = (isinstance(exc, (asyncio.CancelledError, media_jobs.CancellationPending))
                         or bool(remote_options and isinstance(exc, ProtocolError) and exc.code == 'protocol_dispatch_refused'))
             media_jobs.update_status(job_id, media_jobs.STATUS_CANCELED if canceled else media_jobs.STATUS_FAILED,
-                                     error=None if canceled else "The engine job failed", path=media_jobs.DB_PATH,
+                                     error=None if canceled else _public_protocol_advice(exc) or "The engine job failed",
+                                     path=media_jobs.DB_PATH,
                                      **({'metadata_patch': {'remote_end_reason': 'remote_operation_cancelled'}}
                                         if canceled and remote_options else {}))
             await receipt_owner.settle(asyncio.CancelledError() if canceled else exc)
@@ -36876,6 +36877,15 @@ def _provider_alias_model(engine_id: str, service_id: str | None, spec: Mapping[
     return model if model.startswith(provider.id + "/") else provider.id + "/" + model
 
 
+def _public_protocol_advice(error: BaseException) -> str | None:
+    """The description's own words for a refusal status. Operator-authored public copy, but it must not expose a
+    filesystem path."""
+    advice = error.advice if isinstance(error, ProtocolUpstreamError) else None
+    if advice and len(advice) <= 512 and not re.search(r"/\S|[A-Za-z]:[\\/]|\\\\", advice):
+        return advice
+    return None
+
+
 def _protocol_failure(error: ProtocolError) -> Response:
     # Internal diagnostics can hold filesystem paths or upstream error bodies.
     logging.getLogger("gateway.engine_protocol").warning("Engine protocol failure (%s): %s", error.code, type(error).__name__)
@@ -36889,9 +36899,7 @@ def _protocol_failure(error: ProtocolError) -> Response:
         seconds = client_errors.retry_after(next((v for k, v in error.headers.items() if str(k).lower() == "retry-after"), None))
         headers = {"retry-after": seconds} if seconds is not None else {}
         message = gateway_messages.GATEWAY_MESSAGES["protocol_upstream_refused"]
-        # Advice is operator-authored public copy, but must not expose a filesystem path.
-        if error.advice and len(error.advice) <= 512 and not re.search(r"/\S|[A-Za-z]:[\\/]|\\\\", error.advice):
-            message = error.advice
+        message = _public_protocol_advice(error) or message
     elif isinstance(error, TransportFailure) and error.kind == "timeout":
         status = 504
     elif isinstance(error, ProtocolValueRefused):

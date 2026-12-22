@@ -1,6 +1,17 @@
 # Stem separation: design note (2026-11-30)
 
-Status: design only. Nothing here was run; every claim is from reading code, docs and a model bake-off ("the report" below) that had no winner yet. Citations are `file:line` in the tree of that day; audio.cpp citations are at `e21d668f`.
+Status: the offline half is built (see "As built"). No real separation has run. The sections after it are the design as first written, from reading code, docs and a model bake-off ("the report" below) that had no winner yet. Their `file:line` citations are from the tree of that day, and audio.cpp citations are at `e21d668f`.
+
+## As built
+
+- `registry/protocols/audio-separate.yml` (the operation and its wire), the `audio-separator` row in `registry/engine_definitions.json`, and `engines/audio_separate_server.py` (the service). The service's docstring holds its config file.
+- **Correction to section b.** `POST /v1/tasks/run` has no `audio_base64` field. `request.audio` is a path to a WAV on the engine's own machine (checked in the source at `795c45f`: `app/cli/request.cpp`, `app/server/runtime.cpp`). The answer shape is as described. So the engine and the service must share a filesystem.
+- The roformer family returns `vocals`, `instrumental` (in the source). htdemucs takes its output names from the model package (`submodel_config` `sources`); `drums`, `bass`, `other`, `vocals` is the usual set and is not checked until a package is on disk. A model row's `parts` map says which outputs add up to each part, so two parts from a four-stem model is data.
+- The engine's `/health` reports nothing about memory. The service's optional `free_memory` command does the pre-check; a shortage found by the engine during a run fails the job, and the gateway shows only "The engine job failed".
+- Core changes, all generic: a refused declared job shows the description's `errors` advice; the Library titles each file of a multi-file job by its name; MCP `capabilities` and `run` cover declared operations; `POST /v1/assets` takes audio as well as images.
+- The website has no form for declared jobs, so it cannot start a separation. Its results play in the Library.
+
+Example engine-side config, one row per separator, for audio.cpp's `--config`: `{"host": "127.0.0.1", "port": 8041, "backend": "cuda", "lazy_load": true, "models": [{"id": "htdemucs", "family": "htdemucs", "path": "<model folder>", "task": "sep", "mode": "offline"}]}`
 
 ## Recommendation
 
