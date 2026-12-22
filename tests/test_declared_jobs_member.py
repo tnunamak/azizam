@@ -7,6 +7,7 @@ job and the results through the person's own routes.
 from __future__ import annotations
 
 import json
+import time
 
 import pytest
 
@@ -66,6 +67,33 @@ def test_a_song_from_the_library_is_split_and_the_parts_are_in_the_same_persons_
         assert row["part_name"] == row["derived_title"] == asset["name"].capitalize(), row
         assert [source["asset_id"] for source in row["source_assets"]] == [song], row
         assert row["takes_text"] is False
+
+
+def test_a_deleted_part_comes_back_when_the_song_is_split_again(rig):
+    client, gateway, fake_upstreams, owner_id, plan_id = rig
+    app_id, app_key = app_and_key(client, owner_id, plan_id, name="my-songs", kind="personal")
+    song = song_in_library(app_id, stem_wav(77))  # its own bytes: a file other tests own too is never removed
+    start_engine(client, fake_upstreams)
+    key = try_key(client)
+    shown = lambda: {row["asset_id"]: row for row in client.get("/me/api/media?limit=50").json()["assets"]}  # noqa: E731
+    made_by = shown()[song]["source"]["label"]
+    assert use_in_try(client, song).status_code == 200
+
+    def split() -> list[str]:
+        with gateway.client() as public:
+            submitted = submit(public, key, separate(song))
+            wait(public, key, submitted.json())
+        return [asset["asset_id"] for asset in client.get(f"/me/api/jobs/{submitted.json()['id']}").json()["job"]["assets"]]
+
+    first = split()
+    deleted = client.delete(f"/me/api/media/{first[0]}", headers={**csrf_for(client), "x-azizam-user-action": "1"})
+    assert deleted.status_code == 200 and first[0] not in shown(), deleted.text
+    time.sleep(1.1)  # the audit log and the jobs keep whole seconds
+    assert split() == first and first[0] in shown()  # the same bytes, made again
+    # Lending the song to Try changed neither who made it nor that its own app can delete it for good.
+    assert shown()[song]["source"]["label"] == made_by
+    with gateway.client() as public:
+        assert public.delete(f"/v1/assets/{song}", headers=headers(app_key)).json()["physical_removed"] is True
 
 
 def test_only_the_signed_in_person_gives_try_an_item_and_only_their_own(rig):

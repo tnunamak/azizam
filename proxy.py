@@ -28914,13 +28914,22 @@ def _delete_owned_asset(asset_id: str, auth_context: AuthContext) -> Response:
         return not_found
     identity = auth_context.identity
     app_id = getattr(identity, "app_id", None)
+    person_id = getattr(identity, "person_id", None)
+    owner_keys = set(_asset_read_owner_keys(auth_context))
+    # The App's person may have given the item to their own Try app. This delete takes it out of their Library, so Try
+    # does not keep the file either.
+    from gateway.user_runtime import get_user_try_app
+    behind = person_id or getattr(identity, "accountable_person_id", None)
+    try_app = get_user_try_app(behind, path=ADMIN_STORE.path) if behind else None
+    if try_app is not None:
+        owner_keys.add(f"app:{try_app['id']}")
     removed = me_media.remove_asset(
-        asset_id, person_id=getattr(identity, "person_id", None),
+        asset_id, person_id=person_id,
         actor_kind="app" if app_id else "api_key",
         actor_id=app_id or getattr(identity, "credential_id", None) or getattr(identity, "key_hash", None),
         actor_label=getattr(identity, "name", None), job_id=None,
         asset_deleter=_LIBRARY_ASSET_DELETER, admin_db_path=ADMIN_STORE.path, prompt_memory_path=media_jobs.DB_PATH,
-        owner_keys=_asset_read_owner_keys(auth_context),
+        owner_keys=owner_keys,
     )
     return JSONResponse({"id": asset_id, "object": "gateway.asset", "deleted": True, "physical_removed": removed})
 
@@ -34450,6 +34459,9 @@ async def _with_model_metadata(summary: dict[str, Any]) -> dict[str, Any]:
     if model_id in USE_LOADED_MODEL_ALIASES:
         sources, _ = _with_loaded_model_inheritance(sources, await _model_list_served_declarations())
     model_metadata.annotate_entries([entry], sources, catalog=[{"id": name} for name in sorted(targets)])
+    # The listing leaves out an empty tag list. Here "described, and has none" must not read as "nobody described it".
+    if any(model_metadata.describes_abilities(name, sources) for name in {model_id, *targets}):
+        entry.setdefault("tags", [])
     return entry
 
 

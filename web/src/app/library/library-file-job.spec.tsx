@@ -45,6 +45,7 @@ const part = (name: string) => ({
 let assets: unknown[];
 let job: Record<string, unknown>;
 let submits: { auth: string | null; body: Record<string, unknown> }[];
+let gone = false;
 let refusal: Response | null;
 
 beforeEach(() => {
@@ -58,6 +59,7 @@ beforeEach(() => {
   job = { job_id: "job-1", intent: "audio.separate", status: "running", created_at: 1, updated_at: 1, assets: [] };
   submits = [];
   refusal = null;
+  gone = false;
   vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
     const url = String(input);
     if (url === "/gateway/v1/media/jobs") {
@@ -67,6 +69,7 @@ beforeEach(() => {
       });
       return refusal ?? Response.json({ id: "job-1", status: "queued" }, { status: 202 });
     }
+    if (url.startsWith("/me/api/jobs/job-1") && gone) return Response.json({ error: {} }, { status: 404 });
     if (url.startsWith("/me/api/jobs/job-1")) return Response.json({ job });
     if (url.endsWith("/download")) return Response.json({ download_url: "/song.wav" });
     return Response.json({ assets, models: [], next_cursor: null });
@@ -133,6 +136,13 @@ test("the running split is shown again after the page is left and opened again",
   await openSong(user);
   expect(await screen.findByText(/Splitting your song/)).toBeVisible();
   expect(submits).toHaveLength(1);
+
+  gone = true; // the gateway no longer keeps the job
+  cleanup();
+  show();
+  await openSong(user);
+  expect(await screen.findByRole("button", { name: "Split into parts" })).toBeVisible();
+  expect(screen.queryByText(/Splitting your song/)).toBeNull();
 });
 
 test("a refusal is shown in the gateway's words and the choice stays open", async () => {

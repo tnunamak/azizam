@@ -763,6 +763,14 @@ class MetadataSources:
     inherited: Mapping[str, ModelMetadata] = field(default_factory=dict)
 
 
+def describes_abilities(model_id: str, sources: MetadataSources) -> bool:
+    """Whether someone declared what the model takes or can do, so an ability nobody named is one it lacks."""
+    if model_id in sources.inherited:
+        return True
+    declared = sources.declared(model_id) or {}
+    return any(isinstance(declared.get(key), (list, tuple)) for key in ("tags", "input_modalities"))
+
+
 def base_metadata(entry: Mapping[str, Any], sources: MetadataSources) -> ModelMetadata | None:
     """Metadata for an entry from its own signals plus its declaration, ignoring alias targets."""
     model_id = str(entry.get("id") or "")

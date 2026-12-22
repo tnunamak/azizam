@@ -245,9 +245,10 @@ def hold(folder: Path) -> IO[str] | None:
 def remove_abandoned(work_dir: Path) -> None:
     """Delete the songs a killed server left behind. A folder without the mark is left alone: it may not be ours."""
     for folder in work_dir.glob("separate-*"):
-        if not (folder / "in-use").is_file():
+        try:
+            lock = hold(folder) if (folder / "in-use").is_file() else None
+        except OSError:  # another account's folder, or one that is being removed
             continue
-        lock = hold(folder)
         if lock is not None:
             shutil.rmtree(folder, ignore_errors=True)
             lock.close()
@@ -261,8 +262,10 @@ class Jobs:
         if config.work_dir:
             Path(config.work_dir).mkdir(mode=0o700, parents=True, exist_ok=True)
             remove_abandoned(Path(config.work_dir))
-        self.root = Path(tempfile.mkdtemp(prefix="separate-", dir=config.work_dir)).resolve()
-        self.held = hold(self.root)
+        # Marked before it gets the name another start looks for, so nobody sees it unmarked or not yet held.
+        made = Path(tempfile.mkdtemp(prefix="new-", dir=config.work_dir)).resolve()
+        self.held = hold(made)
+        self.root = made.rename(made.with_name(f"separate-{made.name}"))
         self.lock = threading.Condition()
         self.jobs: dict[str, Job] = {}
         self.waiting: deque[Job] = deque()

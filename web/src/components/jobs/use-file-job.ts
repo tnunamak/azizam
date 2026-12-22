@@ -21,13 +21,20 @@ export function useFileJob(personId: string, slot: string) {
   useEffect(() => setStarted(readStartedJob(personId, slot)), [personId, slot]);
   const jobId = started?.jobId ?? null;
   useJobOnScreen(jobId);
-  const { data, isError } = useQuery({
+  const { data, error, isError } = useQuery({
     queryKey: ["person-job", personId, jobId],
     enabled: Boolean(jobId),
     queryFn: ({ signal }) => jobRequest<{ job: FileJob }>(`/me/api/jobs/${encodeURIComponent(jobId!)}`, signal),
     retry: false,
     refetchInterval: (query) => (query.state.data && terminalJob(query.state.data.job) ? false : POLL_MS),
   });
+  // The job is no longer kept, so nothing will say how it ended: stop waiting for it.
+  const gone = Boolean(jobId) && (error as { status?: number } | null)?.status === 404;
+  useEffect(() => {
+    if (!gone) return;
+    writeStartedJob(personId, slot, null);
+    setStarted(null);
+  }, [gone, personId, slot]);
   const job = jobId ? (data?.job ?? null) : null;
   const running = Boolean(jobId) && !(job && terminalJob(job));
   const wasRunning = useRef<string | null>(null);

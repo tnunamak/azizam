@@ -23,6 +23,7 @@ sys.path.insert(0, str(ROOT))
 import proxy  # noqa: E402
 from tests.support.config_snapshot import derived_patch
 from tests.support.access import access_context, authenticated, identity, plan_for  # noqa: E402
+from gateway.protocols import ollama
 from gateway import model_metadata as mm  # noqa: E402
 from gateway.models_catalog import build_models_catalog  # noqa: E402
 from gateway.product_contracts import load_model_metadata_vocabularies  # noqa: E402
@@ -339,6 +340,14 @@ class ModelListEndpointTests(unittest.TestCase):
         self.assertEqual(shown["default-fast"], ["completion", "vision", "tools"])
         self.assertEqual(shown["nomic-embed-text-v1.5"], ["embedding"])
         self.assertIn("current", shown)
+        # The list leaves out an empty tag list, but a model described as having no extra ability is not an unknown one.
+        everything = ["completion", "vision", "tools", "thinking"]
+        for declared, expected in ((None, everything), ({"max_tokens": 4096}, everything),
+                                   ({"input_modalities": ["text"]}, ["completion"]), ({"tags": []}, ["completion"])):
+            index = {"plain-chat": declared} if declared else {}
+            with self.subTest(declared=declared), patch.object(proxy, "_declared_model_metadata_index", lambda _services, index=index: index):
+                summary = asyncio.run(proxy._with_model_metadata({"id": "plain-chat", "capabilities": ["completion"]}))
+                self.assertEqual(ollama.show_response_from_model_summary(summary)["capabilities"], expected)
 
     def test_dynamic_current_aliases_use_declared_fallback_when_unobserved(self) -> None:
         declarations = proxy._model_metadata_sources().declared

@@ -63,7 +63,8 @@ export async function jobRequest<T>(
     cache: "no-store",
     signal,
   });
-  if (!response.ok) throw new Error("Couldn’t check your jobs. Try again.");
+  if (!response.ok)
+    throw Object.assign(new Error("Couldn’t check your jobs. Try again."), { status: response.status });
   return response.json();
 }
 

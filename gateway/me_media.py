@@ -672,7 +672,7 @@ def _plan_removal(
     jobs: Iterable[tuple[Mapping[str, Any], Mapping[str, Any] | None]],
     *,
     is_stored: Callable[[str], bool],
-    already_hidden: tuple[set[str], set[tuple[str, str]]],
+    already_hidden: tuple[Mapping[str, float], set[tuple[str, str]]],
 ) -> _Removal:
     """What to remove, decided from each job's own record and the files, not from the Library listing.
 
@@ -697,13 +697,13 @@ def _plan_removal(
             continue
         everything_gone = len(gone) == len(named)
         for asset_id in gone:
-            if asset_id not in deleted and (asset_id, job_id) not in hidden:
+            if not _deleted_since(job, asset_id, deleted) and (asset_id, job_id) not in hidden:
                 gone_assets[asset_id] = None
             if not everything_gone and (asset_id, job_id) not in hidden:
                 hides.append((asset_id, job_id))
         if everything_gone:
             job_ids.append(job_id)
-            if all(asset_id in deleted or (asset_id, job_id) in hidden for asset_id in gone):
+            if all(_deleted_since(job, asset_id, deleted) or (asset_id, job_id) in hidden for asset_id in gone):
                 unshown_jobs.append(job_id)
     return _Removal(tuple(gone_assets), tuple(hides), tuple(job_ids), tuple(unshown_jobs))
 
@@ -1256,7 +1256,7 @@ def _media_entries(
         job_source = None
         for asset in _iter_job_assets(job):
             asset_id = str(asset.get("asset_id") or asset.get("id") or "")
-            if not asset_id or asset_id in seen or asset_id in deleted or (asset_id, job.get("job_id")) in hidden:
+            if not asset_id or asset_id in seen or _deleted_since(job, asset_id, deleted) or (asset_id, job.get("job_id")) in hidden:
                 continue
             seen.add(asset_id)
             if job_source is None:
@@ -1645,31 +1645,36 @@ def _credential_app_by_hash(path: Path) -> dict[str, dict[str, Any]]:
     return out
 
 
-def _deleted_asset_ids(scope: _MediaScope, path: Path) -> set[str]:
-    """The assets the scope's people deleted: in the Library, or with a key of an app they own."""
+def _deleted_since(job: Mapping[str, Any], asset_id: str, deleted: Mapping[str, float]) -> bool:
+    """Whether the asset was deleted after this job was asked for. An asset's id is its bytes, so a job asked for later
+    that makes the same bytes made the person a new item: the old deletion does not hide it."""
+    return asset_id in deleted and float(job.get("created_at") or 0) <= deleted[asset_id]
+
+
+def _deleted_asset_ids(scope: _MediaScope, path: Path) -> dict[str, float]:
+    """The assets the scope's people deleted, in the Library or with a key of an app they own, and when they last did."""
     if scope.user_ids is None:
-        return set()
+        return {}
     # One query for the people and all their apps: a count per app would grow with the household.
     return _audited_deletions(path, actor_ids=tuple(dict.fromkeys((*scope.user_ids, *(scope.app_ids or ())))))
 
 
 def _audited_deletions(
     path: Path, *, actor_ids: tuple[str, ...] | None = None, removed_only: bool = False,
-) -> set[str]:
-    """Every asset these actors deleted, read from the audit trail. Everyone's when no actor is named.
+) -> dict[str, float]:
+    """Every asset these actors deleted and when they last did, from the audit trail. Everyone's when no actor is named.
 
     ``removed_only`` keeps only the deletions that removed the file itself (no other owner held it)."""
-    deleted: set[str] = set()
+    deleted: dict[str, float] = {}
     cursor: dict[str, Any] = {}
     while True:
         events = admin_store.list_audit(
             actor_ids=actor_ids, action_prefix="media.asset.delete",
             limit=500, path=path, **cursor,
         )
-        deleted.update(
-            str(event["target_id"]) for event in events
-            if event.get("target_id") and (not removed_only or _removed_the_file(event))
-        )
+        for event in events:  # newest first
+            if event.get("target_id") and (not removed_only or _removed_the_file(event)):
+                deleted.setdefault(str(event["target_id"]), float(event["created_at"]))
         if len(events) < 500:
             break
         last = events[-1]
@@ -1859,11 +1864,11 @@ def _app_from_asset_owner_hashes(
         return None
     visible = set(visible_app_ids) if visible_app_ids is not None else None
     by_hash = apps.by_hash() if apps is not None else _credential_app_by_hash(admin_db_path)
-    for owner_hash in owners:
-        app = by_hash.get(owner_hash)
-        if app is not None and (visible is None or str(app.get("id") or "") in visible):
-            return app
-    return None
+    found = [app for app in map(by_hash.get, owners)
+             if app is not None and (visible is None or str(app.get("id") or "") in visible)]
+    # Try may only have been given the item to work on (use-in-try), so another App that has it is the one that made it.
+    return next((app for app in found if str(app.get("name") or "").lower() != admin_store.TRY_APP_NAME.lower()),
+                found[0] if found else None)
 
 
 def _source_id(source: Any) -> str | None:
