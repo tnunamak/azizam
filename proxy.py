@@ -38956,7 +38956,9 @@ projection_types.verify()
 # response (including every SSE chunk) is sent, and short-circuits a drain 503
 # before auth or routing work. See gateway/drain.py.
 app.add_middleware(InflightMiddleware, state=DRAIN_STATE)
+from gateway import request_source
 from gateway.request_source import RequestSourceMiddleware
+request_source.client_programs = lambda: runtime().config.get("client_programs") or {}
 app.add_middleware(RequestSourceMiddleware)
 from gateway.request_body_limits import RequestBodyLimitMiddleware, RequestBodyLimits
 
