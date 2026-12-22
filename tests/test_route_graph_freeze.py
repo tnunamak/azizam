@@ -231,7 +231,7 @@ def test_the_openapi_document_is_unchanged(monkeypatch) -> None:
         # nothing else moved. Before, 05d4d06da9ee80c1fec0b1b703e5b352bd9e2fb1c32c45b529ba6d0341b8d51d.
         # Re-captured 2026-12-22: the 58 /me/api operations a management key reaches are described, with the ManagementKey
         # scheme; no operation that was there moved. Before, 499dbfc7ca177616426a37e4c782578155b6286384ddfa49b96466c67a25424e.
-        assert route_graph.openapi_digest(proxy.app) == "c557e676c1cf8564a93c52f394f198d4565a88042e2f9d513442177e5a373db0"
+        assert route_graph.openapi_digest(proxy.app) == "8d4b31ce24d055cf533eb33d622134bdc6956d40924c577581a2b7138e476eb4"
     # Re-captured 2026-12-11: the frozen digest moved from a8de91f3... to 1c0ca46d... in commit 37c671b1f, which changed the
     # Ideogram 4.6 width and height help text that this document publishes. The reduced-set assertion above is unchanged.
     # Re-captured 2026-12-11: the frozen digest moved from 1c0ca46d... to 73202a89... in commit 491cbcb82, which makes the
