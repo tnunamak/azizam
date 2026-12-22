@@ -34373,6 +34373,26 @@ async def _ollama_model_catalog_summaries(
     return filtered
 
 
+async def _with_model_metadata(summary: dict[str, Any]) -> dict[str, Any]:
+    """The summary with the metadata fields `/v1/models` gives the same model.
+
+    An alias is typed by its target, and `current` by the model it would serve,
+    as in the list. Its context window is left as the catalog summary has it.
+    """
+    model_id = str(summary.get("id") or "")
+    alias = next((entry for entry in await asyncio.to_thread(_stable_alias_model_entries)
+                  if entry["id"] == model_id and "decisions" not in entry["azizam_resolves_to"]), {})
+    entry = {**summary, **{key: value for key, value in alias.items() if key.startswith("azizam_")}}
+    targets = {str(target) for op, target in entry.get("azizam_resolves_to", {}).items()
+               if op in ("chat", "embeddings") and target}
+    origins = {name: model_metadata.ORIGIN_LLM_CATALOG for name in {model_id, *targets}}
+    sources = await asyncio.to_thread(_model_metadata_sources, origins)
+    if model_id in USE_LOADED_MODEL_ALIASES:
+        sources, _ = _with_loaded_model_inheritance(sources, await _model_list_served_declarations())
+    model_metadata.annotate_entries([entry], sources, catalog=[{"id": name} for name in sorted(targets)])
+    return entry
+
+
 def _ollama_summary_matches_model(summary: Mapping[str, Any], model: str) -> bool:
     requested = normalize_model_id(model)
     if requested.endswith(":latest"):
@@ -34703,7 +34723,7 @@ async def ollama_show(request: Request):
     for summary in await _ollama_model_catalog_summaries(request, auth_context):
         if _ollama_summary_matches_model(summary, model):
             return _json_error_response(
-                ollama_protocol.show_response_from_model_summary(summary),
+                ollama_protocol.show_response_from_model_summary(await _with_model_metadata(summary)),
                 status_code=200,
             )
     return _ollama_error_response(f"model not found: {model}", status_code=404)

@@ -735,24 +735,30 @@ def show_response_from_model_summary(summary: Mapping[str, Any]) -> dict[str, An
         "template": summary.get("template", ""),
         "details": details,
         "model_info": model_info,
-        "capabilities": _ollama_capabilities(summary, name),
+        "capabilities": _ollama_capabilities(summary),
     }
 
 
-def _ollama_capabilities(summary: Mapping[str, Any], name: str) -> list[str]:
+def _ollama_capabilities(summary: Mapping[str, Any]) -> list[str]:
     """Ollama capability names. Clients use them to enable tools and images.
 
-    Every gateway chat model takes images, tools and reasoning. Embedding
-    models are the only exception and are found by name.
+    They come from the model's metadata, the fields `/v1/models` publishes
+    (docs/api/MODEL_METADATA.md). A model with no metadata claims text only.
     """
     explicit = summary.get("capabilities")
     if isinstance(explicit, list) and all(isinstance(c, str) for c in explicit) and any(
         c in ("embedding", "vision", "tools", "thinking") for c in explicit
     ):
         return list(explicit)
-    if "embed" in name.lower():
+    kind = summary.get("type") or "language"
+    if kind == "embedding":
         return ["embedding"]
-    return ["completion", "vision", "tools", "thinking"]
+    if kind != "language":
+        return []
+    tags = summary.get("tags") or ()
+    return ["completion"] + [name for name, tag in (
+        ("vision", "vision"), ("tools", "tool-use"), ("thinking", "reasoning"),
+    ) if tag in tags]
 
 
 def ps_response_from_model_summaries(

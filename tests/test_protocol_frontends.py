@@ -1625,6 +1625,17 @@ class OllamaTagsAndErrorTests(unittest.TestCase):
         self.assertEqual(out["model_info"]["llama.context_length"], 102400)
         self.assertIn("num_ctx 102400", out["parameters"])
 
+    def test_show_capabilities_come_from_metadata_never_from_the_name(self) -> None:
+        def shown(**facts):
+            return oll.show_response_from_model_summary({"id": "my-embed-chat", **facts})["capabilities"]
+
+        self.assertEqual(shown(type="embedding"), ["embedding"])
+        self.assertEqual(shown(type="language"), ["completion"])
+        self.assertEqual(shown(type="language", tags=["tool-use", "reasoning"]), ["completion", "tools", "thinking"])
+        self.assertEqual(shown(type="language", tags=["vision"]), ["completion", "vision"])
+        self.assertEqual(shown(type="reranking"), [])
+        self.assertEqual(shown(), ["completion"])
+
     def test_ps_response_from_summaries(self) -> None:
         out = oll.ps_response_from_model_summaries(
             [
