@@ -198,12 +198,13 @@ def test_the_person_gets_the_file_and_not_the_apps_receipt(chat, through_the_sha
         _request(chat.key if through_the_shared_app else _robin_key(chat), *headers), "/v1/images/generations")
     _, asset_id = _make(auth)
     proxy._write_asset_metadata(asset_id, {**proxy._read_asset_metadata(asset_id), "origin": {"request_id": "req_1"}})
-    receipt_store.record({"request_id": "req_1", "app_id": auth.identity.app_id, "maker_person_id": auth.identity.person_id,
+    receipt_store.record({"request_id": "req_1", "app_id": auth.identity.app_id, "maker_person_id": auth.identity.person_id, "finished_at_ms": 1_797_972_448_627,
                           "owner_key_hash": proxy._asset_owner_key(auth)}, path=chat.receipts)
     [item] = _library(chat, me_media._member_media_scope(chat.robin["id"], chat.admin))
     number = None if through_the_shared_app else "req_1"
     assert (item["asset_id"], item["request_id"], item["provenance"]["request_id"]) == (asset_id, number, number)
     assert item["source"]["app_id"] == auth.identity.app_id
+    assert item["created_at"], "a file with no date sinks to the end of the Library"
 
 
 @pytest.mark.parametrize("header", [None, (HEADER, "nonsense"), ("X-OpenWebUI-User-Email", "robin@x.test")])
