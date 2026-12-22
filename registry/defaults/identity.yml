@@ -56,3 +56,28 @@ profile:
     steering_sentence: >-
       Keep each person's whole face clearly visible, near-frontal or in three-quarter view with both eyes visible,
       not in profile and not hidden behind the other person.
+  # The words that tell which face is which person, and the pose requests that are rewritten to keep likeness, one
+  # entry per language. An owner sets the lexicon to add a language; English is read beside it unless the owner's
+  # lexicon has its own `en`. Words are whole words, any case.
+  lexicon:
+    en:
+      # The first band whose word is found in a label or description gives the age range; specific words come first.
+      age_bands:
+        - {words: [baby, infant, newborn], low: 0, high: 3}
+        - {words: [toddler], low: 1, high: 5}
+        - {words: [child, kid, boy, girl, son, daughter, grandchild, grandson, granddaughter], low: 3, high: 14}
+        - {words: [grandma, grandmother, grandpa, grandfather, granny, nana, nanna, elderly, older, senior], low: 58, high: 100}
+        - {words: [teen, teenager], low: 13, high: 19}
+        - {words: [man, woman, adult, mom, mum, mother, dad, father, husband, wife, lady, guy], low: 22, high: 57}
+      female: [grandma, grandmother, granny, nana, nanna, woman, mom, mum, mother, wife, lady, girl, daughter, granddaughter, she, her]
+      male: [grandpa, grandfather, man, dad, father, husband, boy, son, grandson, guy, he, him]
+      # One of these just before a pose request means the opposite, so the request is left alone.
+      negations: [not, "no", never, without, avoid, "isn't", non]
+      # Pose requests that hide the features the recogniser needs, as regular expressions, and what replaces each.
+      profile_rules:
+        - {pattern: '\b(?:strict |full |pure )?profile(?: view| shot| portrait)?\b', replacement: three-quarter view}
+        - {pattern: '\bside[- ](?:view|on|profile)\b', replacement: three-quarter view}
+        - {pattern: '\bin silhouette\b', replacement: in three-quarter view}
+        - {pattern: '\bfore?heads?\s+(?:nearly |almost |gently |softly )?(?:touching|together|pressed|to\s+forehead)\b', replacement: heads close together}
+        - {pattern: '\bnose[- ]to[- ]nose\b|\beskimo kiss\b', replacement: heads close together}
+        - {pattern: '\bcheek[- ]to[- ]cheek\b', replacement: heads close together}

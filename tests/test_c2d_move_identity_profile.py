@@ -97,3 +97,15 @@ def test_an_owner_edit_profile_sets_attempts_steps_and_size(monkeypatch):
     fields = identity_api.identity_openapi()["requestBody"]["content"]["multipart/form-data"]["schema"]["properties"]
     assert (fields["attempts"]["default"], fields["attempts"]["maximum"], fields["steps"]["default"]) == (2, 2, 8)
     assert "1024 for up to 2 images, 768 beyond" in fields["resolution"]["description"]
+
+
+def test_another_language_extends_the_word_list():
+    german = {"age_bands": [{"words": ["oma"], "low": 58, "high": 100}], "female": ["oma"], "male": ["opa"],
+              "negations": ["nicht"], "profile_rules": [{"pattern": r"\bim profil\b", "replacement": "im Halbprofil"}]}
+    profile = scene.load_profile(overrides={"lexicon": {"de": german}})
+    old, young = (scene.FaceRecord((x, 0, x + 100, 100), 0.9, age, {}, gender="female")
+                  for x, age in ((0, 70), (200, 30)))
+    wanted = [(scene.PersonSpec(), "Oma"), (scene.PersonSpec(), "the woman")]  # English is still read
+    assert [face.age for face, _ in scene.assign_faces(0, wanted, [young, old], profile=profile)] == [70, 30]
+    assert "im Halbprofil" in scene.steer_prompt("Oma im Profil", "likeness", profile=profile)[0]
+    assert "nicht im Profil" in scene.steer_prompt("Oma nicht im Profil", "likeness", profile=profile)[0]

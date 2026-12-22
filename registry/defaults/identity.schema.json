@@ -78,6 +78,96 @@
           "type": "integer",
           "minimum": 1
         },
+        "lexicon": {
+          "description": "The words and pose rules that pick faces and rewrite profile requests, by language. The languages set here are read beside the release's English; an entry named en replaces it.",
+          "x-azizam-entry": "atomic",
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "age_bands",
+              "female",
+              "male",
+              "negations",
+              "profile_rules"
+            ],
+            "properties": {
+              "age_bands": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "words",
+                    "low",
+                    "high"
+                  ],
+                  "properties": {
+                    "words": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "minItems": 1
+                    },
+                    "low": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "high": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  }
+                }
+              },
+              "female": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "male": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "negations": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "profile_rules": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "pattern",
+                    "replacement"
+                  ],
+                  "properties": {
+                    "pattern": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "replacement": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
         "edit": {
           "description": "The identity scene's numbers and instructions for one edit model. One entry: it is replaced as a whole.",
           "x-azizam-entry": "atomic",

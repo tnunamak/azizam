@@ -49,7 +49,10 @@ def load_profile(path=None, *, overrides=None) -> Mapping[str, Any]:
     section = (snapshot.config.get("identity") or {}) if snapshot else {}
     if path is not None:
         section = yaml.safe_load(Path(path).read_text())
-    result = {**release, **(section.get("profile") or {}), **(overrides or {})}
+    owner = section.get("profile") or {}
+    result = {**release, **owner, **(overrides or {})}
+    # A language is added beside the others; it does not replace them.
+    result["lexicon"] = {**release["lexicon"], **(owner.get("lexicon") or {}), **((overrides or {}).get("lexicon") or {})}
     schema = json.loads((root / "identity.schema.json").read_text())["properties"]["profile"]
     validate(result, schema)
     if result["default_refs_per_person"] > result["max_refs_per_person"]:
@@ -57,6 +60,9 @@ def load_profile(path=None, *, overrides=None) -> Mapping[str, Any]:
     edit = result["edit"]
     if edit["attempts"] > edit["max_attempts"] or edit["steps"] > edit["max_steps"]:
         raise ValueError("a default attempt or step count exceeds its maximum")
+    for language in result["lexicon"].values():
+        for rule in language["profile_rules"]:
+            re.compile(rule["pattern"])
     return result
 
 
@@ -267,17 +273,12 @@ def best_match_face(
     return (best, best_sim) if best is not None and best_sim >= minimum else (None, best_sim)
 
 
-# Phrases that force a profile or an occluded face. Profile views and foreheads touching
-# remove the features ArcFace needs; a three-quarter view keeps them.
-_PROFILE_RULES: tuple[tuple[re.Pattern[str], str | None], ...] = (
-    (re.compile(r"\b(?:strict |full |pure )?profile(?: view| shot| portrait)?\b", re.I), "three-quarter view"),
-    (re.compile(r"\bside[- ](?:view|on|profile)\b", re.I), "three-quarter view"),
-    (re.compile(r"\bin silhouette\b", re.I), "in three-quarter view"),
-    (re.compile(r"\bfore?heads?\s+(?:nearly |almost |gently |softly )?(?:touching|together|pressed|to\s+forehead)\b", re.I), "heads close together"),
-    (re.compile(r"\bnose[- ]to[- ]nose\b|\beskimo kiss\b", re.I), "heads close together"),
-    (re.compile(r"\bcheek[- ]to[- ]cheek\b", re.I), "heads close together"),
-)
-_NEGATED = re.compile(r"\b(?:not|no|never|without|avoid|isn't|non)\W+(?:\w+\W+){0,2}$", re.I)
+def _words(profile: Mapping[str, Any], key: str) -> str:
+    """One pattern for a word list of every language; it matches nothing when every list is empty."""
+    words = [re.escape(word) for language in profile["lexicon"].values() for word in language[key]]
+    return "|".join(words) or r"(?!)"
+
+
 STEERING_SENTENCE = DEFAULT_PROFILE["edit"]["steering_sentence"]
 
 
@@ -289,18 +290,22 @@ def steer_prompt(
     Under ``likeness`` a profile or forehead-touching phrase is rewritten and a warning says so;
     under ``as_written`` the prompt is untouched and the warning only states the risk.
     """
+    profile = profile or DEFAULT_PROFILE
+    negated = re.compile(rf"\b(?:{_words(profile, 'negations')})\W+(?:\w+\W+){{0,2}}$", re.I)
+    rules = [rule for language in profile["lexicon"].values() for rule in language["profile_rules"]]
     warnings: list[dict[str, str]] = []
     out = prompt
     hit = False
-    for pattern, replacement in _PROFILE_RULES:
+    for rule in rules:
+        replacement = rule["replacement"]
         def rewrite(match: re.Match[str]) -> str:
             nonlocal hit
-            if _NEGATED.search(match.string[max(0, match.start() - 24): match.start()]):
+            if negated.search(match.string[max(0, match.start() - 24): match.start()]):
                 return match.group(0)  # "not in profile" asks for the opposite: leave it alone
             hit = True
-            return replacement if policy == "likeness" and replacement else match.group(0)
+            return replacement if policy == "likeness" else match.group(0)
 
-        out = pattern.sub(rewrite, out)
+        out = re.sub(rule["pattern"], rewrite, out, flags=re.I)
     if hit:
         if policy == "likeness":
             warnings.append({
@@ -319,7 +324,7 @@ def steer_prompt(
                 "message": "The prompt asks for a profile or touching foreheads; expect low likeness scores.",
             })
     if policy == "likeness":
-        out = f"{out.strip()} {(profile or DEFAULT_PROFILE)['edit']['steering_sentence']}"
+        out = f"{out.strip()} {profile['edit']['steering_sentence']}"
     return out, warnings
 
 
@@ -454,17 +459,6 @@ async def _faces(deps: IdentityDeps, image: bytes, rules: Mapping[str, Any]) -> 
 
 ASSIGN_MIN_MARGIN = 0.3   # best assignment must beat the next best by this much, else the caller must give boxes
 
-# (pattern, lowest age, highest age); the first matching band wins, so specific words come first.
-_AGE_BANDS: tuple[tuple[re.Pattern[str], int, int], ...] = (
-    (re.compile(r"\b(?:baby|infant|newborn)\b", re.I), 0, 3),
-    (re.compile(r"\b(?:toddler)\b", re.I), 1, 5),
-    (re.compile(r"\b(?:child|kid|boy|girl|son|daughter|grandchild|grandson|granddaughter)\b", re.I), 3, 14),
-    (re.compile(r"\b(?:grandma|grandmother|grandpa|grandfather|granny|nana|nanna|elderly|older|senior)\b", re.I), 58, 100),
-    (re.compile(r"\b(?:teen|teenager)\b", re.I), 13, 19),
-    (re.compile(r"\b(?:man|woman|adult|mom|mum|mother|dad|father|husband|wife|lady|guy)\b", re.I), 22, 57),
-)
-_FEMALE = re.compile(r"\b(?:grandma|grandmother|granny|nana|nanna|woman|mom|mum|mother|wife|lady|girl|daughter|granddaughter|she|her)\b", re.I)
-_MALE = re.compile(r"\b(?:grandpa|grandfather|man|dad|father|husband|boy|son|grandson|guy|he|him)\b", re.I)
 _GENDER_MIN_AGE = 12   # the gender estimate is not trusted on small children
 
 
@@ -490,19 +484,22 @@ def pair_score(
     elif spec.infant is False and age is not None and age <= (profile or DEFAULT_PROFILE)["recogniser"]["infant_max_age"]:
         score -= 0.5
         reason = "age-match"
+    profile = profile or DEFAULT_PROFILE
     text = _cue_text(spec, label)
-    for pattern, low, high in _AGE_BANDS:
-        if pattern.search(text):
+    for band in (band for language in profile["lexicon"].values() for band in language["age_bands"]):
+        if re.search(rf"\b(?:{'|'.join(map(re.escape, band['words']))})\b", text, re.I):
+            low, high = band["low"], band["high"]
             if age is not None:
                 gap = 0 if low <= age <= high else min(abs(age - low), abs(age - high))
                 score += max(0.0, 1.0 - gap / 20.0)
             reason = reason or "age-match"
             break
     if face.gender and (age is None or age >= _GENDER_MIN_AGE):
-        if _FEMALE.search(text) and not _MALE.search(text):
+        female, male = (re.search(rf"\b(?:{_words(profile, key)})\b", text, re.I) for key in ("female", "male"))
+        if female and not male:
             score += 0.5 if face.gender == "female" else -0.5
             reason = reason or "age-match"
-        elif _MALE.search(text) and not _FEMALE.search(text):
+        elif male and not female:
             score += 0.5 if face.gender == "male" else -0.5
             reason = reason or "age-match"
     return score, reason
