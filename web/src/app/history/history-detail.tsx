@@ -56,6 +56,11 @@ export function HistoryDetail({
     queryFn: () => accountApi.requestHistoryRecord(recordId ?? ""),
     enabled: recordId !== null,
     retry: false,
+    // A panel left open past the end of a recording's time stops offering it.
+    refetchInterval: ({ state }) => {
+      const until = state.data?.recording?.kept_until;
+      return until ? Math.max(until * 1000 - Date.now(), 0) + 1000 : false;
+    },
   });
   const requestId = data?.request_id ?? null;
   const { data: receiptData, isPending: receiptIsPending } = useQuery({
@@ -162,7 +167,8 @@ function KeptRecording({ record }: { record: RequestHistoryRecord }) {
   const queryClient = useQueryClient();
   const again = useMutation({
     mutationFn: () => accountApi.runRecordingAgain(record.record_id),
-    onSuccess: () => {
+    // After a failure too: the recording may have ended or been deleted meanwhile, and the record says so.
+    onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: requestHistoryListKey });
       void queryClient.invalidateQueries({ queryKey: ["account", "request-history", "record", record.record_id] });
     },
@@ -182,7 +188,13 @@ function KeptRecording({ record }: { record: RequestHistoryRecord }) {
       </section>
     );
   const recording = record.recording;
-  if (!recording) return null;
+  const failure = again.isError ? (
+    <p role="alert" className="text-destructive text-sm">
+      {again.error instanceof Error && again.error.message ? again.error.message : "It failed again."}{" "}
+      {recording ? "The recording is still kept." : "The recording is no longer kept."}
+    </p>
+  ) : null;
+  if (!recording) return failure;
   const until = new Date(recording.kept_until * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
   return (
     <section aria-labelledby="history-recording" className="space-y-3">
@@ -204,12 +216,7 @@ function KeptRecording({ record }: { record: RequestHistoryRecord }) {
           </a>
         </Button>
       </div>
-      {again.isError ? (
-        <p role="alert" className="text-destructive text-sm">
-          {again.error instanceof Error && again.error.message ? again.error.message : "It failed again."} The recording is
-          still kept.
-        </p>
-      ) : null}
+      {failure}
     </section>
   );
 }

@@ -543,6 +543,15 @@ describe("deleting", () => {
       expect(sheet.getByRole("button", { name: "Run again" })).toBeEnabled();
     });
 
+    it("is withdrawn when the second run finds that its time has ended", async () => {
+      mocks.runRecordingAgain.mockRejectedValue(new Error("This recording is not kept any more."));
+      const sheet = await open(failed(kept));
+      mocks.requestHistoryRecord.mockResolvedValue(failed(null));
+      await userEvent.click(await sheet.findByRole("button", { name: "Run again" }));
+      await waitFor(() => expect(sheet.getByRole("alert")).toHaveTextContent("The recording is no longer kept."));
+      expect(sheet.queryByRole("button", { name: "Run again" })).toBeNull();
+    });
+
     it("is not offered when no recording is kept", async () => {
       const sheet = await open(failed(null));
       await sheet.findByText("Delete this request");
