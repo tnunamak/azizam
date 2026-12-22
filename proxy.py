@@ -715,8 +715,16 @@ def _import_folded_settings() -> None:
             left_out = f", left out: {', '.join(record['dropped'])}" if record["dropped"] else ""
             print(f"[proxy] config import {record['section']}: {record['rows']} override row(s){left_out}", flush=True)
     except Exception as error:  # noqa: BLE001
-        print(f"[proxy] WARNING: the one-time import of the old owner settings failed ({type(error).__name__}); "
-              f"they serve the release defaults until the next boot", flush=True)
+        cause = f"{type(error).__name__}: {error}" if isinstance(error, sqlite3.OperationalError) else type(error).__name__
+        try:
+            waiting = config_fold.pending(ADMIN_DB_PATH)
+        except Exception:  # noqa: BLE001 - the store cannot be read either: say the worse of the two
+            waiting = list(config_fold.SECTIONS)
+        if waiting:
+            print(f"[proxy] WARNING: the one-time import of the old owner settings failed ({cause}); "
+                  f"{', '.join(waiting)} serve the release defaults until the next boot", flush=True)
+        else:
+            print(f"[proxy] the owner settings were not checked for an import ({cause}); all were imported before", flush=True)
 
 
 def _boot_effective_runtime_config(raw_config: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, Any] | None]:
@@ -30756,7 +30764,10 @@ async def _run_workflow_open(workflow_id: str, request: Request, auth_context: A
         # result under their own prompt-memory choice, a bad prompt or metadata mode is a 400, and the prompt-memory
         # control reaches the job's payload through the request (``_spool_media_job_payload``).
         _begin_media_delivery(auth_context)
-        bad_control = _note_media_metadata_body({**run_request.inputs, "extensions": dict(run_request.extensions)})
+        words = prompt_memory.prompt_text(run_request.inputs) or prompt_memory.declared_text(
+            run_request.inputs, declared.get("inputs") if isinstance(declared, Mapping) else None)
+        bad_control = _note_media_metadata_body(
+            {**run_request.inputs, "prompt": words, "extensions": dict(run_request.extensions)})
         if bad_control is not None:
             owner.report(status="failed", reason="invalid_extensions")
             return bad_control

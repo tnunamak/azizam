@@ -6,6 +6,7 @@ cannot show: the one-time import of the old stores, the sparse rows, the revisio
 from __future__ import annotations
 
 import json
+import sqlite3
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -13,6 +14,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+import proxy
 from gateway import accounts, admin_store, config_fold, config_layers as layers, config_rules, config_runtime
 from gateway.admin_api import AdminContext, create_admin_router
 from gateway.admin_runtime import AdminSQLiteStore
@@ -202,6 +204,21 @@ def test_an_import_with_nothing_to_write_still_records_its_step(db):
     legacy(db, "instance_presentation", {"name": "Late"})
     assert config_fold.migrate(db) == []
     assert config_fold.instance(db)["name"] == "Azizam"  # the old document is not read after the import
+
+
+@pytest.mark.parametrize("imported_before", [True, False])
+def test_a_busy_store_at_start_is_a_warning_only_when_an_import_is_still_waiting(db, monkeypatch, capsys, imported_before):
+    if imported_before:
+        config_fold.migrate(db)
+
+    def busy(_path):
+        raise sqlite3.OperationalError("database is locked")
+    monkeypatch.setattr(proxy, "ADMIN_DB_PATH", db)
+    monkeypatch.setattr(config_fold, "migrate", busy)
+    proxy._import_folded_settings()
+    said = capsys.readouterr().out
+    assert "OperationalError: database is locked" in said
+    assert ("WARNING" in said, "release defaults" in said) == ((False, False) if imported_before else (True, True))
 
 
 def test_the_import_leaves_the_old_keys_exactly_as_they_were(db):
