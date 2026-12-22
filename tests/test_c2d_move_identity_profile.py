@@ -109,3 +109,17 @@ def test_another_language_extends_the_word_list():
     assert [face.age for face, _ in scene.assign_faces(0, wanted, [young, old], profile=profile)] == [70, 30]
     assert "im Halbprofil" in scene.steer_prompt("Oma im Profil", "likeness", profile=profile)[0]
     assert "nicht im Profil" in scene.steer_prompt("Oma nicht im Profil", "likeness", profile=profile)[0]
+
+
+def test_a_profile_that_cannot_run_is_refused_when_saved():
+    """A pattern that does not compile, or a default over its maximum, never becomes the effective setting."""
+    from gateway import config_layers, config_rules
+    edit = {**scene.DEFAULT_PROFILE["edit"], "attempts": 9, "max_attempts": 8}
+    broken = {"age_bands": [], "female": [], "male": [], "negations": [],
+              "profile_rules": [{"pattern": "(", "replacement": "x"}]}
+    rows = {"identity": [config_layers.Override("/profile/edit", "set", edit),
+                         config_layers.Override("/profile/lexicon", "set", {"de": broken})]}
+    home = config_rules.config_home()
+    effective = home.build_candidate(rows, None)["identity"].effective["profile"]
+    assert effective["edit"]["attempts"] == 3
+    assert "de" not in effective["lexicon"]

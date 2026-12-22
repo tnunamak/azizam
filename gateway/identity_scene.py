@@ -32,6 +32,7 @@ from typing import Any, Awaitable, Callable, Mapping, Sequence
 
 from PIL import Image, ImageOps
 
+from gateway import config_layers
 from gateway import likeness
 from gateway import openai_media_schemas
 from gateway.likeness import FaceRecord, Person
@@ -55,15 +56,36 @@ def load_profile(path=None, *, overrides=None) -> Mapping[str, Any]:
     result["lexicon"] = {**release["lexicon"], **(owner.get("lexicon") or {}), **((overrides or {}).get("lexicon") or {})}
     schema = json.loads((root / "identity.schema.json").read_text())["properties"]["profile"]
     validate(result, schema)
-    if result["default_refs_per_person"] > result["max_refs_per_person"]:
-        raise ValueError("default reference count exceeds profile capacity")
-    edit = result["edit"]
-    if edit["attempts"] > edit["max_attempts"] or edit["steps"] > edit["max_steps"]:
-        raise ValueError("a default attempt or step count exceeds its maximum")
-    for language in result["lexicon"].values():
-        for rule in language["profile_rules"]:
-            re.compile(rule["pattern"])
+    for _, message in _rule_breaks(result):
+        raise ValueError(message)
     return result
+
+
+def _rule_breaks(profile: Mapping[str, Any]) -> list[tuple[str, str]]:
+    """(pointer, message) for each rule across entries that the schema cannot state."""
+    breaks: list[tuple[str, str]] = []
+    if profile["default_refs_per_person"] > profile["max_refs_per_person"]:
+        breaks.append(("/profile/default_refs_per_person", "default reference count exceeds profile capacity"))
+    edit = profile["edit"]
+    if edit["attempts"] > edit["max_attempts"] or edit["steps"] > edit["max_steps"]:
+        breaks.append(("/profile/edit", "a default attempt or step count exceeds its maximum"))
+    for language in profile["lexicon"].values():
+        for rule in language["profile_rules"]:
+            try:
+                re.compile(rule["pattern"])
+            except re.error:
+                breaks.append(("/profile/lexicon", "a profile rule is not a valid regular expression"))
+    return breaks
+
+
+def profile_problems(section: Mapping[str, Any], context: Mapping[str, Any]) -> list[config_layers.Problem]:
+    """The identity section's rule for the config API: a profile that cannot run is refused when it is saved."""
+    try:
+        breaks = _rule_breaks(section["profile"])
+    except (KeyError, TypeError, AttributeError):
+        return []  # the schema reports the shape
+    return [config_layers.Problem(pointer, "invalid_profile", config_layers.INVALID, message)
+            for pointer, message in breaks]
 
 
 DEFAULT_PROFILE = load_profile()
