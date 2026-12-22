@@ -1099,21 +1099,6 @@ describe("Library honesty and access", () => {
     expect(screen.getByRole("link", { name: "service app" })).toHaveAttribute("href", expect.stringMatching(/^\/apps\/?$/));
   });
 
-  test("does not explain missing creations while a refresh has failed", async () => {
-    session.home = { receipts: [], user: { id: "alex" }, apps: [{ id: "a1", name: "Shared chat", kind: "service" }] };
-    let listings = 0;
-    vi.stubGlobal("fetch", vi.fn(async (input) => {
-      if (String(input).includes("folder_state=1")) return Response.json({ removal_plan: { missing_items: 0 } });
-      listings += 1;
-      return listings === 2 ? new Response("failed", { status: 503 }) : list([picture("mine1", "My own kite")]);
-    }));
-    renderLibrary();
-    await screen.findByText(/^What Shared chat makes is not here\./);
-    fireEvent.click(screen.getByRole("button", { name: "Refresh library" }));
-    await screen.findByRole("alert");
-    expect(screen.queryByText(/no one’s Library/)).toBeNull();
-  });
-
   test("says nothing about service apps to a person who has none", async () => {
     session.home = { receipts: [], user: { id: "alex" }, apps: [{ id: "a2", name: "Try", kind: "personal" }] };
     routeFetch((path) => path.startsWith("/me/api/media?") ? list([picture("mine1", "My own kite")]) : undefined);
@@ -2417,6 +2402,21 @@ describe("Library items whose files are gone", () => {
     fireEvent.click(within(await screen.findByRole("alert")).getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(plans).toBe(3));
     await waitFor(() => expect(listings).toBe(3));
+  });
+
+  test("does not explain missing creations while a refresh has failed", async () => {
+    session.home = { receipts: [], user: { id: "alex" }, apps: [{ id: "a1", name: "Shared chat", kind: "service" }] };
+    let listings = 0;
+    vi.stubGlobal("fetch", vi.fn(async (input) => {
+      if (String(input).includes("folder_state=1")) return Response.json({ removal_plan: { missing_items: 0 } });
+      listings += 1;
+      return listings === 2 ? new Response("failed", { status: 503 }) : list([newGone("gone", "Gone")]);
+    }));
+    renderLibrary();
+    await screen.findByText(/^What Shared chat makes is not here\./);
+    fireEvent.click(await screen.findByRole("button", { name: "Refresh library" }));
+    await screen.findByRole("alert");
+    expect(screen.queryByText(/no one’s Library/)).toBeNull();
   });
 
   test("holds the filtered missing line until the whole Library check settles", async () => {
