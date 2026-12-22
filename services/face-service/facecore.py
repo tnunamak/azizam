@@ -19,8 +19,15 @@ from insightface.app.common import Face
 
 # The parent insightface directory. It is checked when a model loads, so the health route works without it.
 MODEL_ROOT = (os.environ.get("FACE_MODEL_ROOT") or "").strip()
+
+
+def model_names(setting: str | None) -> tuple[str, ...]:
+    """The names in FACE_MODELS; an empty setting means the default list, so the service always has a model to offer."""
+    return tuple(name.strip() for name in (setting or "").split(",") if name.strip()) or ("buffalo_l", "antelopev2")
+
+
 # The model packs this service may load, the first one by default: folders under FACE_MODEL_ROOT/models.
-KNOWN_MODELS = tuple(name.strip() for name in os.environ.get("FACE_MODELS", "buffalo_l,antelopev2").split(",") if name.strip())
+KNOWN_MODELS = model_names(os.environ.get("FACE_MODELS"))
 SCALES = (1.0, 0.5, 2.0, 0.3)
 MAX_CANVAS = 1920
 NMS_IOU = 0.4

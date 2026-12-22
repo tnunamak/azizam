@@ -7,6 +7,7 @@ is released.
 
 from __future__ import annotations
 
+from math import isfinite
 from pathlib import PurePosixPath
 from typing import Any, Callable, Iterable, Mapping
 
@@ -49,5 +50,5 @@ def _claims(metadata: Mapping[str, Any] | None) -> dict[str, dict[str, Any]]:
     if not isinstance(raw, Mapping):
         return {}
     return {str(key): dict(claim) for key, claim in raw.items()
-            if isinstance(claim, Mapping) and isinstance(claim.get("at"), (int, float))
+            if isinstance(claim, Mapping) and isinstance(claim.get("at"), (int, float)) and isfinite(claim["at"])
             and isinstance(claim.get("name"), (str, type(None)))}

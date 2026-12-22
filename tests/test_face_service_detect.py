@@ -102,3 +102,11 @@ def test_large_frame_with_listed_fit_does_not_add_fallback(facecore):
     facecore.detect(SimpleNamespace(det_model=detector),
                     np.zeros((2160, 3840, 3), dtype=np.uint8), 0.5)
     assert detector.calls == [(1920, 1920), (1152, 1152)]
+
+
+@pytest.mark.parametrize(("setting", "names"), [
+    (None, ("buffalo_l", "antelopev2")), ("", ("buffalo_l", "antelopev2")), (" , ", ("buffalo_l", "antelopev2")),
+    (" one ,two,", ("one", "two")),
+])
+def test_an_empty_model_list_means_the_default_list(facecore, setting, names):
+    assert facecore.model_names(setting) == names
