@@ -91,6 +91,8 @@ export interface RequestSignal {
   at: number;
   remote?: boolean | null;
   warnings?: string[] | null;
+  /** The request itself could not work (a recording over the limit): it says nothing about the service. */
+  ofRequest?: boolean;
 }
 
 export interface CapabilityView {
@@ -308,7 +310,7 @@ export function capabilityView(
   const usedAt = isRequest ? at : null;
   const stamp = { checkedAt, usedAt };
 
-  const mine = requests.filter((request) => request.capability === input.key);
+  const mine = requests.filter((request) => request.capability === input.key && !request.ofRequest);
   const recentFailures = mine.filter(
     (request) => isTerminalFailure(request.status) && now - request.at <= 3600,
   );

@@ -20,6 +20,8 @@ ADVICE = "Try again in a few minutes."
 # The causes where waiting and sending again can work.
 TRANSIENT = {"engine_unavailable", "engine_connection_lost", "engine_timeout", "engine_not_admitted", "capacity_busy",
              "low_memory"}
+# The causes that lie in the request itself, so they say nothing about the service.
+OF_REQUEST = {"invalid_audio", "too_long", "too_many_segments", "upload_rejected", "configuration_refused", "cancelled"}
 
 
 def receipt(cause, *, plan=True, stage="send", detail=None, retryable=True):
@@ -45,6 +47,8 @@ def test_the_maker_reads_the_person_words_and_never_the_owner_words_stage_or_det
     expected = {"cause": cause, "person": stt_failure.person_sentence(cause)}
     if cause in TRANSIENT:
         expected["advice"] = ADVICE
+    if cause in OF_REQUEST:
+        expected["of_request"] = True
     assert out["stt"]["failure"] == expected
     wire = json.dumps(out)
     assert stt_failure.owner_sentence(cause) not in wire
