@@ -45,7 +45,7 @@ test("an administrator makes a service app in one request and finds it under Ser
   const second = page.getByRole("dialog", { name: "New app" });
   await second.getByLabel("App name").fill(service);
   await second.getByRole("radio", { name: /^A service/ }).click();
-  await expect(second.getByText(/No person is behind it, and it keeps no prompt memory/)).toBeVisible();
+  await expect(second.getByText(/so what it makes is in no one’s Library, and it keeps no prompt memory/)).toBeVisible();
   await second.getByRole("combobox", { name: "Access plan" }).click();
   await page.getByRole("option", { name: "Local chat" }).click();
   await shot(page, "new-app-acts-as-service");
