@@ -78,6 +78,8 @@ export interface Credential {
   expires_at: number | null;
   revoked_at: number | null;
   last_used_at: number | null;
+  /** True for a key a page made for one sign-in. It ends with that sign-in. */
+  session_bound?: boolean;
   /** Present only on a key the cut-over would remove, with the one remedy the person has: keep it, or replace it. */
   cutover?: "keep" | "replace";
   /** The person recorded as its maker, when that is another person. */

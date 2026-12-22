@@ -10795,14 +10795,10 @@ async def proxy_graph_image_edit_request(
                 ).request
                 mask_uses_workflow = True
 
-            # Set size on Flux2Scheduler and EmptyFlux2LatentImage nodes.
-            # V2 workflows use node 48 for scheduler and 47 for empty latent.
-            for node_id in ["47", "48", size_node]:
-                if node_id and node_id in workflow:
-                    if "width" in workflow[node_id]["inputs"]:
-                        workflow[node_id]["inputs"]["width"] = img_width
-                    if "height" in workflow[node_id]["inputs"]:
-                        workflow[node_id]["inputs"]["height"] = img_height
+            # The size goes to the node the workflow names, and to every input its map binds.
+            for node_id in ([size_node] if isinstance(size_node, str) else (size_node or [])):
+                node_inputs = workflow.get(node_id, {}).get("inputs", {})
+                node_inputs.update({name: side for name, side in (("width", img_width), ("height", img_height)) if name in node_inputs})
             workflow = _apply_manifest_route_inputs(
                 manifest,
                 workflow,
@@ -13357,21 +13353,20 @@ async def _proxy_graph_video_create(
         height_node = size_list[1]
     if width_node is not None or height_node is not None:
         if width_node:
-            _set_field(width_node, ["width", "value"], width)
+            _set_field(width_node, video_grid.role_fields("width"), width)
         if height_node:
-            _set_field(height_node, ["height", "value"], height)
+            _set_field(height_node, video_grid.role_fields("height"), height)
     else:
         for nid in size_list:
             _set_field(nid, ["width"], width)
             _set_field(nid, ["height"], height)
 
-    # length_node: also accept "value" (PrimitiveInt source-of-truth pattern)
-    # and "frames_number" (LTXVEmptyLatentAudio variant). length_nodes (plural)
+    # The names each node may give the field are rows of registry/video_grid.yml. length_nodes (plural)
     # in the node roles is honored too for fan-out when multiple consumers need the same
     # length without a Primitive node.
     length_targets = _as_list(meta.get("length_nodes")) or _as_list(length_node)
     for nid in length_targets:
-        _set_field(nid, ["length", "value", "frames_number"], length)
+        _set_field(nid, video_grid.role_fields("length"), length)
     if length_targets and abs(actual_seconds - seconds_val) > 0.05:
         duration_adjustment_reason = video_grid.stride_reason(length_step)
 
@@ -13381,7 +13376,7 @@ async def _proxy_graph_video_create(
 
     fr_targets = _as_list(meta.get("frame_rate_nodes")) or _as_list(fr_node)
     for nid in fr_targets:
-        _set_field(nid, ["frame_rate", "value"], frame_rate)
+        _set_field(nid, video_grid.role_fields("frame_rate"), frame_rate)
 
     try:
         seed_val = int(seed) if seed is not None else random.randint(0, 2**32 - 1)
@@ -13393,7 +13388,7 @@ async def _proxy_graph_video_create(
         # downstream RandomNoise/Math nodes derive from. Without `value` the seed silently
         # never reaches the graph and ComfyUI's full-graph cache returns
         # byte-identical mp4s for repeat prompts.
-        _set_field(nid, ["noise_seed", "seed", "value"], seed_val)
+        _set_field(nid, video_grid.SEED_FIELDS, seed_val)
 
     # I2V: when input_reference is supplied, resolve to bytes, upload to ComfyUI,
     # and wire it into the workflow via the workflow's node roles.
@@ -23755,8 +23750,9 @@ def _legacy_fixed_seed(body: Mapping[str, Any]) -> Optional[int]:
 
 
 def _legacy_seed_field(workflow: Mapping[str, Any], meta: Mapping[str, Any]) -> str:
-    """The input a legacy graph's seed node takes: ``noise_seed`` where the node has it, else ``seed``."""
-    return "noise_seed" if "noise_seed" in workflow.get(meta.get("seed_node"), {}).get("inputs", {}) else "seed"
+    """The input a legacy graph's seed node takes: the first name of the seed row the node has, else ``seed``."""
+    inputs = workflow.get(str(meta.get("seed_node")), {}).get("inputs", {})
+    return next((name for name in video_grid.SEED_FIELDS if name in inputs), "seed")
 
 
 def _image_generated_values(manifest: Mapping[str, Any] | None, body: Mapping[str, Any]) -> dict[str, int]:
@@ -23842,8 +23838,7 @@ async def _run_single_graph_image(
 ) -> tuple[Response | None, bytes | None]:
     round_workflow = copy.deepcopy(workflow)
     apply_batch_size(round_workflow, dict(meta), 1)
-    node = meta.get("seed_node")
-    field = "noise_seed" if "noise_seed" in round_workflow.get(str(node), {}).get("inputs", {}) else "seed"
+    field = _legacy_seed_field(round_workflow, meta)
     try:
         round_workflow, _ = _reseed_image_workflow(
             round_workflow, manifest, label, seed, meta=meta, legacy_seed_field=field,

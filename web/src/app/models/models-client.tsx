@@ -505,7 +505,11 @@ function ModelRow({
       ? modelDescription(row.description)?.replace(/\.$/, "")
       : undefined;
   const provider = providerLabel(row);
-  const tags = (row.tags ?? []).map((tag) => tagLabels[tag]).join(", ");
+  // A description that already says what a tag says is not followed by the same words.
+  const tags = (row.tags ?? [])
+    .map((tag) => tagLabels[tag])
+    .filter((label) => !description?.toLowerCase().includes(label.toLowerCase()))
+    .join(", ");
   const meta = [title, provider && `via ${provider}`, description, tags].filter(
     (part): part is string => Boolean(part),
   );

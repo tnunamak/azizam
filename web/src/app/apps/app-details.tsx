@@ -1,6 +1,6 @@
 "use client";
 
-import { MoreHorizontal, Plus } from "lucide-react";
+import { ChevronRight, MoreHorizontal, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -56,23 +56,36 @@ export function AppKeyRows({
   onRotate: (key: Credential) => void;
   onRevoke: (key: Credential) => void;
 }) {
-  const noKeys = app.credentials.length === 0;
+  // A page makes a key for each sign-in, so these pile up. They end by themselves and share one line.
+  const temporary = app.credentials.filter((key) => key.session_bound && !key.cutover);
+  const lasting = app.credentials.filter((key) => !temporary.includes(key));
+  const rows = (keys: Credential[]) =>
+    keys.map((key) => (
+      <KeyRow key={key.id} app={app} credential={key} busy={busy} onRotate={onRotate} onRevoke={onRevoke} />
+    ));
   return (
     <div className={`${childBand} divide-y`}>
-      {noKeys ? null : (
+      {lasting.length ? (
         <ul aria-label={`Keys for ${appName}`} className="divide-y">
-          {app.credentials.map((key) => (
-            <KeyRow
-              key={key.id}
-              app={app}
-              credential={key}
-              busy={busy}
-              onRotate={onRotate}
-              onRevoke={onRevoke}
-            />
-          ))}
+          {rows(lasting)}
         </ul>
-      )}
+      ) : null}
+      {temporary.length ? (
+        <details className="group/temporary">
+          <summary
+            className={`${childIndent} text-muted-foreground hover:text-foreground text-meta flex cursor-pointer list-none items-center gap-2 py-2 pr-4 max-sm:min-h-11 [&::-webkit-details-marker]:hidden`}
+          >
+            <ChevronRight
+              aria-hidden="true"
+              className="size-4 shrink-0 transition-transform duration-(--motion-fast) group-open/temporary:rotate-90"
+            />
+            {temporary.length === 1 ? "1 temporary key" : `${temporary.length} temporary keys`}, each ends with its sign-in
+          </summary>
+          <ul aria-label={`Temporary keys for ${appName}`} className="divide-y border-t">
+            {rows(temporary)}
+          </ul>
+        </details>
+      ) : null}
       <div
         className={`${childIndent} text-meta flex flex-wrap items-center gap-x-3 gap-y-1 py-2 pr-4`}
       >

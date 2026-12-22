@@ -119,6 +119,7 @@ def stride_reason(step: int | None) -> str:
 
 DEFAULT_SIZE_WHEN_UNPARSED = tuple(_GRID_DEFAULTS["size_when_unparsed"])
 MINIMUM_SIDE = _GRID_DEFAULTS["minimum_side"]
+SEED_FIELDS: tuple[str, ...] = tuple(_DOCUMENT["seed_fields"])
 DEFAULT_SIZE_MULTIPLE = _DOCUMENT["workflow_fact_source"]["facts"]["size"]["multiple"]["default"]
 
 
@@ -279,6 +280,11 @@ def resolve_size(requested: str | None, size: SizeSpec) -> tuple[int, int]:
     width, height = min(width, largest[0]), min(height, largest[1])
     multiple = max(1, int(size.multiple))
     return max(MINIMUM_SIDE, (width // multiple) * multiple), max(MINIMUM_SIDE, (height // multiple) * multiple)
+
+
+def role_fields(role: str) -> tuple[str, ...]:
+    """The names a graph node may give this role's field, in the order they are tried."""
+    return tuple(_DOCUMENT["workflow_fact_source"]["roles"][role]["fields"])
 
 
 def workflow_config(config: Mapping[str, Any]) -> Mapping[str, Any]:

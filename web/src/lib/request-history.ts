@@ -164,6 +164,7 @@ export function requestKind(route: string | null | undefined): RequestKind {
   if (/\/images\//.test(path)) return { shape: "media", label: "Picture" };
   if (/\/videos(\/|$)/.test(path)) return { shape: "media", label: "Video" };
   if (/\/audio\/(speech|generate)$/.test(path)) return { shape: "media", label: "Audio" };
+  if (/\/(assets|files|uploads)$/.test(path)) return { shape: "other", label: "File upload" };
   return { shape: "other", label: "Request" };
 }
 

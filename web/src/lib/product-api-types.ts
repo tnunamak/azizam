@@ -276,6 +276,7 @@ export interface MemberStatusReceipt {
   status: string | null;
   intent: string | null;
   created_at: number | null;
+  reason?: string;
   href: string;
 }
 

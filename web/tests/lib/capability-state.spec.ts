@@ -1,3 +1,5 @@
+import type { HomeSnapshot } from "@/app/_home/home-api";
+import { requestsFromActivity, requestsFromHome } from "@/lib/use-capability-views";
 import { describe, expect, it } from "vitest";
 import {
   activeCapRefusal,
@@ -169,6 +171,20 @@ describe("capabilityView: one state word from recorded evidence", () => {
       { now, requests: [failed] },
     );
     expect(view.state).toBe("degraded");
+  });
+  it("counts a failed request against the service unless the request itself could not work", () => {
+    const failed: RequestSignal = { capability: "chat", status: "failed", at: now - 120 };
+    const state = (requests: RequestSignal[]) =>
+      capabilityView({ ...chat, evidence: fresh }, { now, requests }).state;
+    expect(state([failed])).toBe("degraded");
+    expect(state([{ ...failed, ofRequest: true }])).toBe("ready");
+    expect(state([{ ...failed, ofRequest: true }, failed])).toBe("degraded");
+  });
+  it("learns from the owner's and the person's records that a request could not work", () => {
+    const receipt = { intent: "audio.transcriptions", status: "failed", stt: { failure: { of_request: true } } };
+    expect(requestsFromActivity([{ created_at: now, receipt }, { created_at: now, receipt: { ...receipt, stt: {} } }]).map((row) => row.ofRequest)).toEqual([true, false]);
+    const home = { receipts: [{ ...receipt, _stored_at: now }, { ...receipt, stt: undefined, _stored_at: now }] } as unknown as HomeSnapshot;
+    expect(requestsFromHome(home).map((row) => row.ofRequest)).toEqual([true, false]);
   });
   it("reads an engine the gateway could not check as Unknown, with its last check", () => {
     const view = capabilityView(
