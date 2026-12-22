@@ -39,6 +39,7 @@ describe("the kind of a route", () => {
     ["/v1/images/edits", "media", "Picture"],
     ["/v1/videos", "media", "Video"],
     ["/v1/audio/speech", "media", "Audio"],
+    ["/v1/assets", "other", "File upload"],
     ["/v1/something/new", "other", "Request"],
   ])("%s is a %s request, labelled %s", (route, shape, label) => {
     expect(requestKind(route)).toEqual({ shape, label });

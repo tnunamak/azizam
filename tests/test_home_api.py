@@ -448,7 +448,9 @@ def test_member_status_contains_only_allowed_capabilities_and_owned_receipts(hom
     c.owner = False
     c.health = {"gpu": {"name": "secret-host"}, "backends": [
         {"key": "service", "live_status": "up", "endpoint": "http://private:1234"}]}
-    receipt_store.record({"request_id": "mine", "app_id": c.client_app["id"], "status": "failed", "backend": "private-engine"}, path=c.receipts)
+    receipt_store.record({"request_id": "mine", "app_id": c.client_app["id"], "maker_person_id": c.user["id"], "status": "failed", "backend": "private-engine",
+                          "metadata": {"stt": {"failure": {"cause": "too_long", "stage": "receive", "piece": None, "pieces": None,
+                                                           "retryable": False, "detail": {}}}}}, path=c.receipts)
     receipt_store.record({"request_id": "other", "app_id": c.outsider["id"], "status": "failed"}, path=c.receipts)
     response = c.http.get("/me/api/status")
     assert response.status_code == 200
@@ -459,6 +461,7 @@ def test_member_status_contains_only_allowed_capabilities_and_owned_receipts(hom
     assert {row["capability"] for row in data["capabilities"]} == {"chat"}
     assert [row["request_id"] for row in data["receipts"]] == ["mine"]
     assert data["receipts"][0]["href"] == "/usage/?receipt=mine"
+    assert data["receipts"][0]["reason"] == "This recording is longer or larger than the server accepts."
     assert isinstance(data["receipts"][0]["created_at"], int)
     for row in data["capabilities"]:
         expected_fields = {"capability", "capability_title", "icon_key", "title", "recommended_model", "use_names", "summary", "use_name", "intent", "model", "workflow", "status", "available", "reason_code", "measured", "availability"}

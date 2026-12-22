@@ -317,6 +317,7 @@ describe("the list of model names", () => {
         row({ id: "coder-q5", title: "Coder Q5", description: "D2." }),
         row({ id: "words", title: "Conversation", capability_title: "Conversation", description: "D3." }),
         row({ id: "opaque-4", title: "Lantern", description: "D4.", tags: ["tool-use", "reasoning", "vision"] }),
+        row({ id: "thinker", description: "Thinks through questions before answering.", tags: ["tool-use", "reasoning"] }),
         row({ id: "recommended-only", recommended_model: "Qwen 3", description: "D5." }),
         row({
           id: "remote-one",
@@ -338,6 +339,7 @@ describe("the list of model names", () => {
     expect(second("words")).toBe("D3");
     // The chat tags end the line, in words.
     expect(second("opaque-4")).toBe("Lantern · D4 · Uses tools, Thinks through questions, Understands images");
+    expect(second("thinker")).toBe("Thinks through questions before answering · Uses tools");
     expect(second("recommended-only")).toBe("Qwen 3 · D5");
     // A remote row names its provider (the label, not the internal id).
     expect(second("remote-one")).toBe("Firefly · via provider-a · D6");

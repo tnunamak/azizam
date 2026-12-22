@@ -14,6 +14,7 @@ def document():
     return {
         "stride_reasons": {"default": "generic_stride", "by_step": {4: "selected_stride"}},
         "workflow_fact_source": yaml.safe_load(video_grid.BUNDLED_PATH.read_text())["workflow_fact_source"],
+        "seed_fields": ["noise_seed", "seed"],
         "grid_defaults": {
             "length_step": 4, "length_offset": 0, "minimum_side": 32,
             "size_when_unparsed": [512, 512],
@@ -52,6 +53,8 @@ def test_synthetic_registry_controls_all_defaults(monkeypatch, tmp_path):
     assert module.seconds_to_length(5, 24, step=8, offset=1) == 121
     assert module.DEFAULT_SIZE_WHEN_UNPARSED == (512, 512)
     assert module.MINIMUM_SIDE == 32
+    assert module.SEED_FIELDS == ("noise_seed", "seed")
+    assert module.role_fields("length") == tuple(document()["workflow_fact_source"]["roles"]["length"]["fields"])
     assert module.parse_size("wide") == (512, 512)
     assert module.resolve_size("40x40", module.SizeSpec(default="512x512", max="1024x1024", multiple=32)) == (32, 32)
     assert module.stride_reason(4) == "selected_stride"

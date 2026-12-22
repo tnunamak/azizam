@@ -7,7 +7,8 @@
   "required": [
     "stride_reasons",
     "grid_defaults",
-    "workflow_fact_source"
+    "workflow_fact_source",
+    "seed_fields"
   ],
   "properties": {
     "stride_reasons": {
@@ -196,6 +197,15 @@
         }
       },
       "additionalProperties": false
+    },
+    "seed_fields": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
     }
   },
   "$defs": {

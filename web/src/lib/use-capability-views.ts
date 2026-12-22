@@ -30,6 +30,7 @@ export interface ActivityRecord {
     path?: string;
     remote?: boolean;
     warnings?: string[];
+    stt?: { failure?: { of_request?: boolean } };
     app_profile?: string;
   };
   created_at?: number;
@@ -84,6 +85,7 @@ export function requestsFromActivity(
             at: record.created_at,
             remote: record.receipt?.remote ?? null,
             warnings: record.receipt?.warnings ?? null,
+            ofRequest: record.receipt?.stt?.failure?.of_request === true,
           },
         ]
       : [],
@@ -95,6 +97,7 @@ export function requestsFromHome(home: HomeSnapshot | undefined): RequestSignal[
     const raw = receipt as typeof receipt & {
       remote?: boolean;
       warnings?: string[];
+      stt?: { failure?: { of_request?: boolean } };
     };
     const at = receipt.accepted_at_ms
       ? receipt.accepted_at_ms / 1000
@@ -108,6 +111,7 @@ export function requestsFromHome(home: HomeSnapshot | undefined): RequestSignal[
             at,
             remote: raw.remote ?? null,
             warnings: raw.warnings ?? null,
+            ofRequest: raw.stt?.failure?.of_request === true,
           },
         ];
   });

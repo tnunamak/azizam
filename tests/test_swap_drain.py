@@ -62,6 +62,8 @@ def test_settings_ignore_the_removed_lease_max_age() -> None:
         {"enabled": True, "timeout_s": "soon"},
         {"enabled": True, "timeout_s": -1},
         {"enabled": True, "timeout_s": 0},
+        {"enabled": True, "timeout_s": float("inf")},
+        {"enabled": True, "timeout_s": float("nan")},
     ],
 )
 def test_settings_reject_unbounded_values_by_falling_back_to_defaults(block) -> None:
