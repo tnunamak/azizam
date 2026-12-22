@@ -19815,6 +19815,8 @@ def _catalog_model_metadata(
         llm_names = litellm_known_model_names(service_records)
     except Exception:  # noqa: BLE001
         llm_names = frozenset()
+    # As in `/v1/models`: a model that runs a declared job is a language model only when its engine says so.
+    llm_names -= {model for _engine, model, _operation in declared_operation_job.declared(service_records)}
     origins = {name: model_metadata.ORIGIN_LLM_CATALOG for name in llm_names}
     origins.update({
         str(capability.model): model_metadata.ORIGIN_DECISION
@@ -33001,8 +33003,8 @@ async def list_models(request: Request):
         protocol_models = await _protocol_models_payload(auth_context)
     except ProtocolError as error:
         return _protocol_failure(error)
-    protocol_models = _with_declared_operations(
-        protocol_models, await asyncio.to_thread(lambda: declared_operation_job.model_rows(ADMIN_STORE.get_service_registry())))
+    declared_rows = await asyncio.to_thread(lambda: declared_operation_job.model_rows(ADMIN_STORE.get_service_registry()))
+    protocol_models = _with_declared_operations(protocol_models, declared_rows)
     if protocol_models:
         upstream_payload["data"] = [*(upstream_payload.get("data") or []), *protocol_models]
 
@@ -33023,7 +33025,9 @@ async def list_models(request: Request):
         )
     ]
 
-    llm_catalog_ids = {item.get("id") for item in data if isinstance(item, dict) and item.get("id")}
+    # A model that runs a declared job is a language model only when its engine says so, never by default.
+    llm_catalog_ids = ({item.get("id") for item in data if isinstance(item, dict) and item.get("id")}
+                       - {row["id"] for row in declared_rows})
     workflow_entries = [entry for entry in _build_workflow_model_entries()
                         if not _closed_workflow_reason(entry.get("azizam_workflow_id"))]
     existing_ids = {item.get("id") for item in data if isinstance(item, dict)}

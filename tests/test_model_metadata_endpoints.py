@@ -577,6 +577,16 @@ class RequestLoadedMetadataTests(unittest.TestCase):
                     summary = asyncio.run(proxy._with_model_metadata({"id": name, "capabilities": ["completion"]}))
                     self.assertEqual(ollama.show_response_from_model_summary(summary)["capabilities"], expected, name)
 
+    def test_an_alias_is_described_by_its_chat_target_and_not_by_its_embeddings_target(self) -> None:
+        alias = {"id": "both", "azizam_resolves_to": {"chat": "talks", "embeddings": "vectors"}}
+        for described, expected in (("vectors", ["completion", "vision", "tools", "thinking"]), ("talks", ["completion"])):
+            index = {described: {"type": "language", "tags": []}}
+            with (self.subTest(described=described),
+                  patch.object(proxy, "_stable_alias_model_entries", lambda: [alias]),
+                  patch.object(proxy, "_declared_model_metadata_index", lambda _services, index=index: index)):
+                summary = asyncio.run(proxy._with_model_metadata({"id": "both", "capabilities": ["completion"]}))
+                self.assertEqual(ollama.show_response_from_model_summary(summary)["capabilities"], expected)
+
     def _assert_complete_metadata(self, entry: dict, declaration: dict) -> None:
         _assert_declared_metadata(self, entry, declaration)
         self.assertEqual(entry["max_tokens"], declaration["max_tokens"])

@@ -150,6 +150,21 @@ def test_a_person_is_offered_a_job_only_when_the_plan_try_runs_on_allows_it(rig)
             assert (submit(public, key, separate(song)).status_code != 403) is allowed, name
 
 
+def test_a_song_splitter_is_music_and_never_a_chat_model(rig):
+    client, gateway, fake_upstreams, owner_id, plan_id = rig
+    start_engine(client, fake_upstreams)
+    _, key = app_and_key(client, owner_id, plan_id)
+    with gateway.client() as public:
+        (listed,) = [row for row in public.get("/v1/models", headers=headers(key)).json()["data"] if row["id"] == "stems-a"]
+    assert listed["azizam_operations"] == ["audio.separate"] and "type" not in listed, listed
+    (row,) = [row for row in client.get("/me/api/models/catalog?for=try").json()["models"] if row["id"] == "stems-a"]
+    assert row["capability"] == "music" and "type" not in row, row
+    # The owner can name it in a plan that lists its music models.
+    editor = client.get("/admin/api/access-plans/editor").json()
+    offered = {work["id"] for work in editor["capabilities"] for item in work["items"] if item["id"] == "stems-a"}
+    assert offered == {"music"}, offered
+
+
 def test_the_offers_are_only_in_the_catalog_that_names_what_try_may_run(rig):
     client, gateway, fake_upstreams, _, _ = rig
     start_engine(client, fake_upstreams)
