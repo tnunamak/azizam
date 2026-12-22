@@ -478,6 +478,7 @@ class RouteReceipt:
     owner_key_hash: str | None = None
 
     def __post_init__(self) -> None:
+        from gateway import model_fallbacks
         from gateway.request_source import (
             connection_for, current_client_hint, current_gateway_ui, current_run_tag, maker_for, trusted_address_for,
         )
@@ -493,6 +494,12 @@ class RouteReceipt:
         self.client_address = self.client_address or trusted_address_for(self.app_id)
         self.connection_id = self.connection_id or connection_for(self.app_id)
         self.tag = self.tag or current_run_tag()
+        attempt = model_fallbacks.current()
+        if attempt is not None:
+            # The name the caller sent, and which of its models this receipt is about.
+            self.requested_model = attempt.name
+            self.fallback_reasons.extend(attempt.reasons)
+            self.metadata["model_step"] = {"number": attempt.number, "of": attempt.steps, "model": attempt.model}
         self._note_frontend_loss()
         if self.source_kind is not None:
             return

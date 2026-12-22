@@ -149,7 +149,7 @@ from gateway.workflow_runtime_types import (
 from gateway import chat_asset_refs, generated_media_retention, media_input_assets, media_input_leases, media_inputs
 from gateway.outbound_request import backend_request_headers, backend_query_string, canonical_native_path
 from gateway import decisions_api, decision_provider_execution
-from gateway import model_routes, subscription_api, subscription_execution, subscription_kinds, subscription_oauth, subscription_store
+from gateway import model_fallbacks, model_routes, subscription_api, subscription_execution, subscription_kinds, subscription_oauth, subscription_store
 from gateway import exclusive_pool, idle_release, mesh_api, multipart_adapter, node_graph_runner, row_routes, workflow_adapters
 from gateway.decision_routing import DecisionRuntime
 from gateway import rerank as rerank_api
@@ -16929,6 +16929,30 @@ def _gateway_alias_resolver(operation: str, model: str) -> dict[str, Any]:
     return {"alias": True, "resolved": True, **res.to_dict()}
 
 
+def _chat_steps_of(entry: Mapping[str, Any]) -> list[str]:
+    """The models a model-list row's chat name tries in order, or none when it names one model."""
+    candidates = entry.get("azizam_engine_candidates")
+    return list(candidates.get(stable_aliases.STEP_OPERATION) or ()) if isinstance(candidates, Mapping) else []
+
+
+def _with_model_list_rows(data: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The model list with each name that has a list of models judged by the ones this caller sees; with none of them
+    it is not this caller's name. A model the caller cannot see is not named."""
+    rows = {item["id"]: item for item in data if not _chat_steps_of(item)}
+    out: list[dict[str, Any]] = []
+    for item in data:
+        steps = _chat_steps_of(item)
+        seen = [rows[name] for name in steps if name in rows]
+        if steps and not seen:
+            continue
+        if steps:
+            item = model_fallbacks.listed(item, seen)
+            item["azizam_engine_candidates"] = {
+                **item["azizam_engine_candidates"], stable_aliases.STEP_OPERATION: [row["id"] for row in seen]}
+        out.append(item)
+    return out
+
+
 def _stable_alias_model_entries() -> list[dict[str, Any]]:
     """One /v1/models entry per stable alias id, aggregated across operations."""
     entries: dict[str, dict[str, Any]] = {}
@@ -19156,7 +19180,8 @@ async def _model_route_response(request: Request, auth_context: AuthContext, bod
         identity=auth_context.identity, fresh_identity=fresh_identity, admission=admit, prepare_body=prepare,
         subscriptions=SUBSCRIPTIONS, runtime=await asyncio.to_thread(_litellm_runtime_config),
         ledger_path=ADMIN_DB_PATH.parent / "provider_spend.db", admin_db_path=ADMIN_DB_PATH, local_executor=local,
-        deadline=asyncio.get_running_loop().time() + upstream_read_timeout(), available=available)
+        deadline=asyncio.get_running_loop().time() + upstream_read_timeout(), available=available,
+        backup=model_fallbacks.is_backup())
 
 
 
@@ -33048,7 +33073,8 @@ def _annotate_model_availability(
                 item.pop("azizam_availability", None)
             else:
                 item["azizam_availability"] = state
-                if only_available and state["state"] == "unavailable":
+                # A name with a list of models is judged by all of them, after this (_with_model_list_rows).
+                if only_available and state["state"] == "unavailable" and not _chat_steps_of(item):
                     continue
         kept.append(item)
     return kept
@@ -33251,7 +33277,8 @@ async def list_models(request: Request):
             t for op, t in alias_entry["azizam_resolves_to"].items()
             if op in ("chat", "embeddings") and t
         }
-        if llm_targets and not llm_targets <= set(by_id):
+        steps = _chat_steps_of(alias_entry)
+        if llm_targets and not llm_targets <= set(by_id) and not steps:
             continue
         data.append(alias_entry)
 
@@ -33385,6 +33412,7 @@ async def list_models(request: Request):
     data.extend(entry for entry in route_entries if request.query_params.get("available") != "true"
                 or entry["azizam_availability"]["state"] != "unavailable")
 
+    data = _with_model_list_rows(data)
     upstream_payload.update(policy_metadata)
     upstream_payload["data"] = data
     upstream_payload["object"] = upstream_payload.get("object") or "list"
@@ -33782,6 +33810,11 @@ async def _forward_chat_completions(
     parent_request_id = getattr(
         getattr(request, "state", None), "route_receipt_parent_request_id", ""
     )
+    # The owner's effort for this step replaces the word the frontend's own translation gave.
+    attempt = model_fallbacks.current()
+    step_effort = attempt.reasoning_effort if attempt is not None else None
+    if step_effort is not None:
+        cc_body = {**cc_body, "reasoning_effort": step_effort}
     loopback_request = build_chat_loopback_request(
         proxy_port=PROXY_PORT,
         body=cc_body,
@@ -33791,7 +33824,8 @@ async def _forward_chat_completions(
         parent_request_id=parent_request_id,
         read_timeout=upstream_read_timeout(),
     )
-    if getattr(getattr(request, "state", None), "thinking_not_requested", False):
+    loopback_request.headers.update(model_fallbacks.attempt_header())
+    if step_effort is None and getattr(getattr(request, "state", None), "thinking_not_requested", False):
         loopback_request.headers[_THINKING_NOT_REQUESTED_HEADER] = "1"
     client = engine_egress.async_client(timeout=loopback_request.timeout)
     if stream:
@@ -36705,7 +36739,7 @@ async def _forward_litellm_proxy_request(
             policy_facts=DERIVED._AZIZAM_POLICY.get(request_path),
             runtime=runtime_config, ledger_path=ADMIN_DB_PATH.parent / "provider_spend.db",
             admin_db_path=ADMIN_DB_PATH,
-            paid_fallback=bool(getattr(request.state, "paid_provider_fallback", False)),
+            paid_fallback=model_fallbacks.is_backup(),
             requested_model=getattr(request.state, "provider_requested_model", None),
             capture_retention_facts=lambda receipt: _capture_retention_facts(receipt, auth_context=auth_context),
         )
@@ -36734,11 +36768,6 @@ async def _forward_litellm_proxy_request(
     if not runtime.enabled:
         return _litellm_unconfigured_response()
 
-    fallback_reasons = [
-        str(reason)
-        for reason in getattr(request.state, "gateway_fallback_reasons", [])
-        if str(reason)
-    ]
     original_model = getattr(request.state, "provider_requested_model", None)
     # The receipt keeps the name the caller sent, not only the model it resolved
     # to, so Activity can say "asked for fast, ran default-fast".
@@ -36751,8 +36780,6 @@ async def _forward_litellm_proxy_request(
         requested_model=receipt_requested_model,
         parent_request_id=parent_request_id,
     )
-    for reason in fallback_reasons:
-        receipt.add_fallback_reason(reason)
     body_for_litellm = body_json
     if request_path == "/v1/chat/completions":
         try:
@@ -36917,8 +36944,6 @@ async def _forward_litellm_proxy_request(
             "X-Azizam-Request-Id": receipt.request_id,
             "X-Azizam-Receipt-Id": receipt.request_id,
         }
-        if fallback_reasons:
-            gateway_headers["x-azizam-fallback"] = ", ".join(fallback_reasons)
         response_headers = {**_relayed_engine_headers(resp.headers), **gateway_headers}
         _attach_litellm_response_metadata(receipt, resp.headers)
         record_request_shape_stage(
@@ -37107,62 +37132,6 @@ async def _forward_litellm_proxy_request(
             headers=response_headers,
             media_type=content_type,
         )
-
-
-async def _handle_openai_litellm_request(
-    request: Request,
-    request_path: str,
-) -> Response:
-    """Try only fallback targets explicitly listed in the requested alias."""
-    route_auth = (await asyncio.to_thread(authenticate_runtime_request, request, request_path))
-    if isinstance(route_auth, Response):
-        return route_auth
-    body, parse_error = parse_openai_json_body(await request.body())
-    if parse_error is not None:
-        return await _handle_openai_litellm_request_once(request, request_path, route_auth=route_auth)
-    if request_path == "/v1/chat/completions":
-        route_response = await _model_route_response(request, route_auth.auth_context, body, surface="chat")
-        if route_response is not None:
-            return route_response
-    operation = "embeddings" if request_path == "/v1/embeddings" else "chat"
-    try:
-        # A plan id has no alias and no fallback engines: an OpenAI-name pattern such as "chatgpt-*" must not claim it.
-        alias = None if _names_subscription_plan(body.get("model")) else resolve_stable_alias(operation, body.get("model"))
-    except stable_aliases.AliasUnavailableError:
-        return await _handle_openai_litellm_request_once(request, request_path, route_auth=route_auth)
-    request.state.provider_requested_model = str(body.get("model") or "")
-    request.state.paid_provider_fallback = bool(alias and alias.skipped_engines)
-    request.state.gateway_fallback_reasons = [
-        f"{engine}->{alias.engine} (not_deployed)"
-        for engine in (alias.skipped_engines if alias is not None and alias.engine else ())
-    ]
-    response = await _handle_openai_litellm_request_once(request, request_path, route_auth=route_auth)
-    if alias is not None and alias.fallbacks:
-        engines = ((config.get("model_aliases") or {}).get(operation) or {}).get("engines") or {}
-        previous_engine = alias.engine or alias.target
-        for engine_id, service_id in alias.fallbacks:
-            if response.status_code != 429 and response.status_code < 500:
-                break
-            reason = f"http_{response.status_code}"
-            request.state.gateway_fallback_reasons = [
-                *getattr(request.state, "gateway_fallback_reasons", []),
-                f"{previous_engine}->{engine_id} ({reason})",
-            ]
-            spec = engines.get(engine_id) or {}
-            target = _provider_alias_model(engine_id, service_id, spec)
-            request.state.paid_provider_fallback = True
-            response = await _handle_openai_litellm_request_once(
-                request, request_path, model_override=target, route_auth=route_auth,
-            )
-            previous_engine = engine_id
-    fallback_reasons = [
-        str(reason)
-        for reason in getattr(request.state, "gateway_fallback_reasons", [])
-        if str(reason)
-    ]
-    if fallback_reasons:
-        response.headers["x-azizam-fallback"] = ", ".join(fallback_reasons)
-    return response
 
 
 def _provider_alias_model(engine_id: str, service_id: str | None, spec: Mapping[str, Any]) -> str:
@@ -37522,15 +37491,8 @@ async def _protocol_models_payload(auth_context):
     return await inventory.models(registry)
 
 
-async def _handle_openai_litellm_request_once(
-    request: Request,
-    request_path: str,
-    *,
-    model_override: str | None = None,
-    route_auth: RuntimeRouteAuth | None = None,
-) -> Response:
-    if route_auth is None:
-        route_auth = (await asyncio.to_thread(authenticate_runtime_request, request, request_path))
+async def _handle_openai_litellm_request(request: Request, request_path: str) -> Response:
+    route_auth = (await asyncio.to_thread(authenticate_runtime_request, request, request_path))
     if isinstance(route_auth, Response):
         return route_auth
     auth_context = route_auth.auth_context
@@ -37544,7 +37506,7 @@ async def _handle_openai_litellm_request_once(
     if parse_error is not None:
         return parse_error
 
-    if request_path == "/v1/chat/completions" and not model_override:
+    if request_path == "/v1/chat/completions":
         route_response = await _model_route_response(request, auth_context, parsed_body, surface="chat")
         if route_response is not None:
             return route_response
@@ -37552,16 +37514,18 @@ async def _handle_openai_litellm_request_once(
     # Layer 1/2 aliases (gpt-4o, fast, text-embedding-3-small ...) become the
     # concrete role / model group before policy and LiteLLM see the request.
     try:
-        chat_alias = None if model_override or _names_subscription_plan(parsed_body.get("model")) else resolve_stable_alias(
+        # A plan id has no alias: an OpenAI-name pattern such as "chatgpt-*" must not claim it.
+        chat_alias = None if _names_subscription_plan(parsed_body.get("model")) else resolve_stable_alias(
             "embeddings" if request_path == "/v1/embeddings" else "chat",
             parsed_body.get("model"),
         )
     except stable_aliases.AliasUnavailableError as exc:
         return model_compatibility_error(exc)
+    request.state.provider_requested_model = str(parsed_body.get("model") or "")
     requested_alias_name: str | None = None
-    if model_override or chat_alias is not None:
-        target = model_override or _provider_alias_model(chat_alias.target, chat_alias.service, chat_alias.engine_spec or {})
-        if chat_alias is not None and isinstance(parsed_body.get("model"), str):
+    if chat_alias is not None:
+        target = _provider_alias_model(chat_alias.target, chat_alias.service, chat_alias.engine_spec or {})
+        if isinstance(parsed_body.get("model"), str):
             requested_alias_name = parsed_body["model"]
         parsed_body = {**parsed_body, "model": target}
         body_peek = json.dumps(parsed_body).encode("utf-8")
@@ -38075,6 +38039,53 @@ async def internal_litellm_local_not_served(rest: str, request: Request):
         error_type="invalid_request_error",
         code="endpoint_not_served",
     )
+
+
+async def _plan_use_percent(request: Request, model: str) -> float | None:
+    """How much of the connected plan behind ``model`` is used, from the last reading; None when no plan or no reading."""
+    snapshot = registry_snapshot.snapshot_of(request, GATEWAY_REGISTRY_PROVIDER)
+    try:
+        target = resolve_public_target(snapshot, model)
+    except AliasPolicyResolutionError:
+        return None
+    plan = next((step for step in model_routes.route_chain(snapshot.services, target.routes, pinned=False)
+                 if step.connection_id), None) if target is not None else None
+    if plan is None:
+        return None
+    rows = await asyncio.to_thread(SUBSCRIPTIONS.store.connections)
+    usage = next((row["usage"] for row in rows if row["connection_id"] == plan.connection_id), None)
+    return subscription_oauth.used_percent(usage, plan.edge.model_id, now=time.time()) if usage else None
+
+
+def _with_model_fallbacks(handler: model_fallbacks.Handler, *, refuse: model_fallbacks.Refuse, responses: bool = False):
+    """``handler``, asked once per model when the request names a list of models (gateway/model_fallbacks.py)."""
+    @functools.wraps(handler)
+    async def with_fallbacks(request: Request):
+        running = request.headers.get(model_fallbacks.ATTEMPT_HEADER)
+        if running is not None and _is_internal_protocol_forward(request):
+            return await model_fallbacks.continue_attempt(running, request, handler)
+        aliases = config.get("model_aliases")
+        if not stable_aliases.has_model_steps(aliases):
+            return await handler(request)
+        body, parse_error = parse_openai_json_body(await request.body())
+        steps = () if parse_error is not None else stable_aliases.model_steps(aliases, body.get("model"))
+        if not steps:
+            return await handler(request)
+        return await model_fallbacks.answer(request, body, steps, handler, responses=responses, refuse=refuse,
+                                            plan_use=lambda model: _plan_use_percent(request, model))
+    return with_fallbacks
+
+
+def _openai_refusal(status: int, code: str, message: str) -> Response:
+    return openai_error_response(message, status_code=status, error_type="rate_limit_error" if status == 429 else "api_error", code=code)
+
+
+def _anthropic_refusal(status: int, _code: str, message: str) -> Response:
+    return _anthropic_error_response(message, status_code=status)
+
+
+def _ollama_refusal(status: int, _code: str, message: str) -> Response:
+    return _ollama_error_response(message, status_code=status)
 
 
 async def chat_completions(request: Request):
@@ -39034,14 +39045,14 @@ FRONTEND_TRANSLATORS.register("identity", {
     "rerank": SelfAuthOp(rerank_v1, frozenset({"POST"}), auth=operation_security.APP_KEY),
     "rerank.v2": SelfAuthOp(rerank_v2, frozenset({"POST"}), auth=operation_security.APP_KEY),
     "rerank.root": SelfAuthOp(rerank_root, frozenset({"POST"}), auth=operation_security.APP_KEY),
-    "responses.create": SelfAuthOp(create_response, frozenset({"POST"}), auth=operation_security.APP_KEY),
+    "responses.create": SelfAuthOp(_with_model_fallbacks(create_response, refuse=_openai_refusal, responses=True), frozenset({"POST"}), auth=operation_security.APP_KEY),
     "responses.retrieve": SelfAuthOp(retrieve_response, frozenset({"GET"}), auth=operation_security.APP_KEY),
     "responses.input_items": SelfAuthOp(list_response_input_items, frozenset({"GET"}), auth=operation_security.APP_KEY),
     "responses.input_tokens": SelfAuthOp(count_response_input_tokens, frozenset({"POST"}), auth=operation_security.APP_KEY),
     "responses.cancel": SelfAuthOp(cancel_response, frozenset({"POST"}), auth=operation_security.APP_KEY),
     "responses.delete": SelfAuthOp(delete_response, frozenset({"DELETE"}), auth=operation_security.APP_KEY),
-    "chat.completions": SelfAuthOp(chat_completions, frozenset({"POST"}), openapi_extra=_OPENAI_COMPAT_JSON_BODY_OPENAPI, auth=operation_security.APP_KEY),
-    "text.completions": SelfAuthOp(completions, frozenset({"POST"}), openapi_extra=_OPENAI_COMPAT_JSON_BODY_OPENAPI, auth=operation_security.APP_KEY),
+    "chat.completions": SelfAuthOp(_with_model_fallbacks(chat_completions, refuse=_openai_refusal), frozenset({"POST"}), openapi_extra=_OPENAI_COMPAT_JSON_BODY_OPENAPI, auth=operation_security.APP_KEY),
+    "text.completions": SelfAuthOp(_with_model_fallbacks(completions, refuse=_openai_refusal), frozenset({"POST"}), openapi_extra=_OPENAI_COMPAT_JSON_BODY_OPENAPI, auth=operation_security.APP_KEY),
     "text.embeddings": SelfAuthOp(embeddings, frozenset({"POST"}), openapi_extra=_OPENAI_COMPAT_JSON_BODY_OPENAPI, auth=operation_security.APP_KEY),
     "unsupported.assistants": SelfAuthOp(openai_assistants_unsupported,
                                          frozenset({"GET", "POST", "PUT", "DELETE", "PATCH"}), include_in_schema=False, auth=operation_security.APP_KEY),
@@ -39055,14 +39066,14 @@ FRONTEND_TRANSLATORS.register("identity", {
                                include_in_schema=False, auth=operation_security.APP_KEY),
 })
 FRONTEND_TRANSLATORS.register("anthropic", {
-    "chat.completions": SelfAuthOp(anthropic_messages, frozenset({"POST"}), auth=operation_security.APP_KEY),
+    "chat.completions": SelfAuthOp(_with_model_fallbacks(anthropic_messages, refuse=_anthropic_refusal), frozenset({"POST"}), auth=operation_security.APP_KEY),
     "tokens.count": SelfAuthOp(anthropic_count_tokens, frozenset({"POST"}), auth=operation_security.APP_KEY),
     "models.list": SelfAuthOp(anthropic_models, frozenset({"GET"}), auth=operation_security.APP_KEY),
     "models.retrieve": SelfAuthOp(anthropic_model_retrieve, frozenset({"GET"}), auth=operation_security.APP_KEY),
 })
 FRONTEND_TRANSLATORS.register("ollama", {
-    "chat.completions": SelfAuthOp(ollama_chat, frozenset({"POST"}), auth=operation_security.APP_KEY),
-    "text.completions": SelfAuthOp(ollama_generate, frozenset({"POST"}), auth=operation_security.APP_KEY),
+    "chat.completions": SelfAuthOp(_with_model_fallbacks(ollama_chat, refuse=_ollama_refusal), frozenset({"POST"}), auth=operation_security.APP_KEY),
+    "text.completions": SelfAuthOp(_with_model_fallbacks(ollama_generate, refuse=_ollama_refusal), frozenset({"POST"}), auth=operation_security.APP_KEY),
     "text.embeddings": SelfAuthOp(ollama_embed, frozenset({"POST"}), auth=operation_security.APP_KEY),
     "text.embeddings.prompt": SelfAuthOp(ollama_embeddings, frozenset({"POST"}), auth=operation_security.APP_KEY),
     "models.tags": SelfAuthOp(ollama_tags, frozenset({"GET"}), auth=operation_security.APP_KEY),

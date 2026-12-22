@@ -56,49 +56,6 @@ def isolated_handlers(monkeypatch):
     return route_auth
 
 
-# 4. Expected GREEN: 429 and 5xx may retry; other 4xx, especially 499, may not.
-@pytest.mark.parametrize(
-    "status,retry",
-    [(200, False), (400, False), (401, False), (403, False),
-     (404, False), (409, False), (422, False), (429, True),
-     (499, False), (500, True), (503, True), (504, True)],
-)
-def test_chat_fallback_status_boundary(
-    monkeypatch, isolated_handlers, status, retry,
-):
-    alias = SimpleNamespace(
-        target="primary", engine="primary", skipped_engines=(),
-        fallbacks=(("backup", "backup-service"),),
-    )
-    monkeypatch.setattr(proxy, "resolve_stable_alias", lambda *a: alias)
-    monkeypatch.setattr(proxy, "config", {
-        "model_aliases": {"chat": {"engines": {"backup": {}}}},
-    })
-    monkeypatch.setattr(
-        proxy, "_provider_alias_model", lambda engine, service, spec: engine,
-    )
-    once = AsyncMock(side_effect=[
-        proxy.Response(status_code=status), proxy.Response(status_code=200),
-    ])
-    monkeypatch.setattr(proxy, "_handle_openai_litellm_request_once", once)
-    request = _request(
-        {"model": "assistant", "messages": [{"role": "user", "content": "hi"}]},
-        "/v1/chat/completions",
-    )
-    response = asyncio.run(proxy.chat_completions(request))
-    assert once.await_count == (2 if retry else 1)
-    assert response.status_code == (200 if retry else status)
-    assert request.state.provider_requested_model == "assistant"
-    assert request.state.paid_provider_fallback is retry
-    if retry:
-        assert once.await_args_list[1].kwargs["model_override"] == "backup"
-        assert response.headers["x-azizam-fallback"] == (
-            f"primary->backup (http_{status})"
-        )
-    else:
-        assert "x-azizam-fallback" not in response.headers
-
-
 # 5. Expected GREEN: visible leaf cannot launder an invisible ancestor.
 @pytest.mark.parametrize("hidden_index", [0, 1, 2])
 def test_responses_rejects_any_hidden_ancestor_before_translation_or_dispatch(

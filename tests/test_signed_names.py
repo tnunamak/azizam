@@ -53,13 +53,15 @@ def test_a_good_name_is_the_person_with_that_email(chat):
     {"email": "stranger@x.test"}, {"email": None}, {"email": ""}, {"email": ["robin@x.test"]},
     {"iss": "another-program"}, {"iss": None},
     {"exp": None}, {"iat": None}, {"exp": "9999999999"}, {"exp": float("inf")},
-    {"iat": int(time.time()) - 1000, "exp": int(time.time()) - 700},  # ended
-    {"iat": int(time.time()) + 600, "exp": int(time.time()) + 900},  # not yet made
-    {"exp": int(time.time()) + 100_000},  # lives longer than the program's row allows
-    {"nbf": int(time.time()) + 600},
+    # A time is counted from the moment the case runs: a long run collects the cases many minutes earlier.
+    lambda now: {"iat": now - 1000, "exp": now - 700},  # ended
+    lambda now: {"iat": now + 600, "exp": now + 900},  # not yet made
+    lambda now: {"exp": now + 100_000},  # lives longer than the program's row allows
+    lambda now: {"nbf": now + 600},
 ])
 def test_a_wrong_claim_names_nobody(chat, changes):
-    assert _named(chat, _token(chat.secret, **changes)) is None
+    claims = changes(int(time.time())) if callable(changes) else changes
+    assert _named(chat, _token(chat.secret, **claims)) is None
 
 
 def test_a_wrong_signature_or_form_names_nobody(chat):
@@ -204,7 +206,7 @@ def test_the_person_gets_the_file_and_not_the_apps_receipt(chat, through_the_sha
     number = None if through_the_shared_app else "req_1"
     assert (item["asset_id"], item["request_id"], item["provenance"]["request_id"]) == (asset_id, number, number)
     assert item["source"]["app_id"] == auth.identity.app_id
-    assert item["created_at"], "a file with no date sinks to the end of the Library"
+    assert item["created_at"] == 1_797_972_448, "a file with no date sinks to the end of the Library"
 
 
 @pytest.mark.parametrize("header", [None, (HEADER, "nonsense"), ("X-OpenWebUI-User-Email", "robin@x.test")])

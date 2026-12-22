@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import inspect
 from contextlib import contextmanager
 
 import pytest
@@ -120,7 +121,7 @@ def test_a_new_row_for_an_existing_translator_mounts_its_handler_without_a_proxy
     [route] = frontend_mount.mount(app, rows, proxy.FRONTEND_TRANSLATORS)
 
     assert route.path == "/acme/anthropic/v1/messages"
-    assert route.endpoint is proxy.anthropic_messages
+    assert inspect.unwrap(route.endpoint) is proxy.anthropic_messages
     assert route.methods == {"POST"}
 
 
