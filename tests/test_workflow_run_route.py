@@ -7,6 +7,7 @@ proves "no engine call". The route, the port, the request spool, the claim table
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import sqlite3
 from types import MappingProxyType, SimpleNamespace
@@ -14,7 +15,7 @@ from types import MappingProxyType, SimpleNamespace
 import pytest
 
 import proxy
-from gateway import api, media_jobs, receipt_store, request_spool, result_bundle
+from gateway import admin_store, api, media_jobs, receipt_store, request_spool, result_bundle
 from tests.support.gateway import gateway_client, use_admin_db
 from tests.test_workflow_run import CONTRACT, Projections, Provider
 from tests.workflow_runtime_fakes import FakeSnapshot, entry
@@ -314,6 +315,26 @@ def test_a_finished_forget_run_keeps_no_prompt_anywhere(served, tmp_path, form):
     assert SENTINEL not in json.dumps(body)
     assert SENTINEL.encode() not in disk_bytes(tmp_path)
     assert SENTINEL.encode() not in served.media.read_bytes()
+
+
+@pytest.mark.parametrize("extensions", [{}, {"com.example.other": {"a": 1}}, FORGET])
+def test_the_words_a_person_typed_are_kept_with_the_result_by_their_own_choice(served, monkeypatch, extensions):
+    person = admin_store.list_users(path=proxy.ADMIN_STORE.path)[0]["id"]
+    monkeypatch.setattr(proxy, "_auth_person_id", lambda auth: person)
+    monkeypatch.setattr(proxy, "IMAGE_CACHE_DIR", served.media.parent / "assets")
+    run, stored = proxy._WORKFLOW_RUN_PORT.run_adapter, []
+
+    async def run_adapter(ctx):
+        stored.append(proxy.store_asset_bytes(base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")))
+        await run(ctx)
+
+    monkeypatch.setattr(proxy._WORKFLOW_RUN_PORT, "run_adapter", run_adapter)
+    response = call("post", ROUTE, json={"inputs": {"prompt": SENTINEL}, "extensions": extensions}, headers={"Prefer": "wait=10"})
+    assert response.status_code == 200, response.text
+    kept = prompt_memory.get(stored[0], person, path=served.media)
+    assert (kept or {}).get("prompt_text") == (None if extensions is FORGET else SENTINEL)
+    assert SENTINEL not in response.text
 
 
 def test_the_json_part_and_the_bracket_form_meet_and_the_bracket_wins(queued):
