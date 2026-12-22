@@ -22380,7 +22380,7 @@
     },
     "/openai/v1/assets": {
       "post": {
-        "description": "Store one image for the caller and return its id, so a large picture need not ride in a JSON body.",
+        "description": "Store one image or audio file for the caller and return its id, so it need not ride in a JSON body.",
         "operationId": "assets_create_openai_v1_assets_post",
         "requestBody": {
           "content": {
@@ -22388,7 +22388,7 @@
               "schema": {
                 "properties": {
                   "file": {
-                    "description": "One image. Its type is read from its bytes. The size limit is the media input limit (AZIZAM_MEDIA_FETCH_MAX_BYTES), not the JSON body limit.",
+                    "description": "One image or audio file. Its type is read from its bytes. The size limit is the media input limit (AZIZAM_MEDIA_FETCH_MAX_BYTES), not the JSON body limit.",
                     "format": "binary",
                     "type": "string"
                   }
@@ -22434,10 +22434,10 @@
                 }
               }
             },
-            "description": "The image is stored. Send its id as chat image_url.url instead of the image."
+            "description": "The file is stored. Send an image's id as chat image_url.url instead of the image; give either id to a media job that takes a Library file."
           },
           "400": {
-            "description": "No file, an empty file, or a file that is not an image."
+            "description": "No file, an empty file, or a file that is not an image or audio."
           },
           "413": {
             "description": "file_too_large: the image is over the media input limit."
@@ -29665,7 +29665,7 @@
     },
     "/v1/assets": {
       "post": {
-        "description": "Store one image for the caller and return its id, so a large picture need not ride in a JSON body.",
+        "description": "Store one image or audio file for the caller and return its id, so it need not ride in a JSON body.",
         "operationId": "assets_create_v1_assets_post",
         "requestBody": {
           "content": {
@@ -29673,7 +29673,7 @@
               "schema": {
                 "properties": {
                   "file": {
-                    "description": "One image. Its type is read from its bytes. The size limit is the media input limit (AZIZAM_MEDIA_FETCH_MAX_BYTES), not the JSON body limit.",
+                    "description": "One image or audio file. Its type is read from its bytes. The size limit is the media input limit (AZIZAM_MEDIA_FETCH_MAX_BYTES), not the JSON body limit.",
                     "format": "binary",
                     "type": "string"
                   }
@@ -29719,10 +29719,10 @@
                 }
               }
             },
-            "description": "The image is stored. Send its id as chat image_url.url instead of the image."
+            "description": "The file is stored. Send an image's id as chat image_url.url instead of the image; give either id to a media job that takes a Library file."
           },
           "400": {
-            "description": "No file, an empty file, or a file that is not an image."
+            "description": "No file, an empty file, or a file that is not an image or audio."
           },
           "413": {
             "description": "file_too_large: the image is over the media input limit."

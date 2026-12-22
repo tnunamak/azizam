@@ -28805,20 +28805,21 @@ ASSETS_CREATE_OPENAPI = {
     "requestBody": {"required": True, "content": {"multipart/form-data": {"schema": {
         "type": "object", "required": ["file"],
         "properties": {"file": {"type": "string", "format": "binary",
-                                "description": "One image. Its type is read from its bytes. The size limit is the media input limit "
+                                "description": "One image or audio file. Its type is read from its bytes. The size limit is the media input limit "
                                                "(AZIZAM_MEDIA_FETCH_MAX_BYTES), not the JSON body limit."}}}}}},
     "responses": {
-        "200": {"description": "The image is stored. Send its id as chat image_url.url instead of the image.",
+        "200": {"description": "The file is stored. Send an image's id as chat image_url.url instead of the image; "
+                               "give either id to a media job that takes a Library file.",
                 "content": {"application/json": {"schema": {
                     "type": "object", "required": ["id", "object", "media_type", "size_bytes"],
                     "properties": {"id": {"type": "string"}, "object": {"type": "string", "enum": ["gateway.asset"]},
                                    "media_type": {"type": "string"}, "size_bytes": {"type": "integer"}}}}}},
-        "400": {"description": "No file, an empty file, or a file that is not an image."},
+        "400": {"description": "No file, an empty file, or a file that is not an image or audio."},
         "413": {"description": "file_too_large: the image is over the media input limit."}}}
 
 
 async def assets_create(request: Request):
-    """Store one image for the caller and return its id, so a large picture need not ride in a JSON body."""
+    """Store one image or audio file for the caller and return its id, so it need not ride in a JSON body."""
     auth_context = await asyncio.to_thread(authenticate_request, request, "/v1/assets")
     if isinstance(auth_context, Response):
         return auth_context
@@ -28846,12 +28847,13 @@ def _store_uploaded_image(data: bytes, auth_context: AuthContext) -> Response:
         return openai_error_response(f"The image is larger than the {media_fetch.max_bytes()}-byte media input limit.",
                                      status_code=413, param="file", code="file_too_large")
     measured = media_inputs.measure(data)
-    if not measured.media_type.startswith("image/"):
-        return openai_error_response("The file is not an image this gateway can read.",
+    if not media_inputs.accepted(measured.media_type, ("image/*", "audio/*")):
+        return openai_error_response("The file is not an image or audio this gateway can read.",
                                      status_code=400, param="file", code="invalid_image_format")
     try:
         # An uploaded input is not a creation: it has no maker and keeps no prompt.
-        asset_id = store_asset_bytes(data, kind="img", suffix=measured.suffix, owner_key_hash=_asset_owner_key(auth_context),
+        asset_id = store_asset_bytes(data, kind=asset_types.asset_prefix_for_media_type(measured.media_type),
+                                     suffix=measured.suffix, owner_key_hash=_asset_owner_key(auth_context),
                                      maker_person_id=None, keep_prompt=False)
     except media_metadata.MediaMetadataError:
         return openai_error_response(client_errors.CODE_REASONS["invalid_image"], status_code=400, param="file", code="invalid_image")

@@ -262,3 +262,15 @@ def test_j_an_agent_finds_the_operation_over_mcp_and_runs_it(rig):
         assert [asset["name"] for asset in ran["structuredContent"]["assets"]] == STEMS[4], ran
     assert engine.submits[0]["audio"]["bytes"] == WAV
 
+
+def test_k_a_song_is_uploaded_and_then_separated(rig):
+    client, gateway, fake_upstreams, app_id, key = rig
+    engine = start_engine(client, fake_upstreams)
+    with gateway.client() as public:
+        uploaded = public.post("/v1/assets", headers=headers(key), files={"file": ("song.wav", stem_wav(3), "audio/wav")})
+        assert uploaded.status_code == 200, uploaded.text
+        meta = uploaded.json()
+        assert meta["id"].startswith("aud_") and meta["media_type"] == "audio/wav", meta
+        _, job = _run(public, key, meta["id"])
+    assert job["status"] == "succeeded", job
+    assert engine.submits[0]["audio"]["bytes"] == stem_wav(3)
