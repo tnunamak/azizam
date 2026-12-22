@@ -57,10 +57,7 @@ export function HistoryDetail({
     enabled: recordId !== null,
     retry: false,
     // A panel left open past the end of a recording's time stops offering it.
-    refetchInterval: ({ state }) => {
-      const until = state.data?.recording?.kept_until;
-      return until ? Math.max(until * 1000 - Date.now(), 0) + 1000 : false;
-    },
+    refetchInterval: ({ state }) => rereadAfterMs(state.data?.recording?.kept_until, Date.now()),
   });
   const requestId = data?.request_id ?? null;
   const { data: receiptData, isPending: receiptIsPending } = useQuery({
@@ -160,6 +157,14 @@ function Details({
       <TechnicalDetails text={technicalWords(record, app)} />
     </div>
   );
+}
+
+/** When to read a record again: just after its recording's time ends, or never when it has none. */
+export function rereadAfterMs(keptUntil: number | undefined, nowMs: number): number | false {
+  if (!keptUntil) return false;
+  const left = keptUntil * 1000 - nowMs;
+  // This clock may run ahead of the gateway's: then ask again now and then, not every second.
+  return left > 0 ? left + 1000 : 30_000;
 }
 
 /** The recording of a transcription that failed: run it again, or save it, while it is kept. */

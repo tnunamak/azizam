@@ -6,7 +6,7 @@ The routes come from the running app. Each one is probed with a *read* key, whic
 - a write that takes keys answers ``403 read_only_key`` (the key was read, and refused for being read-only);
 - a read that takes keys answers with its data (or its own 404), and never ``401`` or an unauthenticated view.
 
-A route that does neither is session-only, and has to be named in ``SESSION_ONLY`` with the reason. A new route
+A route that does neither is session-only, and has to be named in ``gateway.account_openapi.BROWSER_ONLY`` (``SESSION_ONLY`` here) with the reason. A new route
 therefore fails this test until it takes the key (``_require_user_session`` for /me, ``AdminAuthenticator`` for /admin) or
 somebody writes down why it must not. A listed route is probed too: it must really refuse the key, so the list cannot
 claim a safety the code does not give. The sign-in, logout and first-run routes lie outside these two prefixes
@@ -21,21 +21,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from gateway import receipt_store
+from gateway.account_openapi import BROWSER_ONLY as SESSION_ONLY
 from tests.test_management_keys import _bearer, _management_key, _person
 from tests.test_signin_who_can_enter import OWNER, gateway, signed_in  # noqa: F401  (gateway is a fixture)
 
 SAFE = {"GET", "HEAD"}
-
-# Session-only on purpose. A key must never do these: they are the browser sign-in itself, or tied to it. (The one
-# route a key reaches but may not use to make a key, POST /admin/api/admin-keys, is tested separately below.)
-SESSION_ONLY = {
-    ("POST", "/me/api/management-keys"): "a key never makes a key: only a fresh browser sign-in does (answers key_cannot_make_keys)",
-    ("POST", "/me/api/try-key"): "the Try page's key lives and ends with the browser sign-in that asked for it",
-    ("GET", "/me/api/session"): "reports the browser sign-in; a key has none, so it answers an unauthenticated view",
-    ("GET", "/me/api/session/end-token"): "the token that ends a browser sign-in; a key may not end or read one",
-    ("GET", "/me/api/mcp/requests/{request_id}"): "an MCP consent screen is bound to the browser that asked, by cookie",
-    ("POST", "/me/api/mcp/requests/{request_id}"): "an MCP consent decision is bound to the browser that asked, by cookie",
-}
 
 # What a refused key looks like on a read: a 401, or a view that says nobody is signed in.
 def _refused_as_unauthenticated(response) -> bool:

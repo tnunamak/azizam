@@ -17,6 +17,10 @@ from starlette.routing import Mount
 from gateway import operation_security
 
 
+# Most handlers read JSON by hand. An open object is honest: their required fields and checks stay in the handler.
+OPEN_JSON_BODY = {"required": False, "content": {
+    "application/json": {"schema": {"type": "object", "additionalProperties": True}}}}
+
 OWNER_OPERATIONS = json.loads(Path(__file__).with_name("owner_openapi_routes.json").read_text())
 
 
@@ -27,6 +31,14 @@ def walk_routes(routes, prefix=""):
         yield path, route
         if isinstance(route, Mount):
             yield from walk_routes(route.routes, path)
+
+
+def describe_path_parameters(operation: dict, path: str) -> None:
+    """Add each ``{name}`` of the path that the handler's signature did not declare."""
+    parameters = operation.setdefault("parameters", [])
+    for name in re.findall(r"\{([^}:]+)(?::[^}]+)?\}", path):
+        if not any(p.get("in") == "path" and p.get("name") == name for p in parameters):
+            parameters.append({"name": name, "in": "path", "required": True, "schema": {"type": "string"}})
 
 
 def augment_owner_openapi(schema: dict, routes: list) -> None:
@@ -63,20 +75,13 @@ def augment_owner_openapi(schema: dict, routes: list) -> None:
             bearer_only = metadata.get("bearer_only", False)
             operation["security"] = operation_security.security_for(
                 operation_security.OWNER_BEARER if bearer_only else operation_security.OWNER)
-            parameters = operation.setdefault("parameters", [])
-            for name in re.findall(r"\{([^}:]+)(?::[^}]+)?\}", route.path):
-                if not any(p.get("in") == "path" and p.get("name") == name for p in parameters):
-                    parameters.append({"name": name, "in": "path", "required": True,
-                                       "schema": {"type": "string"}})
+            describe_path_parameters(operation, route.path)
             audience = (". A browser session is refused, even with CSRF and action headers."
                         if bearer_only else ". Browser session mutations require CSRF/action headers; bearer calls do not.")
             operation["description"] = (operation.get("description", "") + "\n\nAuthorization: "
                 + metadata["gate"] + audience).strip()
-            # Most legacy handlers manually read JSON. An open object is honest;
-            # required fields and validation remain documented by the handler.
             if "requestBody" not in operation and method in {"POST", "PUT", "PATCH"}:
-                operation["requestBody"] = {"required": False, "content": {
-                    "application/json": {"schema": {"type": "object", "additionalProperties": True}}}}
+                operation["requestBody"] = copy.deepcopy(OPEN_JSON_BODY)
             for code in ("401", "403"):
                 operation["responses"].setdefault(code, {"description": "Authentication or role denied",
                     "content": {"application/json": {"schema": {"type": "object",

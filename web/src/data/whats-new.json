@@ -2,6 +2,11 @@
   "entries": [
     {
       "date": "2026-12-22",
+      "title": "See everything a key can do for you",
+      "detail": "A management key lets a script, an agent or the command line do what you do on this site. The API page now lists every one of those actions under Your account: your apps and keys, your Library, your usage and your history settings. Make a key under Account, and choose Read only if it should only look."
+    },
+    {
+      "date": "2026-12-22",
       "title": "A failed transcription keeps your recording",
       "detail": "When a transcription fails, Azizam now keeps the recording with that request in your History, for up to 7 days. Open it there to run it again or to download the recording. Nothing is kept when Keep request history is off, only you can open it, and deleting the request deletes the recording."
     },

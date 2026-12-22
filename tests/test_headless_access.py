@@ -23,7 +23,8 @@ from starlette.routing import Mount, Route, WebSocketRoute
 from starlette.testclient import WebSocketDenialResponse
 
 import proxy
-from gateway import accounts, admin_store, frontend_mount, metrics_writer, operation_security, providers, receipt_store, runtime_auth, thumbnails
+from gateway import accounts, admin_store, frontend_mount, metrics_writer, operation_security, providers, receipt_store, runtime_auth, thumbnails, user_runtime
+from gateway.account_openapi import BROWSER_ONLY
 from tests.support.app_keys import issue_app_key
 from gateway.admin_api import _require_admin
 from gateway.admin_oidc import CookieConfig, csrf_token_for_session, encode_session_cookie, session_from_claims
@@ -154,8 +155,9 @@ def test_guide_reads_credentials_into_private_files(tmp_path, monkeypatch):
     (tmp_path / "owner-key.txt").write_text(key + "\n")
     config = tmp_path / "restish-owner.json"
     auth = {"type": "bearer", "params": {"token": "configure-from-private-file"}}
+    # As Restish 2.3.0 writes it when two bearer schemes are configured: no profile-wide "auth".
     config.write_text(json.dumps({"apis": {"azizam": {"profiles": {"default": {
-        "auth": copy.deepcopy(auth), "credentials": {"OwnerBearer": {"auth": copy.deepcopy(auth)}}}}}}}))
+        "credentials": {name: {"auth": copy.deepcopy(auth)} for name in ("OwnerBearer", "ManagementKey")}}}}}}))
     config.chmod(0o600)
     monkeypatch.setenv("RSH_CONFIG", str(config))
     for script in scripts:
@@ -165,8 +167,7 @@ def test_guide_reads_credentials_into_private_files(tmp_path, monkeypatch):
     assert header.stat().st_mode & 0o777 == 0o600
     assert config.stat().st_mode & 0o777 == 0o600
     profile = json.loads(config.read_text())["apis"]["azizam"]["profiles"]["default"]
-    assert profile["auth"]["params"]["token"] == key
-    assert profile["credentials"]["OwnerBearer"]["auth"]["params"]["token"] == key
+    assert [credential["auth"]["params"]["token"] for credential in profile["credentials"].values()] == [key, key]
 
 
 def test_owner_probe_detects_a_post_auth_session_gate(principals, gateway_test_state_dir):
@@ -226,8 +227,14 @@ def test_openapi_snapshot_and_security():
         ids.append(operation["operationId"])
     assert len(ids) == len(set(ids))
     for row in INVENTORY:
-        if row["auth"] == "session-only":
-            assert row["method"].lower() not in schema["paths"].get(row["path"], {})
+        if row["auth"] in {"session-only", "session-view"}:
+            described = row["method"].lower() in schema["paths"].get(row["path"], {})
+            # A person's own route is described for their management key, unless only a browser may use it.
+            takes_a_key = row["path"].startswith("/me/api/") and (row["method"], row["path"]) not in BROWSER_ONLY
+            assert described is takes_a_key is row["schema"], (row["method"], row["path"])
+            if described:
+                ids.append(schema["paths"][row["path"]][row["method"].lower()]["operationId"])
+    assert len(ids) == len(set(ids))
 
 
 def test_openapi_declares_each_header_that_carries_an_app_key():
@@ -253,6 +260,9 @@ def test_unsigned_reference_lists_every_path_of_the_schema():
         assert response.status_code == 200, url
         for path in paths:
             assert f"<code>{escape(path)}</code>" in response.text, path
+        # Grouped by who may call: the account page links to the person's own group.
+        mine = response.text.split('<h2 id="your-account">')[1].split("<h2 ")[0]
+        assert "<code>/me/api/apps</code>" in mine and "<code>/admin/api/" not in mine and "<code>/v1/" not in mine
 
 
 def _operations(schema):
@@ -343,6 +353,7 @@ MODE_PROBES = {
     operation_security.OWNER: ("GET", "/v1/status"),
     operation_security.BROWSER_SESSION: ("POST", "/auth/api/sign-out-everywhere"),
     operation_security.OPTIONAL_SESSION: ("GET", "/auth/api/remembered"),
+    operation_security.PERSON: ("GET", "/me/api/management-keys"),
     operation_security.PUBLIC: ("GET", "/auth/api/options"),
     operation_security.SIGNED_URL: ("GET", "/v1/assets/{asset_id}/thumbnail"),
     operation_security.APP_KEY: ("GET", "/gateway/v1/aliases"),
@@ -350,7 +361,7 @@ MODE_PROBES = {
 }
 # The refusal each mode gives a call with no credential. PUBLIC and OPTIONAL_SESSION admit such a call.
 REFUSED = {
-    operation_security.OWNER: {401, 403}, operation_security.BROWSER_SESSION: {401, 403},
+    operation_security.OWNER: {401, 403}, operation_security.BROWSER_SESSION: {401, 403}, operation_security.PERSON: {401, 403},
     operation_security.APP_KEY: {401, 403}, operation_security.APP_KEY_OR_SESSION: {401, 403},
     operation_security.SIGNED_URL: {400, 403},
 }
@@ -367,6 +378,8 @@ def _credential(case, mode, name):
         return {"headers": {"x-api-key": case.app_key}}
     if name == "OwnerBearer":
         return {"headers": case._auth()}
+    if name == "ManagementKey":
+        return {"headers": {"Authorization": f"Bearer {case.member_management_key}"}}
     if name == "BrowserSession":
         # An owner operation takes the owner's session; the sign-out takes a throwaway person's; the rest take a member's.
         cookie, headers = {operation_security.OWNER: (case.owner_cookie, case.owner_headers),
@@ -502,8 +515,13 @@ def test_public_paths_and_the_gateway_key_layer_have_the_security_the_gateway_en
             assert operation["security"] == operation_security.security_for(mode), (method, path)
 
 
-def test_account_routes_under_me_stay_out_of_the_reference():
-    assert not [path for path in proxy.app.openapi()["paths"] if path.startswith("/me/")]
+def test_the_reference_describes_each_account_route_a_management_key_reaches_and_no_browser_only_one():
+    mine = {(method.upper(), path): operation for path, method, operation in _operations(proxy.app.openapi())
+            if path.startswith("/me/")}
+    routes = {(row["method"], row["path"]) for row in INVENTORY if row["path"].startswith("/me/api/")}
+    assert set(mine) == routes - set(BROWSER_ONLY)
+    assert {str(operation["security"]) for operation in mine.values()} == {
+        str(operation_security.security_for(operation_security.PERSON))}
 
 
 def _digest(value):
@@ -589,6 +607,7 @@ def principals():
         session = session_from_claims({"sub": member["id"], "email": member["email"]}, role="none", cookie=cookie,
                                       idle_seconds=30 * 86400, absolute_seconds=90 * 86400)
         case.member_cookie = (cookie.name, encode_session_cookie(session, signing_key=b"s" * 32))
+        case.member_management_key = user_runtime.mint_management_key(session, name="probe", access="read", path=case.db)["api_key"]
         case.member_headers = {
             "Accept": "application/json",
             "x-azizam-csrf": csrf_token_for_session(session, signing_key=b"s" * 32),

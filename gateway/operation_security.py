@@ -20,6 +20,8 @@ OWNER = "owner"
 # Calls carry the owner's or an admin's bearer credential, and no browser session: a session is refused even with the
 # CSRF and action headers. The route map flags such an owner route ``bearer_only``.
 OWNER_BEARER = "owner_bearer"
+# Calls carry a management key, which acts as the person who made it, or that person's browser session.
+PERSON = "person"
 # Calls carry the signed-in browser session cookie. A call without one is refused.
 BROWSER_SESSION = "browser_session"
 # Calls are admitted without a session. A signed-in session changes the answer, so the cookie is optional.
@@ -67,6 +69,8 @@ def security_for(mode: str) -> list[dict[str, list]]:
         return [{"OwnerBearer": []}, {BROWSER_SESSION_SCHEME: []}]
     if mode == OWNER_BEARER:
         return [{"OwnerBearer": []}]
+    if mode == PERSON:
+        return [{"ManagementKey": []}, {BROWSER_SESSION_SCHEME: []}]
     if mode == BROWSER_SESSION:
         return [{BROWSER_SESSION_SCHEME: []}]
     if mode == OPTIONAL_SESSION:

@@ -20,10 +20,12 @@ import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator, TypeVar
 from uuid import uuid4
 
 from gateway import private_io
+
+T = TypeVar("T")
 
 # Lock files this thread already holds; nested connects must not block on them.
 _held = threading.local()
@@ -35,6 +37,22 @@ def is_corruption(error: sqlite3.DatabaseError) -> bool:
         text in str(error).lower()
         for text in ("file is not a database", "database disk image is malformed", "malformed database schema")
     )
+
+
+def when_free(step: Callable[[], T], *, wait_s: float = 30.0, pause_s: float = 0.5) -> T:
+    """Run a repeatable startup step again while another connection holds the store, for up to ``wait_s``.
+
+    One short lock must not decide what a gateway serves until its next start. Any other error is raised at once.
+    """
+    deadline = time.monotonic() + wait_s
+    while True:
+        try:
+            return step()
+        except sqlite3.OperationalError as error:
+            busy = (getattr(error, "sqlite_errorcode", 0) & 0xFF) in {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED}
+            if not busy or time.monotonic() >= deadline:
+                raise
+        time.sleep(pause_s)
 
 
 def lock_path(path: Path | str) -> Path:

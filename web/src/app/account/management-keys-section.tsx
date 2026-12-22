@@ -73,7 +73,14 @@ export function ManagementKeysSection() {
     <SettingsSection
       id="management-keys"
       title="Management keys"
-      description="Let a script or an agent do what you do in this dashboard, with a key."
+      description={
+        <>
+          Let a script or an agent do what you do in this dashboard, with a key.{" "}
+          <a className="underline" href="/docs#your-account">
+            See every action
+          </a>
+        </>
+      }
       action={
         <Button size="md" variant="outline" onClick={() => setMaking(true)}>
           Make a key

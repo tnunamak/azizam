@@ -11,6 +11,7 @@ It never serves the YAML backends in place of the registry.
 from __future__ import annotations
 
 import copy
+import sqlite3
 import threading
 from pathlib import Path
 import time
@@ -21,7 +22,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 import proxy
-from gateway import admin_store, service_registry
+from gateway import admin_store, service_registry, sqlite_startup
 from gateway.admin_api import AdminContext, create_admin_router, derive_admin_attention
 from gateway.admin_runtime import AdminAuthenticator
 from tests.registry_test_helpers import write_service_registry_for_test
@@ -60,6 +61,35 @@ def _put_registry(client: TestClient, db) -> object:
     generation = admin_store.get_service_registry_with_generation(path=db)["operator_settings_generation"]
     registry = proxy.ADMIN_STORE.get_service_registry()
     return client.put("/admin/api/operator/service-registry", json=registry, headers={"If-Match": f'"os-{generation}"'})
+
+
+# --- a store that is in use for a moment ----------------------------------------------------------
+
+def test_a_start_waits_for_a_store_in_use_and_gives_up_only_at_its_deadline(tmp_path):
+    path = tmp_path / "admin.db"
+    sqlite3.connect(path).execute("CREATE TABLE t (x)").connection.close()
+    holder = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
+    holder.execute("BEGIN IMMEDIATE")
+    tries = []
+
+    def step():
+        tries.append(1)
+        if len(tries) == 3:
+            holder.execute("COMMIT")
+        conn = sqlite3.connect(path, timeout=0, isolation_level=None)
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            return "applied"
+        finally:
+            conn.close()
+
+    assert sqlite_startup.when_free(step, pause_s=0) == "applied" and len(tries) == 3
+    holder.execute("BEGIN IMMEDIATE")
+    with pytest.raises(sqlite3.OperationalError, match="locked"):
+        sqlite_startup.when_free(step, wait_s=0, pause_s=0)
+    with pytest.raises(ValueError):  # any other fault is not waited for
+        sqlite_startup.when_free(lambda: int("x"))
+    holder.close()
 
 
 # --- a hot reload -------------------------------------------------------------------------------

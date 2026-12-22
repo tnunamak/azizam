@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { requestHistoryListKey } from "@/lib/request-history";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { rereadAfterMs } from "./history-detail";
 import HistoryPage from "./page";
 
 const mocks = vi.hoisted(() => ({
@@ -550,6 +551,12 @@ describe("deleting", () => {
       await userEvent.click(await sheet.findByRole("button", { name: "Run again" }));
       await waitFor(() => expect(sheet.getByRole("alert")).toHaveTextContent("The recording is no longer kept."));
       expect(sheet.queryByRole("button", { name: "Run again" })).toBeNull();
+    });
+
+    it("is read again just after its time ends, and only now and then once this clock says it has", () => {
+      expect(rereadAfterMs(undefined, NOW * 1000)).toBe(false);
+      expect(rereadAfterMs(NOW + 60, NOW * 1000)).toBe(61_000);
+      expect(rereadAfterMs(NOW - 60, NOW * 1000)).toBe(30_000);
     });
 
     it("is not offered when no recording is kept", async () => {
