@@ -11,6 +11,7 @@ the file in one pass. It names no engine.
 from __future__ import annotations
 
 import copy
+import functools
 import hashlib
 import json
 import logging
@@ -206,6 +207,7 @@ class ProtocolDescription:
     retention_facts: tuple[Mapping[str, Any], ...] = ()
     multipart_filenames: Mapping[str, str] = field(default_factory=dict)
     result_selectors: SelectorDescriptor | None = None
+    progress_phases: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     # What a binding of this adapter may hold: its fields, roles and how inputs reach the engine (gateway/binding_descriptors.py).
     binding_descriptor: BindingDescriptor | None = None
     # The digest of the parsed file, so a job can pin the exact description it was accepted with (S2 design, D9). Comments
@@ -444,7 +446,9 @@ class _Compiler:
             retention_facts=tuple(copy.deepcopy(doc.get("retention_facts") or ())),
             result_selectors=selectors, binding_descriptor=binding_descriptor,
             multipart_filenames=MappingProxyType(dict(doc.get("multipart_filenames") or {})),
-            revision="sha256:" + hashlib.sha256(json.dumps(doc, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")).hexdigest(),
+            progress_phases=MappingProxyType({k: tuple(v) for k, v in (doc.get("progress_phases") or {}).items()}),
+            # progress_phases only words a status poll, so it is not part of what a job pins: editing it strands no queued job.
+            revision="sha256:" + hashlib.sha256(json.dumps({k: v for k, v in doc.items() if k != "progress_phases"}, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")).hexdigest(),
         )
 
     def _advice(self, rows: list) -> tuple[Advice, ...]:
@@ -816,6 +820,15 @@ def load_registry(directory: Path | None = None) -> dict[str, ProtocolDescriptio
         loaded.update(records)
     loaded.update(owner_descriptions()[0])
     return loaded
+
+
+@functools.lru_cache(maxsize=8)
+def shipped_progress_phases(binding: str) -> Mapping[str, tuple[str, ...]]:
+    """The release description's progress phase words for this binding key; read once, as it is asked per engine event."""
+    for doc in _load_directory(REGISTRY_DIR)[0].values():
+        if doc.binding == binding:
+            return doc.progress_phases
+    return MappingProxyType({})
 
 
 def load_shipped_description(protocol_id: str) -> ProtocolDescription:

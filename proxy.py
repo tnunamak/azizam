@@ -2817,6 +2817,7 @@ ADMIN_SESSION_SIGNING_KEY = (
 ADMIN_STORE = AdminSQLiteStore(ADMIN_DB_PATH)
 # The protocol description loader reads the owner's stored descriptions from this same database.
 from gateway import protocol_description_store as _protocol_description_store
+from gateway.engine_protocol import description as protocol_description
 _protocol_description_store.use_path(lambda: ADMIN_STORE.path)
 configure_retention_fact_capture(lambda: (
     ADMIN_STORE.get_service_registry() or {},
@@ -10999,13 +11000,6 @@ _video_progress_lock = asyncio.Lock()
 # Garbage-collect entries older than this many seconds (default 6h).
 _VIDEO_PROGRESS_TTL = 6 * 3600
 
-# Heuristic sampler-node class identifiers. We treat anything containing
-# "Sampler" or "KSampler" in the node class as the sampling phase.
-_SAMPLER_HINT_SUBSTRINGS = ("sampler", "ksampler")
-# VAE decode / save / output nodes => post-sampling.
-_DECODE_HINT_SUBSTRINGS = ("vaedecode", "savevideo", "videocombine", "save_video", "save")
-
-
 def _known_graph_node(workflow: dict | None, node_id: Any) -> str | None:
     """The engine's node id when it names a node of the graph the gateway submitted; otherwise None.
 
@@ -11139,13 +11133,14 @@ def _hydrate_video_job_records() -> int:
     return len(loaded)
 
 
-def _classify_phase(node_class: str) -> str:
-    nc = (node_class or "").lower()
-    if any(s in nc for s in _SAMPLER_HINT_SUBSTRINGS):
-        return "sampling"
-    if any(s in nc for s in _DECODE_HINT_SUBSTRINGS):
-        return "decoding"
-    return "encoding"
+def _classify_phase(node_class: str, node: Mapping[str, Any] | None = None) -> str:
+    """A node's progress phase: its own ``_meta.azizam_phase`` mark, else the adapter's words found in its class name."""
+    words = protocol_description.shipped_progress_phases(DERIVED._GRAPH_BINDING)
+    marked = str(((node or {}).get("_meta") or {}).get("azizam_phase") or "")
+    if marked == "encoding" or marked in words:
+        return marked
+    name = (node_class or "").lower()
+    return next((phase for phase, hints in words.items() if any(hint in name for hint in hints)), "encoding")
 
 
 def _phase_percent(phase: str, sampler_frac: float) -> int:
@@ -11313,7 +11308,7 @@ async def _record_event(event: dict) -> None:
                 pass
             else:
                 node_class = _node_class_from_workflow(wf, str(node_id))
-                phase = _classify_phase(node_class)
+                phase = _classify_phase(node_class, (wf or {}).get(str(node_id)))
                 entry["node"] = str(node_id)
                 entry["node_class"] = node_class or None
                 entry["phase"] = phase
@@ -11328,7 +11323,7 @@ async def _record_event(event: dict) -> None:
             maxv = int(data.get("max") or 0)
             node_id = _known_graph_node(wf, data.get("node")) or str(entry.get("node") or "")
             node_class = _node_class_from_workflow(wf, node_id) or entry.get("node_class") or ""
-            phase = _classify_phase(node_class) if node_class else entry.get("phase", "sampling")
+            phase = _classify_phase(node_class, (wf or {}).get(node_id)) if node_class else entry.get("phase", "sampling")
             entry["node"] = node_id or entry.get("node")
             entry["node_class"] = node_class or entry.get("node_class")
             entry["phase"] = phase
@@ -11350,13 +11345,13 @@ async def _record_event(event: dict) -> None:
                 frac = (v / m) if m > 0 else 0.0
                 node_class = _node_class_from_workflow(wf, str(node_id))
                 # Prefer sampler nodes when present; else keep best by frac.
-                weight = (1 if any(s in node_class for s in _SAMPLER_HINT_SUBSTRINGS) else 0)
+                weight = (1 if _classify_phase(node_class, (wf or {}).get(str(node_id))) == "sampling" else 0)
                 key = (weight, frac)
                 if best is None or key > best[0]:
                     best = (key, int(v), int(m), str(node_id), node_class)
             if best is not None:
                 _, v_i, m_i, node_id, node_class = best
-                phase = _classify_phase(node_class)
+                phase = _classify_phase(node_class, (wf or {}).get(node_id))
                 entry["node"] = node_id
                 entry["node_class"] = node_class or None
                 entry["phase"] = phase

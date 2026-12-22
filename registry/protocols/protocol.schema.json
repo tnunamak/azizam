@@ -91,6 +91,15 @@
         }
       }
     },
+    "progress_phases": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "sampling": {"$ref": "#/$defs/phase_words"},
+        "decoding": {"$ref": "#/$defs/phase_words"}
+      },
+      "description": "Lower-case text in a graph node's class name that says which progress phase the node belongs to."
+    },
     "binding_fields": {
       "type": "object",
       "minProperties": 1,
@@ -257,6 +266,11 @@
     }
   },
   "$defs": {
+    "phase_words": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {"type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-z0-9_]+$"}
+    },
     "binding_field": {
       "type": "object",
       "additionalProperties": false,
