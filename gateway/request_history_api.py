@@ -5,6 +5,7 @@ Routes (docs/design/REQUEST_RETENTION.md section 10):
 * ``/gateway/v1/requests``: the maker's kept requests, for a personal App key or an MCP grant (and a browser
   session, where the gateway accepts one). Every row is checked by ``content_access`` before a page is cut, so a
   caller never gets another person's row, and an owner or administrator gets none.
+* ``/gateway/v1/requests/{record_id}/recording`` and ``/run-again``: the recording of a failed transcription.
 * ``/me/api/retention``: the member's choice for request history (session only).
 * ``/gateway/v1/me/retention``: the same choice for delegated credentials.
 
@@ -18,14 +19,16 @@ import inspect
 import json
 import sqlite3
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable, Mapping
 from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Query, Request
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 
-from gateway import asset_types, content_access, request_history, request_history_capture, retention, run_tag
+from gateway import (
+    asset_types, content_access, held_recordings, media_jobs, request_history, request_history_capture, retention, run_tag,
+)
 from gateway.public_failure import PublicFailure
 
 GROUP = retention.GROUP_REQUEST_HISTORY
@@ -106,6 +109,10 @@ def _item(row: dict[str, Any], app_name: str | None) -> dict[str, Any]:
     }
 
 
+def _recording_facts(held: held_recordings.Held | None) -> dict[str, Any] | None:
+    return None if held is None else {"bytes": held.bytes, "kept_until": held.until, "filename": held.filename}
+
+
 def _app_names(admin_path: Path, app_ids: set[str | None]) -> dict[str, str]:
     """The names of the apps a page of the viewer's own rows came through (a row with no app has none)."""
     ids = sorted(app_id for app_id in app_ids if app_id)
@@ -161,6 +168,7 @@ def create_request_history_router(
     mutation_validator: Callable[[Request, Any], JSONResponse | None] | None,
     admin_path: Callable[[], Path],
     media_path: Callable[[], Path | None],
+    run_recording_again: Callable[[Request, held_recordings.Held], Awaitable[Response]] | None = None,
 ) -> APIRouter:
     router = APIRouter(tags=["requests"])
 
@@ -251,7 +259,49 @@ def create_request_history_router(
                 "kept_until": content.kept_until, "origin_kind": content.origin_kind,
                 "request_id": content.request_id, "parts": _name_files(content.parts),
                 "omissions": list(content.omissions),
-                "summary": content.summary}
+                "summary": content.summary, "recording": _recording_facts(_held(row))}
+
+    def _held(row: Mapping[str, Any]) -> held_recordings.Held | None:
+        return held_recordings.find(str(row["record_id"]), media_path=media_path() or media_jobs.DB_PATH, now=int(time.time()))
+
+    def _own_recording(request: Request, record_id: str) -> held_recordings.Held | Response:
+        viewer = _viewer(request)
+        if isinstance(viewer, JSONResponse):
+            return viewer
+        row = _readable(viewer, record_id)
+        if row is None:
+            return _not_found()
+        held = _held(row)
+        return held if held is not None else _error(
+            404, "recording_not_kept", "No recording is kept for this request.", kind="not_found_error")
+
+    @router.get("/gateway/v1/requests/{record_id}/recording", response_class=FileResponse,
+                summary="Download the recording of a failed transcription")
+    @_retry_when_busy
+    def read_recording(record_id: str, request: Request) -> Any:
+        held = _own_recording(request, record_id)
+        if isinstance(held, Response):
+            return held
+        return FileResponse(held.audio, media_type="application/octet-stream", filename=held.filename,
+                            headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+
+    @router.post("/gateway/v1/requests/{record_id}/run-again", summary="Transcribe a kept recording again")
+    @_retry_when_busy
+    async def run_again(record_id: str, request: Request) -> Any:
+        """Sends the recording of a failed transcription as a new request of the caller, with what the first one asked for.
+        The answer is the transcription's. A success removes the recording; a failure keeps it until it expires."""
+        def allowed() -> held_recordings.Held | Response:
+            viewer = _viewer(request)
+            refusal = _session_write_refusal(request, viewer) if not isinstance(viewer, JSONResponse) else None
+            return refusal if refusal is not None else _own_recording(request, record_id)
+
+        held = await asyncio.to_thread(allowed)
+        if isinstance(held, Response) or run_recording_again is None:
+            return held if isinstance(held, Response) else _not_found()
+        response = await run_recording_again(request, held)
+        if 200 <= response.status_code < 300:
+            await asyncio.to_thread(held_recordings.delete, [record_id], media_path=media_path() or media_jobs.DB_PATH)
+        return response
 
     @router.delete("/gateway/v1/requests/{record_id}")
     @_retry_when_busy

@@ -15,12 +15,10 @@ import { toast } from "@/lib/toast";
 import { SubscriptionConnectDialog } from "./subscription-connect-dialog";
 import { SubscriptionDisconnectDialog } from "./subscription-disconnect-dialog";
 import { SubscriptionDetail, navigateSubscription, useSelectedSubscription } from "./subscription-detail";
+import { PlanLimits, PlanThroughAzizam } from "./plan-usage";
 import { RouteOrderEditor } from "./route-order-editor";
 import { SubscriptionRow } from "./subscription-row";
 import {
-  providerAllowanceLines,
-  planTokenLines,
-  planUsagePageUrl,
   routeChainLines,
   sameRouteChain,
   subscriptionLabel,
@@ -33,7 +31,7 @@ const EFFORTS = reasoningSchema.properties.default_effort.enum.filter((effort): 
 const SUBSCRIPTION_CHECK_KEY = ["subscription-check"] as const;
 
 /** The subscriptions list. It always loads for the owner, so a kind that was never connected still has a row to connect from. */
-export function useSubscriptions(enabled: boolean) {
+export function useSubscriptions(enabled: boolean, live = false) {
   return useQuery({
     queryKey: SUBSCRIPTIONS_KEY,
     queryFn: async () => {
@@ -43,13 +41,14 @@ export function useSubscriptions(enabled: boolean) {
     },
     enabled,
     retry: false,
+    refetchInterval: live && 60_000, // an open plan page keeps its numbers current by itself
   });
 }
 
 export function SubscriptionsSection({ enabled }: { enabled: boolean }) {
   const selected = useSelectedSubscription();
   const queryClient = useQueryClient();
-  const { data, isError, refetch } = useSubscriptions(enabled);
+  const { data, isError, refetch } = useSubscriptions(enabled, selected !== null);
   const [connecting, setConnecting] = useState<ConnectionStatus | null>(null);
   const [disconnecting, setDisconnecting] = useState<ConnectionStatus | null>(null);
   const [opened, setOpened] = useState<string | null>(null);
@@ -120,22 +119,23 @@ export function SubscriptionsSection({ enabled }: { enabled: boolean }) {
       {selected !== null ? <SubscriptionDetail sub={rows.find((sub) => sub.kind === selected)} stale={isError}>
         {rows.filter((sub) => sub.kind === selected).map((sub) => <Fragment key={sub.kind}>
           <div className="flex flex-wrap gap-2">
-            <Button onClick={() => run(sub, sub.status === "connected" ? "check" : "connect")}>
-              {sub.status === "connected" ? "Check models" : "Connect"}
-            </Button>
-            <Button variant="outline" onClick={() => void refetch()}>Refresh displayed usage</Button>
+            {sub.status === "connected"
+              ? <Button variant="outline" disabled={isChecking(sub)} onClick={() => requestCheck(sub)}>{isChecking(sub) ? "Checking…" : "Check now"}</Button>
+              : <Button onClick={() => run(sub, "connect")}>Connect</Button>}
             {sub.status !== "not_connected" && sub.status !== "disconnected" && <Button variant="outline" onClick={() => setDisconnecting(sub)}>Disconnect</Button>}
           </div>
-          <p>Refresh reads recorded usage. Check models refreshes the model list, not provider allowance.</p>
-          <ul><SubscriptionDetails sub={sub} subscriptions={rows}
+          <SubscriptionDetails sub={sub} subscriptions={rows}
             onTopEffortChange={(top_effort) => saveLevel.mutate({ kind: sub.kind, top_effort })}
-            savingTopEffort={saveLevel.isPending && saveLevel.variables.kind === sub.kind}
-            onCheck={() => requestCheck(sub)} showRouteEditor /></ul>
+            savingTopEffort={saveLevel.isPending && saveLevel.variables.kind === sub.kind} showRouteEditor />
           {check.isError && check.variables?.kind === sub.kind && <p role="alert">{check.error.message}</p>}
           {saveLevel.isError && saveLevel.variables?.kind === sub.kind && <p role="alert">{saveLevel.error.message}</p>}
-          <h3>Who can use this plan</h3>
-          {sub.access_plan_name && <p>Your access plan: {sub.access_plan_name}.</p>}
-          <p>Other people and apps need an explicit grant in <Link href="/people/" className="underline">Access plans</Link>.</p>
+          <section className="text-meta space-y-1">
+            <h3 className="text-sm font-medium">Who can use this plan</h3>
+            <p>
+              {sub.access_plan_name ? `You, through your access plan “${sub.access_plan_name}”. ` : ""}
+              Other people and apps can use it when their <Link href="/people/" className="underline underline-offset-2">access plan</Link> includes it.
+            </p>
+          </section>
         </Fragment>)}
       </SubscriptionDetail> : <ListCard label="Subscriptions">
         {rows.map((sub) => (
@@ -162,13 +162,13 @@ export function SubscriptionsSection({ enabled }: { enabled: boolean }) {
               href={`/providers/?subscription=${encodeURIComponent(sub.kind)}`}
               onClick={(event) => { event.preventDefault(); navigateSubscription(sub.kind); }}>View {subscriptionLabel(sub)}</a></li>
             {isExpanded(sub) && (
-              <SubscriptionDetails
+              <li className="px-4 py-4"><SubscriptionDetails
                 sub={sub}
                 subscriptions={rows}
                 onTopEffortChange={(top_effort) => saveLevel.mutate({ kind: sub.kind, top_effort })}
                 savingTopEffort={saveLevel.isPending && saveLevel.variables.kind === sub.kind}
                 onCheck={isChecking(sub) ? undefined : () => requestCheck(sub)}
-              />
+              /></li>
             )}
           </Fragment>
         ))}
@@ -246,7 +246,6 @@ export function SubscriptionDetails({
   const pins = new Map((sub.routes ?? []).map((route) => [route.logical_model, route.id]));
   const chains = new Map((sub.model_chains ?? []).map((chain) => [chain.slug, chain]));
   const slugs = subscriptionModelNames(sub) ?? [];
-  const usagePageUrl = planUsagePageUrl(sub.usage_page_url);
   const shown = slugs.map((slug) => chains.get(slug)).filter((chain) => chain !== undefined);
   // One list for all models when every model walks the same steps; otherwise one list under each model.
   const shared =
@@ -263,14 +262,28 @@ export function SubscriptionDetails({
     </ol>
   );
   return (
-    <li className="text-meta space-y-2 px-4 py-3">
+    <div className="text-meta space-y-6">
+      {(sub.status === "connected" || sub.status === "needs_reconnect") && (
+        <>
+          <PlanLimits sub={sub} now={now} />
+          <PlanThroughAzizam sub={sub} now={now} />
+        </>
+      )}
+      <section aria-label="Models" role="group" className="space-y-2">
+      <h3 className="text-sm font-medium">Models</h3>
       {slugs.length > 0 ? (
         <p>
-          {slugs.length} {slugs.length === 1 ? "model" : "models"}. Choose who can use them in{" "}
-          <Link href="/people/" className="underline underline-offset-2">
-            access plans
-          </Link>
-          .
+          {slugs.length} {slugs.length === 1 ? "model" : "models"}.
+          {/* The plan's own page says it under "Who can use this plan". */}
+          {!showRouteEditor && (
+            <>
+              {" "}Choose who can use them in{" "}
+              <Link href="/people/" className="underline underline-offset-2">
+                access plans
+              </Link>
+              .
+            </>
+          )}
         </p>
       ) : (
         <>
@@ -302,28 +315,6 @@ export function SubscriptionDetails({
           </p>
         </div>
       )}
-      {(
-        <div aria-label="Provider allowance" role="group" className="space-y-0.5">
-          <h3>Provider allowance</h3>
-          {providerAllowanceLines(sub, now).map((line, index) => (
-            <p key={`${index}-${line}`}>{line}</p>
-          ))}
-          {sub.usage_limits?.windows.filter((window) => window.source).map((window, index) => <p key={window.id ?? index}>
-            {window.scope ?? "Unknown scope"} · Source: {window.source} · Observed {new Date((window.captured_at ?? sub.usage_limits!.captured_at) * 1000).toLocaleString()}
-          </p>)}
-          {usagePageUrl && (
-            <p>
-              <a href={usagePageUrl} target="_blank" rel="noreferrer" className="underline underline-offset-2">
-                Open {sub.display_name || sub.kind} usage<span className="sr-only"> (opens in a new tab)</span>
-              </a>
-            </p>
-          )}
-        </div>
-      )}
-      <div role="group" aria-label="Through Azizam" className="space-y-1">
-        <h3>Through Azizam</h3>
-        {(planTokenLines(sub, now).length ? planTokenLines(sub, now) : ["Recorded token usage unavailable."]).map((line) => <p key={line}>{line}</p>)}
-      </div>
       {slugs.length > 0 && (
         <ul className="space-y-2" aria-label={`Models of ${subscriptionLabel(sub)}`}>
           {slugs.map((slug) => (
@@ -371,6 +362,7 @@ export function SubscriptionDetails({
       {pins.size > 0 && (
         <p className="text-muted-foreground">Use the pinned name to send requests only through this subscription, never through another connection or paid key.</p>
       )}
-    </li>
+      </section>
+    </div>
   );
 }

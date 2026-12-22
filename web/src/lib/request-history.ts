@@ -77,6 +77,8 @@ export interface RequestHistoryRecord {
   parts: { accepted?: unknown; received?: unknown };
   omissions: string[];
   summary: RequestSummary;
+  /** The recording of a transcription that failed, while it is kept to be run again. */
+  recording?: { bytes: number; kept_until: number; filename: string } | null;
 }
 
 /** One entry of a receipt's `retention` list (receipts.py `validate_retention`). */

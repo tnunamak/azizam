@@ -27,7 +27,7 @@ from urllib.parse import parse_qsl, unquote, urlsplit
 
 from python_multipart.multipart import MultipartParser, parse_options_header
 
-from gateway import retention
+from gateway import held_recordings, retention
 from gateway.capability_ids import CAPABILITY_LABELS
 
 log = logging.getLogger("gateway.request_history")
@@ -1005,11 +1005,19 @@ def first_user_text(parts_json: str | None) -> str | None:
     return None
 
 
+def _media_path(path: Path | None) -> Path:
+    from gateway import media_jobs
+
+    return path or media_jobs.DB_PATH
+
+
 def delete_row(record_id: str, *, path: Path | None = None) -> bool:
     conn = connect(path)
     try:
         cursor = conn.execute("DELETE FROM kept_requests WHERE record_id=? AND kind=?", (record_id, KIND))
         conn.commit()
+        if cursor.rowcount:
+            held_recordings.delete([record_id], media_path=_media_path(path))
         return cursor.rowcount > 0
     finally:
         conn.close()
@@ -1052,12 +1060,15 @@ def _delete_rows(person_id: str, cutoff: int, *, path: Path | None) -> int:
     conn = connect(path)
     try:
         if person_id == "*":
-            cursor = conn.execute("DELETE FROM kept_requests WHERE kind=? AND created_at<=?", (KIND, cutoff))
+            cursor = conn.execute("DELETE FROM kept_requests WHERE kind=? AND created_at<=? RETURNING record_id",
+                                  (KIND, cutoff))
         else:
-            cursor = conn.execute("DELETE FROM kept_requests WHERE kind=? AND person_id=? AND created_at<=?",
-                                  (KIND, person_id, cutoff))
+            cursor = conn.execute("DELETE FROM kept_requests WHERE kind=? AND person_id=? AND created_at<=? "
+                                  "RETURNING record_id", (KIND, person_id, cutoff))
+        deleted = [row[0] for row in cursor.fetchall()]
         conn.commit()
-        return cursor.rowcount
+        held_recordings.delete(deleted, media_path=_media_path(path))
+        return len(deleted)
     finally:
         conn.close()
 
@@ -1222,6 +1233,13 @@ def maintain(*, admin_path: Path, path: Path | None = None, now: int) -> dict[st
             (KIND, KIND, KIND, cap, cap))
         conn.commit()
         over_cap = cursor.rowcount
+
+        def live(record_ids: list[str]) -> set[str]:
+            return {row[0] for start in range(0, len(record_ids), 500) for row in conn.execute(
+                f"SELECT record_id FROM kept_requests WHERE record_id IN ({','.join('?' * len(record_ids[start:start + 500]))})",
+                record_ids[start:start + 500])}
+
+        held_recordings.sweep(media_path=_media_path(path), now=now, live=live)
     finally:
         conn.close()
     admin = _admin_connection(admin_path)

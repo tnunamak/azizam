@@ -317,8 +317,11 @@ def test_a_finished_forget_run_keeps_no_prompt_anywhere(served, tmp_path, form):
     assert SENTINEL.encode() not in served.media.read_bytes()
 
 
-@pytest.mark.parametrize("extensions", [{}, {"com.example.other": {"a": 1}}, FORGET])
-def test_the_words_a_person_typed_are_kept_with_the_result_by_their_own_choice(served, monkeypatch, extensions):
+@pytest.mark.parametrize("extensions, box", [
+    ({}, "prompt"), ({"com.example.other": {"a": 1}}, "prompt"), (FORGET, "prompt"), ({}, "scene"), (FORGET, "scene")])
+def test_the_words_a_person_typed_are_kept_with_the_result_by_their_own_choice(served, monkeypatch, extensions, box):
+    contract = {**ROUTE_CONTRACT, "inputs": {box: {"type": "string", "required": True}}}
+    monkeypatch.setattr(proxy, "WORKFLOW_SNAPSHOTS", Provider(FakeSnapshot(1, MappingProxyType({"demo.run": entry(contract)}))))
     person = admin_store.list_users(path=proxy.ADMIN_STORE.path)[0]["id"]
     monkeypatch.setattr(proxy, "_auth_person_id", lambda auth: person)
     monkeypatch.setattr(proxy, "IMAGE_CACHE_DIR", served.media.parent / "assets")
@@ -330,7 +333,7 @@ def test_the_words_a_person_typed_are_kept_with_the_result_by_their_own_choice(s
         await run(ctx)
 
     monkeypatch.setattr(proxy._WORKFLOW_RUN_PORT, "run_adapter", run_adapter)
-    response = call("post", ROUTE, json={"inputs": {"prompt": SENTINEL}, "extensions": extensions}, headers={"Prefer": "wait=10"})
+    response = call("post", ROUTE, json={"inputs": {box: SENTINEL}, "extensions": extensions}, headers={"Prefer": "wait=10"})
     assert response.status_code == 200, response.text
     kept = prompt_memory.get(stored[0], person, path=served.media)
     assert (kept or {}).get("prompt_text") == (None if extensions is FORGET else SENTINEL)

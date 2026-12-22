@@ -1002,7 +1002,9 @@ class InternalLitellmLocalSerialTests(unittest.IsolatedAsyncioTestCase):
             response = await proxy.internal_litellm_local_chat_completions(
                 backend, _local_chat_request(backend, {"model": "model.gguf"})
             )
-        self.assertEqual(response.status_code, 503)
+        self.assertEqual((response.status_code, response.headers["retry-after"]), (503, "30"))
+        self.assertIn(b"Local chat has been off since at least", response.body)
+        proxy.engine_absence.answered(backend)
         send.assert_awaited_once()
         self.assertFalse(lock.locked())
 

@@ -202,6 +202,8 @@ type SttWords = {
   movedTo: string | null;
   position: string | null;
   notKept: boolean;
+  /** When the recording leaves the person's History, or null when it was not put there. */
+  keptUntil: number | null;
   owner: { sentence: string; where: string; detail: string; retried: string; waited: string } | null;
 };
 // A recorded cause is shown for every ending that can carry one, under the status label the receipt already has.
@@ -229,10 +231,10 @@ function sttWords(receipt: Receipt): SttWords | null {
     moved: typeof failure.moved === "string" && failure.moved ? failure.moved : null,
     movedTo: typeof failure.moved_to === "string" && failure.moved_to ? failure.moved_to : null,
     position: typeof receipt.stt.position === "string" ? receipt.stt.position : null,
-    // Nothing keeps a failed recording yet. Until the server sends a `kept` record (and the sheet renders it), the
-    // absence of one is the honest answer; a cancelled or refused request never reached the audio, so says nothing.
+    // Without a `kept` record the recording was not kept; a cancelled or refused request never reached the audio, so says nothing.
     // An attempt a later engine took over lost nothing: the recording went on.
     notKept: !isObject(receipt.stt.kept) && !failure.moved && ["Failed", "Timed out"].includes(outcome(receipt.status)),
+    keptUntil: isObject(receipt.stt.kept) && typeof receipt.stt.kept.until_ms === "number" ? receipt.stt.kept.until_ms : null,
     owner,
   };
 }
@@ -249,6 +251,13 @@ function SttFailureWords({ words }: { words: SttWords }) {
       {words.moved && <p>{words.moved}</p>}
       {words.position && <p>{words.position}</p>}
       {words.notKept && <p>The recording was not kept. Your app may still have a copy.</p>}
+      {words.keptUntil !== null && (
+        <p>
+          {words.keptUntil > Date.now()
+            ? `The recording is in the person’s History until ${new Date(words.keptUntil).toLocaleDateString(undefined, { dateStyle: "medium" })}, unless they delete it. They can run it again there.`
+            : "The recording was kept in the person’s History. Its time there has ended."}
+        </p>
+      )}
       {words.owner && (
         <div>
           <p className="font-medium">For the owner</p>

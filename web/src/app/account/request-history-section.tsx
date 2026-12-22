@@ -200,7 +200,8 @@ export function RequestHistorySection() {
         />
       </SettingsSection>
       <p className="text-muted-foreground text-meta mt-3">
-        Only you can see your request history. To keep one request out of it, turn off Keep request history in Try.
+        Only you can see your request history. To keep one request out of it, turn off Keep request history in Try. If a
+        transcription fails, its recording is kept with it for up to 7 days, so you can run it again.
       </p>
       <ConfirmDialog
         open={pending !== null}

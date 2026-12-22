@@ -5,6 +5,8 @@ import sqlite3
 import time
 from unittest.mock import patch
 
+import pytest
+
 import proxy
 from gateway import admin_store, media_delivery, media_jobs, media_metadata, prompt_memory
 
@@ -336,3 +338,15 @@ def test_fresh_household_fence_read_does_not_request_a_second_write_lock(tmp_pat
     # A read on another connection must not try to create that table again.
     with prompt_memory.retention_guard(admin_db):
         assert prompt_memory.household_erasure_cutoff(admin_path=admin_db) is None
+
+
+@pytest.mark.parametrize("declared, kept", [
+    ({"scene": {"type": "string", "required": True}, "sampler": {"type": "string"}}, "a red barn"),
+    ({"scene": {"type": "string", "required": True}, "mood": {"type": "string", "required": True}}, "a red barn\n\ncalm"),
+    ({"scene": {"type": "string"}, "sampler": {"type": "string", "enum": ["euler"]}}, "a red barn"),
+    ({"scene": {"type": "string"}, "sampler": {"type": "string"}}, None),
+    ({"sampler": {"type": "string", "choices_from": {"node_type": "K", "input": "s"}}, "steps": {"type": "integer"}}, None),
+    (None, None)])
+def test_the_words_of_a_workflow_come_from_its_own_text_boxes(declared, kept):
+    typed = {"scene": " a red barn ", "mood": "calm", "sampler": "euler", "steps": 4}
+    assert prompt_memory.declared_text(typed, declared) == kept

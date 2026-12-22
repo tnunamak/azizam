@@ -79,6 +79,19 @@ def prompt_text(body: Mapping[str, Any] | None) -> str | None:
     return None
 
 
+def declared_text(values: Mapping[str, Any], declared: Any) -> str | None:
+    """The words typed into a workflow's own text boxes, whatever it names them: every required one, else its only one.
+
+    A box with fixed choices is a setting. Several optional boxes do not say which of them is the prompt, so none is taken."""
+    if not isinstance(declared, Mapping):
+        return None
+    boxes = {name: spec.get("required") is True for name, spec in declared.items()
+             if isinstance(spec, Mapping) and spec.get("type") == "string" and not spec.get("enum") and not spec.get("choices_from")}
+    names = [name for name, required in boxes.items() if required] or (list(boxes) if len(boxes) == 1 else [])
+    words = [values[name].strip() for name in names if isinstance(values.get(name), str) and values[name].strip()]
+    return "\n\n".join(words) or None
+
+
 def capture_metadata(content: bytes, suffix: str) -> dict[str, str]:
     """Capture workflow data in the sole prompt record before store-time strip."""
     kind = media_metadata.media_kind(suffix)

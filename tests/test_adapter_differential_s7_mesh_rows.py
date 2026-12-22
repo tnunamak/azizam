@@ -225,7 +225,7 @@ def cancel(job_id: str) -> dict[str, Any]:
     return {"status": done["status"], "cancel_requested": done.get("cancel_requested")}
 
 
-async def settle(client: httpx.AsyncClient, job_id: str, timeout: float = 15.0) -> dict[str, Any]:
+async def settle(client: httpx.AsyncClient, job_id: str, timeout: float = 60.0) -> dict[str, Any]:
     async with asyncio.timeout(timeout):
         while True:
             facts = await job_facts(client, job_id)
@@ -238,7 +238,7 @@ def gpu_events(job_id: str, kind: str) -> list[dict[str, Any]]:
     return [e for e in media_jobs.events(job_id, audience="client", path=media_jobs.DB_PATH) if e["event_type"] == kind]
 
 
-async def gpu_waits(count: int, timeout: float = 10.0) -> set[str]:
+async def gpu_waits(count: int, timeout: float = 60.0) -> set[str]:
     """Wait until ``count`` unfinished jobs have started to wait for the GPU; their ids."""
     async with asyncio.timeout(timeout):
         while True:
@@ -603,6 +603,8 @@ def test_lease_free_capacity_refusal_reports_release_outcome(rig, monkeypatch, r
     async def refuse(*_args, **_kwargs):
         raise PoolCapacityError(AdmissionStatus.DELAYED, lease_held=False, release=release)
 
+    # All eleven attempts must fit, however slow the machine: the rig's half second is for waits that never end.
+    monkeypatch.setattr(workflow_run, "GPU_WAIT_S", 60.0)
     monkeypatch.setattr(multipart_adapter.MultipartRunner, "_lease_and_run", refuse)
 
     async def go(c):

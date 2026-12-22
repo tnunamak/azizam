@@ -1265,6 +1265,18 @@
       "access": "content:request_history:read"
     },
     {
+      "handler": "gateway.request_history_api.create_request_history_router.<locals>.read_recording",
+      "method": "GET",
+      "path": "/gateway/v1/requests/{record_id}/recording",
+      "access": "content:request_history:read"
+    },
+    {
+      "handler": "gateway.request_history_api.create_request_history_router.<locals>.run_again",
+      "method": "POST",
+      "path": "/gateway/v1/requests/{record_id}/run-again",
+      "access": "content:request_history:read"
+    },
+    {
       "handler": "gateway.request_history_api.create_request_history_router.<locals>.delete_request",
       "method": "DELETE",
       "path": "/gateway/v1/requests/{record_id}",

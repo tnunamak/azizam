@@ -283,6 +283,11 @@ def _fit(section: layers.Section, target: Mapping[str, Any]) -> tuple[list[layer
     return [], [*dropped, "/"]
 
 
+def pending(path: Path) -> list[str]:
+    """The sections whose old store was not imported yet."""
+    return [name for name in SECTIONS if not admin_store.migration_step_done(STEP_PREFIX + name, path=path)]
+
+
 def migrate(path: Path) -> list[dict[str, Any]]:
     """Import the old stores as override rows, once per section, and say what was done (one record per section).
 

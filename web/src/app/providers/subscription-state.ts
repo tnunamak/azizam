@@ -98,7 +98,7 @@ export function usageWindowName(minutes: number | null): string {
 
 /** A window's name, with the models it counts when it counts only some: "7-day Opus limit". */
 function windowName(window: PlanUsageWindow, models = window.models?.trim() ?? ""): string {
-  const name = `${window.scope ? window.scope + " · " : ""}${usageWindowName(window.window_minutes)}`;
+  const name = usageWindowName(window.window_minutes);
   if (!models) return name;
   return name === "Usage limit" ? `${models} usage limit` : name.replace(/ limit$/, () => ` ${models} limit`);
 }
@@ -126,8 +126,12 @@ export interface PlanUsageLine {
   window: PlanUsageWindow;
   /** True when the reading can no longer be right: its window reset, or it is older than the window. */
   stale: boolean;
-  /** For the detail: "5-hour limit: 42% used, resets 3:10 PM". */
-  text: string;
+  /** The limit's name: "5-hour limit". */
+  name: string;
+  /** "42% used"; "Out of date" when stale. */
+  value: string;
+  /** "Resets 3:10 PM", or null when the plan did not say. */
+  resets: string | null;
   /** For the row: "5-hour limit 42% used". */
   short: string;
 }
@@ -141,11 +145,14 @@ export function planUsage(sub: ConnectionStatus, nowMs: number = Date.now(), tim
   const usage = sub.usage_limits;
   if (!usage) return [];
 
-  return usage.windows.map((window) => {
+  const names = usage.windows.map((window) => windowName(window));
+  return usage.windows.map((window, index) => {
     const observed = window.captured_at ?? usage.captured_at;
     const ageMs = nowMs - observed * 1000;
     const models = window.models?.trim() ?? "";
-    const name = windowName(window, models);
+    // What a limit covers ("Overage") is said only when its name alone would not tell it from another one.
+    const shared = names.filter((other) => other === names[index]).length > 1;
+    const name = shared && window.scope ? `${window.scope} · ${names[index]}` : names[index];
     // A model name keeps its capital: "Sonnet usage limit reading out of date".
     const lower = models && name.startsWith(models) ? name : name.charAt(0).toLowerCase() + name.slice(1);
     const resetAt = validResetDate(window.resets_at);
@@ -153,7 +160,7 @@ export function planUsage(sub: ConnectionStatus, nowMs: number = Date.now(), tim
     const minutes = knownWindowMinutes(window.window_minutes) ? window.window_minutes : UNKNOWN_WINDOW_MINUTES;
     const stale = reset || ageMs > minutes * 60 * 1000;
     if (stale) {
-      return { window, stale, text: `${name}: out of date (read ${formatRelativeTime(usage.captured_at, nowMs)})`, short: `${lower} reading out of date` };
+      return { window, stale, name, value: "Out of date", resets: null, short: `${lower} reading out of date` };
     }
     // Never round a reading under the limit up to 100%: the limit is not reached yet.
     const percent = window.used_percent < 100 ? Math.min(Math.round(window.used_percent), 99) : Math.round(window.used_percent);
@@ -161,32 +168,50 @@ export function planUsage(sub: ConnectionStatus, nowMs: number = Date.now(), tim
       ? "reading unavailable"
       : window.used_percent > 100 ? "100% or more used" : `${percent}% used`;
     const resetTime = formatResetTime(window.resets_at, nowMs, timeZone);
-    const resets = resetTime ? `, resets ${resetTime}` : "";
-    return { window, stale, text: `${name}: ${used}${resets}`, short: `${lower} ${used}` };
+    return { window, stale, name, value: used, resets: resetTime ? `Resets ${resetTime}` : null, short: `${lower} ${used}` };
   });
 }
 
-/** The requests and tokens Azizam counted on this plan: one line per span, or none when the gateway sent none. */
-export function planTokenLines(sub: ConnectionStatus, nowMs = Date.now()): string[] {
+export interface PlanCounts {
+  /** One row per kind of count, for the last 24 hours and the last 7 days. `part`: counted in the row above too. */
+  rows: { label: string; day: string; week: string; part?: boolean }[];
+  /** What the numbers leave out, one sentence each. */
+  notes: string[];
+}
+
+/** The requests and tokens Azizam counted on this plan, or null when the gateway sent none. */
+export function planCounts(sub: ConnectionStatus, nowMs = Date.now()): PlanCounts | null {
   const totals = sub.token_totals;
-  if (!totals) return [];
-  const segment = totals.sign_in;
-  const asOf = totals.read_at;
-  const line = (span: string, t: PlanTokenTotals, seconds: number) => {
-    const start = Math.max((asOf ?? nowMs / 1000) - seconds, segment?.since ?? 0);
-    const partial = t.covered_since == null || t.covered_since > start;
-    const categories = [`${formatNumber(t.input_tokens)} input tokens`, `${formatNumber(t.output_tokens)} output tokens`];
-    if (t.cached_input_tokens) categories.push(`${formatNumber(t.cached_input_tokens)} cached input (subset)`);
-    if (t.cache_write_tokens !== undefined) categories.push(`${formatNumber(t.cache_write_tokens)} cache writes (subset)`);
-    if (t.reasoning_tokens !== undefined) categories.push(`${formatNumber(t.reasoning_tokens)} reasoning (output subset)`);
-    return `${span} through Azizam: ${formatNumber(t.requests)} ${t.requests === 1 ? "request" : "requests"}. Reported tokens: ${categories.join(", ")}. ` +
-      (t.incomplete_attempts === undefined ? "Usage completeness unknown; " : `${t.incomplete_attempts} attempt${t.incomplete_attempts === 1 ? "" : "s"} without complete usage; `) +
-      `${partial ? "partial history" : "covered history"}.` +
-      (t.unattributed_requests ? ` ${t.unattributed_requests} requests cannot be attributed to this sign-in.` : "");
+  if (!totals) return null;
+  // The current sign-in alone: an earlier one may have been another account.
+  const { day, week, since } = { since: 0, ...(totals.sign_in ?? totals) };
+  const row = (label: string, count: (totals: PlanTokenTotals) => number | undefined, part?: boolean) => {
+    const [d, w] = [count(day), count(week)];
+    return d === undefined && w === undefined ? [] : [{ label, day: formatNumber(d ?? 0), week: formatNumber(w ?? 0), part }];
   };
-  return [segment ? "Since this sign-in." : "Connection history including previous sign-ins.",
-    asOf ? `Counts as of ${new Date(asOf * 1000).toLocaleString()} (${formatRelativeTime(asOf, nowMs)}).` : "Count observation time unknown.",
-    line("Last 24 hours", segment?.day ?? totals.day, 86400), line("Last 7 days", segment?.week ?? totals.week, 604800)];
+  const weekStart = (totals.read_at ?? nowMs / 1000) - 7 * 86_400;
+  const from = Math.max(since, week.covered_since ?? 0);
+  const notes: string[] = [];
+  if (from > weekStart + 60) {
+    const date = new Date(from * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+    notes.push(from === since ? `Counted since you connected this plan, ${date}.` : `Azizam has counts since ${date}.`);
+  }
+  if (week.incomplete_attempts) {
+    notes.push(`${formatNumber(week.incomplete_attempts)} ${week.incomplete_attempts === 1 ? "request" : "requests"} ended without a token count, so the token numbers are low.`);
+  }
+  if (week.unattributed_requests) {
+    notes.push(`${formatNumber(week.unattributed_requests)} more ${week.unattributed_requests === 1 ? "request" : "requests"} may belong to an earlier sign-in.`);
+  }
+  return {
+    rows: [
+      ...row("Requests", (t) => t.requests),
+      ...row("Tokens sent", (t) => t.input_tokens),
+      ...row("of these, reused from cache", (t) => t.cached_input_tokens, true),
+      ...row("Tokens received", (t) => t.output_tokens),
+      ...row("of these, reasoning", (t) => t.reasoning_tokens, true),
+    ],
+    notes,
+  };
 }
 
 /** The provider's usage link, when it points to an HTTPS URL. */
@@ -198,24 +223,6 @@ export function planUsagePageUrl(url: string | null | undefined): string | undef
   } catch {
     return undefined;
   }
-}
-
-/** The detail's usage lines: each window, when it was read, and Azizam's own counts. */
-export function providerAllowanceLines(sub: ConnectionStatus, nowMs: number = Date.now(), timeZone?: string): string[] {
-  const name = sub.display_name || sub.kind;
-  const lines = planUsage(sub, nowMs, timeZone);
-  const usage = sub.usage_limits && lines.length
-    ? [...lines.map((line) => line.text), `Read from ${name} ${formatRelativeTime(sub.usage_limits.captured_at, nowMs)}.`]
-    : planUsagePageUrl(sub.usage_page_url)
-      ? [`${name} has not sent plan usage to Azizam. ${name} shows it on its own Usage page.`]
-      : [`Plan usage shows here only if ${name} reports it.`];
-  return usage;
-}
-
-export function planUsageDetail(sub: ConnectionStatus, nowMs = Date.now(), timeZone?: string): string[] {
-  const usage = providerAllowanceLines(sub, nowMs, timeZone);
-  const tokens = planTokenLines(sub, nowMs);
-  return tokens.length ? [...usage, "Azizam's own counts for this plan:", ...tokens] : usage;
 }
 
 /** The owner's words for one step: which plan, paid key or engine serves it. */

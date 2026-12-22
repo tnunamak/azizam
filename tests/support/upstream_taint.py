@@ -368,19 +368,20 @@ def tainted_names(function: ast.AST, handlers: list[ast.ExceptHandler]) -> set[s
 def sink_violations(function: ast.AST, info: ModuleInfo, is_sink: Callable[[ast.Call, ModuleInfo], bool],
                     *, traceback_is_sink: bool, bare_exception: bool = True) -> list[tuple[int, str]]:
     """``(line, what)`` for each call of ``function`` that passes tainted text to a sink."""
+    calls = [(node, traceback_is_sink and is_traceback_text(node, info)) for node in own_nodes(function) if isinstance(node, ast.Call)]
+    calls = [(node, rendered) for node, rendered in calls if rendered or is_sink(node, info)]
+    if not calls:  # most functions: what is tainted in them does not matter
+        return []
     handlers = tainted_handlers(function)
     tainted = tainted_names(function, handlers)
     found: list[tuple[int, str]] = []
-    for node in own_nodes(function):
-        if not isinstance(node, ast.Call):
-            continue
-        if traceback_is_sink and is_traceback_text(node, info):
+    for node, rendered in calls:
+        if rendered:
             found.append((node.lineno, "a traceback is rendered"))
             continue
-        if is_sink(node, info):
-            exceptions = {handler.name for handler in handlers if handler.lineno <= node.lineno <= (handler.end_lineno or handler.lineno)}
-            for argument in [*node.args, *(keyword.value for keyword in node.keywords)]:
-                found.extend((node.lineno, what) for what in argument_violations(argument, tainted, exceptions, bare_exception=bare_exception))
+        exceptions = {handler.name for handler in handlers if handler.lineno <= node.lineno <= (handler.end_lineno or handler.lineno)}
+        for argument in [*node.args, *(keyword.value for keyword in node.keywords)]:
+            found.extend((node.lineno, what) for what in argument_violations(argument, tainted, exceptions, bare_exception=bare_exception))
     return found
 
 
@@ -402,6 +403,12 @@ class Scan(ast.NodeVisitor):
         self.stack.pop()
 
     visit_FunctionDef = visit_AsyncFunctionDef = _function
+
+    def generic_visit(self, node: ast.AST) -> None:
+        """Statements only: a function or a class is never inside an expression."""
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.stmt, ast.ExceptHandler, ast.match_case)):
+                self.visit(child)
 
     def visit_ClassDef(self, node: ast.ClassDef) -> None:
         self.stack.append(node.name)

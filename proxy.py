@@ -125,7 +125,7 @@ from gateway import (
 )
 from gateway import secret_store, runtime_secrets, projection
 from gateway import directory_index, loop_watchdog, request_connections, run_slots, video_extend
-from gateway import request_history, request_history_api, request_history_capture, request_history_slot
+from gateway import held_recordings, request_history, request_history_api, request_history_capture, request_history_slot
 from gateway.http_tls import tls_context
 from gateway import asset_claims, asset_types, declared_job_files, declared_operation_job, domain_rows, policy_protocol, media_delivery, media_job_intents, media_fetch, media_metadata, provenance
 from gateway import ownership, video_subject, thumbnails, output_availability
@@ -279,7 +279,7 @@ from gateway.admin_runtime import (
 from gateway.api import create_gateway_router, create_request_retention_router
 from gateway.request_source import job_maker, note_connection, note_maker, note_trusted_address
 from gateway import availability
-from gateway import availability_reasons
+from gateway import availability_reasons, engine_absence
 from gateway.availability import availability_evidence_snapshot, evidence_with_current_receipts, missing_files_state, model_availability, project_capabilities, required_files_missing, unknown_state
 from gateway.availability import services_mapping as availability_services_mapping
 from gateway.model_presentation import health_base, join_health, service_health_endpoint
@@ -715,8 +715,16 @@ def _import_folded_settings() -> None:
             left_out = f", left out: {', '.join(record['dropped'])}" if record["dropped"] else ""
             print(f"[proxy] config import {record['section']}: {record['rows']} override row(s){left_out}", flush=True)
     except Exception as error:  # noqa: BLE001
-        print(f"[proxy] WARNING: the one-time import of the old owner settings failed ({type(error).__name__}); "
-              f"they serve the release defaults until the next boot", flush=True)
+        cause = f"{type(error).__name__}: {error}" if isinstance(error, sqlite3.OperationalError) else type(error).__name__
+        try:
+            waiting = config_fold.pending(ADMIN_DB_PATH)
+        except Exception:  # noqa: BLE001 - the store cannot be read either: say the worse of the two
+            waiting = list(config_fold.SECTIONS)
+        if waiting:
+            print(f"[proxy] WARNING: the one-time import of the old owner settings failed ({cause}); "
+                  f"{', '.join(waiting)} serve the release defaults until the next boot", flush=True)
+        else:
+            print(f"[proxy] the owner settings were not checked for an import ({cause}); all were imported before", flush=True)
 
 
 def _boot_effective_runtime_config(raw_config: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, Any] | None]:
@@ -4340,6 +4348,14 @@ async def current_llm_model_for_backend(backend: str) -> str:
         return ""
 
 
+def _chat_off_response(engine_id: str | None, *, code: str, message: str, headers: Mapping[str, str] | None = None) -> Response:
+    """503 for a chat engine that does not answer: since when, and how long to wait. ``message`` when it did answer last."""
+    off = engine_absence.chat_off(engine_id) or engine_absence.Off(message, availability_reasons.DEFAULT_RETRY_AFTER_S)
+    response = openai_error_response(off.message, status_code=503, error_type="service_unavailable", code=code)
+    response.headers.update({**(headers or {}), "Retry-After": str(off.retry_after_s)})
+    return response
+
+
 def _current_model_unavailable_response(backend: str) -> Response:
     return openai_error_response(
         f"model 'current' requested, but backend {backend!r} has no loaded model.",
@@ -4362,12 +4378,9 @@ async def _first_servable_loaded_llm_target(
     """
     active = await get_active_backend()
     if not active:
-        return None, openai_error_response(
-            "model 'current' requested, but no local LLM backend is active.",
-            status_code=503,
-            error_type="service_unavailable",
-            code="current_model_unavailable",
-        )
+        return None, _chat_off_response(
+            next(iter(_llm_backend_candidates()), None), code="current_model_unavailable",
+            message="model 'current' requested, but no local LLM backend is active.")
     candidates = _llm_backend_candidates()
     later = candidates[candidates.index(active) + 1:] if active in candidates else []
     first_refusal: Response | None = None
@@ -4653,7 +4666,9 @@ async def check_service_health(service_id: str) -> bool:
     Default health_endpoint is "/health"; default timeout is HEALTH_CHECK_TIMEOUT.
     Returns False when the service has no probeable transport fields.
     """
-    return (await _service_resource_runtime_fact(service_id)).get("status") == "available"
+    healthy = (await _service_resource_runtime_fact(service_id)).get("status") == "available"
+    (engine_absence.answered if healthy else engine_absence.unanswered)(service_id)
+    return healthy
 
 
 async def check_embeddings_health() -> bool:
@@ -5912,7 +5927,112 @@ async def _dispatch_selected_stt_route(
     operation: str,
 ) -> Response:
     """Dispatch one STT request; the failure of its final answer, if it failed, is reported here, once."""
-    return _stt_conclude(await _dispatch_stt_attempts(request, auth_context, operation=operation))
+    response = await _dispatch_stt_attempts(request, auth_context, operation=operation)
+    slot = request_history_slot.current()
+    if slot is not None and slot.recording is not None:
+        if getattr(response, "stt_outcome", None) is None:
+            # Another engine served the request after an attempt failed. (A native stream that fails keeps its own.)
+            await asyncio.to_thread(held_recordings.discard, slot.recording)
+            slot.recording = None
+        else:
+            _stt_say_recording_kept(response, slot.recording)
+    return _stt_conclude(response)
+
+
+def _stt_say_recording_kept(response: Response, held: held_recordings.Held) -> None:
+    """An app shows its user the error's message, so the message says that the recording is not lost and where it is."""
+    try:
+        message = str(json.loads(response.body)["error"]["message"]).rstrip()
+    except (ValueError, TypeError, KeyError):
+        return
+    until = time.strftime("%B %-d", time.localtime(held.until))
+    _with_error_fields(response, {
+        "message": f"{message} The recording is kept in your Azizam history until {until}, and you can run it again there.",
+        "recording_kept_until": held.until})
+
+
+def _stt_hold_recording(slot: request_history_slot.Slot | None, auth_context: AuthContext, receipt: RouteReceipt, *,
+                        cause: str | None, operation: str, fields: Sequence[tuple[str, str]],
+                        uploads: Sequence[tuple[str, UploadFile]]) -> None:
+    """Keep the upload of an attempt that failed, for the history record this request will get, if it gets one.
+
+    A later attempt's recording takes the place of an earlier one's: it is the same upload, and the last receipt is the
+    one that says how the request ended."""
+    person_id, decision = _auth_person_id(auth_context), slot.keeping() if slot is not None else None
+    if slot is None or decision is None or not person_id or len(uploads) != 1 or not stt_failure.keeps_recording(cause):
+        return
+    upload = uploads[0][1]
+    held = held_recordings.stage(
+        stt_chunking.source_path(upload), person_id=person_id, filename=upload.filename or "recording",
+        media_type=upload.content_type or "application/octet-stream", operation=operation,
+        fields=[(name, value) for name, value in fields if not request_history.is_credential_name(name)],
+        receipt_id=receipt.request_id, media_path=slot.media_path or media_jobs.DB_PATH, kept_until=decision.kept_until)
+    if held is not None:
+        if slot.recording is not None:
+            held_recordings.discard(slot.recording)
+        slot.recording = held
+
+
+async def _stt_receive_refused_recording(
+    request: Request, auth_context: AuthContext, response: Response, execution: stt_chunking.SttExecutionConfig, *,
+    operation: str,
+) -> None:
+    """No engine could take the request, so nothing has read the upload yet: receive it, and keep it for Run again."""
+    slot, outcome = request_history_slot.current(), getattr(response, "stt_outcome", None)
+    if (slot is None or slot.keeping() is None or outcome is None or not _auth_person_id(auth_context)
+            or not stt_failure.keeps_recording(outcome[1].cause)):
+        return
+    receipt, cleanup = outcome[0], stt_chunking.SttCleanupOwner()
+    try:
+        lease = stt_chunking.GLOBAL_STT_RESOURCE_GATE.acquire(request_id=receipt.request_id, config=execution)
+        cleanup.add("capacity_lease", lease.release)
+        lease.workspace = workspace = stt_chunking.create_request_workspace(execution)
+        cleanup.add("request_workspace", lambda: stt_chunking.remove_request_workspace(workspace))
+        parsed = await stt_chunking.parse_bounded_multipart(
+            request, execution, workspace=workspace, cleanup=cleanup, deadline_at=time.monotonic() + execution.deadline_seconds)
+        cleanup.add("multipart_form", parsed.close_form)
+        fields, uploads = stt_chunking.upload_file_parts(parsed.form)
+        await asyncio.to_thread(_stt_hold_recording, slot, auth_context, receipt, cause=outcome[1].cause,
+                                operation=operation, fields=fields, uploads=uploads)
+    except Exception as error:  # noqa: BLE001 - the request already failed for its own reason, which the answer keeps
+        print(f"[stt] recording of {receipt.request_id} not kept: {type(error).__name__}", flush=True)
+    finally:
+        await cleanup.aclose()
+
+
+async def _run_recording_again(request: Request, held: held_recordings.Held) -> Response:
+    """Send a kept recording as a new request of the person who asks, through the same route, checks and history as any."""
+    auth_context = request.scope.get("auth_context")
+    if not isinstance(auth_context, AuthContext):
+        def signed_in() -> Any:
+            session = _person_session_from_request(request)
+            if session is None:
+                return None
+            app_id = admin_store.ensure_session_app_for_user(
+                str(session.subject), name=admin_store.SESSION_APP_NAME, path=ADMIN_STORE.path)["id"]
+            return runtime_identity_for_session_app(str(app_id), str(session.subject), path=ADMIN_STORE.path)
+
+        identity = await asyncio.to_thread(signed_in)
+        if identity is None or identity.denial:
+            return access_error(identity.denial if identity is not None else "key_required")
+        auth_context = AuthContext(identity=identity)
+
+    async def own_request(scope: Any, receive: Any, send: Any) -> None:
+        scope.setdefault("state", {})[request_history_capture.OWN_REQUEST_STATE_KEY] = True
+        await app(scope, receive, send)
+
+    fields: dict[str, list[str]] = {}
+    for name, value in held.fields:
+        if name != "stream":  # the answer here is one JSON body
+            fields.setdefault(name, []).append(value)
+    client = request.client
+    transport = httpx.ASGITransport(app=own_request, client=(client.host, client.port) if client else None)  # type: ignore[arg-type]
+    with _identity_handoff(auth_context) as headers, held.audio.open("rb") as audio:
+        async with httpx.AsyncClient(transport=transport, base_url="http://gateway.internal", timeout=None) as inner:
+            reply = await inner.post(f"/v1/audio/{held.operation}", data=fields, headers=headers,
+                                     files={"file": (held.filename, audio, held.media_type)})
+    return Response(reply.content, status_code=reply.status_code,
+                    media_type=client_errors.safe_content_type(reply.headers.get("content-type")))
 
 
 def _stt_not_ready_cause(response: Response) -> str:
@@ -6001,6 +6121,7 @@ async def _dispatch_stt_attempts(
     notes: list[str] = list(skipped_notes)
     for note in notes:
         receipt.add_fallback_reason(note)
+    upload_read = False
     deadline_at = started_at + execution.deadline_seconds
     try:
         if replay is not None:
@@ -6018,9 +6139,12 @@ async def _dispatch_stt_attempts(
                 resource_class=domain_rows.AUDIO, receipt=receipt,
             )
             if admission is not None:
-                return await _stt_terminal_response(
+                refused = await _stt_terminal_response(
                     admission, receipt, status="rejected", reason="resource_admission_denied",
                     cause="engine_not_admitted", stage="send", retryable=_stt_refusal_retryable(admission))
+                if not upload_read:
+                    await _stt_receive_refused_recording(request, auth_context, refused, execution, operation=operation)
+                return refused
             try:
                 not_ready = None if model_unpeeked else await stt_chunking.await_with_cancellation(
                     _ensure_speech_service_ready(execution.service_id, label="STT engine"), deadline_at=deadline_at)
@@ -6030,6 +6154,7 @@ async def _dispatch_stt_attempts(
                         _stt_error("STT request deadline exceeded.", status_code=504, code="stt_request_deadline"), notes),
                     receipt, status="timed_out", reason="deadline_exceeded", cause="deadline", stage="send")
             if not_ready is None:
+                upload_read = True
                 response = await proxy_stt_request(
                     body.request() if body is not None else request,
                     auth_context,
@@ -6097,6 +6222,8 @@ async def _dispatch_stt_attempts(
                 receipt.add_fallback_reason(earlier)
             print(f"[proxy] STT fallback {note}", flush=True)
             engine_id, model_override = next_engine, next_engine
+        if not upload_read:
+            await _stt_receive_refused_recording(request, auth_context, response, execution, operation=operation)
     finally:
         try:
             if body is not None:
@@ -6530,6 +6657,19 @@ async def _stt_attempt(
     cancellation_signalled = False
     cleanup_deferred = False  # a streamed response closes cleanup when its body ends
     refused: tuple[str, str] | None = None  # (status, reason) the receipt closes as for a refusal before any piece went out
+    history = request_history_slot.current()
+    received: tuple[list[tuple[str, str]], list[tuple[str, UploadFile]]] | None = None  # the upload as the caller sent it
+
+    async def hold_recording(cause: str | None) -> None:
+        """Before the workspace is removed: a failed attempt's upload is kept for Run again."""
+        if received is None:
+            return
+        try:
+            await asyncio.to_thread(_stt_hold_recording, history, auth_context, receipt, cause=cause, operation=operation,
+                                    fields=received[0], uploads=received[1])
+        except BaseException:  # above all a cancellation: the caller's own cleanup comes after this and would not run
+            await cleanup.aclose()
+            raise
 
     def signal_cancellation() -> None:
         nonlocal cancellation_signalled
@@ -6538,7 +6678,7 @@ async def _stt_attempt(
             cancellation_registry().signal(receipt.request_id)
 
     async def execute() -> Response:
-        nonlocal execution, cleanup_deferred, started_at, refused
+        nonlocal execution, cleanup_deferred, started_at, refused, received
         try:
             if "multipart/form-data" not in request.headers.get("content-type", ""):
                 return _stt_fail(receipt, site, openai_error_response(
@@ -6568,6 +6708,7 @@ async def _stt_attempt(
             if not uploads:
                 return _stt_fail(receipt, site, openai_error_response(
                     "No file part in the request.", status_code=400, param="file", code="missing_file"), cause="upload_rejected")
+            received = (fields, uploads)
 
             requested_model = model_override or str(parsed.form.get("model", domain_rows.route_request_default("/v1/audio/transcriptions", "model")))
             model_resolution = resolve_model_for_operation(operation, requested_model)
@@ -6783,6 +6924,8 @@ async def _stt_attempt(
                     except Exception as error:
                         failed = stt_failure.classify(error, site, stage="read")
                     finally:
+                        if failed is not None:
+                            await hold_recording(failed.cause)
                         await cleanup.aclose()
                     if failed is None and cleanup.failed:
                         site.at("cleanup")
@@ -6849,8 +6992,13 @@ async def _stt_attempt(
             return response
         finally:
             if not cleanup_deferred:
-                if sys.exc_info()[0] is None:
+                error = sys.exc_info()[1]
+                if error is None:
                     site.at("cleanup")  # a failure in flight keeps the stage it happened in
+                    await hold_recording(((receipt.metadata.get("stt") or {}).get("failure") or {}).get("cause"))
+                elif isinstance(error, Exception) and not isinstance(error, (
+                        ClientDisconnect, stt_chunking.SttCancelled, stt_chunking.MultiPartException, ModelCompatibilityError)):
+                    await hold_recording(stt_failure.describe(error).cause)
                 await cleanup.aclose()
                 # A cleanup that fails after the request's own failure was named is only logged (as the cleanup itself
                 # already did): the first cause is the one the answer, the receipt and the journal keep.
@@ -17146,6 +17294,7 @@ app.include_router(
         mutation_validator=lambda request, session: _require_user_action_header(request, session),
         admin_path=lambda: ADMIN_STORE.path,
         media_path=lambda: media_jobs.DB_PATH,
+        run_recording_again=_run_recording_again,
     )
 )
 
@@ -30622,7 +30771,10 @@ async def _run_workflow_open(workflow_id: str, request: Request, auth_context: A
         # result under their own prompt-memory choice, a bad prompt or metadata mode is a 400, and the prompt-memory
         # control reaches the job's payload through the request (``_spool_media_job_payload``).
         _begin_media_delivery(auth_context)
-        bad_control = _note_media_metadata_body({**run_request.inputs, "extensions": dict(run_request.extensions)})
+        words = prompt_memory.prompt_text(run_request.inputs) or prompt_memory.declared_text(
+            run_request.inputs, declared.get("inputs") if isinstance(declared, Mapping) else None)
+        bad_control = _note_media_metadata_body(
+            {**run_request.inputs, "prompt": words, "extensions": dict(run_request.extensions)})
         if bad_control is not None:
             owner.report(status="failed", reason="invalid_extensions")
             return bad_control
@@ -36466,14 +36618,9 @@ async def _forward_current_loaded_openai_request(
         except httpx.ConnectError:
             await cancellation_span.aclose()
             owner.report(status="failed", reason="connect_error")
-            response = openai_error_response(
-                f"Active backend {target.backend!r} is unavailable.",
-                status_code=503,
-                error_type="service_unavailable",
-                code="backend_unavailable",
-            )
-            response.headers["Retry-After"] = "10"
-            return response
+            engine_absence.unanswered(target.backend)
+            return _chat_off_response(target.backend, code="backend_unavailable",
+                                      message=f"Active backend {target.backend!r} is unavailable.")
         finally:
             if lease is not None and not lease.handed_off:
                 lease.release()
@@ -36908,6 +37055,8 @@ async def _forward_litellm_proxy_request(
             reason="completed" if 200 <= resp.status_code < 400 else "failed",
         )
         if resp.status_code >= 400:
+            if resp.status_code == 503 and engine_absence.chat_off(runtime.service_id) is not None:
+                return _chat_off_response(runtime.service_id, code="backend_unavailable", message="", headers=gateway_headers)
             return await _engine_error_response(resp, content, gateway_headers, receipt.request_id,
                                                 request_body=body_json, model=model_name)
         return Response(
@@ -37648,15 +37797,10 @@ async def _forward_internal_litellm_local_upstream(
                 status_code=None,
                 terminal_reason="connect_error",
             )
-            response = openai_error_response(
-                f"Local backend {backend!r} is unavailable.",
-                status_code=503,
-                error_type="service_unavailable",
-                code="backend_unavailable",
-            )
-            response.headers["Retry-After"] = "10"
-            return response
+            engine_absence.unanswered(backend)
+            return _chat_off_response(backend, code="backend_unavailable", message=f"Local backend {backend!r} is unavailable.")
 
+        engine_absence.answered(backend)
         content_type = client_errors.safe_content_type(resp.headers.get("content-type"))
         excluded = ("content-length", "transfer-encoding", "content-type")
         response_headers = {
