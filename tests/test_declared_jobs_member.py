@@ -1,0 +1,125 @@
+"""A signed-in person runs a job an engine declares from the website: what they are offered, and whose the results are.
+
+The browser has no route of its own for this. It reads the offers from the catalog Try already loads
+(``/me/api/models/catalog?for=try``), submits with the Try key of its sign-in to the public job route, and reads the
+job and the results through the person's own routes.
+"""
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from gateway import admin_store
+from tests.support.access import store_plan
+from tests.support.fake_upstream import fake_upstreams  # noqa: F401
+from tests.support.stems_engine import STEMS, app_and_key, headers, separate, song_in_library, start_engine, stem_wav, submit, wait
+from tests.test_owner_engine_chain_smell import _write_headers, owner, smell_engine  # noqa: F401
+from tests.test_signin_who_can_enter import csrf_for, gateway  # noqa: F401
+
+
+def try_key(client) -> str:
+    minted = client.post("/me/api/try-key", headers={**csrf_for(client), "x-azizam-user-action": "1"}, json={})
+    assert minted.status_code == 201, minted.text
+    return minted.json()["credential"]["api_key"]
+
+
+def offers(client) -> list[dict]:
+    listed = client.get("/me/api/models/catalog?for=try")
+    assert listed.status_code == 200, listed.text
+    return listed.json()["jobs"]
+
+
+@pytest.fixture
+def rig(owner, gateway, fake_upstreams):  # noqa: F811 - fixtures
+    client, _, owner_id, plan_id = owner
+    return client, gateway, fake_upstreams, owner_id, plan_id
+
+
+def use_in_try(client, asset_id: str, **extra):
+    return client.post(f"/me/api/media/{asset_id}/use-in-try",
+                       headers={**csrf_for(client), "x-azizam-user-action": "1"}, **extra)
+
+
+def test_a_song_from_the_library_is_split_and_the_parts_are_in_the_same_persons_library(rig):
+    client, gateway, fake_upstreams, owner_id, plan_id = rig
+    # The song was made by another app of this person, not by Try.
+    app_id, _ = app_and_key(client, owner_id, plan_id, name="my-songs", kind="personal")
+    song = song_in_library(app_id)
+    start_engine(client, fake_upstreams)
+    key = try_key(client)
+    with gateway.client() as public:
+        # Try's key answers for its own app only, so the person gives it this one song first.
+        refused = submit(public, key, separate(song))
+        assert (refused.status_code, refused.json()["error"]["code"]) == (400, "file_asset_not_found"), refused.text
+        assert use_in_try(client, song).json() == {"asset_id": song}
+        submitted = submit(public, key, separate(song))
+        assert submitted.status_code == 202, submitted.text
+        wait(public, key, submitted.json())
+    # The person's own route reads the job with no key.
+    job = client.get(f"/me/api/jobs/{submitted.json()['id']}").json()["job"]
+    assert job["status"] == "succeeded" and [a["name"] for a in job["assets"]] == STEMS[4], job
+    rows = {row["asset_id"]: row for row in client.get("/me/api/media?limit=50").json()["assets"]}
+    assert song in rows
+    for asset in job["assets"]:
+        row = rows[asset["asset_id"]]
+        assert row["part_name"] == row["derived_title"] == asset["name"].capitalize(), row
+        assert [source["asset_id"] for source in row["source_assets"]] == [song], row
+        assert row["takes_text"] is False
+
+
+def test_only_the_signed_in_person_gives_try_an_item_and_only_their_own(rig):
+    client, gateway, _, owner_id, plan_id = rig
+    app_id, app_key = app_and_key(client, owner_id, plan_id, name="my-songs", kind="personal")
+    song = song_in_library(app_id)
+    assert (use_in_try(client, song).status_code, use_in_try(client, song).json()["error"]["code"]) == (409, "try_key_required")
+    try_key(client)
+    stranger = admin_store.upsert_oidc_user("https://idp.example.test", "stranger", email="stranger@example.test", path=gateway.path)
+    theirs = admin_store.create_app("their-songs", kind="personal", owner_user_id=stranger["id"], access_plan=plan_id, path=gateway.path)
+    other = song_in_library(theirs["id"], stem_wav(9))
+    for asset_id in (other, "aud_" + "0" * 64, "not-an-asset"):  # one answer, so nobody learns what exists
+        assert (use_in_try(client, asset_id).status_code, use_in_try(client, asset_id).json()["error"]["code"]) == (404, "asset_not_found")
+    assert client.post(f"/me/api/media/{song}/use-in-try").status_code == 403  # no proof that the person asked
+    # An app's key cannot give the item to Try: only the person can.
+    assert gateway.client().post(f"/me/api/media/{song}/use-in-try", headers=headers(app_key)).status_code == 401
+
+
+def test_try_offers_the_job_with_its_words_models_and_files_and_nothing_about_the_engine(rig):
+    client, _, fake_upstreams, _, _ = rig
+    assert offers(client) == []
+    start_engine(client, fake_upstreams, models=("stems-a", "two-parts"))
+    (offer,) = offers(client)
+    assert offer == {
+        "id": "audio.separate", "label": "Song parts",
+        "words": {"action": "Split into parts", "help": offer["words"]["help"], "choice": offer["words"]["choice"],
+                  "running": offer["words"]["running"]},
+        "models": [{"id": "stems-a"}, {"id": "two-parts", "name": "Vocals and instruments"}],
+        "files": [{"name": "audio", "accepts": ["audio/*"], "required": True}],
+    }
+    for internal in ("smell-box", "127.0.0.1", "audio-separate", "/v1/separate"):
+        assert internal not in json.dumps(offer)
+    off = client.patch("/admin/api/operator/services/smell-box", headers=_write_headers(client), json={"enabled": False})
+    assert off.status_code == 200, off.text
+    assert offers(client) == []
+
+
+def test_a_person_is_offered_a_job_only_when_the_plan_try_runs_on_allows_it(rig):
+    client, gateway, fake_upstreams, owner_id, _ = rig
+    start_engine(client, fake_upstreams)
+    key = try_key(client)
+    assert [offer["id"] for offer in offers(client)] == ["audio.separate"]
+    # Work an owner's engine adds is allowed by a plan for all types of work, and by no plan that lists its items.
+    listed = store_plan("Listed models", path=gateway.path, models=["stems-a"])
+    app = next(app for app in admin_store.list_apps_for_user(owner_id, path=gateway.path) if app["name"] == "Try")
+    admin_store.set_app_access_plan(app["id"], listed["id"], path=gateway.path)
+    assert offers(client) == []
+    with gateway.client() as public:  # the offer and the job route agree
+        assert submit(public, key, separate("aud_" + "0" * 64)).status_code == 403
+
+
+def test_the_offers_are_only_in_the_catalog_that_names_what_try_may_run(rig):
+    client, gateway, fake_upstreams, _, _ = rig
+    start_engine(client, fake_upstreams)
+    assert "jobs" not in client.get("/me/api/models/catalog").json()
+    with gateway.client() as stranger:
+        assert stranger.get("/me/api/models/catalog?for=try").status_code == 401

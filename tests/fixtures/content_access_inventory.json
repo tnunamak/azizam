@@ -1794,6 +1794,13 @@
       "note": "Library downloads are limited to the signed-in user's own scope for every role; metadata=full additionally requires the viewer's saved prompt."
     },
     {
+      "handler": "gateway.me_media.create_me_media_router.<locals>.use_in_try",
+      "method": "POST",
+      "path": "/me/api/media/{asset_id}/use-in-try",
+      "access": "content:creation:reuse",
+      "note": "The signed-in person gives one item of their own Library to their own Try app; nobody else's item or app can be named."
+    },
+    {
       "handler": "gateway.me_media.create_me_media_router.<locals>.remove_missing_media",
       "method": "POST",
       "path": "/me/api/media/remove-missing",

@@ -50,7 +50,18 @@
         "noun": {"type": "string", "minLength": 1},
         "record_capabilities": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
         "route": {"$ref": "#/$defs/route"},
-        "real_test": {"type": "string"}
+        "real_test": {"type": "string"},
+        "job_words": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "What the website says for a job an engine declares: the button that starts it on a file, a line of help, the question its models answer, and the line shown while it runs.",
+          "properties": {
+            "action": {"type": "string", "minLength": 1},
+            "help": {"type": "string", "minLength": 1},
+            "choice": {"type": "string", "minLength": 1},
+            "running": {"type": "string", "minLength": 1}
+          }
+        }
       }
     },
     "metadataRow": {

@@ -113,6 +113,7 @@ UNMANAGED_ME_ROUTES: dict[tuple[str, str], str] = {
     ("POST", "/me/api/media/remove-missing"): "the person's own media, jobs and usage: no service record content",
     ("DELETE", "/me/api/media/{asset_id}"): "the person's own media, jobs and usage: no service record content",
     ("GET", "/me/api/media/{asset_id}"): "the person's own media, jobs and usage: no service record content",
+    ("POST", "/me/api/media/{asset_id}/use-in-try"): "the person's own media, jobs and usage: no service record content",
     ("GET", "/me/api/media/{asset_id}/download"): "the person's own media, jobs and usage: no service record content",
     ("GET", "/me/api/models/catalog"): "the model names the person may use: no service record content",
     ("GET", "/me/api/profile/avatar"): "the signed-in person's own avatar choice: no service record content",
