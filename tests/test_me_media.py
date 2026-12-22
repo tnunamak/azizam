@@ -1218,6 +1218,52 @@ class MeMediaRouterTests(unittest.TestCase):
         self.assertEqual(len(summary["receipts"]), 50)
         self.assertTrue(all(row["status"] == "succeeded" for row in summary["receipts"]))
 
+    def test_usage_totals_from_the_index_equal_totals_from_whole_receipts(self) -> None:
+        now = int(datetime.now(timezone.utc).replace(day=1, hour=0, minute=0, second=0, microsecond=0).timestamp())
+        kinds = [
+            {}, {"started": True, "backend": "local"}, {"remote": True, "cost": 0.5}, {"cost_class": "paid-remote"},
+            {"cost_class": "plan", "started": True}, {"usd": "0.25", "remote": True}, {"status": "failed"}, {"status": "odd"},
+            {"resolved_model": None}, {"resolved_model": None, "requested_model": None},
+            {"intent": "chat.completions", "route_path": "/v1/chat/completions"}, {"intent": "none", "route_path": "/none"},
+            {"job_id": "job_1"}, {"job_id": "job_1", "attempt_number": 2, "status": "failed"},
+        ]
+        for index, kind in enumerate(kinds * 5):  # more than one page of requests
+            app = (self.app_a["id"], self.app_b["id"], None)[index % 3]
+            self._receipt(app, f"req_kind_{index}", created_at=now + index % 7,
+                          owner_key_hash=None if app else "sha256:alice", **kind)
+        self._receipt(self.app_a["id"], "req_creating", created_at=now)
+        self._job("req_creating", "img_" + "a" * 64)
+        with sqlite3.connect(str(self.receipts_db)) as conn:
+            conn.execute("UPDATE receipts SET receipt_json = json_remove(receipt_json, '$.started_at_ms')"
+                         " WHERE request_id IN ('req_kind_0', 'req_kind_6', 'req_kind_9')")
+            conn.execute("UPDATE receipts SET parent_request_id = 'req_kind_1' WHERE request_id = 'req_kind_2'")
+
+        def whole(since: int, *, path: Path) -> list:
+            with sqlite3.connect(str(path)) as conn:
+                return [(at, rid, {"job_id": None, **json.loads(raw)}) for at, rid, raw in conn.execute(
+                    "SELECT created_at, request_id, receipt_json FROM receipts WHERE created_at >= ? AND parent_request_id"
+                    " IS NULL ORDER BY created_at DESC, request_id DESC", (since,))]
+
+        views = [(self.alice, ""), (self.bob, ""), (self.owner, "?person=all"),
+                 (self.owner, f"?person=all&source=app:{self.app_a['id']}")]
+        for user, query in views:
+            with self.subTest(user=user["id"], query=query):
+                self.current_user = user
+                indexed = self.client.get(f"/me/api/usage/summary{query}").json()
+                with patch.object(receipt_store, "usage_facts", whole):
+                    expected = self.client.get(f"/me/api/usage/summary{query}").json()
+                self.assertGreater(indexed["requests"], 0)
+                self.assertEqual(indexed, expected)
+
+    def test_usage_reads_whole_only_the_requests_it_lists(self) -> None:
+        for index in range(120):
+            self._receipt(self.app_a["id"], f"req_many_{index}")
+        with patch.object(receipt_store, "stored", wraps=receipt_store.stored) as stored:
+            self.assertEqual(self.client.get("/me/api/usage/summary").json()["requests"], 120)
+        self.assertEqual(sum(len(list(call.args[0])) for call in stored.call_args_list), me_media.USAGE_RECEIPT_LIMIT)
+        facts = [row[2] for row in receipt_store.usage_facts(0, path=self.receipts_db)]
+        self.assertEqual(len({id(kind) for kind in facts}), 1, "requests of one kind are decoded and judged once")
+
     def test_usage_failed_requests_respects_member_owner_person_and_source(self) -> None:
         self._receipt(self.app_a["id"], "req_alice_failed", status="failed")
         self._receipt(None, "req_alice_key_failed", status="timed_out", owner_key_hash="sha256:alice")
