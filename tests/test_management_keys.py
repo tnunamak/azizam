@@ -140,6 +140,17 @@ def test_an_ended_key_does_nothing(db):
     assert client.get("/admin/api/apps", headers=_bearer(revoked["api_key"])).status_code == 401
 
 
+def test_a_disabled_persons_key_does_nothing_until_they_are_let_back_in(db):
+    _person(db, "ada@example.test")
+    owner = _person(db, "ben@example.test")
+    client, key = _client(db), _management_key(db, owner)
+    seen = []
+    for disabled in (False, True, False):
+        accounts.change_person(owner["id"], "test", disabled=disabled, path=db)
+        seen.append(client.get("/admin/api/apps", headers=_bearer(key)).status_code)
+    assert seen == [200, 401, 200]
+
+
 def test_a_key_stops_when_its_person_loses_the_role(db):
     owner = _person(db, "ada@example.test")
     key = _management_key(db, owner)
