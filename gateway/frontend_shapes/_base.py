@@ -199,7 +199,8 @@ class Shape:
         servable = lambda entry: not self.profile(entry.contract) and (backend is None or backend in entry.bindings)  # noqa: E731
         target = self.refine_target(named or self.default_target(), named=bool(named), uploads=uploads,
                                     exists=lambda name: not isinstance(
-                                        _wire.choose_workflow(snapshot, row, target=name, supplied=[], servable=servable), Response))
+                                        _wire.choose_workflow(snapshot, row, target=name, supplied=[], servable=servable), Response),
+                                    variant=lambda field, name: _wire.declared_target(snapshot, row, servable, field, name))
         pool = _wire.candidates(snapshot, row, servable)
         supplied = [*fields, *(name for entry in pool for name in _wire.asset_input_names(entry) if uploads)]
         chosen = _wire.choose_workflow(snapshot, row, target=target, supplied=supplied, servable=servable,
@@ -245,7 +246,8 @@ class Shape:
         return None
 
     def refine_target(self, target: str | None, *, named: bool, uploads: Sequence[tuple[str, Any]],
-                      exists: Callable[[str], bool]) -> str | None:
+                      exists: Callable[[str], bool],
+                      variant: Callable[[str, str], str | None] = lambda field, name: None) -> str | None:
         """Hook: the workflow name a request runs, from the name it sent (or the default) and the files it carries."""
         return target
 

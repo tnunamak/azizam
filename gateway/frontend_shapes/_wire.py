@@ -16,6 +16,7 @@ from starlette.responses import JSONResponse, Response
 
 from gateway import client_errors
 from gateway.workflow_closed import closed_reason
+from gateway.workflow_identity import declared_variant
 from gateway.workflow_kernel import selector_matches
 from gateway.workflow_runtime_types import (
     MEDIA_PATH_UNSUPPORTED,
@@ -284,6 +285,15 @@ def candidates(snapshot: RegistrySnapshot, row: FrontendRow, servable: Callable[
                    and selector_matches(row.selects, entry.id, entry.contract)
                    and (servable is None or servable(entry))),
                   key=lambda entry: entry.id)
+
+
+def declared_target(snapshot: RegistrySnapshot, row: FrontendRow, servable: Callable[[WorkflowEntry], bool],
+                    field: str, name: str) -> str | None:
+    """The name of the row's workflow that declares itself the ``field`` variant of ``name`` (a closed one too, so the
+    caller is told it is closed)."""
+    pool = candidates(snapshot, row, servable, include_closed=True)
+    found = declared_variant([{**entry.contract, "id": entry.id} for entry in pool], field, name)
+    return str(found["id"]).removeprefix(f"{found.get('intent')}.") if found is not None else None
 
 
 def closed_response(entry: WorkflowEntry) -> Response | None:

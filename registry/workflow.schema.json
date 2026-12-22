@@ -43,6 +43,26 @@
         "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
       }
     },
+    "edit_of": {
+      "type": "array",
+      "maxItems": 64,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+      },
+      "description": "Model names whose picture edit or variation requests this workflow runs."
+    },
+    "inpaint_of": {
+      "type": "array",
+      "maxItems": 64,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+      },
+      "description": "Model names whose picture edit with a mask this workflow runs."
+    },
     "version": {
       "$ref": "#/$defs/shortText"
     },
