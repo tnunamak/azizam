@@ -7,6 +7,7 @@ cannot write, an ended key or a key whose person lost the role does nothing, and
 
 from __future__ import annotations
 
+import sqlite3
 import uuid
 from pathlib import Path
 
@@ -140,15 +141,16 @@ def test_an_ended_key_does_nothing(db):
     assert client.get("/admin/api/apps", headers=_bearer(revoked["api_key"])).status_code == 401
 
 
-def test_a_disabled_persons_key_does_nothing_until_they_are_let_back_in(db):
-    _person(db, "ada@example.test")
-    owner = _person(db, "ben@example.test")
-    client, key = _client(db), _management_key(db, owner)
-    seen = []
-    for disabled in (False, True, False):
-        accounts.change_person(owner["id"], "test", disabled=disabled, path=db)
-        seen.append(client.get("/admin/api/apps", headers=_bearer(key)).status_code)
-    assert seen == [200, 401, 200]
+def test_disabling_a_person_ends_their_keys_and_a_key_left_live_is_still_refused(db):
+    member = _person(db, "ben@example.test", role=None)
+    client, key = _client(db), _management_key(db, member)
+    answer = lambda: client.get("/admin/api/apps", headers=_bearer(key)).status_code  # noqa: E731
+    assert answer() == 403  # known, but not an owner
+    accounts.change_person(member["id"], "test", disabled=True, path=db)
+    assert answer() == 401
+    with sqlite3.connect(db) as conn:  # a key the disable did not end
+        assert conn.execute("UPDATE credentials SET revoked_at=NULL WHERE subject_id=?", (member["id"],)).rowcount == 1
+    assert answer() == 401
 
 
 def test_a_key_stops_when_its_person_loses_the_role(db):
