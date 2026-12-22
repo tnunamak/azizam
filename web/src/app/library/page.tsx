@@ -265,7 +265,10 @@ function assetOpenLabel(asset: MediaAsset): string {
  */
 function soundName(asset: MediaAsset): { name: string; of?: string } | null {
   const title = asset.derived_title ?? "";
-  if (asset.part_name) return { name: asset.part_name, of: title.split(`${asset.part_name} · `)[1] };
+  if (asset.part_name) {
+    const part = `${asset.part_name} · `;
+    return { name: asset.part_name, of: title.startsWith(part) ? title.slice(part.length) : undefined };
+  }
   return title && !asset.prompt?.trim() ? { name: title } : null;
 }
 
