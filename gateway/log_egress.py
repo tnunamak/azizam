@@ -39,6 +39,7 @@ from urllib.parse import urlsplit
 from gateway import log_scrub
 
 LIMIT = 4000
+MIDDLE_CUT = "\n  ...[middle cut]\n"
 WITHHELD_RECORD = "[log line withheld: it could not be cleaned]"
 
 # Third-party HTTP stacks. Their lines carry what an upstream said (reason phrases, headers) and what was sent (URLs).
@@ -91,8 +92,9 @@ def _trace_text(text: str) -> str:
     text = log_scrub.scrub(text, limit=1 << 30)
     if len(text) <= LIMIT:
         return text
-    head, tail = text[:LIMIT // 4], text[-(LIMIT - LIMIT // 4):]
-    return f"{head.rpartition(chr(10))[0] or head}\n  ...[middle cut]\n{tail.partition(chr(10))[2] or tail}"
+    room = LIMIT - len(MIDDLE_CUT)
+    head, tail = text[:room // 4], text[-(room - room // 4):]
+    return (head.rpartition("\n")[0] or head) + MIDDLE_CUT + (tail.partition("\n")[2] or tail)
 
 
 # -- records ----------------------------------------------------------------------------------------------------------
@@ -136,7 +138,7 @@ def clean(record: logging.LogRecord) -> logging.LogRecord:
         record.exc_text = _trace_text(exception_text(record.exc_info))
         record.exc_info = None
     elif record.exc_text:
-        record.exc_text = _trace_text(record.exc_text)
+        record.exc_text = "[traceback withheld: it was formatted elsewhere and may hold the text of the error]"
     if record.stack_info:
         record.stack_info = _trace_text(record.stack_info)
     for key in [key for key in record.__dict__ if key not in _STANDARD]:

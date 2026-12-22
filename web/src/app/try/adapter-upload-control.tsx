@@ -68,12 +68,13 @@ export function AdapterUploadControl({
     <div className="flex flex-col items-end gap-2">
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button type="button" variant="ghost" size="icon" disabled={blocked} aria-label="Library actions">
+          <Button type="button" variant="ghost" size="icon" disabled={disabled} aria-label="Library actions">
             <MoreHorizontal aria-hidden="true" />
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
-          <DropdownMenuItem onSelect={() => fileInput.current?.click()}>
+          {/* While a file uploads the item waits, not the button: a disabled button would drop the keyboard focus that comes back to it. */}
+          <DropdownMenuItem disabled={blocked} onSelect={() => fileInput.current?.click()}>
             Upload your own style adapter…
           </DropdownMenuItem>
         </DropdownMenuContent>

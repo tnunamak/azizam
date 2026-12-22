@@ -175,10 +175,16 @@ def test_a_long_traceback_keeps_its_end_and_no_secret_at_the_cut():
             record = logging.LogRecord("gateway.x", logging.ERROR, __file__, 1, "failed", (), (KeyError, error, error.__traceback__))
         whole = log_egress.exception_text(record.exc_info)
         text = log_egress.clean(record).exc_text
-        assert len(whole) > log_egress.LIMIT >= len(text) - len("\n  ...[middle cut]\n")
+        assert len(whole) > log_egress.LIMIT >= len(text)
         assert text.startswith("Traceback (most recent call last):") and "...[middle cut]" in text
         assert text.endswith("KeyError") and 'raise KeyError("upstream text")' in text  # our own source line, not the text of the error
-        for at in range(log_egress.LIMIT // 4 - len(held) - 2, log_egress.LIMIT // 4 + 2):
+        for at in range(log_egress.LIMIT // 4 - len(held) - 12, log_egress.LIMIT // 4 + 2):
             assert "cut-in-the-middle" not in log_egress._trace_text("x" * at + held + "\ny" * log_egress.LIMIT)
     finally:
         log_scrub.forget("test-long-traceback")
+
+
+def test_a_traceback_formatted_elsewhere_is_withheld():
+    record = logging.LogRecord("gateway.x", logging.ERROR, __file__, 1, "failed", (), None)
+    record.exc_text = "Traceback (most recent call last):\nKeyError: what the upstream said"
+    assert "upstream said" not in str(log_egress.clean(record).exc_text)
