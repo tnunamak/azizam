@@ -1,6 +1,11 @@
 {
   "entries": [
     {
+      "date": "2026-12-22",
+      "title": "Uploaded songs keep their name",
+      "detail": "A file you upload in Try is now kept in your Library under its own name and date, and an uploaded song can be split into parts from there. The parts carry the name of the song, also when you download them, and starting one part stops the other. A file you deleted and then added again shows up again."
+    },
+    {
       "date": "2026-12-21",
       "title": "Split a song into parts",
       "detail": "When the owner has added a song splitter, you can open a song in your Library or go to Try, and split it into vocals and instruments, or into vocals, drums, bass and the rest. Each part can be played and downloaded, and it is kept in your Library with the song it came from."

@@ -2203,7 +2203,7 @@ function CreationViewer({
                 assetId={asset.asset_id}
                 mediaType={asset.media_type ?? `${asset.kind}/*`}
                 personId={viewer.id ?? ""}
-                enabled={maker && Boolean(viewer.id) && asset.available !== false}
+                enabled={(maker || !asset.source?.person_id) && Boolean(viewer.id) && asset.available !== false}
                 made={<MadeFrom asset={asset} assets={assets} onSelect={onSelect} />}
               >
                 {(fileAvailable || asset.available !== false) && canShare ? (
@@ -2919,7 +2919,7 @@ export default function LibraryPage() {
           </button>
         ) : null}
         {viewer.authenticated === true ? (
-          <div className="ml-3">
+          <div className="sm:ml-3">
             <AdapterUploadControl
               send={sendAdapterUpload}
               onUploaded={() => {

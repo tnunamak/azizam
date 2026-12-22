@@ -28,7 +28,7 @@ export function ItemJobs({ assetId, mediaType, personId, enabled, children, made
   assetId: string;
   mediaType: string;
   personId: string;
-  /** The person made this item and its file is stored. */
+  /** The person made or uploaded this item and its file is stored. */
   enabled: boolean;
   children: ReactNode;
   /** The items already made from this one, drawn by the Library. */

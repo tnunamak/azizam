@@ -274,3 +274,64 @@ def test_k_a_song_is_uploaded_and_then_separated(rig):
         _, job = _run(public, key, meta["id"])
     assert job["status"] == "succeeded", job
     assert engine.submits[0]["audio"]["bytes"] == stem_wav(3)
+
+
+def _library(client):
+    listed = client.get("/me/api/media", params={"limit": 50})
+    assert listed.status_code == 200, listed.text
+    return {row["asset_id"]: row for row in listed.json()["assets"]}
+
+
+def _delete(client, asset_id):
+    answer = client.delete(f"/me/api/media/{asset_id}", headers={**csrf_for(client), "x-azizam-user-action": "1"})
+    assert answer.status_code == 200, answer.text
+
+
+def _upload(public, key, name, content):
+    answer = public.post("/v1/assets", headers=headers(key), files={"file": (name, content, "audio/wav")})
+    assert answer.status_code == 200, answer.text
+    return answer.json()["id"]
+
+
+def test_l_an_uploaded_song_keeps_its_name_and_date_and_its_parts_are_named_after_it(rig, owner):  # noqa: F811 - fixture
+    client, gateway, fake_upstreams, _, _ = rig
+    _, key = app_and_key(client, owner[2], owner[3], name="my-songs", kind="personal")
+    start_engine(client, fake_upstreams)
+    before = int(time.time())
+    with gateway.client() as public:
+        song = _upload(public, key, "C:\\music\\My song.wav", stem_wav(9))
+        _, job = _run(public, key, song)
+    rows = _library(client)
+    assert (rows[song]["derived_title"], rows[song]["file_name"]) == ("My song", "My song.wav")
+    assert before <= rows[song]["created_at"] <= time.time()
+    drums = next(rows[asset["asset_id"]] for asset in job["assets"] if asset["name"] == "drums")
+    assert (drums["derived_title"], drums["file_name"]) == ("Drums · My song", "My song - drums.wav")
+    assert drums["source_assets"][0]["name"] == "My song"
+
+
+def test_m_a_deleted_song_uploaded_again_and_a_part_made_after_its_deletion_are_shown(rig, owner):  # noqa: F811 - fixture
+    client, gateway, fake_upstreams, _, _ = rig
+    _, key = app_and_key(client, owner[2], owner[3], name="my-songs", kind="personal")
+    engine = start_engine(client, fake_upstreams)
+    with gateway.client() as public:
+        song = _upload(public, key, "first.wav", stem_wav(9))
+        _, first = _run(public, key, song)
+        drums, bass = (next(a["asset_id"] for a in first["assets"] if a["name"] == name) for name in ("drums", "bass"))
+        # A second split is running when the person deletes a part of the first one: its own copy is new.
+        engine.state = "working"
+        second = submit(public, key, separate(song)).json()
+        _until(lambda: len(engine.submits) == 2)
+        _delete(client, drums)
+        assert drums not in _library(client) and bass in _library(client)
+        time.sleep(1.1)  # times are kept in whole seconds
+        engine.state = "ready"
+        assert wait(public, key, second)["status"] == "succeeded"
+        assert drums in _library(client)
+        # A part deleted after it was made stays gone.
+        _delete(client, bass)
+        assert bass not in _library(client)
+        _delete(client, song)
+        assert song not in _library(client)
+        time.sleep(1.1)
+        assert _upload(public, key, "again.wav", stem_wav(9)) == song
+    assert _library(client)[song]["derived_title"] == "again"

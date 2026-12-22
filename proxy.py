@@ -127,8 +127,8 @@ from gateway import secret_store, runtime_secrets, projection
 from gateway import directory_index, loop_watchdog, request_connections, run_slots, video_extend
 from gateway import request_history, request_history_api, request_history_capture, request_history_slot
 from gateway.http_tls import tls_context
-from gateway import asset_types, declared_job_files, declared_operation_job, domain_rows, policy_protocol, media_delivery, media_job_intents, media_fetch, media_metadata, provenance
-from gateway import video_subject, thumbnails, output_availability
+from gateway import asset_claims, asset_types, declared_job_files, declared_operation_job, domain_rows, policy_protocol, media_delivery, media_job_intents, media_fetch, media_metadata, provenance
+from gateway import ownership, video_subject, thumbnails, output_availability
 from gateway import gateway_messages, video_grid, video_source
 from gateway import video_job_records, prompt_metadata_migration
 from gateway import image_graph_roles, image_map_targets
@@ -8690,6 +8690,18 @@ def _store_asset_bytes(
             delivery.prompt_decision = prompt_memory.Decision(decision.person_id, False, "storage_failed")
             if receipt is not None and not observed:
                 _set_prompt_retention_from_write(receipt, retention.WriteOutcome(False, "write_failed"))
+    return asset_id
+
+
+def store_claimed_asset_bytes(content: bytes, *, given_name: str | None = None, **options: Any) -> str:
+    """Store a file and note when its owner did, and what they call it (gateway/asset_claims.py)."""
+    asset_id = store_asset_bytes(content, **options)
+    owner = ownership.stored_owner_key(options.get("owner_key_hash"), path=ADMIN_STORE.path)
+    with prompt_metadata_migration.CACHE_MUTATION_LOCK:
+        metadata = _read_asset_metadata(asset_id)
+        if owner in (metadata.get("owner_key_hashes") or []):  # not deleted again since
+            asset_claims.record(metadata, owner, at=time.time(), name=given_name)
+            _write_asset_metadata(asset_id, metadata)
     return asset_id
 
 
@@ -28180,7 +28192,7 @@ async def _submit_declared_operation_job(*, request: Request, payload: Mapping[s
         visibility=_access_for_auth_context(auth_context).receipt_detail)
     receipt.set_policy_decision("allowed", reason="route_authorized", source="runtime_route_policy")
     receipt_owner = ReceiptLifecycleOwner(receipt).handoff()
-    store = GatewayAssetStore(store=store_asset_bytes, path_for=asset_cache_path, owner=_asset_owner_key(auth_context),
+    store = GatewayAssetStore(store=store_claimed_asset_bytes, path_for=asset_cache_path, owner=_asset_owner_key(auth_context),
                               held=bound.held if bound is not None else None)
 
     async def work() -> None:
@@ -28868,10 +28880,10 @@ async def assets_create(request: Request):
         return openai_error_response(f"The file is larger than the {limit}-byte media input limit.",
                                      status_code=413, param="file", code="file_too_large")
     data = await upload.read()
-    return await asyncio.to_thread(_store_uploaded_image, data, auth_context)
+    return await asyncio.to_thread(_store_uploaded_image, data, auth_context, getattr(upload, "filename", None))
 
 
-def _store_uploaded_image(data: bytes, auth_context: AuthContext) -> Response:
+def _store_uploaded_image(data: bytes, auth_context: AuthContext, file_name: str | None = None) -> Response:
     if not data:
         return openai_error_response("The file is empty.", status_code=400, param="file", code="invalid_image")
     if len(data) > media_fetch.max_bytes():
@@ -28883,9 +28895,10 @@ def _store_uploaded_image(data: bytes, auth_context: AuthContext) -> Response:
                                      status_code=400, param="file", code="invalid_image_format")
     try:
         # An uploaded input is not a creation: it has no maker and keeps no prompt.
-        asset_id = store_asset_bytes(data, kind=asset_types.asset_prefix_for_media_type(measured.media_type),
-                                     suffix=measured.suffix, owner_key_hash=_asset_owner_key(auth_context),
-                                     maker_person_id=None, keep_prompt=False)
+        asset_id = store_claimed_asset_bytes(
+            data, kind=asset_types.asset_prefix_for_media_type(measured.media_type), suffix=measured.suffix,
+            owner_key_hash=_asset_owner_key(auth_context), maker_person_id=None, keep_prompt=False,
+            given_name=asset_claims.given_name(file_name))
     except media_metadata.MediaMetadataError:
         return openai_error_response(client_errors.CODE_REASONS["invalid_image"], status_code=400, param="file", code="invalid_image")
     return JSONResponse({"id": asset_id, "object": "gateway.asset", "media_type": measured.media_type, "size_bytes": len(data)})
@@ -29477,7 +29490,7 @@ class _WorkflowRunPort:
         service_id, record, protocol, _ = engine
         # The result files are kept for the person who asked, so the adapter is built over that person's asset store.
         owner = _asset_owner_key(ctx.caller) if ctx.caller is not None else None
-        assets = GatewayAssetStore(store=store_asset_bytes, path_for=asset_cache_path, owner=owner,
+        assets = GatewayAssetStore(store=store_claimed_asset_bytes, path_for=asset_cache_path, owner=owner,
                                    origin=workflow_run.asset_origin(ctx.pin.contract, ctx.request_id))
         adapter = reviewed_adapters.adapter_for_backend(record, next(iter(protocol.serves), ""), assets=assets)
 
@@ -29804,7 +29817,7 @@ def _graph_runner_host() -> node_graph_runner.GraphHost:
         origin = workflow_run.asset_origin(ctx.pin.contract, ctx.request_id)
         built = reviewed_adapters.adapter_for_backend(
             record, next(iter(protocol.serves), ""),
-            assets=GatewayAssetStore(store=store_asset_bytes, path_for=asset_cache_path, owner=owner,
+            assets=GatewayAssetStore(store=store_claimed_asset_bytes, path_for=asset_cache_path, owner=owner,
                                      origin={**origin, "sources": [dict(item) for item in sources]} if sources else origin))
         embed = getattr(built, "embed_workflow_with", None)
         if embed is not None:       # the output carries the graph that made it, as the first-party routes' outputs do
@@ -37187,7 +37200,7 @@ async def _try_protocol_request(request, auth_context, op, *, body=None, receipt
     if admission is not None:
         return await run_receipt_write(media_ingestion.finish_response, receipt, admission) if owns_receipt else admission
     _begin_media_delivery(auth_context, receipt)
-    store = GatewayAssetStore(store=store_asset_bytes, path_for=asset_cache_path, owner=_asset_owner_key(auth_context))
+    store = GatewayAssetStore(store=store_claimed_asset_bytes, path_for=asset_cache_path, owner=_asset_owner_key(auth_context))
     lease = None
     try:
         runtime = await asyncio.to_thread(
