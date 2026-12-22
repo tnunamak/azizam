@@ -207,6 +207,9 @@ def test_a_database_error_says_which_kind_and_nothing_of_its_text(tmp_path):
         except RuntimeError as error:
             text = log_egress.exception_text((RuntimeError, error, error.__traceback__))
         assert text.endswith("RuntimeError [SQLITE_BUSY]") and "database is locked" not in text
+        made_up = sqlite3.OperationalError("x")
+        made_up.sqlite_errorname = "SQLITE_WORDS_OF_A_PERSON"
+        assert log_egress.exception_text((type(made_up), made_up, None)).endswith("OperationalError")
     finally:
         other.close()
         holder.close()

@@ -71,13 +71,16 @@ def _blank(root: traceback.TracebackException) -> None:
         pending += [getattr(te, "__cause__", None), getattr(te, "__context__", None), *(getattr(te, "exceptions", None) or [])]
 
 
+_SQLITE_NAMES = frozenset(name for name in dir(sqlite3) if name.startswith("SQLITE_"))   # the names SQLite defines
+
+
 def _database_reason(error: "BaseException | None") -> str:
     """SQLite's own name for what went wrong (``SQLITE_BUSY``), of the error or one it came from: a fixed word, never data."""
     seen: set[int] = set()
     while error is not None and id(error) not in seen:
         seen.add(id(error))
         name = getattr(error, "sqlite_errorname", None) if isinstance(error, sqlite3.Error) else None
-        if isinstance(name, str) and name.startswith("SQLITE_") and name.replace("_", "").isalnum():
+        if name in _SQLITE_NAMES:
             return f" [{name}]"
         error = error.__cause__ or error.__context__
     return ""
