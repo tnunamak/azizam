@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from decimal import Decimal, InvalidOperation
 from copy import deepcopy
 
@@ -109,7 +110,33 @@ def provider_service_from_body(body: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def model_records_from_body(body: Mapping[str, Any], provider_id: str) -> list[dict[str, Any]]:
+def _stated_model_facts(item: Mapping[str, Any], stored: Mapping[str, Any]) -> dict[str, Any]:
+    """The input limit and release date a decision model shows (docs/ops/DECISIONS.md).
+
+    A body that does not name one keeps the stored value, because the Providers page edits names and prices only.
+    ``null`` removes it.
+    """
+    facts = {key: item[key] if key in item else stored.get(key) for key in ("max_state_tokens", "release_date")}
+    limit, released = facts["max_state_tokens"], facts["release_date"]
+    if limit is not None and (type(limit) is not int or limit <= 0):
+        raise ProviderConfigurationError(
+            status.HTTP_400_BAD_REQUEST, "invalid_model_limit", "max_state_tokens must be a positive whole number")
+    if released is not None:
+        try:
+            valid = isinstance(released, str) and date.fromisoformat(released).isoformat() == released
+        except ValueError:
+            valid = False
+        if not valid:
+            raise ProviderConfigurationError(
+                status.HTTP_400_BAD_REQUEST, "invalid_release_date", "release_date must be a date as YYYY-MM-DD")
+    return {key: value for key, value in facts.items() if value is not None}
+
+
+def model_records_from_body(
+    body: Mapping[str, Any], provider_id: str, *, stored: Any = None,
+) -> list[dict[str, Any]]:
+    """The model rows a body describes. ``stored`` is the provider's current list, for what the body leaves out."""
+    stored_rows = {row.get("id"): row for row in stored if isinstance(row, Mapping)} if isinstance(stored, list) else {}
     records: list[dict[str, Any]] = []
     raw_models = body.get("models") or []
     if not isinstance(raw_models, list):
@@ -137,6 +164,7 @@ def model_records_from_body(body: Mapping[str, Any], provider_id: str) -> list[d
         enabled = item.get("enabled")
         if enabled is not None:
             row["enabled"] = bool(enabled)
+        row.update(_stated_model_facts(item, stored_rows.get(public_id, {})))
         records.append(row)
     return records
 

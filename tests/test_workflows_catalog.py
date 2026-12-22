@@ -1280,7 +1280,11 @@ class JobRunExampleTests(unittest.TestCase):
 # route selection and response rendering, so a change to the live generator
 # cannot silently redefine byte-for-byte parity. Both request body helpers below
 # are also frozen now that live examples take placement and models from routes.
-_BASE_RESPONSE_RENDERERS = r'''def _execution(record: WorkflowRecord, typical_seconds: float | None) -> dict[str, Any]:
+_BASE_RESPONSE_RENDERERS = r'''_MESH_PATH = "/v1/3d/generations/glb"
+_VIDEO_STATUSES = ["queued", "in_progress", "completed", "failed"]
+
+
+def _execution(record: WorkflowRecord, typical_seconds: float | None) -> dict[str, Any]:
     """Sync and async routes for one workflow, and which to prefer."""
     intent = record.intent
     # Video workflows are configured as ``video-<short id>``; the rest use the short id.

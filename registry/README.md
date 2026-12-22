@@ -122,6 +122,14 @@ ceiling; the turn-state value ceiling; and the two browser people lists (signed 
 keeps its own limits in `engines/local3d_stages_limits.json` (its environment variables still override), and the remote
 refresh budget is the `authority_refreshes` entry of `remote_egress.yml`. Restart after editing.
 
+## Paid request fields
+
+`paid_request_fields.yml` holds the fields a request to a paid model may carry, for chat and for embeddings: each one
+passes, is priced by a named rule, or is refused with a reason. `paid_request_fields.schema.json` is its closed schema and
+`gateway/paid_request_fields.py` reads it. A field that is not listed is refused. It guards spending, so it is release data
+with no owner override. To add a field, read the provider's page, choose the class and give the page as `source`. A new
+`rule` needs code in the estimator (`gateway/providers.py`). Restart after editing.
+
 ## Sign-in policy
 
 `sign_in_policy.yml` holds the values browser sign-in uses when the provider config (admin.db `oidc_provider_config`,

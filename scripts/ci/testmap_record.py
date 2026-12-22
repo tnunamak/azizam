@@ -69,10 +69,20 @@ class Recorder:
             return None
         return rel.as_posix() or "."
 
+    def code_path(self, filename: str):
+        if not filename.startswith(self.root_prefix):
+            return None
+        parts = filename[len(self.root_prefix):].split(os.sep)
+        if any(part in {".git", "site-packages", "dist-packages", "venv", ".venv"} for part in parts):
+            return None
+        return "/".join(parts)
+
     def on_start(self, code, offset):
         if code.co_filename.startswith("<"):  # frozen modules, exec'd strings
             return sys.monitoring.DISABLE
-        name = self.repo_path(code.co_filename)
+        # No filesystem calls here: this runs inside the code under test, which may have replaced os.stat.
+        # (repo_path resolves, so a test that forbids disk access would crash its worker and lose its records.)
+        name = self.code_path(code.co_filename)
         if name is not None:
             self.entry()["functions"].setdefault(name, set()).add(code.co_qualname)
         return sys.monitoring.DISABLE
@@ -102,6 +112,9 @@ class Recorder:
         sys.monitoring.register_callback(self.tool, sys.monitoring.events.PY_START, self.on_start)
         sys.monitoring.set_events(self.tool, sys.monitoring.events.PY_START)
         sys.addaudithook(self.audit)
+        # An empty shard until finish() replaces it: a process that dies leaves one, and the merge then fails.
+        self.out.mkdir(parents=True, exist_ok=True)
+        (self.out / f"shard-{os.getpid()}.json").touch()
 
     def set_owner(self, owner):
         if owner != self.owner:
@@ -190,6 +203,8 @@ def _merge(directory: Path, base: str, output: Path):
     session = _entry()
     tests = {}
     for shard in shards:
+        if not shard.stat().st_size:
+            raise SystemExit(f"{shard.name} is empty: its test process died, so the map would be incomplete")
         data = json.loads(shard.read_text())
         for key, dest in [("session", session)]:
             _merge_entry(dest, data[key])

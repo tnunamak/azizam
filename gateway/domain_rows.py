@@ -48,6 +48,11 @@ def route_intent(path: str) -> str:
     return str(intent)
 
 
+def route_runtime_policy(path: str) -> dict[str, Any]:
+    """A copy of the runtime policy the row serving ``path`` declares."""
+    return dict(_item(path)["runtime_policy"])
+
+
 def route_request_default(path: str, field: str) -> Any:
     """The wire default for an omitted request field, declared by the route row."""
     return _item(path)["request_defaults"][field]

@@ -7,6 +7,8 @@ extend_workflow: video-minimax-h3-long
 max_total_seconds: 40
 allow_untracked_ids: false
 chain_segment_seconds: 8
+max_shots: 12
+max_state_ledger_chars: 8000
 workflows:
   video-ltx-2.5-t2v:
     file: workflows/videos/video-ltx-2.5-t2v.json

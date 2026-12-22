@@ -411,6 +411,32 @@ export interface CapabilityPresentation {
   query_tabs?: Record<string, string>;
 }
 
+export interface CatalogJobFile {
+  name: string;
+  accepts: Array<string>;
+  required: boolean;
+}
+
+export interface CatalogJobModel {
+  id: string;
+  name?: string;
+}
+
+export interface CatalogJobWords {
+  action?: string;
+  help?: string;
+  choice?: string;
+  running?: string;
+}
+
+export interface CatalogJob {
+  id: string;
+  label: string;
+  words: CatalogJobWords;
+  models: Array<CatalogJobModel>;
+  files: Array<CatalogJobFile>;
+}
+
 export interface ModelsCatalog {
   schema_version: 1;
   object: "models.catalog";
@@ -418,4 +444,5 @@ export interface ModelsCatalog {
   models: Array<CatalogRow>;
   counts: CatalogCounts;
   capability_presentations?: CapabilityPresentation;
+  jobs?: Array<CatalogJob>;
 }

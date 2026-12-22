@@ -751,6 +751,19 @@ def execution_row(intent: str) -> ExecutionRow | None:
     return _MAPS.execution.row(intent)
 
 
+def execution_submit_routes() -> list[Mapping[str, Any]]:
+    """Each execution row's sync route and async template that submits to a fixed path: family rows first, then intent
+    rows, each in the data file's order."""
+    execution = _MAPS.execution
+    found: list[Mapping[str, Any]] = []
+    for row in [*execution.families.values(), *execution.intents.values()]:
+        for template in (row.sync, row.async_):
+            submit = template.get("submit", template) if template is not None else None
+            if submit is not None and isinstance(submit.get("path"), str):
+                found.append(template)
+    return found
+
+
 def validate_execution_records(records: Any) -> None:
     """Refuse incomplete execution data before publishing the current records."""
     _MAPS.execution.validate_records(records)

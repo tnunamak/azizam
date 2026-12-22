@@ -111,11 +111,14 @@ def gateway_ui_request():
         _gateway_ui.reset(token)
 
 
-_CLIENT_HINTS = (
-    (("sillytavern",), "SillyTavern"),
-    (("open-webui", "open webui", "openwebui"), "Open WebUI"),
-    (("daisy", "raspberry"), "Daisy/pi"),
-)
+def client_programs() -> dict:
+    """The ``client_programs`` config section. The gateway installs the reader; without one, no program is named."""
+    return {}
+
+
+def _program_hint(agent: str) -> str | None:
+    rows = (client_programs().get("programs") or {}).values()
+    return next((row["label"] for row in rows if any(needle in agent for needle in row["user_agent"])), None)
 
 
 def current_client_hint() -> str | None:
@@ -135,8 +138,7 @@ class RequestSourceMiddleware:
             return await self.app(scope, receive, send)
         agent = next((value.decode("latin-1").lower() for key, value in scope.get("headers", [])
                       if key.lower() == b"user-agent"), "")
-        hint = next((label for needles, label in _CLIENT_HINTS
-                     if any(needle in agent for needle in needles)), None)
+        hint = _program_hint(agent)
         headers = {key.lower(): value.decode("latin-1") for key, value in scope.get("headers", [])}
         try:
             referer = urlsplit(headers.get(b"referer", ""))

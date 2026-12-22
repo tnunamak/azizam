@@ -87,8 +87,14 @@ PROJECT = {
     "tests/test_two.py": """
         from pkg import alpha, beta
 
-        def test_outer():
-            assert alpha.outer() == 6
+        def test_outer(monkeypatch):
+            # A test may forbid disk access; recording a call made meanwhile must not need the disk.
+            import os
+            def forbidden(*args, **kwargs):
+                raise AssertionError("no disk access")
+            with monkeypatch.context() as patched:
+                patched.setattr(os, "stat", forbidden)
+                assert alpha.outer() == 6
 
         def test_files(request):
             root = request.config.rootpath
@@ -244,10 +250,15 @@ def test_merge_joins_shards_and_stamps_the_base(tmp_path):
     assert merged["session"]["functions"] == {"m.py": ["boot"]}
 
 
-def test_merge_refuses_an_empty_shard_directory(tmp_path):
+def test_merge_refuses_an_empty_shard_directory_or_shard(tmp_path):
     shards = tmp_path / "shards"
     shards.mkdir()
     result = subprocess.run([sys.executable, str(RECORDER), "merge", "--base", "a" * 40, "--out",
                              str(tmp_path / "map.json"), str(shards)], text=True, capture_output=True, timeout=60)
     assert result.returncode != 0
     assert not (tmp_path / "map.json").exists()
+    # A process that died leaves its shard empty.
+    (shards / "shard-1.json").touch()
+    result = subprocess.run([sys.executable, str(RECORDER), "merge", "--base", "a" * 40, "--out",
+                             str(tmp_path / "map.json"), str(shards)], text=True, capture_output=True, timeout=60)
+    assert result.returncode != 0 and "died" in result.stderr

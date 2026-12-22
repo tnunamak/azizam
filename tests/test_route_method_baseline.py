@@ -52,6 +52,9 @@ baseline's paths and its own. Only these differences are allowed:
   route or that route's 405, and no other method reaches a handler;
 * POST /me/api/adapters is new (a member uploads one safetensors adapter; tests/test_adapter_upload_route.py covers
   it): it answers with its own route, HEAD with that route's 405, and every other method falls to the catch-all;
+* POST /me/api/media/{asset_id}/use-in-try is new (a person lets their own Try app use one item of their Library;
+  tests/test_declared_jobs_member.py covers it): POST is its own route, HEAD answers with that route's 405, and every
+  other method falls to the catch-all;
 * PATCH /admin/api/apps/{app_id}/keys/{credential_id} is new (an administrator or the owner renames an App's key), and
   PATCH on /me/api/apps/{app_id} and /me/api/credentials/{credential_id} is new (a person renames their own App or key;
   tests/test_rename_apps_keys.py covers them): each is a route of its own, and every other method on those paths answers
@@ -136,6 +139,7 @@ DELETED_PRESETS = "/admin/api/operator/service-presets"
 HOST_COMMANDS = "/admin/api/operator/host-commands"
 MANAGEMENT_KEYS_PATH = "/me/api/management-keys"  # docs/design/HEADLESS_MANAGEMENT_KEYS.md
 ADAPTER_UPLOAD_PATH = "/me/api/adapters"  # a member's adapter upload; tests/test_adapter_upload_route.py covers it
+USE_IN_TRY_PATH = "/me/api/media/sample/use-in-try"  # one Library item for the person's own Try app; tests/test_declared_jobs_member.py covers it
 ADAPTER_UPLOADS = "/admin/api/operator/adapter-uploads"  # the owner's switch for member adapter uploads; tests/test_adapter_upload_setting.py covers it
 MODEL_ROUTES = "/admin/api/operator/model-routes"  # the owner's ordered targets of one model, saved as one registry edit; tests/test_model_route_editor.py covers it
 ENGINE_FOLDERS = "/admin/api/operator/engine-folders"  # the owner's list of folders engines may run from; tests/test_engine_process_template.py covers it
@@ -288,6 +292,8 @@ def _deliberate(key: str) -> str | None:
         return "avatar"
     if path == ADAPTER_UPLOAD_PATH:
         return "adapter_upload"
+    if path == USE_IN_TRY_PATH:
+        return "use_in_try"
     if _method in {"GET", "HEAD"} and ui_routes.first_segment(path) not in proxy.WEB_UI_ROUTE.registered_segments:
         return "html404"
     return None
@@ -429,6 +435,11 @@ def test_routing_differs_from_baseline_only_where_reviewed(current):
                         "HEAD": f"405 allow=POST via {ADAPTER_UPLOAD_PATH} upload_adapter"}.get(_method_of(key))
             if outcome == expected or (expected is None and route_matrix.is_catch_all(outcome)):
                 continue
+        if kind == "use_in_try" and key not in old:
+            template = "/me/api/media/{asset_id}/use-in-try use_in_try"
+            expected = {"POST": template, "HEAD": f"405 allow=POST via {template}"}.get(_method_of(key))
+            if outcome == expected or (expected is None and route_matrix.is_catch_all(outcome)):
+                continue
         if kind == "request_history" and key not in old:
             continue  # new maker routes and the member choice; tests/test_request_history_*.py cover them
         if _now_needs_a_key(old.get(key), new.get(key)):
@@ -515,7 +526,7 @@ def test_live_outcomes_differ_from_baseline_only_where_reviewed(current, live_cl
         if old.get(key) == new.get(key):
             continue
         kind = _deliberate(key)
-        if kind in {"ui", "deleted", "new", "access-plans", "mcp_oauth", "trusted-addresses", "adopt", "rename", "signin", "engines", "host_commands", "sessions", "session_end_token", "browser_people", "secret_entries", "native", "avatar", "adapter_upload", "remembered", "request_history", "provider_sign_out", "problem_report_rest", "management_keys"}:
+        if kind in {"ui", "deleted", "new", "access-plans", "mcp_oauth", "trusted-addresses", "adopt", "rename", "signin", "engines", "host_commands", "sessions", "session_end_token", "browser_people", "secret_entries", "native", "avatar", "adapter_upload", "use_in_try", "remembered", "request_history", "provider_sign_out", "problem_report_rest", "management_keys"}:
             continue
         if kind == "retention_ledger" and key not in old:
             continue

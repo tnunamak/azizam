@@ -1174,3 +1174,88 @@ def _resolve_video_workflow(model: str) -> tuple[Optional[str], Optional[dict]]:
         return alias_target, workflows[alias_target]
 
     return None, None
+
+
+# The request limits these two parsers read, as constants of the frozen revision.
+_CHAIN_MAX_SHOTS = 12
+_CHAIN_MAX_TEXT = 8000
+
+
+def _parse_chain_options(body: Mapping[str, Any], engine: video_extend.ChainEngine) -> dict[str, Any]:
+    """Read the gateway options: ledger text, context window and strength.
+
+    Which options exist depends on the engine (`engine.option_keys`)."""
+    merged = merge_workflow_inputs(body)
+    block = (merged.get("extensions") or {}).get(WORKFLOW_EXTENSION_NAMESPACE) or {}
+    if not isinstance(block, Mapping):
+        raise video_extend.PlanError("extensions must be a mapping", code="invalid_workflow_extension", param="extensions")
+    unknown = [
+        k for k in block
+        if k not in engine.option_keys and k not in provenance.RESERVED_GATEWAY_CONTROLS
+    ]
+    if unknown:
+        raise video_extend.PlanError(
+            f"unsupported long-video option {unknown[0]!r}; supported: {', '.join(engine.option_keys)}",
+            code="invalid_workflow_extension",
+            param=f"extensions.{WORKFLOW_EXTENSION_NAMESPACE}.{unknown[0]}",
+        )
+    options: dict[str, Any] = {}
+    ledger = block.get("state_ledger")
+    if ledger is not None:
+        if not isinstance(ledger, str) or len(ledger) > _CHAIN_MAX_TEXT:
+            raise video_extend.PlanError(
+                f"state_ledger must be text of at most {_CHAIN_MAX_TEXT} characters",
+                code="invalid_value", param="state_ledger",
+            )
+        options["state_ledger"] = ledger
+    context = body.get("context_seconds", block.get("context_seconds"))
+    if context is not None:
+        options["context_seconds"] = _chain_number(context, param="context_seconds", minimum=0.34, maximum=4.0)
+    strength = block.get("context_strength")
+    if strength is not None:
+        options["context_strength"] = _chain_number(strength, param="context_strength", minimum=0.0, maximum=1.0)
+    return options
+
+
+def _parse_chain_shots(body: Mapping[str, Any], *, default_seconds: float, min_seconds: float) -> list[tuple[str, float]]:
+    """Return [(prompt, seconds)] from `shots`, or from `prompt` + `seconds`."""
+    shots = body.get("shots")
+    if isinstance(shots, str):
+        # multipart clients can send the list as a JSON string
+        try:
+            shots = json.loads(shots)
+        except ValueError:
+            raise video_extend.PlanError("shots must be a JSON list of {prompt, seconds} objects",
+                                         code="invalid_shots", param="shots") from None
+    if shots is None:
+        prompt = body.get("prompt")
+        if not isinstance(prompt, str) or not prompt.strip():
+            raise video_extend.PlanError("prompt is required", code="invalid_value", param="prompt")
+        seconds = body.get("seconds")
+        value = default_seconds if seconds is None else _chain_number(
+            seconds, param="seconds", minimum=min_seconds)
+        return [(prompt.strip(), value)]
+    if not isinstance(shots, list) or not shots or len(shots) > _CHAIN_MAX_SHOTS:
+        raise video_extend.PlanError(
+            f"shots must be a list of 1 to {_CHAIN_MAX_SHOTS} {{prompt, seconds}} objects",
+            code="invalid_shots", param="shots")
+    out: list[tuple[str, float]] = []
+    for index, shot in enumerate(shots):
+        label = f"shots[{index}]"
+        if not isinstance(shot, Mapping):
+            raise video_extend.PlanError(f"{label} must be an object", code="invalid_shots", param=label)
+        prompt = shot.get("prompt")
+        if not isinstance(prompt, str) or not prompt.strip():
+            raise video_extend.PlanError(f"{label}.prompt is required", code="invalid_shots", param=f"{label}.prompt")
+        seconds = _chain_number(
+            shot.get("seconds"), param=f"{label}.seconds", minimum=min_seconds)
+        out.append((prompt.strip(), seconds))
+    given = body.get("seconds")
+    if given is not None:
+        total = sum(s for _, s in out)
+        if abs(_chain_number(given, param="seconds", minimum=0.0) - total) > 0.5:
+            raise video_extend.PlanError(
+                f"seconds ({given}) does not match the sum of shots[].seconds ({total:g}); "
+                "omit seconds when you send shots",
+                code="shots_seconds_mismatch", param="seconds")
+    return out

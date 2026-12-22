@@ -180,3 +180,40 @@ def test_asset_owned_only_by_the_callers_own_keys_is_removed(tmp_path, monkeypat
     assert not proxy.asset_cache_path(asset_id).exists()
     assert world.delete(asset_id, world.maker_auth).status_code == 404
     assert len(world.audit()) == 1
+
+
+def _try_app(world):
+    return admin_store.create_app("Try", kind="personal", owner_user_id=world.maker["id"], access_plan="person", path=world.admin)
+
+
+def _owners(asset_id):
+    return set(proxy._read_asset_metadata(asset_id)["owner_key_hashes"])
+
+
+def test_a_service_apps_key_releases_its_own_claim_and_never_its_persons_try(tmp_path, monkeypatch):
+    world = _World(tmp_path, monkeypatch)
+    service = admin_store.create_app("Service", kind="service", owner_user_id=world.maker["id"], access_plan="person", path=world.admin)
+    service_auth = proxy.AuthContext(identity=auth_identity(
+        name="Service", key_hash="sha256:service", app_id=service["id"], person_id=None, accountable_person_id=world.maker["id"]))
+    try_key = f"app:{_try_app(world)['id']}"
+    # An upload has no maker; a file the person made in Try has. The service App holds the same bytes both times.
+    for maker in (None, world.maker["id"]):
+        for owner in (try_key, proxy._asset_owner_key(service_auth)):
+            asset_id = proxy.store_asset_bytes(_png(), kind="img", suffix=".png", owner_key_hash=owner,
+                                               maker_person_id=maker if owner == try_key else None)
+        assert world.delete(asset_id, service_auth).json()["physical_removed"] is False
+        assert _owners(asset_id) == {try_key}
+        assert world.delete(asset_id, service_auth).status_code == 404
+
+
+def test_a_persons_own_key_takes_the_file_from_their_try_app_even_when_that_is_disabled(tmp_path, monkeypatch):
+    for disabled in (False, True):
+        (tmp_path / str(disabled)).mkdir()
+        world = _World(tmp_path / str(disabled), monkeypatch)
+        try_app = _try_app(world)
+        asset_id = world.make_asset()
+        proxy.store_asset_bytes(_png(), kind="img", suffix=".png", owner_key_hash=f"app:{try_app['id']}")
+        if disabled:
+            with admin_store._conn(world.admin) as conn:
+                conn.execute("UPDATE apps SET disabled_at=1 WHERE id=?", (try_app["id"],))
+        assert world.delete(asset_id, world.maker_auth).json()["physical_removed"] is True, disabled

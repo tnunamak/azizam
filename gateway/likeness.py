@@ -6,7 +6,9 @@ returns ArcFace embeddings; this module turns those into per-person scores.
 Scoring rules, all verified against real data in ``docs/IDENTITY_LIKENESS.md``:
 
 * The score is the cosine similarity of L2-normalised embeddings, averaged over
-  the recognisers that were run (``buffalo_l`` and ``antelopev2`` by default).
+  the recognisers that were run. Their names, the verdict bands and the other
+  numbers measured on them are the ``recogniser`` block of the identity profile
+  (``registry/defaults/identity.yml``).
 * Each reference person is matched to exactly one candidate face by the
   assignment that maximises the summed score, so two people can never claim the
   same output face.
@@ -22,22 +24,15 @@ from __future__ import annotations
 import itertools
 import math
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Mapping, Sequence
 
-DEFAULT_MODELS: tuple[str, ...] = ("buffalo_l", "antelopev2")
+import yaml
 
-# Verdict bands on the mean cosine similarity. Calibrated on LFW pairs and on
-# real family photos (see docs/IDENTITY_LIKENESS.md); override through
-# ``thresholds`` when a client has its own data.
-DEFAULT_THRESHOLDS: dict[str, float] = {
-    "match": 0.45,       # at or above: the same person
-    "uncertain": 0.30,   # between uncertain and match: needs a human look
-    "min_margin": 0.10,  # a match must beat every other reference person by this much
-}
-
-INFANT_MAX_AGE = 3        # estimated age at or below this flags low reliability
-SMALL_FACE_PX = 48        # a face narrower than this carries little identity signal
-LOW_DET_SCORE = 0.6       # a shaky detection is not a trustworthy crop
+# The release's recogniser block. A caller passes the owner's block; a request may override the bands alone.
+DEFAULT_RECOGNISER: Mapping[str, Any] = yaml.safe_load(
+    (Path(__file__).resolve().parents[1] / "registry" / "defaults" / "identity.yml").read_text()
+)["profile"]["recogniser"]
 
 MAX_PEOPLE = 8            # assignment is brute-forced; keep the search space small
 
@@ -79,11 +74,11 @@ class Person:
     faces: tuple[FaceRecord, ...]  # one or more reference faces of this person
     infant: bool | None = None     # caller override of the age-based infant flag
 
-    def is_infant(self) -> bool:
+    def is_infant(self, max_age: int = DEFAULT_RECOGNISER["infant_max_age"]) -> bool:
         if self.infant is not None:
             return self.infant
         ages = [f.age for f in self.faces if f.age is not None]
-        return bool(ages) and min(ages) <= INFANT_MAX_AGE
+        return bool(ages) and min(ages) <= max_age
 
 
 def face_from_service(item: Mapping[str, Any], model: str) -> FaceRecord:
@@ -98,7 +93,9 @@ def face_from_service(item: Mapping[str, Any], model: str) -> FaceRecord:
     )
 
 
-def merge_models(per_model: Mapping[str, Sequence[Mapping[str, Any]]]) -> list[FaceRecord]:
+def merge_models(
+    per_model: Mapping[str, Sequence[Mapping[str, Any]]], *, join_iou: float = DEFAULT_RECOGNISER["join_iou"]
+) -> list[FaceRecord]:
     """Join the per-model detections of one image into one record per face.
 
     The detector is the same SCRFD weights in both packs, so boxes line up; a
@@ -112,7 +109,7 @@ def merge_models(per_model: Mapping[str, Sequence[Mapping[str, Any]]]) -> list[F
     for item in per_model[base]:
         embeddings = {base: tuple(float(v) for v in item["embedding"])}
         for other in models[1:]:
-            best, best_iou = None, 0.3
+            best, best_iou = None, join_iou
             for cand in per_model[other]:
                 overlap = _iou(item["bbox"], cand["bbox"])
                 if overlap > best_iou:
@@ -217,7 +214,8 @@ def check_likeness(
     people: Sequence[Person],
     candidate_faces: Sequence[FaceRecord],
     *,
-    models: Sequence[str] = DEFAULT_MODELS,
+    models: Sequence[str] | None = None,
+    recogniser: Mapping[str, Any] | None = None,
     thresholds: Mapping[str, float] | None = None,
     allow_extra_faces: bool = True,
     pooling: str = "best",
@@ -234,8 +232,11 @@ def check_likeness(
         raise LikenessError(f"at most {MAX_PEOPLE} reference people are supported")
     if pooling not in POOLINGS:
         raise LikenessError(f"pooling must be one of {', '.join(POOLINGS)}")
-    limits = {**DEFAULT_THRESHOLDS, **(thresholds or {})}
-    models = list(models)
+    rules = recogniser or DEFAULT_RECOGNISER
+    limits = {**rules["thresholds"], **(thresholds or {})}
+    models = list(models or rules["models"])
+    small_face, weak_detection = rules["small_face_px"], rules["low_det_score"]
+    infants = [person.is_infant(rules["infant_max_age"]) for person in people]
 
     matrix = [
         [_mean(face_scores(person, face, models, pooling)) for face in candidate_faces]
@@ -250,10 +251,10 @@ def check_likeness(
         entry: dict[str, Any] = {
             "label": person.label,
             "reference_faces": len(person.faces),
-            "infant": person.is_infant(),
-            "reliability": "low" if person.is_infant() else "normal",
+            "infant": infants[index],
+            "reliability": "low" if infants[index] else "normal",
         }
-        if person.is_infant():
+        if infants[index]:
             notes.append(
                 "infant face: ArcFace-class recognisers are weak on infants; "
                 "use the score to rank candidates and check by eye"
@@ -269,11 +270,11 @@ def check_likeness(
         score = _mean(scores)
         others = [matrix[o][column] for o in range(len(people)) if o != index]
         margin = score - max(others) if others else None
-        if face.width < SMALL_FACE_PX:
+        if face.width < small_face:
             notes.append(f"candidate face is only {face.width:.0f}px wide; the score is unreliable")
         if face.yaw is not None and abs(face.yaw) > PROFILE_YAW:
             notes.append("near-profile head: likeness is much less reliable in profile; ask for a three-quarter view")
-        if face.det_score < LOW_DET_SCORE:
+        if face.det_score < weak_detection:
             notes.append(f"weak face detection (score {face.det_score:.2f})")
         verdict = _verdict(score, margin, limits)
         entry["meets_threshold"] = verdict == "match"
@@ -299,7 +300,7 @@ def check_likeness(
     extras = [
         {"bbox": list(f.bbox), "det_score": round(f.det_score, 4), "age": f.age}
         for i, f in enumerate(candidate_faces)
-        if i not in claimed and f.width >= SMALL_FACE_PX and f.det_score >= LOW_DET_SCORE
+        if i not in claimed and f.width >= small_face and f.det_score >= weak_detection
     ]
     overall = _overall(results)
     overall["extra_faces"] = len(extras)

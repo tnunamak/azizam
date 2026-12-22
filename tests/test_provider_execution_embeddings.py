@@ -19,7 +19,7 @@ from unittest.mock import AsyncMock, patch
 import httpx
 import openai
 
-from gateway import provider_execution, receipt_store
+from gateway import paid_request_fields, provider_execution, receipt_store
 from gateway.backends.llm_execution import LiteLlmRuntimeConfig
 from tests.support.access import identity as identity_of
 from tests.test_provider_execution import _Client, _Response, _profile, _provider, _request
@@ -165,8 +165,8 @@ class RemoteEmbeddingsTests(unittest.IsolatedAsyncioTestCase):
 
     def test_the_embeddings_field_list_is_explicit(self) -> None:
         self.assertEqual(
-            provider_execution.PAID_EMBEDDINGS_REQUEST_FIELDS,
-            frozenset({"dimensions", "encoding_format", "input", "model", "user"}),
+            set(paid_request_fields.fields("embeddings")),
+            {"dimensions", "encoding_format", "input", "model", "user"},
         )
 
 

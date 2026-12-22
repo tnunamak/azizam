@@ -657,6 +657,9 @@ def list_provider_reconciliations(
         )]
 
 
+RESERVED_ESTIMATE = "reserved_estimate"  # cost source: charged at the estimate, the real amount unknown
+
+
 def reconcile_provider_spend(
     reservation_id: int, actual_usd: object, *, provider_id: str,
     path: Path = DEFAULT_LEDGER_PATH, source: str = "owner-reported",
@@ -680,14 +683,16 @@ def reconcile_provider_spend(
         if row is None:
             conn.execute("ROLLBACK")
             raise LookupError("provider charge was not found")
-        if row["status"] == "settled":
+        # A refused request is charged at its estimate because nobody knows what it cost; the owner may, from the bill.
+        estimated = row["status"] == "settled" and row["cost_source"] == RESERVED_ESTIMATE
+        if row["status"] == "settled" and not estimated:
             persisted = _decimal_or_none(row["actual_usd"])
             if persisted == amount:
                 conn.execute("COMMIT")
                 return dict(row)
             conn.execute("ROLLBACK")
             raise ValueError("provider charge is already settled with a different amount")
-        if row["status"] != "needs_reconciliation":
+        if row["status"] != "needs_reconciliation" and not estimated:
             conn.execute("ROLLBACK")
             raise ValueError("provider charge does not need reconciliation")
         conn.execute("UPDATE provider_spend SET status = 'settled', actual_usd = ?, "

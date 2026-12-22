@@ -12,7 +12,7 @@ from pathlib import PurePosixPath
 from typing import Any, Mapping
 
 from gateway.discovery_metadata import operation_intent
-from gateway import media_jobs
+from gateway import asset_types, domain_rows, media_jobs
 
 INTENT_VIDEO_GENERATE = operation_intent("videos")
 VIDEO_OBJECT = "video"
@@ -26,12 +26,6 @@ OPENAI_STATUS_BY_INTERNAL = {
     media_jobs.STATUS_CANCELED: "failed",
 }
 
-_VIDEO_EXTENSIONS = {
-    ".mp4": "video/mp4",
-    ".webm": "video/webm",
-    ".mov": "video/quicktime",
-    ".mkv": "video/x-matroska",
-}
 _OUTPUT_KEYS = ("videos", "gifs", "images")
 
 
@@ -103,7 +97,7 @@ def new_video_generate_job(
 
 def media_type_for_video_filename(filename: str) -> str:
     suffix = PurePosixPath(filename).suffix.lower()
-    return _VIDEO_EXTENSIONS.get(suffix, "application/octet-stream")
+    return asset_types.suffix_types(domain_rows.VIDEO).get(suffix, "application/octet-stream")
 
 
 def normalize_video_asset(

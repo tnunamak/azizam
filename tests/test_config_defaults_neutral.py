@@ -206,7 +206,7 @@ SECTIONS: dict[str, Section] = {
     "identity": Section(not_references={("face_service",): "the CPU face sidecar's own config object, not a registry service id"}),
     "instance": Section(), "model_routing": Section(), "reasoning": Section(),
     "llm": Section(not_references={("pin_loaded_model",): "a boolean"}),
-    "resource_admission": Section(), "workflow_execution": Section(),
+    "resource_admission": Section(), "workflow_execution": Section(), "metrics": Section(), "client_programs": Section(),
 }
 
 

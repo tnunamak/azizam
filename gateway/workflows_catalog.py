@@ -17,6 +17,7 @@ from typing import Any
 from fastapi import APIRouter, Request, status
 from fastapi.responses import JSONResponse, Response
 
+from gateway import asset_types
 from gateway.capabilities import Capability, summarize_capability
 from gateway.discovery import WorkflowRecord, summarize_workflow
 from gateway.manifests import choice_key
@@ -491,16 +492,14 @@ def _file_part(name: str, row: Mapping[str, Any]) -> dict[str, Any]:
     return part
 
 
-_EXAMPLE_SUFFIX = {"image": ".png", "video": ".mp4", "audio": ".wav"}
-
-
 def _example_file_for(name: str, media_type: str | None = None) -> str:
     """A made-up local path for the curl, Python and JavaScript examples only.
 
     It is never a catalog value a screen could render as helper text.
     """
     family = str(media_type or "").split("/", 1)[0]
-    return f"./{name.replace('_', '-')}{_EXAMPLE_SUFFIX.get(family, '.bin')}"
+    suffix = next(iter(asset_types.suffix_types(family)), ".bin")  # the kind's first listed suffix
+    return f"./{name.replace('_', '-')}{suffix}"
 
 
 def _route_model(route: Mapping[str, Any] | None) -> str | None:

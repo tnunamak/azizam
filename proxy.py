@@ -27,7 +27,7 @@ from gateway.video_ledger import CursorNotFound, JobHit, LegacyHit, VideoLedger
 from gateway import catalog_names, openai_model_families, registry_snapshot
 from gateway import workflow_projections, workflow_registry_store
 from gateway.workflow_closed import closed_reason
-from gateway.workflow_identity import compatibility_name, find_workflow_record, matches_name, other_intent_owns_stem
+from gateway.workflow_identity import compatibility_name, declared_variant, find_workflow_record, matches_name, other_intent_owns_stem
 from gateway.workflow_projections import SnapshotRegistry
 from gateway.compat import get_env
 from gateway import browser_origin, client_errors, gateway_lifetime, host_memory_admission, log_egress, log_scrub, off_loop_spawn, private_tmp, request_forms
@@ -138,6 +138,7 @@ from gateway import pinned_runtime, request_spool, workflow_run
 from gateway.engine_protocol import graph_round
 from gateway import frontend_shapes
 from gateway.frontend_shapes import shapes as frontend_wire_shapes
+from gateway.frontend_shapes import _base as frontend_shape_base
 from gateway.frontend_shapes import mesh as frontend_mesh_shapes
 from gateway.frontend_shapes import video_create as frontend_video_create
 from gateway.engine_protocol.errors import BudgetExceeded as ProtocolBudgetExceeded
@@ -218,7 +219,7 @@ from gateway.admin_api import (
 from gateway.settings_api import create_settings_router, instance_settings, prompt_memory_settings
 from gateway import config_api
 from gateway.activity_api import create_activity_router
-from gateway import problem_reports
+from gateway import problem_reports, quarantine_alert
 from gateway import category_presets
 from gateway.category_api import create_category_router
 from gateway.setup_api import build_setup_api_router
@@ -1481,6 +1482,14 @@ def _video_allow_untracked_ids() -> bool:
     return bool(_videos().get("allow_untracked_ids", False))
 
 
+def _video_max_shots() -> int:
+    return int(_videos().get("max_shots", 12))
+
+
+def _video_max_state_ledger_chars() -> int:
+    return int(_videos().get("max_state_ledger_chars", 8000))
+
+
 def _video_chain_segment_seconds() -> float:
     return float(_videos().get("chain_segment_seconds", 8))
 
@@ -1522,16 +1531,6 @@ admin_cfg = config.get("admin", {}) or {}
 
 # Health
 HEALTH_CHECK_TIMEOUT = 5
-
-# Vision model detection patterns (case-insensitive)
-VISION_MODEL_PATTERNS = [
-    "vl",      # Qwen-VL, Qwen2-VL, Qwen3-VL
-    "vision",  # generic
-    "pixtral", # Mistral vision
-    "llava",   # LLaVA models
-    "cogvlm",  # CogVLM
-    "internvl",# InternVL
-]
 
 
 # =============================================================================
@@ -1821,23 +1820,6 @@ def _publish_runtime_config(new_cfg: dict[str, Any], *, registry_problem: Mappin
     )
     return updates
 
-
-def is_vision_model(model_name: str) -> bool:
-    """Detect if a model supports vision based on naming patterns."""
-    if not model_name:
-        return False
-    name_lower = model_name.lower()
-    # Check for common vision model patterns
-    for pattern in VISION_MODEL_PATTERNS:
-        # Match pattern as word boundary (e.g., "vl" in "Qwen3-VL" but not in "evolve")
-        # Check if pattern appears after a separator or at start/end
-        if f"-{pattern}" in name_lower or f"_{pattern}" in name_lower:
-            return True
-        if name_lower.startswith(pattern) or name_lower.endswith(pattern):
-            return True
-        if f"-{pattern}-" in name_lower or f"_{pattern}_" in name_lower:
-            return True
-    return False
 
 # TTS endpoints - route to TTS backend
 TTS_PATHS = [
@@ -2835,6 +2817,7 @@ ADMIN_SESSION_SIGNING_KEY = (
 ADMIN_STORE = AdminSQLiteStore(ADMIN_DB_PATH)
 # The protocol description loader reads the owner's stored descriptions from this same database.
 from gateway import protocol_description_store as _protocol_description_store
+from gateway.engine_protocol import description as protocol_description
 _protocol_description_store.use_path(lambda: ADMIN_STORE.path)
 configure_retention_fact_capture(lambda: (
     ADMIN_STORE.get_service_registry() or {},
@@ -3616,19 +3599,7 @@ def image_edit_default_model() -> str:
     return required_text_setting(_images_group("edits"), "default_workflow", "images.edits.default_workflow")
 
 
-OPERATION_COMPATIBLE_CATEGORIES = {
-    "chat": {"chat", "unknown"},
-    "completions": {"chat", "unknown"},
-    "embeddings": {"embeddings", "unknown"},
-    "speech": {"speech", "unknown"},
-    "transcriptions": {"transcriptions", "unknown"},
-    "translations": {"transcriptions", "translations", "unknown"},
-    "images": {"images", "unknown"},
-    "image_edits": {"images", "unknown"},
-    # `video` is an OpenAI family named in registry/openai_model_families.yml.
-    # Local Wan/LTX names without an OpenAI category fall through as "unknown".
-    "videos": {domain_rows.VIDEO, "unknown"},
-}
+OPERATION_COMPATIBLE_CATEGORIES = openai_model_families.operation_categories()
 OPENAI_PUBLIC_MODEL_OWNERS = {"openai", "openai-internal", "system"}
 
 
@@ -8537,6 +8508,14 @@ def _record_asset_owner(asset_id: str, owner_key_hash: str | None) -> None:
     _write_asset_metadata(asset_id, metadata)
 
 
+def _grant_asset_to_app(asset_id: str, app_id: str) -> None:
+    """Let one more App read a stored asset. The route that calls this has checked that the person holds both."""
+    with prompt_metadata_migration.CACHE_MUTATION_LOCK:
+        if asset_cache_path(asset_id) is None:
+            raise PublicFailure("asset_not_found", 404, asset_id=asset_id)
+        _record_asset_owner(asset_id, f"app:{app_id}")
+
+
 def _asset_access_allowed(asset_id: str, auth_context: AuthContext | None) -> bool:
     owners_raw = _read_asset_metadata(asset_id).get("owner_key_hashes") or []
     owners = {str(owner) for owner in owners_raw if isinstance(owner, str)}
@@ -10939,8 +10918,7 @@ async def proxy_graph_image_variations_request(
         model = _image_variations_default_workflow() if model_resolution.is_openai_alias else requested_model
     else:
         model = _image_variations_default_workflow()
-    if not (model.endswith("-edit") or model.endswith("-inpaint")):
-        model = f"{model}-edit"
+    model = _select_variations_workflow(model)
     if receipt is not None:
         receipt.requested_model = requested_model or None
     _record_image_input(receipt, "model")
@@ -11017,13 +10995,6 @@ _video_progress_lock = asyncio.Lock()
 
 # Garbage-collect entries older than this many seconds (default 6h).
 _VIDEO_PROGRESS_TTL = 6 * 3600
-
-# Heuristic sampler-node class identifiers. We treat anything containing
-# "Sampler" or "KSampler" in the node class as the sampling phase.
-_SAMPLER_HINT_SUBSTRINGS = ("sampler", "ksampler")
-# VAE decode / save / output nodes => post-sampling.
-_DECODE_HINT_SUBSTRINGS = ("vaedecode", "savevideo", "videocombine", "save_video", "save")
-
 
 def _known_graph_node(workflow: dict | None, node_id: Any) -> str | None:
     """The engine's node id when it names a node of the graph the gateway submitted; otherwise None.
@@ -11158,13 +11129,14 @@ def _hydrate_video_job_records() -> int:
     return len(loaded)
 
 
-def _classify_phase(node_class: str) -> str:
-    nc = (node_class or "").lower()
-    if any(s in nc for s in _SAMPLER_HINT_SUBSTRINGS):
-        return "sampling"
-    if any(s in nc for s in _DECODE_HINT_SUBSTRINGS):
-        return "decoding"
-    return "encoding"
+def _classify_phase(node_class: str, node: Mapping[str, Any] | None = None) -> str:
+    """A node's progress phase: its own ``_meta.azizam_phase`` mark, else the adapter's words found in its class name."""
+    words = protocol_description.shipped_progress_phases(DERIVED._GRAPH_BINDING)
+    marked = str(((node or {}).get("_meta") or {}).get("azizam_phase") or "")
+    if marked == "encoding" or marked in words:
+        return marked
+    name = (node_class or "").lower()
+    return next((phase for phase, hints in words.items() if any(hint in name for hint in hints)), "encoding")
 
 
 def _phase_percent(phase: str, sampler_frac: float) -> int:
@@ -11332,7 +11304,7 @@ async def _record_event(event: dict) -> None:
                 pass
             else:
                 node_class = _node_class_from_workflow(wf, str(node_id))
-                phase = _classify_phase(node_class)
+                phase = _classify_phase(node_class, (wf or {}).get(str(node_id)))
                 entry["node"] = str(node_id)
                 entry["node_class"] = node_class or None
                 entry["phase"] = phase
@@ -11347,7 +11319,7 @@ async def _record_event(event: dict) -> None:
             maxv = int(data.get("max") or 0)
             node_id = _known_graph_node(wf, data.get("node")) or str(entry.get("node") or "")
             node_class = _node_class_from_workflow(wf, node_id) or entry.get("node_class") or ""
-            phase = _classify_phase(node_class) if node_class else entry.get("phase", "sampling")
+            phase = _classify_phase(node_class, (wf or {}).get(node_id)) if node_class else entry.get("phase", "sampling")
             entry["node"] = node_id or entry.get("node")
             entry["node_class"] = node_class or entry.get("node_class")
             entry["phase"] = phase
@@ -11369,13 +11341,13 @@ async def _record_event(event: dict) -> None:
                 frac = (v / m) if m > 0 else 0.0
                 node_class = _node_class_from_workflow(wf, str(node_id))
                 # Prefer sampler nodes when present; else keep best by frac.
-                weight = (1 if any(s in node_class for s in _SAMPLER_HINT_SUBSTRINGS) else 0)
+                weight = (1 if _classify_phase(node_class, (wf or {}).get(str(node_id))) == "sampling" else 0)
                 key = (weight, frac)
                 if best is None or key > best[0]:
                     best = (key, int(v), int(m), str(node_id), node_class)
             if best is not None:
                 _, v_i, m_i, node_id, node_class = best
-                phase = _classify_phase(node_class)
+                phase = _classify_phase(node_class, (wf or {}).get(node_id))
                 entry["node"] = node_id
                 entry["node_class"] = node_class or None
                 entry["phase"] = phase
@@ -12159,8 +12131,9 @@ async def _resolve_input_reference(
             # data:image/jpeg;base64,...
             if "image/" in header:
                 mime = header.split("image/", 1)[1].split(";", 1)[0].strip().lower()
-                if mime in ("jpeg", "jpg", "png", "webp", "gif"):
-                    ext = "jpg" if mime == "jpeg" else mime
+                named = asset_types.stored_suffix(domain_rows.IMAGE, f"image/{mime}") or asset_types.suffix_for_media_type(f"image/{mime}")
+                if named != ".bin":
+                    ext = named[1:]
         except _InputReferenceError:
             raise
         except Exception as e:
@@ -12423,9 +12396,13 @@ async def _resolve_video_workflow_asset(
         data, name = await _resolve_input_reference(value, auth_context, request=request, holder=holder, accepts=accepts)
     except _InputReferenceError as exc:
         raise _VideoAssetError(f"{param}: {exc}", param=param, echoes_input=True) from exc
-    suffix = Path(name).suffix.lower()
-    mime = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif"}.get(suffix, "image/png")
-    return data, name, mime
+    return data, name, _reference_picture_type(name, data)
+
+
+def _reference_picture_type(name: str, data: bytes) -> str:
+    """A reference picture's media type: what its name says when that is a picture type, else what its bytes are."""
+    named = asset_types.media_type_for_suffix(Path(name).suffix)
+    return named if named.startswith("image/") else media_inputs.measure(data).media_type
 
 
 async def _resolve_video_workflow_assets(
@@ -13491,10 +13468,6 @@ async def _proxy_graph_video_create(
 # the persisted record work as for any other video. A failure fails the whole
 # job; the error names the segment that failed and how many were finished.
 
-_CHAIN_MAX_SHOTS = 12
-_CHAIN_MAX_TEXT = 8000
-
-
 def _chain_workflow_for(requested_model: Any) -> tuple[str | None, dict | None]:
     """Return (name, cfg) of the chain workflow a model name leads to, if any.
 
@@ -13635,9 +13608,9 @@ def _parse_chain_options(body: Mapping[str, Any], engine: video_extend.ChainEngi
     options: dict[str, Any] = {}
     ledger = block.get("state_ledger")
     if ledger is not None:
-        if not isinstance(ledger, str) or len(ledger) > _CHAIN_MAX_TEXT:
+        if not isinstance(ledger, str) or len(ledger) > _video_max_state_ledger_chars():
             raise video_extend.PlanError(
-                f"state_ledger must be text of at most {_CHAIN_MAX_TEXT} characters",
+                f"state_ledger must be text of at most {_video_max_state_ledger_chars()} characters",
                 code="invalid_value", param="state_ledger",
             )
         options["state_ledger"] = ledger
@@ -13668,9 +13641,9 @@ def _parse_chain_shots(body: Mapping[str, Any], *, default_seconds: float, min_s
         value = default_seconds if seconds is None else _chain_number(
             seconds, param="seconds", minimum=min_seconds)
         return [(prompt.strip(), value)]
-    if not isinstance(shots, list) or not shots or len(shots) > _CHAIN_MAX_SHOTS:
+    if not isinstance(shots, list) or not shots or len(shots) > _video_max_shots():
         raise video_extend.PlanError(
-            f"shots must be a list of 1 to {_CHAIN_MAX_SHOTS} {{prompt, seconds}} objects",
+            f"shots must be a list of 1 to {_video_max_shots()} {{prompt, seconds}} objects",
             code="invalid_shots", param="shots")
     out: list[tuple[str, float]] = []
     for index, shot in enumerate(shots):
@@ -15202,9 +15175,16 @@ async def _serve(app: FastAPI):
     status_endpoint.open_snapshot(_build_status_snapshot)
     status_endpoint.start_backend_samples(lambda: config)
 
+    # A store that came up empty because its file was damaged is told to the operator, not only to the log.
+    damage_alert_task = asyncio.create_task(quarantine_alert.report(
+        (path.parent for path in (ADMIN_STORE.path, media_jobs.DB_PATH, receipt_store.DB_PATH, responses_store.DB_PATH,
+                                  metrics_store.DB_PATH)), PROBLEM_REPORTS))
+
     async with _media_staging_maintenance(IMAGE_CACHE_DIR):
         yield
 
+    damage_alert_task.cancel()
+    await asyncio.gather(damage_alert_task, return_exceptions=True)
     await SUBSCRIPTIONS.close()
     await status_endpoint.stop_snapshot()
     await status_endpoint.stop_backend_samples()
@@ -17147,6 +17127,7 @@ app.include_router(
         signed_url_builder=lambda request, asset_id, mode: build_signed_asset_url(request, asset_id, mode),
         asset_deleter=_LIBRARY_ASSET_DELETER,
         make_runtime=_SESSION_MAKE_RUNTIME,
+        asset_granter=_grant_asset_to_app,
         asset_storage_provider=lambda: me_media.create_storage_snapshot_provider(IMAGE_CACHE_DIR)(),
         **_PERSON_LIBRARY,
     )
@@ -17501,6 +17482,21 @@ PROBLEM_REPORTS = problem_reports.ProblemReports(
 )
 
 
+def _mcp_declared_jobs(_request: Request, auth: Any) -> list[dict[str, Any]]:
+    """The declared job operations this caller can see, with each one's models and file inputs, from the records."""
+    if not isinstance(auth, AuthContext):
+        return []
+    return _declared_job_offers([auth], ADMIN_STORE.get_service_registry())
+
+
+def _declared_job_offers(auths: Iterable[AuthContext], registry: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The declared jobs any of these callers may run. It judges the facts the job route judges: operation, model, engine."""
+    auths = list(auths)
+    return declared_operation_job.offers(registry, allowed=lambda engine_id, model, operation: any(
+        discovery_allows(auth.identity, make_policy_request(intent=operation, model=model, backend=engine_id))
+        for auth in auths))
+
+
 def _mcp_problem_caller(auth: Any) -> problem_reports.Caller:
     identity = getattr(auth, "identity", None)
     return problem_reports.Caller(
@@ -17536,6 +17532,7 @@ def _mount_mcp(app: FastAPI) -> None:
             owner_visible=_mcp_stt_measurement_visible,
             catalog=_mcp_catalog,
             availability=_mcp_availability,
+            declared_jobs=_mcp_declared_jobs,
             aliases=lambda: _gateway_aliases_provider(),
             visible=lambda _request, auth, entry: isinstance(auth, AuthContext) and _category_entry_visible(auth, entry),
             store_asset=_mcp_store_asset,
@@ -17678,14 +17675,17 @@ def _remote_decision_models(
             providers.require_remote_allowed(auth.identity, provider)
         except providers.ProviderError:
             continue
-        for model in decision_provider_execution.catalog_models(provider):
+        for model, record in decision_provider_execution.catalog_rows(provider).items():
             cap = decision_provider_execution.capability_for(provider, model)
             if _capability_for_access(cap, auth, registry=registry).policy_available is False:
                 continue
+            limit = record.get("max_state_tokens")
             rows.append(decisions_api.DecisionModel(
                 id=model, root=model.partition("/")[2], backend=provider.id,
                 backend_kind="provider", cost_class=provider.cost_class, remote=True,
                 available=provider.configured, reason=None if provider.configured else "provider_key_missing",
+                release_date=record.get("release_date"),
+                limits={**decisions_api.DEFAULT_LIMITS, **({"max_state_tokens": limit} if limit else {})},
                 capabilities={"calibrated": True},
             ))
     return rows
@@ -19642,7 +19642,8 @@ async def _user_models_catalog_payload(request: Request) -> dict[str, Any]:
     )
     account_plan = (user_snapshot.get("user") or {}).get("access_plan")
     if not auth_contexts:
-        return {**build_models_catalog(alias_views={}, capabilities=[]), "access_plan": account_plan}
+        return {**build_models_catalog(alias_views={}, capabilities=[]), "access_plan": account_plan,
+                **({"jobs": []} if scope == "try" else {})}
 
     def load_catalog_inputs() -> tuple[dict[str, Any], Mapping[str, Any], list[list[Any]]]:
         activity = build_user_activity_snapshot(
@@ -19721,6 +19722,10 @@ async def _user_models_catalog_payload(request: Request) -> dict[str, Any]:
     catalog = await asyncio.to_thread(_with_model_route_member_catalog, catalog, route_views, snapshot)
     # Try labels the account plan that produced this list, including no assignment.
     catalog["access_plan"] = account_plan
+    if scope == "try":
+        # The jobs engines declare, as the browser offers them. They run with the Try key, so its App's plan decides.
+        catalog["jobs"] = await asyncio.to_thread(
+            lambda: declared_operation_job.catalog_jobs(_declared_job_offers(auth_contexts, ADMIN_STORE.get_service_registry())))
     # The browser has a session, not a public API key. Carry the configured
     # voice contract on each already-authorized speech row so it can choose
     # a voice before creating its temporary Try key.
@@ -19810,6 +19815,8 @@ def _catalog_model_metadata(
         llm_names = litellm_known_model_names(service_records)
     except Exception:  # noqa: BLE001
         llm_names = frozenset()
+    # As in `/v1/models`: a model that runs a declared job is a language model only when its engine says so.
+    llm_names -= {model for _engine, model, _operation in declared_operation_job.declared(service_records)}
     origins = {name: model_metadata.ORIGIN_LLM_CATALOG for name in llm_names}
     origins.update({
         str(capability.model): model_metadata.ORIGIN_DECISION
@@ -22643,17 +22650,10 @@ async def audio_translations(request: Request):
 # ---------------------------------------------------------------------------
 
 _RERANK_POLICY_PATH = "/v1/rerank"
-# Same policy as the route record in registry/protocol_frontends.yml. A populated admin.db owns its own
-# route list and does not gain new seed routes, so without this fallback rerank would be open to every
-# valid key (even one whose profile allows chat only) until an operator edits the DB.
-_RERANK_DEFAULT_POLICY: dict[str, Any] = {
-    "protocol": "openai.rerank",
-    "intent": "text.embeddings",
-    "backend": "rerank",
-    "capability_exposure": "default",
-    "capability_trust_tier": "stable",
-    "capability_resource_tier": "interactive",
-}
+# The policy of the shipped route row. A populated admin.db owns its own route list and does not gain new seed
+# routes, so without this fallback rerank would be open to every valid key (even one whose profile allows chat only)
+# until an operator edits the DB.
+_RERANK_DEFAULT_POLICY: dict[str, Any] = domain_rows.route_runtime_policy(_RERANK_POLICY_PATH)
 
 
 def _rerank_error(
@@ -22785,7 +22785,7 @@ async def rerank_root(request: Request):
 # Realtime: WebSocket relay to the sibling Realtime service (gateway/realtime_proxy.py)
 # ---------------------------------------------------------------------------
 
-_REALTIME_SERVICE_ID = "realtime"
+_REALTIME_CAPABILITY = "realtime"
 # A Realtime session listens, thinks and speaks, so a key needs all three routes the service calls.
 _REALTIME_POLICY_PATHS = ("/v1/audio/transcriptions", "/v1/chat/completions", "/v1/audio/speech")
 
@@ -22815,6 +22815,20 @@ def _realtime_policy_denial(auth_context: AuthContext) -> Response | None:
     return None
 
 
+def _realtime_service_id() -> str:
+    """The service that serves Realtime sessions: by what it declares, so it works under any name. The first by
+    priority of the enabled, addressed ones; release data names the id used when none declares it."""
+    declared = sorted(
+        (int(cfg.get("priority") or 100), service_id)
+        for service_id, cfg in (config.get("backends") or {}).items()
+        if _REALTIME_CAPABILITY in (cfg.get("capabilities") or ())
+        and cfg.get("host") and cfg.get("port") and bool_from_config(cfg.get("enabled"), True)
+    )
+    if declared:
+        return declared[0][1]
+    return model_metadata.SERVICE_CAPABILITY_METADATA.undeclared_services.get(_REALTIME_CAPABILITY, "")
+
+
 async def _handle_realtime(websocket: WebSocket) -> None:
     offered = [p.strip() for p in websocket.headers.get("sec-websocket-protocol", "").split(",") if p.strip()]
     subprotocol_key = realtime_proxy.key_from_subprotocols(offered)
@@ -22832,7 +22846,8 @@ async def _handle_realtime(websocket: WebSocket) -> None:
     if denied is not None:
         return await _deny_realtime(websocket, denied)
 
-    service = (config.get("backends") or {}).get(_REALTIME_SERVICE_ID)
+    service_id = _realtime_service_id()
+    service = (config.get("backends") or {}).get(service_id)
     if (not service or not service.get("port") or not service.get("host")
             or not bool_from_config(service.get("enabled"), True) or not service_registry.engine_base_address(service)):
         return await _deny_realtime(websocket, _tts_error("Realtime is not configured on this gateway.", 503, "realtime_not_configured"))
@@ -22846,7 +22861,7 @@ async def _handle_realtime(websocket: WebSocket) -> None:
         return await _deny_realtime(websocket, _protocol_failure(error))
     admission = _dispatch_admission_response(
         f"{domain_rows.AUDIO_PREFIX}realtime", auth_context=auth_context, resource_class=domain_rows.AUDIO,
-        service_id=_REALTIME_SERVICE_ID, service_available=True,
+        service_id=service_id, service_available=True,
     )
     if admission is not None:
         return await _deny_realtime(websocket, admission)
@@ -22854,12 +22869,12 @@ async def _handle_realtime(websocket: WebSocket) -> None:
     # Accept before starting the service: the server drops a handshake left open
     # for 10 s, and a cold start takes longer. Later failures are Realtime error events.
     await websocket.accept(subprotocol=realtime_proxy.accepted_subprotocol(offered))
-    not_ready = await _ensure_speech_service_ready(_REALTIME_SERVICE_ID, label="Realtime service")
+    not_ready = await _ensure_speech_service_ready(service_id, label="Realtime service")
     if not_ready is not None:
         return await _fail_open_realtime(
             websocket, "The Realtime service could not be started.", _readiness_refusal(not_ready)[0])
     try:
-        _require_egress_lease(_REALTIME_SERVICE_ID)
+        _require_egress_lease(service_id)
     except TransitionUnavailable as refused:
         return await _fail_open_realtime(websocket, "The Realtime service is not admitting sessions.", _transition_error_code(refused))
     url = realtime_proxy.upstream_url(str(service["host"]), int(service["port"]), dict(websocket.query_params))
@@ -24110,9 +24125,21 @@ def _apply_manifest_route_inputs(
     ).request
 
 
+def _declared_edit_variant(field: str, name: str) -> str | None:
+    """The public name of the edit-intent record that declares itself the ``field`` workflow of ``name``."""
+    intent = _image_admission_intent("images.edit")
+    found = declared_variant((record.manifest for record in GATEWAY_WORKFLOW_REGISTRY.records()
+                              if record.manifest.get("intent") == intent), field, name)
+    return compatibility_name(found) if found is not None else None
+
+
 def _prefer_inpaint_workflow_for_mask(model: str) -> str:
+    """The mask variant of ``model``: the one declared for it, else its ``-inpaint`` sibling."""
     if model.endswith("-inpaint"):
         return model
+    declared = _declared_edit_variant("inpaint_of", model)
+    if declared is not None:
+        return declared
     base = model.removesuffix("-edit")
     candidate = f"{base}-inpaint"
     return candidate if load_graph_workflow(candidate, intent=_image_admission_intent("images.edit")) else model
@@ -24138,16 +24165,38 @@ def _select_edit_workflow(model: str, *, image_count: int, has_mask: bool) -> st
         direct_roles = _image_graph_roles(
             _find_image_manifest(edit_intent, selected), direct_meta, direct_workflow or {}, selected)
         if not (direct_roles.get("image_node") or direct_roles.get("image_nodes")):
-            selected = f"{selected}-edit"
+            selected = _declared_edit_variant("edit_of", selected) or f"{selected}-edit"
+    elif (declared := _declared_edit_variant("edit_of", selected)) is not None and load_graph_workflow(
+            selected, intent=_image_admission_intent("images.edit")) is None:
+        selected = declared
 
     # A mask needs the mask-bound variant, which takes precedence over the
     # reference-pair workflow because the inpaint graph has one source slot.
     if has_mask:
-        return _prefer_inpaint_workflow_for_mask(selected)
+        # A mask workflow declared for the name the request sent wins over one for the edit workflow it reads as.
+        return _declared_edit_variant("inpaint_of", model) or _prefer_inpaint_workflow_for_mask(selected)
 
     if image_count > 1 and multiref_default and selected == image_edit_default_model():
         return multiref_default
     return selected
+
+
+def _select_variations_workflow(model: str) -> str:
+    """The edit workflow a variations request runs: the declared one, else the ``-edit`` sibling, else ``model`` itself
+    when it is already a workflow that takes a picture."""
+    declared = _declared_edit_variant("edit_of", model)
+    if declared is not None:
+        return declared
+    if model.endswith("-edit") or model.endswith("-inpaint"):
+        return model
+    intent = _image_admission_intent("images.edit")
+    if load_graph_workflow(f"{model}-edit", intent=intent) is None:
+        direct = load_graph_workflow(model, intent=intent)
+        if direct is not None:
+            roles = _image_graph_roles(_find_image_manifest(intent, model), direct.get("_meta", {}), direct, model)
+            if roles.get("image_node") or roles.get("image_nodes"):
+                return model
+    return f"{model}-edit"
 
 
 def _attach_image_manifest_if_available(
@@ -28113,7 +28162,9 @@ async def _submit_declared_operation_job(*, request: Request, payload: Mapping[s
         intent=intent, backend=target.engine_id, request_id=request_id, parent_request_id=request_id, job_id=job_id,
         app_id=caller.app_id if caller else None, owner_key_hash=_asset_owner_key(auth_context),
         api_key_name=caller.name if caller else None, app_profile=plan_ref(caller),
-        metadata={"mode": declared_operation_job.MODE, "model": str(model), **remote_metadata})
+        metadata={"mode": declared_operation_job.MODE, "model": str(model), **remote_metadata,
+                  # The Library says what each result was made from.
+                  **({"sources": [ref.id for ref in bound.refs.values()]} if bound is not None and bound.refs else {})})
     try:
         created = media_jobs.create(job, input_data=dict(body), path=media_jobs.DB_PATH)
     except BaseException:
@@ -28163,7 +28214,8 @@ async def _submit_declared_operation_job(*, request: Request, payload: Mapping[s
             canceled = (isinstance(exc, (asyncio.CancelledError, media_jobs.CancellationPending))
                         or bool(remote_options and isinstance(exc, ProtocolError) and exc.code == 'protocol_dispatch_refused'))
             media_jobs.update_status(job_id, media_jobs.STATUS_CANCELED if canceled else media_jobs.STATUS_FAILED,
-                                     error=None if canceled else "The engine job failed", path=media_jobs.DB_PATH,
+                                     error=None if canceled else _public_protocol_advice(exc) or "The engine job failed",
+                                     path=media_jobs.DB_PATH,
                                      **({'metadata_patch': {'remote_end_reason': 'remote_operation_cancelled'}}
                                         if canceled and remote_options else {}))
             await receipt_owner.settle(asyncio.CancelledError() if canceled else exc)
@@ -28516,9 +28568,15 @@ def _mesh_job_content(job: Mapping[str, Any]) -> Response:
     return FileResponse(path, media_type=mesh_api.MESH_MEDIA_TYPE, headers={"x-asset-id": str(asset_id)})
 
 
-def _declared_operation_job_content(job: Mapping[str, Any]) -> Response:
-    """A finished declared-operation job's content is the one file the engine returned, in its own media type."""
-    asset = next((a for a in job.get("assets") or [] if isinstance(a, Mapping) and a.get("asset_id")), None)
+def _declared_operation_job_content(job: Mapping[str, Any], request: Request) -> Response:
+    """A finished declared-operation job's content is the one file the engine returned, in its own media type; with
+    several files it is a list of signed handles in the engine's order, each with the name the engine gave it."""
+    assets = [a for a in job.get("assets") or [] if isinstance(a, Mapping) and a.get("asset_id")]
+    if len(assets) > 1:
+        data = [{**{k: a[k] for k in ("asset_id", "name", "media_type", "size_bytes") if a.get(k) is not None},
+                 "url": (url := build_signed_asset_url(request, a["asset_id"])), "content_url": url} for a in assets]
+        return JSONResponse({"object": "list", "job_id": job.get("job_id"), "data": data})
+    asset = assets[0] if assets else None
     path = asset_cache_path(str(asset["asset_id"])) if asset else None
     if path is None:
         return JSONResponse({"error": {"message": "media job has no result file", "type": "api_error",
@@ -28625,7 +28683,7 @@ async def gateway_media_job_content(job_id: str, request: Request):
     if intent == mesh_api.MESH_INTENT:
         return _mesh_job_content(job)  # the plan was checked above, with the other kinds
     if (job.get("metadata") or {}).get("mode") == declared_operation_job.MODE:
-        return _declared_operation_job_content(job)
+        return _declared_operation_job_content(job, request)
     if intent == domain_rows.IMAGE_GENERATE:
         payload = _openai_image_payload_from_media_job(job)
         missing_message = "media job has no image assets"
@@ -28778,35 +28836,36 @@ ASSETS_CREATE_OPENAPI = {
     "requestBody": {"required": True, "content": {"multipart/form-data": {"schema": {
         "type": "object", "required": ["file"],
         "properties": {"file": {"type": "string", "format": "binary",
-                                "description": "One image. Its type is read from its bytes. The size limit is the media input limit "
+                                "description": "One image or audio file. Its type is read from its bytes. The size limit is the media input limit "
                                                "(AZIZAM_MEDIA_FETCH_MAX_BYTES), not the JSON body limit."}}}}}},
     "responses": {
-        "200": {"description": "The image is stored. Send its id as chat image_url.url instead of the image.",
+        "200": {"description": "The file is stored. Send an image's id as chat image_url.url instead of the image; "
+                               "give either id to a media job that takes a Library file.",
                 "content": {"application/json": {"schema": {
                     "type": "object", "required": ["id", "object", "media_type", "size_bytes"],
                     "properties": {"id": {"type": "string"}, "object": {"type": "string", "enum": ["gateway.asset"]},
                                    "media_type": {"type": "string"}, "size_bytes": {"type": "integer"}}}}}},
-        "400": {"description": "No file, an empty file, or a file that is not an image."},
+        "400": {"description": "No file, an empty file, or a file that is not an image or audio."},
         "413": {"description": "file_too_large: the image is over the media input limit."}}}
 
 
 async def assets_create(request: Request):
-    """Store one image for the caller and return its id, so a large picture need not ride in a JSON body."""
+    """Store one image or audio file for the caller and return its id, so it need not ride in a JSON body."""
     auth_context = await asyncio.to_thread(authenticate_request, request, "/v1/assets")
     if isinstance(auth_context, Response):
         return auth_context
     try:
         form = await request_forms.read_form(request)
     except Exception:  # noqa: BLE001 - a body that is not multipart is the caller's mistake
-        return openai_error_response("Send the image as one multipart/form-data file part named 'file'.",
+        return openai_error_response("Send the file as one multipart/form-data file part named 'file'.",
                                      status_code=400, param="file", code="missing_file")
     upload = form.get("file")
     if upload is None or not hasattr(upload, "read"):
-        return openai_error_response("Send the image as one multipart/form-data file part named 'file'.",
+        return openai_error_response("Send the file as one multipart/form-data file part named 'file'.",
                                      status_code=400, param="file", code="missing_file")
     limit = media_fetch.max_bytes()
     if (getattr(upload, "size", None) or 0) > limit:
-        return openai_error_response(f"The image is larger than the {limit}-byte media input limit.",
+        return openai_error_response(f"The file is larger than the {limit}-byte media input limit.",
                                      status_code=413, param="file", code="file_too_large")
     data = await upload.read()
     return await asyncio.to_thread(_store_uploaded_image, data, auth_context)
@@ -28814,17 +28873,18 @@ async def assets_create(request: Request):
 
 def _store_uploaded_image(data: bytes, auth_context: AuthContext) -> Response:
     if not data:
-        return openai_error_response("The image is empty.", status_code=400, param="file", code="invalid_image")
+        return openai_error_response("The file is empty.", status_code=400, param="file", code="invalid_image")
     if len(data) > media_fetch.max_bytes():
-        return openai_error_response(f"The image is larger than the {media_fetch.max_bytes()}-byte media input limit.",
+        return openai_error_response(f"The file is larger than the {media_fetch.max_bytes()}-byte media input limit.",
                                      status_code=413, param="file", code="file_too_large")
     measured = media_inputs.measure(data)
-    if not measured.media_type.startswith("image/"):
-        return openai_error_response("The file is not an image this gateway can read.",
+    if not media_inputs.accepted(measured.media_type, ("image/*", "audio/*")):
+        return openai_error_response("The file is not an image or audio this gateway can read.",
                                      status_code=400, param="file", code="invalid_image_format")
     try:
         # An uploaded input is not a creation: it has no maker and keeps no prompt.
-        asset_id = store_asset_bytes(data, kind="img", suffix=measured.suffix, owner_key_hash=_asset_owner_key(auth_context),
+        asset_id = store_asset_bytes(data, kind=asset_types.asset_prefix_for_media_type(measured.media_type),
+                                     suffix=measured.suffix, owner_key_hash=_asset_owner_key(auth_context),
                                      maker_person_id=None, keep_prompt=False)
     except media_metadata.MediaMetadataError:
         return openai_error_response(client_errors.CODE_REASONS["invalid_image"], status_code=400, param="file", code="invalid_image")
@@ -28856,13 +28916,21 @@ def _delete_owned_asset(asset_id: str, auth_context: AuthContext) -> Response:
         return not_found
     identity = auth_context.identity
     app_id = getattr(identity, "app_id", None)
+    person_id = getattr(identity, "person_id", None)
+    owner_keys = set(_asset_read_owner_keys(auth_context))
+    # A person's own key: they may have given the item to their Try app, and a delete by them takes it from there too.
+    # A service App's key is not its accountable person, so it releases only what that App holds.
+    from gateway.user_runtime import find_user_try_app
+    try_app = find_user_try_app(person_id, path=ADMIN_STORE.path) if person_id else None
+    if try_app is not None:
+        owner_keys.add(f"app:{try_app['id']}")
     removed = me_media.remove_asset(
-        asset_id, person_id=getattr(identity, "person_id", None),
+        asset_id, person_id=person_id,
         actor_kind="app" if app_id else "api_key",
         actor_id=app_id or getattr(identity, "credential_id", None) or getattr(identity, "key_hash", None),
         actor_label=getattr(identity, "name", None), job_id=None,
         asset_deleter=_LIBRARY_ASSET_DELETER, admin_db_path=ADMIN_STORE.path, prompt_memory_path=media_jobs.DB_PATH,
-        owner_keys=_asset_read_owner_keys(auth_context),
+        owner_keys=owner_keys,
     )
     return JSONResponse({"id": asset_id, "object": "gateway.asset", "deleted": True, "physical_removed": removed})
 
@@ -30431,6 +30499,8 @@ class _DeploymentVideoHooks(frontend_wire_shapes.VideoHooks):
 
 
 frontend_wire_shapes.VIDEO_HOOKS = _DeploymentVideoHooks()
+metrics_store.owner_retention = lambda: runtime().config.get("metrics") or {}
+frontend_shape_base.OWNER_MEDIA_JOBS["media_jobs"] = lambda: (runtime().config.get("images") or {}).get("media_jobs") or {}
 frontend_wire_shapes.DEFAULT_WORKFLOWS[frontend_wire_shapes.OpenAIVideoCreate.shape_id] = lambda: _video_default_workflow()
 
 frontend_wire_shapes.ASSET_URLS.update({
@@ -32933,8 +33003,8 @@ async def list_models(request: Request):
         protocol_models = await _protocol_models_payload(auth_context)
     except ProtocolError as error:
         return _protocol_failure(error)
-    protocol_models = _with_declared_operations(
-        protocol_models, await asyncio.to_thread(lambda: declared_operation_job.model_rows(ADMIN_STORE.get_service_registry())))
+    declared_rows = await asyncio.to_thread(lambda: declared_operation_job.model_rows(ADMIN_STORE.get_service_registry()))
+    protocol_models = _with_declared_operations(protocol_models, declared_rows)
     if protocol_models:
         upstream_payload["data"] = [*(upstream_payload.get("data") or []), *protocol_models]
 
@@ -32955,7 +33025,9 @@ async def list_models(request: Request):
         )
     ]
 
-    llm_catalog_ids = {item.get("id") for item in data if isinstance(item, dict) and item.get("id")}
+    # A model that runs a declared job is a language model only when its engine says so, never by default.
+    llm_catalog_ids = ({item.get("id") for item in data if isinstance(item, dict) and item.get("id")}
+                       - {row["id"] for row in declared_rows})
     workflow_entries = [entry for entry in _build_workflow_model_entries()
                         if not _closed_workflow_reason(entry.get("azizam_workflow_id"))]
     existing_ids = {item.get("id") for item in data if isinstance(item, dict)}
@@ -33527,6 +33599,8 @@ async def _forward_chat_completions(
         parent_request_id=parent_request_id,
         read_timeout=upstream_read_timeout(),
     )
+    if getattr(getattr(request, "state", None), "thinking_not_requested", False):
+        loopback_request.headers[_THINKING_NOT_REQUESTED_HEADER] = "1"
     client = engine_egress.async_client(timeout=loopback_request.timeout)
     if stream:
         # The caller owns the client only once it is returned.
@@ -34031,12 +34105,13 @@ async def anthropic_messages(request: Request):
         return _anthropic_error_response("Invalid JSON body", status_code=400)
 
     try:
-        canonical = anthropic_protocol.messages_request_to_canonical(body)
+        canonical = anthropic_protocol.messages_request_to_canonical(body, reasoning=config.get("reasoning"))
     except anthropic_protocol.AnthropicTranslationError as e:
         return _anthropic_error_response(
             str(e), status_code=e.http_status, error_type=e.error_type
         )
 
+    request.state.thinking_not_requested = anthropic_protocol.thinking_off(body)
     decision = _protocol_policy_decision(
         auth_context,
         protocol="anthropic.messages",
@@ -34370,6 +34445,34 @@ async def _ollama_model_catalog_summaries(
     return filtered
 
 
+async def _with_model_metadata(summary: dict[str, Any]) -> dict[str, Any]:
+    """The summary with the metadata fields `/v1/models` gives the same model.
+
+    An alias is typed by its target, and `current` by the model it would serve,
+    as in the list. Its context window is left as the catalog summary has it.
+    """
+    model_id = str(summary.get("id") or "")
+    alias = next((entry for entry in await asyncio.to_thread(_stable_alias_model_entries)
+                  if entry["id"] == model_id and "decisions" not in entry["azizam_resolves_to"]), {})
+    entry = {**summary, **{key: value for key, value in alias.items() if key.startswith("azizam_")}}
+    targets = {str(target) for op, target in entry.get("azizam_resolves_to", {}).items()
+               if op in ("chat", "embeddings") and target}
+    origins = {name: model_metadata.ORIGIN_LLM_CATALOG for name in {model_id, *targets}}
+    sources = await asyncio.to_thread(_model_metadata_sources, origins)
+    resolves = entry.get("azizam_resolves_to", {})
+    described_by = {model_id, str(resolves.get("chat") or resolves.get("embeddings") or model_id)}
+    if model_id in USE_LOADED_MODEL_ALIASES:
+        served = await _model_list_served_declarations()
+        sources, _ = _with_loaded_model_inheritance(sources, served)
+        if model_id in sources.inherited:
+            described_by = set(served) - USE_LOADED_MODEL_ALIASES  # the loaded model speaks for the alias
+    model_metadata.annotate_entries([entry], sources, catalog=[{"id": name} for name in sorted(targets)])
+    # The listing leaves out an empty tag list. Here "described, and has none" must not read as "nobody described it".
+    if any(model_metadata.describes_abilities(name, sources) for name in described_by):
+        entry.setdefault("tags", [])
+    return entry
+
+
 def _ollama_summary_matches_model(summary: Mapping[str, Any], model: str) -> bool:
     requested = normalize_model_id(model)
     if requested.endswith(":latest"):
@@ -34483,9 +34586,10 @@ async def ollama_chat(request: Request):
         return await _ollama_load_response(request, auth_context, body, endpoint="chat")
 
     try:
-        canonical = ollama_protocol.chat_request_to_canonical(body)
+        canonical = ollama_protocol.chat_request_to_canonical(body, reasoning=config.get("reasoning"))
     except ollama_protocol.OllamaTranslationError as e:
         return _ollama_error_response(str(e), status_code=e.http_status)
+    request.state.thinking_not_requested = ollama_protocol.thinking_off(body)
 
     if canonical.get("stream"):
         return await _ollama_forward_streaming(
@@ -34541,9 +34645,10 @@ async def ollama_generate(request: Request):
         )
 
     try:
-        canonical = ollama_protocol.generate_request_to_canonical(body)
+        canonical = ollama_protocol.generate_request_to_canonical(body, reasoning=config.get("reasoning"))
     except ollama_protocol.OllamaTranslationError as e:
         return _ollama_error_response(str(e), status_code=e.http_status)
+    request.state.thinking_not_requested = ollama_protocol.thinking_off(body)
 
     if canonical.get("stream"):
         return await _ollama_forward_streaming(
@@ -34698,7 +34803,7 @@ async def ollama_show(request: Request):
     for summary in await _ollama_model_catalog_summaries(request, auth_context):
         if _ollama_summary_matches_model(summary, model):
             return _json_error_response(
-                ollama_protocol.show_response_from_model_summary(summary),
+                ollama_protocol.show_response_from_model_summary(await _with_model_metadata(summary)),
                 status_code=200,
             )
     return _ollama_error_response(f"model not found: {model}", status_code=404)
@@ -35316,6 +35421,9 @@ _OPENAI_COMPAT_JSON_BODY_OPENAPI = {
 
 _INTERNAL_PROTOCOL_FORWARD_HEADER = "x-azizam-internal-protocol-forward"
 _INTERNAL_PROTOCOL_FORWARD_SECRET = secrets.token_urlsafe(32)
+# Set by a frontend whose caller asked for no thinking: the effort in the translated request is then the gateway's word
+# for "off", which some paid models read as a request to think. Believed only on an internal forward.
+_THINKING_NOT_REQUESTED_HEADER = "x-azizam-thinking-not-requested"
 _INTERNAL_PROTOCOL_FORWARD_HOSTS = frozenset({"127.0.0.1", "::1"})
 _INTERNAL_LITELLM_KEY_ENV = "AZIZAM_INTERNAL_LITELLM_KEY"
 
@@ -36401,6 +36509,8 @@ async def _forward_litellm_proxy_request(
             return admission
 
         identity = auth_context.identity
+        if request.headers.get(_THINKING_NOT_REQUESTED_HEADER) and _is_internal_protocol_forward(request):
+            body_json = {key: value for key, value in body_json.items() if key != "reasoning_effort"}
         return await provider_execution.execute_paid_litellm(
             request, request_path=request_path, body=body_json,
             provider=remote_provider, identity=identity,
@@ -36870,6 +36980,15 @@ def _provider_alias_model(engine_id: str, service_id: str | None, spec: Mapping[
     return model if model.startswith(provider.id + "/") else provider.id + "/" + model
 
 
+def _public_protocol_advice(error: BaseException) -> str | None:
+    """The description's own words for a refusal status. Operator-authored public copy, but it must not expose a
+    filesystem path."""
+    advice = error.advice if isinstance(error, ProtocolUpstreamError) else None
+    if advice and len(advice) <= 512 and not re.search(r"/\S|[A-Za-z]:[\\/]|\\\\", advice):
+        return advice
+    return None
+
+
 def _protocol_failure(error: ProtocolError) -> Response:
     # Internal diagnostics can hold filesystem paths or upstream error bodies.
     logging.getLogger("gateway.engine_protocol").warning("Engine protocol failure (%s): %s", error.code, type(error).__name__)
@@ -36883,9 +37002,7 @@ def _protocol_failure(error: ProtocolError) -> Response:
         seconds = client_errors.retry_after(next((v for k, v in error.headers.items() if str(k).lower() == "retry-after"), None))
         headers = {"retry-after": seconds} if seconds is not None else {}
         message = gateway_messages.GATEWAY_MESSAGES["protocol_upstream_refused"]
-        # Advice is operator-authored public copy, but must not expose a filesystem path.
-        if error.advice and len(error.advice) <= 512 and not re.search(r"/\S|[A-Za-z]:[\\/]|\\\\", error.advice):
-            message = error.advice
+        message = _public_protocol_advice(error) or message
     elif isinstance(error, TransportFailure) and error.kind == "timeout":
         status = 504
     elif isinstance(error, ProtocolValueRefused):
@@ -38852,7 +38969,9 @@ projection_types.verify()
 # response (including every SSE chunk) is sent, and short-circuits a drain 503
 # before auth or routing work. See gateway/drain.py.
 app.add_middleware(InflightMiddleware, state=DRAIN_STATE)
+from gateway import request_source
 from gateway.request_source import RequestSourceMiddleware
+request_source.client_programs = lambda: runtime().config.get("client_programs") or {}
 app.add_middleware(RequestSourceMiddleware)
 from gateway.request_body_limits import RequestBodyLimitMiddleware, RequestBodyLimits
 
@@ -38906,19 +39025,19 @@ def _gateway_openapi() -> dict[str, Any]:
     declared_intents = declared_operation_job.intents(ADMIN_STORE.get_service_registry())
     image_limit = _max_images_per_request()
     identity_profile = identity_scene.load_profile(overrides=_identity_cfg().get("profile") or {})
-    identity_fields = identity_api.identity_openapi(identity_profile)["requestBody"]["content"]["multipart/form-data"]["schema"]["properties"]
-    identity_refs = identity_fields["max_refs_per_person"]
-    inputs = json.dumps([aliases, limits, registry_view.digest, declared_intents, image_limit, identity_refs], sort_keys=True, default=str)
+    identity_fields = identity_api.profile_fields(identity_profile)
+    inputs = json.dumps([aliases, limits, registry_view.digest, declared_intents, image_limit, identity_fields], sort_keys=True, default=str)
     if app.openapi_schema and _OPENAPI_INPUTS[0] == inputs:
         return app.openapi_schema
     app.openapi_schema = None
     schema = _fastapi_openapi()
     identity_post = schema.get("paths", {}).get(identity_api.IDENTITY_PATH, {}).get("post")
     if identity_post is not None:
-        refs = identity_post["requestBody"]["content"]["multipart/form-data"]["schema"]["properties"]["max_refs_per_person"]
-        for key in ("default", "maximum"):
-            value = identity_refs[key]
-            refs[key] = float(value) if isinstance(refs.get(key), float) else value
+        properties = identity_post["requestBody"]["content"]["multipart/form-data"]["schema"]["properties"]
+        for name, facts in identity_fields.items():
+            field = properties[name]
+            for key, value in facts.items():
+                field[key] = float(value) if isinstance(field.get(key), float) else value
     for path, operation in schema.get("paths", {}).items():
         if not path.startswith("/v1/images/"):
             continue

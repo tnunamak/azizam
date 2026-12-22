@@ -11,7 +11,7 @@ import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import httpx
 import yaml
@@ -23,6 +23,7 @@ sys.path.insert(0, str(ROOT))
 import proxy  # noqa: E402
 from tests.support.config_snapshot import derived_patch
 from tests.support.access import access_context, authenticated, identity, plan_for  # noqa: E402
+from gateway.protocols import ollama
 from gateway import model_metadata as mm  # noqa: E402
 from gateway.models_catalog import build_models_catalog  # noqa: E402
 from gateway.product_contracts import load_model_metadata_vocabularies  # noqa: E402
@@ -321,6 +322,33 @@ class ModelListEndpointTests(unittest.TestCase):
         self.assertEqual(by_id["embed"]["type"], "embedding")
         self.assertEqual(by_id["decide"]["type"], "decision")
 
+    def test_ollama_show_claims_exactly_what_the_model_list_says(self) -> None:
+        listed = {entry["id"]: entry for entry in self._list()["data"]}
+        shown = {}
+        for row in self.client.get("/api/tags").json()["models"]:
+            response = self.client.post("/api/show", json={"model": row["name"]})
+            self.assertEqual(response.status_code, 200, response.text)
+            shown[row["name"]] = response.json()["capabilities"]
+        for model_id, capabilities in shown.items():
+            entry = listed[model_id]
+            tags = entry.get("tags", ["vision", "tool-use", "reasoning"])
+            expected = ["embedding"] if entry["type"] == "embedding" else ["completion"] + [
+                word for word, tag in (("vision", "vision"), ("tools", "tool-use"), ("thinking", "reasoning")) if tag in tags]
+            with self.subTest(model=model_id):
+                self.assertEqual(capabilities, expected)
+        self.assertEqual(shown["default"], ["completion", "vision", "tools", "thinking"])
+        self.assertEqual(shown["default-fast"], ["completion", "vision", "tools"])
+        self.assertEqual(shown["nomic-embed-text-v1.5"], ["embedding"])
+        self.assertIn("current", shown)
+        # The list leaves out an empty tag list, but a model described as having no extra ability is not an unknown one.
+        everything = ["completion", "vision", "tools", "thinking"]
+        for declared, expected in ((None, everything), ({"max_tokens": 4096}, everything),
+                                   ({"input_modalities": ["text"]}, ["completion"]), ({"tags": []}, ["completion"])):
+            index = {"plain-chat": declared} if declared else {}
+            with self.subTest(declared=declared), patch.object(proxy, "_declared_model_metadata_index", lambda _services, index=index: index):
+                summary = asyncio.run(proxy._with_model_metadata({"id": "plain-chat", "capabilities": ["completion"]}))
+                self.assertEqual(ollama.show_response_from_model_summary(summary)["capabilities"], expected)
+
     def test_dynamic_current_aliases_use_declared_fallback_when_unobserved(self) -> None:
         declarations = proxy._model_metadata_sources().declared
         by_id = {entry["id"]: entry for entry in self._list()["data"]}
@@ -536,6 +564,28 @@ class RequestLoadedMetadataTests(unittest.TestCase):
         for record in self.backends["kobold"]["models"][1:]:
             record["model_metadata"] = copy.deepcopy(fallbacks[record["id"]])
         return copy.deepcopy(source), fallbacks
+
+    def test_ollama_show_hides_abilities_of_current_only_when_the_loaded_model_is_described(self) -> None:
+        everything = ["completion", "vision", "tools", "thinking"]
+        for declared, expected in (({"max_tokens": 4096}, everything), ({"tags": []}, ["completion"])):
+            index = {"loaded": declared}
+            with (self.subTest(declared=declared),
+                  patch.object(proxy, "_policy_turns_reasoning_off", return_value=False),
+                  patch.object(proxy, "_model_list_served_declarations", AsyncMock(return_value={"loaded"})),
+                  patch.object(proxy, "_declared_model_metadata_index", lambda _services, index=index: index)):
+                for name in ("loaded", *sorted(DYNAMIC)):
+                    summary = asyncio.run(proxy._with_model_metadata({"id": name, "capabilities": ["completion"]}))
+                    self.assertEqual(ollama.show_response_from_model_summary(summary)["capabilities"], expected, name)
+
+    def test_an_alias_is_described_by_its_chat_target_and_not_by_its_embeddings_target(self) -> None:
+        alias = {"id": "both", "azizam_resolves_to": {"chat": "talks", "embeddings": "vectors"}}
+        for described, expected in (("vectors", ["completion", "vision", "tools", "thinking"]), ("talks", ["completion"])):
+            index = {described: {"type": "language", "tags": []}}
+            with (self.subTest(described=described),
+                  patch.object(proxy, "_stable_alias_model_entries", lambda: [alias]),
+                  patch.object(proxy, "_declared_model_metadata_index", lambda _services, index=index: index)):
+                summary = asyncio.run(proxy._with_model_metadata({"id": "both", "capabilities": ["completion"]}))
+                self.assertEqual(ollama.show_response_from_model_summary(summary)["capabilities"], expected)
 
     def _assert_complete_metadata(self, entry: dict, declaration: dict) -> None:
         _assert_declared_metadata(self, entry, declaration)

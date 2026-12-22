@@ -23,6 +23,7 @@ class FamiliesFileError(ValueError):
 class Families:
     exact: Mapping[str, str]
     rules: tuple[tuple[str, tuple[tuple[tuple[str, str], ...], ...]], ...]
+    operations: Mapping[str, tuple[str, ...]]
 
     def category_for(self, model_id: str) -> str | None:
         """The family of a normalized model id, or None when no row names it."""
@@ -52,8 +53,17 @@ def parse(data: Any) -> Families:
     """Validate the loaded YAML document and return it as a ``Families``."""
     if not isinstance(data, Mapping) or data.get("schema_version") != 1:
         raise FamiliesFileError("expected a mapping with schema_version: 1")
-    if set(data) - {"schema_version", "exact", "rules"}:
-        raise FamiliesFileError(f"unknown keys: {sorted(set(data) - {'schema_version', 'exact', 'rules'})}")
+    known = {"schema_version", "operations", "exact", "rules"}
+    if set(data) - known:
+        raise FamiliesFileError(f"unknown keys: {sorted(set(data) - known)}")
+    operations = data.get("operations") or {}
+    if not isinstance(operations, Mapping):
+        raise FamiliesFileError("operations: expected a mapping")
+    for name, families in operations.items():
+        if not isinstance(families, list) or not families:
+            raise FamiliesFileError(f"operations.{name}: expected a nonempty list of families")
+    operations = {_text(name, "operations key"): tuple(_text(f, f"operations.{name}") for f in families)
+                  for name, families in operations.items()}
     exact = data.get("exact") or {}
     if not isinstance(exact, Mapping):
         raise FamiliesFileError("exact: expected a mapping")
@@ -78,7 +88,7 @@ def parse(data: Any) -> Families:
                 tests.append((name, _text(value, f"{where}.match[{g_index}].{name}")))
             parsed_groups.append(tuple(tests))
         rules.append((_text(rule["category"], f"{where}.category"), tuple(parsed_groups)))
-    return Families(exact=dict(exact), rules=tuple(rules))
+    return Families(exact=dict(exact), rules=tuple(rules), operations=operations)
 
 
 def load(path: Path = FAMILIES_FILE) -> Families:
@@ -87,3 +97,8 @@ def load(path: Path = FAMILIES_FILE) -> Families:
 
 
 FAMILIES = load()
+
+
+def operation_categories() -> dict[str, set[str]]:
+    """Each compatibility operation and the families that may serve it; a model of no known family serves any."""
+    return {name: {*families, "unknown"} for name, families in FAMILIES.operations.items()}

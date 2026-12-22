@@ -75,6 +75,19 @@
       "record_capabilities": [
         "audio.generate"
       ]
+    },
+    "audio_separate": {
+      "label": "Song parts",
+      "noun": "song",
+      "record_capabilities": [
+        "audio.separate"
+      ],
+      "job_words": {
+        "action": "Split into parts",
+        "help": "Split a song into parts, such as vocals and instruments.",
+        "choice": "Which parts",
+        "running": "Splitting your song"
+      }
     }
   },
   "evidence_text": {
@@ -1674,6 +1687,132 @@
             }
           },
           "observations": {"selected": {"op": "selected"}}
+        }
+      }
+    },
+    {
+      "definition": "audio-separator",
+      "timeouts": {
+        "probe_s": 5,
+        "real_test_s": 120
+      },
+      "definition_version": 1,
+      "title": "Song separation server",
+      "example": "For example, the service in engines/audio_separate_server.py",
+      "summary": "Splits a song into named parts, such as vocals and instruments. Azizam asks the server for its models.",
+      "keywords": [
+        "separation",
+        "stems",
+        "vocals",
+        "instrumental",
+        "karaoke",
+        "song",
+        "audio",
+        "source separation"
+      ],
+      "flow": "detect",
+      "steps": [
+        "Kind",
+        "Address",
+        "What it can do",
+        "Models",
+        "Name"
+      ],
+      "fields": [
+        {
+          "key": "address",
+          "label": "Address",
+          "type": "url",
+          "required": true,
+          "order": 1,
+          "placeholder": "http://127.0.0.1:8040",
+          "help": "Where the server listens, with its port. Do not add /v1."
+        },
+        {
+          "key": "models",
+          "label": "Models",
+          "type": "multiselect",
+          "order": 60,
+          "options_from": "models"
+        }
+      ],
+      "probes": {
+        "primary": {
+          "id": "model_list",
+          "method": "GET",
+          "path": "/v1/models",
+          "from": "origin",
+          "kind": "model_list",
+          "list_keys": [
+            "data"
+          ],
+          "id_keys": [
+            "id"
+          ]
+        },
+        "metadata": [],
+        "lists": [
+          {
+            "id": "separation_models",
+            "offers": "model",
+            "method": "GET",
+            "path": "/v1/models",
+            "from": "origin",
+            "capability": "audio_separate",
+            "list": {
+              "shape": "array_of_objects",
+              "select": "/data",
+              "id_keys": [
+                "id"
+              ]
+            }
+          }
+        ],
+        "route_probes": false
+      },
+      "capabilities": [
+        "audio_separate"
+      ],
+      "default_ticked": "likely",
+      "check_rows": [
+        "Reaching the server",
+        "Checking the key",
+        "Listing its models",
+        "Finding what it can do"
+      ],
+      "name_fallback": "{host_label}",
+      "models_note": "Azizam shows the models the server reports. It does not send a key to this kind of server.",
+      "advice": [
+        {
+          "code": "needkey",
+          "severity": "error",
+          "field": "address",
+          "keep_off": true,
+          "when": {
+            "status_in": [
+              401,
+              403
+            ],
+            "key_sent": false
+          },
+          "title": "This server asks for a key",
+          "what": "This server asks for a key, and this kind of server is used without a key.",
+          "why": "It answered “{status_text}”. Azizam sends no key to a separation server of this kind, so it cannot be added this way.",
+          "fix": "Turn the key off on the server, or use a server that needs none."
+        }
+      ],
+      "record": {
+        "protocol": "audio-separate",
+        "native_passthrough": false,
+        "base_path": "",
+        "dispatch": {
+          "protocol": "audio-separate",
+          "offering": {
+            "task": "audio.separate",
+            "selection": {
+              "mode": "request_field"
+            }
+          }
         }
       }
     }

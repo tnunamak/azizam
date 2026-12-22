@@ -16,7 +16,7 @@ from unittest.mock import AsyncMock, patch
 import httpx
 from starlette.requests import Request
 
-from gateway import provider_execution, providers, receipt_store
+from gateway import paid_request_fields, provider_execution, providers, receipt_store
 from tests.support.access import identity as identity_of, plan_for  # noqa: E402
 from gateway.backends.llm_execution import LiteLlmRuntimeConfig, sanitize_litellm_execution_request
 from gateway.providers import ProviderRef
@@ -746,38 +746,44 @@ class ProviderExecutionTests(unittest.IsolatedAsyncioTestCase):
         )
 
     def test_paid_priced_field_allowlist_is_explicit(self) -> None:
+        rows = paid_request_fields.fields("chat")
         self.assertEqual(
-            provider_execution.PAID_PRICED_REQUEST_FIELDS,
-            frozenset(
-                {
-                    "best_of",
-                    "frequency_penalty",
-                    "function_call",
-                    "functions",
-                    "input",
-                    "logit_bias",
-                    "logprobs",
-                    "max_tokens",
-                    "messages",
-                    "model",
-                    "n",
-                    "parallel_tool_calls",
-                    "presence_penalty",
-                    "prompt",
-                    "response_format",
-                    "seed",
-                    "stop",
-                    "stream",
-                    "stream_options",
-                    "suffix",
-                    "temperature",
-                    "tool_choice",
-                    "tools",
-                    "top_logprobs",
-                    "top_p",
-                    "user",
-                }
-            ),
+            {name for name, row in rows.items() if row["class"] != "refused"},
+            {
+                "best_of",
+                "frequency_penalty",
+                "function_call",
+                "functions",
+                "input",
+                "logit_bias",
+                "logprobs",
+                "max_completion_tokens",
+                "max_tokens",
+                "messages",
+                "model",
+                "n",
+                "parallel_tool_calls",
+                "presence_penalty",
+                "prompt",
+                "prompt_cache_key",
+                "reasoning_effort",
+                "response_format",
+                "safety_identifier",
+                "seed",
+                "service_tier",
+                "stop",
+                "store",
+                "stream",
+                "stream_options",
+                "suffix",
+                "temperature",
+                "tool_choice",
+                "tools",
+                "top_logprobs",
+                "top_p",
+                "user",
+                "verbosity",
+            },
         )
 
     async def test_predispatch_transport_failure_releases_reserved_budget(self) -> None:
@@ -792,6 +798,19 @@ class ProviderExecutionTests(unittest.IsolatedAsyncioTestCase):
         with sqlite3.connect(self.ledger) as conn:
             rows = conn.execute("SELECT status, actual_usd FROM provider_spend").fetchall()
         self.assertEqual(rows, [("released", None)])
+
+    async def test_a_request_the_provider_refuses_counts_as_its_reservation_and_blocks_nothing(self) -> None:
+        """One bad setting must not stop every later paid call. The refusal may hide billed work, so it is not free."""
+        for status in (400, 422, 500):
+            send = AsyncMock(return_value=(_Client(), _Response(
+                status_code=status, headers={"content-type": "application/json"}, body=b'{"error":{"message":"no"}}')))
+            response, _ = await self._execute(send=send)
+            self.assertEqual(response.status_code, status)
+        with sqlite3.connect(self.ledger) as conn:
+            rows = conn.execute("SELECT status, actual_usd, estimated_usd FROM provider_spend ORDER BY rowid").fetchall()
+        self.assertEqual([row[0] for row in rows], ["settled", "settled", "needs_reconciliation"])
+        self.assertGreater(float(rows[0][1]), 0)
+        self.assertEqual([row[1] for row in rows], [rows[0][2], rows[1][2], None])
 
     async def test_mixed_case_provider_prefix_uses_paid_provider_gate(self) -> None:
         registry = {

@@ -1,0 +1,9 @@
+# Release defaults of the client programs section: the programs a receipt can name. A request is named after the
+# first row whose text its User-Agent contains; the User-Agent itself is never kept. An owner adds a row of their own.
+programs:
+  sillytavern:
+    label: SillyTavern
+    user_agent: [sillytavern]
+  open_webui:
+    label: Open WebUI
+    user_agent: [open-webui, open webui, openwebui]

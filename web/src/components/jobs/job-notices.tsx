@@ -63,7 +63,8 @@ export async function jobRequest<T>(
     cache: "no-store",
     signal,
   });
-  if (!response.ok) throw new Error("Couldn’t check your jobs. Try again.");
+  if (!response.ok)
+    throw Object.assign(new Error("Couldn’t check your jobs. Try again."), { status: response.status });
   return response.json();
 }
 
@@ -354,9 +355,11 @@ export function JobNotice({
   );
 }
 
-export function JobResult({ jobId }: { jobId: string }) {
+/** While mounted, this screen says how the job ended, so the shell's notice does not say it again. */
+export function useJobOnScreen(jobId: string | null) {
   const viewer = useViewer();
   useEffect(() => {
+    if (!jobId) return;
     const key = resultKey(viewer.id, jobId);
     activeResults.set(key, (activeResults.get(key) ?? 0) + 1);
     return () => {
@@ -365,6 +368,11 @@ export function JobResult({ jobId }: { jobId: string }) {
       else activeResults.delete(key);
     };
   }, [viewer.id, jobId]);
+}
+
+export function JobResult({ jobId }: { jobId: string }) {
+  const viewer = useViewer();
+  useJobOnScreen(jobId);
   const { data, isError, refetch } = useQuery({
     queryKey: ["person-job", viewer.id, jobId],
     queryFn: ({ signal }) =>

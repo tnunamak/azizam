@@ -4,7 +4,7 @@ This directory holds the release defaults of the config sections (design: `docs/
 Every file here is read-only data that ships with a release. An upgrade replaces it. The owner never edits it: an
 owner's change is a sparse override in `admin.db` (tables `config_overrides` and `config_changes`).
 
-Sixteen sections ship. The table lists each owner-changeable section. Release-only adapter admission/storage,
+Eighteen sections ship. The table lists each owner-changeable section. Release-only adapter admission/storage,
 discovery and workflow tombstone policies live directly in `registry/`, outside this directory: they are not owner
 sections. The existing `adapter_uploads` owner setting remains the sole home for upload enablement and owner size caps:
 
@@ -16,7 +16,7 @@ sections. The existing `adapter_uploads` owner setting remains the sole home for
 | `model_aliases` | the stable names, engines and voice aliases of each operation | the config API (`/admin/api/config`) |
 | `llm` | whether the loaded model is pinned, and the swap drain of a model switch | the config API |
 | `model_routing` | the model switch and upstream read timeouts | the config API |
-| `reasoning` | the reasoning settings (no reader yet: an edit is stored and changes nothing) | the config API |
+| `reasoning` | the default reasoning effort, the thinking tokens of each effort, and the effort for thinking that an Anthropic or Ollama client names its own way | the config API |
 | `roles` | the model roles (no roles in the release) | the config API |
 | `model_compatibility` | OpenAI model-name recognition and the default model of each operation (no model id in the release) | the config API |
 | `identity` | the face sidecar of the likeness check and how long the identity scene waits (no face service in the release) | the config API |
@@ -25,6 +25,8 @@ sections. The existing `adapter_uploads` owner setting remains the sole home for
 | `videos` | the video workflows (graph file and limits), the default, remix and extend workflows, the length caps, the older exact workflow names | the config API |
 | `audio` | the audio workflows (graph file and length limits), the default workflow, the older exact workflow names | the config API |
 | `models` | per-model configuration entries | the config API |
+| `metrics` | how long the fine-grained metrics history is kept | the config API |
+| `client_programs` | the client programs a receipt can name, by text in their User-Agent | the config API |
 | `workflow_execution` | workflow save/run bounds, wait and history settings | the config API |
 
 Each settings route keeps its request and response shape. A write is a revision-checked change of the section: a missing

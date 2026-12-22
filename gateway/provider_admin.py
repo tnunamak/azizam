@@ -481,6 +481,7 @@ def create_provider_admin_router(
                 config["models"] = provider_configuration.model_records_from_body(
                     body,
                     service_registry.canonical_provider_id(provider_id),
+                    stored=config.get("models"),
                 )
                 incoming_price = provider_configuration.price_config_from_body(
                     body,

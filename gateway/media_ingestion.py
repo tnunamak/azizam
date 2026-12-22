@@ -27,23 +27,6 @@ from gateway.video_limits import workflow_id_for_video_key
 _KIND_BY_PREFIX = asset_types.asset_kind_names_by_prefix()
 _AUDIO_KIND = AUDIO_RULE["type"]
 _VIDEO_OPERATION = registered_operation("videos")
-_MEDIA_TYPE_BY_SUFFIX = {
-    ".png": "image/png",
-    ".jpg": "image/jpeg",
-    ".jpeg": "image/jpeg",
-    ".webp": "image/webp",
-    ".gif": "image/gif",
-    ".wav": "audio/wav",
-    ".mp3": "audio/mpeg",
-    ".flac": "audio/flac",
-    ".ogg": "audio/ogg",
-    ".m4a": "audio/mp4",
-    ".aac": "audio/aac",
-    ".mp4": "video/mp4",
-    ".webm": "video/webm",
-    ".mov": "video/quicktime",
-    ".mkv": "video/x-matroska",
-}
 
 
 def index_sync_assets(
@@ -396,40 +379,14 @@ def _media_type_for_asset(asset_id: str, asset: Mapping[str, Any]) -> str:
     suffix = PurePosixPath(str(asset.get("filename") or "")).suffix.lower()
     if not suffix:
         suffix = {"img": ".png", "aud": ".wav", "vid": ".mp4"}.get(asset_id.split("_", 1)[0], "")
-    return _MEDIA_TYPE_BY_SUFFIX.get(suffix, "application/octet-stream")
-
-
-_AUDIO_SUFFIX_BY_MEDIA_TYPE = {
-    "audio/wav": ".wav",
-    "audio/x-wav": ".wav",
-    "audio/vnd.wave": ".wav",
-    "audio/wave": ".wav",
-    "audio/pcm": ".wav",
-    "audio/mpeg": ".mp3",
-    "audio/mp3": ".mp3",
-    "audio/flac": ".flac",
-    "audio/ogg": ".ogg",
-    "audio/opus": ".ogg",
-    "audio/mp4": ".m4a",
-    "audio/aac": ".aac",
-    "audio/x-m4a": ".m4a",
-}
-
-_BROWSER_MEDIA_TYPE_BY_SUFFIX = {
-    ".wav": "audio/wav",
-    ".mp3": "audio/mpeg",
-    ".flac": "audio/flac",
-    ".ogg": "audio/ogg",
-    ".m4a": "audio/mp4",
-    ".aac": "audio/aac",
-}
+    return asset_types.media_type_for_suffix(suffix)
 
 
 def _normalize_audio_media_type(media_type: str | None) -> str:
     value = str(media_type or "").split(";", 1)[0].strip().lower()
-    if value in _AUDIO_SUFFIX_BY_MEDIA_TYPE:
-        suffix = _AUDIO_SUFFIX_BY_MEDIA_TYPE[value]
-        return _BROWSER_MEDIA_TYPE_BY_SUFFIX.get(suffix, value)
+    suffix = _audio_suffix(value)
+    if suffix != ".bin":
+        return asset_types.SUFFIX_MEDIA_TYPES[suffix]
     if value.startswith("audio/"):
         return value
     return "application/octet-stream"
@@ -437,12 +394,13 @@ def _normalize_audio_media_type(media_type: str | None) -> str:
 
 def _audio_suffix(media_type: str | None) -> str:
     value = str(media_type or "").split(";", 1)[0].strip().lower()
-    return _AUDIO_SUFFIX_BY_MEDIA_TYPE.get(value, ".bin")
+    if value == "audio/pcm":
+        return ".wav"  # raw samples are wrapped in a WAV header before they are stored
+    return asset_types.stored_suffix(_AUDIO_KIND, value) or ".bin"
 
 
 def _supported_audio_media_type(media_type: str | None) -> bool:
-    value = str(media_type or "").split(";", 1)[0].strip().lower()
-    return value in _AUDIO_SUFFIX_BY_MEDIA_TYPE or _is_raw_pcm_media_type(media_type)
+    return _audio_suffix(media_type) != ".bin"
 
 
 def _is_opus_media_type(media_type: str | None) -> bool:

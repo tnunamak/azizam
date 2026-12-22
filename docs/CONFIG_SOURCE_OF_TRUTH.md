@@ -136,7 +136,7 @@ section entry and one per startup key, each with its home and how to change it. 
 | model aliases, roles, models, `llm`, `reasoning`, `model_routing` (owner parts) | `admin.db` config sections | `PATCH /admin/api/config/changes` |
 | images, videos, audio, voices, `model_compatibility` (owner parts) | `admin.db` config sections | `PATCH /admin/api/config/changes` |
 | `resource_admission`, `service_availability`, `instance` | `admin.db` config sections | their settings routes, or the config API |
-| `workflow_execution`, `models` | `admin.db` config sections | `PATCH /admin/api/config/changes`                                      |
+| `workflow_execution`, `models`, `metrics`, `client_programs` | `admin.db` config sections | `PATCH /admin/api/config/changes`                             |
 | workflow manifests   | repo (provisioned)           | the manifest files themselves                                          |
 | `auth/admin` runtime | `admin.db`                   | instance presentation, OIDC provider settings, trusted addresses, admin list, roles, Access plans, Apps, App keys |
 

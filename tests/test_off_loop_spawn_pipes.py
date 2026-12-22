@@ -248,9 +248,9 @@ def test_a_consumer_that_reads_nothing_holds_a_bounded_amount_and_the_child_wait
 @pytest.mark.parametrize("loop_name", ["uvloop", "asyncio"])
 def test_a_slow_consumer_gets_every_byte_after_the_child_has_exited(loop_name):
     """The child exits with its output unread (a client catching up on audio). Nothing is dropped and no
-    error appears, however long the consumer takes. 150 KB fits the pipe plus what the reader holds, so
-    the child can always exit."""
-    total = 150_000
+    error appears, however long the consumer takes. The reader holds twice its 64 KiB limit and the smallest
+    pipe Linux gives holds 4 KiB (a user with very many open pipes gets no larger ones), so the child can always exit."""
+    total = 2 * 65536 + 4000
 
     async def scenario():
         child = await off_loop_spawn.start(["head", "-c", str(total), "/dev/zero"], stdout=subprocess.PIPE)

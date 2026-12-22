@@ -75,7 +75,8 @@ def test_the_legacy_import_gives_each_section_its_startup_block(tmp_path):
     startup = raw_config("tracked")
     assert effective["roles"] == startup["roles"]
     assert effective["llm"] == startup["llm"]
-    assert effective["reasoning"] == startup["reasoning"]
+    release_words = yaml.safe_load((DEFAULTS / "reasoning.yml").read_text(encoding="utf-8"))["client_thinking"]
+    assert effective["reasoning"] == {**startup["reasoning"], "client_thinking": release_words}
 
 
 def test_model_routing_gives_its_startup_block(tmp_path):

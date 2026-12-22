@@ -25,6 +25,8 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Iterable, Mapping, NamedTuple
 
+from gateway.reasoning_efforts import client_effort
+
 
 # Clients compare this to semver floors, so it must parse as a version. The
 # number is the Ollama API revision the translators were checked against.
@@ -119,18 +121,22 @@ def thinking_requested(body: Any) -> bool:
     }
 
 
-def _apply_think(canonical: dict[str, Any], think: Any) -> None:
+def thinking_off(body: Mapping[str, Any]) -> bool:
+    """True when the caller turned thinking off, so the translated effort is only the word for "off"."""
+    return body.get("think") is False
+
+
+def _apply_think(canonical: dict[str, Any], think: Any, reasoning: Mapping[str, Any] | None) -> None:
     if think is None:
         return
     if think is True:
         return
     if think is False:
-        canonical["reasoning_effort"] = "minimal"
+        canonical["reasoning_effort"] = client_effort("thinking_off", reasoning)
         return
     if isinstance(think, str) and think.lower() in {"low", "medium", "high", "max"}:
-        # "max" is the top level, as on the Messages surface (anthropic._OUTPUT_EFFORTS).
         canonical["reasoning_effort"] = (
-            "xhigh" if think.lower() == "max" else think.lower()
+            client_effort("max", reasoning) if think.lower() == "max" else think.lower()
         )
         return
     raise OllamaTranslationError(
@@ -138,7 +144,9 @@ def _apply_think(canonical: dict[str, Any], think: Any) -> None:
     )
 
 
-def chat_request_to_canonical(body: dict[str, Any]) -> dict[str, Any]:
+def chat_request_to_canonical(
+    body: dict[str, Any], *, reasoning: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
     """Translate an Ollama ``/api/chat`` request to canonical shape."""
     if not isinstance(body, dict):
         raise OllamaTranslationError("request body must be a JSON object")
@@ -199,7 +207,7 @@ def chat_request_to_canonical(body: dict[str, Any]) -> dict[str, Any]:
 
     _apply_options(canonical, body.get("options"))
     _apply_format(canonical, body.get("format"))
-    _apply_think(canonical, body.get("think"))
+    _apply_think(canonical, body.get("think"), reasoning)
     if canonical["stream"]:
         # Ask for the usage chunk so the final object can report token counts.
         canonical["stream_options"] = {"include_usage": True}
@@ -334,7 +342,9 @@ def canonical_response_to_chat(
 # ---------------------------------------------------------------------------
 
 
-def generate_request_to_canonical(body: dict[str, Any]) -> dict[str, Any]:
+def generate_request_to_canonical(
+    body: dict[str, Any], *, reasoning: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
     """Translate an Ollama ``/api/generate`` request to canonical shape."""
     if not isinstance(body, dict):
         raise OllamaTranslationError("request body must be a JSON object")
@@ -376,7 +386,7 @@ def generate_request_to_canonical(body: dict[str, Any]) -> dict[str, Any]:
     }
     _apply_options(canonical, body.get("options"))
     _apply_format(canonical, body.get("format"))
-    _apply_think(canonical, body.get("think"))
+    _apply_think(canonical, body.get("think"), reasoning)
     if canonical["stream"]:
         # Ask for the usage chunk so the final object can report token counts.
         canonical["stream_options"] = {"include_usage": True}
@@ -730,24 +740,34 @@ def show_response_from_model_summary(summary: Mapping[str, Any]) -> dict[str, An
         "template": summary.get("template", ""),
         "details": details,
         "model_info": model_info,
-        "capabilities": _ollama_capabilities(summary, name),
+        "capabilities": _ollama_capabilities(summary),
     }
 
 
-def _ollama_capabilities(summary: Mapping[str, Any], name: str) -> list[str]:
+def _ollama_capabilities(summary: Mapping[str, Any]) -> list[str]:
     """Ollama capability names. Clients use them to enable tools and images.
 
-    Every gateway chat model takes images, tools and reasoning. Embedding
-    models are the only exception and are found by name.
+    They come from the model's metadata, the fields `/v1/models` publishes
+    (docs/api/MODEL_METADATA.md). For a chat model nobody has described, the
+    answer is unknown, not "no": it claims everything, so a client keeps its
+    image, tool and thinking controls and the model itself answers.
     """
     explicit = summary.get("capabilities")
     if isinstance(explicit, list) and all(isinstance(c, str) for c in explicit) and any(
         c in ("embedding", "vision", "tools", "thinking") for c in explicit
     ):
         return list(explicit)
-    if "embed" in name.lower():
+    kind = summary.get("type") or "language"
+    if kind == "embedding":
         return ["embedding"]
-    return ["completion", "vision", "tools", "thinking"]
+    if kind != "language":
+        return []
+    tags = summary.get("tags")
+    if tags is None:
+        return ["completion", "vision", "tools", "thinking"]
+    return ["completion"] + [name for name, tag in (
+        ("vision", "vision"), ("tools", "tool-use"), ("thinking", "reasoning"),
+    ) if tag in tags]
 
 
 def ps_response_from_model_summaries(

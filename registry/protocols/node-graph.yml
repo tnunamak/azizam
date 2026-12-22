@@ -22,6 +22,11 @@ implementation: graph_submission
 serves: [images, videos, audio.generate]
 binding: comfyui
 check_targets: graph
+# Which running node means which part of a job's progress: text looked for in the node's class name, in lower case.
+# A node's own `_meta.azizam_phase` (encoding, sampling or decoding) wins, for a graph whose names say nothing here.
+progress_phases:
+  sampling: [sampler, ksampler]
+  decoding: [vaedecode, savevideo, videocombine, save_video, save]
 inputs_via: map
 binding_fields:
   workflow: {kind: template, required: true}

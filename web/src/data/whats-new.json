@@ -1,6 +1,16 @@
 {
   "entries": [
     {
+      "date": "2026-12-21",
+      "title": "Split a song into parts",
+      "detail": "When the owner has added a song splitter, you can open a song in your Library or go to Try, and split it into vocals and instruments, or into vocals, drums, bass and the rest. Each part can be played and downloaded, and it is kept in your Library with the song it came from."
+    },
+    {
+      "date": "2026-12-21",
+      "title": "Names, limits and word lists the owner can change",
+      "detail": "The owner can now add the name of a client program for receipts to show, set how long a busy request waits, and add a language for choosing faces in identity pictures."
+    },
+    {
       "date": "2026-11-23",
       "title": "Better default videos and steadier plan chats",
       "detail": "New videos now use the higher-quality video model first; the faster one is still there when you pick it. Chats on a connected ChatGPT plan that use tools keep reusing their earlier steps, and the plan page now lists each model with its reasoning levels."

@@ -60,16 +60,6 @@
           "type": "integer",
           "minimum": 1
         },
-        "ref_match_min": {
-          "type": "number",
-          "minimum": 0,
-          "maximum": 1
-        },
-        "ref_match_min_infant": {
-          "type": "number",
-          "minimum": 0,
-          "maximum": 1
-        },
         "head_long_side": {
           "type": "integer",
           "minimum": 1
@@ -87,6 +77,276 @@
         "min_ref_face_px": {
           "type": "integer",
           "minimum": 1
+        },
+        "lexicon": {
+          "description": "The words and pose rules that pick faces and rewrite profile requests, by language. The languages set here are read beside the release's English; an entry named en replaces it.",
+          "x-azizam-entry": "atomic",
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "age_bands",
+              "female",
+              "male",
+              "negations",
+              "profile_rules"
+            ],
+            "properties": {
+              "age_bands": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "words",
+                    "low",
+                    "high"
+                  ],
+                  "properties": {
+                    "words": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "minItems": 1
+                    },
+                    "low": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "high": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  }
+                }
+              },
+              "female": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "male": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "negations": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "profile_rules": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "pattern",
+                    "replacement"
+                  ],
+                  "properties": {
+                    "pattern": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "replacement": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "edit": {
+          "description": "The identity scene's numbers and instructions for one edit model. One entry: it is replaced as a whole.",
+          "x-azizam-entry": "atomic",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "attempts",
+            "max_attempts",
+            "refine_attempts",
+            "max_people",
+            "steps",
+            "max_steps",
+            "cfg",
+            "resolution_steps",
+            "resolution",
+            "refine_prompt",
+            "steering_sentence"
+          ],
+          "properties": {
+            "attempts": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "max_attempts": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "refine_attempts": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4
+            },
+            "max_people": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 8
+            },
+            "steps": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "max_steps": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "cfg": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 10
+            },
+            "resolution_steps": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "max_images",
+                  "pixels"
+                ],
+                "properties": {
+                  "max_images": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "pixels": {
+                    "type": "integer",
+                    "minimum": 512,
+                    "maximum": 2048
+                  }
+                }
+              }
+            },
+            "resolution": {
+              "type": "integer",
+              "minimum": 512,
+              "maximum": 2048
+            },
+            "refine_prompt": {
+              "type": "string",
+              "minLength": 1
+            },
+            "steering_sentence": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "recogniser": {
+          "description": "The face recogniser's model names and every number measured in its score or detector units. One entry: it is replaced as a whole.",
+          "x-azizam-entry": "atomic",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "models",
+            "thresholds",
+            "ref_match_min",
+            "ref_match_min_infant",
+            "refine_min_gain",
+            "refine_max_other_drop",
+            "infant_max_age",
+            "small_face_px",
+            "low_det_score",
+            "join_iou"
+          ],
+          "properties": {
+            "models": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "thresholds": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "match",
+                "uncertain",
+                "min_margin"
+              ],
+              "properties": {
+                "match": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                "uncertain": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                "min_margin": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                }
+              }
+            },
+            "ref_match_min": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "ref_match_min_infant": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "refine_min_gain": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "refine_max_other_drop": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "infant_max_age": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "small_face_px": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "low_det_score": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "join_iou": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            }
+          }
         }
       }
     }

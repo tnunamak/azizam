@@ -49,10 +49,33 @@ class AnthropicRequestTranslationTests(unittest.TestCase):
             )["reasoning_effort"]
 
         self.assertEqual(effort({"type": "enabled", "budget_tokens": 1024}), "low")
-        self.assertEqual(effort({"type": "enabled", "budget_tokens": 4000}), "medium")
+        self.assertEqual(effort({"type": "enabled", "budget_tokens": 4000}), "low")
         self.assertEqual(effort({"type": "enabled", "budget_tokens": 20000}), "high")
         self.assertEqual(effort({"type": "adaptive"}), "medium")
         self.assertEqual(effort({"type": "disabled"}), "minimal")
+
+    def test_client_thinking_follows_the_owners_effort_scale(self) -> None:
+        def effort(tokens, reasoning=None):
+            return anthro.messages_request_to_canonical({
+                "model": "m", "max_tokens": 64000, "messages": [{"role": "user", "content": "hello"}],
+                "thinking": {"type": "enabled", "budget_tokens": tokens},
+            }, reasoning=reasoning)["reasoning_effort"]
+
+        # Each release budget gives back its own level; one token less gives the level below, never less than low.
+        self.assertEqual([effort(n) for n in (1024, 4096, 6143, 6144, 8191, 8192)],
+                         ["low", "low", "low", "medium", "medium", "high"])
+        # An "unlimited" level is never picked from a number; a level with a finite budget is.
+        self.assertEqual(effort(1_000_000), "high")
+        owner = {"effort_budgets": {"medium": 10000, "high": 20000, "xhigh": 32000}}
+        self.assertEqual([effort(n, owner) for n in (8192, 10000, 32000)], ["low", "medium", "xhigh"])
+
+    def test_the_words_for_client_thinking_are_the_owners(self) -> None:
+        owner = {"client_thinking": {"adaptive": "high", "max": "high", "thinking_off": "none"}}
+        base = {"model": "m", "max_tokens": 64, "messages": [{"role": "user", "content": "hello"}]}
+        self.assertEqual(anthro.messages_request_to_canonical({**base, "thinking": {"type": "adaptive"}}, reasoning=owner)["reasoning_effort"], "high")
+        self.assertEqual(anthro.messages_request_to_canonical(base, reasoning=owner)["reasoning_effort"], "none")
+        self.assertEqual(oll.chat_request_to_canonical({**base, "think": "max"}, reasoning=owner)["reasoning_effort"], "high")
+        self.assertEqual(oll.generate_request_to_canonical({"model": "m", "prompt": "hi", "think": False}, reasoning=owner)["reasoning_effort"], "none")
 
     def test_invalid_thinking_is_rejected(self) -> None:
         for thinking in (
@@ -1624,6 +1647,19 @@ class OllamaTagsAndErrorTests(unittest.TestCase):
         self.assertEqual(out["model_info"]["general.architecture"], "llama")
         self.assertEqual(out["model_info"]["llama.context_length"], 102400)
         self.assertIn("num_ctx 102400", out["parameters"])
+
+    def test_show_capabilities_come_from_metadata_never_from_the_name(self) -> None:
+        def shown(**facts):
+            return oll.show_response_from_model_summary({"id": "my-embed-chat", **facts})["capabilities"]
+
+        self.assertEqual(shown(type="embedding"), ["embedding"])
+        self.assertEqual(shown(type="language", tags=[]), ["completion"])
+        everything = ["completion", "vision", "tools", "thinking"]
+        self.assertEqual(shown(type="language"), everything)  # nobody described it: hide no control on a guess
+        self.assertEqual(shown(type="language", tags=["tool-use", "reasoning"]), ["completion", "tools", "thinking"])
+        self.assertEqual(shown(type="language", tags=["vision"]), ["completion", "vision"])
+        self.assertEqual(shown(type="reranking"), [])
+        self.assertEqual(shown(), everything)
 
     def test_ps_response_from_summaries(self) -> None:
         out = oll.ps_response_from_model_summaries(

@@ -229,7 +229,8 @@ class ProblemReports:
                     "the operator already has them.", code="rate_limited")
             window.append(now)
 
-    async def submit(self, caller: Caller, args: Mapping[str, Any]) -> dict[str, Any]:
+    async def submit(self, caller: Caller, args: Mapping[str, Any], *, tell: bool = True) -> dict[str, Any]:
+        """Take a report. ``tell=False`` stores it without a message, for a caller that sends it with ``tell`` itself."""
         fields = self._validate(args)
         if not caller.internal:
             self._take_slot(caller)
@@ -256,7 +257,7 @@ class ProblemReports:
         row, event = await asyncio.to_thread(
             self._upsert, fingerprint, fields, caller, context, tool=tool, target=target, code=code,
             error=error, engine=job.get("engine"), keep_summary=not (code or error))
-        if event:
+        if event and tell:
             await self._notify(row, event)
             row = await asyncio.to_thread(self.get, row["id"]) or row
         return {"status": "recorded", "report_id": row["id"], "duplicate": row["count"] > 1, "count": row["count"],
@@ -336,10 +337,10 @@ class ProblemReports:
                          ("delivery_failed" if failed else None, report_id))
             conn.commit()
 
-    async def _notify(self, row: Mapping[str, Any], event: str) -> None:
+    async def _notify(self, row: Mapping[str, Any], event: str) -> int:
         """Tell the operator. Only the network post runs on the event loop: the settings, the secrets and the database
-        write that records the outcome are blocking and run on a worker thread."""
-        failed = False
+        write that records the outcome are blocking and run on a worker thread. Returns how many destinations took it."""
+        failed, delivered = False, 0
         for delivery in await asyncio.to_thread(self._deliveries, row, event):
             if delivery is None:
                 failed = True
@@ -347,9 +348,16 @@ class ProblemReports:
             url, body, headers, as_json = delivery
             try:
                 await asyncio.wait_for(self._post(url, body=body, headers=headers, as_json=as_json), NOTIFY_TIMEOUT_S)
+                delivered += 1
             except Exception:  # noqa: BLE001 - delivery never fails the agent's call; the reason is a fixed word
                 failed = True
         await asyncio.to_thread(self._record_delivery, row["id"], failed)
+        return delivered
+
+    async def tell(self, report_id: str) -> int:
+        """Send a stored report to the destinations; return how many took it, so a caller can see it delivered."""
+        row = await asyncio.to_thread(self.get, report_id)
+        return await self._notify(row, "problem_report.new") if row else 0
 
     @staticmethod
     def _title(row: Mapping[str, Any]) -> str:

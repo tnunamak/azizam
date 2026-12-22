@@ -359,6 +359,7 @@ class ServiceCapabilityAugmentation:
 class ServiceCapabilityIndex:
     rows: Mapping[str, ModelMetadata]
     augmentation: ServiceCapabilityAugmentation
+    undeclared_services: Mapping[str, str]
 
 
 def load_service_capability_metadata(
@@ -392,7 +393,7 @@ def load_service_capability_metadata(
         document = yaml_files.load_yaml(path)
     except (OSError, UnicodeError, yaml.YAMLError) as exc:
         raise invalid("document", f"cannot read service capability metadata: {exc}") from exc
-    document = mapping(document, "document", {"schema_version", "capabilities", "augmentation"})
+    document = mapping(document, "document", {"schema_version", "capabilities", "augmentation", "undeclared_services"})
     if type(document.get("schema_version")) is not int or document["schema_version"] != 1:
         raise invalid("schema_version", "must be 1")
     rows = document.get("capabilities")
@@ -421,9 +422,14 @@ def load_service_capability_metadata(
     if (not isinstance(inputs, list) or not inputs
             or any(not isinstance(item, str) or item not in METADATA_CONTRACT.input_modalities for item in inputs)):
         raise invalid("augmentation.input_modalities", "must be a nonempty list of known input modalities")
+    undeclared = document.get("undeclared_services", {})
+    if not isinstance(undeclared, Mapping) or any(
+            not isinstance(item, str) or not item for pair in undeclared.items() for item in pair):
+        raise invalid("undeclared_services", "must map a capability to a service id")
     return ServiceCapabilityIndex(
         MappingProxyType(found),
         ServiceCapabilityAugmentation(capability, match_type, _ordered(inputs, METADATA_CONTRACT.input_modalities)),
+        MappingProxyType(dict(undeclared)),
     )
 
 
@@ -755,6 +761,12 @@ class MetadataSources:
     # model, keyed by alias id. It wins over the alias's own declaration, which
     # stays the fallback for when nothing declared is loaded.
     inherited: Mapping[str, ModelMetadata] = field(default_factory=dict)
+
+
+def describes_abilities(model_id: str, sources: MetadataSources) -> bool:
+    """Whether someone declared what the model takes or can do, so an ability nobody named is one it lacks."""
+    declared = sources.declared(model_id) or {}
+    return any(isinstance(declared.get(key), (list, tuple)) for key in ("tags", "input_modalities"))
 
 
 def base_metadata(entry: Mapping[str, Any], sources: MetadataSources) -> ModelMetadata | None:

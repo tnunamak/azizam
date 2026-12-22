@@ -208,6 +208,11 @@ def access_plan_editor_contract(registry: Mapping[str, Any],
                     items[capability][key] = items[capability].get(key, False) or enabled
                     if connection_ids:
                         item_connections.setdefault((capability, *key), set()).update(connection_ids)
+    # A job an engine's description declares is work of the kind its operation belongs to (a song splitter under Music).
+    from gateway import declared_operation_job
+    for _engine, model_id, operation in declared_operation_job.declared(normalized):
+        if (capability := INTENT_CAPABILITIES.get(operation)) is not None:
+            items[capability][("model", model_id)] = True
     for extra in extra_providers:  # exact connection grants, independent of paid API access
         connections[str(extra["id"])] = {**connections.get(str(extra["id"]), {}), "id": str(extra["id"]), "label": str(extra["label"]),
                                           "available": bool(extra.get("available", True))}

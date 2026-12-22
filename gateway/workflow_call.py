@@ -102,7 +102,7 @@ def effective_schema(entry: Mapping[str, Any]) -> dict[str, Any]:
 # The media types ``sniff`` names from magic bytes alone. A workflow input may accept only types in this set, or a whole
 # top-level type of one of them (workflow_contract, ``accepts_unknown_type``). A test keeps it equal to what ``sniff`` returns.
 SNIFFED_MEDIA_TYPES = frozenset({
-    "image/png", "image/jpeg", "image/gif", "image/webp", "video/mp4",
+    "image/png", "image/jpeg", "image/gif", "image/webp", "video/mp4", "audio/mp4",
     "audio/wav", "audio/mpeg", "audio/flac", "audio/ogg", "model/gltf-binary",
 })
 
@@ -118,10 +118,13 @@ def sniff(data: bytes, hint: str | None = None) -> tuple[str, str]:
     if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
         return "image/webp", ".webp"
     if data[4:8] == b"ftyp":
+        if data[8:12] in (b"M4A ", b"M4B "):  # the brands of a file that holds only sound
+            return "audio/mp4", ".m4a"
         return "video/mp4", ".mp4"
     if data[:4] == b"RIFF" and data[8:12] == b"WAVE":
         return "audio/wav", ".wav"
-    if data[:3] == b"ID3" or data[:2] in (b"\xff\xfb", b"\xff\xf3"):
+    # An MP3 with no tag starts at a frame: 11 sync bits, then any MPEG version with layer III, with or without a checksum.
+    if data[:3] == b"ID3" or (len(data) > 1 and data[0] == 0xFF and data[1] & 0xE6 == 0xE2):
         return "audio/mpeg", ".mp3"
     if data[:4] == b"fLaC":
         return "audio/flac", ".flac"

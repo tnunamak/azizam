@@ -36,7 +36,7 @@ from gateway.model_ids import display_model_id
 from gateway.capability_ids import CAPABILITY_LABELS, INTENT_CAPABILITIES
 from gateway.media_job_intents import MODALITY_BY_INTENT
 from gateway.public_failure import PublicFailure
-from gateway.user_runtime import UserPortalError
+from gateway.user_runtime import UserPortalError, get_user_try_app
 
 SessionProvider = Callable[[Request], AdminSession | None]
 MutationValidator = Callable[[Request, AdminSession], JSONResponse | None]
@@ -128,6 +128,7 @@ def create_me_media_router(
     receipts_path: PathProvider = receipt_store.DB_PATH,
     prompt_memory_path: PathProvider = prompt_memory.DB_PATH,
     make_runtime: me_make.MakeRuntime | None = None,
+    asset_granter: Callable[[str, str], None] | None = None,
 ) -> APIRouter:
     router = APIRouter(prefix="/me/api", tags=["me"])
 
@@ -329,6 +330,32 @@ def create_me_media_router(
                 "deleted": True,
                 "physical_removed": bool(physical_removed),
             })
+        except (PublicFailure, UserPortalError) as exc:
+            return _error_response(exc)
+
+    @router.post("/media/{asset_id}/use-in-try", include_in_schema=False)
+    def use_in_try(asset_id: str, request: Request) -> JSONResponse:
+        """Let the person's own Try app use one item they made with another of their apps.
+
+        An app's key reads only what that app made, so a job the website starts with the Try key cannot name such an
+        item. Only the signed-in person gives it, one item at a time, and only to their own Try app. The item itself is
+        given, not a copy: sending its bytes again would store a second one, because uploads lose their embedded tags."""
+        try:
+            session = session_provider(request)
+            if session is not None and mutation_validator is not None:
+                action_error = mutation_validator(request, session)
+                if action_error is not None:
+                    return action_error
+            admin_path = _resolve_path(admin_db_path)
+            actor = _actor_from_session(session, admin_path)
+            item = find_owned_asset(request, actor.user_id, asset_id)
+            if item is None or item.get("available") is False or asset_granter is None:
+                raise PublicFailure("asset_not_found", 404, asset_id=asset_id)
+            try_app = get_user_try_app(actor.user_id, path=admin_path)
+            if try_app is None:
+                raise UserPortalError("try_key_required", "Prepare a Try key first.", status_code=409)
+            asset_granter(asset_id, str(try_app["id"]))
+            return _json({"asset_id": asset_id})
         except (PublicFailure, UserPortalError) as exc:
             return _error_response(exc)
 
@@ -645,7 +672,7 @@ def _plan_removal(
     jobs: Iterable[tuple[Mapping[str, Any], Mapping[str, Any] | None]],
     *,
     is_stored: Callable[[str], bool],
-    already_hidden: tuple[set[str], set[tuple[str, str]]],
+    already_hidden: tuple[Mapping[str, float], set[tuple[str, str]]],
 ) -> _Removal:
     """What to remove, decided from each job's own record and the files, not from the Library listing.
 
@@ -670,13 +697,13 @@ def _plan_removal(
             continue
         everything_gone = len(gone) == len(named)
         for asset_id in gone:
-            if asset_id not in deleted and (asset_id, job_id) not in hidden:
+            if not _deleted_since(job, asset_id, deleted) and (asset_id, job_id) not in hidden:
                 gone_assets[asset_id] = None
             if not everything_gone and (asset_id, job_id) not in hidden:
                 hides.append((asset_id, job_id))
         if everything_gone:
             job_ids.append(job_id)
-            if all(asset_id in deleted or (asset_id, job_id) in hidden for asset_id in gone):
+            if all(_deleted_since(job, asset_id, deleted) or (asset_id, job_id) in hidden for asset_id in gone):
                 unshown_jobs.append(job_id)
     return _Removal(tuple(gone_assets), tuple(hides), tuple(job_ids), tuple(unshown_jobs))
 
@@ -1026,7 +1053,14 @@ def _find_asset(
     return None
 
 
-_IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp"}
+# The metadata handlers whose tags are read in this process; every other kind needs ``ffprobe``.
+_EXIF_HANDLERS = frozenset({"jpeg", "webp"})
+
+
+def _picture_handler(path: Path) -> str | None:
+    """``png`` or an EXIF handler for a listed picture suffix whose tags are read in this process, else None."""
+    handler = asset_types.FORMAT_HANDLERS.get(asset_types.SUFFIX_MEDIA_TYPES.get(path.suffix.lower()))
+    return handler if handler == "png" or handler in _EXIF_HANDLERS else None
 _EMBEDDED_MEMO: dict[tuple[str, int, int], dict[str, Any]] = {}
 _EMBEDDED_MEMO_MAX = 4096
 
@@ -1047,7 +1081,7 @@ def _embedded_provenance_cached(path: Path | None, *, probe: bool) -> dict[str, 
     hit = _EMBEDDED_MEMO.get(key)
     if hit is not None:
         return hit
-    if not probe and path.suffix.lower() not in _IMAGE_SUFFIXES:
+    if not probe and _picture_handler(path) is None:
         return {}
     value = _embedded_provenance(path)
     if len(_EMBEDDED_MEMO) >= _EMBEDDED_MEMO_MAX:
@@ -1222,7 +1256,7 @@ def _media_entries(
         job_source = None
         for asset in _iter_job_assets(job):
             asset_id = str(asset.get("asset_id") or asset.get("id") or "")
-            if not asset_id or asset_id in seen or asset_id in deleted or (asset_id, job.get("job_id")) in hidden:
+            if not asset_id or asset_id in seen or _deleted_since(job, asset_id, deleted) or (asset_id, job.get("job_id")) in hidden:
                 continue
             seen.add(asset_id)
             if job_source is None:
@@ -1244,7 +1278,7 @@ def _media_entries(
                     created_at=created_at, prompt_record=prompt_record, source=job_source, request=request,
                     signed_url_builder=signed_url_builder, asset_path_resolver=asset_path_resolver,
                     asset_media_type_resolver=asset_media_type_resolver,
-                    asset_metadata_reader=asset_metadata_reader, admin_db_path=admin_db_path,
+                    asset_metadata_reader=asset_metadata_reader, admin_db_path=admin_db_path, prompts=prompts,
                 ),
             ))
     if asset_catalog_provider is not None and asset_metadata_reader is not None:
@@ -1324,6 +1358,7 @@ def _build_job_item(
     asset_media_type_resolver: AssetMediaTypeResolver,
     asset_metadata_reader: AssetMetadataReader | None,
     admin_db_path: Path,
+    prompts: Mapping[str, Mapping[str, Any]],
 ) -> dict[str, Any]:
     path = asset_path_resolver(asset_id)
     embedded = _embedded_provenance_cached(path, probe=probe)
@@ -1346,13 +1381,22 @@ def _build_job_item(
         user = admin_store.get_user(makers[0], path=admin_db_path)
         source = {**source, "label": str((user or {}).get("display_name") or (user or {}).get("email") or "Unknown maker"), "person_id": makers[0]}
     available = _file_is_stored(path)
+    # A job that returned several files names each one (a song's parts); the name is what tells them apart here.
+    part = str(asset.get("name") or "") if len(job.get("assets") or []) > 1 else ""
+    title = _media_title(prompt, kind, created_at, source)
+    made_from = _job_sources(job, prompts, asset_media_type_resolver, asset_path_resolver)
+    part_name = _part_words(part)
+    # The song's own title is said only where the viewer has one for it; a part of an untitled song is just its name.
+    from_titled = next((src["name"] for src in made_from if src["titled"]), None)
+    derived_title = (" · ".join(filter(None, (part_name, from_titled))) if part_name
+                     else f"{made_from[0]['name']} → {asset_types.kind_names(kind)['label']}" if made_from else None)
     return {
         "asset_id": asset_id,
         "id": asset_id,
         "kind": kind,
         "media_type": media_type,
         "file_name": asset_types.download_file_name(
-            _prompt_title(prompt) or asset_types.kind_names(kind)["untitled"], path.suffix if path else "", media_type),
+            part or _prompt_title(prompt) or asset_types.kind_names(kind)["untitled"], path.suffix if path else "", media_type),
         "size_bytes": int(path.stat().st_size) if path and path.exists() else None,
         "created_at": created_at,
         "file_modified_at": _file_modified_at(path) if created_at is None else None,
@@ -1362,7 +1406,12 @@ def _build_job_item(
         "status": job.get("status"),
         "available": available,
         "prompt": prompt,
-        "title": _media_title(prompt, kind, created_at, source),
+        "title": f"{part} · {title}" if part else title,
+        "part_name": part_name,
+        "derived_title": derived_title,
+        "source_assets": [{key: value for key, value in src.items() if key != "titled"} for src in made_from],
+        # A job made from files alone was given no words, so the viewer does not say a prompt is missing.
+        "takes_text": not made_from,
         "model": model,
         "workflow": workflow,
         "seed": _first_present(asset.get("seed"), _nested(job, "metadata", "seed"), _nested(receipt, "metadata", "seed"), embedded.get("seed")),
@@ -1507,6 +1556,29 @@ def _source_item(
     }
 
 
+def _part_words(name: str) -> str | None:
+    """An engine's name for one of several files, as a person reads it: ``lead_vocals`` is "Lead vocals"."""
+    words = " ".join(re.split(r"[-_\s]+", name)).strip()
+    return words[:1].upper() + words[1:] or None
+
+
+def _job_sources(
+    job: Mapping[str, Any], prompts: Mapping[str, Mapping[str, Any]], media_type_of: AssetMediaTypeResolver,
+    path_of: AssetPathResolver,
+) -> list[dict[str, Any]]:
+    """The Library files a job was given (``metadata.sources``), each named by the words the viewer kept for it.
+
+    ``titled`` is False when the viewer has none; the name is then the plain word for its kind."""
+    found = []
+    for asset_id in _nested(job, "metadata", "sources") or []:
+        if not isinstance(asset_id, str) or not _parse_asset_id(asset_id):
+            continue
+        title = _prompt_title((prompts.get(asset_id) or {}).get("prompt_text"))
+        item = _source_item({"asset_id": asset_id}, media_type_of, path_of)
+        found.append({**item, "name": title or asset_types.kind_names(item["kind"])["untitled"], "titled": bool(title)})
+    return found
+
+
 def _origin_of(metadata: Mapping[str, Any]) -> dict[str, Any]:
     """What the asset's sidecar says made it (see ``proxy.store_asset_bytes``): the workflow's display name, the
     request id and the source assets with their names. Only short text and asset ids are kept."""
@@ -1573,31 +1645,36 @@ def _credential_app_by_hash(path: Path) -> dict[str, dict[str, Any]]:
     return out
 
 
-def _deleted_asset_ids(scope: _MediaScope, path: Path) -> set[str]:
-    """The assets the scope's people deleted: in the Library, or with a key of an app they own."""
+def _deleted_since(job: Mapping[str, Any], asset_id: str, deleted: Mapping[str, float]) -> bool:
+    """Whether the asset was deleted after this job was asked for. An asset's id is its bytes, so a job asked for later
+    that makes the same bytes made the person a new item: the old deletion does not hide it."""
+    return asset_id in deleted and float(job.get("created_at") or 0) <= deleted[asset_id]
+
+
+def _deleted_asset_ids(scope: _MediaScope, path: Path) -> dict[str, float]:
+    """The assets the scope's people deleted, in the Library or with a key of an app they own, and when they last did."""
     if scope.user_ids is None:
-        return set()
+        return {}
     # One query for the people and all their apps: a count per app would grow with the household.
     return _audited_deletions(path, actor_ids=tuple(dict.fromkeys((*scope.user_ids, *(scope.app_ids or ())))))
 
 
 def _audited_deletions(
     path: Path, *, actor_ids: tuple[str, ...] | None = None, removed_only: bool = False,
-) -> set[str]:
-    """Every asset these actors deleted, read from the audit trail. Everyone's when no actor is named.
+) -> dict[str, float]:
+    """Every asset these actors deleted and when they last did, from the audit trail. Everyone's when no actor is named.
 
     ``removed_only`` keeps only the deletions that removed the file itself (no other owner held it)."""
-    deleted: set[str] = set()
+    deleted: dict[str, float] = {}
     cursor: dict[str, Any] = {}
     while True:
         events = admin_store.list_audit(
             actor_ids=actor_ids, action_prefix="media.asset.delete",
             limit=500, path=path, **cursor,
         )
-        deleted.update(
-            str(event["target_id"]) for event in events
-            if event.get("target_id") and (not removed_only or _removed_the_file(event))
-        )
+        for event in events:  # newest first
+            if event.get("target_id") and (not removed_only or _removed_the_file(event)):
+                deleted.setdefault(str(event["target_id"]), float(event["created_at"]))
         if len(events) < 500:
             break
         last = events[-1]
@@ -1616,13 +1693,13 @@ def _embedded_provenance(path: Path | None) -> dict[str, Any]:
     if path is None or not path.is_file():
         return {}
     try:
-        if path.suffix.lower() == ".png":
+        if _picture_handler(path) == "png":
             if path.stat().st_size > 32 * 1024 * 1024:
                 return {}
             chunks = media_metadata.png_text_chunks_from_path(path)
             raw = provenance.read_provenance_value(chunks)
             workflow = chunks.get("workflow")
-        elif path.suffix.lower() in {".jpg", ".jpeg", ".webp"}:
+        elif _picture_handler(path) in _EXIF_HANDLERS:
             from PIL import Image
             with Image.open(path) as image:
                 exif = image.getexif()
@@ -1649,7 +1726,7 @@ def _embedded_provenance(path: Path | None) -> dict[str, Any]:
         if not isinstance(data, dict):
             return {}
         data = provenance.sanitize_provenance(data)
-        data["workflow_available"] = bool(workflow) and path.suffix.lower() == ".png"
+        data["workflow_available"] = bool(workflow) and _picture_handler(path) == "png"
         return data
     except (OSError, ValueError, subprocess.TimeoutExpired, media_metadata.MediaMetadataError):
         return {}
@@ -1787,11 +1864,11 @@ def _app_from_asset_owner_hashes(
         return None
     visible = set(visible_app_ids) if visible_app_ids is not None else None
     by_hash = apps.by_hash() if apps is not None else _credential_app_by_hash(admin_db_path)
-    for owner_hash in owners:
-        app = by_hash.get(owner_hash)
-        if app is not None and (visible is None or str(app.get("id") or "") in visible):
-            return app
-    return None
+    found = [app for app in map(by_hash.get, owners)
+             if app is not None and (visible is None or str(app.get("id") or "") in visible)]
+    # Try may only have been given the item to work on (use-in-try), so another App that has it is the one that made it.
+    return next((app for app in found if str(app.get("name") or "").lower() != admin_store.TRY_APP_NAME.lower()),
+                found[0] if found else None)
 
 
 def _source_id(source: Any) -> str | None:

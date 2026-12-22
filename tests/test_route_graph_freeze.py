@@ -26,6 +26,8 @@ ADDED_PATHS: dict[str, str] = {
                                            "tests/test_adapter_upload_setting.py covers it",
     "/admin/api/operator/model-routes": "owner-only read and save of the ordered targets of one model (GET and PUT, one registry edit with a "
                                         "generation check); tests/test_model_route_editor.py covers it",
+    "/me/api/media/{asset_id}/use-in-try": "a signed-in person lets their own Try app use one item of their own Library; "
+                                           "tests/test_declared_jobs_member.py covers it",
     "/me/api/adapters": "a signed-in member uploads one safetensors adapter into their own Library; refused unless the owner allows it; "
                         "tests/test_adapter_upload_route.py covers it",
     "/admin/api/operator/engine-folders": "owner-only list of folders engines may be started from (read and write, audited, step-up on write); "
@@ -223,7 +225,9 @@ def test_the_openapi_document_is_unchanged(monkeypatch) -> None:
         # 2aa9b2fb9fd4acd828d786acfdf0b06c0880d6864bb6c6ff60379e1d13d78c9d, with that entry open.
         # Re-captured 2026-12-18: GET /gateway/v1/receipts gains the input_kind and model filters; nothing else moved.
         # Before, cd42287cf0d5d92333fe8e5028b967c35112b45255c1656fed40036fef884d0a.
-        assert route_graph.openapi_digest(proxy.app) == "44566ff02e87216d8ff957b43929b710ea3ae67bde74f2aa3efdbfde51d7ca6d"
+        # Re-captured 2026-12-21: POST /v1/assets (and its /openai twin) takes audio as well as images, so its
+        # descriptions say so; nothing else moved. Before, 44566ff02e87216d8ff957b43929b710ea3ae67bde74f2aa3efdbfde51d7ca6d.
+        assert route_graph.openapi_digest(proxy.app) == "05d4d06da9ee80c1fec0b1b703e5b352bd9e2fb1c32c45b529ba6d0341b8d51d"
     # Re-captured 2026-12-11: the frozen digest moved from a8de91f3... to 1c0ca46d... in commit 37c671b1f, which changed the
     # Ideogram 4.6 width and height help text that this document publishes. The reduced-set assertion above is unchanged.
     # Re-captured 2026-12-11: the frozen digest moved from 1c0ca46d... to 73202a89... in commit 491cbcb82, which makes the

@@ -1770,6 +1770,14 @@
   {
     "auth": "session-only",
     "gate": "Browser session; mutations require CSRF/action header",
+    "handler": "gateway.me_media.use_in_try",
+    "method": "POST",
+    "path": "/me/api/media/{asset_id}/use-in-try",
+    "schema": false
+  },
+  {
+    "auth": "session-only",
+    "gate": "Browser session; mutations require CSRF/action header",
     "handler": "gateway.models_catalog.models_catalog",
     "method": "GET",
     "path": "/me/api/models/catalog",

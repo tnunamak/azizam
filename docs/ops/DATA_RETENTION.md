@@ -185,6 +185,13 @@ between the original location and that directory. Stop users of the store,
 inspect both locations, and restore or finish the move before removing the
 marker. No automatic attempt deletes the files to make room for a fresh store.
 
+The start that finds such a directory files a problem report and sends it to the
+owner's problem report destinations. A failed delivery is tried again for about
+80 minutes, and then at the next start. The directory gets an empty `reported`
+file once a destination took the message, or once the owner closed the report;
+create that file by hand to silence one. With no destination, the report shows
+only on the owner's problem reports page and in the log.
+
 Each of the media-jobs, receipt, admin, Responses and metrics stores has a
 `<database>.lock` file next to it. Do not delete it while the gateway runs.
 The guarantee is limited to connections opened through `sqlite_startup`:

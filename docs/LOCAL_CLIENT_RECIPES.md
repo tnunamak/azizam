@@ -732,7 +732,11 @@ The Anthropic and Ollama frontends are live, but intentionally narrow:
   `/api/ps`, and `/api/version`. Mutating routes (`/api/pull`, `/api/push`,
   `/api/copy`, `/api/delete`, `/api/create`) return an Ollama-shaped
   unsupported-operation error (501) because the gateway does not mutate local
-  model files through this protocol surface.
+  model files through this protocol surface. The `capabilities` in `/api/show`
+  (`vision`, `tools`, `thinking`, `embedding`) come from the model's metadata,
+  the same fields `/v1/models` publishes. A chat model with no declared tags
+  shows all of them, because nothing says it lacks one; declare its inputs and
+  tags on its record to narrow the list.
 - Ollama sampling options (`temperature`, `top_p`, `top_k`, `min_p`,
   `typical_p`, `repeat_penalty`, `repeat_last_n`, `mirostat*`, `num_predict`,
   `seed`, `stop`, `presence_penalty`, `frequency_penalty`) reach the backend.
@@ -1164,7 +1168,7 @@ otherwise.
 | System prompt as string or text blocks; multi-turn | Works. `system`-role entries inside `messages` (sent by Claude Code) are merged into the system prompt. |
 | Tools: `tool_use` / `tool_result` round trip, `tool_choice` `auto`/`any`/`tool`/`none`, `disable_parallel_tool_use` | Works, including streamed `input_json_delta`. |
 | Images (base64 and URL blocks) | Works. |
-| `thinking` `enabled` / `adaptive` | Works. Local reasoning returns as `thinking` blocks (signature is empty); `display: "omitted"` returns none. `budget_tokens` and `output_config.effort` choose a `reasoning_effort`. Without `thinking`, reasoning is never returned as text. Prior `thinking` blocks in history are dropped. |
+| `thinking` `enabled` / `adaptive` | Works. Local reasoning returns as `thinking` blocks (signature is empty); `display: "omitted"` returns none. `budget_tokens` gives the highest `reasoning_effort` whose own budget fits in it (at least `low`), and `output_config.effort` names one; the budgets are the `reasoning` settings. Without `thinking`, reasoning is never returned as text. Prior `thinking` blocks in history are dropped. |
 | `stop_reason` | `end_turn`, `max_tokens`, `tool_use`. `stop_sequence` is never reported: the backend does not say which sequence matched, so `stop_sequences` stop generation but the reason is `end_turn` and `stop_sequence` is null. A stop sequence can also match inside the model's reasoning. |
 | `usage` | `input_tokens` and `output_tokens` from the backend. Cache fields are absent. Streams report usage in `message_delta`. |
 | `count_tokens` | Estimate (about 4 characters per token); header `X-Azizam-Token-Counting: estimated`. |

@@ -4,10 +4,21 @@
 # model_compatibility section wins over it, and the generated model list (registry/openai_model_aliases.generated.yml)
 # is read after it. A new OpenAI family ("gpt-video-") needs a row here and no code.
 #
+# operations: which families may serve each compatibility operation. A model of no known family serves any of them.
 # exact: one model id to its family.
 # rules: tried in order; the first rule that matches wins. A rule matches when every group in `match` has at least one
 #        test that holds. A test is exactly one of prefix, suffix or contains, compared with the normalized id.
 schema_version: 1
+operations:
+  chat: [chat]
+  completions: [chat]
+  embeddings: [embeddings]
+  speech: [speech]
+  transcriptions: [transcriptions]
+  translations: [transcriptions, translations]
+  images: [images]
+  image_edits: [images]
+  videos: [video]
 exact:
   dall-e-2: images
   dall-e-3: images

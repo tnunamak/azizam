@@ -10,7 +10,7 @@ from tests.mesh_workflows import bundled_document, second_document
 def test_shipped_protocol_selection_golden():
     documents = description.load_registry(description.REGISTRY_DIR)
     assert {key: doc.executor for key, doc in documents.items()} == {
-        "chunked-stt": "adapter:chunked-stt", "gateway-compose": "adapter:gateway-compose",
+        "audio-separate": "http-v1", "chunked-stt": "adapter:chunked-stt", "gateway-compose": "adapter:gateway-compose",
         "http-multipart": "adapter:http-multipart", "inline-tts": "adapter:inline-tts",
         "live-pcm-sse": "adapter:live-pcm-sse", "node-graph": "adapter:node-graph", "ollama-native": "http-v1", "openai-compatible": "http-v1",
         "sdapi": "http-v1",

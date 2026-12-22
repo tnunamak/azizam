@@ -73,6 +73,7 @@ def _golden_after_2026_12_11(name: str) -> dict:
 # pre-C10 capture, not regenerated.
 # M8 adds only the declared identity profile to effective config; the C0 capture remains frozen.
 ENTRIES_CHANGED_ON_PURPOSE = {
+    # metrics is a new section (the chart history windows that were constants in metrics_store).
     # models is its own section now (a mapping, was a list); a deployment's list was empty. workflow_execution is a
     # section: the deployment's block is the same, a first run gains the empty release section. routing was read by no
     # code and is gone. admin.brand.product is the instance section's name, not a startup key. workflow_execution
@@ -86,10 +87,12 @@ ENTRIES_CHANGED_ON_PURPOSE = {
     # page reads LiteLLM up from the first health probe"). The tracked and live-like inputs already list backends.
     # model_aliases: the deployment's OmniVoice speech engine declares custom_voice_transcript (train 59: whether an
     # engine takes a custom voice's reference transcript is data, not an engine name in code; set on live 2026-11-13).
+    # client_programs (2026-12-21): a new release section, the client programs a receipt can name.
+    # reasoning (2026-12-21): the release section gained client_thinking, the efforts for thinking a client names its own way.
     # audio (2026-12-11): ACE Music V1 Flash is the music default; the moves are in _golden_after_2026_12_11.
-    "tracked": {"models", "routing", "admin", "workflow_execution", "videos", "images", "backends", "model_aliases", "identity", "audio"},
-    "live_like": {"models", "routing", "admin", "workflow_execution", "videos", "images", "backends", "model_aliases", "identity", "audio"},
-    "first_run": {"models", "workflow_execution", "videos", "images", "backends", "identity", "audio"},
+    "tracked": {"models", "routing", "admin", "workflow_execution", "videos", "images", "backends", "model_aliases", "identity", "audio", "metrics", "reasoning", "client_programs"},
+    "live_like": {"models", "routing", "admin", "workflow_execution", "videos", "images", "backends", "model_aliases", "identity", "audio", "metrics", "reasoning", "client_programs"},
+    "first_run": {"models", "workflow_execution", "videos", "images", "backends", "identity", "audio", "metrics", "reasoning", "client_programs"},
 }
 
 

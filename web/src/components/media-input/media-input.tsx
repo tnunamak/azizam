@@ -73,7 +73,8 @@ export function MediaInput({
   required?: boolean;
   describedBy?: string;
   onChange?: (value: string | undefined) => void;
-  onFileChange?: (file: File | null) => void;
+  /** `libraryAssetId` is the Library item the file is, when it was picked from there. */
+  onFileChange?: (file: File | null, libraryAssetId?: string) => void;
 }) {
   const fileMode = onFileChange !== undefined;
   const takes = types ?? (kind ? [`${kind}/*`] : undefined);
@@ -87,8 +88,8 @@ export function MediaInput({
     currentReference: fileMode ? undefined : (value ?? null),
     // A reference input sends the media inside the request, so the file is read into a data URI first.
     prepare: fileMode ? undefined : readAsDataUri,
-    commit: (picked, reference) => {
-      if (fileMode) onFileChange?.(picked);
+    commit: (picked, reference, from) => {
+      if (fileMode) onFileChange?.(picked, from.assetId);
       else onChange?.(reference);
     },
   });

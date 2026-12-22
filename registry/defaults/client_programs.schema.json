@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "azizam://registry/defaults/client_programs",
+  "title": "client_programs",
+  "description": "The client programs a receipt can name.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["programs"],
+  "properties": {
+    "programs": {
+      "type": "object",
+      "x-azizam-entry": "collection",
+      "propertyNames": {"pattern": "^[a-z][a-z0-9_]{0,63}$"},
+      "additionalProperties": {
+        "type": "object",
+        "x-azizam-entry": "atomic",
+        "additionalProperties": false,
+        "required": ["label", "user_agent"],
+        "properties": {
+          "label": {"description": "The name shown on a receipt.", "type": "string", "minLength": 1, "maxLength": 64},
+          "user_agent": {
+            "description": "Lower-case text to find in the User-Agent header; any one is enough.",
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 16,
+            "items": {"type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[^A-Z]+$"}
+          }
+        }
+      }
+    }
+  }
+}

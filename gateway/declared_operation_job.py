@@ -13,6 +13,7 @@ fetched files in engine order; version 2 bundles and terminal replays already be
 """
 from __future__ import annotations
 
+import re
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
@@ -76,6 +77,40 @@ def declared(registry: Mapping[str, Any]) -> list[tuple[str, str, str]]:
     return found
 
 
+def offers(registry: Mapping[str, Any], *, allowed: Callable[[str, str, str], bool]) -> list[dict[str, Any]]:
+    """The declared jobs a caller may run, by operation: ``{"target", "models", "files"}``.
+
+    ``allowed(engine id, offering id, operation)`` is the caller's plan. A model is a name the public listing already
+    shows; nothing here says which engine serves it. The MCP tools and the website both read this."""
+    found: dict[str, dict[str, Any]] = {}
+    for engine_id, model, operation in declared(registry):
+        if not allowed(engine_id, model, operation):
+            continue
+        if operation not in found:
+            files = resolve(registry, operation, model).description.operations[operation].files
+            found[operation] = {"target": operation, "models": [], "files": {
+                name: {"accepts": list(spec.accepts), "required": spec.required} for name, spec in files.items()}}
+        found[operation]["models"].append(model)
+    return [found[name] for name in sorted(found)]
+
+
+def catalog_jobs(offered: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """``offers`` as the website draws them: a list of file inputs and the words for people, which are data in
+    ``registry/engine_definitions.json``. A job with no words there is named from its own id."""
+    from gateway.engine_definitions import load_engine_catalog
+    from gateway.models_catalog import MODEL_DISPLAY_NAMES as names
+    catalog = load_engine_catalog()
+    rows = []
+    for offer in offered:
+        known = catalog.capability_for(offer["target"]) or {}
+        plain = " ".join(re.split(r"[._-]+", offer["target"]))
+        rows.append({"id": offer["target"], "label": known.get("label") or plain[:1].upper() + plain[1:],
+                     "words": dict(known.get("job_words") or {}),
+                     "models": [{"id": model, **({"name": names[model]} if model in names else {})} for model in offer["models"]],
+                     "files": [{"name": name, **spec} for name, spec in offer["files"].items()]})
+    return rows
+
+
 def intents(registry: Mapping[str, Any]) -> list[str]:
     """The declared operations as submit intents, sorted and without repeats."""
     return sorted({operation for _engine, _model, operation in declared(registry)})
@@ -135,5 +170,7 @@ def _complete(refs, job_id: str) -> None:
     media_jobs.update_status(
         job_id, media_jobs.STATUS_SUCCEEDED, progress=100, path=media_jobs.DB_PATH,
         add_assets=[{"asset_id": ref.id, "kind": kind_for_media_type(ref.content_type),
-                     "media_type": ref.content_type, "size_bytes": ref.size} for ref in refs])
+                     "media_type": ref.content_type, "size_bytes": ref.size,
+                     # The handle the engine gave this file; a job with several results tells them apart by it.
+                     **({"name": ref.name} if ref.name else {})} for ref in refs])
     media_jobs.append_event(job_id, "succeeded", {"status": "succeeded"}, path=media_jobs.DB_PATH)

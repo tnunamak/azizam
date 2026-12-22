@@ -650,3 +650,7 @@ def test_a_failed_uploads_pass_costs_the_person_their_uploads_and_is_logged_once
     assert port.passes == 1
     assert set(found) == {"rec", "other"}     # the operator's files are still offered
     assert [record.getMessage() for record in caplog.records].count("a person's adapter uploads could not be listed") == 1
+
+
+def test_the_listing_wait_is_release_data():
+    assert ac.LISTING_WAIT_S == ac._DISCOVERY_POLICY["listing_wait_s"] == 5.0

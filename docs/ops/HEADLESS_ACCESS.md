@@ -536,6 +536,7 @@ Selected successful workflows are exercised separately.
 | `POST /me/api/media/confirm-folder` | session-only | denied | `gateway.me_media.confirm_media_folder`; Browser session; mutations require CSRF/action header | hidden |
 | `DELETE /me/api/media/{asset_id}` | session-only | denied | `gateway.me_media.delete_media`; Browser session; mutations require CSRF/action header | hidden |
 | `GET /me/api/media/{asset_id}` | session-only | denied | `gateway.me_media.media_detail`; Browser session; mutations require CSRF/action header | hidden |
+| `POST /me/api/media/{asset_id}/use-in-try` | session-only | denied | `gateway.me_media.use_in_try`; Browser session; mutations require CSRF/action header | hidden |
 | `GET /me/api/media/{asset_id}/download` | session-only | denied | `gateway.me_media.media_download`; Browser session; mutations require CSRF/action header | hidden |
 | `GET /me/api/models/catalog` | session-only | denied | `gateway.models_catalog.models_catalog`; Browser session; mutations require CSRF/action header | hidden |
 | `GET /me/api/profile/avatar` | session-only | denied | `gateway.me_avatar.get_avatar`; Browser session; mutations require CSRF/action header | hidden |

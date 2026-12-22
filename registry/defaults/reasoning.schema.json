@@ -22,9 +22,21 @@
         "high": {"$ref": "#/$defs/budget"},
         "xhigh": {"$ref": "#/$defs/budget"}
       }
+    },
+    "client_thinking": {
+      "description": "The effort for thinking that a client names its own way (the Anthropic and Ollama APIs).",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "thinking_off": {"$ref": "#/$defs/effort", "description": "The client turned thinking off, or an Anthropic client named none."},
+        "adaptive": {"$ref": "#/$defs/effort", "description": "The client leaves the amount to the model and names no effort."},
+        "least_when_on": {"$ref": "#/$defs/effort", "description": "The least effort a token budget gives."},
+        "max": {"$ref": "#/$defs/effort", "description": "The client asks for the level named max."}
+      }
     }
   },
   "$defs": {
+    "effort": {"enum": ["none", "minimal", "low", "medium", "high", "xhigh"]},
     "budget": {
       "oneOf": [
         {"type": "integer", "minimum": 0},
