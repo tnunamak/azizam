@@ -1956,3 +1956,24 @@ def test_face_sidecar_idle_shutdown_honors_disable_and_exact_deadline():
     assert not idle_exit_due(now=1000, last_used=0, active=0, idle_exit_s=0)
     assert not idle_exit_due(now=1000, last_used=100, active=0, idle_exit_s=900)
     assert idle_exit_due(now=1000.1, last_used=100, active=0, idle_exit_s=900)
+
+
+def test_the_request_limits_are_settings(tmp_path, monkeypatch):
+    model = tmp_path / "m.gguf"
+    model.touch()
+    for name in ("request_timeout_s", "max_request_bytes", "max_concurrent"):
+        monkeypatch.delenv("DECIDER_" + name.upper(), raising=False)
+    argv = ["decision-engine", "--model", str(model), "--model-id", "decider"]
+    monkeypatch.setattr(sys, "argv", argv)
+    args = server.parse_args()
+    assert (args.request_timeout_s, args.max_request_bytes, args.max_concurrent) == (15.0, 1024 * 1024, 5)
+    monkeypatch.setenv("DECIDER_REQUEST_TIMEOUT_S", "90")
+    monkeypatch.setattr(sys, "argv", [*argv, "--max-request-bytes", "2048", "--max-concurrent", "1"])
+    monkeypatch.setattr(server, "DEFAULT_REQUEST_TIMEOUT_S", server.DEFAULT_REQUEST_TIMEOUT_S)
+    for name in ("admission", "max_request_body_bytes"):
+        monkeypatch.setattr(server.Handler, name, getattr(server.Handler, name))
+    server.apply_limits(server.parse_args())
+    assert server._remaining_timeout(time.monotonic() + 1000) == 90.0
+    assert server.Handler.max_request_body_bytes == 2048
+    assert server.Handler.admission.acquire(blocking=False)
+    assert not server.Handler.admission.acquire(blocking=False)
