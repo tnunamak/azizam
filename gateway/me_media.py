@@ -2247,57 +2247,72 @@ def _usage_summary(
     viewer = Viewer(person_id=actor.user_id, auth_kind="session")
     now = datetime.now(timezone.utc)
     start = int(now.replace(day=1, hour=0, minute=0, second=0, microsecond=0).timestamp())
-    # The unary plus keeps SQLite on the created_at index: with it the planner reads every top-level receipt.
-    clauses = ["created_at >= ?", "+parent_request_id IS NULL"]
-    params: list[Any] = [start]
     media_scope = _MediaScope(app_ids=app_ids, user_ids=scoped_users)
     owner_keys = _credential_hashes_for_scope(media_scope, admin_db_path)
     media_scope = _MediaScope(
         app_ids=app_ids, user_ids=scoped_users,
         owner_keys=frozenset(owner_keys) if owner_keys is not None else None,
     )
-    if app_ids is not None:
-        ownership_clauses: list[str] = []
-        if app_ids:
-            ownership_clauses.append("app_id IN (" + ",".join("?" for _ in app_ids) + ")")
-            params.extend(app_ids)
-        if owner_keys:
-            ownership_clauses.append(
-                "json_extract(receipt_json, '$.owner_key_hash') IN ("
-                + ",".join("?" for _ in owner_keys) + ")"
-            )
-            params.extend(sorted(owner_keys))
-        clauses.append("(" + " OR ".join(ownership_clauses) + ")" if ownership_clauses else "0")
     # The job list does not depend on the receipts, so read it while they load.
     succeeded_jobs = request_connections.submit(
         lambda: media_jobs.recent(limit=media_jobs.count(path=media_jobs_path), audience="internal",
                                   status=media_jobs.STATUS_SUCCEEDED, path=media_jobs_path))
-    # Aggregate every retained row in the period, rather than a recent-feed cap.
-    with receipt_store.reader(receipts_path) as conn:
-        rows = conn.execute(
-            "SELECT receipt_json, created_at FROM receipts WHERE " + " AND ".join(clauses)
-            + " ORDER BY created_at DESC, request_id DESC", params,
-        ).fetchall()
-    scoped: list[dict[str, Any]] = []
-    for raw, stored_at in rows:
-        value = json.loads(raw)
-        if isinstance(value, dict) and _receipt_in_scope(value, media_scope):
-            value["_stored_at"] = stored_at
-            _annotate_receipt_source(value, sources, admin_db_path, apps, connections)
-            scoped.append(value)
-    # One request per media job, so its work receipts are not counted beside its submit receipt.
-    job_ids = {str(value["job_id"]) for value in scoped if value.get("job_id")}
-    receipts = []
+    # Every retained request of the period counts, not only the newest. A month holds many requests and few kinds of
+    # them, so each kind is judged once.
+    rows = receipt_store.usage_facts(start, path=receipts_path)
+    kinds: dict[int, dict[str, Any] | None] = {}
+    for _, _, facts in rows:
+        if id(facts) not in kinds:
+            kinds[id(facts)] = kind = dict(facts) if _receipt_in_scope(facts, media_scope) else None
+            if kind is not None:
+                _annotate_receipt_source(kind, sources, admin_db_path, apps, connections)
+    # A media job is one request, so its work receipts are not counted beside its submit receipt. Its receipts, and the
+    # ones a job names as its request, are read whole.
+    job_ids = {str(facts["job_id"]) for _, _, facts in rows if facts["job_id"] and kinds[id(facts)] is not None}
+    period_jobs = media_jobs.get_many(job_ids, path=media_jobs_path) if job_ids else {}
+    creating = {next(iter(_job_receipt_ids(job)), None) for job in period_jobs.values()}
+    in_job_ids = {request_id for _, request_id, facts in rows
+                  if (facts["job_id"] or request_id in creating) and kinds[id(facts)] is not None}
+    job_receipts = receipt_store.stored(in_job_ids, path=receipts_path)
+    for receipt in job_receipts:
+        _annotate_receipt_source(receipt, sources, admin_db_path, apps, connections)
+    folded = {entry["request_id"]: entry for entry in _fold_media_jobs(job_receipts, period_jobs, media_scope)}
     # Requests per source across the whole scope, so the Source picker can rank
     # sources by activity whichever source is currently selected.
     source_requests: dict[str, int] = {}
-    for entry in _fold_media_jobs(scoped, media_jobs.get_many(job_ids, path=media_jobs_path) if job_ids else {},
-                                  media_scope):
-        tallied = _source_id(entry.get("source"))
+    counted: dict[tuple[int, int], int] = {}  # (day, kind) -> requests
+    requests: list[tuple[Mapping[str, Any], int, int]] = []  # (receipt, day, how many)
+    newest: list[str] = []
+    listed = {key: kind is not None and _source_matches_filter(kind["source"], source_filter) for key, kind in kinds.items()}
+    for created_at, request_id, facts in rows:
+        day = created_at // 86400
+        if request_id in in_job_ids:
+            entry = folded.get(request_id)
+            if entry is None:
+                continue
+            tallied = _source_id(entry["source"])
+            if tallied:
+                source_requests[tallied] = source_requests.get(tallied, 0) + 1
+            if not _source_matches_filter(entry["source"], source_filter):
+                continue
+            requests.append((entry, day, 1))
+        else:
+            key = (day, id(facts))
+            counted[key] = counted.get(key, 0) + 1
+            if not listed[id(facts)]:
+                continue
+        if len(newest) < USAGE_RECEIPT_LIMIT:
+            newest.append(request_id)
+    for (day, key), count in counted.items():
+        kind = kinds[key]
+        if kind is None:
+            continue
+        tallied = _source_id(kind["source"])
         if tallied:
-            source_requests[tallied] = source_requests.get(tallied, 0) + 1
-        if _source_matches_filter(entry.get("source"), source_filter):
-            receipts.append(entry)
+            source_requests[tallied] = source_requests.get(tallied, 0) + count
+        if listed[key]:
+            requests.append((kind, day, count))
+    request_count = sum(count for _, _, count in requests)
     for source_row in sources:
         source_row["requests"] = source_requests.get(str(source_row.get("id")), 0)
     # A disconnected connection stays listed only while it has requests to show.
@@ -2312,51 +2327,48 @@ def _usage_summary(
     plan_requests = 0
     failed_requests = 0
     outcomes_known = True
-    for receipt in receipts:
+    for receipt, day_number, count in requests:
         status = receipt.get("status")
         if not isinstance(status, str):
             status = None
         if status in {"failed", "error", "backend_failed", "refused", "rejected", "timed_out"}:
-            failed_requests += 1
+            failed_requests += count
         elif status not in {
             "success", "succeeded", "ok", "accepted", "running", "in_progress",
             "cancelled", "disconnected",
         }:
             outcomes_known = False
-        day = datetime.fromtimestamp(receipt["_stored_at"], timezone.utc).strftime("%Y-%m-%d")
+        day = datetime.fromtimestamp(day_number * 86400, timezone.utc).strftime("%Y-%m-%d")
         capability = _capability(receipt)
         daily = by_day.setdefault(day, {"date": day})
-        daily[capability] = daily.get(capability, 0) + 1
+        daily[capability] = daily.get(capability, 0) + count
         model = _usage_model(receipt)
         row = by_model.setdefault((model, capability), {"model": model, "requests": 0, "remote_spend": None,
                                           "capability": capability, "paid_requests": 0,
                                           "unknown_paid_requests": 0, "local_requests": 0,
                                           "plan_requests": 0})
-        row["requests"] += 1
+        row["requests"] += count
         cost = _receipt_cost(receipt)
         if cost is not None:
-            measured += 1
-            spend += cost
-            row["remote_spend"] = (row["remote_spend"] or 0) + cost
+            measured += count
+            spend += cost * count
+            row["remote_spend"] = (row["remote_spend"] or 0) + cost * count
             if _receipt_is_paid_remote(receipt) or cost > 0:
-                paid_requests += 1
-                row["paid_requests"] += 1
+                paid_requests += count
+                row["paid_requests"] += count
         # A paid remote request with no reported cost is unknown. So is one whose known cost leaves out an attempt.
         if (cost is None and _receipt_is_paid_remote(receipt)) or receipt.get("_unpriced_remote"):
-            unknown_paid_requests += 1
-            row["unknown_paid_requests"] += 1
+            unknown_paid_requests += count
+            row["unknown_paid_requests"] += count
         if _receipt_served_locally(receipt):
-            local_requests += 1
-            row["local_requests"] += 1
+            local_requests += count
+            row["local_requests"] += count
         elif _receipt_served_on_plan(receipt):
-            plan_requests += 1
-            row["plan_requests"] += 1
+            plan_requests += count
+            row["plan_requests"] += count
     hashes = owner_keys
     made: set[str] = set()
-    # Retain first-match semantics without scanning the month's receipts per job.
-    receipts_by_id: dict[str, Mapping[str, Any]] = {}
-    for receipt in receipts:
-        receipts_by_id.setdefault(str(receipt["request_id"]), receipt)
+    receipts_by_id = {receipt["request_id"]: receipt for receipt in job_receipts}
     # A job record that names an App or owner the viewer cannot read is dropped here, before any lookup, so it cannot
     # change their counts. A record that names neither is decided by its receipt, below.
     jobs = [job for job in succeeded_jobs.result() if _job_in_scope(job, media_scope) or not _has_own_scope(job)]
@@ -2417,7 +2429,12 @@ def _usage_summary(
                 if made_at >= start and _source_matches_filter(source, source_filter):
                     made.add(asset_id)
     receipt_list = []
-    shown = receipts[:USAGE_RECEIPT_LIMIT]
+    whole = {receipt["request_id"]: receipt for receipt in
+             receipt_store.stored([request_id for request_id in newest if request_id not in folded], path=receipts_path)}
+    for receipt in whole.values():
+        _annotate_receipt_source(receipt, sources, admin_db_path, apps, connections)
+    # A request deleted since the totals were read has no row.
+    shown = [receipt for request_id in newest if (receipt := folded.get(request_id) or whole.get(request_id)) is not None]
     # Each row names its person and App by the rule Activity uses, so the two views never disagree.
     person_labels = {str(user["id"]): receipt_context.person_label(user) for user in admin_store.list_users(path=admin_db_path)}
     visible_receipts = receipt_store.get_many(
@@ -2461,12 +2478,12 @@ def _usage_summary(
     return {
         "schema_version": 1, "period": "month", "scope": scope_label,
         "source": source_filter, "sources": sources,
-        "requests": len(receipts), "media_count": len(made),
+        "requests": request_count, "media_count": len(made),
         "failed_requests": failed_requests if outcomes_known else None,
         "remote_spend": round(spend, 6), "remote_spend_available": measured > 0,
         "remote_spend_source": "receipt costs" if measured else "not_available",
         "remote_spend_coverage": "This total includes recorded request costs only; other charges may be missing.",
-        "spend_measured_requests": measured, "spend_total_requests": len(receipts),
+        "spend_measured_requests": measured, "spend_total_requests": request_count,
         "paid_requests": paid_requests, "unknown_paid_requests": unknown_paid_requests,
         "local_requests": local_requests, "plan_requests": plan_requests,
         "retention_days": retention_days,
@@ -2474,9 +2491,9 @@ def _usage_summary(
         "coverage_note": coverage_note,
         "truncated": False, "receipts_limit": USAGE_RECEIPT_LIMIT,
         "aggregate_complete": aggregate_complete,
-        "receipt_list_has_more": len(receipts) > USAGE_RECEIPT_LIMIT,
+        "receipt_list_has_more": request_count > USAGE_RECEIPT_LIMIT,
         "by_day": [by_day[day] for day in sorted(by_day)],
-        "by_model": sorted(by_model.values(), key=lambda row: (-row["requests"], row["model"])),
+        "by_model": sorted(by_model.values(), key=lambda row: (-row["requests"], row["model"], row["capability"])),
         "receipts": receipt_list,
         # OWNER_VISIBILITY_STEP3: remove the owner's Everyone/other-people usage list.
         "people": _usage_people(actor, admin_db_path) if actor.owner else [],

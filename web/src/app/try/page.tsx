@@ -946,6 +946,10 @@ function groupCatalog(payload: unknown) {
       stringValue(record.model) ??
       stringValue(record.name);
     if (!id) continue;
+    // A model whose file is not on this machine cannot run, so it is no choice, and it must not make the name of an
+    // installed one look like a duplicate.
+    const evidence = (record.availability as { evidence?: { kind?: string } } | undefined)?.evidence;
+    if (evidence?.kind === "missing_model_file") continue;
     const capabilities = capabilitiesFor(record);
     if (!capabilities.length) continue;
     for (const capability of capabilities) {

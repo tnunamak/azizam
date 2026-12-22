@@ -253,6 +253,18 @@ test("a dropped connection is asked for once more before the page says the model
   expect(reads.filter((read) => read.includes("catalog"))).toHaveLength(2);
 });
 
+test("a model whose file is not on this machine is no choice, and an installed one keeps its plain name", async () => {
+  const missing = { availability: { available: false, status: "unavailable", evidence: { kind: "missing_model_file" } } };
+  const chat = { capabilities: ["chat"], locality: "local", provider: "engine-a" };
+  fetchMock.mockImplementation(async (url: string) => response(url.includes("workflows") ? { workflows: [] } : {
+    aliases: [{ ...chat, id: "default", name: "Default", alias: true }],
+    models: [{ ...chat, ...missing, id: "role:default", name: "Default" }, { ...chat, ...missing, id: "old", name: "Old model" }],
+  }));
+  render(<TryPage />);
+  await waitFor(() => expect(screen.getByRole("combobox", { name: "Model" })).toHaveTextContent(/^Default$/));
+  expect(screen.queryByRole("option", { name: /Old model|engine-a/, hidden: true })).toBeNull();
+});
+
 test("fallback does not send an unknown model as chat", async () => {
   fetchMock.mockImplementation(async (url: string) => {
     if (url.includes("workflows")) return response({ workflows: [] });
