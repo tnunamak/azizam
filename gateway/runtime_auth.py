@@ -86,6 +86,9 @@ class RuntimeIdentity:
     # The accountable person may explicitly let this delegated credential read
     # and delete their request history across Apps and browser sessions.
     privacy_permission: bool = False
+    # The person a service App says this request is for (gateway/signed_names.py). It names the maker of a finished
+    # file and nothing else; ``person_id`` stays None, so it gives no plan, no saved words and no read.
+    named_person_id: str | None = None
     # Keep derived media bound even if a credential is deleted while work is in flight.
     browser_session: AdminSession | None = field(default=None, repr=False)
     auth_kind: Literal["session", "app_key", "mcp_grant", "trusted_address", "service_key"] = "app_key"

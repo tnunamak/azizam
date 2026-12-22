@@ -150,6 +150,6 @@ def encode_multipart(parts: list[Part], boundary: str | None = None) -> tuple[by
         head = disposition + "\r\n"
         if part.content_type:
             head += f"Content-Type: {part.content_type}\r\n"
-        out.append(marker + b"\r\n" + head.encode() + b"\r\n" + part.data + b"\r\n")
+        out += (marker + b"\r\n" + head.encode() + b"\r\n", part.data, b"\r\n")  # the data itself, so a large file is copied once
     out.append(marker + b"--\r\n")
     return b"".join(out), f"multipart/form-data; boundary={boundary}"

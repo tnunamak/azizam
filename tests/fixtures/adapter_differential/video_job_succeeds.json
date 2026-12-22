@@ -756,6 +756,7 @@
           "media_job_id": "<job:1>",
           "metadata_mode": null,
           "model": "ltx-2.5-t2v",
+          "named_person_id": null,
           "owner_key_hash": "app:app_test",
           "person_id": null,
           "provenance": {

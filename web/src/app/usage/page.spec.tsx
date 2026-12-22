@@ -233,13 +233,13 @@ test.each(["owner", "member"] as const)("Usage shows full-period failures in the
   }, undefined, {}, role);
   const label = await screen.findByText("Failed requests", { selector: "dt" });
   const stat = label.closest<HTMLElement>('[data-slot="stat"]')!;
-  expect(within(stat).getByText("3 requests")).toBeVisible();
+  expect(within(stat).getByText("3")).toBeVisible();
   expect(within(stat).getByText("2% of requests this month")).toBeVisible();
   const strip = label.closest('[data-slot="stat-strip"]')!;
   expect(strip.querySelectorAll('[data-slot="stat"]')).toHaveLength(4);
   expect(strip.lastElementChild).toBe(stat);
-  expect(within(strip as HTMLElement).getByText("150 requests")).toBeVisible();
-  expect(within(strip as HTMLElement).getByText("0 media items")).toBeVisible();
+  expect(within(strip as HTMLElement).getByText("150")).toBeVisible();
+  expect(within(strip as HTMLElement).getByText("0")).toBeVisible();
   expect(within(strip as HTMLElement).getByText("Spend this month (USD)")).toBeVisible();
   expect(within(strip as HTMLElement).getByText("Images, videos and audio this month")).toBeVisible();
   expect(within(stat).getByText("2% of requests this month")).toBeVisible();
@@ -259,7 +259,7 @@ test.each([undefined, null])("Usage keeps absent failure totals Unknown despite 
 test("Usage marks a failure count above zero with the warning badge", async () => {
   renderUsage({ requests: 20, failed_requests: 2 });
   const stat = (await screen.findByText("Failed requests", { selector: "dt" })).closest<HTMLElement>('[data-slot="stat"]')!;
-  expect(within(stat).getByText("2 requests")).toBeVisible();
+  expect(within(stat).getByText("2")).toBeVisible();
   expect(within(stat).getByText("10% of requests this month")).toBeVisible();
   const badge = stat.querySelector('[data-slot="badge"]');
   expect(badge).toBeNull();
@@ -269,7 +269,7 @@ test("Usage marks a failure count above zero with the warning badge", async () =
 test("Usage keeps zero failures quiet", async () => {
   renderUsage({ failed_requests: 0 });
   const stat = (await screen.findByText("Failed requests", { selector: "dt" })).closest<HTMLElement>('[data-slot="stat"]')!;
-  expect(within(stat).getByText("0 requests")).toBeVisible();
+  expect(within(stat).getByText("0")).toBeVisible();
   expect(within(stat).getByText("0% of requests this month")).toBeVisible();
   expect(stat.querySelector('[data-slot="badge"]')).toBeNull();
 });
@@ -277,7 +277,7 @@ test("Usage keeps zero failures quiet", async () => {
 test("Usage does not divide a failure share by zero", async () => {
   renderUsage({ requests: 0, media_count: 1, failed_requests: 0 });
   const stat = (await screen.findByText("Failed requests", { selector: "dt" })).closest<HTMLElement>('[data-slot="stat"]')!;
-  expect(within(stat).getByText("0 requests")).toBeVisible();
+  expect(within(stat).getByText("0")).toBeVisible();
   expect(within(stat).getByText("This month")).toBeVisible();
 });
 
@@ -978,7 +978,7 @@ test("Usage daily bars use recorded totals without stacking and preserve overful
   });
   const chart = await screen.findByTestId("usage-chart");
   expect(JSON.parse(chart.getAttribute("data-values")!)).toEqual([{ label: "Oct 1", total: 4 }]);
-  expect(screen.getByTestId("usage-count-axis")).toHaveTextContent("0 requests · 1 request · 1,000 requests");
+  expect(screen.getByTestId("usage-count-axis")).toHaveTextContent("0 · 1 · 1,000");
   const bars = screen.getAllByTestId("usage-bar");
   expect(bars).toHaveLength(1);
   expect(bars[0]).toHaveAttribute("data-key", "total");
@@ -1232,7 +1232,7 @@ test.each([null, "", false])("PF-040 an invalid daily total stays unknown: %s", 
 test("PF-040 accepts explicit numeric strings including genuine zero", async () => {
   renderUsage({ requests: "2", media_count: "0", failed_requests: "0" });
   const stat = (await screen.findByText("Failed requests", { selector: "dt" })).closest<HTMLElement>('[data-slot="stat"]')!;
-  expect(within(stat).getByText("0 requests")).toBeVisible();
+  expect(within(stat).getByText("0")).toBeVisible();
   expect(within(stat).getByText("0% of requests this month")).toBeVisible();
 });
 
@@ -1730,7 +1730,7 @@ test("NUMBERS totals reconcile complete model rows with task and month totals", 
   const renderedSpend = cells.reduce((sum, row) => sum + Number(row[3].slice(1)), 0);
   expect(renderedRequests).toBe(requests);
   expect(renderedSpend).toBeCloseTo(spend, 8);
-  expect(within(month).getByText("1,031 requests")).toBeVisible();
+  expect(within(month).getByText("1,031")).toBeVisible();
   expect(within(month).getByText("$0.167")).toBeVisible();
 });
 

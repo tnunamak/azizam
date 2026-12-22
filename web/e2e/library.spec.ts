@@ -760,3 +760,28 @@ test("library audio tile play control is at least 44 px on a phone", async ({
   expect(box?.width).toBeGreaterThanOrEqual(44);
   expect(box?.height).toBeGreaterThanOrEqual(44);
 });
+
+test("uploading a style from the menu with the keyboard keeps the focus on the menu button", async ({ page }) => {
+  await page.route("**/me/api/media?**", (route) => fulfilJson(route, mediaFixture));
+  let finish!: () => void;
+  const sent = new Promise<void>((resolve) => { finish = resolve; });
+  // Hold the upload while the page waits; the gateway then answers it, and refuses a file that is not a style.
+  await page.route("**/me/api/adapters", async (route) => {
+    await sent;
+    await route.continue();
+  });
+  await page.goto("/library/");
+  const menu = page.getByRole("button", { name: "Library actions" });
+  await menu.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("menuitem", { name: /Upload your own style adapter/ })).toBeFocused();
+  const picker = page.waitForEvent("filechooser");
+  await page.keyboard.press("Enter");
+  await (await picker).setFiles({ name: "style.safetensors", mimeType: "application/octet-stream", buffer: Buffer.from("xyz") });
+  await expect(page.getByText("Uploading style.safetensors...")).toBeVisible();
+  await expect(menu).toBeFocused();
+  finish();
+  await expect(page.getByRole("alert").filter({ hasText: /\S/ }).first()).toBeVisible();
+  await expect(page.getByText("Uploading style.safetensors...")).toBeHidden();
+  await expect(menu).toBeFocused();
+});

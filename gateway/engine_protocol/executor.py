@@ -426,6 +426,8 @@ class HttpV1Executor:
                     raise ProtocolError("No asset store is configured, so files cannot be uploaded.", code="no_asset_store")
                 data = await self._assets.read(ref, max_bytes=self.budgets.max_upload_bytes - upload)
                 upload += len(data)
+                if upload > self.budgets.max_upload_bytes:
+                    raise BudgetExceeded("max_upload_bytes", f"The files are larger than the {self.budgets.max_upload_bytes} byte upload budget.")
                 parts.append(framing.Part(part.name, data, filename=ref.name or ref.id, content_type=ref.content_type))
                 continue
             value = pointer.get(source, part.segments)

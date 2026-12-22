@@ -49,6 +49,8 @@ export interface AccountApp {
   credentials: Credential[];
   /** Trusted addresses on this app that the cut-over would remove, each with a remedy. Sent to the owner only. */
   addresses_to_check?: number;
+  /** Service apps only: whether it says who is using it, so what they make is in their own Library. */
+  names_people?: boolean;
   /** Service apps only: whether its requests are kept, for how long, and who can read them. */
   request_history?: {
     keep: boolean;
