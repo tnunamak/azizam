@@ -80,6 +80,8 @@ def engine(monkeypatch, tmp_path):
     registry = {'schema_version': 2, 'services': {rec['id']: rec}}
     monkeypatch.setattr(proxy.ADMIN_STORE, 'get_service_registry', lambda: registry)
     monkeypatch.setattr(inventory, 'DESCRIPTION_LOAD_S', 60.0)
+    monkeypatch.setattr(inventory, 'ENGINE_TIMEOUT_S', 60.0)
+    monkeypatch.setattr(inventory, 'LIST_TIMEOUT_S', 120.0)
     monkeypatch.setattr(inventory, '_docs_last_good', None)
     monkeypatch.setattr(inventory, '_docs_load', None)
     monkeypatch.setattr(inventory, '_cache', type(inventory._cache)())
