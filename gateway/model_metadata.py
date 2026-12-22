@@ -765,8 +765,6 @@ class MetadataSources:
 
 def describes_abilities(model_id: str, sources: MetadataSources) -> bool:
     """Whether someone declared what the model takes or can do, so an ability nobody named is one it lacks."""
-    if model_id in sources.inherited:
-        return True
     declared = sources.declared(model_id) or {}
     return any(isinstance(declared.get(key), (list, tuple)) for key in ("tags", "input_modalities"))
 

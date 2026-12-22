@@ -11,7 +11,7 @@ import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import httpx
 import yaml
@@ -564,6 +564,18 @@ class RequestLoadedMetadataTests(unittest.TestCase):
         for record in self.backends["kobold"]["models"][1:]:
             record["model_metadata"] = copy.deepcopy(fallbacks[record["id"]])
         return copy.deepcopy(source), fallbacks
+
+    def test_ollama_show_hides_abilities_of_current_only_when_the_loaded_model_is_described(self) -> None:
+        everything = ["completion", "vision", "tools", "thinking"]
+        for declared, expected in (({"max_tokens": 4096}, everything), ({"tags": []}, ["completion"])):
+            index = {"loaded": declared}
+            with (self.subTest(declared=declared),
+                  patch.object(proxy, "_policy_turns_reasoning_off", return_value=False),
+                  patch.object(proxy, "_model_list_served_declarations", AsyncMock(return_value={"loaded"})),
+                  patch.object(proxy, "_declared_model_metadata_index", lambda _services, index=index: index)):
+                for name in ("loaded", *sorted(DYNAMIC)):
+                    summary = asyncio.run(proxy._with_model_metadata({"id": name, "capabilities": ["completion"]}))
+                    self.assertEqual(ollama.show_response_from_model_summary(summary)["capabilities"], expected, name)
 
     def _assert_complete_metadata(self, entry: dict, declaration: dict) -> None:
         _assert_declared_metadata(self, entry, declaration)

@@ -987,14 +987,19 @@ def readd_user_trusted_address(
     return readded
 
 
-def get_user_try_app(user_id: str, *, path: Path = admin_store.DB_PATH) -> dict[str, Any] | None:
-    """Find the App used by Try keys, without creating it."""
-    apps = [
+def find_user_try_app(user_id: str, *, path: Path = admin_store.DB_PATH) -> dict[str, Any] | None:
+    """The App used by Try keys, disabled or not, without creating it."""
+    return next((
         app for app in admin_store.list_apps_for_user(user_id, path=path)
         if str(app.get("name") or "").lower() == admin_store.TRY_APP_NAME.lower()
         and not admin_store.is_session_app(str(app["id"]), path=path)
-    ]
-    return _app_belongs_to_user(str(apps[0]["id"]), user_id, path=path) if apps else None
+    ), None)
+
+
+def get_user_try_app(user_id: str, *, path: Path = admin_store.DB_PATH) -> dict[str, Any] | None:
+    """Find the App used by Try keys, without creating it. A disabled one is refused."""
+    app = find_user_try_app(user_id, path=path)
+    return _app_belongs_to_user(str(app["id"]), user_id, path=path) if app else None
 
 
 def ensure_try_session_key(

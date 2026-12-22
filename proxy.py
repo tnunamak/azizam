@@ -28916,11 +28916,10 @@ def _delete_owned_asset(asset_id: str, auth_context: AuthContext) -> Response:
     app_id = getattr(identity, "app_id", None)
     person_id = getattr(identity, "person_id", None)
     owner_keys = set(_asset_read_owner_keys(auth_context))
-    # The App's person may have given the item to their own Try app. This delete takes it out of their Library, so Try
-    # does not keep the file either.
-    from gateway.user_runtime import get_user_try_app
-    behind = person_id or getattr(identity, "accountable_person_id", None)
-    try_app = get_user_try_app(behind, path=ADMIN_STORE.path) if behind else None
+    # A person's own key: they may have given the item to their Try app, and a delete by them takes it from there too.
+    # A service App's key is not its accountable person, so it releases only what that App holds.
+    from gateway.user_runtime import find_user_try_app
+    try_app = find_user_try_app(person_id, path=ADMIN_STORE.path) if person_id else None
     if try_app is not None:
         owner_keys.add(f"app:{try_app['id']}")
     removed = me_media.remove_asset(
@@ -34456,11 +34455,16 @@ async def _with_model_metadata(summary: dict[str, Any]) -> dict[str, Any]:
                if op in ("chat", "embeddings") and target}
     origins = {name: model_metadata.ORIGIN_LLM_CATALOG for name in {model_id, *targets}}
     sources = await asyncio.to_thread(_model_metadata_sources, origins)
+    resolves = entry.get("azizam_resolves_to", {})
+    described_by = {model_id, str(resolves.get("chat") or resolves.get("embeddings") or model_id)}
     if model_id in USE_LOADED_MODEL_ALIASES:
-        sources, _ = _with_loaded_model_inheritance(sources, await _model_list_served_declarations())
+        served = await _model_list_served_declarations()
+        sources, _ = _with_loaded_model_inheritance(sources, served)
+        if model_id in sources.inherited:
+            described_by = set(served) - USE_LOADED_MODEL_ALIASES  # the loaded model speaks for the alias
     model_metadata.annotate_entries([entry], sources, catalog=[{"id": name} for name in sorted(targets)])
     # The listing leaves out an empty tag list. Here "described, and has none" must not read as "nobody described it".
-    if any(model_metadata.describes_abilities(name, sources) for name in {model_id, *targets}):
+    if any(model_metadata.describes_abilities(name, sources) for name in described_by):
         entry.setdefault("tags", [])
     return entry
 
