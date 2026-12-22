@@ -32,6 +32,7 @@ from gateway.workflow_runtime_types import (
 )
 
 ANSWER_FORMS = ("b64_json", "url")
+Variant = Callable[[str, str], "str | None"]      # (``edit_of`` | ``inpaint_of``, model name) -> the workflow declaring it
 AssetUrl = Callable[[ResultRef, CallerContext], str]
 # The deployment's default workflow for a wire, by shape id: installed at start by the main module from its
 # configuration (a shape holds no deployment setting). A shape with no entry has no default.
@@ -67,7 +68,7 @@ class OpenAIImagesJson(Shape):
         "size", "n", "quality", "background", "output_format", "output_compression", "style", "moderation",
         "partial_images", "stream", "extensions"})
 
-    def __init__(self, *, wait_s: float = 300.0, asset_url: AssetUrl | None = None) -> None:
+    def __init__(self, *, wait_s: float | None = None, asset_url: AssetUrl | None = None) -> None:
         super().__init__(wait_s=wait_s)
         self.asset_url = asset_url
 
@@ -423,9 +424,10 @@ class OpenAIImagesMultipart(OpenAIImagesJson):
         return uploads
 
     def refine_target(self, target: str | None, *, named: bool, uploads: Sequence[tuple[str, Any]],
-                      exists: Callable[[str], bool]) -> str | None:
-        """The edit name a request runs: a name that is no edit workflow reads as its ``-edit`` sibling, a mask asks for
-        the ``-inpaint`` sibling, and several pictures with no name ask for the multi-picture default."""
+                      exists: Callable[[str], bool], variant: Variant = lambda field, name: None) -> str | None:
+        """The edit name a request runs: a name that is no edit workflow reads as the workflow declared its edit variant,
+        else its ``-edit`` sibling; a mask asks for the mask variant the same way; several pictures with no name ask for
+        the multi-picture default."""
         if not target:
             return target
         count = len([name for name, _ in uploads if name in IMAGE_PARTS])
@@ -434,19 +436,25 @@ class OpenAIImagesMultipart(OpenAIImagesJson):
         multi_default = DEFAULT_WORKFLOWS.get(self.shape_id + SECOND_CHOICE)
         multi = multi_default() if multi_default is not None else None
         if target == multi:
-            return self.inpaint_of(default() if default else target, exists) if masked else target
-        if not target.endswith(("-edit", "-inpaint")) and not exists(target):
-            target = f"{target}-edit"
+            return self.inpaint_of(default() if default else target, exists, variant) if masked else target
+        sent = target
+        if not exists(target):
+            target = variant("edit_of", target) or (
+                target if target.endswith(("-edit", "-inpaint")) else f"{target}-edit")
         if masked:
-            return self.inpaint_of(target, exists)
+            return self.inpaint_of(target, exists, variant, sent)
         if count > 1 and default is not None and target == default() and multi:
             return multi
         return target
 
     @staticmethod
-    def inpaint_of(name: str, exists: Callable[[str], bool]) -> str:
+    def inpaint_of(name: str, exists: Callable[[str], bool], variant: Variant, sent: str | None = None) -> str:
         if name.endswith("-inpaint"):
             return name
+        for asked in dict.fromkeys((sent or name, name)):
+            declared = variant("inpaint_of", asked)
+            if declared is not None:
+                return declared
         sibling = f"{name.removesuffix('-edit')}-inpaint"
         return sibling if exists(sibling) else name
 
@@ -499,10 +507,15 @@ class OpenAIImagesVariations(OpenAIImagesMultipart):
         return None
 
     def refine_target(self, target: str | None, *, named: bool, uploads: Sequence[tuple[str, Any]],
-                      exists: Callable[[str], bool]) -> str | None:
-        if target and not target.endswith(("-edit", "-inpaint")):
-            return f"{target}-edit"
-        return target
+                      exists: Callable[[str], bool], variant: Variant = lambda field, name: None) -> str | None:
+        if not target:
+            return target
+        declared = variant("edit_of", target)
+        if declared is not None:
+            return declared
+        if target.endswith(("-edit", "-inpaint")) or (not exists(f"{target}-edit") and exists(target)):
+            return target
+        return f"{target}-edit"
 
     def postcheck(self, entry: WorkflowEntry, fields: Mapping[str, Any], uploads: Sequence[tuple[str, Any]]) -> Response | None:
         # The wire has no workflow of its own: the receipt names the edit workflow it ran through.

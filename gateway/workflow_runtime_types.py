@@ -681,6 +681,10 @@ class FrontendRow:
     receipt_protocol: str
     strictness: Literal["exact", "lenient"] = "exact"
     lists_as_model: bool = False
+    # How long a sync request of this row waits for its job, and the delay it is told when the GPU stayed busy. The
+    # owner's ``images.media_jobs`` settings win.
+    sync_wait_s: float = 300.0
+    busy_retry_after_s: int = 30
     # Where the receipt opens (S7 parity M1): "before_policy" leaves a closed ``rejected`` receipt when the route policy
     # denies the request; "after_policy" (default) leaves none.
     receipt_opens: Literal["before_policy", "after_policy"] = "after_policy"

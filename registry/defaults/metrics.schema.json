@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "azizam://registry/defaults/metrics",
+  "title": "metrics",
+  "description": "How long the metrics history behind the charts is kept. A longer time uses more disk.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["raw_retention_days", "minute_retention_days"],
+  "properties": {
+    "raw_retention_days": {
+      "description": "Days the 10-second samples are kept, once an hourly summary covers them.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "minute_retention_days": {
+      "description": "Days the one-minute summaries are kept, once an hourly summary covers them.",
+      "type": "integer",
+      "minimum": 1
+    }
+  }
+}

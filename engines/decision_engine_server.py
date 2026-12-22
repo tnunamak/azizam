@@ -38,6 +38,7 @@ from gateway import decision_engine
 DEFAULT_REQUEST_TIMEOUT_S = 15.0
 MIN_UPSTREAM_TIMEOUT_S = 0.001
 MAX_REQUEST_BYTES = 1024 * 1024
+MAX_CONCURRENT_REQUESTS = 5
 
 
 class DecisionThreadingHTTPServer(ThreadingHTTPServer):
@@ -372,7 +373,7 @@ class Handler(BaseHTTPRequestHandler):
     residency: str
     llama_process: subprocess.Popen[Any] | None = None
     request_lock = threading.Lock()
-    admission = threading.BoundedSemaphore(5)
+    admission = threading.BoundedSemaphore(MAX_CONCURRENT_REQUESTS)
     max_request_body_bytes = MAX_REQUEST_BYTES
 
     def do_GET(self) -> None:  # noqa: N802
@@ -597,6 +598,7 @@ def _socket_disconnected(sock: socket.socket) -> bool:
 
 def main() -> int:
     args = parse_args()
+    apply_limits(args)
     server: DecisionThreadingHTTPServer | None = None
     current_process: dict[str, subprocess.Popen[Any] | None] = {"process": None}
     stopping = {"value": False}
@@ -807,6 +809,15 @@ def _port_is_available(host: str, port: int) -> bool:
     return True
 
 
+def apply_limits(args: argparse.Namespace) -> None:
+    """Put the request limits of this process in force; an absent value leaves the default."""
+    global DEFAULT_REQUEST_TIMEOUT_S
+    DEFAULT_REQUEST_TIMEOUT_S = getattr(args, "request_timeout_s", DEFAULT_REQUEST_TIMEOUT_S)
+    Handler.max_request_body_bytes = getattr(args, "max_request_bytes", Handler.max_request_body_bytes)
+    if hasattr(args, "max_concurrent"):
+        Handler.admission = threading.BoundedSemaphore(args.max_concurrent)
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument("--llama-server", default=os.environ.get("LLAMA_SERVER", "llama-server"))
@@ -819,7 +830,16 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--threads", type=int, default=os.environ.get("DECIDER_THREADS", "8"))
     parser.add_argument("--ctx", type=int, default=os.environ.get("DECIDER_CTX", "4096"))
     parser.add_argument("--startup-timeout-s", type=float, default=os.environ.get("DECIDER_STARTUP_TIMEOUT_S", "45"))
+    parser.add_argument("--request-timeout-s", type=float,
+                        default=os.environ.get("DECIDER_REQUEST_TIMEOUT_S", DEFAULT_REQUEST_TIMEOUT_S))
+    parser.add_argument("--max-request-bytes", type=int,
+                        default=os.environ.get("DECIDER_MAX_REQUEST_BYTES", MAX_REQUEST_BYTES))
+    parser.add_argument("--max-concurrent", type=int,
+                        default=os.environ.get("DECIDER_MAX_CONCURRENT", MAX_CONCURRENT_REQUESTS))
     args = parser.parse_args()
+    for name in ("request_timeout_s", "max_request_bytes", "max_concurrent"):
+        if not getattr(args, name) > 0:
+            parser.error(f"--{name.replace('_', '-')} must be more than 0")
     if not args.model:
         parser.error("--model or DECIDER_MODEL is required")
     if not Path(args.model).exists():

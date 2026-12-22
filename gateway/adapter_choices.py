@@ -49,6 +49,7 @@ HEADER_AGE_S = _DISCOVERY_POLICY["header_age_s"]
 STALE_LIST_S = _DISCOVERY_POLICY["stale_list_s"]
 FAILED_READ_BACKOFF_S = _DISCOVERY_POLICY["failed_read_backoff_s"]
 HEADER_READS_AT_ONCE = _DISCOVERY_POLICY["header_reads_at_once"]
+LISTING_WAIT_S = _DISCOVERY_POLICY["listing_wait_s"]   # then a listing shows no files for the workflows not yet read
 TABLE_PATH = Path(__file__).resolve().parents[1] / "registry" / "adapter_architectures.yml"
 
 log = logging.getLogger(__name__)
@@ -500,7 +501,6 @@ async def _copies(decl: Declaration, person_id: str | None, supplied: Mapping[st
     return {}, choices
 
 
-LISTING_WAIT_S = 5.0     # a listing waits this long for the engine, then shows no files for the workflows not yet read
 
 
 async def offered(

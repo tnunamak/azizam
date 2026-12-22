@@ -4,7 +4,7 @@ This directory holds the release defaults of the config sections (design: `docs/
 Every file here is read-only data that ships with a release. An upgrade replaces it. The owner never edits it: an
 owner's change is a sparse override in `admin.db` (tables `config_overrides` and `config_changes`).
 
-Sixteen sections ship. The table lists each owner-changeable section. Release-only adapter admission/storage,
+Seventeen sections ship. The table lists each owner-changeable section. Release-only adapter admission/storage,
 discovery and workflow tombstone policies live directly in `registry/`, outside this directory: they are not owner
 sections. The existing `adapter_uploads` owner setting remains the sole home for upload enablement and owner size caps:
 
@@ -25,6 +25,7 @@ sections. The existing `adapter_uploads` owner setting remains the sole home for
 | `videos` | the video workflows (graph file and limits), the default, remix and extend workflows, the length caps, the older exact workflow names | the config API |
 | `audio` | the audio workflows (graph file and length limits), the default workflow, the older exact workflow names | the config API |
 | `models` | per-model configuration entries | the config API |
+| `metrics` | how long the fine-grained metrics history is kept | the config API |
 | `workflow_execution` | workflow save/run bounds, wait and history settings | the config API |
 
 Each settings route keeps its request and response shape. A write is a revision-checked change of the section: a missing

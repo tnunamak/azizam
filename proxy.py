@@ -27,7 +27,7 @@ from gateway.video_ledger import CursorNotFound, JobHit, LegacyHit, VideoLedger
 from gateway import catalog_names, openai_model_families, registry_snapshot
 from gateway import workflow_projections, workflow_registry_store
 from gateway.workflow_closed import closed_reason
-from gateway.workflow_identity import compatibility_name, find_workflow_record, matches_name, other_intent_owns_stem
+from gateway.workflow_identity import compatibility_name, declared_variant, find_workflow_record, matches_name, other_intent_owns_stem
 from gateway.workflow_projections import SnapshotRegistry
 from gateway.compat import get_env
 from gateway import browser_origin, client_errors, gateway_lifetime, host_memory_admission, log_egress, log_scrub, off_loop_spawn, private_tmp, request_forms
@@ -138,6 +138,7 @@ from gateway import pinned_runtime, request_spool, workflow_run
 from gateway.engine_protocol import graph_round
 from gateway import frontend_shapes
 from gateway.frontend_shapes import shapes as frontend_wire_shapes
+from gateway.frontend_shapes import _base as frontend_shape_base
 from gateway.frontend_shapes import mesh as frontend_mesh_shapes
 from gateway.frontend_shapes import video_create as frontend_video_create
 from gateway.engine_protocol.errors import BudgetExceeded as ProtocolBudgetExceeded
@@ -1479,6 +1480,14 @@ def _video_max_total_seconds() -> float:
 def _video_allow_untracked_ids() -> bool:
     """Escape hatch for videos made before records were persisted (see _video_job_blocked)."""
     return bool(_videos().get("allow_untracked_ids", False))
+
+
+def _video_max_shots() -> int:
+    return int(_videos().get("max_shots", 12))
+
+
+def _video_max_state_ledger_chars() -> int:
+    return int(_videos().get("max_state_ledger_chars", 8000))
 
 
 def _video_chain_segment_seconds() -> float:
@@ -10939,8 +10948,7 @@ async def proxy_graph_image_variations_request(
         model = _image_variations_default_workflow() if model_resolution.is_openai_alias else requested_model
     else:
         model = _image_variations_default_workflow()
-    if not (model.endswith("-edit") or model.endswith("-inpaint")):
-        model = f"{model}-edit"
+    model = _select_variations_workflow(model)
     if receipt is not None:
         receipt.requested_model = requested_model or None
     _record_image_input(receipt, "model")
@@ -13491,10 +13499,6 @@ async def _proxy_graph_video_create(
 # the persisted record work as for any other video. A failure fails the whole
 # job; the error names the segment that failed and how many were finished.
 
-_CHAIN_MAX_SHOTS = 12
-_CHAIN_MAX_TEXT = 8000
-
-
 def _chain_workflow_for(requested_model: Any) -> tuple[str | None, dict | None]:
     """Return (name, cfg) of the chain workflow a model name leads to, if any.
 
@@ -13635,9 +13639,9 @@ def _parse_chain_options(body: Mapping[str, Any], engine: video_extend.ChainEngi
     options: dict[str, Any] = {}
     ledger = block.get("state_ledger")
     if ledger is not None:
-        if not isinstance(ledger, str) or len(ledger) > _CHAIN_MAX_TEXT:
+        if not isinstance(ledger, str) or len(ledger) > _video_max_state_ledger_chars():
             raise video_extend.PlanError(
-                f"state_ledger must be text of at most {_CHAIN_MAX_TEXT} characters",
+                f"state_ledger must be text of at most {_video_max_state_ledger_chars()} characters",
                 code="invalid_value", param="state_ledger",
             )
         options["state_ledger"] = ledger
@@ -13668,9 +13672,9 @@ def _parse_chain_shots(body: Mapping[str, Any], *, default_seconds: float, min_s
         value = default_seconds if seconds is None else _chain_number(
             seconds, param="seconds", minimum=min_seconds)
         return [(prompt.strip(), value)]
-    if not isinstance(shots, list) or not shots or len(shots) > _CHAIN_MAX_SHOTS:
+    if not isinstance(shots, list) or not shots or len(shots) > _video_max_shots():
         raise video_extend.PlanError(
-            f"shots must be a list of 1 to {_CHAIN_MAX_SHOTS} {{prompt, seconds}} objects",
+            f"shots must be a list of 1 to {_video_max_shots()} {{prompt, seconds}} objects",
             code="invalid_shots", param="shots")
     out: list[tuple[str, float]] = []
     for index, shot in enumerate(shots):
@@ -24117,9 +24121,21 @@ def _apply_manifest_route_inputs(
     ).request
 
 
+def _declared_edit_variant(field: str, name: str) -> str | None:
+    """The public name of the edit-intent record that declares itself the ``field`` workflow of ``name``."""
+    intent = _image_admission_intent("images.edit")
+    found = declared_variant((record.manifest for record in GATEWAY_WORKFLOW_REGISTRY.records()
+                              if record.manifest.get("intent") == intent), field, name)
+    return compatibility_name(found) if found is not None else None
+
+
 def _prefer_inpaint_workflow_for_mask(model: str) -> str:
+    """The mask variant of ``model``: the one declared for it, else its ``-inpaint`` sibling."""
     if model.endswith("-inpaint"):
         return model
+    declared = _declared_edit_variant("inpaint_of", model)
+    if declared is not None:
+        return declared
     base = model.removesuffix("-edit")
     candidate = f"{base}-inpaint"
     return candidate if load_graph_workflow(candidate, intent=_image_admission_intent("images.edit")) else model
@@ -24145,16 +24161,38 @@ def _select_edit_workflow(model: str, *, image_count: int, has_mask: bool) -> st
         direct_roles = _image_graph_roles(
             _find_image_manifest(edit_intent, selected), direct_meta, direct_workflow or {}, selected)
         if not (direct_roles.get("image_node") or direct_roles.get("image_nodes")):
-            selected = f"{selected}-edit"
+            selected = _declared_edit_variant("edit_of", selected) or f"{selected}-edit"
+    elif (declared := _declared_edit_variant("edit_of", selected)) is not None and load_graph_workflow(
+            selected, intent=_image_admission_intent("images.edit")) is None:
+        selected = declared
 
     # A mask needs the mask-bound variant, which takes precedence over the
     # reference-pair workflow because the inpaint graph has one source slot.
     if has_mask:
-        return _prefer_inpaint_workflow_for_mask(selected)
+        # A mask workflow declared for the name the request sent wins over one for the edit workflow it reads as.
+        return _declared_edit_variant("inpaint_of", model) or _prefer_inpaint_workflow_for_mask(selected)
 
     if image_count > 1 and multiref_default and selected == image_edit_default_model():
         return multiref_default
     return selected
+
+
+def _select_variations_workflow(model: str) -> str:
+    """The edit workflow a variations request runs: the declared one, else the ``-edit`` sibling, else ``model`` itself
+    when it is already a workflow that takes a picture."""
+    declared = _declared_edit_variant("edit_of", model)
+    if declared is not None:
+        return declared
+    if model.endswith("-edit") or model.endswith("-inpaint"):
+        return model
+    intent = _image_admission_intent("images.edit")
+    if load_graph_workflow(f"{model}-edit", intent=intent) is None:
+        direct = load_graph_workflow(model, intent=intent)
+        if direct is not None:
+            roles = _image_graph_roles(_find_image_manifest(intent, model), direct.get("_meta", {}), direct, model)
+            if roles.get("image_node") or roles.get("image_nodes"):
+                return model
+    return f"{model}-edit"
 
 
 def _attach_image_manifest_if_available(
@@ -30438,6 +30476,8 @@ class _DeploymentVideoHooks(frontend_wire_shapes.VideoHooks):
 
 
 frontend_wire_shapes.VIDEO_HOOKS = _DeploymentVideoHooks()
+metrics_store.owner_retention = lambda: runtime().config.get("metrics") or {}
+frontend_shape_base.OWNER_MEDIA_JOBS["media_jobs"] = lambda: (runtime().config.get("images") or {}).get("media_jobs") or {}
 frontend_wire_shapes.DEFAULT_WORKFLOWS[frontend_wire_shapes.OpenAIVideoCreate.shape_id] = lambda: _video_default_workflow()
 
 frontend_wire_shapes.ASSET_URLS.update({

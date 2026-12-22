@@ -1258,6 +1258,8 @@ frontends:
   - id: images-generations
     shape: openai.images.json
     mode: sync
+    sync_wait_s: 300
+    busy_retry_after_s: 30
     refusal_bodies: {service_disabled: {message: Image generation not enabled, type: service_unavailable}}
     receipt_protocol: openai.images
     receipt_opens: before_policy
@@ -1275,6 +1277,8 @@ frontends:
   - id: images-edits
     shape: openai.images.multipart
     mode: sync
+    sync_wait_s: 300
+    busy_retry_after_s: 30
     refusal_bodies: {service_disabled: {message: Image generation not enabled, type: service_unavailable}}
     receipt_protocol: openai.images
     receipt_opens: before_policy
@@ -1292,6 +1296,8 @@ frontends:
   - id: images-variations
     shape: openai.images.variations
     mode: sync
+    sync_wait_s: 300
+    busy_retry_after_s: 30
     refusal_bodies: {service_disabled: {message: Image generation not enabled, type: service_unavailable}}
     receipt_protocol: openai.images
     receipt_opens: before_policy
@@ -1322,6 +1328,8 @@ frontends:
   - id: audio-generate
     shape: openai.audio.json
     mode: sync
+    sync_wait_s: 300
+    busy_retry_after_s: 30
     receipt_protocol: openai.audio
     strictness: exact
     lists_as_model: true
@@ -1377,6 +1385,8 @@ frontends:
   - id: mesh-generations
     shape: localai.3d.generations
     mode: sync
+    sync_wait_s: 300
+    busy_retry_after_s: 30
     receipt_protocol: openai.mesh
     strictness: exact
     lists_as_model: true
@@ -1388,6 +1398,8 @@ frontends:
   - id: mesh-glb
     shape: multipart.glb
     mode: sync
+    sync_wait_s: 300
+    busy_retry_after_s: 30
     receipt_protocol: openai.mesh
     strictness: exact
     selects: {match: {intent: mesh.generate, outputs: {media_type: "model/gltf-binary"}}}

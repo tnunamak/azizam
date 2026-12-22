@@ -73,6 +73,14 @@ def find_workflow_record(records: Iterable[Any], intent: str, name: str) -> Any:
     return by_stem[0] if by_stem else by_id
 
 
+def declared_variant(contracts: Iterable[Mapping[str, Any]], field: str, name: str) -> Mapping[str, Any] | None:
+    """The contract that declares itself the ``field`` (``edit_of``, ``inpaint_of``) workflow of ``name``, or None.
+    Among several, the one the name rule would have picked wins, else the first by id."""
+    suffix = "-edit" if field == "edit_of" else "-inpaint"
+    found = sorted((c for c in contracts if name in (c.get(field) or ())), key=lambda c: str(c.get("id")))
+    return next((c for c in found if compatibility_name(c) == f"{name}{suffix}"), found[0] if found else None)
+
+
 def other_intent_owns_stem(records: Iterable[Any], intent: str, name: str) -> bool:
     """Whether a record of some other intent binds a graph file with stem ``name``.
 

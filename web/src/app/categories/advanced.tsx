@@ -5,6 +5,8 @@ import { CategoriesEditor, catalogPresentation, distinct, modelName, type Catalo
 import { useQuery } from "@tanstack/react-query";
 import { Layers } from "lucide-react";
 import { adminFetch, ApiError, api, fetchSession } from "@/lib/api";
+import { capabilityUiPresentation } from "@/lib/capability-words";
+import { capabilityLabelFor } from "@/lib/terms";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -23,8 +25,9 @@ type Snapshot = { id: string; categories: Record<string, Category>; people: Reco
 export type Revision = { revision: number; parent_revision: number | null; created_at: string; activated_at?: string | null; author: string; reason: string; snapshot: Snapshot };
 const root = "/admin/api/categories";
 const plain = (value: string) => value.replace(/[_-]/g, " ").replace(/^./, (letter) => letter.toUpperCase());
-const capabilityNames: Record<string, string> = { "chat": "Chat", "chat.completions": "Chat", "image.generate": "Images", "image.edit": "Image editing", "text.embeddings": "Document search", "video.generate": "Video", "speech.synthesis": "Voice", "speech.transcription": "Transcription", "music.generate": "Music", "sound.generate": "Sound effects", "embed": "Document search" };
-const capabilityName = (value: string) => capabilityNames[value] ?? value;
+// The words are registry/capability_words.yml (category_choices, then a capability's label), generated for the client.
+const choiceNames = new Map<string, string>(capabilityUiPresentation.category_choices.map((choice) => [choice.id, choice.label]));
+const capabilityName = (value: string) => choiceNames.get(value) ?? capabilityLabelFor(value) ?? value;
 function time(value?: string | null) {
   const date = value ? new Date(value) : null;
   return date && Number.isFinite(date.getTime()) ? date.toLocaleString() : "Time not recorded";

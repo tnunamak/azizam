@@ -334,3 +334,12 @@ it("offers first access rules without suggesting unavailable history", async () 
   expect(screen.getByRole("button", { name: "Edit rules" })).toBeEnabled();
   expect(screen.queryByText(/restore saved rules from History/)).toBeNull();
 });
+
+it("names a capability by the shared capability words, not its id", async () => {
+  const grants = [{ capability: "rerank", service: "studio@1" }];
+  mount((path) => path.endsWith("/active")
+    ? { ...active, snapshot: { ...snapshot, people: { sam: [{ ...plan, grants }] }, apps: {} } }
+    : serve(path));
+  await openRules();
+  expect(screen.getByText("Allows Reranking with Studio model")).toBeVisible();
+});

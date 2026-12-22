@@ -446,7 +446,7 @@ def _target_prefixes(intent: str) -> set[str]:
 
 
 def match_alias_target(
-    resolves_to: str, intent: str, shorts: Iterable[str]
+    resolves_to: str, intent: str, shorts: Iterable[str], edit_of: Mapping[str, str] | None = None
 ) -> str | None:
     """Map an alias target like ``video-ltx-2.5-t2v`` to a workflow short id."""
     shorts = set(shorts)
@@ -455,6 +455,8 @@ def match_alias_target(
         if resolves_to.startswith(prefix):
             candidates.append(resolves_to[len(prefix):])
     for cand in list(candidates):
+        if cand not in shorts and cand in (edit_of or {}):
+            candidates.append((edit_of or {})[cand])
         if cand.endswith("-edit"):
             candidates.append(cand[: -len("-edit")])
     for cand in candidates:
@@ -491,7 +493,9 @@ def aliases_by_workflow(
                                   if target == compatibility_name(record.contract)), None)
                     if named is not None:
                         hits.append(named)
-                    elif (hit := match_alias_target(target, intent, by_short)) is not None:
+                    elif (hit := match_alias_target(target, intent, by_short, {
+                            name: short for short, record in by_short.items()
+                            for name in record.contract.get("edit_of") or ()})) is not None:
                         hits.append(by_short[hit])
             for record in hits:
                 names = out.setdefault(record.id, [])

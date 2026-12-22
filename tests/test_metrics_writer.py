@@ -425,3 +425,20 @@ class WriterResponsivenessTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(writer.maintain.call_args_list, [
             unittest.mock.call("minute", 86400), unittest.mock.call("hour", 86400), unittest.mock.call("prune", 86400),
         ])
+
+
+class OwnerRetentionTest(unittest.TestCase):
+    def test_the_owner_setting_decides_what_the_prune_keeps(self):
+        import proxy
+        import pytest
+        from tests.support.config_snapshot import publish_section
+
+        self.assertEqual(metrics_store.retention_windows(), (7 * 86400, 30 * 86400))
+        with pytest.MonkeyPatch.context() as patch, TemporaryDirectory() as tmp:
+            publish_section(patch, "metrics", {"raw_retention_days": 1, "minute_retention_days": 2})
+            now = 50_004_000
+            metrics_store.init_db(Path(tmp) / "metrics.db")
+            with sqlite3.connect(Path(tmp) / "metrics.db") as conn:
+                conn.execute("INSERT INTO samples VALUES (?, 'x', '', 1, 1)", (now - 86400 - 1,))
+                conn.execute("INSERT INTO samples_1min VALUES (?, 'y', '', 1, 1, 1, 1, 1)", (now - 2 * 86400 - 60,))
+                self.assertEqual(metrics_store.prune_old(conn, now=now), {"raw": 1, "minute": 1})

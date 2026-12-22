@@ -92,6 +92,13 @@ def _cancel_wait_s(row_id: str, raw: Mapping[str, Any]) -> float:
     return float(value)
 
 
+def _positive(row_id: str, raw: Mapping[str, Any], key: str, default: float, kinds: tuple[type, ...]) -> Any:
+    value = raw.get(key, default)
+    if isinstance(value, bool) or not isinstance(value, kinds) or value <= 0:
+        raise RowError(f"{row_id}: {key} must be a positive {'whole ' if kinds == (int,) else ''}number of seconds")
+    return value
+
+
 def _refusal_receipt(row_id: str, raw: Mapping[str, Any]) -> Any:
     value = raw.get("refusal_receipt", "failed")
     if value not in ("failed", "rejected"):
@@ -140,7 +147,9 @@ def _row(raw: Mapping[str, Any]) -> FrontendRow:
                        receipt_opens=_receipt_opens(row_id, raw), receipt_closes=_receipt_closes(row_id, raw),
                        history_facts=_history_facts(row_id, raw), backend_at_run=_backend_at_run(row_id, raw), unconfigured=_unconfigured(row_id, raw),
                        cancel_wait_s=_cancel_wait_s(row_id, raw), receipt_allowed=_receipt_allowed(row_id, raw),
-                       refusal_receipt=_refusal_receipt(row_id, raw), run_receipt_path=str(raw.get("run_receipt_path") or ""))
+                       refusal_receipt=_refusal_receipt(row_id, raw),
+                       sync_wait_s=float(_positive(row_id, raw, "sync_wait_s", 300, (int, float))),
+                       busy_retry_after_s=_positive(row_id, raw, "busy_retry_after_s", 30, (int,)), run_receipt_path=str(raw.get("run_receipt_path") or ""))
 
 
 def _names(row_id: str, raw: Mapping[str, Any], key: str) -> dict[str, str]:

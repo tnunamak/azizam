@@ -26,6 +26,16 @@
       "type": "number",
       "exclusiveMinimum": 0
     },
+    "max_shots": {
+      "description": "Most shots one long video request may list.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "max_state_ledger_chars": {
+      "description": "Longest state_ledger text of a long video request, in characters.",
+      "type": "integer",
+      "minimum": 1
+    },
     "chain_segment_seconds": {
       "description": "Longest single segment of a chain, unless the workflow says otherwise.",
       "type": "number",

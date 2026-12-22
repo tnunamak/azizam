@@ -688,3 +688,16 @@ class ClosedVideoRouteTests(RemixReplaceBase):
         assert response is not None and response.status_code == 409
         assert b'"workflow_disabled"' in response.body
         assert not self.comfy.uploads and not self.comfy.submitted
+
+
+class OwnerShotLimitTest(unittest.TestCase):
+    def test_the_owner_setting_decides_how_many_shots_one_video_takes(self):
+        import pytest
+        from tests.support.config_snapshot import publish_section
+
+        body = {"shots": [{"prompt": "a", "seconds": 2}, {"prompt": "b", "seconds": 2}]}
+        with pytest.MonkeyPatch.context() as patch:
+            publish_section(patch, "videos", {**proxy.config.get("videos", {}), "max_shots": 1})
+            with self.assertRaises(ve.PlanError) as refused:
+                proxy._parse_chain_shots(body, default_seconds=8.0, min_seconds=1.0)
+            self.assertIn("1 to 1 ", str(refused.exception))
