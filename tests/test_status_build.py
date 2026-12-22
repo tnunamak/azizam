@@ -84,8 +84,7 @@ class StatusBuildTests(unittest.IsolatedAsyncioTestCase):
             "_read_sensors": {}, "_cpu_usage_quick": {}, "_recent_renders_videos": [],
             "_recent_renders_images": [], "_read_vram_estimates": {}, "_read_gpu_budget": {},
             "_record_backend_health_samples": None, "_metrics_section": {},
-            "_daisy_audit_summary": {}, "_daisy_pi_context": {},
-            "_daisy_telegram_bridge": {}, "_workflow_drift_status": {},
+            "_workflow_drift_status": {},
         }.items():
             self.patches.enter_context(patch.object(status, name, return_value=result))
         return proxy
@@ -328,17 +327,6 @@ class VideoProbeCacheTests(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         self.assertNotIn("prompt", rows[0])
         self.assertNotIn(secret, json.dumps(rows))
-
-    def test_daisy_audit_summary_does_not_use_prompt_field(self):
-        secret = "SECRET daisy audit prompt should not reach status"
-        with TemporaryDirectory() as directory:
-            path = Path(directory) / "audit.jsonl"
-            path.write_text(json.dumps({"ts": 1, "type": "decision", "prompt": secret}) + "\n", encoding="utf-8")
-            with patch.object(status, "_DAISY_AUDIT_PATH", path), patch.object(
-                status, "_run", return_value=(1, "", "tmux unavailable")
-            ):
-                summary = status._daisy_audit_summary()
-        self.assertNotIn(secret, json.dumps(summary))
 
 
 if __name__ == "__main__":

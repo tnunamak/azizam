@@ -58,7 +58,10 @@ def declared(registry: Mapping[str, Any]) -> list[tuple[str, str, str]]:
     list and the job route agree. With no enabled protocol engine the result is empty."""
     found: list[tuple[str, str, str]] = []
     docs: dict[str, description.ProtocolDescription] | None = None
-    for engine_id, service in (registry.get("services") or {}).items():
+    # Each lookup walks every record, so one that is no record at all must be gone before the first.
+    services = {name: row for name, row in (registry.get("services") or {}).items() if isinstance(row, Mapping)}
+    registry = {**registry, "services": services}
+    for engine_id, service in services.items():
         if not dispatch.opted_in(service) or service.get("enabled", True) is False:
             continue
         if docs is None:

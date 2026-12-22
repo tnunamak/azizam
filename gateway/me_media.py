@@ -30,7 +30,7 @@ from gateway.content_access import CreationRecord, JobRecord, Own, Viewer, decid
 from gateway.content_makers import job_receipt_ids as _job_receipt_ids
 from gateway.runtime_auth import RuntimeIdentity
 
-from gateway import asset_types, content_makers, directory_index, admin_store, mcp_oauth_store, request_connections, server_timing, thumbnails, me_make, media_jobs, media_metadata, ownership, prompt_memory, provenance, receipt_context, receipt_store, record_ownership, sqlite_startup
+from gateway import asset_claims, asset_types, content_makers, directory_index, admin_store, mcp_oauth_store, request_connections, server_timing, thumbnails, me_make, media_jobs, media_metadata, ownership, prompt_memory, provenance, receipt_context, receipt_store, record_ownership, sqlite_startup
 from gateway.admin_oidc import AdminSession
 from gateway.model_ids import display_model_id
 from gateway.capability_ids import CAPABILITY_LABELS, INTENT_CAPABILITIES
@@ -827,6 +827,7 @@ def conservative_asset_deleter(
                 # Never release the last owner key: another maker may still read through it.
                 if remaining and remaining != owners:
                     released["owner_key_hashes"] = sorted(remaining)
+                    asset_claims.keep_only(released, remaining)
                 # A lone maker stays: dropping them would let every remaining owner key read a private creation.
                 if len(makers) > 1 and release_person_id in makers:
                     released["maker_person_ids"] = [m for m in makers if m != release_person_id]
@@ -1251,12 +1252,25 @@ def _media_entries(
     prompts = prompt_memory.get_person_prompts(scope.viewer_person_id, path=prompt_memory_path)
     deleted = _deleted_asset_ids(scope, admin_db_path)
     hidden = media_jobs.hidden_assets(scope.user_ids, path=media_jobs_path) if scope.user_ids else set()
+
+    @functools.lru_cache(maxsize=None)  # for this listing only: one file may be asked about several times
+    def claim_of(asset_id: str) -> tuple[float | None, str | None]:
+        """When the viewer last stored this file and what they call it."""
+        metadata = asset_metadata_reader(asset_id) if asset_metadata_reader else None
+        return asset_claims.latest(metadata, lambda key: decide_own(scope._key_viewer, (key,)))
+
+    def still_deleted(asset_id: str) -> bool:
+        """An asset's id is its bytes, so the same bytes stored after the deletion are a new item."""
+        return asset_id in deleted and (claim_of(asset_id)[0] or 0) <= deleted[asset_id]
+
     for job, receipt in _scoped_jobs(scope, jobs_path=media_jobs_path, receipts_path=receipts_path):
         receipt = _label_receipt(receipt, _library_viewer(scope), apps)
         job_source = None
         for asset in _iter_job_assets(job):
             asset_id = str(asset.get("asset_id") or asset.get("id") or "")
-            if not asset_id or asset_id in seen or _deleted_since(job, asset_id, deleted) or (asset_id, job.get("job_id")) in hidden:
+            if not asset_id or asset_id in seen or (asset_id, job.get("job_id")) in hidden:
+                continue
+            if _deleted_since(job, asset_id, deleted) and still_deleted(asset_id):
                 continue
             seen.add(asset_id)
             if job_source is None:
@@ -1279,12 +1293,13 @@ def _media_entries(
                     signed_url_builder=signed_url_builder, asset_path_resolver=asset_path_resolver,
                     asset_media_type_resolver=asset_media_type_resolver,
                     asset_metadata_reader=asset_metadata_reader, admin_db_path=admin_db_path, prompts=prompts,
+                    name_of=lambda source_id: claim_of(source_id)[1],
                 ),
             ))
     if asset_catalog_provider is not None and asset_metadata_reader is not None:
         for asset_id in asset_catalog_provider():
             asset_id = str(asset_id or "")
-            if not asset_id or asset_id in seen or asset_id in deleted:
+            if not asset_id or asset_id in seen or still_deleted(asset_id):
                 continue
             metadata = dict(asset_metadata_reader(asset_id) or {})
             owners = {str(value) for value in metadata.get("owner_key_hashes") or [] if isinstance(value, str)}
@@ -1301,7 +1316,8 @@ def _media_entries(
             if not _cache_in_library(asset_id, metadata, receipt, scope, apps):
                 continue
             kind = _asset_kind(asset_id, metadata, partial(asset_media_type_resolver, asset_id, path))
-            created_at = _asset_created_at(path, {}, receipt, embedded)
+            stored_at, given_name = claim_of(asset_id)
+            created_at = _asset_created_at(path, {}, receipt, embedded) or (int(stored_at) if stored_at else None)
             prompt_record = prompts.get(asset_id)
             source = _source_projection(receipt, admin_db_path, metadata=metadata, embedded=embedded,
                                         visible_app_ids=scope.app_ids, apps=apps)
@@ -1322,7 +1338,7 @@ def _media_entries(
                     kind=kind, created_at=created_at, prompt_record=prompt_record, source=source,
                     request=request, signed_url_builder=signed_url_builder,
                     asset_media_type_resolver=asset_media_type_resolver,
-                    asset_path_resolver=asset_path_resolver,
+                    asset_path_resolver=asset_path_resolver, given_name=given_name,
                 ),
             ))
     return sorted(out, key=lambda entry: entry.sort_key, reverse=True)
@@ -1359,6 +1375,7 @@ def _build_job_item(
     asset_metadata_reader: AssetMetadataReader | None,
     admin_db_path: Path,
     prompts: Mapping[str, Mapping[str, Any]],
+    name_of: Callable[[str], str | None],
 ) -> dict[str, Any]:
     path = asset_path_resolver(asset_id)
     embedded = _embedded_provenance_cached(path, probe=probe)
@@ -1384,7 +1401,7 @@ def _build_job_item(
     # A job that returned several files names each one (a song's parts); the name is what tells them apart here.
     part = str(asset.get("name") or "") if len(job.get("assets") or []) > 1 else ""
     title = _media_title(prompt, kind, created_at, source)
-    made_from = _job_sources(job, prompts, asset_media_type_resolver, asset_path_resolver)
+    made_from = _job_sources(job, prompts, asset_media_type_resolver, asset_path_resolver, name_of)
     part_name = _part_words(part)
     # The song's own title is said only where the viewer has one for it; a part of an untitled song is just its name.
     from_titled = next((src["name"] for src in made_from if src["titled"]), None)
@@ -1396,7 +1413,7 @@ def _build_job_item(
         "kind": kind,
         "media_type": media_type,
         "file_name": asset_types.download_file_name(
-            part or _prompt_title(prompt) or asset_types.kind_names(kind)["untitled"], path.suffix if path else "", media_type),
+            (" - ".join(filter(None, (from_titled, part))) if part else _prompt_title(prompt)) or asset_types.kind_names(kind)["untitled"], path.suffix if path else "", media_type),
         "size_bytes": int(path.stat().st_size) if path and path.exists() else None,
         "created_at": created_at,
         "file_modified_at": _file_modified_at(path) if created_at is None else None,
@@ -1458,6 +1475,7 @@ def _build_cache_item(
     signed_url_builder: SignedUrlBuilder,
     asset_media_type_resolver: AssetMediaTypeResolver,
     asset_path_resolver: AssetPathResolver,
+    given_name: str | None,
 ) -> dict[str, Any]:
     embedded = _embedded_provenance_cached(path, probe=probe)
     prompt = prompt_record.get("prompt_text") if prompt_record else None
@@ -1465,14 +1483,14 @@ def _build_cache_item(
     request_id = (receipt or embedded).get("request_id") or origin.get("request_id")
     media_type = asset_media_type_resolver(asset_id, path)
     sources = [_source_item(src, asset_media_type_resolver, asset_path_resolver) for src in origin.get("sources") or []]
-    derived_title = f"{sources[0]['name']} → {asset_types.kind_names(kind)['label']}" if sources else None
+    derived_title = f"{sources[0]['name']} → {asset_types.kind_names(kind)['label']}" if sources else given_name
     return {
         "asset_id": asset_id,
         "id": asset_id,
         "kind": kind,
         "media_type": media_type,
         "file_name": asset_types.download_file_name(
-            _prompt_title(prompt) or (sources[0]["name"] if sources else None) or asset_types.kind_names(kind)["untitled"],
+            _prompt_title(prompt) or (sources[0]["name"] if sources else given_name) or asset_types.kind_names(kind)["untitled"],
             path.suffix, media_type),
         "workflow_name": origin.get("workflow_name"),
         # False when the workflow takes no words, so the viewer does not say a prompt is missing.
@@ -1487,7 +1505,7 @@ def _build_cache_item(
         "request_id": request_id,
         "status": "available",
         "prompt": prompt,
-        "title": _media_title(prompt, kind, created_at, source),
+        "title": _media_title(prompt or given_name, kind, created_at, source),
         "model": _string_first(embedded.get("resolved_model"), embedded.get("requested_model")),
         "workflow": _string_first(embedded.get("workflow_id"), embedded.get("workflow")),
         "seed": embedded.get("seed"),
@@ -1564,16 +1582,17 @@ def _part_words(name: str) -> str | None:
 
 def _job_sources(
     job: Mapping[str, Any], prompts: Mapping[str, Mapping[str, Any]], media_type_of: AssetMediaTypeResolver,
-    path_of: AssetPathResolver,
+    path_of: AssetPathResolver, name_of: Callable[[str], str | None],
 ) -> list[dict[str, Any]]:
-    """The Library files a job was given (``metadata.sources``), each named by the words the viewer kept for it.
+    """The Library files a job was given (``metadata.sources``), each named by the words the viewer kept for it, or by
+    the name the viewer uploaded it with.
 
     ``titled`` is False when the viewer has none; the name is then the plain word for its kind."""
     found = []
     for asset_id in _nested(job, "metadata", "sources") or []:
         if not isinstance(asset_id, str) or not _parse_asset_id(asset_id):
             continue
-        title = _prompt_title((prompts.get(asset_id) or {}).get("prompt_text"))
+        title = _prompt_title((prompts.get(asset_id) or {}).get("prompt_text")) or name_of(asset_id)
         item = _source_item({"asset_id": asset_id}, media_type_of, path_of)
         found.append({**item, "name": title or asset_types.kind_names(item["kind"])["untitled"], "titled": bool(title)})
     return found

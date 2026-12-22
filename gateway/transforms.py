@@ -29,6 +29,7 @@ from typing import Any, Optional, Protocol, TypeAlias, runtime_checkable
 import jsonschema
 import yaml
 
+from .reasoning_efforts import EFFORTS
 from .strict_yaml import safe_load_strict
 
 # ---------------------------------------------------------------------------
@@ -825,13 +826,12 @@ class ReasoningEffortTransform:
       1. Effort absent → preserve a valid concrete budget, else use the default
          effort if configured, else no-op.
       2. Pop reasoning_effort. If None → no-op (treat as absent after pop).
-      3. If not str or not in _REASONING_EFFORT_VALUES → return error string.
+      3. If not str or not a known effort → return error string.
       4. Translate the configured effort to ``thinking_budget_tokens``.
       5. For zero budget, also set ``enable_thinking=False``.
     """
 
-    # The valid set — matches _REASONING_EFFORT_VALUES in proxy.py:5235
-    _VALID: frozenset[str] = frozenset({"none", "minimal", "low", "medium", "high", "xhigh"})
+    _VALID: frozenset[str] = frozenset(EFFORTS)
 
     def __init__(self, policy: dict[str, Any] | None = None) -> None:
         policy = policy or {}

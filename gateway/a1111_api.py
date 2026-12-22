@@ -34,6 +34,7 @@ import json
 import random
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Awaitable, Callable, Mapping
 
 from fastapi import FastAPI, Request, Response
@@ -44,6 +45,7 @@ from gateway import workflow_run
 from gateway.capability_ids import POLICY_PROTOCOLS, RECOMMENDED_ALIASES, capability_of_word
 from gateway.discovery_metadata import operation_intent
 from gateway.runtime_auth import discovery_allows
+from gateway.strict_yaml import safe_load_strict
 from gateway.policy import PolicyRequest
 from gateway.workflow_call import BuiltRequest, CallError, build_request, effective_schema, error_from, validate_inputs
 
@@ -52,11 +54,8 @@ _IMAGE_CAPABILITY = capability_of_word(IMAGE_INTENT)
 DEFAULT_MODEL = RECOMMENDED_ALIASES[_IMAGE_CAPABILITY]
 CORE_TIMEOUT_SECONDS = 600.0
 
-# ComfyUI-style sampler names to the names A1111 users know. Names not listed pass through.
-SAMPLER_DISPLAY = {
-    "euler": "Euler", "euler_ancestral": "Euler a", "heun": "Heun", "lms": "LMS", "ddim": "DDIM",
-    "dpmpp_2m": "DPM++ 2M", "dpmpp_2m_sde": "DPM++ 2M SDE", "dpmpp_sde": "DPM++ SDE", "uni_pc": "UniPC",
-}
+SAMPLER_NAMES_PATH = Path(__file__).resolve().parents[1] / "registry" / "a1111_sampler_names.yml"
+SAMPLER_DISPLAY: dict[str, str] = safe_load_strict(SAMPLER_NAMES_PATH.read_text(encoding="utf-8"))["samplers"]
 DEFAULT_SAMPLER, DEFAULT_SCHEDULER = "Default", "Automatic"
 
 # txt2img fields that change the picture and that the gateway cannot honour: (is it set?, why not)
@@ -85,8 +84,8 @@ _OVERRIDE_NOOPS = {"CLIP_stop_at_last_layers", "sd_vae", "forge_additional_modul
 _LORA_TAGS = ("<lora:", "<lyco:", "<hypernet:")
 _UNSUPPORTED_ROUTES = {
     "img2img": "img2img is not supported by this adapter; use POST /v1/images/edits",
-    "extra-single-image": "upscaling is not supported by this adapter; use the seedvr2-upscale workflow",
-    "extra-batch-images": "upscaling is not supported by this adapter; use the seedvr2-upscale workflow",
+    "extra-single-image": "upscaling is not supported by this adapter; use an upscale workflow",
+    "extra-batch-images": "upscaling is not supported by this adapter; use an upscale workflow",
     "interrogate": "interrogate is not supported by this adapter",
     "png-info": "png-info is not supported by this adapter",
 }

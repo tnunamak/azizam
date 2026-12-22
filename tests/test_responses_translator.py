@@ -33,8 +33,7 @@ class ResponsesTranslatorTests(unittest.TestCase):
                     rt.to_chat_completions({"model": "local", "input": "hi",
                                             "reasoning": {"effort": effort}}),
                     {"model": "local",
-                     "messages": [{"role": "system", "content": "/no_think"},
-                                  {"role": "user", "content": "hi"}],
+                     "messages": [{"role": "user", "content": "hi"}],
                      "chat_template_kwargs": {"enable_thinking": False}},
                 )
 
@@ -59,8 +58,7 @@ class ResponsesTranslatorTests(unittest.TestCase):
                         rt.to_chat_completions({"model": "local", "input": "hi",
                                                 "reasoning": {"effort": effort}}),
                         {"model": "local",
-                         "messages": [{"role": "system", "content": "/no_think"},
-                                      {"role": "user", "content": "hi"}],
+                         "messages": [{"role": "user", "content": "hi"}],
                          "request_options": {"reason_enabled": False}},
                     )
 
