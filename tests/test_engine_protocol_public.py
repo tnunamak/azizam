@@ -37,6 +37,9 @@ def engine(monkeypatch, tmp_path):
     # The model listing reads descriptions inside a 0.5 s budget and falls back to the last good read of whichever test ran
     # before. A loaded gate worker overran it and listed no prism-chat; this world reads its own directory with no deadline.
     monkeypatch.setattr(inventory, 'DESCRIPTION_LOAD_S', 60.0)
+    # The list's own limits (1 s for an engine, 1.5 s in all) start before that read, so they are lifted with it.
+    monkeypatch.setattr(inventory, 'ENGINE_TIMEOUT_S', 60.0)
+    monkeypatch.setattr(inventory, 'LIST_TIMEOUT_S', 120.0)
     monkeypatch.setattr(inventory, '_docs_last_good', None)
     monkeypatch.setattr(inventory, '_docs_load', None)
     monkeypatch.setattr(inventory, '_cache', type(inventory._cache)())
