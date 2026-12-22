@@ -243,3 +243,22 @@ def test_i_an_owner_adds_the_engine_from_the_suggestion_row_and_separates(rig):
         _, job = _run(public, key, song_in_library(app_id), "two-parts")
     assert job["status"] == "succeeded", job
     assert engine.submits[0]["model"]["bytes"] == b"two-parts"
+
+
+def test_j_an_agent_finds_the_operation_over_mcp_and_runs_it(rig):
+    client, gateway, fake_upstreams, app_id, key = rig
+    engine = start_engine(client, fake_upstreams)
+    with gateway.client() as public:
+        song = song_in_library(app_id)
+        listed = _tool(public, key, "capabilities", {"query": "audio.separate"})["structuredContent"]["workflows"]
+        assert [row["target"] for row in listed] == ["audio.separate"], listed
+        detail = _tool(public, key, "capabilities", {"target": "audio.separate"})["structuredContent"]
+        assert detail["inputs"]["properties"]["model"]["enum"] == ["stems-a"], detail
+        assert detail["inputs"]["required"] == ["model", "audio"], detail
+        ran = _tool(public, key, "run", {"target": "audio.separate", "inputs": {"model": "stems-a", "audio": song},
+                                         "wait_seconds": 20})
+        assert not ran.get("isError"), ran
+        assert ran["structuredContent"]["status"] == "succeeded", ran
+        assert [asset["name"] for asset in ran["structuredContent"]["assets"]] == STEMS[4], ran
+    assert engine.submits[0]["audio"]["bytes"] == WAV
+

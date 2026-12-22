@@ -17501,6 +17501,25 @@ PROBLEM_REPORTS = problem_reports.ProblemReports(
 )
 
 
+def _mcp_declared_jobs(_request: Request, auth: Any) -> list[dict[str, Any]]:
+    """The declared job operations this caller can see, with each one's models and file inputs, from the records."""
+    if not isinstance(auth, AuthContext):
+        return []
+    registry = ADMIN_STORE.get_service_registry()
+    jobs: dict[str, dict[str, Any]] = {}
+    for engine_id, model, operation in declared_operation_job.declared(registry):
+        # The same facts the job route judges: the operation, the model and the engine that serves it.
+        if not discovery_allows(auth.identity, make_policy_request(intent=operation, model=model, backend=engine_id)):
+            continue
+        if operation not in jobs:
+            target = declared_operation_job.resolve(registry, operation, model)
+            files = target.description.operations[operation].files
+            jobs[operation] = {"target": operation, "models": [], "files": {
+                name: {"accepts": list(spec.accepts), "required": spec.required} for name, spec in files.items()}}
+        jobs[operation]["models"].append(model)
+    return [jobs[name] for name in sorted(jobs)]
+
+
 def _mcp_problem_caller(auth: Any) -> problem_reports.Caller:
     identity = getattr(auth, "identity", None)
     return problem_reports.Caller(
@@ -17536,6 +17555,7 @@ def _mount_mcp(app: FastAPI) -> None:
             owner_visible=_mcp_stt_measurement_visible,
             catalog=_mcp_catalog,
             availability=_mcp_availability,
+            declared_jobs=_mcp_declared_jobs,
             aliases=lambda: _gateway_aliases_provider(),
             visible=lambda _request, auth, entry: isinstance(auth, AuthContext) and _category_entry_visible(auth, entry),
             store_asset=_mcp_store_asset,
