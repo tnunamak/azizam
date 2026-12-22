@@ -2937,7 +2937,7 @@ export default function LibraryPage() {
           </button>
         ) : null}
         {viewer.authenticated === true ? (
-          <div className="sm:ml-3">
+          <div className="sm:ml-auto">
             <AdapterUploadControl
               send={sendAdapterUpload}
               onUploaded={() => {
