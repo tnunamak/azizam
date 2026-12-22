@@ -186,6 +186,15 @@ CREATE TABLE IF NOT EXISTS session_apps (
   FOREIGN KEY(app_id) REFERENCES apps(id)
 );
 
+-- A service App that may say, with a signature, which person a request is for (gateway/signed_names.py).
+CREATE TABLE IF NOT EXISTS app_signed_names (
+  app_id TEXT PRIMARY KEY,
+  program TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  created_by TEXT,
+  FOREIGN KEY(app_id) REFERENCES apps(id)
+);
+
 CREATE TABLE IF NOT EXISTS credentials (
   id TEXT PRIMARY KEY,
   subject_kind TEXT NOT NULL,
@@ -1415,6 +1424,48 @@ def find_user_by_email(
     return _row_to_dict(row)
 
 
+def only_active_person_with_email(email: str, *, path: Path = DB_PATH) -> str | None:
+    """The one person who has this email and may use the gateway. None when nobody or more than one has it."""
+    needle = (email or "").strip().lower()
+    if not needle:
+        return None
+    with _conn(path) as conn:
+        rows = conn.execute(
+            "SELECT u.id FROM users u JOIN account_access a ON a.user_id = u.id "
+            "WHERE LOWER(TRIM(u.email)) = ? AND a.disabled_at IS NULL AND a.removed_at IS NULL "
+            "AND NOT EXISTS (SELECT 1 FROM account_signin_refusals r WHERE r.user_id = u.id) LIMIT 2", (needle,),
+        ).fetchall()
+    return str(rows[0][0]) if len(rows) == 1 else None
+
+
+def app_signed_names(app_id: str, *, path: Path = DB_PATH) -> str | None:
+    """The program whose signed names this service App may send, or None."""
+    with _conn(path) as conn:
+        row = conn.execute(
+            "SELECT n.program FROM app_signed_names n JOIN apps a ON a.id = n.app_id "
+            "WHERE n.app_id = ? AND a.kind = 'service'", (app_id,)).fetchone()
+    return str(row[0]) if row else None
+
+
+def set_app_signed_names(app_id: str, program: str | None, *, created_by: str | None,
+                         session: Any = None, path: Path = DB_PATH) -> None:
+    """Let this service App send one program's signed names, or stop it (``program`` None)."""
+    from gateway import session_guard
+    with _conn(path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        session_guard.require_live(conn, session)
+        app = conn.execute("SELECT kind FROM apps WHERE id = ?", (app_id,)).fetchone()
+        if app is None:
+            raise LookupError(app_id)
+        if app[0] != "service":
+            raise ValueError("Only a service app can name people: your own app already makes things as you.")
+        conn.execute("DELETE FROM app_signed_names WHERE app_id = ?", (app_id,))
+        if program is not None:
+            conn.execute("INSERT INTO app_signed_names(app_id, program, created_at, created_by) VALUES (?,?,?,?)",
+                         (app_id, program, _now(), created_by))
+        conn.commit()
+
+
 def find_password_user_by_email(email: str, *, path: Path = DB_PATH) -> dict[str, Any] | None:
     """The person with this email who has a local password, whatever their issuer.
 
@@ -2271,9 +2322,9 @@ def get_app(
     connection: sqlite3.Connection | None = None,
 ) -> dict[str, Any] | None:
     with _conn(path) if connection is None else nullcontext(connection) as conn:
-        row = conn.execute(
-            "SELECT * FROM apps WHERE id = ?", (app_id,)
-        ).fetchone()
+        row = conn.execute(  # names_people: the program whose signed names this App may send, or None
+            "SELECT apps.*, (SELECT program FROM app_signed_names n WHERE n.app_id = apps.id) AS names_people "
+            "FROM apps WHERE id = ?", (app_id,)).fetchone()
     return _row_to_dict(row)
 
 
@@ -2997,8 +3048,8 @@ def enable_app(
 def list_apps(*, path: Path = DB_PATH) -> list[dict[str, Any]]:
     with _conn(path) as conn:
         rows = conn.execute(
-            "SELECT * FROM apps ORDER BY created_at ASC"
-        ).fetchall()
+            "SELECT apps.*, (SELECT program FROM app_signed_names n WHERE n.app_id = apps.id) AS names_people "
+            "FROM apps ORDER BY created_at ASC").fetchall()
     return [_row_to_dict(r) for r in rows]  # type: ignore[misc]
 
 
@@ -3007,7 +3058,8 @@ def list_apps_for_user(
 ) -> list[dict[str, Any]]:
     with _conn(path) as conn:
         rows = conn.execute(
-            "SELECT * FROM apps WHERE owner_user_id = ? ORDER BY created_at ASC",
+            "SELECT apps.*, (SELECT program FROM app_signed_names n WHERE n.app_id = apps.id) AS names_people "
+            "FROM apps WHERE owner_user_id = ? ORDER BY created_at ASC",
             (user_id,),
         ).fetchall()
     return [_row_to_dict(r) for r in rows]  # type: ignore[misc]

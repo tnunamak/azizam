@@ -1,0 +1,15 @@
+# Programs that can say, with a signature, which of their people sent a request (docs/design/SIGNED_NAMES.md).
+# The owner turns this on for one service app; the app's own secret checks the signature. Another program that signs
+# a JWT is a row here, not code. In `settings`, {secret} is the new secret, shown to the owner once.
+programs:
+  open_webui:
+    label: Open WebUI
+    needs: Open WebUI 0.9.6 or later
+    header: X-OpenWebUI-User-Jwt
+    algorithm: HS256
+    issuer: open-webui
+    email_claim: email
+    longest_life_s: 900
+    settings:
+      ENABLE_FORWARD_USER_INFO_HEADERS: "true"
+      FORWARD_USER_INFO_HEADER_JWT_SECRET: "{secret}"

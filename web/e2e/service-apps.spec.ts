@@ -128,3 +128,43 @@ test("the remove confirmation lists a member's service apps and moves one to ano
   await expect(list.getByText(service)).toHaveCount(0);
   await removal.getByRole("button", { name: "Cancel" }).click();
 });
+
+test("the owner lets a service app name people, copies its settings once and turns it off again", async ({ page, isolated }) => {
+  await page.setViewportSize(VIEWPORT);
+  const service = isolated.name("Family chat");
+  const made = await page.request.post("/me/api/apps", {
+    headers: { "x-azizam-csrf": await csrf(page), "x-azizam-user-action": "1" },
+    data: { name: service, kind: "service", access_plan: "person" },
+  });
+  expect(made.status(), await made.text()).toBe(201);
+
+  await page.goto("/apps/");
+  const services = page.getByRole("list", { name: "Service apps" });
+  const row = services.getByRole("listitem").filter({ has: page.getByRole("heading", { name: service }) });
+  await expect(row).toContainText("No Library or prompt memory");
+  const open = async () => {
+    await row.getByRole("button", { name: /^(More a|A)ctions for / }).click();
+    await page.getByRole("menuitem", { name: "Creations in each person’s Library…" }).click();
+  };
+  await open();
+  const dialog = page.getByRole("dialog", { name: "Creations in each person’s Library" });
+  await expect(dialog).toContainText("People are matched by email.");
+  await shot(page, "signed-names-off");
+  await dialog.getByRole("button", { name: "Turn on" }).click();
+  await expect(dialog.getByRole("textbox", { name: "FORWARD_USER_INFO_HEADER_JWT_SECRET" })).toHaveValue(/^[\w-]{40,}$/);
+  await shot(page, "signed-names-settings");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await shot(page, "signed-names-settings-phone");
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await expect(row).toContainText("In each person’s Library, no prompt memory");
+  await shot(page, "signed-names-row-phone");
+
+  // The secret is gone with the dialog; what is left is a new secret, or off.
+  await open();
+  await expect(dialog.getByRole("button", { name: "Make a new secret" })).toBeVisible();
+  await expect(dialog.getByRole("textbox")).toHaveCount(0);
+  await shot(page, "signed-names-on-phone");
+  await dialog.getByRole("button", { name: "Turn off" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(row).toContainText("No Library or prompt memory");
+});

@@ -315,6 +315,8 @@ def _app_payload(
     }
     if app.get("kind") == "service":
         payload["request_history"] = _request_history_view(app, path=path)
+        # Whether it names the person behind each request, so what they make is in their own Library.
+        payload["names_people"] = bool(app.get("names_people"))
     # Sent to the owner only: the owner is the one who lists and keeps an App's trusted addresses. Keys carry
     # their remedy in `credentials`, so the Apps page counts those itself.
     if addresses_to_check is not None:

@@ -20,6 +20,7 @@ from __future__ import annotations
 import base64
 import io
 import logging
+import sqlite3
 from urllib.parse import quote, quote_plus
 
 import pytest
@@ -154,3 +155,61 @@ def test_a_character_still_cut_when_the_stream_ends_is_written_as_the_replacemen
     stream.flush(final=True)
     inner.flush()
     assert inner.buffer.getvalue().decode("utf-8") == "caf�"
+
+
+def test_a_long_traceback_keeps_its_end_and_no_secret_at_the_cut():
+    """A request passes many layers, so its traceback is long; the exception and the line that raised it come last."""
+    def layer(depth: int) -> None:
+        if depth == 0:
+            raise KeyError("upstream text")
+        [layer, other_layer][depth % 2](depth - 1)
+
+    def other_layer(depth: int) -> None:
+        layer(depth - 1) if depth else layer(0)
+
+    held = "held value cut-in-the-middle of a line"
+    log_scrub.remember(held, "test-long-traceback")
+    try:
+        try:
+            layer(80)
+        except KeyError as error:
+            record = logging.LogRecord("gateway.x", logging.ERROR, __file__, 1, "failed", (), (KeyError, error, error.__traceback__))
+        whole = log_egress.exception_text(record.exc_info)
+        text = log_egress.clean(record).exc_text
+        assert len(whole) > log_egress.LIMIT >= len(text)
+        assert text.startswith("Traceback (most recent call last):") and "...[middle cut]" in text
+        assert text.endswith("KeyError") and 'raise KeyError("upstream text")' in text  # our own source line, not the text of the error
+        for at in range(log_egress.LIMIT // 4 - len(held) - 12, log_egress.LIMIT // 4 + 2):
+            assert "cut-in-the-middle" not in log_egress._trace_text("x" * at + held + "\ny" * log_egress.LIMIT)
+    finally:
+        log_scrub.forget("test-long-traceback")
+
+
+def test_a_traceback_formatted_elsewhere_is_withheld():
+    record = logging.LogRecord("gateway.x", logging.ERROR, __file__, 1, "failed", (), None)
+    record.exc_text = "Traceback (most recent call last):\nKeyError: what the upstream said"
+    assert "upstream said" not in str(log_egress.clean(record).exc_text)
+
+
+def test_a_database_error_says_which_kind_and_nothing_of_its_text(tmp_path):
+    """"OperationalError" alone does not tell a busy database from a full disk or a missing table."""
+    path = tmp_path / "held.db"
+    holder, other = sqlite3.connect(path), sqlite3.connect(path, timeout=0)
+    try:
+        holder.execute("CREATE TABLE t (x)")
+        holder.commit()
+        holder.execute("BEGIN IMMEDIATE")
+        try:
+            try:
+                other.execute("BEGIN IMMEDIATE")
+            except sqlite3.OperationalError as busy:
+                raise RuntimeError("words of an upstream") from busy
+        except RuntimeError as error:
+            text = log_egress.exception_text((RuntimeError, error, error.__traceback__))
+        assert text.endswith("RuntimeError [SQLITE_BUSY]") and "database is locked" not in text
+        made_up = sqlite3.OperationalError("x")
+        made_up.sqlite_errorname = "SQLITE_WORDS_OF_A_PERSON"
+        assert log_egress.exception_text((type(made_up), made_up, None)).endswith("OperationalError")
+    finally:
+        other.close()
+        holder.close()

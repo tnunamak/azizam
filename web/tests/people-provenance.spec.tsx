@@ -14,7 +14,7 @@ beforeAll(() => {
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-it("renders the assigned plan and manual/OIDC grant provenance from People", async () => {
+it("renders the assigned plan and where each role comes from from People", async () => {
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
     const body = url.endsWith("/people") ? { people: [{
@@ -36,8 +36,8 @@ it("renders the assigned plan and manual/OIDC grant provenance from People", asy
   // There are no plan mappings: a plan is assigned, or there is none.
   expect(screen.queryByText(/mapping/)).toBeNull();
   // Craft PR 3: roles and their source are words on the second line, not chips.
-  expect(screen.getByText("Owner (manual)")).toBeInTheDocument();
-  expect(screen.getByText("Administrator (OIDC claim)")).toBeInTheDocument();
+  expect(screen.getByText("Owner")).toBeInTheDocument();
+  expect(screen.getByText("Administrator (from sign-in)")).toBeInTheDocument();
 });
 
 it("opens on the person named in ?person= and leaves other rows unmarked", async () => {

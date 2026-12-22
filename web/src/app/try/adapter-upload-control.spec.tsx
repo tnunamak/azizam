@@ -21,7 +21,7 @@ const refused = () =>
   Response.json({ error: { code: "invalid_adapter", message: refusalText } }, { status: 400 });
 
 function button() {
-  return screen.getByRole<HTMLButtonElement>("button", { name: "Upload your own style adapter" });
+  return screen.getByRole<HTMLButtonElement>("button", { name: "Library actions" });
 }
 
 function fileInput() {
@@ -49,7 +49,8 @@ it("opens the hidden safetensors picker, then sends the chosen file and reports 
   expect(input.hidden).toBe(true);
   expect(input.accept).toBe(".safetensors");
   const click = vi.spyOn(input, "click");
-  fireEvent.click(button());
+  fireEvent.keyDown(button(), { key: "Enter" });
+  fireEvent.click(screen.getByRole("menuitem", { name: "Upload your own style adapter…" }));
   expect(click).toHaveBeenCalledTimes(1);
   click.mockRestore();
 
@@ -69,18 +70,24 @@ it("reports the server refusal in an alert without calling onUploaded", async ()
   expect(onUploaded).not.toHaveBeenCalled();
 });
 
-it("disables the button while sending, then accepts another selection", async () => {
+it("keeps the keyboard focus on the menu button while sending, and takes no second file until then", async () => {
   let resolve!: (value: Response) => void;
   const send = vi.fn(() => new Promise<Response>((done) => { resolve = done; }));
   render(<AdapterUploadControl send={send} onUploaded={vi.fn()} />);
 
+  button().focus();
   pick("pending.safetensors");
   expect(screen.getByText("Uploading pending.safetensors...")).toBeTruthy();
-  expect(button().disabled).toBe(true);
+  expect(document.activeElement).toBe(button());
+  expect(button().disabled).toBe(false);
+  expect(fileInput().disabled).toBe(true);
+  fireEvent.keyDown(button(), { key: "Enter" });
+  expect(screen.getByRole("menuitem", { name: /Upload your own/ }).getAttribute("aria-disabled")).toBe("true");
+  fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
 
   await act(async () => { resolve(ok()); });
   expect(screen.getByText(successText)).toBeTruthy();
-  expect(button().disabled).toBe(false);
+  expect(fileInput().disabled).toBe(false);
 });
 
 it("does not open or send when disabled", () => {
