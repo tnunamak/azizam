@@ -19,6 +19,8 @@ from gateway.owner_openapi import OPEN_JSON_BODY, describe_path_parameters, walk
 PREFIX = "/me/api/"
 TAG = "Your account"
 NOTE = "Your own account: needs a management key, made under Account, or your sign-in."
+WRITE_NOTE = ("A read-only key is refused with 403 `read_only_key`. A browser sign-in must also send the CSRF token and "
+              "the action header; a key needs neither.")
 
 # A key must never do these: they are the browser sign-in itself, or tied to it. Each says why.
 BROWSER_ONLY = {
@@ -66,7 +68,8 @@ def augment_account_openapi(schema: dict, routes: list) -> None:
                 ["account", method.lower(), re.sub(r"[^a-zA-Z0-9]+", "_", route.path.removeprefix(PREFIX)).strip("_")])
             operation["tags"] = [TAG]
             operation["security"] = operation_security.security_for(operation_security.PERSON)
-            operation["description"] = f"{NOTE}\n\n{operation.get('description', '')}".strip()
+            note = NOTE if method == "GET" else f"{NOTE} {WRITE_NOTE}"
+            operation["description"] = f"{note}\n\n{operation.get('description', '')}".strip()
             describe_path_parameters(operation, route.path)
             if "requestBody" not in operation and method in {"POST", "PUT", "PATCH"}:
                 operation["requestBody"] = copy.deepcopy(_FILE_BODY.get((method, route.path), OPEN_JSON_BODY))

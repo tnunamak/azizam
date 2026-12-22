@@ -22038,7 +22038,7 @@
     },
     "/me/api/access-request": {
       "post": {
-        "description": "Your own account: needs a management key, made under Account, or your sign-in.",
+        "description": "Your own account: needs a management key, made under Account, or your sign-in. A read-only key is refused with 403 `read_only_key`. A browser sign-in must also send the CSRF token and the action header; a key needs neither.",
         "operationId": "account_post_access_request",
         "parameters": [],
         "requestBody": {
@@ -22113,7 +22113,7 @@
     },
     "/me/api/adapters": {
       "post": {
-        "description": "Your own account: needs a management key, made under Account, or your sign-in.",
+        "description": "Your own account: needs a management key, made under Account, or your sign-in. A read-only key is refused with 403 `read_only_key`. A browser sign-in must also send the CSRF token and the action header; a key needs neither.",
         "operationId": "account_post_adapters",
         "parameters": [],
         "requestBody": {
@@ -22164,7 +22164,7 @@
     },
     "/me/api/apps": {
       "post": {
-        "description": "Your own account: needs a management key, made under Account, or your sign-in.",
+        "description": "Your own account: needs a management key, made under Account, or your sign-in. A read-only key is refused with 403 `read_only_key`. A browser sign-in must also send the CSRF token and the action header; a key needs neither.",
         "operationId": "account_post_apps",
         "parameters": [],
         "requestBody": {
@@ -22207,7 +22207,7 @@
     },
     "/me/api/apps/{app_id}": {
       "delete": {
-        "description": "Your own account: needs a management key, made under Account, or your sign-in.",
+        "description": "Your own account: needs a management key, made under Account, or your sign-in. A read-only key is refused with 403 `read_only_key`. A browser sign-in must also send the CSRF token and the action header; a key needs neither.",
         "operationId": "account_delete_apps_app_id",
         "parameters": [
           {
@@ -22257,7 +22257,7 @@
         ]
       },
       "patch": {
-        "description": "Your own account: needs a management key, made under Account, or your sign-in.",
+        "description": "Your own account: needs a management key, made under Account, or your sign-in. A read-only key is refused with 403 `read_only_key`. A browser sign-in must also send the CSRF token and the action header; a key needs neither.",
         "operationId": "account_patch_apps_app_id",
         "parameters": [
           {
@@ -22320,7 +22320,7 @@
     },
     "/me/api/apps/{app_id}/keys": {
       "post": {
-        "description": "Your own account: needs a management key, made under Account, or your sign-in.",
+        "description": "Your own account: needs a management key, made under Account, or your sign-in. A read-only key is refused with 403 `read_only_key`. A browser sign-in must also send the CSRF token and the action header; a key needs neither.",
         "operationId": "account_post_apps_app_id_keys",
         "parameters": [
           {
@@ -22383,7 +22383,7 @@
     },
     "/me/api/apps/{app_id}/trusted-addresses": {
       "post": {
-        "description": "Your own account: needs a management key, made under Account, or your sign-in.\n\nTrust a client address for an App the signed-in person answers for (owner visibility step 2).",
+        "description": "Your own account: needs a management key, made under Account, or your sign-in. A read-only key is refused with 403 `read_only_key`. A browser sign-in must also send the CSRF token and the action header; a key needs neither.\n\nTrust a client address for an App the signed-in person answers for (owner visibility step 2).",
         "operationId": "account_post_apps_app_id_trusted_addresses",
         "parameters": [
           {
@@ -22446,7 +22446,7 @@
     },
     "/me/api/apps/{app_id}/trusted-addresses/{entry_id}": {
       "delete": {
-        "description": "Your own account: needs a management key, made under Account, or your sign-in.\n\nRemove a trusted address from an App the signed-in person answers for (owner visibility step 2).",
+        "description": "Your own account: needs a management key, made under Account, or your sign-in. A read-only key is refused with 403 `read_only_key`. A browser sign-in must also send the CSRF token and the action header; a key needs neither.\n\nRemove a trusted address from an App the signed-in person answers for (owner visibility step 2).",
         "operationId": "account_delete_apps_app_id_trusted_addresses_entry_id",
         "parameters": [
           {
@@ -22507,7 +22507,7 @@
     },
     "/me/api/apps/{app_id}/trusted-addresses/{entry_id}/adopt": {
       "post": {
-        "description": "Your own account: needs a management key, made under Account, or your sign-in.\n\nKeep an unproven trusted address on an App the signed-in person answers for (owner visibility step 2).",
+        "description": "Your own account: needs a management key, made under Account, or your sign-in. A read-only key is refused with 403 `read_only_key`. A browser sign-in must also send the CSRF token and the action header; a key needs neither.\n\nKeep an unproven trusted address on an App the signed-in person answers for (owner visibility step 2).",
         "operationId": "account_post_apps_app_id_trusted_addresses_entry_id_adopt",
         "parameters": [
           {
@@ -22579,7 +22579,7 @@
     },
     "/me/api/apps/{app_id}/trusted-addresses/{entry_id}/readd": {
       "post": {
-        "description": "Your own account: needs a management key, made under Account, or your sign-in.\n\nAdd an unkept trusted address again on an App the signed-in person answers for, in one step (owner visibility step 2).",
+        "description": "Your own account: needs a management key, made under Account, or your sign-in. A read-only key is refused with 403 `read_only_key`. A browser sign-in must also send the CSRF token and the action header; a key needs neither.\n\nAdd an unkept trusted address again on an App the signed-in person answers for, in one step (owner visibility step 2).",
         "operationId": "account_post_apps_app_id_trusted_addresses_entry_id_readd",
         "parameters": [
           {
@@ -22651,7 +22651,7 @@
     },
     "/me/api/connection-test": {
       "post": {
-        "description": "Your own account: needs a management key, made under Account, or your sign-in.",
+        "description": "Your own account: needs a management key, made under Account, or your sign-in. A read-only key is refused with 403 `read_only_key`. A browser sign-in must also send the CSRF token and the action header; a key needs neither.",
         "operationId": "account_post_connection_test",
         "parameters": [],
         "requestBody": {
@@ -22694,7 +22694,7 @@
     },
     "/me/api/credentials/{credential_id}": {
       "delete": {
-        "description": "Your own account: needs a management key, made under Account, or your sign-in.",
+        "description": "Your own account: needs a management key, made under Account, or your sign-in. A read-only key is refused with 403 `read_only_key`. A browser sign-in must also send the CSRF token and the action header; a key needs neither.",
         "operationId": "account_delete_credentials_credential_id",
         "parameters": [
           {
@@ -22744,7 +22744,7 @@
         ]
       },
       "patch": {
-        "description": "Your own account: needs a management key, made under Account, or your sign-in.",
+        "description": "Your own account: needs a management key, made under Account, or your sign-in. A read-only key is refused with 403 `read_only_key`. A browser sign-in must also send the CSRF token and the action header; a key needs neither.",
         "operationId": "account_patch_credentials_credential_id",
         "parameters": [
           {
@@ -22859,7 +22859,7 @@
     },
     "/me/api/credentials/{credential_id}/adopt": {
       "post": {
-        "description": "Your own account: needs a management key, made under Account, or your sign-in.\n\nKeep an unproven key on an App the signed-in person answers for (owner visibility step 2).",
+        "description": "Your own account: needs a management key, made under Account, or your sign-in. A read-only key is refused with 403 `read_only_key`. A browser sign-in must also send the CSRF token and the action header; a key needs neither.\n\nKeep an unproven key on an App the signed-in person answers for (owner visibility step 2).",
         "operationId": "account_post_credentials_credential_id_adopt",
         "parameters": [
           {
@@ -22922,7 +22922,7 @@
     },
     "/me/api/credentials/{credential_id}/privacy-permission": {
       "put": {
-        "description": "Your own account: needs a management key, made under Account, or your sign-in.\n\nLet the signed-in accountable person widen request-history access for one App key.",
+        "description": "Your own account: needs a management key, made under Account, or your sign-in. A read-only key is refused with 403 `read_only_key`. A browser sign-in must also send the CSRF token and the action header; a key needs neither.\n\nLet the signed-in accountable person widen request-history access for one App key.",
         "operationId": "account_put_credentials_credential_id_privacy_permission",
         "parameters": [
           {
@@ -22985,7 +22985,7 @@
     },
     "/me/api/credentials/{credential_id}/replace": {
       "post": {
-        "description": "Your own account: needs a management key, made under Account, or your sign-in.\n\nReplace an App key the signed-in person answers for with a new key on the same App (owner visibility step 2).",
+        "description": "Your own account: needs a management key, made under Account, or your sign-in. A read-only key is refused with 403 `read_only_key`. A browser sign-in must also send the CSRF token and the action header; a key needs neither.\n\nReplace an App key the signed-in person answers for with a new key on the same App (owner visibility step 2).",
         "operationId": "account_post_credentials_credential_id_replace",
         "parameters": [
           {
@@ -23048,7 +23048,7 @@
     },
     "/me/api/credentials/{credential_id}/revoke": {
       "post": {
-        "description": "Your own account: needs a management key, made under Account, or your sign-in.",
+        "description": "Your own account: needs a management key, made under Account, or your sign-in. A read-only key is refused with 403 `read_only_key`. A browser sign-in must also send the CSRF token and the action header; a key needs neither.",
         "operationId": "account_post_credentials_credential_id_revoke",
         "parameters": [
           {
@@ -23257,7 +23257,7 @@
         ]
       },
       "post": {
-        "description": "Your own account: needs a management key, made under Account, or your sign-in.",
+        "description": "Your own account: needs a management key, made under Account, or your sign-in. A read-only key is refused with 403 `read_only_key`. A browser sign-in must also send the CSRF token and the action header; a key needs neither.",
         "operationId": "account_post_make_jobs",
         "parameters": [],
         "requestBody": {
@@ -23352,7 +23352,7 @@
     },
     "/me/api/make/jobs/{job_id}/cancel": {
       "post": {
-        "description": "Your own account: needs a management key, made under Account, or your sign-in.",
+        "description": "Your own account: needs a management key, made under Account, or your sign-in. A read-only key is refused with 403 `read_only_key`. A browser sign-in must also send the CSRF token and the action header; a key needs neither.",
         "operationId": "account_post_make_jobs_job_id_cancel",
         "parameters": [
           {
@@ -23447,7 +23447,7 @@
     },
     "/me/api/management-keys/{credential_id}": {
       "delete": {
-        "description": "Your own account: needs a management key, made under Account, or your sign-in.",
+        "description": "Your own account: needs a management key, made under Account, or your sign-in. A read-only key is refused with 403 `read_only_key`. A browser sign-in must also send the CSRF token and the action header; a key needs neither.",
         "operationId": "account_delete_management_keys_credential_id",
         "parameters": [
           {
@@ -23531,7 +23531,7 @@
     },
     "/me/api/mcp/connections/{grant_id}/privacy-permission": {
       "put": {
-        "description": "Your own account: needs a management key, made under Account, or your sign-in.",
+        "description": "Your own account: needs a management key, made under Account, or your sign-in. A read-only key is refused with 403 `read_only_key`. A browser sign-in must also send the CSRF token and the action header; a key needs neither.",
         "operationId": "account_put_mcp_connections_grant_id_privacy_permission",
         "parameters": [
           {
@@ -23594,7 +23594,7 @@
     },
     "/me/api/mcp/connections/{grant_id}/revoke": {
       "post": {
-        "description": "Your own account: needs a management key, made under Account, or your sign-in.",
+        "description": "Your own account: needs a management key, made under Account, or your sign-in. A read-only key is refused with 403 `read_only_key`. A browser sign-in must also send the CSRF token and the action header; a key needs neither.",
         "operationId": "account_post_mcp_connections_grant_id_revoke",
         "parameters": [
           {
@@ -23689,7 +23689,7 @@
     },
     "/me/api/media/confirm-folder": {
       "post": {
-        "description": "Your own account: needs a management key, made under Account, or your sign-in.\n\nThe owner's one-time confirmation that this folder is the Library's media folder.\n\nRefuses a folder that holds none of the Library's items while the Library has items: that is\nan unmounted disk or the wrong folder. Removes nothing.",
+        "description": "Your own account: needs a management key, made under Account, or your sign-in. A read-only key is refused with 403 `read_only_key`. A browser sign-in must also send the CSRF token and the action header; a key needs neither.\n\nThe owner's one-time confirmation that this folder is the Library's media folder.\n\nRefuses a folder that holds none of the Library's items while the Library has items: that is\nan unmounted disk or the wrong folder. Removes nothing.",
         "operationId": "account_post_media_confirm_folder",
         "parameters": [],
         "requestBody": {
@@ -23740,7 +23740,7 @@
     },
     "/me/api/media/remove-missing": {
       "post": {
-        "description": "Your own account: needs a management key, made under Account, or your sign-in.\n\nDrop the caller's Library and job entries whose files are gone.\n\nRefuses when the media folder cannot be read. It also refuses when the folder holds no media file\nand the caller has entries to drop: an empty folder is what an unmounted volume looks like, and\nthere every entry would read as gone. A file counts as gone only when nothing in the folder holds\nits digest, under any suffix. Stored files and receipts are never touched.",
+        "description": "Your own account: needs a management key, made under Account, or your sign-in. A read-only key is refused with 403 `read_only_key`. A browser sign-in must also send the CSRF token and the action header; a key needs neither.\n\nDrop the caller's Library and job entries whose files are gone.\n\nRefuses when the media folder cannot be read. It also refuses when the folder holds no media file\nand the caller has entries to drop: an empty folder is what an unmounted volume looks like, and\nthere every entry would read as gone. A file counts as gone only when nothing in the folder holds\nits digest, under any suffix. Stored files and receipts are never touched.",
         "operationId": "account_post_media_remove_missing",
         "parameters": [],
         "requestBody": {
@@ -23791,7 +23791,7 @@
     },
     "/me/api/media/{asset_id}": {
       "delete": {
-        "description": "Your own account: needs a management key, made under Account, or your sign-in.",
+        "description": "Your own account: needs a management key, made under Account, or your sign-in. A read-only key is refused with 403 `read_only_key`. A browser sign-in must also send the CSRF token and the action header; a key needs neither.",
         "operationId": "account_delete_media_asset_id",
         "parameters": [
           {
@@ -23945,7 +23945,7 @@
     },
     "/me/api/media/{asset_id}/use-in-try": {
       "post": {
-        "description": "Your own account: needs a management key, made under Account, or your sign-in.\n\nLet the person's own Try app use one item they made with another of their apps.\n\nAn app's key reads only what that app made, so a job the website starts with the Try key cannot name such an\nitem. Only the signed-in person gives it, one item at a time, and only to their own Try app. The item itself is\ngiven, not a copy: sending its bytes again would store a second one, because uploads lose their embedded tags.",
+        "description": "Your own account: needs a management key, made under Account, or your sign-in. A read-only key is refused with 403 `read_only_key`. A browser sign-in must also send the CSRF token and the action header; a key needs neither.\n\nLet the person's own Try app use one item they made with another of their apps.\n\nAn app's key reads only what that app made, so a job the website starts with the Try key cannot name such an\nitem. Only the signed-in person gives it, one item at a time, and only to their own Try app. The item itself is\ngiven, not a copy: sending its bytes again would store a second one, because uploads lose their embedded tags.",
         "operationId": "account_post_media_asset_id_use_in_try",
         "parameters": [
           {
@@ -24070,7 +24070,7 @@
         ]
       },
       "put": {
-        "description": "Your own account: needs a management key, made under Account, or your sign-in.",
+        "description": "Your own account: needs a management key, made under Account, or your sign-in. A read-only key is refused with 403 `read_only_key`. A browser sign-in must also send the CSRF token and the action header; a key needs neither.",
         "operationId": "account_put_profile_avatar",
         "parameters": [],
         "requestBody": {
@@ -24113,7 +24113,7 @@
     },
     "/me/api/profile/avatar/default": {
       "post": {
-        "description": "Your own account: needs a management key, made under Account, or your sign-in.\n\nThe person's automatic picture: made once, on their first signed-in page load where the avatar shows.",
+        "description": "Your own account: needs a management key, made under Account, or your sign-in. A read-only key is refused with 403 `read_only_key`. A browser sign-in must also send the CSRF token and the action header; a key needs neither.\n\nThe person's automatic picture: made once, on their first signed-in page load where the avatar shows.",
         "operationId": "account_post_profile_avatar_default",
         "parameters": [],
         "requestBody": {
@@ -24156,7 +24156,7 @@
     },
     "/me/api/profile/avatar/generate": {
       "post": {
-        "description": "Your own account: needs a management key, made under Account, or your sign-in.\n\nStart a make job for a new attempt. Each call is a new seed, so \"Try another\" is the same call.",
+        "description": "Your own account: needs a management key, made under Account, or your sign-in. A read-only key is refused with 403 `read_only_key`. A browser sign-in must also send the CSRF token and the action header; a key needs neither.\n\nStart a make job for a new attempt. Each call is a new seed, so \"Try another\" is the same call.",
         "operationId": "account_post_profile_avatar_generate",
         "parameters": [],
         "requestBody": {
@@ -24199,7 +24199,7 @@
     },
     "/me/api/profile/avatar/generated": {
       "delete": {
-        "description": "Your own account: needs a management key, made under Account, or your sign-in.\n\nRemove the picture the gateway made. The person shows their sign-in picture, or the palette.",
+        "description": "Your own account: needs a management key, made under Account, or your sign-in. A read-only key is refused with 403 `read_only_key`. A browser sign-in must also send the CSRF token and the action header; a key needs neither.\n\nRemove the picture the gateway made. The person shows their sign-in picture, or the palette.",
         "operationId": "account_delete_profile_avatar_generated",
         "parameters": [],
         "responses": {
@@ -24229,7 +24229,7 @@
         ]
       },
       "post": {
-        "description": "Your own account: needs a management key, made under Account, or your sign-in.\n\nKeep one of the person's own results as their avatar. Only a picture in their own Library is taken.",
+        "description": "Your own account: needs a management key, made under Account, or your sign-in. A read-only key is refused with 403 `read_only_key`. A browser sign-in must also send the CSRF token and the action header; a key needs neither.\n\nKeep one of the person's own results as their avatar. Only a picture in their own Library is taken.",
         "operationId": "account_post_profile_avatar_generated",
         "parameters": [],
         "requestBody": {
@@ -24398,7 +24398,7 @@
         ]
       },
       "put": {
-        "description": "Your own account: needs a management key, made under Account, or your sign-in.",
+        "description": "Your own account: needs a management key, made under Account, or your sign-in. A read-only key is refused with 403 `read_only_key`. A browser sign-in must also send the CSRF token and the action header; a key needs neither.",
         "operationId": "account_put_prompt_memory",
         "parameters": [],
         "requestBody": {
@@ -24441,7 +24441,7 @@
     },
     "/me/api/prompt-memory/prompts": {
       "delete": {
-        "description": "Your own account: needs a management key, made under Account, or your sign-in.",
+        "description": "Your own account: needs a management key, made under Account, or your sign-in. A read-only key is refused with 403 `read_only_key`. A browser sign-in must also send the CSRF token and the action header; a key needs neither.",
         "operationId": "account_delete_prompt_memory_prompts",
         "parameters": [],
         "responses": {
@@ -24557,7 +24557,7 @@
         ]
       },
       "put": {
-        "description": "Your own account: needs a management key, made under Account, or your sign-in.",
+        "description": "Your own account: needs a management key, made under Account, or your sign-in. A read-only key is refused with 403 `read_only_key`. A browser sign-in must also send the CSRF token and the action header; a key needs neither.",
         "operationId": "account_put_retention",
         "parameters": [],
         "requestBody": {
@@ -24602,7 +24602,7 @@
     },
     "/me/api/retention/notice-seen": {
       "post": {
-        "description": "Your own account: needs a management key, made under Account, or your sign-in.\n\nDismiss the one-time notice for a member who predates request history. The choice does not change.",
+        "description": "Your own account: needs a management key, made under Account, or your sign-in. A read-only key is refused with 403 `read_only_key`. A browser sign-in must also send the CSRF token and the action header; a key needs neither.\n\nDismiss the one-time notice for a member who predates request history. The choice does not change.",
         "operationId": "account_post_retention_notice_seen",
         "parameters": [],
         "requestBody": {

@@ -2,11 +2,12 @@
 
 Everything the website does can be done with a key: from a script, from an agent,
 or from the command line ([Restish](#use-restish-230)). The exceptions are signing
-in and out, and the few actions tied to one browser. Two kinds of key do this:
+in and out, the few actions tied to one browser, and making a management key or an
+automation key: a management key never makes another one (`403 key_cannot_make_keys`). Two kinds of key do this:
 
 | Key | Who makes it | What it can do |
 | --- | --- | --- |
-| Management key | Any person, in the browser: Account, then Management keys | Everything that person can do: their own account (`/me/api`) and, if they are the owner or an administrator, the gateway (`/admin/api`). Read only, or manage |
+| Management key | Any person, in the browser: Account, then Management keys | What that person can do, except making such keys: their own account (`/me/api`) and, if they are the owner or an administrator, the gateway (`/admin/api`). Read only, or manage |
 | Automation key | The operator, on the gateway host | The gateway only (`/admin/api`). It belongs to no person, so it has no account |
 
 Take a management key unless no person can sign in. App keys run models; they
@@ -58,7 +59,8 @@ read-only scope. The key's role is enforced on each request. The helper does
 not configure a browser session or start a server.
 
 An administrator, not only the owner, may mint an `admin` key with
-`POST /admin/api/admin-keys`; only an owner may mint an `owner` key. Every
+`POST /admin/api/admin-keys`, from the browser or with an automation key but not
+with a management key; only an owner may mint an `owner` key. Every
 dashboard key gets a service account of its own, and the name must be new: a
 name that is already in use is refused with `409 admin_key_name_taken`, so no
 one can take over another key by naming theirs the same. A key made on the host

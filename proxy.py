@@ -123,7 +123,7 @@ from gateway import (
     video_media_jobs,
     voice_design,
 )
-from gateway import secret_store, runtime_secrets, projection
+from gateway import secret_store, runtime_secrets, projection, sqlite_startup
 from gateway import directory_index, loop_watchdog, request_connections, run_slots, video_extend
 from gateway import held_recordings, request_history, request_history_api, request_history_capture, request_history_slot
 from gateway.http_tls import tls_context
@@ -711,7 +711,7 @@ def _import_folded_settings() -> None:
     release defaults, and the next boot tries the import again (a section's step is recorded only with its rows).
     """
     try:
-        for record in config_fold.migrate(ADMIN_DB_PATH):
+        for record in sqlite_startup.when_free(lambda: config_fold.migrate(ADMIN_DB_PATH)):
             left_out = f", left out: {', '.join(record['dropped'])}" if record["dropped"] else ""
             print(f"[proxy] config import {record['section']}: {record['rows']} override row(s){left_out}", flush=True)
     except Exception as error:  # noqa: BLE001
@@ -738,7 +738,7 @@ def _boot_effective_runtime_config(raw_config: Mapping[str, Any]) -> tuple[dict[
     """
     _import_folded_settings()
     try:
-        return _load_effective_runtime_config(raw_config, boot=True), None
+        return sqlite_startup.when_free(lambda: _load_effective_runtime_config(raw_config, boot=True)), None
     except Exception as error:  # noqa: BLE001 - boot continues, degraded and loud
         failure = _failure_text(error)
     try:

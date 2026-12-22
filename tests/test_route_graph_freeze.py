@@ -245,7 +245,7 @@ def test_the_openapi_document_is_unchanged(monkeypatch) -> None:
     # the combined limit in 19 words, not 38. (Commit 5a8798065 moved it from ddd9883a... to a64b4e09... with no comment here.)
     # Re-captured 2026-12-18: 09d39711... to 2b6ebae1... because ACE Flash publishes its score preview inputs (the headless
     # fixture already held them), then to 0bd2e66a... because GET /gateway/v1/receipts gains the input_kind and model filters.
-    # Re-captured 2026-12-22: 6f22e2a4... to 17c3c2b8... for the same two request history operations, then to 2081f761...
+    # Re-captured 2026-12-22: 6f22e2a4... to 17c3c2b8... for the same two request history operations, then to cfd3fd29...
     # for the 58 /me/api operations above.
     proxy.app.openapi_schema = None
     assert route_graph.openapi_digest(proxy.app) == _frozen()["openapi_sha256"]

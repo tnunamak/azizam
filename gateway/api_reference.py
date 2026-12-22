@@ -21,7 +21,7 @@ summary code{overflow-wrap:anywhere}pre{padding:16px;overflow:auto;background:li
 
 # Who may call an operation, by the first credential it names: (scheme, anchor, heading, one line).
 _GROUPS = (
-    ("AppKeyBearer", "app-key", "With an App key", "Run models: chat, speech, images, video and music."),
+    ("AppKeyBearer", "app-key", "With an App key", "Run models: chat, speech, images, video and music. An App can also read back its own requests, jobs and receipts."),
     ("ManagementKey", "your-account", "Your account", "Your own apps, keys, Library, usage and settings, with a management key from your Account page."),
     ("OwnerBearer", "owner", "Owner and administrators", "Run the gateway, with the owner's or an administrator's management key."),
     (None, "other", "Sign-in and open calls", "Calls that need no key, a browser sign-in, or a signed link."),
@@ -60,7 +60,8 @@ def render_reference(schema: dict) -> str:
         f'<title>{title} · API reference</title><style>{_CSS}</style></head><body><main>'
         f'<h1>{title} API reference</h1><p>Requests, responses and authentication from this gateway’s OpenAPI schema.</p>'
         '<p><a href="/openapi.json">Download OpenAPI JSON</a> · <a href="/">Open gateway</a></p>'
-        f'<p>{contents}</p>{endpoints}'
+        f'<p>{contents}</p><p>Each call is listed once, under the key it usually takes. Its details name every key or '
+        f'sign-in it accepts.</p>{endpoints}'
         f'<h2>Shared schemas</h2><details><summary>Types and security schemes</summary><pre>{components}</pre></details>'
         '</main></body></html>'
     )
