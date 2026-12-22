@@ -142,9 +142,6 @@ _DRIFT_REPORT_PATH = Path(
 _IMAGE_CACHE_DIR = Path(
     os.environ.get("AZIZAM_IMAGE_CACHE_DIR", str(_SELF_DIR / "cache" / "images"))
 )
-_DAISY_AUDIT_PATH = Path(
-    os.environ.get("AZIZAM_DAISY_AUDIT_PATH", "")
-) if os.environ.get("AZIZAM_DAISY_AUDIT_PATH") else None
 
 # Host machine telemetry (disk/thermal) is operator-machine-specific and must
 # never be assumed present. `AZIZAM_HOST_TELEMETRY_DISABLED` is the isolation seam
@@ -178,7 +175,6 @@ _HOTSPOT_DIRS = [
         (_GRAPH_WORDS["output_root_key"], _GRAPH_OUTPUT_ROOT),
         (_GRAPH_WORDS["output_video_key"], Path(_GRAPH_OUTPUT_ROOT / "video") if _GRAPH_OUTPUT_ROOT else None),
         ("openai_image_cache", _IMAGE_CACHE_DIR),
-        ("daisy_audit", _optional_path("AZIZAM_DAISY_DIR")),
     ]
     if entry[1] is not None
 ]
@@ -2459,7 +2455,7 @@ def _cpu_usage_quick(config: Optional[Mapping[str, Any]] = None) -> dict:
     # Bucket: surface proxy-managed services first, lump desktop/UI noise into
     # one combined row. The user cares about which AI service is busy, not
     # which Brave window is on top.
-    SERVICE_PATTERNS = ("proxy.py", "daisy", "claude", "main.py", "uvicorn", *_service_process_patterns(config))
+    SERVICE_PATTERNS = ("proxy.py", "main.py", "uvicorn", *_service_process_patterns(config))
 
     engine_pids = _engine_listener_pids(config)
 
@@ -2485,7 +2481,7 @@ def _cpu_usage_quick(config: Optional[Mapping[str, Any]] = None) -> dict:
             "user": "—",
             "cpu_pct": cpu_sum,
             "mem_pct": mem_sum,
-            "command": f"desktop (combined: {len(desktop)} procs — brave/neko/codex/etc.)",
+            "command": f"desktop (combined: {len(desktop)} procs)",
         })
     info["top_procs"] = visible
     return info
@@ -2788,305 +2784,6 @@ def _voices_summary(proxy_module) -> Optional[dict]:
         }
     except Exception:
         return None
-
-
-# --- daisy ---------------------------------------------------------------
-
-_DAISY_MODELS_JSON = _optional_path(
-    "AZIZAM_DAISY_MODELS_JSON",
-    os.environ.get("AZIZAM_DAISY_DIR", "") and os.path.join(os.environ["AZIZAM_DAISY_DIR"], ".pi", "agent", "models.json") or "",
-)
-_DAISY_TMUX_TARGET = "main:daisy"
-
-
-def _daisy_pi_context() -> dict:
-    """Read pi context budget from daisy's models.json and estimate current
-    usage from the daisy tmux pane status line.
-
-    Both lookups are best-effort. If models.json is missing the section is
-    returned with ``unavailable_reason``; if tmux is unreachable we still
-    return the configured ``context_window`` and stamp ``tmux_unavailable_reason``.
-    """
-    info: dict[str, Any] = {}
-    try:
-        if _DAISY_MODELS_JSON and _DAISY_MODELS_JSON.is_file():
-            data = json.loads(_DAISY_MODELS_JSON.read_text(encoding="utf-8")) or {}
-            ctx_window = None
-            for prov in (data.get("providers") or {}).values():
-                if not isinstance(prov, dict):
-                    continue
-                models = prov.get("models") or []
-                if models and isinstance(models[0], dict):
-                    ctx_window = models[0].get("contextWindow")
-                    break
-            info["context_window"] = ctx_window
-        else:
-            info["unavailable_reason"] = f"models.json not found: {_DAISY_MODELS_JSON}"
-            return info
-    except Exception as e:
-        info["unavailable_reason"] = _safe_err(e)
-        return info
-
-    # tmux pane status — daisy renders something like "0.5%/131k (auto)" on
-    # one of the bottom lines. We look for that pattern in the pane tail.
-    try:
-        proc = subprocess.run(
-            ["tmux", "capture-pane", "-t", _DAISY_TMUX_TARGET, "-p"],
-            capture_output=True,
-            text=True,
-            timeout=_SUBPROC_TIMEOUT,
-        )
-        if proc.returncode == 0 and proc.stdout:
-            tail = proc.stdout.rstrip().splitlines()[-12:]
-            pct_used = None
-            status_line = None
-            for line in tail:
-                m = re.search(r"(\d+(?:\.\d+)?)\s*%/(\d+(?:\.\d+)?)\s*([kKmM])\b", line)
-                if m:
-                    pct_used = float(m.group(1))
-                    status_line = m.group(0)
-                    break
-            info["percent_used"] = pct_used
-            info["status_line"] = status_line
-            ctx_w = info.get("context_window")
-            if isinstance(ctx_w, (int, float)) and pct_used is not None:
-                info["current_estimated"] = int(ctx_w * pct_used / 100.0)
-        else:
-            info["tmux_unavailable_reason"] = (
-                f"tmux capture-pane returned rc={proc.returncode}"
-            )
-    except FileNotFoundError:
-        info["tmux_unavailable_reason"] = "tmux not on PATH"
-    except subprocess.TimeoutExpired:
-        info["tmux_unavailable_reason"] = "tmux capture timed out"
-    except Exception as e:  # noqa: BLE001
-        info["tmux_unavailable_reason"] = _safe_err(e)
-    return info
-
-
-def _journal_last_telegram_ts() -> Optional[str]:
-    """Return the ISO timestamp of the most recent daisy telegram-related
-    journal line, or None on failure. 1.5s timeout."""
-    try:
-        proc = subprocess.run(
-            [
-                "journalctl",
-                "--user",
-                "-u", "daisy.service",
-                "-n", "200",
-                "--no-pager",
-                "-o", "short-iso",
-            ],
-            capture_output=True, text=True, timeout=1.5,
-        )
-        if proc.returncode != 0:
-            return None
-        last_ts: Optional[str] = None
-        for line in proc.stdout.splitlines():
-            if "telegram" not in line.lower():
-                continue
-            m = re.match(
-                r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+\-]\d{2}:?\d{2})",
-                line,
-            )
-            if m:
-                last_ts = m.group(1)
-        return last_ts
-    except Exception:
-        return None
-
-
-def _daisy_telegram_bridge() -> dict:
-    """Inspect daisy's tmux pane and ``daisy.service`` journal for the most
-    recent Telegram bridge transition. Returns
-    ``{state, last_seen, last_line, source, unavailable_reason}``.
-
-    Tmux is preferred because daisy's status line ("telegram connected") is
-    the freshest signal — the journal often only carries the original failed
-    start from a previous boot.
-    """
-    info: dict[str, Any] = {}
-    # 1) Tmux pane — freshest signal when daisy is actively running.
-    try:
-        proc = subprocess.run(
-            ["tmux", "capture-pane", "-t", _DAISY_TMUX_TARGET, "-p"],
-            capture_output=True, text=True, timeout=_SUBPROC_TIMEOUT,
-        )
-        if proc.returncode == 0 and proc.stdout:
-            for line in proc.stdout.rstrip().splitlines()[-12:]:
-                low = line.lower()
-                if "telegram connected" in low:
-                    info["state"] = "connected"
-                    info["source"] = "tmux"
-                    info["last_line"] = line.strip()[:300]
-                    info["last_seen"] = _journal_last_telegram_ts() or None
-                    return info
-                if "telegram disconnected" in low or "telegram error" in low:
-                    info["state"] = "disconnected"
-                    info["source"] = "tmux"
-                    info["last_line"] = line.strip()[:300]
-                    info["last_seen"] = _journal_last_telegram_ts() or None
-                    return info
-    except FileNotFoundError:
-        pass
-    except subprocess.TimeoutExpired:
-        pass
-    except Exception:
-        pass
-
-    # 2) Fallback: scan journal for the most recent transition.
-    try:
-        proc = subprocess.run(
-            [
-                "journalctl",
-                "--user",
-                "-u", "daisy.service",
-                "-n", "200",
-                "--no-pager",
-                "-o", "short-iso",
-            ],
-            capture_output=True,
-            text=True,
-            timeout=_SUBPROC_TIMEOUT,
-        )
-        if proc.returncode != 0:
-            info["unavailable_reason"] = (
-                f"journalctl rc={proc.returncode}: {(proc.stderr or '')[:160]}"
-            )
-            return info
-        last_relevant: Optional[str] = None
-        for line in proc.stdout.splitlines():
-            ll = line.lower()
-            if "telegram" in ll and (
-                "connect" in ll or "disconnect" in ll or "error" in ll or "fail" in ll
-            ):
-                last_relevant = line
-        if not last_relevant:
-            info["state"] = "unknown"
-            info["last_line"] = None
-            return info
-        info["last_line"] = last_relevant[-300:]
-        info["source"] = "journal"
-        ll = last_relevant.lower()
-        if "disconnect" in ll or "fail" in ll or "error" in ll:
-            info["state"] = "disconnected"
-        elif "connected" in ll:
-            info["state"] = "connected"
-        else:
-            info["state"] = "unknown"
-        m = re.match(
-            r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+\-]\d{2}:?\d{2})",
-            last_relevant,
-        )
-        if m:
-            info["last_seen"] = m.group(1)
-    except FileNotFoundError:
-        info["unavailable_reason"] = "journalctl not on PATH"
-    except subprocess.TimeoutExpired:
-        info["unavailable_reason"] = "journalctl timed out"
-    except Exception as e:  # noqa: BLE001
-        info["unavailable_reason"] = _safe_err(e)
-    return info
-
-
-def _daisy_audit_summary() -> dict:
-    """Read the last few audit entries from daisy's audit log."""
-    if _DAISY_AUDIT_PATH is None:
-        return {"path": None, "exists": False, "unavailable_reason": "AZIZAM_DAISY_AUDIT_PATH not configured"}
-    info: dict[str, Any] = {"path": str(_DAISY_AUDIT_PATH), "exists": _DAISY_AUDIT_PATH.is_file()}
-    if not _DAISY_AUDIT_PATH.is_file():
-        return info
-    try:
-        st = _DAISY_AUDIT_PATH.stat()
-        info["last_modified"] = int(st.st_mtime)
-        info["size_bytes"] = st.st_size
-        # Read last ~32k bytes; parse JSON lines for last 5 prompts.
-        with open(_DAISY_AUDIT_PATH, "rb") as f:
-            f.seek(0, 2)
-            size = f.tell()
-            f.seek(max(0, size - 32 * 1024))
-            tail = f.read().decode("utf-8", errors="replace")
-        lines = [l for l in tail.splitlines() if l.strip()]
-        info["line_count_tail"] = len(lines)
-        recent = []
-        for line in lines[-5:]:
-            try:
-                rec = json.loads(line)
-            except Exception:
-                continue
-            # Daisy's audit log shape (current): {ts, tool, cwd, command,
-            # risk_rule, decision, decision_ts, ...}. Older shapes used
-            # {timestamp, kind|type, summary|prompt|action}. Try both.
-            kind = (
-                rec.get("kind")
-                or rec.get("type")
-                or rec.get("tool")
-                or rec.get("risk_rule")
-            )
-            summary = (
-                rec.get("summary")
-                or rec.get("action")
-                or rec.get("command")
-                or ""
-            )
-            entry = {
-                "ts": rec.get("timestamp") or rec.get("ts"),
-                "kind": kind,
-                "summary": _truncate(str(summary), 160),
-            }
-            if rec.get("decision"):
-                entry["decision"] = rec["decision"]
-            recent.append(entry)
-        info["recent_entries"] = recent
-    except Exception as e:
-        info["error"] = _safe_err(e)
-
-    # Live tmux scrollback peek: surface "are we currently working" by
-    # scanning the daisy pane for the spinner glyph. 1s timeout; failure is
-    # silent (most hosts won't have the pane). Distinct keys so it's clear
-    # this is a live activity probe vs the audit-log summary above.
-    try:
-        rc, out, _ = _run(
-            ["tmux", "capture-pane", "-t", "main:daisy", "-p", "-S", "-100"],
-            timeout=1.0,
-        )
-        if rc == 0 and out:
-            text = out
-            working = (
-                "⠸ Working" in text
-                or "⠹ Working" in text
-                or "⠴ Working" in text
-                or "Working..." in text
-            )
-            info["tmux_state"] = "working" if working else "idle"
-            last_user_at = last_assistant_at = None
-            now = int(time.time())
-            user_markers = ("[telegram]", "[user]", "user:")
-            assistant_markers = ("[assistant]", "<!--", "assistant:", "claude:")
-            matched_any = False
-            for line in text.splitlines():
-                low = line.lower()
-                if any(m in low for m in user_markers) or low.lstrip().startswith(">"):
-                    last_user_at = now
-                    matched_any = True
-                if any(m in low for m in assistant_markers):
-                    last_assistant_at = now
-                    matched_any = True
-            info["tmux_last_user_at"] = last_user_at
-            info["tmux_last_assistant_at"] = last_assistant_at
-            if not matched_any:
-                info["tmux_unavailable_reason"] = (
-                    "tmux scrollback parse: no recognizable activity markers"
-                )
-        else:
-            info["tmux_state"] = None
-            info["tmux_unavailable_reason"] = (
-                f"tmux capture-pane rc={rc}" if rc != 0 else "tmux capture-pane empty"
-            )
-    except Exception as e:
-        info["tmux_state"] = None
-        info["tmux_unavailable_reason"] = f"tmux peek failed: {_safe_err(e)}"
-    return info
 
 
 # --- workflow drift ------------------------------------------------------
@@ -3927,9 +3624,6 @@ async def build_status_payload(config: dict) -> dict:
         "auth_keys_window": auth_window_section(),
         "recent_events": recent_events_section(),
         "config_snapshot": _section(_status_config_snapshot, config),
-        "daisy_audit": _section(_daisy_audit_summary),
-        "daisy_pi_context": _section(_daisy_pi_context),
-        "daisy_telegram_bridge": _section(_daisy_telegram_bridge),
         "workflow_drift": _section(_workflow_drift_status),
     }, errors=errors, stale=stale)
 
@@ -4065,15 +3759,6 @@ async def build_status_payload(config: dict) -> dict:
     except Exception:
         pass  # degrade silently — live status still present without history
 
-    daisy = first["daisy_audit"] or {}
-    # Augment the daisy summary with two extra signals the audit identified.
-    # Each probe runs in a worker and degrades independently on failure.
-    pi_ctx = first["daisy_pi_context"]
-    if pi_ctx is not None:
-        daisy["pi_context"] = pi_ctx
-    bridge = first["daisy_telegram_bridge"]
-    if bridge is not None:
-        daisy["telegram_bridge"] = bridge
     drift = first["workflow_drift"]
     ram_attr = first["ram_attribution"]
     repo_state = first["repo_state"]
@@ -4208,18 +3893,6 @@ async def build_status_payload(config: dict) -> dict:
                 system_health = _bump(system_health, "warn")
                 sh_reasons.append(("warn", f"Xid events in last 24h: {total_24}"))
 
-    # Daisy audit stale → informational, only escalate to warn if very stale.
-    try:
-        last_mod = (daisy or {}).get("last_modified")
-        if last_mod:
-            age_s = max(0, int(time.time()) - int(last_mod))
-            # >24h of no audit activity → warn.
-            if age_s > 86400:
-                system_health = _bump(system_health, "warn")
-                sh_reasons.append(("warn", f"daisy audit stale ({age_s // 3600}h)"))
-    except Exception:
-        pass
-
     sh_reasons.sort(key=lambda r: -sev_rank.get(r[0], 0))
     system_health_reasons: list[str] = [m for _s, m in sh_reasons]
 
@@ -4279,7 +3952,6 @@ async def build_status_payload(config: dict) -> dict:
         "auth_keys": auth_keys,
         "auth_keys_window": auth_keys_window,
         "recent_events": recent_events,
-        "daisy": daisy,
         "workflow_drift": drift,
         "config_snapshot": config_snapshot,
         "metrics": metrics_block,
