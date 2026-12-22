@@ -60,16 +60,6 @@
           "type": "integer",
           "minimum": 1
         },
-        "ref_match_min": {
-          "type": "number",
-          "minimum": 0,
-          "maximum": 1
-        },
-        "ref_match_min_infant": {
-          "type": "number",
-          "minimum": 0,
-          "maximum": 1
-        },
         "head_long_side": {
           "type": "integer",
           "minimum": 1
@@ -87,6 +77,99 @@
         "min_ref_face_px": {
           "type": "integer",
           "minimum": 1
+        },
+        "recogniser": {
+          "description": "The face recogniser's model names and every number measured in its score or detector units. One entry: it is replaced as a whole.",
+          "x-azizam-entry": "atomic",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "models",
+            "thresholds",
+            "ref_match_min",
+            "ref_match_min_infant",
+            "refine_min_gain",
+            "refine_max_other_drop",
+            "infant_max_age",
+            "small_face_px",
+            "low_det_score",
+            "join_iou"
+          ],
+          "properties": {
+            "models": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "thresholds": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "match",
+                "uncertain",
+                "min_margin"
+              ],
+              "properties": {
+                "match": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                "uncertain": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                "min_margin": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                }
+              }
+            },
+            "ref_match_min": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "ref_match_min_infant": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "refine_min_gain": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "refine_max_other_drop": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "infant_max_age": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "small_face_px": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "low_det_score": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "join_iou": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            }
+          }
         }
       }
     }

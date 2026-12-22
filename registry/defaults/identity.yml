@@ -11,9 +11,25 @@ profile:
   max_image_slots: 10
   max_refs_per_person: 5
   default_refs_per_person: 3
-  ref_match_min: 0.25
-  ref_match_min_infant: 0.15
   head_long_side: 896
   head_box_scale: 2.6
   head_rise: 0.12
   min_ref_face_px: 32
+  # Everything here is measured on these recognisers (cosine of their embeddings), so it changes as one block: an
+  # owner who runs another recogniser replaces the whole of it, names and numbers together.
+  recogniser:
+    models: [buffalo_l, antelopev2]
+    # match: at or above is the same person. uncertain: between this and match needs a human look. min_margin: a match
+    # must beat every other reference person by this much. Calibrated on LFW pairs and real family photos.
+    thresholds:
+      match: 0.45
+      uncertain: 0.30
+      min_margin: 0.10
+    ref_match_min: 0.25          # a further photo is used for a person only when a face in it is this close
+    ref_match_min_infant: 0.15
+    refine_min_gain: 0.03        # a refinement pass must raise the person's score by this much
+    refine_max_other_drop: 0.03  # and lower nobody else's by more than this
+    infant_max_age: 3            # estimated age at or below this flags low reliability
+    small_face_px: 48            # a face narrower than this carries little identity signal
+    low_det_score: 0.6           # a shaky detection is not a trustworthy crop
+    join_iou: 0.3                # box overlap that makes two models' detections the same face

@@ -64,8 +64,6 @@ DEFAULT_PROFILE = load_profile()
 MAX_IMAGE_SLOTS = DEFAULT_PROFILE["max_image_slots"]
 MAX_REFS_PER_PERSON = DEFAULT_PROFILE["max_refs_per_person"]
 DEFAULT_REFS_PER_PERSON = DEFAULT_PROFILE["default_refs_per_person"]
-REF_MATCH_MIN = DEFAULT_PROFILE["ref_match_min"]
-REF_MATCH_MIN_INFANT = DEFAULT_PROFILE["ref_match_min_infant"]
 HEAD_LONG_SIDE = DEFAULT_PROFILE["head_long_side"]
 HEAD_BOX_SCALE = DEFAULT_PROFILE["head_box_scale"]
 HEAD_RISE = DEFAULT_PROFILE["head_rise"]
@@ -158,7 +156,7 @@ class SceneRequest:
 class IdentityDeps:
     analyze: Callable[[bytes, str], Awaitable[list[dict[str, Any]]]]   # (image, model) -> faces
     run_workflow: Callable[[dict[str, Any], dict[str, bytes]], Awaitable[bytes]]  # (graph, {LoadImage node: png}) -> png
-    models: Sequence[str] = likeness.DEFAULT_MODELS
+    models: Sequence[str] | None = None   # None: the request's recogniser block names them
 
 
 @dataclass
@@ -225,9 +223,9 @@ def head_reference_png(photo: bytes, face_bbox: Sequence[float], *, profile: Map
     return out.getvalue()
 
 
-def describe(age: int | None, gender: str | None) -> str:
+def describe(age: int | None, gender: str | None, *, profile: Mapping[str, Any] | None = None) -> str:
     """A short visual description used to tell the people apart in the prompt."""
-    if age is not None and age <= likeness.INFANT_MAX_AGE:
+    if age is not None and age <= (profile or DEFAULT_PROFILE)["recogniser"]["infant_max_age"]:
         return "a baby"
     noun = {"female": "woman", "male": "man"}.get(gender or "", "person")
     if age is not None and age <= 12:
@@ -337,6 +335,7 @@ def build_prompt(
     *,
     photo_as_canvas: bool,
     only_listed_people: bool,
+    profile: Mapping[str, Any] | None = None,
 ) -> str:
     """Tag every input ``<imageN>`` and say what each one is for."""
     parts: list[str] = []
@@ -348,7 +347,7 @@ def build_prompt(
         )
         slot += 1
     for rp in people:
-        desc = rp.spec.description or describe(rp.age, rp.gender)
+        desc = rp.spec.description or describe(rp.age, rp.gender, profile=profile)
         tags = [f"<image{slot + k}>" for k in range(len(rp.heads))]
         slot += len(rp.heads)
         if len(tags) == 1:
@@ -440,9 +439,13 @@ def _emit(req: SceneRequest, phase: str, fraction: float, **detail: Any) -> None
             pass
 
 
-async def _faces(deps: IdentityDeps, image: bytes) -> list[FaceRecord]:
-    per_model = {model: await deps.analyze(image, model) for model in deps.models}
-    return likeness.merge_models(per_model)
+def _models(deps: IdentityDeps, rules: Mapping[str, Any]) -> Sequence[str]:
+    return deps.models or rules["models"]
+
+
+async def _faces(deps: IdentityDeps, image: bytes, rules: Mapping[str, Any]) -> list[FaceRecord]:
+    per_model = {model: await deps.analyze(image, model) for model in _models(deps, rules)}
+    return likeness.merge_models(per_model, join_iou=rules["join_iou"])
 
 
 # ---- who is who: one face per person, chosen from the cues the caller gave -------------------
@@ -468,7 +471,8 @@ def _cue_text(spec: PersonSpec, label: str) -> str:
 
 
 def pair_score(
-    spec: PersonSpec, label: str, face: FaceRecord, youngest: int | None
+    spec: PersonSpec, label: str, face: FaceRecord, youngest: int | None,
+    *, profile: Mapping[str, Any] | None = None,
 ) -> tuple[float, str | None]:
     """How well one face fits one person's cues, and the reason when a cue fired.
 
@@ -481,7 +485,7 @@ def pair_score(
     if spec.infant is True and age is not None and youngest is not None:
         score += 1.0 - min(1.0, max(0, age - youngest) / 25.0)
         reason = "infant-youngest"
-    elif spec.infant is False and age is not None and age <= likeness.INFANT_MAX_AGE:
+    elif spec.infant is False and age is not None and age <= (profile or DEFAULT_PROFILE)["recogniser"]["infant_max_age"]:
         score -= 0.5
         reason = "age-match"
     text = _cue_text(spec, label)
@@ -545,7 +549,7 @@ def assign_faces(
         return [(usable[0], "only-face")]
     ages = [f.age for f in usable if f.age is not None]
     youngest = min(ages) if ages else None
-    pair = [[pair_score(spec, label, f, youngest) for f in usable] for spec, label in wanted]
+    pair = [[pair_score(spec, label, f, youngest, profile=profile) for f in usable] for spec, label in wanted]
     results: list[tuple[float, tuple[int, ...]]] = []
     for chosen in itertools.permutations(range(len(usable)), len(wanted)):
         results.append((sum(pair[i][c][0] for i, c in enumerate(chosen)), chosen))
@@ -574,6 +578,7 @@ async def resolve_people(
     warnings: list[dict[str, str]] | None = None,
 ) -> list[ResolvedPerson]:
     profile = req.profile
+    rules = profile["recogniser"]
     if not req.photos:
         raise IdentityError("at least one reference photo is required", domain="identity_scene", logical_param="reference_photos")
     detected: dict[int, list[FaceRecord]] = {}
@@ -582,7 +587,7 @@ async def resolve_people(
         if index not in detected:
             if not 0 <= index < len(req.photos):
                 raise IdentityError(f"people[].image {index} has no matching photo", param="people")
-            detected[index] = await _faces(deps, req.photos[index])
+            detected[index] = await _faces(deps, req.photos[index], rules)
         return detected[index]
 
     specs = list(req.people)
@@ -668,7 +673,8 @@ async def resolve_people(
                 # An extra photo may hold several people: take the unclaimed face that looks like this person.
                 claimed = extra_claimed.setdefault(source.image, [])
                 free = [f for f in faces if tuple(f.bbox) not in claimed]
-                minimum = profile["ref_match_min_infant"] if likeness.Person(label, tuple(f for f, _ in found), spec.infant).is_infant() else profile["ref_match_min"]
+                infant = likeness.Person(label, tuple(f for f, _ in found), spec.infant).is_infant(rules["infant_max_age"])
+                minimum = rules["ref_match_min_infant" if infant else "ref_match_min"]
                 chosen_face, similarity = best_match_face(free, [f for f, _ in found], minimum, profile=profile)
                 if chosen_face is None:
                     if warnings is not None:
@@ -712,8 +718,6 @@ async def resolve_people(
 
 # -------------------------------------------------------------------- refinement
 
-REFINE_MIN_GAIN = 0.03        # a refinement must raise the person's score by this much
-REFINE_MAX_OTHER_DROP = 0.03  # and must not lower anybody else's by more than this
 REFINE_PROMPT = (
     "Edit <image1>: the {where} person in <image1> ({who}) must become the person shown in {refs}. "
     "Replace that person's face and head with the face and head from {refs}: the same face shape, hair colour "
@@ -735,12 +739,15 @@ def _score_of(report: Mapping[str, Any], label: str) -> float:
     return -1.0
 
 
-def refinement_improves(before: Mapping[str, Any], after: Mapping[str, Any], label: str) -> bool:
+def refinement_improves(
+    before: Mapping[str, Any], after: Mapping[str, Any], label: str, *, profile: Mapping[str, Any] | None = None
+) -> bool:
     """Keep a pass only if the person gained and nobody else lost (and no new face appeared)."""
-    if _score_of(after, label) < _score_of(before, label) + REFINE_MIN_GAIN:
+    rules = (profile or DEFAULT_PROFILE)["recogniser"]
+    if _score_of(after, label) < _score_of(before, label) + rules["refine_min_gain"]:
         return False
     for entry in before["people"]:
-        if entry["label"] != label and _score_of(after, entry["label"]) < _score_of(before, entry["label"]) - REFINE_MAX_OTHER_DROP:
+        if entry["label"] != label and _score_of(after, entry["label"]) < _score_of(before, entry["label"]) - rules["refine_max_other_drop"]:
             return False
     return after["overall"]["extra_faces"] <= before["overall"]["extra_faces"]
 
@@ -795,7 +802,7 @@ async def refine_people(
                 uploads[image_nodes[k]] = head
             tags = [f"<image{k + 1}>" for k in range(1, len(uploads))]
             refs = tags[0] if len(tags) == 1 else ", ".join(tags[:-1]) + f" and {tags[-1]} (photos of the same person)"
-            who = rp.spec.description or describe(rp.age, rp.gender)
+            who = rp.spec.description or describe(rp.age, rp.gender, profile=req.profile)
             graph = prepare_workflow(
                 template, image_nodes=image_nodes, used_images=len(uploads),
                 prompt_node=prompt_node, seed_node=seed_node,
@@ -804,11 +811,13 @@ async def refine_people(
                 steps=req.steps, cfg=req.cfg,
             )
             candidate = await deps.run_workflow(graph, uploads)
+            rules = req.profile["recogniser"]
             cand_report = likeness.check_likeness(
-                [p.person for p in people], await _faces(deps, candidate), models=deps.models,
+                [p.person for p in people], await _faces(deps, candidate, rules),
+                models=_models(deps, rules), recogniser=rules,
                 thresholds=req.thresholds, allow_extra_faces=not req.only_listed_people, pooling=req.pooling,
             )
-            accepted = refinement_improves(report, cand_report, label)
+            accepted = refinement_improves(report, cand_report, label, profile=req.profile)
             log.append({
                 "person": label,
                 "pass": attempt + 1,
@@ -851,7 +860,8 @@ async def run_identity_scene(
     steered, pose_warnings = steer_prompt(req.prompt, req.pose_policy)
     warnings.extend(pose_warnings)
     prompt = build_prompt(
-        steered, people, photo_as_canvas=req.photo_as_canvas, only_listed_people=req.only_listed_people
+        steered, people, photo_as_canvas=req.photo_as_canvas, only_listed_people=req.only_listed_people,
+        profile=profile,
     )
 
     uploads: dict[str, bytes] = {}
@@ -890,9 +900,11 @@ async def run_identity_scene(
             cfg=req.cfg,
         )
         image = await deps.run_workflow(graph, uploads)
-        candidate = await _faces(deps, image)
+        rules = profile["recogniser"]
+        candidate = await _faces(deps, image, rules)
         report = likeness.check_likeness(
-            [rp.person for rp in people], candidate, models=deps.models, thresholds=req.thresholds,
+            [rp.person for rp in people], candidate, models=_models(deps, rules), recogniser=rules,
+            thresholds=req.thresholds,
             allow_extra_faces=not req.only_listed_people, pooling=req.pooling,
         )
         key = likeness.rank_key(

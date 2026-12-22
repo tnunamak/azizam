@@ -42,3 +42,36 @@ def test_gateway_schema_tracks_profile_reload(monkeypatch):
     assert refs()['default'] == 6 and refs()['maximum'] == 7
     profile.update(default_refs_per_person=7, max_refs_per_person=8)
     assert refs()['default'] == 7 and refs()['maximum'] == 8
+
+
+def test_an_owner_recogniser_sets_its_model_names_and_bands(tmp_path):
+    import asyncio
+    import yaml
+    from test_identity_scene import Fakes, OUT_LIST, PHOTO, TEMPLATE, NODES
+
+    recogniser = {**scene.DEFAULT_PROFILE["recogniser"], "models": ["other_net"],
+                  "thresholds": {"match": 1.0, "uncertain": 0.9, "min_margin": 0.0}}
+    path = tmp_path / "identity.yml"
+    path.write_text(yaml.safe_dump({"profile": {"recogniser": recogniser}}))
+    fakes, asked = Fakes([OUT_LIST[1]]), []
+
+    async def analyze(image, model):
+        asked.append(model)
+        return await fakes.analyze(image, model)
+
+    request = scene.SceneRequest(photos=[PHOTO], prompt="x", refine="off", attempts=1,
+                                 profile=scene.load_profile(path))
+    result = asyncio.run(scene.run_identity_scene(
+        request, scene.IdentityDeps(analyze=analyze, run_workflow=fakes.run_workflow),
+        template=TEMPLATE, image_nodes=NODES, prompt_node="7", seed_node="8"))
+    assert set(asked) == {"other_net"}
+    assert result.report["models"] == ["other_net"]
+    assert result.report["thresholds"] == recogniser["thresholds"]
+
+
+def test_recogniser_numbers_change_together():
+    """A match band belongs to one recogniser: a block with new model names and no bands is refused."""
+    import jsonschema
+    import pytest
+    with pytest.raises(jsonschema.ValidationError):
+        scene.load_profile(overrides={"recogniser": {"models": ["other_net"]}})

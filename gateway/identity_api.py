@@ -80,7 +80,7 @@ class IdentityApiDeps:
     run_workflow: Callable[[Any, dict[str, Any], dict[str, bytes]], Awaitable[bytes]]  # (auth, graph, uploads) -> png
     template: Callable[[], tuple[Mapping[str, Any], Mapping[str, Any]]]               # (graph, gateway binding)
     store_image: Callable[[Request, Any, bytes, str], dict[str, Any]]                  # -> data[] item
-    models: tuple[str, ...] = likeness.DEFAULT_MODELS
+    models: tuple[str, ...] | None = None  # None: the identity profile's recogniser block names them
     # Called as (auth, form) after the form is read: open the media delivery
     # context and read the metadata control. Returns an error Response or None.
     note_delivery: Callable[[Any, Mapping[str, Any]], Response | None] | None = None
@@ -271,10 +271,10 @@ def parse_thresholds(raw: Any) -> dict[str, float] | None:
     if raw is None:
         return None
     if not isinstance(raw, Mapping) or not all(
-        k in likeness.DEFAULT_THRESHOLDS and isinstance(v, (int, float)) for k, v in raw.items()
+        k in likeness.DEFAULT_RECOGNISER["thresholds"] and isinstance(v, (int, float)) for k, v in raw.items()
     ):
         raise IdentityError(
-            f"thresholds must be an object with keys from {sorted(likeness.DEFAULT_THRESHOLDS)}", param="thresholds"
+            f"thresholds must be an object with keys from {sorted(likeness.DEFAULT_RECOGNISER['thresholds'])}", param="thresholds"
         )
     return {k: float(v) for k, v in raw.items()}
 
@@ -453,9 +453,11 @@ def register_identity_routes(app: FastAPI, deps: IdentityApiDeps) -> None:
                 return not_ready
             fdeps = face_deps()
             people = await ids.resolve_people(req, fdeps, with_heads=False)
-            candidate_faces = await ids._faces(fdeps, candidates[0])
+            rules = req.profile["recogniser"]
+            candidate_faces = await ids._faces(fdeps, candidates[0], rules)
             report = analysis.run(
-                [p.person for p in people], candidate_faces, models=deps.models, thresholds=req.thresholds,
+                [p.person for p in people], candidate_faces, models=ids._models(fdeps, rules), recogniser=rules,
+                thresholds=req.thresholds,
                 pooling=req.pooling,
             )
             report["references"] = [
