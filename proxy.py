@@ -19816,15 +19816,15 @@ def _catalog_model_metadata(
     except Exception:  # noqa: BLE001
         llm_names = frozenset()
     # As in `/v1/models`: a model that runs a declared job is a language model only when its engine says so.
-    llm_names -= {model for _engine, model, _operation in declared_operation_job.declared(service_records)}
-    origins = {name: model_metadata.ORIGIN_LLM_CATALOG for name in llm_names}
+    job_models = {model for _engine, model, _operation in declared_operation_job.declared(service_records)}
+    origins = {name: model_metadata.ORIGIN_LLM_CATALOG for name in llm_names - job_models}
     origins.update({
         str(capability.model): model_metadata.ORIGIN_DECISION
         for capabilities in capability_sets
         for capability in capabilities
         if capability.model and str(capability.intent).startswith("decision.")
     })
-    entries = [*model_entries, *({"id": model_id} for model_id in origins)]
+    entries = [*model_entries, *({"id": model_id} for model_id in dict.fromkeys([*origins, *sorted(llm_names)]))]
     return model_metadata.metadata_index(entries, _model_metadata_sources(origins, service_records))
 
 

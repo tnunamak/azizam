@@ -165,6 +165,30 @@ def test_a_song_splitter_is_music_and_never_a_chat_model(rig):
     assert offered == {"music"}, offered
 
 
+def test_a_model_that_also_runs_a_job_keeps_what_its_owner_declared(monkeypatch):
+    import proxy
+    from gateway import declared_operation_job
+    monkeypatch.setattr(proxy, "litellm_known_model_names", lambda _registry: frozenset({"both", "plain"}))
+    monkeypatch.setattr(declared_operation_job, "declared", lambda _registry: [("engine", "both", "audio.separate")])
+    monkeypatch.setattr(proxy, "_declared_model_metadata_index", lambda _services: {
+        "both": {"type": "language", "input_modalities": ["text", "image"], "output_modalities": ["text"], "tags": ["vision"]}})
+    index = proxy._catalog_model_metadata([], {"services": {}}, [])
+    assert index["both"]["type"] == index["plain"]["type"] == "language" and index["both"]["tags"] == ["vision"], index
+
+
+@pytest.mark.parametrize("tasks", [5, [{"task": ["audio.separate"]}]])
+def test_a_damaged_engine_record_hides_only_its_own_jobs(rig, tasks):
+    import proxy
+    from gateway import declared_operation_job
+    client, _, fake_upstreams, _, _ = rig
+    start_engine(client, fake_upstreams)
+    registry = json.loads(json.dumps(proxy.ADMIN_STORE.get_service_registry(), default=dict))
+    good = declared_operation_job.declared(registry)
+    assert good == [("smell-box", "stems-a", "audio.separate")]
+    damaged = {**registry["services"]["smell-box"], "offerings": [{"id": "broken", "tasks": tasks}]}
+    assert declared_operation_job.declared({"services": {"damaged": damaged, **registry["services"]}}) == good
+
+
 def test_the_offers_are_only_in_the_catalog_that_names_what_try_may_run(rig):
     client, gateway, fake_upstreams, _, _ = rig
     start_engine(client, fake_upstreams)

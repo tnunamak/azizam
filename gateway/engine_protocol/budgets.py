@@ -13,7 +13,7 @@ class Budgets:
     max_constant_bytes: int = 16 * 1024
     # Checked on every call.
     max_json_depth: int = 32          # nesting of an upstream JSON answer and of a mapped body
-    max_request_bytes: int = 8 * 1024 * 1024
+    max_request_bytes: int = 8 * 1024 * 1024        # a request body, without the files in it
     max_upload_bytes: int = 64 * 1024 * 1024        # all file parts of one multipart body
     max_response_bytes: int = 16 * 1024 * 1024      # a buffered JSON answer
     max_asset_bytes: int = 256 * 1024 * 1024        # one binary answer saved as an asset

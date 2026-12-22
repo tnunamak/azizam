@@ -390,6 +390,7 @@ class HttpV1Executor:
             if "\r" in value or "\n" in value:
                 raise MappingError("A request header holds a line break; Azizam does not send it.")
         body: bytes | None = None
+        uploaded = 0  # file bytes have their own budget (max_upload_bytes), so they do not count as request bytes
         encoding = spec.body.encoding
         if encoding == "json":
             assert spec.body.program is not None
@@ -399,8 +400,8 @@ class HttpV1Executor:
             body = _dump_json(mapped, "The request body")
             headers["content-type"] = "application/json"
         elif encoding == "multipart":
-            body, headers["content-type"] = await self._multipart(spec, source)
-        if body is not None and len(body) > budgets.max_request_bytes:
+            body, headers["content-type"], uploaded = await self._multipart(spec, source)
+        if body is not None and len(body) - uploaded > budgets.max_request_bytes:
             raise BudgetExceeded("max_request_bytes", f"The request body is larger than {budgets.max_request_bytes} bytes.")
         if query:
             from urllib.parse import urlencode
@@ -410,7 +411,8 @@ class HttpV1Executor:
             raise MappingError("The request would leave the engine's origin.")  # unreachable by construction; a guard, not a feature
         return WireRequest(spec.method, url, headers, body)
 
-    async def _multipart(self, spec: RequestSpec, source: Mapping[str, Any]) -> tuple[bytes, str]:
+    async def _multipart(self, spec: RequestSpec, source: Mapping[str, Any]) -> tuple[bytes, str, int]:
+        """The body, its content type and how many of its bytes are the files' own."""
         parts: list[framing.Part] = []
         upload = 0
         for part in spec.body.parts:
@@ -441,7 +443,7 @@ class HttpV1Executor:
                 text = ("true" if value else "false") if isinstance(value, bool) else str(value)
                 parts.append(framing.Part(part.name, text.encode("utf-8")))
         try:
-            return framing.encode_multipart(parts, self.boundary_factory())
+            return (*framing.encode_multipart(parts, self.boundary_factory()), upload)
         except ValueError as exc:
             raise MappingError(str(exc)) from None
 

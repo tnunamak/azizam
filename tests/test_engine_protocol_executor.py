@@ -548,6 +548,16 @@ def test_upload_and_request_size_budgets() -> None:
     ex, fake = make(UPLOAD, lambda r: httpx.Response(200, json={}), assets=assets, budgets=Budgets(max_upload_bytes=50))
     with pytest.raises(BudgetExceeded):
         run(ex.invoke(conn(), req("transcribe", {"model": "m"}, files={"audio": audio})))
+    assert fake.requests == []
+    # A file counts against the upload budget only; the fields around it still count as the request.
+    small = Budgets(max_upload_bytes=100_000, max_request_bytes=1000)
+    big = assets.put(b"x" * 50_000, "audio/wav")
+    ex, fake = make(UPLOAD, lambda r: httpx.Response(200, json={"text": "ok"}), assets=assets, budgets=small)
+    run(ex.invoke(conn(), req("transcribe", {"model": "m"}, files={"audio": big})))
+    assert len(fake.requests) == 1
+    with pytest.raises(BudgetExceeded):
+        run(ex.invoke(conn(), req("transcribe", {"model": "m" * 2000}, files={"audio": big})))
+    assert len(fake.requests) == 1
     ops = {"echo": {"class": "generate", "request": {"method": "POST", "path": "/e", "body": {"encoding": "json"}}, "response": {"framing": "json"}}}
     ex, fake = make(ops, lambda r: httpx.Response(200, json={}), budgets=Budgets(max_request_bytes=50))
     with pytest.raises(BudgetExceeded):
