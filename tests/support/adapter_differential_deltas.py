@@ -472,6 +472,10 @@ for _scenario in ("stt_json", "stt_verbose_json", "stt_chunked", "stt_stream_nat
                   "stt_translations", "tts_custom_voice_clone"):
     RERECORDED[_scenario] = _STT_CAUSE + ("; the clip's transcription is the receipt's stt record" if _scenario.startswith("tts_") else "")
 
+# A shared app can say who made something (docs/design/SIGNED_NAMES.md): the stored video job gains the named person, empty here.
+for _scenario in ("video_job_succeeds", "video_extend"):
+    RERECORDED[_scenario] += "; the stored video job keeps the person a shared app named (none in this run)"
+
 #: Re-records that change what is sent to the engine. These are the behaviour-preservation exceptions to report, not hide.
 ENGINE_FACING_CHANGES = frozenset({"video_lifecycle", "video_extend", "s7_ve_success", "s7_ve_replay_same", "s7_ve_replay_conflict",
                                    "s7_ve_cancel_queued", "s7_ve_cancel_finished",

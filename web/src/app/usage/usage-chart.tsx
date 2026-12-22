@@ -26,8 +26,8 @@ export default function UsageChart({ rows }: UsageChartProps) {
           tick={{ fill: "var(--subtle-foreground)", fontSize: 12 }}
         />
         <YAxis
-          width={100}
-          tickFormatter={(value: number) => `${value.toLocaleString("en-US")} ${value === 1 ? "request" : "requests"}`}
+          width={56}
+          tickFormatter={(value: number) => value.toLocaleString("en-US")}
           allowDecimals={false}
           tickLine={false}
           axisLine={false}

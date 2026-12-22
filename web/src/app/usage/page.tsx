@@ -497,7 +497,7 @@ function SummaryRow({ summary }: { summary: UsageSummary }) {
     <StatStrip label="This month">
       <Stat
         label="Requests"
-        value={formatRequests(summary.requests)}
+        value={formatNumber(summary.requests)}
         note="This month"
       />
       <Stat
@@ -507,12 +507,12 @@ function SummaryRow({ summary }: { summary: UsageSummary }) {
       />
       <Stat
         label="Generated media"
-        value={`${formatNumber(summary.mediaCount)} media ${summary.mediaCount === 1 ? "item" : "items"}`}
+        value={formatNumber(summary.mediaCount)}
         note="Images, videos and audio this month"
       />
       <Stat
         label="Failed requests"
-        value={summary.failedRequests === null ? "Unknown" : formatRequests(summary.failedRequests)}
+        value={summary.failedRequests === null ? "Unknown" : formatNumber(summary.failedRequests)}
         note={failedShare(summary)}
       />
     </StatStrip>

@@ -2,6 +2,11 @@
   "entries": [
     {
       "date": "2026-12-22",
+      "title": "What you make in a shared app can be in your Library",
+      "detail": "The owner can now let an app that several people use, such as Open WebUI, say who is signed in there. From then on, a picture, sound or video you make in that app is in your own Library, and in no one else’s. The app still keeps no prompts, and things made before stay where they are."
+    },
+    {
+      "date": "2026-12-22",
       "title": "See everything a key can do for you",
       "detail": "A management key lets a script, an agent or the command line do what you do on this site. The API page now lists every one of those actions under Your account: your apps and keys, your Library, your usage and your history settings. Make a key under Account, and choose Read only if it should only look."
     },

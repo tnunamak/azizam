@@ -59,6 +59,8 @@ SENSITIVE_ROUTES: tuple[tuple[str, str], ...] = (
     ("PATCH", "/admin/api/people/*"),
     ("DELETE", "/admin/api/people/*"),
     ("POST", "/admin/api/people/*/reset"),
+    # Lets a shared app put files in people's Libraries, and shows the secret it signs their names with.
+    ("PUT", "/admin/api/apps/*/signed-names"),
     # How people sign in (rules decide who becomes an administrator).
     ("PUT", "/admin/api/signin"),
     ("POST", "/admin/api/signin/link-owner"),
