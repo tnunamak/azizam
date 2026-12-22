@@ -1091,6 +1091,22 @@ describe("Library honesty and access", () => {
     expect(screen.queryByRole("combobox", { name: "Person" })).toBeNull();
   });
 
+  test("says why a service app's creations are missing, once the whole list is shown", async () => {
+    session.home = { receipts: [], user: { id: "alex" }, apps: [{ id: "a1", name: "Shared chat", kind: "service" }, { id: "a2", name: "Try", kind: "personal" }] };
+    routeFetch((path) => path.startsWith("/me/api/media?") ? list([picture("mine1", "My own kite")]) : undefined);
+    renderLibrary();
+    expect(await screen.findByText(/^What Shared chat makes is not here\./)).toHaveTextContent("its creations are in no one’s Library");
+    expect(screen.getByRole("link", { name: "service app" })).toHaveAttribute("href", expect.stringMatching(/^\/apps\/?$/));
+  });
+
+  test("says nothing about service apps to a person who has none", async () => {
+    session.home = { receipts: [], user: { id: "alex" }, apps: [{ id: "a2", name: "Try", kind: "personal" }] };
+    routeFetch((path) => path.startsWith("/me/api/media?") ? list([picture("mine1", "My own kite")]) : undefined);
+    renderLibrary();
+    await screen.findByRole("button", { name: (name) => name.startsWith("Open My own kite, ") });
+    expect(screen.queryByText(/no one’s Library/)).toBeNull();
+  });
+
   test("owner Library keeps media requests scoped by the server", async () => {
     session.viewer = { role: "owner", name: "Alex" };
     session.home = { receipts: [], user: { id: "alex" }, apps: [] };

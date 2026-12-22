@@ -6,6 +6,7 @@ import {
   inProgressMedia,
   modelDisplayName,
   prettifyModelId,
+  serviceAppNames,
   tileDate,
   captionTitle,
   thumbnailSize,
@@ -13,6 +14,12 @@ import {
 
 // Thursday 8 October 2026, mid-afternoon local time.
 const now = new Date(2026, 9, 8, 15, 0);
+
+test("names up to three service apps, then counts the rest", () => {
+  expect(serviceAppNames(["Chat"])).toBe("Chat");
+  expect(serviceAppNames(["Chat", "Radio", "Bot"])).toBe("Chat, Radio, and Bot");
+  expect(serviceAppNames(["Chat", "Radio", "Bot", "Scanner"])).toBe("Chat, Radio, and 2 more service apps");
+});
 
 describe("thumbnailSize", () => {
   test.each([

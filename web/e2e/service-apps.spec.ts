@@ -65,7 +65,7 @@ test("an administrator makes a service app in one request and finds it under Ser
   await expect(services.getByRole("heading", { name: service })).toBeVisible();
   await expect(yours.getByRole("heading", { name: service })).toHaveCount(0);
   await expect(services).toContainText("Answers to");
-  await expect(services).toContainText("No prompt memory");
+  await expect(services).toContainText("No Library or prompt memory");
   await expect(services).toContainText("Local chat");
   await shot(page, "apps-two-sections");
 });

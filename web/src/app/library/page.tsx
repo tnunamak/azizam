@@ -128,6 +128,7 @@ import {
   dayMarks,
   inProgressMedia,
   modelDisplayName,
+  serviceAppNames,
   tileDate,
   captionTitle,
   thumbnailSize,
@@ -2502,6 +2503,7 @@ export default function LibraryPage() {
         ? 15_000
         : false,
   });
+  const serviceApps = (home?.apps ?? []).filter((app) => app.kind === "service").map((app) => app.name);
   const filters = { kind, model, date, search: debouncedSearch };
   const activeFilters = hasActiveFilters(filters);
   const mediaPath = buildMediaPath(filters);
@@ -3224,6 +3226,13 @@ export default function LibraryPage() {
             {isFetchingNextPage ? "Loading more…" : "Load more"}
           </Button>
         </div>
+      ) : null}
+      {/* A picture made in a shared chat app is kept, but no person is recorded as its maker, so say why it is not here. */}
+      {serviceApps.length > 0 && !isLoading && !hasNextPage && !showInitialError ? (
+        <p className="text-muted-foreground text-meta mt-8 text-center">
+          What {serviceAppNames(serviceApps)} {serviceApps.length === 1 ? "makes" : "make"} is not here. No person is behind a{" "}
+          <Link prefetch={false} href="/apps/" className="underline underline-offset-4">service app</Link>, so its creations are in no one’s Library.
+        </p>
       ) : null}
       {selected ? (
         <CreationViewer

@@ -169,3 +169,9 @@ export function captionTitle(
           .replace(/[,;:]$/, "")}…`;
   return short[0].toUpperCase() + short.slice(1);
 }
+
+/** Service apps in a sentence: up to two by name, the rest as a number. */
+export function serviceAppNames(names: string[]): string {
+  const shown = names.length > 3 ? [...names.slice(0, 2), `${names.length - 2} more service apps`] : names;
+  return new Intl.ListFormat("en", { type: "conjunction" }).format(shown);
+}

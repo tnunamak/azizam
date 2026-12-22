@@ -1070,7 +1070,7 @@ function AppsContents() {
               app.kind === "service" && app.request_history?.manager_name
                 ? `Answers to ${app.request_history.manager_name}`
                 : null,
-              app.kind === "service" ? "No prompt memory" : null,
+              app.kind === "service" ? "No Library or prompt memory" : null,
               `${app.credentials.length} ${app.credentials.length === 1 ? "key" : "keys"}`,
               app.access_plan ? (
                 <span key="plan">
@@ -1403,7 +1403,7 @@ function AppsContents() {
                     <span>
                       <span className="block">A service</span>
                       <span className="text-muted-foreground text-meta block">
-                        A program, device or agent. No person is behind it, and it keeps no prompt memory.
+                        A program, device or agent. No person is behind it, so what it makes is in no one’s Library, and it keeps no prompt memory.
                       </span>
                     </span>
                   </label>
