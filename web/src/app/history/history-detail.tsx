@@ -1,6 +1,6 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { accountApi } from "@/lib/account-api";
 import { ErrorState } from "@/components/product/error-state";
 import { TechnicalDetails } from "@/components/product/technical-details";
@@ -18,7 +18,9 @@ import { contentOf, hasRemovedDetails } from "@/lib/request-content";
 import {
   keptSentence,
   requestHeading,
+  requestHistoryListKey,
   routeWords,
+  sizeWords,
   statusWords,
   type RequestHistoryRecord,
 } from "@/lib/request-history";
@@ -130,6 +132,7 @@ function Details({
         requestId={record.request_id}
         assetId={record.summary.run?.asset_id ?? null}
       />
+      <KeptRecording record={record} />
       <div className="text-muted-foreground text-meta space-y-1">
         {hasRemovedDetails(record) ? (
           <p>Some details weren’t kept (keys and links are never saved).</p>
@@ -151,6 +154,63 @@ function Details({
       </div>
       <TechnicalDetails text={technicalWords(record, app)} />
     </div>
+  );
+}
+
+/** The recording of a transcription that failed: run it again, or save it, while it is kept. */
+function KeptRecording({ record }: { record: RequestHistoryRecord }) {
+  const queryClient = useQueryClient();
+  const again = useMutation({
+    mutationFn: () => accountApi.runRecordingAgain(record.record_id),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: requestHistoryListKey });
+      void queryClient.invalidateQueries({ queryKey: ["account", "request-history", "record", record.record_id] });
+    },
+  });
+  if (again.isSuccess)
+    return (
+      <section aria-labelledby="history-new-transcript" role="status" className="space-y-2">
+        <h3 id="history-new-transcript" className="text-sm font-medium">
+          New transcript
+        </h3>
+        {again.data?.text ? (
+          <p className="text-sm break-words whitespace-pre-wrap">{again.data.text}</p>
+        ) : null}
+        <p className="text-muted-foreground text-meta">
+          This run is a request of its own, at the top of History. The recording is no longer kept.
+        </p>
+      </section>
+    );
+  const recording = record.recording;
+  if (!recording) return null;
+  const until = new Date(recording.kept_until * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+  return (
+    <section aria-labelledby="history-recording" className="space-y-3">
+      <div className="space-y-1">
+        <h3 id="history-recording" className="text-sm font-medium">
+          Your recording is safe
+        </h3>
+        <p className="text-muted-foreground text-meta">
+          This transcription failed, so Azizam kept the recording ({sizeWords(recording.bytes)}) until {until}.
+        </p>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <Button onClick={() => again.mutate()} disabled={again.isPending}>
+          {again.isPending ? "Transcribing…" : "Run again"}
+        </Button>
+        <Button variant="outline" asChild>
+          <a href={accountApi.recordingUrl(record.record_id)} download={recording.filename}>
+            Download recording
+          </a>
+        </Button>
+      </div>
+      {again.isError ? (
+        <p role="alert" className="text-destructive text-sm">
+          {again.error instanceof Error && again.error.message ? again.error.message : "It failed again."} The recording is
+          still kept.
+        </p>
+      ) : null}
+    </section>
   );
 }
 

@@ -484,6 +484,9 @@ IN_PROCESS_CLIENTS = {
     ("proxy.py", "_mcp_dispatch_call",
      "httpx.AsyncClient(transport=_mcp_transport(request), base_url='http://gateway.internal', timeout=None)"):
         "ASGITransport onto the gateway app",
+    ("proxy.py", "_run_recording_again",
+     "httpx.AsyncClient(transport=transport, base_url='http://gateway.internal', timeout=None)"):
+        "ASGITransport onto the gateway app",
     ("proxy.py", "_operator_stt_transcribe",
      "httpx.AsyncClient(transport=httpx.ASGITransport(app=app, client=None), base_url='http://gateway.internal', timeout=None)"):
         "ASGITransport onto the gateway app",

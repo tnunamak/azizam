@@ -216,6 +216,7 @@ EXEMPT = {
     "_forward_embeddings": "loopback client to the gateway itself; the inner hop is guarded",
     "_mcp_dispatch_call": "loopback client to the gateway itself",
     "_mcp_internal_call": "loopback client to the gateway itself",
+    "_run_recording_again": "loopback client to the gateway itself",
     "_operator_stt_transcribe": "loopback client to the gateway itself",
     "_init_cloudflare_ip_ranges": "not an engine",
     "_oidc_exchange_code": "not an engine",

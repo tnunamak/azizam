@@ -185,6 +185,7 @@ export function AudioFace({
   center,
   status,
   className,
+  drawingClassName,
   ink = "text-muted-foreground",
 }: {
   peaksKey: string;
@@ -196,6 +197,8 @@ export function AudioFace({
   /** A short error line, shown at the top. */
   status?: ReactNode;
   className?: string;
+  /** Classes of the drawing in the middle, for a tile that has no room for it on a small screen. */
+  drawingClassName?: string;
   /** The waveform's colour class (Home draws it at 60% of the text colour). */
   ink?: string;
 }) {
@@ -209,9 +212,9 @@ export function AudioFace({
       )}
     >
       {peaks ? (
-        <Waveform peaks={peaks} className="h-1/4 w-3/4 flex-none" />
+        <Waveform peaks={peaks} className={cn("h-1/4 w-3/4 flex-none", drawingClassName)} />
       ) : (
-        <AudioLines aria-hidden="true" className="size-8" />
+        <AudioLines aria-hidden="true" className={cn("size-8", drawingClassName)} />
       )}
       {status ? (
         <span className="text-foreground text-badge absolute inset-x-2 top-2 z-30">

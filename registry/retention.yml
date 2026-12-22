@@ -245,6 +245,9 @@ kinds:
     max_record_bytes: 1048576
     # Stored bytes one person may hold (256 MiB). Over it, the maintenance pass removes the oldest records first (FIFO).
     max_bytes_per_person: 268435456
+    # The recording of a transcription that failed is kept with its record, so it can be run again. It never outlives the
+    # record. Over a limit a new recording is not kept; a kept one is never removed to make room.
+    failed_recording: {retention: 7_days, max_bytes_per_person: 2147483648, max_bytes: 10737418240}
     readers: maker
 
 # Nothing in data widens who can read content. The validator accepts only none.

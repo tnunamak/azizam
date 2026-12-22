@@ -90,6 +90,8 @@ PATCH /gateway/v1/providers/{provider}/{native_path:path} 404  # not exercised: 
 POST /gateway/v1/providers/{provider}/{native_path:path} 404   # not exercised: was: HTTP status in DENIED
 PUT /gateway/v1/providers/{provider}/{native_path:path} 404    # not exercised: was: HTTP status in DENIED
 GET /gateway/v1/requests/{record_id} 404                      # not exercised: a maker route; content access refuses another principal before any category rule (tests/test_request_history_routes.py)
+GET /gateway/v1/requests/{record_id}/recording 404            # not exercised: a maker route; content access refuses another principal before any category rule (tests/test_failed_recording_run_again.py)
+POST /gateway/v1/requests/{record_id}/run-again 404           # not exercised: a maker route; the transcription it starts passes every rule on its own route (tests/test_failed_recording_run_again.py)
 DELETE /gateway/v1/requests/{record_id} 404                   # not exercised: a maker route; content access refuses another principal before any category rule (tests/test_request_history_routes.py)
 DELETE /gateway/v1/requests 403                               # not exercised: the privacy permission is refused before any category rule (tests/test_request_history_routes.py)
 
@@ -199,5 +201,7 @@ PUT /gateway/v1/providers/{provider}/{native_path:path} 404    # not exercised: 
 GET /gateway/v1/receipts 200                                   # listing filters each row by maker (D51); no refusal to prove
 GET /gateway/v1/providers 200                                  # not exercised: only the blanket decoy GET rule covered it
 GET /gateway/v1/requests/{record_id} 404                      # not exercised: a maker route; content access refuses another principal before any category rule (tests/test_request_history_routes.py)
+GET /gateway/v1/requests/{record_id}/recording 404            # not exercised: a maker route; content access refuses another principal before any category rule (tests/test_failed_recording_run_again.py)
+POST /gateway/v1/requests/{record_id}/run-again 404           # not exercised: a maker route; the transcription it starts passes every rule on its own route (tests/test_failed_recording_run_again.py)
 DELETE /gateway/v1/requests/{record_id} 404                   # not exercised: a maker route; content access refuses another principal before any category rule (tests/test_request_history_routes.py)
 DELETE /gateway/v1/requests 403                               # not exercised: the privacy permission is refused before any category rule (tests/test_request_history_routes.py)

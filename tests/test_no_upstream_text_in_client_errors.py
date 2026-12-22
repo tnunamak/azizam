@@ -190,6 +190,7 @@ def test_the_production_helpers_that_return_a_response_body_are_known():
 ERROR_TEXT_FIELDS = {"message", "code", "type", "param", "detail", "reason", "msg", "error_description"}
 
 ALLOWED_READS: dict[str, str] = {
+    "proxy.py::_stt_say_recording_kept": "adds a sentence to the finished answer of a transcription that failed, which _stt_error or client_errors already worded; it reads no engine reply",
     "gateway/provider_execution.py::prepare_route_request": "reads the gateway-authored error from _prepare_paid_litellm_payload, whose validation responses contain fixed gateway text and caller field names; no upstream is contacted",
     "gateway/config_cli.py::call": "the operator's own command line reads the error of the gateway's own config API (built by config_api._error from fixed sentences and the text of local store or config-layer errors, never an engine's words) to print it to the owner who holds the key; it never reaches an API caller, and the command line must stay standard-library only",
     "gateway/client_errors.py::rewrite_stream_errors": "the helper itself: it reads the fields it replaces",
@@ -319,6 +320,7 @@ UPSTREAM_RECEIVERS = taint.REPLY_NAMES | {"upstream"}
 
 # "file::function": the response takes the upstream's status; why an error status never reaches it that way.
 ALLOWED_STATUS_RELAYS: dict[str, str] = {
+    "proxy.py::_run_recording_again": "the reply is this gateway's own transcription route, called in process; it already sent an engine's error through client_errors",
     "gateway/provider_execution.py::route_response": "responses with status >= 400 pass through unchanged from the existing executor, which already sanitizes errors; only successful responses are adapted",
     "gateway/decision_provider_execution.py::openai": "an upstream status >= 400 returns client_errors.upstream_error_response first",
     "gateway/provider_execution.py::execute_paid_litellm": "an upstream status >= 400 is answered with gateway.providers errors or a fixed body first; the "

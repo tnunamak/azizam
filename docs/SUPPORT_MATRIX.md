@@ -79,6 +79,8 @@ Check: `scripts/run-hermetic-pytest.sh -q tests/test_support_matrix.py`.
 | `GET` | `/gateway/v1/requests` | supported | Implemented route; requires applicable policy and backend configuration | [gateway/request_history_api.py](../gateway/request_history_api.py) `list_requests` |
 | `DELETE` | `/gateway/v1/requests/{record_id}` | supported | Implemented route; requires applicable policy and backend configuration | [gateway/request_history_api.py](../gateway/request_history_api.py) `delete_request` |
 | `GET` | `/gateway/v1/requests/{record_id}` | supported | Implemented route; requires applicable policy and backend configuration | [gateway/request_history_api.py](../gateway/request_history_api.py) `read_request` |
+| `GET` | `/gateway/v1/requests/{record_id}/recording` | supported | Implemented route; requires applicable policy and backend configuration | [gateway/request_history_api.py](../gateway/request_history_api.py) `read_recording` |
+| `POST` | `/gateway/v1/requests/{record_id}/run-again` | supported | Implemented route; requires applicable policy and backend configuration | [gateway/request_history_api.py](../gateway/request_history_api.py) `run_again` |
 | `GET` | `/gateway/v1/resources` | supported | Implemented route; requires applicable policy and backend configuration | [gateway/api.py](../gateway/api.py) `list_resources` |
 | `GET` | `/gateway/v1/workflows` | supported | Implemented route; requires applicable policy and backend configuration | [gateway/api.py](../gateway/api.py) `list_workflows` |
 | `GET` | `/gateway/v1/workflows/{workflow_id}` | supported | Implemented route; requires applicable policy and backend configuration | [gateway/api.py](../gateway/api.py) `get_workflow` |

@@ -644,6 +644,23 @@ def merge_job_metadata(job_id: str, entries: Mapping[str, Any], *, path: Path = 
     return updated
 
 
+def note_kept_recording(request_id: str, until_ms: int, *, path: Path = DB_PATH) -> None:
+    """Say on a failed transcription's stored receipt that its recording is in the person's history, and until when."""
+    with _conn(path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT receipt_json FROM receipts WHERE request_id = ?", (request_id,)).fetchone()
+        data = _safe_loads(row[0]) if row is not None else None
+        stt = (data.get("metadata") or {}).get("stt") if isinstance(data, Mapping) else None
+        if not isinstance(stt, Mapping):
+            conn.rollback()
+            return
+        data = {**data, "metadata": {**data["metadata"], "stt": {**stt, "kept": {"until_ms": int(until_ms)}}}}
+        _assert_safe(data)
+        conn.execute("UPDATE receipts SET receipt_json = ? WHERE request_id = ?",
+                     (json.dumps(data, ensure_ascii=False, sort_keys=True), request_id))
+        conn.commit()
+
+
 def update_cost(
     request_id: str,
     cost: Mapping[str, Any],

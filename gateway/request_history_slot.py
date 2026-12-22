@@ -23,6 +23,11 @@ class Slot:
         self._lock = threading.Lock()
         self._finalized = False
         self._library_prompts: list[tuple[dict[str, Any], Callable | None]] = []
+        #: The decision that keeps this request in history (``retention.Decision``), or None when it is not kept or not
+        #: yet known. The capture sets it; a request that runs a kept recording again leaves it unset.
+        self.keeping: Callable[[], Any] = lambda: None
+        #: The recording of the transcription attempt that failed last (``held_recordings.Held``). The capture takes it.
+        self.recording: Any = None
 
     def defer_library_prompt(
         self,
