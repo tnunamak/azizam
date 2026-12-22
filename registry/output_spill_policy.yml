@@ -1,7 +1,8 @@
+# The engine's copy of a song goes as soon as the Library has it; a picture's goes after the sweep's grace.
 # Only these reviewed bindings and uncompiled graph templates may put an
 # output in the gateway's disposable scratch namespace. The definition digest
 # also binds the workflow ID; an edited template or binding needs new review.
-output_root_env: AZIZAM_COMFY_AUDIO_OUTPUT_ROOT
+output_root_env: AZIZAM_COMFY_SPILL_OUTPUT_ROOT
 workflows:
   audio.generate.ace-music-v1-flash:
     # Reviewed 2026-12-18 after the score preview: the binding adds preview nodes and per-stage inputs; the audio
@@ -14,3 +15,15 @@ workflows:
   audio.generate.yue2-song:
     definition: sha256:dae3db00f932cdb7a68f4f5501b8ac9792ea6202baab7dd4ea12b2620e20b0ad
     output: audio
+  image.generate.ideogram-4.6:
+    definition: sha256:cb9a82e99e986ff7e2c6f059ecb3d29f15a77ae6e08ae71b6de43f4aca72d513
+    output: image
+  image.generate.krea2-turbo:
+    definition: sha256:229ad9dbb4fb22ad505c69b6398fcc50461e8bbc8e437f260335bb564618fdfd
+    output: image
+  image.edit.qwen-image-2.1-edit:
+    definition: sha256:f81cb93349fcfe77952e20641e9d2783e59af24f23df8f236f479c87dc4a208c
+    output: image
+  image.edit.seedvr2-upscale:
+    definition: sha256:6137cdcce5d5fcd3b9f5985784438d459b68c03cc9b15910d56f3b630d6f85f8
+    output: image

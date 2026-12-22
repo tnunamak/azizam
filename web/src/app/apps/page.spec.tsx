@@ -926,7 +926,7 @@ it("makes a service app when an administrator picks 'A service', and needs that 
   expect(screen.getByRole("radio", { name: /^A service/ })).not.toBeChecked();
   expect(screen.getByRole("button", { name: "Create app and key" })).toBeDisabled();
   fireEvent.click(screen.getByRole("radio", { name: /^A service/ }));
-  expect(screen.getByText(/No person is behind it, and it keeps no prompt memory/)).toBeVisible();
+  expect(screen.getByText(/so what it makes is in no one’s Library, and it keeps no prompt memory/)).toBeVisible();
   // Only the owner names who answers for it.
   expect(screen.queryByRole("combobox", { name: "Answers to" })).toBeNull();
   await choosePlan("Access plan", "Local only");
@@ -994,7 +994,7 @@ it("lists service apps in their own section with who answers, the plan and no pr
   const card = within(services);
   expect(card.getByRole("heading", { name: "Nightly job" })).toBeVisible();
   expect(card.getByText("Answers to Sam")).toBeVisible();
-  expect(card.getByText("No prompt memory")).toBeVisible();
+  expect(card.getByText("No Library or prompt memory")).toBeVisible();
   expect(card.getByText(/Access plan:/)).toBeVisible();
 });
 

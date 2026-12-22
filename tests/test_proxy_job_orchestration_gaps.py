@@ -223,7 +223,7 @@ def test_media_staging_maintenance_retries_at_its_own_cadence(monkeypatch, tmp_p
     cleanup = Mock(side_effect=[RuntimeError("temporary cleanup failure"), 2])
     receipts = Mock()
     monkeypatch.setattr(proxy.generated_media_retention, "prune_staging", cleanup)
-    monkeypatch.setattr(proxy.audio_spill_policy, "configured_output_root", lambda: None)
+    monkeypatch.setattr(proxy.output_spill_policy, "configured_output_root", lambda: None)
     monkeypatch.setattr(proxy.receipt_store, "maintain", receipts)
 
     async def scenario():

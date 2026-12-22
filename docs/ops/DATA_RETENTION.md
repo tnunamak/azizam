@@ -69,13 +69,22 @@ be owned, unlocked and older than seven days (override with
 real, private image cache, never follows a symlink or changes directory
 permissions. Old unclassified files and durable Library files remain unchanged.
 
-If the selected audio ComfyUI backend is on the same machine and runs under
-the gateway's user, the operator may set `AZIZAM_COMFY_AUDIO_OUTPUT_ROOT` to
-that exact backend's absolute output directory. Only outputs explicitly
-allowed by `registry/audio_spill_policy.yml` for the exact workflow binding
-and graph template use locked gateway scratch directories. After publication a
-named output can be removed immediately if the gateway verifies a separately
-persisted byte-for-byte Library copy. Failed jobs and changed copies are kept
+If ComfyUI runs on the same machine under the gateway's user, the operator may
+set `AZIZAM_COMFY_SPILL_OUTPUT_ROOT` to its absolute output directory. That
+directory must belong to the gateway's user and must not be writable by its
+group or others (`chmod go-w`); otherwise the gateway keeps both copies and
+logs one warning. Only the workflows in `registry/output_spill_policy.yml`,
+with exactly the reviewed binding and graph template, use locked gateway
+scratch directories. Files made in ComfyUI by hand never do.
+
+A song's engine copy is removed as soon as the Library has the song, when two
+things are proven: the Library file holds the bytes its asset ID names, and the
+engine's file holds exactly the bytes the gateway fetched. The two files are
+not compared with each other: they usually differ, because the gateway takes
+the engine's embedded prompt and workflow out before it stores a file. A prompt
+the person keeps is in `asset_prompts`.
+
+A picture's engine copy, a failed job's file and a changed copy are kept
 until both the gateway's marker and the scratch file are older than seven
 days (override with `AZIZAM_MEDIA_SPILL_DAYS`). Startup and hourly maintenance
 only sweep this private namespace, never a live job's lock, a symlink, a

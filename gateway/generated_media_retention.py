@@ -24,12 +24,13 @@ from gateway.compat import positive_int_env
 _ENGINE_DIR = "azizam-transient"
 _NONCE = re.compile(r"[0-9a-f]{32}\Z")
 _SPILL_MARKER = ".azizam-owner"
-_SPILL_NAME = re.compile(r"output_[0-9]+_?\.(?:wav|flac|opus|ogg|mp3|m4a)\Z")
+_SPILL_NAME = re.compile(r"output_[0-9]+_?\.(?:wav|flac|opus|ogg|mp3|m4a|png|jpe?g|webp)\Z")
 # A private_io temporary beside a hash-addressed Library asset or metadata sidecar.
 _MEDIA_STAGE_NAME = re.compile(r"\.[0-9a-f]{64}\.(?:meta\.json|[a-z0-9]{1,16})\.[a-z0-9_]{8}\.tmp\Z")
 _DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 _FILE_FLAGS = os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW
 _LOG = logging.getLogger(__name__)
+_UNUSABLE_ROOTS: set[tuple[str, str]] = set()  # already reported in this process
 
 
 @contextmanager
@@ -118,7 +119,7 @@ def prune_staging(cache: Path, *, now: float | None = None, max_remove: int = 25
     return removed
 
 
-def local_audio_root(configured: str | None, endpoint: str) -> Path | None:
+def local_output_root(configured: str | None, endpoint: str) -> Path | None:
     """An explicitly mapped same-host output directory, not an engine label."""
     if not configured or not Path(configured).is_absolute():
         return None
@@ -130,7 +131,7 @@ def local_audio_root(configured: str | None, endpoint: str) -> Path | None:
 
 
 def _declared_sink(workflow: Mapping[str, Any], binding: Mapping[str, Any], output: str | None) -> str | None:
-    """The node that writes this output. The release reviewed the exact graph (audio_spill_policy), node types too."""
+    """The node that writes this output. The release reviewed the exact graph (output_spill_policy), node types too."""
     from gateway.engine_protocol.node_graph import node_type
 
     selectors = binding.get("selectors")
@@ -168,7 +169,7 @@ def _spill_namespace(root: Path, *, create: bool = False) -> Iterator[int]:
 
 
 @dataclass
-class AudioSpill:
+class OutputSpill:
     root: Path
     nonce: str
     marker: int
@@ -185,9 +186,19 @@ class AudioSpill:
             self.marker = -1
 
 
-def tag_audio_spill(
+def _report_unusable_root(root: Path, error: OSError) -> None:
+    """Say once why generated files stay in the engine's folder: the operator turned the clean-up on and would not see it."""
+    seen = (str(root), type(error).__name__)
+    if seen in _UNUSABLE_ROOTS:
+        return
+    _UNUSABLE_ROOTS.add(seen)
+    reason = error.strerror or str(error)
+    _LOG.warning("Generated files are kept twice: the engine's output folder cannot be used for clean-up (%s)", reason)
+
+
+def tag_spill(
     root: Path, workflow: Mapping[str, Any], binding: Mapping[str, Any], *, output: str | None,
-) -> tuple[Mapping[str, Any], AudioSpill | None]:
+) -> tuple[Mapping[str, Any], OutputSpill | None]:
     """Reserve and lock only the output authorized by reviewed release policy."""
     key = _declared_sink(workflow, binding, output)
     if key is None:
@@ -203,12 +214,12 @@ def tag_audio_spill(
     except OSError as error:
         if marker >= 0:
             os.close(marker)
-        _LOG.debug("Engine scratch unavailable: %s", type(error).__name__)
+        _report_unusable_root(root, error)
         return workflow, None
     node = workflow[key]
     result = dict(workflow)
     result[key] = {**node, "inputs": {**node["inputs"], "filename_prefix": f"{_ENGINE_DIR}/{nonce}/output"}}
-    return result, AudioSpill(root, nonce, marker)
+    return result, OutputSpill(root, nonce, marker)
 
 
 def _owned_file(entry: os.stat_result) -> bool:
@@ -254,7 +265,7 @@ def _prune_spill(spill: int, *, cutoff: float, max_remove: int) -> tuple[int, bo
         os.close(marker)
 
 
-class AudioSpillSweep:
+class OutputSpillSweep:
     """Resume a bounded namespace scan so recent or unsafe entries cannot starve later ones."""
 
     def __init__(self) -> None:
@@ -305,9 +316,11 @@ class AudioSpillSweep:
         return removed
 
 
-def _read_exact(fd: int, expected_len: int, expected_digest: str, *, owned: bool) -> os.stat_result | None:
+def _read_exact(fd: int, expected_len: int | None, expected_digest: str, *, owned: bool) -> os.stat_result | None:
+    """The file's stat when its bytes have this digest (and this length, when one is known), else None."""
     before = os.fstat(fd)
-    if (not stat.S_ISREG(before.st_mode) or before.st_size != expected_len
+    expected_len = before.st_size if expected_len is None else expected_len
+    if (not stat.S_ISREG(before.st_mode) or expected_len <= 0 or before.st_size != expected_len
             or (owned and (before.st_uid != os.geteuid() or before.st_nlink != 1))):
         return None
     digest = hashlib.sha256()
@@ -326,11 +339,16 @@ def _read_exact(fd: int, expected_len: int, expected_digest: str, *, owned: bool
     return after
 
 
-def remove_copied_audio(
+def remove_copied_output(
     root: Path, nonce: str, descriptor: Mapping[str, Any], durable: Path,
-    *, raw_digest: str, raw_size: int,
+    *, raw_digest: str, raw_size: int, durable_digest: str,
 ) -> bool:
-    """Remove only this published job's proven byte-for-byte local duplicate."""
+    """Remove this published job's engine copy, once both files are proven.
+
+    The Library file must hold the bytes its asset id names (``durable_digest``). It is not compared with the engine's
+    bytes: the gateway takes the engine's embedded prompt out before it stores a file, so the two usually differ. The
+    engine file must hold exactly the bytes the gateway fetched for this job (``raw_digest``, ``raw_size``).
+    """
     name = descriptor.get("filename")
     if (not _NONCE.fullmatch(nonce) or descriptor.get("type") != "output"
             or descriptor.get("subfolder") != f"{_ENGINE_DIR}/{nonce}"
@@ -341,7 +359,7 @@ def remove_copied_audio(
             with _dir(nonce, parent=namespace) as spill:
                 safe = os.open(durable.name, _FILE_FLAGS, dir_fd=dest_dir)
                 try:
-                    saved = _read_exact(safe, raw_size, raw_digest, owned=False)
+                    saved = _read_exact(safe, None, durable_digest, owned=False)
                     if saved is None:
                         return False
                     fd = os.open(name, _FILE_FLAGS, dir_fd=spill)

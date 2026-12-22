@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -142,3 +143,79 @@ def test_audio_number_input_keeps_a_json_integer_in_the_engine_submission(tmp_pa
         assert type(seed) is int
     finally:
         rig.__exit__(None, None, None)
+
+
+NONCE = "a" * 32
+
+
+def _wav_with_embedded_prompt() -> bytes:
+    """The engine writes the whole graph, prompt included, into the file it saves."""
+    note = b'{"prompt": "a door creaks"}\0'
+    info = b"INFO" + b"ICMT" + len(note).to_bytes(4, "little") + note
+    body = _wav()[8:] + b"LIST" + len(info).to_bytes(4, "little") + info
+    return b"RIFF" + len(body).to_bytes(4, "little") + body
+
+
+def _song_with_scratch(tmp_path: Path, *, as_job: bool, on_disk: bytes | None = None, store: Any = None):
+    """One generated sound whose engine saves into the gateway's scratch folder. Gives the answer and both folders."""
+    engine_root, raw = tmp_path / "engine-output", _wav_with_embedded_prompt()
+    engine_root.mkdir(mode=0o700)
+    spill = f"azizam-transient/{NONCE}"
+    answer = history({"8": {"audio": [{**entry("output_00001_.wav", "output"), "subfolder": spill}]}})
+    rig = GatewayRig("audio-route-scratch", tmp_path)
+    made = rig.__enter__()
+    try:
+        fake = made.engine("comfy", scenario("comfyui", "audio-route-scratch", comfy_exchanges(
+            history=answer, views=[(raw, "audio/wav")], strict=False)), host=GRAPH_HOST)
+        made.set(proxy, "GRAPH_HOST", fake.base_url)
+        made.set(proxy, "_managed_spill_root", lambda adapter, *, endpoint: engine_root)
+        made.monkeypatch.setenv("AZIZAM_COMFY_SPILL_OUTPUT_ROOT", str(engine_root))
+        retention = proxy.generated_media_retention
+        made.set(retention, "uuid4", lambda: SimpleNamespace(hex=NONCE))
+        tag = retention.tag_spill
+
+        def tag_and_save(*args: Any, **kwargs: Any):
+            graph, lease = tag(*args, **kwargs)
+            (engine_root / spill / "output_00001_.wav").write_bytes(raw if on_disk is None else on_disk)
+            return graph, lease
+
+        made.set(retention, "tag_spill", tag_and_save)
+        if store is not None:
+            made.set(proxy, "store_asset_bytes", store)
+
+        async def go():
+            if not as_job:
+                return await made.call("POST", "/v1/audio/generate", label="generate", json_body=BODY)
+            made.set(proxy, "_schedule_audio_media_job", lambda job_id: made.scheduled.append(job_id) or True)
+            submit = await made.call("POST", "/gateway/v1/media/jobs", label="submit", unordered_json=True,
+                                     json_body={"intent": "audio.generate", "request": BODY})
+            await proxy._run_audio_media_job(submit.json()["job_id"])
+            return submit
+
+        asyncio.run(go())
+        kept = [path.read_bytes() for path in Path(proxy.IMAGE_CACHE_DIR).glob("*.wav")]
+        return engine_root / spill / "output_00001_.wav", kept, raw
+    finally:
+        rig.__exit__(None, None, None)
+
+
+@pytest.mark.parametrize("as_job", [False, True])
+def test_the_engine_copy_goes_once_the_library_has_the_sound(tmp_path: Path, as_job: bool):
+    engine_file, kept, raw = _song_with_scratch(tmp_path, as_job=as_job)
+    assert len(kept) == 1 and kept[0] != raw and b"a door creaks" not in kept[0], "the Library file has no embedded prompt"
+    assert not engine_file.exists()
+
+
+def test_the_engine_copy_stays_when_it_is_not_what_was_fetched(tmp_path: Path):
+    engine_file, kept, _ = _song_with_scratch(tmp_path, as_job=True, on_disk=b"written again since")
+    assert len(kept) == 1
+    assert engine_file.read_bytes() == b"written again since"
+
+
+def test_the_engine_copy_stays_when_the_library_could_not_store_the_sound(tmp_path: Path):
+    def full_disk(*args: Any, **kwargs: Any) -> str:
+        raise OSError(28, "No space left on device")
+
+    engine_file, kept, raw = _song_with_scratch(tmp_path, as_job=True, store=full_disk)
+    assert kept == []
+    assert engine_file.read_bytes() == raw

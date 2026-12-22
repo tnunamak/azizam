@@ -47,7 +47,7 @@ NO_REGISTRATION_NEEDED = {
     "gateway/provider_connections.py::configured_source": "reads the source kind and stable connection id to ask the mechanism for local readiness; never reads a credential value",
     "gateway/service_registry.py::validate_provider_secret_refs": "validates credential_source references and rejects mixed static-key and connection sources; the descriptor contains no credential material",
 
-    "gateway/engine_protocol/audio_spill_policy.py::configured_output_root": "reads a local output-directory path named by the typed release policy; never passed to an upstream or logged",
+    "gateway/engine_protocol/output_spill_policy.py::configured_output_root": "reads a local output-directory path named by the typed release policy; never passed to an upstream or logged",
     "gateway/connections/cli_sign_in.py::homes_root": "reads the directory that holds runner config homes (a path) from the environment; not a credential",
     "gateway/connections/cli_sign_in.py::bin_dir": "reads a directory searched for the runner executable (a path) from the environment; not a credential",
     "gateway/connections/oauth_pkce.py::validate": "reads the oauth configuration section to validate public endpoint addresses, scopes and client metadata; no token set or credential is read",
