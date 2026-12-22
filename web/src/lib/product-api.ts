@@ -32,6 +32,9 @@ export const productApi = {
   home: () => memberGet<HomeSnapshot>("/me/api/home"),
   status: () => memberGet<MemberStatus>("/me/api/status"),
   models: () => memberGet<ModelsCatalog>("/me/api/models/catalog"),
+  /** The jobs engines declare that this person may run, with their words. */
+  tryJobs: async () =>
+    (await memberGet<ModelsCatalog>("/me/api/models/catalog?for=try")).jobs ?? [],
   // Exact ids, for matching a model id to its catalog title. Never rendered:
   // modelDisplayName turns a path into a name before any screen shows it.
   modelsByExactId: () =>

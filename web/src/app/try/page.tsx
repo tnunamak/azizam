@@ -24,6 +24,7 @@ import {
   Play,
   Layers,
   Box,
+  Blocks,
 } from "lucide-react";
 import {
   WorkflowInputs,
@@ -54,6 +55,9 @@ import { summarizeEmbedding } from "@/app/try/embedding-result";
 import { isNetworkFailure, networkFetch } from "@/lib/network-error";
 import { sessionIsClosed } from "@/lib/session-end";
 import { ReceiptLink } from "./receipt-link";
+import { ResultMedia } from "./result-media";
+import { JobsMode } from "./jobs-panel";
+import type { JobOffer } from "@/lib/file-jobs";
 import { VoicePicker, selectedVoice, type SpeechVoices } from "./voice-picker";
 import { ServiceNotice, serviceUnavailable } from "@/components/product/service-notice";
 import { accountApi } from "@/lib/account-api";
@@ -104,7 +108,8 @@ type TryTab =
   | "decide"
   | "embed"
   | "workflow"
-  | "mesh";
+  | "mesh"
+  | "jobs";
 type TryKey = { id: string; secret: string; appName: string };
 type TryError = {
   message: string;
@@ -252,6 +257,7 @@ const DEFAULTS: Record<TryTab, { model: string; prompt: string }> = {
   embed: { model: "", prompt: "" },
   workflow: { model: "", prompt: "{}" },
   mesh: { model: "", prompt: "" },
+  jobs: { model: "", prompt: "" },
 };
 const TRY_TABS = Object.keys(DEFAULTS) as TryTab[];
 /**
@@ -373,6 +379,13 @@ const TAB_ITEMS: Array<{
     icon: Box,
     help: capabilityTryHelp.mesh,
   },
+  {
+    // Work an engine added. One job names the tab itself (its label is in the catalog); several share this name.
+    value: "jobs",
+    label: "More tools",
+    icon: Blocks,
+    help: "",
+  },
 ];
 
 /**
@@ -430,6 +443,7 @@ const EMPTY_NOUN: Record<TryTab, string> = {
   embed: "embedding models",
   workflow: "workflows",
   mesh: "3D models",
+  jobs: "tools",
 };
 
 function baseUrl() {
@@ -1424,6 +1438,7 @@ export default function TryPage() {
   const runIds = useRef<Partial<Record<TryTab, number>>>({});
   // The receipt lookup in flight for each tab. A newer lookup for the tab cancels it.
   const receiptChecks = useRef<Partial<Record<TryTab, AbortController>>>({});
+  const [jobOffers, setJobOffers] = useState<JobOffer[]>([]);
   const [running, setRunning] = useState<TryTab | null>(null);
   const [results, setResults] = useState<Partial<Record<TryTab, Result>>>({});
   const [errors, setErrors] = useState<Partial<Record<TryTab, TryError>>>({});
@@ -1489,7 +1504,10 @@ export default function TryPage() {
     ? meshModeState(meshWorkflow.availability, { owner, engineBinding: meshWorkflow.engine_binding })
     : "hidden";
   const meshShown = meshState !== "hidden";
-  const shownTabs = TAB_ITEMS.filter((tab) => tab.value !== "mesh" || meshShown);
+  // The jobs engines declare. The tab exists only while this person may run one.
+  const shownTabs = TAB_ITEMS.filter(
+    (tab) => (tab.value !== "mesh" || meshShown) && (tab.value !== "jobs" || jobOffers.length > 0),
+  ).map((tab) => (tab.value === "jobs" && jobOffers.length === 1 ? { ...tab, label: jobOffers[0].label } : tab));
   // A tab that disappears while open falls back to Chat.
   const displayedTab: TryTab = shownTabs.some((tab) => tab.value === activeTab) ? activeTab : "chat";
   const workflowAvailability = selectedWorkflow
@@ -1984,6 +2002,7 @@ export default function TryPage() {
       } else if (response.ok) {
         const payload = await response.json();
         grouped = groupCatalog(payload);
+        if (current()) setJobOffers(Array.isArray(payload?.jobs) ? payload.jobs : []);
       } else if (secret) {
         const fallback = await networkFetch("/openai/v1/models", {
           headers: { authorization: `Bearer ${secret}` },
@@ -2881,6 +2900,18 @@ export default function TryPage() {
               </TabsContent>
             );
           }
+          if (tab.value === "jobs") {
+            // Kept mounted too: a chosen file and a finished result stay while another tab is open.
+            return (
+              <TabsContent key="jobs" value="jobs" className="mt-4" forceMount>
+                <JobsMode
+                  offers={jobOffers}
+                  personId={viewer.id ?? ""}
+                  getSecret={async () => (key?.secret ?? (await prepareKey())?.secret ?? null)}
+                />
+              </TabsContent>
+            );
+          }
           const currentResult = results[tab.value];
           const currentError = errors[tab.value];
           const section: CatalogSection =
@@ -3503,87 +3534,6 @@ function ResultView({
         </summary>
         <SnippetBlock snippets={codeSnippets(result.request)} />
       </details>
-    </div>
-  );
-}
-
-const MEDIA_NOUN = { image: "picture", audio: "audio", video: "video" } as const;
-
-/**
- * One generated picture, sound or video, with its own wait and failure
- * (PF-009). Retry loads the same address again.
- */
-function ResultMedia({
-  kind,
-  url,
-  label,
-}: {
-  kind: "image" | "audio" | "video";
-  url: string;
-  label?: string;
-}) {
-  const [state, setState] = useState<"loading" | "ready" | "error">("loading");
-  const [attempt, setAttempt] = useState(0);
-  const noun = MEDIA_NOUN[kind];
-  const events = {
-    onError: () => setState("error"),
-    ...(kind === "image"
-      ? { onLoad: () => setState("ready") }
-      : { onLoadedMetadata: () => setState("ready") }),
-  };
-  if (state === "error")
-    return (
-      <div role="status" className="flex flex-wrap items-center gap-x-3 rounded-lg border p-3 text-sm">
-        The {noun} couldn’t be loaded.
-        <button
-          type="button"
-          className="min-h-11 underline underline-offset-4"
-          onClick={() => {
-            setAttempt((value) => value + 1);
-            setState("loading");
-          }}
-        >
-          Retry
-        </button>
-      </div>
-    );
-  return (
-    <div className="space-y-1" aria-busy={state === "loading"}>
-      {kind === "image" ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img
-          key={attempt}
-          src={url}
-          alt="Generated result"
-          className="max-h-96 w-full rounded-lg border object-contain"
-          {...events}
-        />
-      ) : kind === "audio" ? (
-        <audio
-          key={attempt}
-          aria-label={label}
-          controls
-          src={url}
-          className="w-full"
-          {...events}
-        >
-          <a href={url}>Download audio</a>
-        </audio>
-      ) : (
-        <video
-          key={attempt}
-          aria-label={label}
-          controls
-          src={url}
-          className="max-h-96 w-full rounded-lg"
-          {...events}
-        />
-      )}
-      {state === "loading" && (
-        <p role="status" className="text-muted-foreground text-sm">
-          Loading {noun === "audio" ? "the audio" : `the ${noun}`}…
-        </p>
-      )}
     </div>
   );
 }
