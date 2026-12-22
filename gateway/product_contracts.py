@@ -331,6 +331,7 @@ class MemberStatusReceipt(TypedDict):
     status: str | None
     intent: str | None
     created_at: float | None
+    reason: NotRequired[str]
     href: str
 
 

@@ -499,6 +499,8 @@ def create_home_router(*, store, receipts_path: Callable[[], Path], require_sess
                          "availability": {"evidence": dict(evidence)}})
         receipts = [{**{key: row.get(key) for key in ("request_id", "status", "intent")},
                      "created_at": row.get("created_at", row.get("_stored_at")),
+                     # Why it failed, in the words the request page uses, when the gateway knows.
+                     **({"reason": reason} if (reason := ((row.get("stt") or {}).get("failure") or {}).get("person")) else {}),
                      "href": f"/usage/?receipt={quote(str(row['request_id']), safe='')}"}
                     for row in snapshot["receipts"]]
         return _json({"scope": "member", "gateway": snapshot["gateway"], "status": snapshot["status"], "capabilities": rows,

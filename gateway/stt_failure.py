@@ -61,13 +61,14 @@ class Catalog:
     moved_on: str
     transient_causes: frozenset[str]
     recording_not_kept_causes: frozenset[str]
+    request_causes: frozenset[str]
 
 
 def _load(path: Path = _CAUSES_PATH) -> Catalog:
     document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     if document.get("schema_version") != 1:
         raise ValueError(f"{path.name}: schema_version must be 1")
-    unknown_top = set(document) - {"schema_version", "memory_stop_avg10", "memory_resume_avg10", "memory_floor_percent", "retry_advice", "moved_on", "transient_causes", "recording_not_kept_causes", "causes"}
+    unknown_top = set(document) - {"schema_version", "memory_stop_avg10", "memory_resume_avg10", "memory_floor_percent", "retry_advice", "moved_on", "transient_causes", "recording_not_kept_causes", "request_causes", "causes"}
     if unknown_top:
         raise ValueError(f"{path.name}: unknown key {sorted(unknown_top)[0]!r}")
     stop = document.get("memory_stop_avg10")
@@ -91,6 +92,9 @@ def _load(path: Path = _CAUSES_PATH) -> Catalog:
     not_kept = document.get("recording_not_kept_causes")
     if not isinstance(not_kept, list) or not all(isinstance(name, str) and name in CAUSES for name in not_kept):
         raise ValueError(f"{path.name}: recording_not_kept_causes must list known causes")
+    of_request = document.get("request_causes")
+    if not isinstance(of_request, list) or not all(isinstance(name, str) and name in CAUSES for name in of_request):
+        raise ValueError(f"{path.name}: request_causes must list known causes")
     rows = document.get("causes")
     if not isinstance(rows, dict):
         raise ValueError(f"{path.name}: causes must be a mapping")
@@ -111,7 +115,7 @@ def _load(path: Path = _CAUSES_PATH) -> Catalog:
                 raise ValueError(f"{path.name}: {name}.{key} must be a sentence")
         loaded[name] = CauseRow(row["retryable"], row["person"].strip(), row["owner"].strip())
     return Catalog(loaded, float(stop), float(resume), float(floor), advice.strip(), moved_on.strip(), frozenset(transient),
-                   frozenset(not_kept))
+                   frozenset(not_kept), frozenset(of_request))
 
 
 _CATALOG = _load()
@@ -659,6 +663,8 @@ def reader_facts(stt: Mapping[str, Any], *, owner: bool) -> dict[str, Any]:
     if failure is None:
         return {}
     out: dict[str, Any] = {"failure": {"cause": failure["cause"], "person": person_sentence(failure["cause"])}}
+    if failure["cause"] in _CATALOG.request_causes:
+        out["failure"]["of_request"] = True  # the request could not work; the service is not at fault
     # An attempt a later attempt took over was not the end of the request: the person reads that, never the advice.
     moved = facts.get("fallback_to")
     advice = None if moved else advice_sentence(failure["cause"], failure["retryable"])

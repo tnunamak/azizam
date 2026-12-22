@@ -397,7 +397,7 @@ export function HomeComposer({
           <span
             aria-hidden="true"
             data-slot="chooser-fade"
-            className="from-background pointer-events-none absolute inset-y-0 right-0 w-6 bg-linear-to-l to-transparent"
+            className="from-background pointer-events-none absolute inset-y-0 right-0 w-10 bg-linear-to-l to-transparent"
           />
         ) : null}
       </div>
