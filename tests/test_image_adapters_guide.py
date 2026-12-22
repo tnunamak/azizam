@@ -88,17 +88,17 @@ class MemberImageAdapterGuideTest(unittest.TestCase):
     def test_member_section_identifies_library_as_an_upload_location(self):
         self.assertRegex(
             self.section(),
-            r"In the Library, choose \*\*[^*]+\*\* and pick a `\.safetensors` file, "
+            r"In the Library, open the menu with three dots at the top, choose \*\*[^*]+\*\* and pick a `\.safetensors` file, "
             r"or send it to `POST /me/api/adapters`\.",
         )
 
-    def test_member_section_names_library_upload_button(self):
+    def test_member_section_names_the_library_menu_item(self):
         control = (ROOT / "web/src/app/try/adapter-upload-control.tsx").read_text(encoding="utf-8")
-        labels = re.findall(r"<Button\b.*?\n[ \t]*>\s*([^<>{}]+?)\s*</Button>", control, re.DOTALL)
-        self.assertEqual(len(labels), 1, "The upload control must have one literal button label")
+        labels = re.findall(r"<DropdownMenuItem\b[^\n]*>\s*([^<>{}]+?)\s*</DropdownMenuItem>", control, re.DOTALL)
+        self.assertEqual(len(labels), 1, "The upload control must have one literal menu item")
         label = " ".join(labels[0].split())
-        self.assertTrue(label, "The upload button label must not be empty")
-        self.assertIn(f"**{label}**", self.section(), "The guide must name the current upload button")
+        self.assertTrue(label, "The menu item label must not be empty")
+        self.assertIn(f"**{label}**", self.section(), "The guide must name the current menu item")
 
     def test_library_page_renders_adapter_upload_control(self):
         page = (ROOT / "web/src/app/library/page.tsx").read_text(encoding="utf-8")
