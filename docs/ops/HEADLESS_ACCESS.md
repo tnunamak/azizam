@@ -1,9 +1,29 @@
-# Headless owner access
+# Use Azizam without the website
 
-Use an owner automation key with `/admin/api` and `/openapi.json`. App keys
-cannot administer the gateway. Browser session mutations still require the
-existing CSRF token or action header. This change describes existing access;
-it does not change permissions or make session routes accept bearer keys.
+Everything the website does can be done with a key: from a script, from an agent,
+or from the command line ([Restish](#use-restish-230)). The exceptions are signing
+in and out, and the few actions tied to one browser. Two kinds of key do this:
+
+| Key | Who makes it | What it can do |
+| --- | --- | --- |
+| Management key | Any person, in the browser: Account, then Management keys | Everything that person can do: their own account (`/me/api`) and, if they are the owner or an administrator, the gateway (`/admin/api`). Read only, or manage |
+| Automation key | The operator, on the gateway host | The gateway only (`/admin/api`). It belongs to no person, so it has no account |
+
+Take a management key unless no person can sign in. App keys run models; they
+cannot manage anything. A call with a key needs no CSRF token or action header.
+
+## Use a management key
+
+Make the key in the browser. It is shown once. Put it in a private file named
+`owner-key.txt`, mode 600, then make the header file with the Python lines of the
+next section. The same examples then work for `/me/api` and `/admin/api`:
+
+```sh
+# Your apps, your usage, and what the gateway kept of your requests.
+curl --fail-with-body -sS "$AZIZAM_URL/me/api/activity" -H @owner-header.txt
+curl --fail-with-body -sS "$AZIZAM_URL/me/api/usage/summary" -H @owner-header.txt
+curl --fail-with-body -sS "$AZIZAM_URL/me/api/retention" -H @owner-header.txt
+```
 
 ## Create an automation key
 
@@ -66,9 +86,9 @@ still read plans.
 
 Only the owner may create an App that someone else answers for, or change that
 App's access plan or accountable person. A key or a trusted address on an App is
-added only by the person the App answers for, from their browser session. The
-owner role does not add one, and neither does a control-plane key, so an owner
-automation key cannot mint an App key (`403 not_your_app`). An administrator may
+added only by the person the App answers for, in the browser or with their
+management key. The owner role does not add one, and neither does an automation
+key, so an owner automation key cannot mint an App key (`403 not_your_app`). An administrator may
 create or change only an App that answers to themselves, so its spend stays inside
 the administrator's own access plan. An administrator without an access plan gets
 a key that authorizes nothing. A key has no person of its own, so an `admin` key
@@ -86,8 +106,8 @@ variables. Keep these files out of logs and version control.
 curl --fail-with-body -sS "$AZIZAM_URL/admin/api/apps" \
   -H @owner-header.txt
 
-# An owner automation key cannot mint an App key: the person the App answers for makes
-# one from a browser session (POST /me/api/apps/{app_id}/keys). See docs/ops/OWNER_BINDINGS.md.
+# An automation key cannot make an App key. The person the App answers for makes one in the browser or
+# with their management key (POST /me/api/apps/{app_id}/keys). See docs/ops/OWNER_BINDINGS.md.
 
 curl --fail-with-body -sS "$AZIZAM_URL/admin/api/activity/requests?limit=10" \
   -H @owner-header.txt
@@ -130,7 +150,7 @@ restish azizam owner-patch-admin-api-apps-app-id-keys-credential-id "$APP_ID" "$
 Who may rename follows who may change the app: the owner any app, an administrator any app except one that
 answers to the owner (`403 app_outranks_you`), and a member only their own apps and keys, through
 `PATCH /me/api/apps/{app_id}` (`name`) and `PATCH /me/api/credentials/{credential_id}` (`display_name`) with
-the sign-in's cookie, CSRF token and the action header. A name that is empty, has no visible character (only zero-width or combining marks), is too long or has hidden characters
+their management key, or the sign-in's cookie, CSRF token and the action header. A name that is empty, has no visible character (only zero-width or combining marks), is too long or has hidden characters
 is `400` (`app_name_required`, `app_name_too_long`, `app_name_not_allowed`; for a key `key_label_...`). A name
 another active app of the same person already has, or another active key of the same app, is `409`
 (`app_name_taken`, `key_label_taken`). The Try page's app is named `Try` and keeps that name
@@ -173,7 +193,8 @@ curl --fail-with-body -sS "$AZIZAM_URL/openapi.json" \
 # This placeholder is public text. Python replaces it from the private key file.
 restish api connect azizam "$AZIZAM_URL" \
   'prompt.credentials.OwnerBearer.token: configure-from-private-file' \
-  --spec "$PWD/owner-openapi.json" --replace --yes
+  'prompt.credentials.ManagementKey.token: configure-from-private-file' \
+  --spec "$PWD/owner-openapi.json" --replace --yes < /dev/null
 ./venv/bin/python - <<'PY'
 import json
 import os
@@ -182,20 +203,24 @@ config = Path(os.environ["RSH_CONFIG"])
 data = json.loads(config.read_text())
 profile = data["apis"]["azizam"]["profiles"]["default"]
 key = Path("owner-key.txt").read_text().strip()
-profile["credentials"]["OwnerBearer"]["auth"]["params"]["token"] = key
-profile["auth"]["params"]["token"] = key
+for credential in profile["credentials"].values():
+    credential["auth"]["params"]["token"] = key
 config.write_text(json.dumps(data, indent=2) + "\n")
 PY
 restish azizam owner-get-admin-api-apps -o json
 restish azizam owner-get-admin-api-activity-requests --limit 10 -o json
 restish azizam owner-get-admin-api-status -o json
+# With a management key, your own account too:
+restish azizam account-get-activity -o json
+restish azizam account-get-usage-summary -o json
 ```
 
 Use `restish azizam <command> --help` for inferred path/query/body arguments.
 Legacy handlers that read JSON manually have an open object body schema; their
 field validation remains in the handler. Responses without typed models keep
 an unspecified schema. The owner metadata does not invent stricter contracts.
-Session-only routes stay absent from OpenAPI. HTML owner routes remain outside
+The few browser-only account routes stay absent from OpenAPI (`BROWSER_ONLY` in
+`gateway/account_openapi.py` names each with its reason). HTML owner routes remain outside
 the generated command surface. `/admin/api/drain` is loopback-only; its POST
 also requires a bearer key even for an owner browser session.
 
@@ -284,7 +309,7 @@ owner-bearer**, **45 session-only**, **2 session-view**, **16 browser/public**; 
 FastAPI dependency lists are empty on these routes. Auth is an imperative
 handler call or injected callback, shown below. `owner-bearer` rejects app keys
 and member sessions; browser entry points can deny members by redirecting to `/`. `session-only` requires a cookie and rejects a standalone
-owner/app bearer key. `session-view` permits an unauthenticated snapshot. On `/me/api`, `session-only` means no owner key and no App key: a person's own **management key** (made in the browser, `docs/design/HEADLESS_MANAGEMENT_KEYS.md`) acts as that person on every `/me/api` route except the few that tests/test_management_key_coverage.py lists with a reason (a key never makes a key, and never reads or ends a browser sign-in).
+owner/app bearer key. `session-view` permits an unauthenticated snapshot. On `/me/api`, `session-only` means no owner key and no App key: a person's own **management key** (made in the browser, `docs/design/HEADLESS_MANAGEMENT_KEYS.md`) acts as that person on every `/me/api` route except the few that `gateway/account_openapi.py` lists with a reason (a key never makes a key, and never reads or ends a browser sign-in).
 `browser/public` covers sign-in, first-run, redirect and health contracts;
 headers alone do not turn them into owner API operations. Routes outside these
 namespaces are explicitly listed in `tests/fixtures/headless_non_control_routes.json`;
@@ -497,70 +522,70 @@ Selected successful workflows are exercised separately.
 | `GET /auth/logout-confirm` | session-only | denied | `proxy.logout_confirmation`; Browser session; mutations require CSRF/action header | hidden |
 | `GET /login` | browser/public | no owner authority | `proxy.browser_login`; Browser redirect, sign-in, or first-run guard; no admin bearer contract | hidden |
 | `POST /logout` | session-only | denied | `proxy.admin_logout`; Browser session; mutations require CSRF/action header | hidden |
-| `POST /me/api/access-request` | session-only | denied | `proxy.user_portal_request_access`; Browser session; mutations require CSRF/action header | hidden |
-| `GET /me/api/activity` | session-view | no owner authority | `proxy.user_portal_activity`; Optional browser session; returns empty unauthenticated activity without cookie | hidden |
-| `POST /me/api/adapters` | session-only | denied | `gateway.me_adapters.upload_adapter`; Browser session; mutations require CSRF/action header; refused unless the owner allows member adapter uploads; safetensors files only, up to the owner's size cap | hidden |
-| `POST /me/api/apps` | session-only | denied | `proxy.user_portal_create_app`; Browser session; mutations require CSRF/action header | hidden |
-| `DELETE /me/api/apps/{app_id}` | session-only | denied | `proxy.user_portal_delete_app`; Browser session; mutations require CSRF/action header | hidden |
-| `PATCH /me/api/apps/{app_id}` | session-only | denied | `proxy.user_portal_rename_app`; Browser session; mutations require CSRF/action header | hidden |
-| `POST /me/api/apps/{app_id}/keys` | session-only | denied | `proxy.user_portal_mint_key`; Browser session; mutations require CSRF/action header | hidden |
-| `POST /me/api/apps/{app_id}/trusted-addresses` | session-only | denied | `proxy.user_portal_add_trusted_address`; Browser session; mutations require CSRF/action header; only the App's accountable person | hidden |
-| `POST /me/api/credentials/{credential_id}/adopt` | session-only | denied | `proxy.user_portal_adopt_key`; Browser session; mutations require CSRF/action header; only the owner keeps a key nobody else could have made (`409 keep_not_provable` otherwise) | hidden |
-| `POST /me/api/apps/{app_id}/trusted-addresses/{entry_id}/adopt` | session-only | denied | `proxy.user_portal_adopt_trusted_address`; Browser session; mutations require CSRF/action header; only the owner keeps an address nobody else could have added (`409 keep_not_provable` otherwise) | hidden |
-| `POST /me/api/apps/{app_id}/trusted-addresses/{entry_id}/readd` | session-only | denied | `proxy.user_portal_readd_trusted_address`; Browser session; mutations require CSRF/action header; the App's person adds an unkept address again in one step: the old entry is removed and the same address is added as theirs (`404 app_not_found` for another person's App) | hidden |
-| `POST /me/api/credentials/{credential_id}/replace` | session-only | denied | `proxy.user_portal_replace_key`; Browser session; mutations require CSRF/action header; only the App's accountable person replaces a key it cannot keep | hidden |
-| `DELETE /me/api/apps/{app_id}/trusted-addresses/{entry_id}` | session-only | denied | `proxy.user_portal_remove_trusted_address`; Browser session; mutations require CSRF/action header; only the App's accountable person | hidden |
-| `POST /me/api/connection-test` | session-only | denied | `gateway.home_api.connection_test`; Browser session; mutations require CSRF/action header | hidden |
-| `DELETE /me/api/credentials/{credential_id}` | session-only | denied | `proxy.user_portal_revoke_key`; Browser session; mutations require CSRF/action header | hidden |
-| `PATCH /me/api/credentials/{credential_id}` | session-only | denied | `proxy.user_portal_rename_key`; Browser session; mutations require CSRF/action header | hidden |
-| `PUT /me/api/credentials/{credential_id}/privacy-permission` | session-only | denied | `proxy.user_portal_key_privacy_permission`; accountable person and own App key; mutations require CSRF/action header and recent sign-in | hidden |
-| `GET /me/api/credentials/{credential_id}/access` | session-only | denied | `proxy.user_portal_credential_access`; Browser session; mutations require CSRF/action header | hidden |
-| `POST /me/api/credentials/{credential_id}/revoke` | session-only | denied | `proxy.user_portal_revoke_key`; Browser session; mutations require CSRF/action header | hidden |
-| `GET /me/api/home` | session-only | denied | `gateway.home_api.home`; Browser session; mutations require CSRF/action header | hidden |
-| `GET /me/api/jobs` | session-only | denied | `gateway.me_media.list_jobs`; Browser session; own jobs only | hidden |
-| `GET /me/api/jobs/{job_id}` | session-only | denied | `gateway.me_media.job_detail`; Browser session; own jobs only | hidden |
-| `GET /me/api/make/jobs` | session-only | denied | `gateway.me_make.list_jobs`; Browser session; mutations require CSRF/action header | hidden |
-| `POST /me/api/make/jobs` | session-only | denied | `gateway.me_make.submit`; Browser session; mutations require CSRF/action header | hidden |
-| `GET /me/api/make/jobs/{job_id}` | session-only | denied | `gateway.me_make.get_job`; Browser session; mutations require CSRF/action header | hidden |
-| `POST /me/api/make/jobs/{job_id}/cancel` | session-only | denied | `gateway.me_make.cancel_job`; Browser session; mutations require CSRF/action header | hidden |
-| `GET /me/api/management-keys` | session-only | denied | `proxy.user_portal_list_management_keys`; Browser session; own management keys only | hidden |
+| `POST /me/api/access-request` | session-only | denied | `proxy.user_portal_request_access`; Browser session; mutations require CSRF/action header | account |
+| `GET /me/api/activity` | session-view | no owner authority | `proxy.user_portal_activity`; Optional browser session; returns empty unauthenticated activity without cookie | account |
+| `POST /me/api/adapters` | session-only | denied | `gateway.me_adapters.upload_adapter`; Browser session; mutations require CSRF/action header; refused unless the owner allows member adapter uploads; safetensors files only, up to the owner's size cap | account |
+| `POST /me/api/apps` | session-only | denied | `proxy.user_portal_create_app`; Browser session; mutations require CSRF/action header | account |
+| `DELETE /me/api/apps/{app_id}` | session-only | denied | `proxy.user_portal_delete_app`; Browser session; mutations require CSRF/action header | account |
+| `PATCH /me/api/apps/{app_id}` | session-only | denied | `proxy.user_portal_rename_app`; Browser session; mutations require CSRF/action header | account |
+| `POST /me/api/apps/{app_id}/keys` | session-only | denied | `proxy.user_portal_mint_key`; Browser session; mutations require CSRF/action header | account |
+| `POST /me/api/apps/{app_id}/trusted-addresses` | session-only | denied | `proxy.user_portal_add_trusted_address`; Browser session; mutations require CSRF/action header; only the App's accountable person | account |
+| `POST /me/api/credentials/{credential_id}/adopt` | session-only | denied | `proxy.user_portal_adopt_key`; Browser session; mutations require CSRF/action header; only the owner keeps a key nobody else could have made (`409 keep_not_provable` otherwise) | account |
+| `POST /me/api/apps/{app_id}/trusted-addresses/{entry_id}/adopt` | session-only | denied | `proxy.user_portal_adopt_trusted_address`; Browser session; mutations require CSRF/action header; only the owner keeps an address nobody else could have added (`409 keep_not_provable` otherwise) | account |
+| `POST /me/api/apps/{app_id}/trusted-addresses/{entry_id}/readd` | session-only | denied | `proxy.user_portal_readd_trusted_address`; Browser session; mutations require CSRF/action header; the App's person adds an unkept address again in one step: the old entry is removed and the same address is added as theirs (`404 app_not_found` for another person's App) | account |
+| `POST /me/api/credentials/{credential_id}/replace` | session-only | denied | `proxy.user_portal_replace_key`; Browser session; mutations require CSRF/action header; only the App's accountable person replaces a key it cannot keep | account |
+| `DELETE /me/api/apps/{app_id}/trusted-addresses/{entry_id}` | session-only | denied | `proxy.user_portal_remove_trusted_address`; Browser session; mutations require CSRF/action header; only the App's accountable person | account |
+| `POST /me/api/connection-test` | session-only | denied | `gateway.home_api.connection_test`; Browser session; mutations require CSRF/action header | account |
+| `DELETE /me/api/credentials/{credential_id}` | session-only | denied | `proxy.user_portal_revoke_key`; Browser session; mutations require CSRF/action header | account |
+| `PATCH /me/api/credentials/{credential_id}` | session-only | denied | `proxy.user_portal_rename_key`; Browser session; mutations require CSRF/action header | account |
+| `PUT /me/api/credentials/{credential_id}/privacy-permission` | session-only | denied | `proxy.user_portal_key_privacy_permission`; accountable person and own App key; mutations require CSRF/action header and recent sign-in | account |
+| `GET /me/api/credentials/{credential_id}/access` | session-only | denied | `proxy.user_portal_credential_access`; Browser session; mutations require CSRF/action header | account |
+| `POST /me/api/credentials/{credential_id}/revoke` | session-only | denied | `proxy.user_portal_revoke_key`; Browser session; mutations require CSRF/action header | account |
+| `GET /me/api/home` | session-only | denied | `gateway.home_api.home`; Browser session; mutations require CSRF/action header | account |
+| `GET /me/api/jobs` | session-only | denied | `gateway.me_media.list_jobs`; Browser session; own jobs only | account |
+| `GET /me/api/jobs/{job_id}` | session-only | denied | `gateway.me_media.job_detail`; Browser session; own jobs only | account |
+| `GET /me/api/make/jobs` | session-only | denied | `gateway.me_make.list_jobs`; Browser session; mutations require CSRF/action header | account |
+| `POST /me/api/make/jobs` | session-only | denied | `gateway.me_make.submit`; Browser session; mutations require CSRF/action header | account |
+| `GET /me/api/make/jobs/{job_id}` | session-only | denied | `gateway.me_make.get_job`; Browser session; mutations require CSRF/action header | account |
+| `POST /me/api/make/jobs/{job_id}/cancel` | session-only | denied | `gateway.me_make.cancel_job`; Browser session; mutations require CSRF/action header | account |
+| `GET /me/api/management-keys` | session-only | denied | `proxy.user_portal_list_management_keys`; Browser session; own management keys only | account |
 | `POST /me/api/management-keys` | session-only | denied | `proxy.user_portal_mint_management_key`; Browser session; mutations require CSRF/action header and recent sign-in; for yourself only; never by a key | hidden |
-| `DELETE /me/api/management-keys/{credential_id}` | session-only | denied | `proxy.user_portal_revoke_management_key`; Browser session; own management keys only; mutations require CSRF/action header | hidden |
-| `GET /me/api/mcp/connections` | session-only | denied | `gateway.mcp_oauth.connections`; Browser session; own connections only | hidden |
-| `PUT /me/api/mcp/connections/{grant_id}/privacy-permission` | session-only | denied | `gateway.mcp_oauth.privacy_permission`; own connection only; mutations require CSRF/action header and recent sign-in | hidden |
-| `POST /me/api/mcp/connections/{grant_id}/revoke` | session-only | denied | `gateway.mcp_oauth.revoke_connection`; Browser session; own connections only; mutations require CSRF/action header | hidden |
+| `DELETE /me/api/management-keys/{credential_id}` | session-only | denied | `proxy.user_portal_revoke_management_key`; Browser session; own management keys only; mutations require CSRF/action header | account |
+| `GET /me/api/mcp/connections` | session-only | denied | `gateway.mcp_oauth.connections`; Browser session; own connections only | account |
+| `PUT /me/api/mcp/connections/{grant_id}/privacy-permission` | session-only | denied | `gateway.mcp_oauth.privacy_permission`; own connection only; mutations require CSRF/action header and recent sign-in | account |
+| `POST /me/api/mcp/connections/{grant_id}/revoke` | session-only | denied | `gateway.mcp_oauth.revoke_connection`; Browser session; own connections only; mutations require CSRF/action header | account |
 | `GET /me/api/mcp/requests/{request_id}` | session-only | denied | `gateway.mcp_oauth.consent_details`; Browser session; same-browser binding cookie | hidden |
 | `POST /me/api/mcp/requests/{request_id}` | session-only | denied | `gateway.mcp_oauth.consent_decision`; Browser session; same-browser binding cookie; mutations require CSRF/action header | hidden |
-| `GET /me/api/media` | session-only | denied | `gateway.me_media.list_media`; Browser session; mutations require CSRF/action header | hidden |
-| `POST /me/api/media/remove-missing` | session-only | denied | `gateway.me_media.remove_missing_media`; Browser session; mutations require CSRF/action header | hidden |
-| `POST /me/api/media/confirm-folder` | session-only | denied | `gateway.me_media.confirm_media_folder`; Browser session; mutations require CSRF/action header | hidden |
-| `DELETE /me/api/media/{asset_id}` | session-only | denied | `gateway.me_media.delete_media`; Browser session; mutations require CSRF/action header | hidden |
-| `GET /me/api/media/{asset_id}` | session-only | denied | `gateway.me_media.media_detail`; Browser session; mutations require CSRF/action header | hidden |
-| `POST /me/api/media/{asset_id}/use-in-try` | session-only | denied | `gateway.me_media.use_in_try`; Browser session; mutations require CSRF/action header | hidden |
-| `GET /me/api/media/{asset_id}/download` | session-only | denied | `gateway.me_media.media_download`; Browser session; mutations require CSRF/action header | hidden |
-| `GET /me/api/models/catalog` | session-only | denied | `gateway.models_catalog.models_catalog`; Browser session; mutations require CSRF/action header | hidden |
-| `GET /me/api/profile/avatar` | session-only | denied | `gateway.me_avatar.get_avatar`; Browser session; mutations require CSRF/action header | hidden |
-| `PUT /me/api/profile/avatar` | session-only | denied | `gateway.me_avatar.put_avatar`; Browser session; mutations require CSRF/action header | hidden |
-| `GET /me/api/profile/avatars` | session-only | denied | `gateway.me_avatar.list_avatars`; Browser session; mutations require CSRF/action header | hidden |
-| `GET /me/api/profile/avatar/picture` | session-only | denied | `gateway.me_avatar.get_picture`; Browser session; mutations require CSRF/action header | hidden |
-| `POST /me/api/profile/avatar/default` | session-only | denied | `gateway.me_avatar.post_default`; Browser session; mutations require CSRF/action header | hidden |
-| `POST /me/api/profile/avatar/generate` | session-only | denied | `gateway.me_avatar.post_generate`; Browser session; mutations require CSRF/action header | hidden |
-| `POST /me/api/profile/avatar/generated` | session-only | denied | `gateway.me_avatar.post_generated`; Browser session; mutations require CSRF/action header | hidden |
-| `DELETE /me/api/profile/avatar/generated` | session-only | denied | `gateway.me_avatar.delete_generated`; Browser session; mutations require CSRF/action header | hidden |
-| `GET /me/api/profile/avatar/generator` | session-only | denied | `gateway.me_avatar.get_generator`; Browser session; mutations require CSRF/action header | hidden |
-| `GET /me/api/prompt-memory` | session-only | denied | `gateway.me_prompt_memory.get_prompt_memory`; Browser session; mutations require CSRF/action header | hidden |
-| `PUT /me/api/prompt-memory` | session-only | denied | `gateway.me_prompt_memory.put_prompt_memory`; Browser session; mutations require CSRF/action header | hidden |
-| `GET /me/api/retention` | session-only | denied | `gateway.request_history_api.get_my_retention`; Browser session; mutations require CSRF/action header | hidden |
-| `PUT /me/api/retention` | session-only | denied | `gateway.request_history_api.put_my_retention`; Browser session; mutations require CSRF/action header | hidden |
-| `POST /me/api/retention/notice-seen` | session-only | denied | `gateway.request_history_api.dismiss_request_history_notice`; Browser session; mutations require CSRF/action header | hidden |
-| `DELETE /me/api/prompt-memory/prompts` | session-only | denied | `gateway.me_prompt_memory.delete_prompt_memory`; Browser session; mutations require CSRF/action header | hidden |
-| `GET /me/api/receipts/{request_id}` | session-only | denied | `proxy.user_portal_receipt_detail`; Browser session; mutations require CSRF/action header | hidden |
+| `GET /me/api/media` | session-only | denied | `gateway.me_media.list_media`; Browser session; mutations require CSRF/action header | account |
+| `POST /me/api/media/remove-missing` | session-only | denied | `gateway.me_media.remove_missing_media`; Browser session; mutations require CSRF/action header | account |
+| `POST /me/api/media/confirm-folder` | session-only | denied | `gateway.me_media.confirm_media_folder`; Browser session; mutations require CSRF/action header | account |
+| `DELETE /me/api/media/{asset_id}` | session-only | denied | `gateway.me_media.delete_media`; Browser session; mutations require CSRF/action header | account |
+| `GET /me/api/media/{asset_id}` | session-only | denied | `gateway.me_media.media_detail`; Browser session; mutations require CSRF/action header | account |
+| `POST /me/api/media/{asset_id}/use-in-try` | session-only | denied | `gateway.me_media.use_in_try`; Browser session; mutations require CSRF/action header | account |
+| `GET /me/api/media/{asset_id}/download` | session-only | denied | `gateway.me_media.media_download`; Browser session; mutations require CSRF/action header | account |
+| `GET /me/api/models/catalog` | session-only | denied | `gateway.models_catalog.models_catalog`; Browser session; mutations require CSRF/action header | account |
+| `GET /me/api/profile/avatar` | session-only | denied | `gateway.me_avatar.get_avatar`; Browser session; mutations require CSRF/action header | account |
+| `PUT /me/api/profile/avatar` | session-only | denied | `gateway.me_avatar.put_avatar`; Browser session; mutations require CSRF/action header | account |
+| `GET /me/api/profile/avatars` | session-only | denied | `gateway.me_avatar.list_avatars`; Browser session; mutations require CSRF/action header | account |
+| `GET /me/api/profile/avatar/picture` | session-only | denied | `gateway.me_avatar.get_picture`; Browser session; mutations require CSRF/action header | account |
+| `POST /me/api/profile/avatar/default` | session-only | denied | `gateway.me_avatar.post_default`; Browser session; mutations require CSRF/action header | account |
+| `POST /me/api/profile/avatar/generate` | session-only | denied | `gateway.me_avatar.post_generate`; Browser session; mutations require CSRF/action header | account |
+| `POST /me/api/profile/avatar/generated` | session-only | denied | `gateway.me_avatar.post_generated`; Browser session; mutations require CSRF/action header | account |
+| `DELETE /me/api/profile/avatar/generated` | session-only | denied | `gateway.me_avatar.delete_generated`; Browser session; mutations require CSRF/action header | account |
+| `GET /me/api/profile/avatar/generator` | session-only | denied | `gateway.me_avatar.get_generator`; Browser session; mutations require CSRF/action header | account |
+| `GET /me/api/prompt-memory` | session-only | denied | `gateway.me_prompt_memory.get_prompt_memory`; Browser session; mutations require CSRF/action header | account |
+| `PUT /me/api/prompt-memory` | session-only | denied | `gateway.me_prompt_memory.put_prompt_memory`; Browser session; mutations require CSRF/action header | account |
+| `GET /me/api/retention` | session-only | denied | `gateway.request_history_api.get_my_retention`; Browser session; mutations require CSRF/action header | account |
+| `PUT /me/api/retention` | session-only | denied | `gateway.request_history_api.put_my_retention`; Browser session; mutations require CSRF/action header | account |
+| `POST /me/api/retention/notice-seen` | session-only | denied | `gateway.request_history_api.dismiss_request_history_notice`; Browser session; mutations require CSRF/action header | account |
+| `DELETE /me/api/prompt-memory/prompts` | session-only | denied | `gateway.me_prompt_memory.delete_prompt_memory`; Browser session; mutations require CSRF/action header | account |
+| `GET /me/api/receipts/{request_id}` | session-only | denied | `proxy.user_portal_receipt_detail`; Browser session; mutations require CSRF/action header | account |
 | `GET /me/api/session` | session-view | no owner authority | `proxy.user_portal_session`; Optional browser session; returns unauthenticated view without cookie | hidden |
 | `GET /me/api/session/end-token` | session-view | no owner authority | `proxy.user_portal_session_end_token`; Optional browser session; returns only its CSRF token and display name | hidden |
-| `GET /me/api/status` | session-only | denied | `gateway.home_api.member_status`; Browser session; mutations require CSRF/action header | hidden |
+| `GET /me/api/status` | session-only | denied | `gateway.home_api.member_status`; Browser session; mutations require CSRF/action header | account |
 | `POST /me/api/try-key` | session-only | denied | `proxy.user_portal_try_key`; Browser session; mutations require CSRF/action header | hidden |
-| `GET /me/api/usage/summary` | session-only | denied | `gateway.me_media.usage_summary`; Browser session; mutations require CSRF/action header | hidden |
-| `GET /me/api/workflows` | session-only | denied | `gateway.workflows_catalog.workflows_catalog`; Browser session; mutations require CSRF/action header | hidden |
+| `GET /me/api/usage/summary` | session-only | denied | `gateway.me_media.usage_summary`; Browser session; mutations require CSRF/action header | account |
+| `GET /me/api/workflows` | session-only | denied | `gateway.workflows_catalog.workflows_catalog`; Browser session; mutations require CSRF/action header | account |
 | `GET /setup/api/state` | browser/public | no owner authority | `gateway.setup_api.setup_state`; Browser redirect, sign-in, or first-run guard; no admin bearer contract | hidden |
 | `GET /setup/console` | browser/public | no owner authority | `proxy.setup_console`; Browser redirect, sign-in, or first-run guard; no admin bearer contract | hidden |
 | `POST /setup/claim` | browser/public | no owner authority | `proxy.setup_claim_admin_key`; Browser redirect, sign-in, or first-run guard; no admin bearer contract | hidden |
@@ -586,7 +611,7 @@ For Usage, the broader selector is `person`.
 `scope=everyone` alone does not expand Usage.
 Ordinary members cannot use `person` selectors.
 Both Jobs endpoints remain own-jobs-only for owners too.
-These routes require a browser session. An owner key does not replace that session.
+These routes take a management key or a browser session. An automation key belongs to no person and is refused.
 
 ## Refresh the OpenAPI snapshot
 
@@ -599,6 +624,15 @@ preserve the existing key order, and use two-space indentation with one final
 newline. Verify the resulting JSON equals the captured schema. The generator verifies
 the registered-route inventory and guide before capture; it does not add routes
 or decide their authorization.
+
+## Recorded run with a management key
+
+On 2026-12-22 Restish 2.3.0 followed this guide against a running gateway, with the
+management key of a member who has no admin role. It found all 58 account commands.
+`account-get-activity`, `account-get-usage-summary` and `account-get-retention`
+answered; `account-post-apps`, `account-patch-apps-app-id` and
+`account-delete-apps-app-id` made, renamed and deleted an app. An owner command
+answered `403 admin_forbidden` (exit 4).
 
 ## Recorded Restish fixture run
 

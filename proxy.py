@@ -39206,7 +39206,9 @@ def _gateway_openapi() -> dict[str, Any]:
         declared_intents=declared_intents,
     )
     from gateway.owner_openapi import augment_owner_openapi
+    from gateway.account_openapi import augment_account_openapi
     augment_owner_openapi(schema, app.routes)
+    augment_account_openapi(schema, app.routes)
     augment_app_key_openapi(schema)
     operation_security.augment_schemes(schema, cookie_name=ADMIN_AUTH.cookie.name)
     operation_security.augment_signed_links(schema)

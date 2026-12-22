@@ -229,7 +229,9 @@ def test_the_openapi_document_is_unchanged(monkeypatch) -> None:
         # descriptions say so; nothing else moved. Before, 44566ff02e87216d8ff957b43929b710ea3ae67bde74f2aa3efdbfde51d7ca6d.
         # Re-captured 2026-12-22: two operations are new, GET .../requests/{record_id}/recording and POST .../run-again;
         # nothing else moved. Before, 05d4d06da9ee80c1fec0b1b703e5b352bd9e2fb1c32c45b529ba6d0341b8d51d.
-        assert route_graph.openapi_digest(proxy.app) == "499dbfc7ca177616426a37e4c782578155b6286384ddfa49b96466c67a25424e"
+        # Re-captured 2026-12-22: the 58 /me/api operations a management key reaches are described, with the ManagementKey
+        # scheme; no operation that was there moved. Before, 499dbfc7ca177616426a37e4c782578155b6286384ddfa49b96466c67a25424e.
+        assert route_graph.openapi_digest(proxy.app) == "c557e676c1cf8564a93c52f394f198d4565a88042e2f9d513442177e5a373db0"
     # Re-captured 2026-12-11: the frozen digest moved from a8de91f3... to 1c0ca46d... in commit 37c671b1f, which changed the
     # Ideogram 4.6 width and height help text that this document publishes. The reduced-set assertion above is unchanged.
     # Re-captured 2026-12-11: the frozen digest moved from 1c0ca46d... to 73202a89... in commit 491cbcb82, which makes the
@@ -243,6 +245,7 @@ def test_the_openapi_document_is_unchanged(monkeypatch) -> None:
     # the combined limit in 19 words, not 38. (Commit 5a8798065 moved it from ddd9883a... to a64b4e09... with no comment here.)
     # Re-captured 2026-12-18: 09d39711... to 2b6ebae1... because ACE Flash publishes its score preview inputs (the headless
     # fixture already held them), then to 0bd2e66a... because GET /gateway/v1/receipts gains the input_kind and model filters.
-    # Re-captured 2026-12-22: 6f22e2a4... to 17c3c2b8... for the same two request history operations.
+    # Re-captured 2026-12-22: 6f22e2a4... to 17c3c2b8... for the same two request history operations, then to 2081f761...
+    # for the 58 /me/api operations above.
     proxy.app.openapi_schema = None
     assert route_graph.openapi_digest(proxy.app) == _frozen()["openapi_sha256"]

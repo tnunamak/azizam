@@ -768,7 +768,9 @@ def test_the_owner_openapi_document_gives_the_command_line_both_rename_commands(
         # Both renames are admin-level: the owner or an admin may rename, and the rank rule keeps an admin off a higher role.
         assert op["security"] == [{"OwnerBearer": []}, {"BrowserSession": []}]
         assert op["tags"] == ["apps and keys", "Owner and admins"]
-    assert not any(path.startswith("/me/api/") for path in schema["paths"]), "a person's own routes stay out of the owner document"
+    mine = [schema["paths"][path]["patch"] for path in ("/me/api/apps/{app_id}", "/me/api/credentials/{credential_id}")]
+    assert [op["operationId"].replace("_", "-") for op in mine] == [
+        "account-patch-apps-app-id", "account-patch-credentials-credential-id"]
 
 
 # -- review round: one comparison key, names with nothing visible, audit inside the write --------------------------
