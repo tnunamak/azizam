@@ -125,7 +125,7 @@ from gateway import (
 )
 from gateway import secret_store, runtime_secrets, projection
 from gateway import directory_index, loop_watchdog, request_connections, run_slots, video_extend
-from gateway import request_history, request_history_api, request_history_capture, request_history_slot
+from gateway import held_recordings, request_history, request_history_api, request_history_capture, request_history_slot
 from gateway.http_tls import tls_context
 from gateway import asset_claims, asset_types, declared_job_files, declared_operation_job, domain_rows, policy_protocol, media_delivery, media_job_intents, media_fetch, media_metadata, provenance
 from gateway import ownership, video_subject, thumbnails, output_availability
@@ -5912,7 +5912,112 @@ async def _dispatch_selected_stt_route(
     operation: str,
 ) -> Response:
     """Dispatch one STT request; the failure of its final answer, if it failed, is reported here, once."""
-    return _stt_conclude(await _dispatch_stt_attempts(request, auth_context, operation=operation))
+    response = await _dispatch_stt_attempts(request, auth_context, operation=operation)
+    slot = request_history_slot.current()
+    if slot is not None and slot.recording is not None:
+        if getattr(response, "stt_outcome", None) is None:
+            # Another engine served the request after an attempt failed. (A native stream that fails keeps its own.)
+            await asyncio.to_thread(held_recordings.discard, slot.recording)
+            slot.recording = None
+        else:
+            _stt_say_recording_kept(response, slot.recording)
+    return _stt_conclude(response)
+
+
+def _stt_say_recording_kept(response: Response, held: held_recordings.Held) -> None:
+    """An app shows its user the error's message, so the message says that the recording is not lost and where it is."""
+    try:
+        message = str(json.loads(response.body)["error"]["message"]).rstrip()
+    except (ValueError, TypeError, KeyError):
+        return
+    until = time.strftime("%B %-d", time.localtime(held.until))
+    _with_error_fields(response, {
+        "message": f"{message} The recording is kept in your Azizam history until {until}, and you can run it again there.",
+        "recording_kept_until": held.until})
+
+
+def _stt_hold_recording(slot: request_history_slot.Slot | None, auth_context: AuthContext, receipt: RouteReceipt, *,
+                        cause: str | None, operation: str, fields: Sequence[tuple[str, str]],
+                        uploads: Sequence[tuple[str, UploadFile]]) -> None:
+    """Keep the upload of an attempt that failed, for the history record this request will get, if it gets one.
+
+    A later attempt's recording takes the place of an earlier one's: it is the same upload, and the last receipt is the
+    one that says how the request ended."""
+    person_id, decision = _auth_person_id(auth_context), slot.keeping() if slot is not None else None
+    if slot is None or decision is None or not person_id or len(uploads) != 1 or not stt_failure.keeps_recording(cause):
+        return
+    upload = uploads[0][1]
+    held = held_recordings.stage(
+        stt_chunking.source_path(upload), person_id=person_id, filename=upload.filename or "recording",
+        media_type=upload.content_type or "application/octet-stream", operation=operation,
+        fields=[(name, value) for name, value in fields if not request_history.is_credential_name(name)],
+        receipt_id=receipt.request_id, media_path=slot.media_path or media_jobs.DB_PATH, kept_until=decision.kept_until)
+    if held is not None:
+        if slot.recording is not None:
+            held_recordings.discard(slot.recording)
+        slot.recording = held
+
+
+async def _stt_receive_refused_recording(
+    request: Request, auth_context: AuthContext, response: Response, execution: stt_chunking.SttExecutionConfig, *,
+    operation: str,
+) -> None:
+    """No engine could take the request, so nothing has read the upload yet: receive it, and keep it for Run again."""
+    slot, outcome = request_history_slot.current(), getattr(response, "stt_outcome", None)
+    if (slot is None or slot.keeping() is None or outcome is None or not _auth_person_id(auth_context)
+            or not stt_failure.keeps_recording(outcome[1].cause)):
+        return
+    receipt, cleanup = outcome[0], stt_chunking.SttCleanupOwner()
+    try:
+        lease = stt_chunking.GLOBAL_STT_RESOURCE_GATE.acquire(request_id=receipt.request_id, config=execution)
+        cleanup.add("capacity_lease", lease.release)
+        lease.workspace = workspace = stt_chunking.create_request_workspace(execution)
+        cleanup.add("request_workspace", lambda: stt_chunking.remove_request_workspace(workspace))
+        parsed = await stt_chunking.parse_bounded_multipart(
+            request, execution, workspace=workspace, cleanup=cleanup, deadline_at=time.monotonic() + execution.deadline_seconds)
+        cleanup.add("multipart_form", parsed.close_form)
+        fields, uploads = stt_chunking.upload_file_parts(parsed.form)
+        await asyncio.to_thread(_stt_hold_recording, slot, auth_context, receipt, cause=outcome[1].cause,
+                                operation=operation, fields=fields, uploads=uploads)
+    except Exception as error:  # noqa: BLE001 - the request already failed for its own reason, which the answer keeps
+        print(f"[stt] recording of {receipt.request_id} not kept: {type(error).__name__}", flush=True)
+    finally:
+        await cleanup.aclose()
+
+
+async def _run_recording_again(request: Request, held: held_recordings.Held) -> Response:
+    """Send a kept recording as a new request of the person who asks, through the same route, checks and history as any."""
+    auth_context = request.scope.get("auth_context")
+    if not isinstance(auth_context, AuthContext):
+        def signed_in() -> Any:
+            session = _person_session_from_request(request)
+            if session is None:
+                return None
+            app_id = admin_store.ensure_session_app_for_user(
+                str(session.subject), name=admin_store.SESSION_APP_NAME, path=ADMIN_STORE.path)["id"]
+            return runtime_identity_for_session_app(str(app_id), str(session.subject), path=ADMIN_STORE.path)
+
+        identity = await asyncio.to_thread(signed_in)
+        if identity is None or identity.denial:
+            return access_error(identity.denial if identity is not None else "key_required")
+        auth_context = AuthContext(identity=identity)
+
+    async def own_request(scope: Any, receive: Any, send: Any) -> None:
+        scope.setdefault("state", {})[request_history_capture.OWN_REQUEST_STATE_KEY] = True
+        await app(scope, receive, send)
+
+    fields: dict[str, list[str]] = {}
+    for name, value in held.fields:
+        if name != "stream":  # the answer here is one JSON body
+            fields.setdefault(name, []).append(value)
+    client = request.client
+    transport = httpx.ASGITransport(app=own_request, client=(client.host, client.port) if client else None)  # type: ignore[arg-type]
+    with _identity_handoff(auth_context) as headers, held.audio.open("rb") as audio:
+        async with httpx.AsyncClient(transport=transport, base_url="http://gateway.internal", timeout=None) as inner:
+            reply = await inner.post(f"/v1/audio/{held.operation}", data=fields, headers=headers,
+                                     files={"file": (held.filename, audio, held.media_type)})
+    return Response(reply.content, status_code=reply.status_code,
+                    media_type=client_errors.safe_content_type(reply.headers.get("content-type")))
 
 
 def _stt_not_ready_cause(response: Response) -> str:
@@ -6001,6 +6106,7 @@ async def _dispatch_stt_attempts(
     notes: list[str] = list(skipped_notes)
     for note in notes:
         receipt.add_fallback_reason(note)
+    upload_read = False
     deadline_at = started_at + execution.deadline_seconds
     try:
         if replay is not None:
@@ -6018,9 +6124,12 @@ async def _dispatch_stt_attempts(
                 resource_class=domain_rows.AUDIO, receipt=receipt,
             )
             if admission is not None:
-                return await _stt_terminal_response(
+                refused = await _stt_terminal_response(
                     admission, receipt, status="rejected", reason="resource_admission_denied",
                     cause="engine_not_admitted", stage="send", retryable=_stt_refusal_retryable(admission))
+                if not upload_read:
+                    await _stt_receive_refused_recording(request, auth_context, refused, execution, operation=operation)
+                return refused
             try:
                 not_ready = None if model_unpeeked else await stt_chunking.await_with_cancellation(
                     _ensure_speech_service_ready(execution.service_id, label="STT engine"), deadline_at=deadline_at)
@@ -6030,6 +6139,7 @@ async def _dispatch_stt_attempts(
                         _stt_error("STT request deadline exceeded.", status_code=504, code="stt_request_deadline"), notes),
                     receipt, status="timed_out", reason="deadline_exceeded", cause="deadline", stage="send")
             if not_ready is None:
+                upload_read = True
                 response = await proxy_stt_request(
                     body.request() if body is not None else request,
                     auth_context,
@@ -6097,6 +6207,8 @@ async def _dispatch_stt_attempts(
                 receipt.add_fallback_reason(earlier)
             print(f"[proxy] STT fallback {note}", flush=True)
             engine_id, model_override = next_engine, next_engine
+        if not upload_read:
+            await _stt_receive_refused_recording(request, auth_context, response, execution, operation=operation)
     finally:
         try:
             if body is not None:
@@ -6530,6 +6642,19 @@ async def _stt_attempt(
     cancellation_signalled = False
     cleanup_deferred = False  # a streamed response closes cleanup when its body ends
     refused: tuple[str, str] | None = None  # (status, reason) the receipt closes as for a refusal before any piece went out
+    history = request_history_slot.current()
+    received: tuple[list[tuple[str, str]], list[tuple[str, UploadFile]]] | None = None  # the upload as the caller sent it
+
+    async def hold_recording(cause: str | None) -> None:
+        """Before the workspace is removed: a failed attempt's upload is kept for Run again."""
+        if received is None:
+            return
+        try:
+            await asyncio.to_thread(_stt_hold_recording, history, auth_context, receipt, cause=cause, operation=operation,
+                                    fields=received[0], uploads=received[1])
+        except BaseException:  # above all a cancellation: the caller's own cleanup comes after this and would not run
+            await cleanup.aclose()
+            raise
 
     def signal_cancellation() -> None:
         nonlocal cancellation_signalled
@@ -6538,7 +6663,7 @@ async def _stt_attempt(
             cancellation_registry().signal(receipt.request_id)
 
     async def execute() -> Response:
-        nonlocal execution, cleanup_deferred, started_at, refused
+        nonlocal execution, cleanup_deferred, started_at, refused, received
         try:
             if "multipart/form-data" not in request.headers.get("content-type", ""):
                 return _stt_fail(receipt, site, openai_error_response(
@@ -6568,6 +6693,7 @@ async def _stt_attempt(
             if not uploads:
                 return _stt_fail(receipt, site, openai_error_response(
                     "No file part in the request.", status_code=400, param="file", code="missing_file"), cause="upload_rejected")
+            received = (fields, uploads)
 
             requested_model = model_override or str(parsed.form.get("model", domain_rows.route_request_default("/v1/audio/transcriptions", "model")))
             model_resolution = resolve_model_for_operation(operation, requested_model)
@@ -6783,6 +6909,8 @@ async def _stt_attempt(
                     except Exception as error:
                         failed = stt_failure.classify(error, site, stage="read")
                     finally:
+                        if failed is not None:
+                            await hold_recording(failed.cause)
                         await cleanup.aclose()
                     if failed is None and cleanup.failed:
                         site.at("cleanup")
@@ -6849,8 +6977,13 @@ async def _stt_attempt(
             return response
         finally:
             if not cleanup_deferred:
-                if sys.exc_info()[0] is None:
+                error = sys.exc_info()[1]
+                if error is None:
                     site.at("cleanup")  # a failure in flight keeps the stage it happened in
+                    await hold_recording(((receipt.metadata.get("stt") or {}).get("failure") or {}).get("cause"))
+                elif isinstance(error, Exception) and not isinstance(error, (
+                        ClientDisconnect, stt_chunking.SttCancelled, stt_chunking.MultiPartException, ModelCompatibilityError)):
+                    await hold_recording(stt_failure.describe(error).cause)
                 await cleanup.aclose()
                 # A cleanup that fails after the request's own failure was named is only logged (as the cleanup itself
                 # already did): the first cause is the one the answer, the receipt and the journal keep.
@@ -17146,6 +17279,7 @@ app.include_router(
         mutation_validator=lambda request, session: _require_user_action_header(request, session),
         admin_path=lambda: ADMIN_STORE.path,
         media_path=lambda: media_jobs.DB_PATH,
+        run_recording_again=_run_recording_again,
     )
 )
 

@@ -798,9 +798,13 @@ it("shows the owner which request a moved attempt went to", async () => {
   expect(sheet.getByText("It moved to request req_next9.")).toBeVisible();
 });
 
-it("does not claim the recording was not kept when the server sent a kept record", async () => {
-  const sheet = await openFailedTranscription({ failure: { cause: "engine_refused", person: PERSON }, kept: { until: "2026-12-02T00:00:00Z" } });
+it("says that the recording is in the person's History, and no longer once its time has ended", async () => {
+  const sheet = await openFailedTranscription({ failure: { cause: "engine_refused", person: PERSON }, kept: { until_ms: Date.now() + 86_400_000 } });
   expect(sheet.queryByText(/not kept/)).toBeNull();
+  expect(sheet.getByText(/The recording is in the person’s History until .* They can run it again there\./)).toBeVisible();
+  cleanup();
+  const ended = await openFailedTranscription({ failure: { cause: "engine_refused", person: PERSON }, kept: { until_ms: Date.now() - 1 } });
+  expect(ended.getByText(/Its time there has ended/)).toBeVisible();
 });
 
 it.each([null, "held", 7])("still says the recording was not kept when the server's kept record is not a record (%s)", async (kept) => {

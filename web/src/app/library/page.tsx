@@ -708,6 +708,7 @@ function AudioTile({
   duration,
   sizeBytes,
   visible,
+  named,
 }: {
   assetId: string;
   src: string;
@@ -715,6 +716,8 @@ function AudioTile({
   duration?: number | null;
   sizeBytes?: number | null;
   visible: boolean;
+  /** The tile shows the sound's name over this. */
+  named: boolean;
 }) {
   const audioRef = useRef<HTMLAudioElement>(null);
   const renewedSrc = useRef<string | null>(null);
@@ -756,6 +759,8 @@ function AudioTile({
         src={src}
         sizeBytes={sizeBytes}
         visible={visible}
+        // On a phone a name and the play control fill the tile, and the control has a sound mark of its own.
+        drawingClassName={named ? "max-sm:hidden" : undefined}
         status={errorText || buffering ? <span role="status">{errorText || "Loading audio…"}</span> : null}
       />
       <audio
@@ -1588,6 +1593,7 @@ const AssetTile = memo(function AssetTile({
             duration={asset.duration_s}
             sizeBytes={asset.size_bytes}
             visible={visible}
+            named={sound !== null}
           />
         ) : (
           <Preview

@@ -60,13 +60,14 @@ class Catalog:
     retry_advice: str
     moved_on: str
     transient_causes: frozenset[str]
+    recording_not_kept_causes: frozenset[str]
 
 
 def _load(path: Path = _CAUSES_PATH) -> Catalog:
     document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     if document.get("schema_version") != 1:
         raise ValueError(f"{path.name}: schema_version must be 1")
-    unknown_top = set(document) - {"schema_version", "memory_stop_avg10", "memory_resume_avg10", "memory_floor_percent", "retry_advice", "moved_on", "transient_causes", "causes"}
+    unknown_top = set(document) - {"schema_version", "memory_stop_avg10", "memory_resume_avg10", "memory_floor_percent", "retry_advice", "moved_on", "transient_causes", "recording_not_kept_causes", "causes"}
     if unknown_top:
         raise ValueError(f"{path.name}: unknown key {sorted(unknown_top)[0]!r}")
     stop = document.get("memory_stop_avg10")
@@ -87,6 +88,9 @@ def _load(path: Path = _CAUSES_PATH) -> Catalog:
     transient = document.get("transient_causes")
     if not isinstance(transient, list) or not all(isinstance(name, str) and name in CAUSES for name in transient):
         raise ValueError(f"{path.name}: transient_causes must list known causes")
+    not_kept = document.get("recording_not_kept_causes")
+    if not isinstance(not_kept, list) or not all(isinstance(name, str) and name in CAUSES for name in not_kept):
+        raise ValueError(f"{path.name}: recording_not_kept_causes must list known causes")
     rows = document.get("causes")
     if not isinstance(rows, dict):
         raise ValueError(f"{path.name}: causes must be a mapping")
@@ -106,7 +110,8 @@ def _load(path: Path = _CAUSES_PATH) -> Catalog:
             if not isinstance(row[key], str) or not row[key].strip():
                 raise ValueError(f"{path.name}: {name}.{key} must be a sentence")
         loaded[name] = CauseRow(row["retryable"], row["person"].strip(), row["owner"].strip())
-    return Catalog(loaded, float(stop), float(resume), float(floor), advice.strip(), moved_on.strip(), frozenset(transient))
+    return Catalog(loaded, float(stop), float(resume), float(floor), advice.strip(), moved_on.strip(), frozenset(transient),
+                   frozenset(not_kept))
 
 
 _CATALOG = _load()
@@ -124,6 +129,11 @@ def owner_sentence(cause: str) -> str:
 
 def default_retryable(cause: str) -> bool:
     return _ROWS[cause].retryable
+
+
+def keeps_recording(cause: str | None) -> bool:
+    """Whether a request that failed for ``cause`` keeps its recording, so the person can run it again."""
+    return cause in CAUSES and cause not in _CATALOG.recording_not_kept_causes
 
 
 def advice_sentence(cause: str, retryable: bool) -> str | None:
@@ -642,9 +652,7 @@ def reader_facts(stt: Mapping[str, Any], *, owner: bool) -> dict[str, Any]:
     owner also gets the owner's sentence, the stage, the piece, whether sending again can work, and the detail. An old
     receipt takes today's wording because the receipt stores no sentence.
 
-    Slice 3 note: nothing keeps a failed recording yet, so no ``kept`` fact is sent to either reader, and the request
-    page says "not kept" whenever it receives none. When a recording is held, slice 3 must project a validated ``kept``
-    ({until} or {reason_not_kept}) to both audiences here, and the page must render it in place of that line.
+    ``kept`` says that the recording was put in the person's request history, and until when. Without it, it was not kept.
     """
     facts = sanitize_receipt_facts(stt)
     failure = facts.get("failure")
@@ -663,6 +671,8 @@ def reader_facts(stt: Mapping[str, Any], *, owner: bool) -> dict[str, Any]:
     position = position_sentence(facts)
     if position:
         out["position"] = position
+    if "kept" in facts:
+        out["kept"] = facts["kept"]
     if owner:
         out["failure"].update({**failure, "owner": owner_sentence(failure["cause"]), "where": where_sentence(failure)})
         sent_again = facts.get("progress", {}).get("retries")
@@ -702,6 +712,9 @@ def sanitize_receipt_facts(stt: Mapping[str, Any]) -> dict[str, Any]:
         if all(value is None or (type(value) is int and value >= 1) for value in (piece, pieces)):
             out["failure"] = {"cause": failure["cause"], "stage": failure["stage"], "piece": piece, "pieces": pieces,
                               "retryable": failure["retryable"], "detail": safe_detail(failure.get("detail") if isinstance(failure.get("detail"), Mapping) else None)}
+    kept = stt.get("kept")
+    if isinstance(kept, Mapping) and _count(kept.get("until_ms")):
+        out["kept"] = {"until_ms": kept["until_ms"]}
     for link in ("fallback_from", "fallback_to"):
         if isinstance(stt.get(link), str) and REQUEST_ID.fullmatch(stt[link]):
             out[link] = stt[link]

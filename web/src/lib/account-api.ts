@@ -430,6 +430,14 @@ export const accountApi = {
     accountRequest<RequestHistoryRecord>(
       `/gateway/v1/requests/${encodeURIComponent(recordId)}`,
     ),
+  /** Transcribes a kept recording again, as a new request. The answer has no `text` when the app asked for another format. */
+  runRecordingAgain: (recordId: string) =>
+    accountRequest<{ text?: string } | null>(
+      `/gateway/v1/requests/${encodeURIComponent(recordId)}/run-again`,
+      { method: "POST" },
+    ),
+  recordingUrl: (recordId: string) =>
+    `/gateway/v1/requests/${encodeURIComponent(recordId)}/recording`,
   deleteRequestHistoryRecord: (recordId: string) =>
     accountRequest(`/gateway/v1/requests/${encodeURIComponent(recordId)}`, {
       method: "DELETE",

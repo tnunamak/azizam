@@ -1,6 +1,6 @@
 # Long transcriptions: say why they failed, and never lose the audio
 
-Status: DESIGN, not built. Owner: thread 1f333961 (owns the long-audio STT seam).
+Status: slices 0 to 2, 5 (memory) and, since 2026-12-22, 3 and 4 are built. Owner: thread 1f333961 (owns the long-audio STT seam).
 Trigger: The owner's 17.5-minute OpenWhispr dictation on 2026-12-01 (request
 `req_d5bb3ba1301d4a44a0a3eb4e77a35163`) failed after 3.4 s. Nothing said why,
 and the audio was gone 3 s later. The owner recovered the first 8:47 from a memory
@@ -290,6 +290,16 @@ saved the 17.5-minute dictation if its cause was transient.
 (section 4.5) before the retry, bounded by the deadline.
 
 ### 4.3 Keep the recording when the server fails (the failure hold)
+
+**As built (2026-12-22), smaller than the text below.** There is no new retention kind, table or setting. The recording is
+an attachment of the request's own history record (`gateway/held_recordings.py`): a hard link to the upload in
+`data/held-recordings/<record id>`, made before the request's workspace is removed. The history decision decides about it,
+the record's reader check guards it, and it goes when the record goes: deleted, expired, erased or tightened. Its own
+period (7 days) and limits (2 GB a person, 10 GB in all) are data in `registry/retention.yml`; the causes that keep nothing
+are data in `registry/stt_failure_causes.yml`. An engine that is down before the upload is read keeps it too: the upload is
+received for that purpose. Not kept: a request the client cancelled or gave up on (history keeps no record of it), a request
+with no person, and one with more than one file. Run again is `POST /gateway/v1/requests/{record_id}/run-again`, and the
+recording can be downloaded from `.../recording`.
 
 When a run ends with a cause whose row says "keep the audio", Azizam moves
 the already-spooled upload into a **failure hold** instead of deleting it.

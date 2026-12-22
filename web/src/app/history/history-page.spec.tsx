@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   receiptRetention: vi.fn(),
   libraryItemForRequest: vi.fn(),
   deleteRequestHistoryRecord: vi.fn(),
+  runRecordingAgain: vi.fn(),
   deleteAllRequestHistory: vi.fn(),
   toast: { success: vi.fn(), error: vi.fn() },
 }));
@@ -33,6 +34,8 @@ vi.mock("@/lib/account-api", () => ({
     receiptRetention: mocks.receiptRetention,
     libraryItemForRequest: mocks.libraryItemForRequest,
     deleteRequestHistoryRecord: mocks.deleteRequestHistoryRecord,
+    runRecordingAgain: mocks.runRecordingAgain,
+    recordingUrl: (id: string) => `/recording/${id}`,
     deleteAllRequestHistory: mocks.deleteAllRequestHistory,
   },
 }));
@@ -501,6 +504,50 @@ describe("deleting", () => {
     const dialog = await screen.findByRole("dialog");
     await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(mocks.deleteRequestHistoryRecord).not.toHaveBeenCalled();
+  });
+
+  describe("the recording of a transcription that failed", () => {
+    const failed = (recording: unknown) =>
+      recordBody({
+        parts: { accepted: { headers: {}, body: { model: "whisper-1", files: [] } } },
+        summary: { route: "/v1/audio/transcriptions", model: "whisper-1", status: 502 },
+        recording,
+      });
+    const kept = { bytes: 17_000_000, kept_until: NOW + 7 * 86_400, filename: "dictation.webm" };
+    const open = async (record: unknown) => {
+      mocks.requestHistoryPage.mockResolvedValue({ requests: [item("a", "whisper-1")], next_cursor: null });
+      mocks.requestHistoryRecord.mockResolvedValue(record);
+      renderPage();
+      await userEvent.click(await screen.findByRole("button", { name: /whisper-1/ }));
+      return within(await screen.findByRole("dialog"));
+    };
+
+    it("can be run again and downloaded, and shows the new transcript", async () => {
+      mocks.runRecordingAgain.mockResolvedValue({ text: "the words I said" });
+      const sheet = await open(failed(kept));
+      expect(await sheet.findByText(/Azizam kept the recording \(16 MB\) until/)).toBeVisible();
+      const link = sheet.getByRole("link", { name: "Download recording" });
+      expect(link).toHaveAttribute("href", "/recording/a");
+      expect(link).toHaveAttribute("download", "dictation.webm");
+      await userEvent.click(sheet.getByRole("button", { name: "Run again" }));
+      expect(await sheet.findByText("the words I said")).toBeVisible();
+      expect(mocks.runRecordingAgain).toHaveBeenCalledWith("a");
+      expect(sheet.queryByRole("button", { name: "Run again" })).toBeNull();
+    });
+
+    it("says why a second run failed and keeps the offer", async () => {
+      mocks.runRecordingAgain.mockRejectedValue(new Error("STT backend is unavailable."));
+      const sheet = await open(failed(kept));
+      await userEvent.click(await sheet.findByRole("button", { name: "Run again" }));
+      expect(await sheet.findByRole("alert")).toHaveTextContent("STT backend is unavailable. The recording is still kept.");
+      expect(sheet.getByRole("button", { name: "Run again" })).toBeEnabled();
+    });
+
+    it("is not offered when no recording is kept", async () => {
+      const sheet = await open(failed(null));
+      await sheet.findByText("Delete this request");
+      expect(sheet.queryByRole("button", { name: "Run again" })).toBeNull();
+    });
   });
 
   it("deletes all history after a confirm that says what goes, and shows the empty state", async () => {

@@ -29,7 +29,7 @@ from typing import Any
 
 from starlette.responses import JSONResponse
 
-from gateway import media_jobs, receipt_store, request_history, request_history_slot, retention, run_tag
+from gateway import held_recordings, media_jobs, receipt_store, request_history, request_history_slot, retention, run_tag
 from gateway.extensions import ExtensionError, multipart_extensions
 
 log = logging.getLogger("gateway.request_history")
@@ -46,6 +46,8 @@ CAPTURED_METHODS = frozenset({"POST", "PUT", "PATCH"})
 PROMPTS_HEADER = "x-azizam-prompts"
 #: proxy.py's handoff header for an in-process protocol loopback. The outer request is the one the caller made.
 INTERNAL_HEADER = "x-azizam-internal-identity"
+#: Set in the state of an in-process call that is a request of its own (Run again), so it gets its own record.
+OWN_REQUEST_STATE_KEY = "request_history_own_request"
 #: The request state key the handler's authentication writes its AuthContext to.
 IDENTITY_STATE_KEY = "request_history_identity"
 #: The request state key a route writes what it ran to (``request_history.run_facts``): its workflow id and display
@@ -246,7 +248,7 @@ class RequestHistoryMiddleware:
             await self.app(scope, receive, send)
             return
         headers = _header_map(scope.get("headers", []))
-        if INTERNAL_HEADER in headers:
+        if INTERNAL_HEADER in headers and not scope.get("state", {}).get(OWN_REQUEST_STATE_KEY):
             await self.app(scope, receive, send)
             return
         prompts_mode = headers.get(PROMPTS_HEADER)
@@ -277,6 +279,8 @@ class RequestHistoryMiddleware:
                            route=scope["path"], media_path=media_path)
         receive_capture = capture.receive_wrapped(receive)
         slot_token = request_history_slot.open_slot(scope["path"], forget=header_forget, media_path=media_path)
+        if INTERNAL_HEADER not in headers:
+            request_history_slot.current().keeping = lambda: capture.decision if capture.wants_body else None
         try:
             await self.app(scope, receive_capture, capture.send_wrapped(send))
         finally:
@@ -335,6 +339,10 @@ class _Capture:
     def wants_body(self) -> bool:
         """Whether the body is read to its end: the decision keeps it, and this capture holds a slot for the write."""
         return self._decision is not None and self._decision.keep and self.admitted
+
+    @property
+    def decision(self) -> retention.Decision | None:
+        return self._decision
 
     async def decide_once(self) -> retention.Decision | None:
         """The early decision, made once the caller is known. None until then. A decision that cannot be read keeps
@@ -429,6 +437,9 @@ class _Capture:
         except Exception:
             log.warning("request history finish failed request_id=%s", receipt_id or "-", exc_info=False)
         finally:
+            if slot is not None and slot.recording is not None:
+                held_recordings.discard(slot.recording)  # no record was written for it
+                slot.recording = None
             self.release()
 
     def release(self) -> None:
@@ -496,8 +507,23 @@ class _Capture:
             "omissions_by_part": omissions_by_part, "policy_version": int(retention.bundled().data["format_version"]),
             "summary": summary,
         }
-        self._write_media_capture(decision, record, self.started, prompts, receipt_id,
-                                  retention.WriteOutcome(False, "write_failed"))
+        held = slot.recording if slot is not None else None
+        if held is not None:
+            slot.recording = None
+            try:
+                held_recordings.place(held, record["record_id"])
+            except OSError:
+                log.warning("failed recording could not be kept request_id=%s", receipt_id or "-", exc_info=False)
+                held_recordings.discard(held)
+                held = None
+        kept = self._write_media_capture(decision, record, self.started, prompts, receipt_id,
+                                         retention.WriteOutcome(False, "write_failed"))
+        if held is None:
+            return
+        if not kept.kept:
+            held_recordings.delete([record["record_id"]], media_path=self.media_path)
+        elif held.receipt_id:
+            receipt_store.note_kept_recording(held.receipt_id, held.until * 1000)
 
     def _write_media_capture(
         self,
@@ -507,7 +533,7 @@ class _Capture:
         prompts: list[tuple[dict[str, Any], Callable | None]],
         receipt_id: str | None,
         no_history_outcome: retention.WriteOutcome,
-    ) -> None:
+    ) -> retention.WriteOutcome:
         admin_path = self._owner._admin_path()
         person_id = decision.person_id if decision is not None else (
             prompts[0][0].get("person_id") if prompts else None
@@ -554,7 +580,7 @@ class _Capture:
         try:
             if record is None and not prompts:
                 _record_entry(receipt_id, outcome, [])
-                return
+                return outcome
             history_result, prompt_outcomes = retention.write_media_capture(
                 admin_path=admin_path, person_id=person_id, created_at=created_at or self.started,
                 decision=decision, prompts=[prompt for prompt, _ in prompts], commit=commit,
@@ -583,6 +609,7 @@ class _Capture:
                 except Exception:
                     log.warning("Library prompt receipt update failed request_id=%s", receipt_id, exc_info=False)
         _record_entry(receipt_id, outcome, written)
+        return outcome
 
 
 def _kept_record(record: dict[str, Any], parts: tuple[str, ...], deadline: int | None) -> dict[str, Any]:

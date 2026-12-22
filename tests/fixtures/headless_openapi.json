@@ -21440,6 +21440,112 @@
         ]
       }
     },
+    "/gateway/v1/requests/{record_id}/recording": {
+      "get": {
+        "operationId": "read_recording_gateway_v1_requests__record_id__recording_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "record_id",
+            "required": true,
+            "schema": {
+              "title": "Record Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "AppKeyBearer": []
+          },
+          {
+            "AppKeyApiKey": []
+          },
+          {
+            "AppKeyXApiKey": []
+          },
+          {
+            "BrowserSession": []
+          }
+        ],
+        "summary": "Download the recording of a failed transcription",
+        "tags": [
+          "requests"
+        ]
+      }
+    },
+    "/gateway/v1/requests/{record_id}/run-again": {
+      "post": {
+        "description": "Sends the recording of a failed transcription as a new request of the caller, with what the first one asked for.\nThe answer is the transcription's. A success removes the recording; a failure keeps it until it expires.",
+        "operationId": "run_again_gateway_v1_requests__record_id__run_again_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "record_id",
+            "required": true,
+            "schema": {
+              "title": "Record Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Run Again Gateway V1 Requests  Record Id  Run Again Post"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "AppKeyBearer": []
+          },
+          {
+            "AppKeyApiKey": []
+          },
+          {
+            "AppKeyXApiKey": []
+          },
+          {
+            "BrowserSession": []
+          }
+        ],
+        "summary": "Transcribe a kept recording again",
+        "tags": [
+          "requests"
+        ]
+      }
+    },
     "/gateway/v1/resources": {
       "get": {
         "operationId": "list_resources_gateway_v1_resources_get",
