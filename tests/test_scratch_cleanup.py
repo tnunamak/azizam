@@ -160,6 +160,21 @@ def test_the_kept_path_survives_the_sweep(tmp_path: Path) -> None:
     assert kept.is_dir() and not swept.exists()
 
 
+def test_a_label_names_a_dead_owner_only_when_it_can_be_seen_from_here(monkeypatch: pytest.MonkeyPatch) -> None:
+    pid, started = _dead_pid()
+    view = "machine/pid:[1]"
+    monkeypatch.setattr(scratch_owner, "_view", lambda: view)
+    mine = scratch_owner.owner_label()
+    assert not scratch_owner.owner_label_dead(mine)
+    assert scratch_owner.owner_label_dead(f"{view}/{pid}-{started}")
+    for unknown in ("", f"{pid}-{started}", f"/{pid}-{started}", f"other-machine/{pid}-{started}", f"{view}/", f"{view}/x-1", f"{view}/{pid}-", f"{view}/{pid}-None"):
+        assert not scratch_owner.owner_label_dead(unknown), unknown
+    monkeypatch.setattr(scratch_owner, "start_time", lambda _pid: None)  # there, but its start time cannot be read
+    assert not scratch_owner.owner_label_dead(f"{view}/{os.getpid()}-1")
+    monkeypatch.setattr(scratch_owner, "_view", lambda: "")  # a machine without an identity judges nothing
+    assert not scratch_owner.owner_label_dead(f"/{pid}-{started}") and not scratch_owner.owner_label_dead(f"{view}/{pid}-{started}")
+
+
 def test_the_python_twin_sweeps_and_unwinds_on_term(tmp_path: Path) -> None:
     pid, started = _dead_pid()
     stale = _plant(tmp_path, "fake-stale", f"{pid}-{started}")

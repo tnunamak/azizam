@@ -261,10 +261,7 @@ def test_every_chat_route_says_since_when_local_chat_is_off(
     """LiteLLM answers 503 in its own words, with a time of its own. A local model gets the gateway's sentence and wait on
     every route; a model no local engine serves never does."""
     serve, _hop = frontend_gateway
-    if asked == "current":
-        serve("no-calls")
-    else:
-        serve("engine-off", path=path if path == "/v1/completions" else "/v1/chat/completions")
+    router = serve("engine-off")
     served = "another-model" if asked == "remote" else MODEL
     backends = {"unused": {}, "local": {"model_policy_schema_version": 1, "models": [
         {"id": served, "model_group": served}, {"id": "current", "model_group": "current", "base_model_id": served}]}}
@@ -290,11 +287,14 @@ def test_every_chat_route_says_since_when_local_chat_is_off(
     with derived_patch("LLM_BACKEND_HOSTS", {"unused": "http://127.0.0.1:59002", "local": "http://127.0.0.1:59001"}):
         response = asyncio.run(call())
 
+    assert len(router.requests) == (0 if asked == "current" else 1)
     error = response.json()["error"]
     message = error if isinstance(error, str) else error["message"]
     assert (response.status_code, response.headers.get("retry-after"), message) == ((503, None, ENGINE_FAILED) if asked == "remote" else (
         503, "300", "Local chat has been off since at least 8:54 PM. It may be paused while another job uses the graphics card. "
                     "Try again in about 5 minutes."))
+    if asked == "named" and path == "/v1/chat/completions":
+        assert response.headers["x-azizam-request-id"] and error["code"] == "backend_unavailable"
 
 
 @pytest.mark.parametrize("stream", [False, True], ids=["text", "stream"])

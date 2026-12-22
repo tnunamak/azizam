@@ -6,7 +6,17 @@
   "exchanges": [
     {
       "id": "chat",
-      "match": {"method": "POST", "path": "{{path}}", "json": {"model": "{{model}}"}},
+      "required": false,
+      "match": {"method": "POST", "path": "/v1/chat/completions", "json": {"model": "{{model}}"}},
+      "response": {
+        "status": 503,
+        "json": {"error": {"message": "litellm.ServiceUnavailableError: off", "type": null, "param": null, "code": "503", "off_since": 1000}}
+      }
+    },
+    {
+      "id": "completions",
+      "required": false,
+      "match": {"method": "POST", "path": "/v1/completions", "json": {"model": "{{model}}"}},
       "response": {
         "status": 503,
         "json": {"error": {"message": "litellm.ServiceUnavailableError: off", "type": null, "param": null, "code": "503", "off_since": 1000}}
