@@ -927,6 +927,7 @@
           "extended_from_video_id": "video_<job:1>",
           "metadata_mode": null,
           "model": "video-long",
+          "named_person_id": null,
           "owner_key_hash": "app:app_test",
           "person_id": null,
           "provenance": {
