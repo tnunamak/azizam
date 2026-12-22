@@ -124,6 +124,16 @@
           "minimum": 1,
           "x-azizam-apply": "restart"
         },
+        "sync_wait_seconds": {
+          "description": "Seconds a request on a sync media route that runs as a workflow job waits for it. Unset: the route's own value. Lower it behind a proxy that gives up earlier.",
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "busy_retry_after_seconds": {
+          "description": "The Retry-After such a request is told when the GPU stayed busy and the job named no delay. Unset: the route's own value.",
+          "type": "integer",
+          "minimum": 1
+        },
         "make": {
           "description": "Limits of the session make jobs (/me/api/make/jobs).",
           "type": "object",

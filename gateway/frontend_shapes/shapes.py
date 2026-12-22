@@ -67,7 +67,7 @@ class OpenAIImagesJson(Shape):
         "size", "n", "quality", "background", "output_format", "output_compression", "style", "moderation",
         "partial_images", "stream", "extensions"})
 
-    def __init__(self, *, wait_s: float = 300.0, asset_url: AssetUrl | None = None) -> None:
+    def __init__(self, *, wait_s: float | None = None, asset_url: AssetUrl | None = None) -> None:
         super().__init__(wait_s=wait_s)
         self.asset_url = asset_url
 

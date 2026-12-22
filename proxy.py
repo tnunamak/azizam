@@ -138,6 +138,7 @@ from gateway import pinned_runtime, request_spool, workflow_run
 from gateway.engine_protocol import graph_round
 from gateway import frontend_shapes
 from gateway.frontend_shapes import shapes as frontend_wire_shapes
+from gateway.frontend_shapes import _base as frontend_shape_base
 from gateway.frontend_shapes import mesh as frontend_mesh_shapes
 from gateway.frontend_shapes import video_create as frontend_video_create
 from gateway.engine_protocol.errors import BudgetExceeded as ProtocolBudgetExceeded
@@ -30431,6 +30432,7 @@ class _DeploymentVideoHooks(frontend_wire_shapes.VideoHooks):
 
 
 frontend_wire_shapes.VIDEO_HOOKS = _DeploymentVideoHooks()
+frontend_shape_base.OWNER_MEDIA_JOBS["media_jobs"] = lambda: (runtime().config.get("images") or {}).get("media_jobs") or {}
 frontend_wire_shapes.DEFAULT_WORKFLOWS[frontend_wire_shapes.OpenAIVideoCreate.shape_id] = lambda: _video_default_workflow()
 
 frontend_wire_shapes.ASSET_URLS.update({

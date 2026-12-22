@@ -40,8 +40,9 @@ IDEMPOTENCY_HEADER = "Idempotency-Key"
 TERMINAL = ("succeeded", "failed", "canceled")
 # How a job store failure category is spelled on the wire.
 _STATUS_BY_CATEGORY = {"client": 400, "policy": 403, "capacity": 503, "upstream": 502, "timeout": 504}
-# The delay a sync caller is told when it stops waiting for a job that still waits for a busy GPU and the job wrote none.
-BUSY_RETRY_AFTER_S = 30
+# The owner's values for a sync caller's wait and busy retry delay, installed by the main module; an unset key leaves the
+# row's own (``sync_wait_s``, ``busy_retry_after_s``).
+OWNER_MEDIA_JOBS: dict[str, Callable[[], Mapping[str, Any]]] = {}
 # The failure a job ends with when it ran out of its wait for a busy GPU (category, code); the only one that carries a delay.
 BUSY_FAILURE = ("capacity", "resource_unavailable")
 
@@ -125,8 +126,16 @@ class Shape:
     # What a JSON body that is not an object is told, in the words this wire's clients saw.
     not_object_text: ClassVar[str] = "The request body must be a JSON object"
 
-    def __init__(self, *, wait_s: float = 300.0) -> None:
-        self.wait_s = wait_s
+    def __init__(self, *, wait_s: float | None = None) -> None:
+        self.wait_s = wait_s                # None: the owner's setting, else the row's
+
+    @staticmethod
+    def owner_setting(key: str) -> Any:
+        read = OWNER_MEDIA_JOBS.get("media_jobs")
+        return read().get(key) if read is not None else None
+
+    def sync_wait(self, row: FrontendRow) -> float:
+        return float(self.wait_s or self.owner_setting("sync_wait_seconds") or row.sync_wait_s)
 
     def profile(self, contract: Mapping[str, Any]) -> tuple[str, ...]:
         return _wire.profile_problems(contract, files=self.files, outputs=self.output_prefix)
@@ -279,7 +288,7 @@ class Shape:
         if row.mode == "job":
             return self.render_job(outcome)
         try:
-            view = outcome if outcome.status in TERMINAL else await jobs.wait(outcome.job_id, caller, self.wait_s)
+            view = outcome if outcome.status in TERMINAL else await jobs.wait(outcome.job_id, caller, self.sync_wait(row))
         except JobNotFound:
             return _wire.error_response(404, "Job not found", code="job_not_found")
         if view.status == "failed":
@@ -313,7 +322,7 @@ class Shape:
         has gone, and a client that retries on the 504 would queue a second copy. So the job is cancelled (a queued job
         ends at once, and the cancel ends a GPU wait at once) and the caller gets the busy answer the job would have failed
         with: 503 with the busy copy and ``Retry-After``, the pool's delay (written when the wait started) or
-        ``BUSY_RETRY_AFTER_S``. A job that holds the GPU, or never waited for it, is left to run: None. A retry with the
+        the owner's or the row's. A job that holds the GPU, or never waited for it, is left to run: None. A retry with the
         same ``Idempotency-Key`` returns the cancelled job (409 ``job_canceled``).
 
         A job counts as waiting only while ``waiting_for_gpu`` is the newer event of the pair, so the adapter writes
@@ -336,7 +345,8 @@ class Shape:
             return None
         message, code = stored_failure(row.job_failure_text, "capacity", GPU_BUSY_COPY, "resource_unavailable", None)
         return failure_response(RunFailure(code, "capacity", message, retryable=True), fallback=message,
-                                retry_after_s=job_retry_hint.read(events) or BUSY_RETRY_AFTER_S, wire_codes=self.wire_codes,
+                                retry_after_s=job_retry_hint.read(events)
+                                or self.owner_setting("busy_retry_after_seconds") or row.busy_retry_after_s, wire_codes=self.wire_codes,
                                 null_keyed=self.null_keyed_codes)
 
     @staticmethod
