@@ -286,8 +286,10 @@ it("counts the current sign-in alone, and says in words what the numbers leave o
     { label: "Tokens sent", day: "1,200", week: "45,000" },
     { label: "of these, reused from cache", day: "800", week: "0", part: true },
     { label: "Tokens received", day: "300", week: "2,000" },
-    { label: "of these, reasoning", day: "0", week: "50", part: true },
+    { label: "of these, reasoning", day: "—", week: "50", part: true },
   ] });
+  const idle = { ...sub, token_totals: { read_at, day: none, week } };
+  expect(planCounts(idle, NOW)?.rows.at(-1)).toEqual({ label: "of these, reasoning", day: "0", week: "50", part: true });
   const recent = { ...sub, token_totals: { ...sub.token_totals, sign_in: { generation: 2, since: read_at - 86_400, day,
     week: { ...week, incomplete_attempts: 1, unattributed_requests: 3 } } } };
   expect(planCounts(recent, NOW)?.notes).toEqual([

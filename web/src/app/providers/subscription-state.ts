@@ -187,7 +187,12 @@ export function planCounts(sub: ConnectionStatus, nowMs = Date.now()): PlanCount
   const { day, week, since } = { since: 0, ...(totals.sign_in ?? totals) };
   const row = (label: string, count: (totals: PlanTokenTotals) => number | undefined, part?: boolean) => {
     const [d, w] = [count(day), count(week)];
-    return d === undefined && w === undefined ? [] : [{ label, day: formatNumber(d ?? 0), week: formatNumber(w ?? 0), part }];
+    // A count nobody reported is unknown, not zero, unless there was no request to report one.
+    const words = (value: number | undefined, requests: number) =>
+      value === undefined && requests > 0 ? "—" : formatNumber(value ?? 0);
+    return d === undefined && w === undefined
+      ? []
+      : [{ label, day: words(d, day.requests), week: words(w, week.requests), part }];
   };
   const weekStart = (totals.read_at ?? nowMs / 1000) - 7 * 86_400;
   const from = Math.max(since, week.covered_since ?? 0);
