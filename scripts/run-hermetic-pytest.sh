@@ -256,8 +256,11 @@ elif [[ ${1:-} == "--check" ]]; then
   shift; (($# == 0)) || { echo "error: --check does not accept pytest arguments" >&2; exit 2; }
   test_command=("$python_bin" -S -c 'import os, sys; assert sys.executable; assert not os.environ.get("OPENAI_API_KEY"); assert not os.environ.get("AZIZAM_ADMIN_DB")')
 else
+  # A test that hangs prints where every thread waits and ends its worker, so the run names it and goes on. The slowest
+  # honest test takes 2 minutes. Without this, one lock-up held a whole run until its 25-minute limit and named nothing.
+  hang_limit=(-o faulthandler_timeout=420 -o faulthandler_exit_on_timeout=true)
   # Plugin autoload is off, so load pytest-xdist explicitly; `-n N` opts in.
-  test_command=("$python_bin" -m pytest -p no:cacheprovider -p xdist "$@")
+  test_command=("$python_bin" -m pytest -p no:cacheprovider -p xdist "${hang_limit[@]}" "$@")
   # A full xdist run (`-n N`, no path argument) first compiles the suite once in N parallel
   # slices (scripts/hermetic_prewarm.py) so the workers do not each rewrite every test module.
   # AZIZAM_PYTEST_PREWARM=0 turns it off.
@@ -296,7 +299,7 @@ else
         esac
       done
       set -- "${capped[@]}"; [[ $workers =~ ^[0-9]+$ ]] && workers=$cap
-      test_command=("$python_bin" -m pytest -p no:cacheprovider -p xdist "$@")
+      test_command=("$python_bin" -m pytest -p no:cacheprovider -p xdist "${hang_limit[@]}" "$@")
     fi
   fi
   full_run=1
