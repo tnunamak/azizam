@@ -9,7 +9,9 @@ Status: the offline half is built (see "As built"). No real separation has run. 
 - The roformer family returns `vocals`, `instrumental` (in the source). htdemucs takes its output names from the model package (`submodel_config` `sources`); `drums`, `bass`, `other`, `vocals` is the usual set and is not checked until a package is on disk. A model row's `parts` map says which outputs add up to each part, so two parts from a four-stem model is data.
 - The engine's `/health` reports nothing about memory. The service's optional `free_memory` command does the pre-check; a shortage found by the engine during a run fails the job, and the gateway shows only "The engine job failed".
 - Core changes, all generic: a refused declared job shows the description's `errors` advice; the Library titles each file of a multi-file job by its name; MCP `capabilities` and `run` cover declared operations; `POST /v1/assets` takes audio as well as images.
-- The website has no form for declared jobs, so it cannot start a separation. Its results play in the Library.
+- The website runs any declared job from its files and a choice of model. It sends no other settings, so the API refuses a job whose input requires one, and the page shows that refusal. `GET /me/api/models/catalog?for=try` lists the jobs this person may run in `jobs`: id, label, words, models and file inputs. The words are the `job_words` of the engine definition, or general ones. The Library offers the job on an item of a kind it accepts, and Try has a form for it (`web/src/lib/file-jobs.ts`, `web/src/app/library/item-jobs.tsx`, `web/src/app/try/jobs-panel.tsx`).
+- The Try app's key reads only what that app owns, so the person first lets it use the one Library item: `POST /me/api/media/{asset_id}/use-in-try`. A second upload of the same song would lose its embedded tags and so become a second Library item.
+- A plan that lists its types of work does not admit a declared job, even when it lists every type. Only `can_use: "all"` does.
 
 Example engine-side config, one row per separator, for audio.cpp's `--config`: `{"host": "127.0.0.1", "port": 8041, "backend": "cuda", "lazy_load": true, "models": [{"id": "htdemucs", "family": "htdemucs", "path": "<model folder>", "task": "sep", "mode": "offline"}]}`
 
@@ -70,7 +72,7 @@ Constraint check. **1 data-first:** a description plus engine rows against an ex
 
 1. **Stem names may not reach the Library.** The runner keeps names on `AssetRef` (`executor.py:282`), but the v1 completion writes only `asset_id`, `kind`, `media_type`, `size_bytes` (`declared_operation_job.py:136-139`). Fallback: the service sends `Content-Disposition` filenames and orders stems stably (vocals first).
 2. **No GPU admission** for http-v1 (section c). Two jobs on GPU0 with a running ComfyUI is the live hazard; the service queue plus a free-VRAM refusal covers it until `admit` lands.
-3. **Declared operations have no modality** (`declared_operation_job.py:86-93`), so the Try page and capability tiles show them as unclassified. Library classification uses the stored media type, so playback works. A UI form for `files` plus `input` is unverified (`web/src/lib/workflow-media-input.ts` exists; I did not trace whether it serves declared jobs).
+3. **Declared operations have no modality** (`declared_operation_job.py:86-93`), so the Try page and capability tiles show them as unclassified. Library classification uses the stored media type, so playback works. The website form is described in "As built".
 4. **Long jobs.** A song under load takes minutes (bake-off: 507-1005 s for 2770 s of audio at load 56-85). `max_wait_s` and the job's retention must allow it; the MCP `job` tool polls.
 5. **Disk and memory.** About 0.18 MB per audio second per stem (the report section 5); 6 stems of a 4-minute song is about 260 MB. Host RAM admission is graph-only, so earlyoom is the backstop (the report section 3).
 6. Weight licences are not a gate (owner decision).

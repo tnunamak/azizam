@@ -340,6 +340,9 @@ export const accountApi = {
       method: "POST",
       body: reuseId ? { reuse_id: reuseId } : {},
     }).then((r) => r.credential),
+  /** Let this person's own Try app use one item of their own Library. */
+  useInTry: (assetId: string) =>
+    accountRequest<{ asset_id: string }>(`/me/api/media/${encodeURIComponent(assetId)}/use-in-try`, { method: "POST" }),
   revokeKey: (id: string) =>
     accountRequest(`/me/api/credentials/${encodeURIComponent(id)}`, {
       method: "DELETE",

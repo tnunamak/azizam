@@ -36,7 +36,7 @@ from gateway.model_ids import display_model_id
 from gateway.capability_ids import CAPABILITY_LABELS, INTENT_CAPABILITIES
 from gateway.media_job_intents import MODALITY_BY_INTENT
 from gateway.public_failure import PublicFailure
-from gateway.user_runtime import UserPortalError
+from gateway.user_runtime import UserPortalError, get_user_try_app
 
 SessionProvider = Callable[[Request], AdminSession | None]
 MutationValidator = Callable[[Request, AdminSession], JSONResponse | None]
@@ -128,6 +128,7 @@ def create_me_media_router(
     receipts_path: PathProvider = receipt_store.DB_PATH,
     prompt_memory_path: PathProvider = prompt_memory.DB_PATH,
     make_runtime: me_make.MakeRuntime | None = None,
+    asset_granter: Callable[[str, str], None] | None = None,
 ) -> APIRouter:
     router = APIRouter(prefix="/me/api", tags=["me"])
 
@@ -329,6 +330,32 @@ def create_me_media_router(
                 "deleted": True,
                 "physical_removed": bool(physical_removed),
             })
+        except (PublicFailure, UserPortalError) as exc:
+            return _error_response(exc)
+
+    @router.post("/media/{asset_id}/use-in-try", include_in_schema=False)
+    def use_in_try(asset_id: str, request: Request) -> JSONResponse:
+        """Let the person's own Try app use one item they made with another of their apps.
+
+        An app's key reads only what that app made, so a job the website starts with the Try key cannot name such an
+        item. Only the signed-in person gives it, one item at a time, and only to their own Try app. The item itself is
+        given, not a copy: sending its bytes again would store a second one, because uploads lose their embedded tags."""
+        try:
+            session = session_provider(request)
+            if session is not None and mutation_validator is not None:
+                action_error = mutation_validator(request, session)
+                if action_error is not None:
+                    return action_error
+            admin_path = _resolve_path(admin_db_path)
+            actor = _actor_from_session(session, admin_path)
+            item = find_owned_asset(request, actor.user_id, asset_id)
+            if item is None or item.get("available") is False or asset_granter is None:
+                raise PublicFailure("asset_not_found", 404, asset_id=asset_id)
+            try_app = get_user_try_app(actor.user_id, path=admin_path)
+            if try_app is None:
+                raise UserPortalError("try_key_required", "Prepare a Try key first.", status_code=409)
+            asset_granter(asset_id, str(try_app["id"]))
+            return _json({"asset_id": asset_id})
         except (PublicFailure, UserPortalError) as exc:
             return _error_response(exc)
 
@@ -1251,7 +1278,7 @@ def _media_entries(
                     created_at=created_at, prompt_record=prompt_record, source=job_source, request=request,
                     signed_url_builder=signed_url_builder, asset_path_resolver=asset_path_resolver,
                     asset_media_type_resolver=asset_media_type_resolver,
-                    asset_metadata_reader=asset_metadata_reader, admin_db_path=admin_db_path,
+                    asset_metadata_reader=asset_metadata_reader, admin_db_path=admin_db_path, prompts=prompts,
                 ),
             ))
     if asset_catalog_provider is not None and asset_metadata_reader is not None:
@@ -1331,6 +1358,7 @@ def _build_job_item(
     asset_media_type_resolver: AssetMediaTypeResolver,
     asset_metadata_reader: AssetMetadataReader | None,
     admin_db_path: Path,
+    prompts: Mapping[str, Mapping[str, Any]],
 ) -> dict[str, Any]:
     path = asset_path_resolver(asset_id)
     embedded = _embedded_provenance_cached(path, probe=probe)
@@ -1356,6 +1384,12 @@ def _build_job_item(
     # A job that returned several files names each one (a song's parts); the name is what tells them apart here.
     part = str(asset.get("name") or "") if len(job.get("assets") or []) > 1 else ""
     title = _media_title(prompt, kind, created_at, source)
+    made_from = _job_sources(job, prompts, asset_media_type_resolver, asset_path_resolver)
+    part_name = _part_words(part)
+    # The song's own title is said only where the viewer has one for it; a part of an untitled song is just its name.
+    from_titled = next((src["name"] for src in made_from if src["titled"]), None)
+    derived_title = (" · ".join(filter(None, (part_name, from_titled))) if part_name
+                     else f"{made_from[0]['name']} → {asset_types.kind_names(kind)['label']}" if made_from else None)
     return {
         "asset_id": asset_id,
         "id": asset_id,
@@ -1373,6 +1407,11 @@ def _build_job_item(
         "available": available,
         "prompt": prompt,
         "title": f"{part} · {title}" if part else title,
+        "part_name": part_name,
+        "derived_title": derived_title,
+        "source_assets": [{key: value for key, value in src.items() if key != "titled"} for src in made_from],
+        # A job made from files alone was given no words, so the viewer does not say a prompt is missing.
+        "takes_text": not made_from,
         "model": model,
         "workflow": workflow,
         "seed": _first_present(asset.get("seed"), _nested(job, "metadata", "seed"), _nested(receipt, "metadata", "seed"), embedded.get("seed")),
@@ -1515,6 +1554,29 @@ def _source_item(
         "asset_id": asset_id, "name": source.get("name") or "source", "media_type": media_type, "kind": kind,
         **asset_types.file_words(media_type), "size_bytes": size,
     }
+
+
+def _part_words(name: str) -> str | None:
+    """An engine's name for one of several files, as a person reads it: ``lead_vocals`` is "Lead vocals"."""
+    words = " ".join(re.split(r"[-_\s]+", name)).strip()
+    return words[:1].upper() + words[1:] or None
+
+
+def _job_sources(
+    job: Mapping[str, Any], prompts: Mapping[str, Mapping[str, Any]], media_type_of: AssetMediaTypeResolver,
+    path_of: AssetPathResolver,
+) -> list[dict[str, Any]]:
+    """The Library files a job was given (``metadata.sources``), each named by the words the viewer kept for it.
+
+    ``titled`` is False when the viewer has none; the name is then the plain word for its kind."""
+    found = []
+    for asset_id in _nested(job, "metadata", "sources") or []:
+        if not isinstance(asset_id, str) or not _parse_asset_id(asset_id):
+            continue
+        title = _prompt_title((prompts.get(asset_id) or {}).get("prompt_text"))
+        item = _source_item({"asset_id": asset_id}, media_type_of, path_of)
+        found.append({**item, "name": title or asset_types.kind_names(item["kind"])["untitled"], "titled": bool(title)})
+    return found
 
 
 def _origin_of(metadata: Mapping[str, Any]) -> dict[str, Any]:

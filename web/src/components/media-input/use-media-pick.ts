@@ -98,9 +98,9 @@ export interface MediaPickOptions<Prepared = undefined> {
   prepare?: (file: File) => Promise<Prepared>;
   /**
    * The screen keeps the file (and what `prepare` made of it). Called only if nothing superseded the choice.
-   * `from` says what the Library called an item picked from it.
+   * `from` says which Library item it is and what the Library called it, for one picked from there.
    */
-  commit: (file: File, prepared: Prepared, from: { title?: string; seconds?: number | null }) => void;
+  commit: (file: File, prepared: Prepared, from: { title?: string; seconds?: number | null; assetId?: string }) => void;
   /**
    * The file the screen currently holds, so a source label is dropped, and a pick still arriving is ended, when
    * another route (a paste, a recording, a Remove) replaced it. Leave it out when the screen holds a reference.
@@ -223,7 +223,7 @@ export function useMediaPick<Prepared = undefined>(options: MediaPickOptions<Pre
   async function handOver(
     file: File,
     operation: { controller: AbortController },
-    from: { title?: string; seconds?: number | null },
+    from: { title?: string; seconds?: number | null; assetId?: string },
   ): Promise<{ committed: unknown } | null> {
     const { prepare, commit } = handlers.current;
     let prepared: Prepared = undefined as Prepared;
@@ -287,7 +287,7 @@ export function useMediaPick<Prepared = undefined>(options: MediaPickOptions<Pre
       });
       if (active.current !== operation) return;
       const title = libraryTitle(pick, noun);
-      const handed = await handOver(picked, operation, { title, seconds: pick.duration_s });
+      const handed = await handOver(picked, operation, { title, seconds: pick.duration_s, assetId: pick.asset_id });
       if (!handed) return;
         setSource({
         label: LIBRARY_SOURCE,

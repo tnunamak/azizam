@@ -54,6 +54,11 @@ class EngineCatalog:
     def capability(self, capability_id: str) -> dict[str, Any]:
         return copy.deepcopy(self.data["capabilities"][capability_id])
 
+    def capability_for(self, operation: str) -> dict[str, Any] | None:
+        """The capability whose records carry this operation, or None when the file names none."""
+        return next((copy.deepcopy(row) for row in self.data["capabilities"].values()
+                     if operation in row["record_capabilities"]), None)
+
     def metadata_row(self, row_id: str) -> dict[str, Any]:
         for row in self.data["metadata_rows"]:
             if row["id"] == row_id:

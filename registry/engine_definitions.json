@@ -81,7 +81,13 @@
       "noun": "song",
       "record_capabilities": [
         "audio.separate"
-      ]
+      ],
+      "job_words": {
+        "action": "Split into parts",
+        "help": "Split a song into parts, such as vocals and instruments.",
+        "choice": "Which parts",
+        "running": "Splitting your song"
+      }
     }
   },
   "evidence_text": {

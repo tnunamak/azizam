@@ -470,6 +470,33 @@ class CapabilityPresentation(TypedDict):
     query_tabs: NotRequired[dict[str, str]]
 
 
+class CatalogJobFile(TypedDict):
+    name: str
+    accepts: list[str]
+    required: bool
+
+
+class CatalogJobModel(TypedDict):
+    id: str
+    name: NotRequired[str]
+
+
+class CatalogJobWords(TypedDict):
+    action: NotRequired[str]
+    help: NotRequired[str]
+    choice: NotRequired[str]
+    running: NotRequired[str]
+
+
+class CatalogJob(TypedDict):
+    """A job an engine declares, as Try and the Library offer it."""
+    id: str
+    label: str
+    words: CatalogJobWords
+    models: list[CatalogJobModel]
+    files: list[CatalogJobFile]
+
+
 class ModelsCatalog(TypedDict):
     schema_version: Literal[1]
     object: Literal["models.catalog"]
@@ -477,3 +504,5 @@ class ModelsCatalog(TypedDict):
     models: list[CatalogRow]
     counts: CatalogCounts
     capability_presentations: NotRequired[CapabilityPresentation]
+    # Only in the catalog Try asks for (?for=try).
+    jobs: NotRequired[list[CatalogJob]]

@@ -134,6 +134,8 @@ import {
   type CapabilityNameRow,
 } from "./library-format";
 
+import { ItemJobs } from "./item-jobs";
+
 // The 3D viewer loads only when a model is opened, so it is not part of the Library's first bundle.
 const ModelPreview = dynamic(() => import("./model-preview"), { ssr: false });
 
@@ -169,6 +171,8 @@ interface MediaAsset {
   workflow_name?: string | null;
   /** "garden-gnome → 3D model": the item named from what it was made from, for an item with no prompt. */
   derived_title?: string | null;
+  /** "Vocals": this item's own name among the files one job made from the same source. */
+  part_name?: string | null;
   /** False when the workflow takes no words, so there is no prompt to miss. */
   takes_text?: boolean;
   /** The assets this was made from, each with the words a person uses for it. */
@@ -1451,7 +1455,7 @@ function SourceThumb({ source }: { source: { asset_id: string; name: string } })
           className="rounded-control size-10 object-cover"
         />
       ) : null}
-      <span className="text-meta break-all">{source.name}</span>
+      <span className="text-meta break-words">{source.name}</span>
     </span>
   );
 }
@@ -1583,6 +1587,18 @@ const AssetTile = memo(function AssetTile({
         {day ? (
           <span data-tile-cue="day" className="pointer-events-none absolute top-2 left-2 z-20">
             <DayChip>{day}</DayChip>
+          </span>
+        ) : null}
+        {/* The parts of one song look alike and are told apart only by name, so a part wears its name. */}
+        {playableAudio && asset.part_name ? (
+          <span
+            aria-hidden="true"
+            className={cn(
+              "text-foreground text-badge pointer-events-none absolute inset-x-2 z-20 truncate",
+              day ? "top-9" : "top-2",
+            )}
+          >
+            {asset.part_name}
           </span>
         ) : null}
         {/* D1.4: always-on captions were cut to two or three words and the
@@ -1829,6 +1845,33 @@ function useFullScreen(stage: RefObject<HTMLDivElement | null>) {
   }
 
   return { mode, enter, leave };
+}
+
+/** The named parts made from this item, as the grid draws them: playable, and one click to open. */
+function MadeFrom({ asset, assets, onSelect }: {
+  asset: MediaAsset;
+  assets: MediaAsset[];
+  onSelect: (asset: MediaAsset) => void;
+}) {
+  const parts = assets.filter((item) =>
+    item.part_name && item.source_assets?.some((source) => source.asset_id === asset.asset_id));
+  // The parts of one run share a time; the latest run comes first, its parts by name.
+  parts.sort((a, b) =>
+    (toDateValue(b.created_at)?.getTime() ?? 0) - (toDateValue(a.created_at)?.getTime() ?? 0) ||
+    a.part_name!.localeCompare(b.part_name!));
+  if (!parts.length) return null;
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  return (
+    <section>
+      <h3 id="made-from-this" className="text-muted-foreground text-meta mb-2">Made from this</h3>
+      <div role="group" aria-labelledby="made-from-this" className={cn("grid grid-cols-2", mediaGridGap)}>
+        {parts.map((part) => (
+          <AssetTile key={part.asset_id} asset={part} onOpen={onSelect} selected={false} today={today} />
+        ))}
+      </div>
+    </section>
+  );
 }
 
 function CreationViewer({
@@ -2155,7 +2198,14 @@ function CreationViewer({
               ) : null}
               {/* Share (the file itself) is the primary at 40 where the
                   browser has a share sheet; every other action is 32. */}
-              <div className="flex flex-wrap items-center gap-2">
+              <ItemJobs
+                key={asset.asset_id}
+                assetId={asset.asset_id}
+                mediaType={asset.media_type ?? `${asset.kind}/*`}
+                personId={viewer.id ?? ""}
+                enabled={maker && Boolean(viewer.id) && asset.available !== false}
+                made={<MadeFrom asset={asset} assets={assets} onSelect={onSelect} />}
+              >
                 {(fileAvailable || asset.available !== false) && canShare ? (
                   <Button
                     type="button"
@@ -2210,7 +2260,7 @@ function CreationViewer({
                     </a>
                   </Button>
                 ) : null}
-              </div>
+              </ItemJobs>
               {receiptFailed ? <p role="status">We couldn’t load the receipt. <Button variant="link" disabled={receiptFetching} onClick={() => void retryReceipt()}>{receiptFetching ? "Loading…" : "Retry receipt"}</Button></p> : null}
               {maker && !prompt && takesText ? <QueryFeedback items={[{ label: "saved words and chats", isError: promptMemoryError, isFetching: promptMemoryFetching, refetch: refetchPromptMemory }]} /> : null}
               <KeyValueList

@@ -8508,6 +8508,14 @@ def _record_asset_owner(asset_id: str, owner_key_hash: str | None) -> None:
     _write_asset_metadata(asset_id, metadata)
 
 
+def _grant_asset_to_app(asset_id: str, app_id: str) -> None:
+    """Let one more App read a stored asset. The route that calls this has checked that the person holds both."""
+    with prompt_metadata_migration.CACHE_MUTATION_LOCK:
+        if asset_cache_path(asset_id) is None:
+            raise PublicFailure("asset_not_found", 404, asset_id=asset_id)
+        _record_asset_owner(asset_id, f"app:{app_id}")
+
+
 def _asset_access_allowed(asset_id: str, auth_context: AuthContext | None) -> bool:
     owners_raw = _read_asset_metadata(asset_id).get("owner_key_hashes") or []
     owners = {str(owner) for owner in owners_raw if isinstance(owner, str)}
@@ -17119,6 +17127,7 @@ app.include_router(
         signed_url_builder=lambda request, asset_id, mode: build_signed_asset_url(request, asset_id, mode),
         asset_deleter=_LIBRARY_ASSET_DELETER,
         make_runtime=_SESSION_MAKE_RUNTIME,
+        asset_granter=_grant_asset_to_app,
         asset_storage_provider=lambda: me_media.create_storage_snapshot_provider(IMAGE_CACHE_DIR)(),
         **_PERSON_LIBRARY,
     )
@@ -17477,19 +17486,15 @@ def _mcp_declared_jobs(_request: Request, auth: Any) -> list[dict[str, Any]]:
     """The declared job operations this caller can see, with each one's models and file inputs, from the records."""
     if not isinstance(auth, AuthContext):
         return []
-    registry = ADMIN_STORE.get_service_registry()
-    jobs: dict[str, dict[str, Any]] = {}
-    for engine_id, model, operation in declared_operation_job.declared(registry):
-        # The same facts the job route judges: the operation, the model and the engine that serves it.
-        if not discovery_allows(auth.identity, make_policy_request(intent=operation, model=model, backend=engine_id)):
-            continue
-        if operation not in jobs:
-            target = declared_operation_job.resolve(registry, operation, model)
-            files = target.description.operations[operation].files
-            jobs[operation] = {"target": operation, "models": [], "files": {
-                name: {"accepts": list(spec.accepts), "required": spec.required} for name, spec in files.items()}}
-        jobs[operation]["models"].append(model)
-    return [jobs[name] for name in sorted(jobs)]
+    return _declared_job_offers([auth], ADMIN_STORE.get_service_registry())
+
+
+def _declared_job_offers(auths: Iterable[AuthContext], registry: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The declared jobs any of these callers may run. It judges the facts the job route judges: operation, model, engine."""
+    auths = list(auths)
+    return declared_operation_job.offers(registry, allowed=lambda engine_id, model, operation: any(
+        discovery_allows(auth.identity, make_policy_request(intent=operation, model=model, backend=engine_id))
+        for auth in auths))
 
 
 def _mcp_problem_caller(auth: Any) -> problem_reports.Caller:
@@ -19637,7 +19642,8 @@ async def _user_models_catalog_payload(request: Request) -> dict[str, Any]:
     )
     account_plan = (user_snapshot.get("user") or {}).get("access_plan")
     if not auth_contexts:
-        return {**build_models_catalog(alias_views={}, capabilities=[]), "access_plan": account_plan}
+        return {**build_models_catalog(alias_views={}, capabilities=[]), "access_plan": account_plan,
+                **({"jobs": []} if scope == "try" else {})}
 
     def load_catalog_inputs() -> tuple[dict[str, Any], Mapping[str, Any], list[list[Any]]]:
         activity = build_user_activity_snapshot(
@@ -19716,6 +19722,10 @@ async def _user_models_catalog_payload(request: Request) -> dict[str, Any]:
     catalog = await asyncio.to_thread(_with_model_route_member_catalog, catalog, route_views, snapshot)
     # Try labels the account plan that produced this list, including no assignment.
     catalog["access_plan"] = account_plan
+    if scope == "try":
+        # The jobs engines declare, as the browser offers them. They run with the Try key, so its App's plan decides.
+        catalog["jobs"] = await asyncio.to_thread(
+            lambda: declared_operation_job.catalog_jobs(_declared_job_offers(auth_contexts, ADMIN_STORE.get_service_registry())))
     # The browser has a session, not a public API key. Carry the configured
     # voice contract on each already-authorized speech row so it can choose
     # a voice before creating its temporary Try key.
@@ -28150,7 +28160,9 @@ async def _submit_declared_operation_job(*, request: Request, payload: Mapping[s
         intent=intent, backend=target.engine_id, request_id=request_id, parent_request_id=request_id, job_id=job_id,
         app_id=caller.app_id if caller else None, owner_key_hash=_asset_owner_key(auth_context),
         api_key_name=caller.name if caller else None, app_profile=plan_ref(caller),
-        metadata={"mode": declared_operation_job.MODE, "model": str(model), **remote_metadata})
+        metadata={"mode": declared_operation_job.MODE, "model": str(model), **remote_metadata,
+                  # The Library says what each result was made from.
+                  **({"sources": [ref.id for ref in bound.refs.values()]} if bound is not None and bound.refs else {})})
     try:
         created = media_jobs.create(job, input_data=dict(body), path=media_jobs.DB_PATH)
     except BaseException:
