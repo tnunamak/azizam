@@ -3599,19 +3599,7 @@ def image_edit_default_model() -> str:
     return required_text_setting(_images_group("edits"), "default_workflow", "images.edits.default_workflow")
 
 
-OPERATION_COMPATIBLE_CATEGORIES = {
-    "chat": {"chat", "unknown"},
-    "completions": {"chat", "unknown"},
-    "embeddings": {"embeddings", "unknown"},
-    "speech": {"speech", "unknown"},
-    "transcriptions": {"transcriptions", "unknown"},
-    "translations": {"transcriptions", "translations", "unknown"},
-    "images": {"images", "unknown"},
-    "image_edits": {"images", "unknown"},
-    # `video` is an OpenAI family named in registry/openai_model_families.yml.
-    # Local Wan/LTX names without an OpenAI category fall through as "unknown".
-    "videos": {domain_rows.VIDEO, "unknown"},
-}
+OPERATION_COMPATIBLE_CATEGORIES = openai_model_families.operation_categories()
 OPENAI_PUBLIC_MODEL_OWNERS = {"openai", "openai-internal", "system"}
 
 
@@ -22645,17 +22633,10 @@ async def audio_translations(request: Request):
 # ---------------------------------------------------------------------------
 
 _RERANK_POLICY_PATH = "/v1/rerank"
-# Same policy as the route record in registry/protocol_frontends.yml. A populated admin.db owns its own
-# route list and does not gain new seed routes, so without this fallback rerank would be open to every
-# valid key (even one whose profile allows chat only) until an operator edits the DB.
-_RERANK_DEFAULT_POLICY: dict[str, Any] = {
-    "protocol": "openai.rerank",
-    "intent": "text.embeddings",
-    "backend": "rerank",
-    "capability_exposure": "default",
-    "capability_trust_tier": "stable",
-    "capability_resource_tier": "interactive",
-}
+# The policy of the shipped route row. A populated admin.db owns its own route list and does not gain new seed
+# routes, so without this fallback rerank would be open to every valid key (even one whose profile allows chat only)
+# until an operator edits the DB.
+_RERANK_DEFAULT_POLICY: dict[str, Any] = domain_rows.route_runtime_policy(_RERANK_POLICY_PATH)
 
 
 def _rerank_error(

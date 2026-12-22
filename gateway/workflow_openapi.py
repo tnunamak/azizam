@@ -39,7 +39,7 @@ from typing import Any, Iterable, Mapping, Sequence
 from gateway.workflow_view import settable_inputs
 from gateway.discovery import WorkflowRecord
 from gateway.image_extensions import WORKFLOW_EXTENSION_NAMESPACE
-from gateway import compatibility, media_job_intents, workflow_request_maps
+from gateway import compatibility, domain_rows, media_job_intents, workflow_request_maps
 from gateway.manifests import media_bearing
 from gateway.workflow_identity import compatibility_name
 from gateway.video_limits import limits_for_workflow
@@ -62,7 +62,6 @@ _JSON = "application/json"
 _MULTIPART = "multipart/form-data"
 
 _MEDIA_JOB_STATUSES = ["queued", "running", "succeeded", "failed", "canceled"]
-_VIDEO_STATUSES = ["queued", "in_progress", "completed", "failed"]
 
 # Inputs the image routes own at the top level (mirrors
 # gateway.extension_catalog._ROUTE_MANAGED_WORKFLOW_INPUTS).
@@ -74,7 +73,6 @@ _IMAGE_EDIT_MANAGED = frozenset(
 # part per picture, in submission order; the field repeats.
 # The contract input a video request's ``input_reference`` fills. The projection and the route read it from here.
 VIDEO_REFERENCE_INPUT = workflow_request_maps.input_for_field("input_reference")
-_MESH_PATH = "/v1/3d/generations/glb"
 
 _JSON_TYPES = {
     "string": "string",
@@ -761,26 +759,26 @@ def augment_openapi(
     paths = spec.setdefault("paths", {})
     errors = _errors()
 
-    # Typed workflow knobs on the routes that take them.
-    route_records = {
-        ("/v1/images/generations", "/openai/v1/images/generations"): _by_route(records, "/v1/images/generations"),
-        ("/v1/images/edits", "/openai/v1/images/edits"): [],  # multipart; documented in the catalog
-        ("/v1/videos", "/openai/v1/videos"): _by_route(records, "/v1/videos"),
-        ("/v1/audio/generate", "/openai/v1/audio/generate"): _by_route(records, "/v1/audio/generate"),
-    }
-    for route_paths, recs in route_records.items():
-        for path in route_paths:
+    # Typed workflow knobs on every JSON route an execution row submits to, and on its /openai alias. A multipart
+    # route's fields are documented in the catalog.
+    patched_paths: set[str] = set()
+    for template in workflow_request_maps.execution_submit_routes():
+        submit = template.get("submit", template)
+        if submit["content_type"] != _JSON or submit["path"] in patched_paths:
+            continue
+        patched_paths.add(submit["path"])
+        route_recs = _by_route(records, submit["path"])
+        for path in (submit["path"], f"/openai{submit['path']}"):
             op = (paths.get(path) or {}).get("post")
-            if op:
-                _patch_extensions(op, recs)
-    for path in ("/v1/videos", "/openai/v1/videos"):
-        op = (paths.get(path) or {}).get("post")
-        if op:
-            _async_extension(
-                op, "async", poll="GET /v1/videos/{video_id}",
-                content="GET /v1/videos/{video_id}/content",
-                statuses=_VIDEO_STATUSES,
-            )
+            if not op:
+                continue
+            _patch_extensions(op, route_recs)
+            if template.get("kind") == domain_rows.VIDEO:
+                _async_extension(
+                    op, "async",
+                    **{step: f"{template[step]['method']} {template[step]['path']}" for step in ("poll", "content")},
+                    statuses=list(template["statuses"]),
+                )
 
     # Media jobs: the async route for image, audio and video generation. The
     # job's `request` is the body of the matching sync route, so type it with
