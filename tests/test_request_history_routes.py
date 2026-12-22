@@ -226,7 +226,7 @@ def test_deleting_another_members_row_is_not_found_and_changes_nothing(gateway):
 
 def test_maintenance_deletes_expired_rows_and_keeps_the_rest(gateway):
     gone = _record(gateway["maker"], created=NOW - 100, kept_until=NOW - 1)
-    kept = _record(gateway["maker"], created=NOW, kept_until=NOW + 1_000)
+    kept = _record(gateway["maker"], created=NOW, kept_until=NOW + 86_400)
     _store(gateway, gone, kept)
     request_history.maintain(admin_path=gateway["db"], path=gateway["media"], now=NOW)
     ids = {row[0] for row in _rows(gateway["media"], "SELECT record_id FROM kept_requests")}

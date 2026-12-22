@@ -8,7 +8,8 @@ points at it.
 Layer 2 (``stable``): the gateway's own semantic names (``fast``, ``image``,
 ``tts-fast`` ...). They never change meaning. Each one resolves to a
 concrete role, workflow, or model id, or (speech and transcription) to an
-ordered list of *engines* where the first deployed engine wins.
+ordered list of *engines* where the first deployed engine wins. A chat name may
+be an ordered list of *models*: the first that answers wins (gateway/model_fallbacks.py).
 
 Everything lives in the ``model_aliases`` config section (release defaults in
 ``registry/defaults/model_aliases.yml``, the owner's changes in ``admin.db``), one
@@ -33,6 +34,7 @@ from __future__ import annotations
 
 import copy
 import fnmatch
+import re
 from dataclasses import dataclass
 from typing import Any, Callable, Iterable, Mapping
 
@@ -53,6 +55,9 @@ _SECTION_FOR_OPERATION = {
 }
 ENGINE_OPERATIONS = tuple(row["name"] for row in _OPERATION_ROWS if row["engine_operation"])
 _MAX_CHAIN = 6
+# The operation whose names may list models to try in order, and how many.
+STEP_OPERATION = "chat"
+MIN_STEPS, MAX_STEPS = 2, 6
 
 EngineAvailable = Callable[[str, Mapping[str, Any]], bool]
 
@@ -110,6 +115,62 @@ class AliasResolution:
         if self.fallbacks:
             out["fallback_engines"] = [engine for engine, _service in self.fallbacks]
         return out
+
+
+@dataclass(frozen=True)
+class ModelStep:
+    """One model of a chat name's ordered list, with what the owner set for it."""
+
+    model: str
+    reasoning_effort: str | None = None
+    max_plan_use_percent: float | None = None
+
+
+# A model names its own efforts ("max" is one that no shared list holds), so only the form is checked here.
+_EFFORT_WORD = re.compile(r"[a-z]{2,16}")
+_STEP_FIELDS = frozenset({"model", "reasoning_effort", "max_plan_use_percent"})
+
+
+def _model_step(raw: Any) -> ModelStep | None:
+    """The step a list item describes, or None when it describes none."""
+    item = {"model": raw} if isinstance(raw, str) else raw
+    if not isinstance(item, Mapping) or set(item) - _STEP_FIELDS:
+        return None
+    model, effort, limit = item.get("model"), item.get("reasoning_effort"), item.get("max_plan_use_percent")
+    if not isinstance(model, str) or not model.strip() or not (
+            effort is None or (isinstance(effort, str) and _EFFORT_WORD.fullmatch(effort))):
+        return None
+    if limit is not None and (isinstance(limit, bool) or not isinstance(limit, (int, float)) or not 1 <= limit <= 100):
+        return None
+    return ModelStep(model.strip(), effort, None if limit is None else float(limit))
+
+
+def has_model_steps(cfg: Mapping[str, Any] | None) -> bool:
+    return any(isinstance(spec, list) for spec in _stable_map(_section(cfg, STEP_OPERATION)).values())
+
+
+def model_steps(cfg: Mapping[str, Any] | None, name: Any) -> tuple[ModelStep, ...]:
+    """The models a chat ``name`` tries in order; empty when it is not a list. An OpenAI pattern or another name may
+    lead to the list. A broken item is left out: the config layer refuses it on write."""
+    section = _section(cfg, STEP_OPERATION)
+    stable, cur = _stable_map(section), _norm(name)
+    if not cur or not has_model_steps(cfg):
+        return ()
+    if cur not in stable:
+        pattern = next((row for row in _patterns(section)
+                        if _norm(row.get("match")) and fnmatch.fnmatchcase(cur, _norm(row["match"]))
+                        and (row.get("passthrough") or _norm(row.get("to")))), None)
+        if pattern is None or pattern.get("passthrough"):
+            return ()
+        cur = _norm(pattern["to"])
+    for _ in range(_MAX_CHAIN):
+        spec = stable.get(cur)
+        if isinstance(spec, list):
+            return tuple(step for step in map(_model_step, spec) if step is not None)[:MAX_STEPS]
+        if not isinstance(spec, str) or _norm(spec) == cur:
+            return ()
+        cur = _norm(spec)
+    return ()
 
 
 def section_for_operation(operation: str) -> str:
@@ -276,6 +337,12 @@ def resolve_alias(
             layer = layer or "stable"
             spec = stable[cur]
             chain.append(cur)
+            if isinstance(spec, list) and section_name == STEP_OPERATION:
+                # Everyone who asks what the name is gets its first model; only a request walks the list.
+                steps = [step for step in map(_model_step, spec) if step is not None]
+                if not steps:
+                    raise AliasUnavailableError.public("alias_misconfigured", requested, alias=cur, section=section_name)
+                spec = steps[0].model
             if isinstance(spec, list):
                 picked = _pick_engine(spec, engines, engine_available)
                 if picked is None:
@@ -342,6 +409,25 @@ def _pointer(*parts: Any) -> str:
 DERIVED_ENGINE_OPERATIONS = ("speech", "transcriptions")
 
 
+def _step_faults(spec: list[Any], name: str, cfg: Mapping[str, Any]) -> Iterable[str]:
+    """What is wrong with a chat name's list of models."""
+    if not MIN_STEPS <= len(spec) <= MAX_STEPS:
+        yield f"a list needs {MIN_STEPS} to {MAX_STEPS} models"
+    seen: set[tuple[str, str | None]] = set()
+    for number, raw in enumerate(spec, 1):
+        step = _model_step(raw)
+        if step is None:
+            yield (f"step {number} must be a model name, or model with reasoning_effort (a word such as high) "
+                   "and max_plan_use_percent (1 to 100)")
+            continue
+        if _norm(step.model) == name or model_steps(cfg, step.model):
+            yield f"step {number} ({step.model}) is itself a list of models"
+        key = (_norm(step.model), step.reasoning_effort)
+        if key in seen:
+            yield f"step {number} repeats {step.model}"
+        seen.add(key)
+
+
 def _alias_issues(
     cfg: Mapping[str, Any] | None, derived: Mapping[str, Iterable[str]] | None = None, *, registry_known: bool = False,
 ) -> list[tuple[str, str, str]]:
@@ -385,6 +471,9 @@ def _alias_issues(
             where = _pointer(operation, "stable", name)
             if spec is None:
                 continue  # exists, not configured: a request answers alias_not_configured
+            if isinstance(spec, list) and operation == STEP_OPERATION:
+                issues.extend((where, f"{operation}.stable.{name}: {text}", INVALID) for text in _step_faults(spec, name, cfg))
+                continue
             if isinstance(spec, list):
                 if not spec:
                     issues.append((where, f"{operation}.stable.{name}: engine list must not be empty", INVALID))
@@ -593,7 +682,8 @@ def describe_aliases(
                     if res.skipped_engines:
                         row["skipped_engines"] = list(res.skipped_engines)
             if isinstance(spec, list):
-                row["candidates"] = [_norm(c) for c in spec]
+                row["candidates"] = ([step.model for step in map(_model_step, spec) if step is not None]
+                                     if op == STEP_OPERATION else [_norm(c) for c in spec])
             stable_rows.append(row)
         openai_rows: list[dict[str, Any]] = []
         for pattern in _patterns(section):

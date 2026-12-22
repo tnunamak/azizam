@@ -2,6 +2,11 @@
   "entries": [
     {
       "date": "2026-12-22",
+      "title": "Choose which model answers when the first one can’t",
+      "detail": "The owner can now give one name to a list of chat models, under Backup models on the Models page. An app asks for that name. When the first model is off, busy or out of allowance, the next one is asked, and you see only one model’s answer. Each person still only gets models their access allows."
+    },
+    {
+      "date": "2026-12-22",
       "title": "What you make in a shared app can be in your Library",
       "detail": "The owner can now let an app that several people use, such as Open WebUI, say who is signed in there. From then on, a picture, sound or video you make in that app is in your own Library, and in no one else’s. The app still keeps no prompts, and things made before stay where they are."
     },

@@ -1330,7 +1330,10 @@ def _media_entries(
                 continue
             kind = _asset_kind(asset_id, metadata, partial(asset_media_type_resolver, asset_id, path))
             stored_at, given_name = claim_of(asset_id)
-            created_at = _asset_created_at(path, {}, receipt, embedded) or (int(stored_at) if stored_at else None)
+            # A file someone made in a shared app has none of the first two; the end of its request is when it was made.
+            finished_ms = (receipt or {}).get("finished_at_ms")
+            created_at = (_asset_created_at(path, {}, receipt, embedded) or (int(stored_at) if stored_at else None)
+                          or (finished_ms // 1000 if isinstance(finished_ms, int) else None))
             prompt_record = prompts.get(asset_id)
             source = _source_projection(receipt, admin_db_path, metadata=metadata, embedded=embedded,
                                         visible_app_ids=scope.app_ids, apps=apps)

@@ -70,7 +70,7 @@ def harness(tmp_path, monkeypatch):
     state = SimpleNamespace(service=service, upstream=upstream, services=graph(), receipts=receipts, begins=begins,
                             paid_calls=paid_calls, runtime=runtime, ledger=tmp_path / "spend.db", identity=None,
                             disconnect=None, admission=None, fresh=None, deadline=None)
-    async def call(*, surface="responses", body=None):
+    async def call(*, surface="responses", body=None, backup=False):
         body = body or {"model": "logical-test", **({"input": [{"role": "user", "content": "hi"}]} if surface == "responses" else {"messages": [{"role": "user", "content": "hi"}]})}
         snapshot = registry_snapshot.build({"services": state.services}, registry_snapshot.BundledRelease({}), generation=1)
         target = resolve_request_target(body["model"], runtime_config={"backends": {sid: row["config"] for sid, row in state.services.items()}}, route_index=snapshot.model_routes)
@@ -86,7 +86,7 @@ def harness(tmp_path, monkeypatch):
             return original
         return await model_routes.dispatch_routes(snapshot=snapshot, target=target, request=request, body=body, surface=surface,
             identity=identity, fresh_identity=fresh, admission=admit, prepare_body=prepare, subscriptions=service,
-            runtime=runtime, ledger_path=state.ledger, deadline=state.deadline)
+            runtime=runtime, ledger_path=state.ledger, deadline=state.deadline, backup=backup)
     reserve = providers.reserve_provider_spend
     state.reservations = []
     def reserve_once(*args, **kwargs):
@@ -124,6 +124,19 @@ async def test_plan_wire_and_one_receipt_no_dollar_reservation(harness, surface,
     assert len(harness.begins) == len(harness.receipts) == 1
     assert harness.receipts[0]["cost"]["usd"] is None
     assert harness.receipts[0]["cost"]["source"] == "plan"
+
+
+@async_test
+@pytest.mark.parametrize("backup, fallback, status", [(False, False, 200), (True, False, 503), (True, True, 200)])
+async def test_a_paid_model_asked_after_another_model_failed_needs_the_paid_fallback_right(harness, backup, fallback, status):
+    """The first step of its own chain is still a fallback when it is a later model of the caller's list."""
+    harness.identity = acc.identity(acc.plan_for(paid=["cloud"], fallback=fallback))
+    response = await harness.call(backup=backup)
+    await consume(response)
+    if status == 200:
+        assert response.status_code == 200 and len(harness.paid_calls) == 1
+    else:
+        assert response.status_code >= 400 and harness.paid_calls == [] and harness.reservations == []
 
 
 @async_test

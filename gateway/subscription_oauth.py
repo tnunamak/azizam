@@ -92,6 +92,14 @@ def usage_limits_view(stored: Mapping[str, Any]) -> UsageLimits:
     return {"captured_at": whole(stored.get("captured_at")) or 0, "windows": windows}
 
 
+def used_percent(stored: Mapping[str, Any], model: str, *, now: float) -> float | None:
+    """The fullest limit that counts ``model``, from a stored usage reading. A limit that has reset since says nothing."""
+    counted = [window["used_percent"] for window in usage_limits_view(stored)["windows"]
+               if (window["resets_at"] is None or window["resets_at"] > now)
+               and ("models" not in window or window["models"].lower() in model.lower())]
+    return max(counted, default=None)
+
+
 def plain_name_chain(snapshot: Any, name: str) -> dict[str, Any]:
     """The ordered steps a request for the plain name ``name`` walks, read from the router's own chain.
 
