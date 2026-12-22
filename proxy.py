@@ -1523,16 +1523,6 @@ admin_cfg = config.get("admin", {}) or {}
 # Health
 HEALTH_CHECK_TIMEOUT = 5
 
-# Vision model detection patterns (case-insensitive)
-VISION_MODEL_PATTERNS = [
-    "vl",      # Qwen-VL, Qwen2-VL, Qwen3-VL
-    "vision",  # generic
-    "pixtral", # Mistral vision
-    "llava",   # LLaVA models
-    "cogvlm",  # CogVLM
-    "internvl",# InternVL
-]
-
 
 # =============================================================================
 # Live runtime registry — hot-reload without process restart
@@ -1821,23 +1811,6 @@ def _publish_runtime_config(new_cfg: dict[str, Any], *, registry_problem: Mappin
     )
     return updates
 
-
-def is_vision_model(model_name: str) -> bool:
-    """Detect if a model supports vision based on naming patterns."""
-    if not model_name:
-        return False
-    name_lower = model_name.lower()
-    # Check for common vision model patterns
-    for pattern in VISION_MODEL_PATTERNS:
-        # Match pattern as word boundary (e.g., "vl" in "Qwen3-VL" but not in "evolve")
-        # Check if pattern appears after a separator or at start/end
-        if f"-{pattern}" in name_lower or f"_{pattern}" in name_lower:
-            return True
-        if name_lower.startswith(pattern) or name_lower.endswith(pattern):
-            return True
-        if f"-{pattern}-" in name_lower or f"_{pattern}_" in name_lower:
-            return True
-    return False
 
 # TTS endpoints - route to TTS backend
 TTS_PATHS = [

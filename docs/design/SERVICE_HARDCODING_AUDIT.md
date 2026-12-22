@@ -115,7 +115,7 @@ management · [routing] request steering · [health] checks/status ·
 |---|---|---|
 | proxy.py:329-365 | routing | LLM_BACKEND_HOSTS closed 2-entry dict (kobold, tabby); backend_for_host() can't see new LLM services |
 | proxy.py:349-350 | routing | backend_supports() reads flat proxy_config.yml capabilities, NOT the registry DB — gates vision/tts/stt/embeddings decisions |
-| proxy.py:546-564 | routing | VISION_MODEL_PATTERNS name-substring list gates vision routing |
+| proxy.py:546-564 | routing | VISION_MODEL_PATTERNS name-substring list gates vision routing (removed 2026-12-21: nothing called it) |
 | proxy.py:4282, 4510, 4884-4931 | protocol | Qwen3 /no_think hint injected by model-name pattern |
 | proxy.py:369-370 | config | MODEL_DIR/GGUF_DIR machine-specific default paths |
 | proxy.py:536 | health | HEALTH_CHECK_TIMEOUT global; no per-service health timeout |
@@ -209,7 +209,7 @@ and do not establish current runtime use or removal.
 - **`backend_supports()` reads proxy_config.yml capabilities** (proxy.py:349-350):
   already reads `config["backends"]` (post-projection) so this is actually
   resolved at runtime; no code change needed.
-- **`VISION_MODEL_PATTERNS`** (proxy.py:546-564): name-substring gate, unrelated
+- **`VISION_MODEL_PATTERNS`** (proxy.py:546-564): name-substring gate, removed 2026-12-21, unrelated
   to this tier.
 - **`status_endpoint.py` swap-lock keys and bmap literals**: firehose_render.py
   tier (display layer, not routing).
