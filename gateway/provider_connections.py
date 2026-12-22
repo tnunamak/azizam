@@ -96,8 +96,10 @@ def configured_source(config: Mapping[str, Any], *, db_path) -> bool:
 
 
 def _kinds() -> Mapping[str, Any]:
+    from gateway import request_connections
     from gateway.subscription_kinds import load_kinds
-    return load_kinds()
+    # A page names the plan of every app: read the description files once for all of them.
+    return request_connections.memo("subscription_kinds", load_kinds)
 
 
 def uses_connection(config: Mapping[str, Any]) -> bool:
