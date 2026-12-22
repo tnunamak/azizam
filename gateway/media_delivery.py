@@ -45,6 +45,8 @@ class DeliveryContext:
     model_alias: str | None = None
     app_id: str | None = None
     person_id: str | None = None
+    # Whom a service App named as the maker (gateway/signed_names.py): only for the finished file's own record.
+    named_person_id: str | None = None
     prompt_decision: Any = None
     prompt_text: str | None = None
     capture_embedded_prompt: bool = True

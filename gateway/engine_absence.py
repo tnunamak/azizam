@@ -7,7 +7,7 @@ saw: the first time the engine did not answer. It may have stopped earlier, so t
 from __future__ import annotations
 
 import time
-from typing import NamedTuple
+from typing import Any, Mapping, NamedTuple
 
 from gateway import gateway_messages
 
@@ -20,6 +20,7 @@ _since: dict[str, float] = {}
 class Off(NamedTuple):
     message: str
     retry_after_s: int
+    since: int | None = None
 
 
 def answered(engine_id: str) -> None:
@@ -30,11 +31,21 @@ def unanswered(engine_id: str) -> None:
     _since.setdefault(engine_id, time.time())
 
 
-def chat_off(engine_id: str | None) -> Off | None:
-    """What to tell a caller while this chat engine does not answer, or None when it did the last time it was asked."""
-    since = _since.get(engine_id or "")
-    if since is None:
-        return None
+def chat_off(*engine_ids: str) -> Off | None:
+    """What to tell a caller while these chat engines do not answer, or None when they did the last time they were asked.
+
+    With several, chat went off when the last of them did: one that is never used says nothing about the others."""
+    since = [_since[engine_id] for engine_id in engine_ids if engine_id in _since]
+    return _off_since(max(since)) if since else None
+
+
+def off_in_reply(error: Any, status: int) -> Off | None:
+    """The same for a chat reply of the gateway that another of its routes re-shapes. Only the number is read."""
+    since = error.get("off_since") if status == 503 and isinstance(error, Mapping) else None
+    return _off_since(since) if type(since) is int and 0 < since <= time.time() else None
+
+
+def _off_since(since: float) -> Off:
     now = time.time()
     wait = int(min(LONGEST_WAIT_SECONDS, max(FIRST_WAIT_SECONDS, (now - since) / 2)))
     at, today = time.localtime(since), time.localtime(now)
@@ -42,4 +53,4 @@ def chat_off(engine_id: str | None) -> Off | None:
     if at[:3] != today[:3]:
         clock = f"{time.strftime('%B %-d', at)}, {clock}"
     words = f"{wait} seconds" if wait < 90 else f"{round(wait / 60)} minutes"
-    return Off(gateway_messages.GATEWAY_MESSAGES["chat_engine_off"].format(since=clock, wait=words), wait)
+    return Off(gateway_messages.GATEWAY_MESSAGES["chat_engine_off"].format(since=clock, wait=words), wait, int(since))

@@ -13,12 +13,15 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
+from types import SimpleNamespace
 from typing import Any, Callable
 
 import httpx
 import pytest
 
 import proxy
+from tests.support.config_snapshot import derived_patch
 from tests.support.fake_upstream import FakeUpstreams, KnownBug, expect_fixed, fake_upstreams, load_scenario, read_deadline  # noqa: F401 - fixture
 from tests.support.gateway import ResponseTap, gateway_client, register_litellm, use_admin_db
 
@@ -28,6 +31,7 @@ MODEL = "fk-model"
 MESSAGES = [{"role": "user", "content": "hi"}]
 HANG_BOUND_SECONDS = 10
 TIMED_OUT = "The engine did not answer in time."   # the gateway's sentence for the code `timeout` (decision D45)
+ENGINE_FAILED = "The engine failed while handling the request."
 INTERRUPTED = "The LLM execution stream ended before the response was complete."
 
 
@@ -241,6 +245,56 @@ def test_rate_limit_keeps_status_retry_after_and_says_it_in_our_words(frontend_g
     [forwarded] = fake.calls("chat")
     assert forwarded.json["model"] == MODEL and forwarded.json["messages"] == MESSAGES and forwarded.json["stream"] is stream
     expect_fixed("FK-B6", response.headers.get("retry-after"), "7")
+
+
+CHAT_ROUTES = [
+    ("/v1/chat/completions", {"messages": MESSAGES}), ("/v1/completions", {"prompt": "hi"}),
+    ("/v1/messages", {"messages": MESSAGES, "max_tokens": 16}), ("/api/chat", {"messages": MESSAGES}),
+    ("/v1/responses", {"input": "hi"})]
+
+
+@pytest.mark.parametrize("stream", [False, True], ids=["text", "stream"])
+@pytest.mark.parametrize("path, body", CHAT_ROUTES, ids=[path for path, _ in CHAT_ROUTES])
+@pytest.mark.parametrize("asked", ["named", "current", "remote"])
+def test_every_chat_route_says_since_when_local_chat_is_off(
+        frontend_gateway, fake_upstreams, monkeypatch, asked, path, body, stream) -> None:
+    """LiteLLM answers 503 in its own words, with a time of its own. A local model gets the gateway's sentence and wait on
+    every route; a model no local engine serves never does."""
+    serve, _hop = frontend_gateway
+    router = serve("engine-off")
+    served = "another-model" if asked == "remote" else MODEL
+    backends = {"unused": {}, "local": {"model_policy_schema_version": 1, "models": [
+        {"id": served, "model_group": served}, {"id": "current", "model_group": "current", "base_model_id": served}]}}
+    monkeypatch.setitem(proxy.config, "backends", backends)
+    now = time.mktime((2026, 12, 20, 21, 4, 0, 0, 0, -1))
+    monkeypatch.setattr(proxy.engine_absence, "time", SimpleNamespace(
+        time=lambda: now, localtime=time.localtime, strftime=time.strftime))
+    monkeypatch.setattr(proxy.engine_absence, "_since", {"unused": now - 9000, "local": now - 600})
+
+    async def pinned(*_args, **_kwargs) -> bool:
+        return True   # a pinned model is never started or switched for a request
+
+    async def nothing_active() -> None:
+        return None
+
+    monkeypatch.setattr(proxy, "ensure_target", pinned)
+    monkeypatch.setattr(proxy, "get_active_backend", nothing_active)
+
+    async def call() -> httpx.Response:
+        async with asyncio.timeout(HANG_BOUND_SECONDS), gateway_client() as client:
+            return await client.post(path, json={"model": "current" if asked == "current" else MODEL, "stream": stream, **body})
+
+    with derived_patch("LLM_BACKEND_HOSTS", {"unused": "http://127.0.0.1:59002", "local": "http://127.0.0.1:59001"}):
+        response = asyncio.run(call())
+
+    assert len(router.requests) == (0 if asked == "current" else 1)
+    error = response.json()["error"]
+    message = error if isinstance(error, str) else error["message"]
+    assert (response.status_code, response.headers.get("retry-after"), message) == ((503, None, ENGINE_FAILED) if asked == "remote" else (
+        503, "300", "Local chat has been off since at least 8:54 PM. It may be paused while another job uses the graphics card. "
+                    "Try again in about 5 minutes."))
+    if asked == "named" and path == "/v1/chat/completions":
+        assert response.headers["x-azizam-request-id"] and error["code"] == "backend_unavailable"
 
 
 @pytest.mark.parametrize("stream", [False, True], ids=["text", "stream"])

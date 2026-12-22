@@ -22,6 +22,7 @@ import httpx
 from fake_engine import ANSWER, MODEL
 
 REPO = Path(__file__).resolve().parents[2]
+OWNER_LABEL = "azizam.fresh-instance.owner"
 
 
 def free_docker_subnet():
@@ -43,6 +44,23 @@ def free_docker_subnet():
         if not any(candidate.overlaps(network) for network in used):
             return candidate
     raise RuntimeError("no free /24 in 10.213.0.0/16 for the Compose journey")
+
+
+def sweep_compose(owner_label_dead):
+    """Remove the containers, volumes and networks of killed runs: projects whose every container names a dead owner."""
+    listed = subprocess.run(["docker", "ps", "-a", "--filter", "label=com.docker.compose.project", "--format",
+                             f'{{{{.Label "com.docker.compose.project"}}}}\t{{{{.Label "{OWNER_LABEL}"}}}}'],
+                            capture_output=True, text=True, check=True, timeout=30).stdout
+    owners = {}
+    for line in listed.splitlines():
+        project, _, owner = line.partition("\t")
+        owners.setdefault(project, []).append(owner)
+    dead = sorted(project for project, labels in owners.items() if project and all(map(owner_label_dead, labels)))[:5]
+    for project in dead:
+        subprocess.run(["docker", "compose", "--project-name", project, "down", "--volumes", "--remove-orphans", "--timeout", "2"],
+                       cwd="/", capture_output=True, check=True, timeout=60)
+        subprocess.run(["docker", "image", "rm", f"{project}-gateway"], capture_output=True, timeout=30)
+    return dead
 
 
 def reserve_port(stack):
@@ -257,20 +275,22 @@ def run(compose):
             # Docker image reference; keep only lowercase letters, digits and '-'.
             project = re.sub(r"[^a-z0-9]+", "-", root.name.lower()).strip("-")
             override = root / "compose.json"
+            labels = {OWNER_LABEL: scratch_owner.owner_label()}
             override.write_text(json.dumps({"services": {
-                "gateway": {"build": {"context": str(source)}, "image": f"{project}-gateway",
+                "gateway": {"labels": labels, "build": {"context": str(source)}, "image": f"{project}-gateway",
                             "volumes": [f"{source / 'data'}:/app/data"], "restart": "no"},
-                "litellm": {"volumes": [f"{source / 'data'}:/app/data"], "restart": "no",
+                "litellm": {"labels": labels, "volumes": [f"{source / 'data'}:/app/data"], "restart": "no",
                             "environment": {
                                 "LITELLM_LOCAL_MODEL_COST_MAP": "True",
                                 "DO_NOT_TRACK": "1",
                             }},
-                "fake-engine": {"image": f"{project}-gateway", "command": ["python3", "/fake_engine.py",
+                "fake-engine": {"labels": labels, "image": f"{project}-gateway", "command": ["python3", "/fake_engine.py",
                     "--host", "0.0.0.0", "--port", "18001"],
                     "volumes": [f"{source / 'tests/e2e/fake_engine.py'}:/fake_engine.py:ro"],
                     "restart": "no"}
             }}))
             env["AZIZAM_PORT"] = str(gateway_port)
+            sweep_compose(scratch_owner.owner_label_dead)
             subnet = free_docker_subnet()
             env["AZIZAM_DOCKER_SUBNET"] = str(subnet)
             env["AZIZAM_DOCKER_GATEWAY"] = str(next(subnet.hosts()))
@@ -278,8 +298,13 @@ def run(compose):
                        "-f", str(source / "docker-compose.yml"), "-f", str(override)]
 
             def down():
-                subprocess.run(command + ["down", "--volumes", "--remove-orphans", "--rmi", "local"],
-                               env=env, stdout=log, stderr=log, check=True, timeout=90)
+                # A stopped run signals this process, its group and every command line that names its folder. Run apart
+                # from all three, so a removal that has started ends.
+                scratch_owner.finish_despite_signals()
+                subprocess.run(["docker", "compose", "down", "--volumes", "--remove-orphans", "--rmi", "local", "--timeout", "2"],
+                               env={**env, "COMPOSE_PROJECT_NAME": project,
+                                    "COMPOSE_FILE": os.pathsep.join([str(source / "docker-compose.yml"), str(override)])},
+                               cwd=source, stdout=log, stderr=log, check=True, timeout=90, start_new_session=True)
             stack.callback(down)
             print("Starting disposable Compose gateway, LiteLLM, and fake engine...", flush=True)
             # What `docker compose up` does for a new operator, timed in its three

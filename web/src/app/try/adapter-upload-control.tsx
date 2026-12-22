@@ -1,7 +1,14 @@
 "use client";
 
 import { useRef, useState, type ChangeEvent } from "react";
+import { MoreHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import {
   describeAdapterUploaded,
   uploadAdapter,
@@ -20,6 +27,7 @@ type AdapterUploadControlProps = {
   disabled?: boolean;
 };
 
+/** The Library's own menu. A style adapter is for the few who train one, so it is in the menu and not a page button. */
 export function AdapterUploadControl({
   send,
   onUploaded,
@@ -57,15 +65,20 @@ export function AdapterUploadControl({
   }
 
   return (
-    <div className="flex flex-col items-start gap-2">
-      <Button
-        type="button"
-        variant="outline"
-        disabled={blocked}
-        onClick={() => fileInput.current?.click()}
-      >
-        Upload your own style adapter
-      </Button>
+    <div className="flex flex-col items-end gap-2">
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button type="button" variant="ghost" size="icon" disabled={disabled} aria-label="Library actions">
+            <MoreHorizontal aria-hidden="true" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          {/* While a file uploads the item waits, not the button: a disabled button would drop the keyboard focus that comes back to it. */}
+          <DropdownMenuItem disabled={blocked} onSelect={() => fileInput.current?.click()}>
+            Upload your own style adapter…
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
       <input
         ref={fileInput}
         type="file"

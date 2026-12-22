@@ -1023,6 +1023,24 @@
       "access": "operational"
     },
     {
+      "handler": "gateway.admin_api.create_admin_router.<locals>.read_signed_names",
+      "method": "GET",
+      "path": "/admin/api/apps/{app_id}/signed-names",
+      "access": "operational"
+    },
+    {
+      "handler": "gateway.admin_api.create_admin_router.<locals>.turn_on_signed_names",
+      "method": "PUT",
+      "path": "/admin/api/apps/{app_id}/signed-names",
+      "access": "operational"
+    },
+    {
+      "handler": "gateway.admin_api.create_admin_router.<locals>.turn_off_signed_names",
+      "method": "DELETE",
+      "path": "/admin/api/apps/{app_id}/signed-names",
+      "access": "operational"
+    },
+    {
       "handler": "gateway.admin_api.create_admin_router.<locals>.list_trusted_addresses",
       "method": "GET",
       "path": "/admin/api/apps/{app_id}/trusted-addresses",

@@ -82,10 +82,15 @@ function renderLibrary({ role = "member", refuse = false, authenticated = true, 
   return { ...rendered, list, upload, queryClient };
 }
 
+function openMenu() {
+  fireEvent.keyDown(screen.getByRole("button", { name: "Library actions" }), { key: "Enter" });
+  return screen.getByRole("menuitem", { name: "Upload your own style adapter…" });
+}
+
 async function chooseAdapter(view: ReturnType<typeof renderLibrary>) {
   await waitFor(() => expect(view.list).toHaveBeenCalledTimes(1));
   await waitFor(() => expect(view.queryClient.isFetching({ queryKey: ["library"] })).toBe(0));
-  fireEvent.click(screen.getByRole("button", { name: "Upload your own style adapter" }));
+  fireEvent.click(openMenu());
   const input = view.container.querySelector<HTMLInputElement>("[data-adapter-file-input]");
   if (!input) throw new Error("Adapter input not rendered");
   fireEvent.change(input, { target: { files: [new File(["xyz"], "style.safetensors")] } });
@@ -100,22 +105,23 @@ afterEach(() => {
 describe("Library adapter upload", () => {
   test.each(["member", "owner"])("offers upload to the signed-in %s", async (role) => {
     renderLibrary({ role });
-    expect(await screen.findByRole("button", { name: "Upload your own style adapter" })).toBeInTheDocument();
+    await screen.findByRole("button", { name: "Library actions" });
+    expect(openMenu()).toBeInTheDocument();
   });
 
   test("does not offer adapter upload to a signed-out viewer", async () => {
     const view = renderLibrary({ role: "guest", authenticated: false });
     await screen.findByRole("heading", { name: "Library" });
-    expect(screen.queryByRole("button", { name: "Upload your own style adapter" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Library actions" })).not.toBeInTheDocument();
     expect(view.container.querySelector("[data-adapter-file-input]")).toBeNull();
   });
 
-  test("clicking the visible upload button opens the hidden file picker", () => {
+  test("choosing upload in the menu opens the hidden file picker", () => {
     const view = renderLibrary();
     const click = vi.spyOn(HTMLInputElement.prototype, "click").mockImplementation(() => undefined);
     const input = view.container.querySelector("[data-adapter-file-input]");
     expect(input).not.toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Upload your own style adapter" }));
+    fireEvent.click(openMenu());
     expect(click).toHaveBeenCalledTimes(1);
     expect(click.mock.contexts[0]).toBe(input);
   });

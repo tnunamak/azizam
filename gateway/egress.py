@@ -200,6 +200,7 @@ PLAIN_RESPONSE_CLASSES: dict[str, frozenset[str] | None] = {
     "status": frozenset({"status"}),
     "people": frozenset({"users"}),
     "apps": frozenset({"apps", "app"}),
+    "signed_names": frozenset({"signed_names"}),
     "trusted_addresses": frozenset({"trusted_addresses", "trusted_address"}),
     "access_plans": frozenset({"access_plans", "access_plan"}),
     "access_plan_choices": None,

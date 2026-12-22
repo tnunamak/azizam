@@ -62,6 +62,7 @@ ADDED_PATHS: dict[str, str] = {
     "/me/api/apps/{app_id}/trusted-addresses/{entry_id}/readd": "a person adds an unkept address again on their own App in one step; tests/test_me_binding_adoption.py covers it",
     "/me/api/credentials/{credential_id}/replace": "a person replaces a key they cannot keep, on their own App; tests/test_me_binding_adoption.py covers it",
     "/me/api/apps/{app_id}/trusted-addresses/{entry_id}": "a person removes a trusted address from their own App; tests/test_me_binding_adoption.py covers it",
+    "/admin/api/apps/{app_id}/signed-names": "the owner lets a shared app name the person behind a request, or stops it; tests/test_signed_names.py covers it",
     "/me/api/management-keys": "a person lists and makes their own management keys; tests/test_management_keys.py covers it",
     "/me/api/management-keys/{credential_id}": "a person revokes their own management key; tests/test_management_keys.py covers it",
     "/gateway/v1/media/jobs/{job_id}/results/{name:path}": "an authenticated read of one published JSON result of a job, from the job's result bundle; every refusal is one 404; tests/test_media_job_results.py covers it",
@@ -231,7 +232,9 @@ def test_the_openapi_document_is_unchanged(monkeypatch) -> None:
         # nothing else moved. Before, 05d4d06da9ee80c1fec0b1b703e5b352bd9e2fb1c32c45b529ba6d0341b8d51d.
         # Re-captured 2026-12-22: the 58 /me/api operations a management key reaches are described, with the ManagementKey
         # scheme; no operation that was there moved. Before, 499dbfc7ca177616426a37e4c782578155b6286384ddfa49b96466c67a25424e.
-        assert route_graph.openapi_digest(proxy.app) == "8d4b31ce24d055cf533eb33d622134bdc6956d40924c577581a2b7138e476eb4"
+        # Re-captured 2026-12-22: three operations are new on /admin/api/apps/{app_id}/signed-names; nothing else moved.
+        # Before, 8d4b31ce24d055cf533eb33d622134bdc6956d40924c577581a2b7138e476eb4.
+        assert route_graph.openapi_digest(proxy.app) == "89d4e584df997be53505d464ceb72e0dc3b5a116373281c7717d107a99be84ef"
     # Re-captured 2026-12-11: the frozen digest moved from a8de91f3... to 1c0ca46d... in commit 37c671b1f, which changed the
     # Ideogram 4.6 width and height help text that this document publishes. The reduced-set assertion above is unchanged.
     # Re-captured 2026-12-11: the frozen digest moved from 1c0ca46d... to 73202a89... in commit 491cbcb82, which makes the
@@ -246,6 +249,6 @@ def test_the_openapi_document_is_unchanged(monkeypatch) -> None:
     # Re-captured 2026-12-18: 09d39711... to 2b6ebae1... because ACE Flash publishes its score preview inputs (the headless
     # fixture already held them), then to 0bd2e66a... because GET /gateway/v1/receipts gains the input_kind and model filters.
     # Re-captured 2026-12-22: 6f22e2a4... to 17c3c2b8... for the same two request history operations, then to cfd3fd29...
-    # for the 58 /me/api operations above.
+    # for the 58 /me/api operations above, then to 0085f285... for the three signed-names operations.
     proxy.app.openapi_schema = None
     assert route_graph.openapi_digest(proxy.app) == _frozen()["openapi_sha256"]

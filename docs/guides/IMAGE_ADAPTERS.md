@@ -60,7 +60,8 @@ machine, not on remote workflows.
    per-person total. The default total is 10 GiB. If your upload would put you
    over the total, it is refused and the reply tells you how much you have used
    and what your total is. Storing the same file again does not count twice.
-2. In the Library, choose **Upload your own style adapter** and pick a
+2. In the Library, open the menu with three dots at the top, choose
+   **Upload your own style adapter…** and pick a
    `.safetensors` file, or send it to `POST /me/api/adapters`.
    The Library tells you whether the adapter is ready to pick, was added but
    isn't offered by any workflow yet, or was refused. If the gateway refuses

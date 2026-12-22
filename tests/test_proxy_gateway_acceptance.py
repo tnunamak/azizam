@@ -1481,34 +1481,6 @@ class TestGatewayRouterMounting(unittest.TestCase):
         self.assertEqual(connect.status_code, 503, connect.text)
         self.assertEqual(connect.json()["error"]["code"], "backend_unavailable")
 
-    def test_a_named_model_whose_local_engine_is_off_says_since_when(self) -> None:
-        """LiteLLM rewords the inner refusal and drops its wait; the caller still gets both."""
-        registry = {"services": {"litellm": {"id": "litellm", "kind": "llm-substrate", "enabled": True,
-                                             "capabilities": ["llm.execution"], "config": {"base_url": "http://127.0.0.1:4011"}}}}
-
-        class Refused(_RaisingCloseNonStreamResponse):
-            status_code = 503
-
-            async def aread(self):
-                return b'{"error": {"message": "litellm.ServiceUnavailableError: off", "type": null, "code": "503"}}'
-
-            async def aclose(self):
-                pass
-
-        async def fake_send(_execution_request, *, disconnect_watcher=None, cancellation_token=None, on_signal=None):
-            return _TrackedCloseClient(), Refused()
-
-        off = proxy.engine_absence.Off("Local chat has been off.", 300)
-        client = TestClient(proxy.app, raise_server_exceptions=False)
-        with authenticated(), patch.object(proxy.ADMIN_STORE, "get_service_registry", lambda: registry), \
-             patch.object(proxy, "send_llm_execution_request", fake_send), \
-             patch.object(proxy.engine_absence, "chat_off", return_value=off):
-            response = client.post("/v1/chat/completions", json={
-                "model": "assistant-default", "messages": [{"role": "user", "content": "ping"}]})
-        self.assertEqual((response.status_code, response.headers.get("retry-after")), (503, "300"), response.text)
-        self.assertEqual(response.json()["error"]["message"], "Local chat has been off.")
-        self.assertTrue(response.headers["x-azizam-request-id"])
-
     def test_named_litellm_route_still_closes_client_when_response_close_fails(self) -> None:
         def fake_registry():
             return {

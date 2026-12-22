@@ -27,6 +27,30 @@ def mark(directory: Path) -> None:
     (directory / MARKER).write_text(f"{os.getpid()}-{start_time(os.getpid())}\n")
 
 
+def _view() -> str:
+    """Where a PID means the same process: this machine and this PID namespace."""
+    try:
+        machine = Path("/etc/machine-id").read_text().strip()
+        return f"{machine}/{os.readlink('/proc/self/ns/pid')}" if machine else ""
+    except OSError:
+        return ""
+
+
+def owner_label() -> str:
+    """The calling process as the owner of something that outlives its directory, such as a container."""
+    return f"{_view()}/{os.getpid()}-{start_time(os.getpid())}"
+
+
+def owner_label_dead(label: str) -> bool:
+    """Whether the owner in an ``owner_label`` is known to be gone. One that cannot be seen or read from here is not."""
+    view, _, owner = label.rpartition("/")
+    pid, _, started = owner.partition("-")
+    if not view or view != _view() or not pid.isdigit() or not started.isdigit():
+        return False
+    now = start_time(int(pid))
+    return now != started if now is not None else not Path(f"/proc/{pid}").exists() and Path("/proc/self/stat").exists()
+
+
 def owner_alive(directory: Path) -> bool:
     try:
         pid, _, started = (directory / MARKER).read_text().strip().partition("-")
@@ -56,3 +80,9 @@ def exit_on_signals() -> None:
 
     for name in ("SIGTERM", "SIGINT", "SIGHUP"):
         signal.signal(getattr(signal, name), stop)
+
+
+def finish_despite_signals() -> None:
+    """Call when a cleanup starts: a stopped run is told to stop more than once, and the next signal must not abort it."""
+    for name in ("SIGTERM", "SIGINT", "SIGHUP"):
+        signal.signal(getattr(signal, name), signal.SIG_IGN)

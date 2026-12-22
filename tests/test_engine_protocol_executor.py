@@ -549,6 +549,15 @@ def test_upload_and_request_size_budgets() -> None:
     with pytest.raises(BudgetExceeded):
         run(ex.invoke(conn(), req("transcribe", {"model": "m"}, files={"audio": audio})))
     assert fake.requests == []
+    # A store that answers more than it was asked for does not widen the budget.
+    loose = MemoryAssetStore()
+    audio = loose.put(b"x" * 100, "audio/wav")
+    whole = loose.read
+    loose.read = lambda ref, *, max_bytes: whole(ref, max_bytes=1000)
+    ex, fake = make(UPLOAD, lambda r: httpx.Response(200, json={}), assets=loose, budgets=Budgets(max_upload_bytes=50))
+    with pytest.raises(BudgetExceeded):
+        run(ex.invoke(conn(), req("transcribe", {"model": "m"}, files={"audio": audio})))
+    assert fake.requests == []
     # A file counts against the upload budget only; the fields around it still count as the request.
     small = Budgets(max_upload_bytes=100_000, max_request_bytes=1000)
     big = assets.put(b"x" * 50_000, "audio/wav")
