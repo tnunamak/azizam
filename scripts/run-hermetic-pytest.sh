@@ -256,9 +256,18 @@ elif [[ ${1:-} == "--check" ]]; then
   shift; (($# == 0)) || { echo "error: --check does not accept pytest arguments" >&2; exit 2; }
   test_command=("$python_bin" -S -c 'import os, sys; assert sys.executable; assert not os.environ.get("OPENAI_API_KEY"); assert not os.environ.get("AZIZAM_ADMIN_DB")')
 else
-  # A test that hangs prints where every thread waits and ends its worker, so the run names it and goes on. The slowest
-  # honest test takes 2 minutes. Without this, one lock-up held a whole run until its 25-minute limit and named nothing.
-  hang_limit=(-o faulthandler_timeout=420 -o faulthandler_exit_on_timeout=true)
+  # Host protection (2026-10-21, load 66 on 24 cores): cap xdist workers at min(8, nproc/3), halved when
+  # the 1-minute load exceeds nproc, and allow one full-suite run at a time across every checkout.
+  requested=; expect_n=0
+  for argument in "$@"; do
+    if ((expect_n)); then requested=$argument; expect_n=0; continue; fi
+    case $argument in -n|--numprocesses) expect_n=1 ;; -n[0-9]*) requested=${argument#-n} ;; --numprocesses=*) requested=${argument#--numprocesses=} ;; esac
+  done
+  # A test that hangs prints where every thread waits. The slowest honest test takes 2 minutes. With workers, its worker
+  # also ends, so the run names the test and goes on; one lock-up held a whole run until its 25-minute limit and named
+  # nothing. Without workers that exit would end pytest itself, before its report, so there it only prints.
+  hang_limit=(-o faulthandler_timeout=420)
+  [[ $requested =~ ^[1-9][0-9]*$ ]] && hang_limit+=(-o faulthandler_exit_on_timeout=true)
   # Plugin autoload is off, so load pytest-xdist explicitly; `-n N` opts in.
   test_command=("$python_bin" -m pytest -p no:cacheprovider -p xdist "${hang_limit[@]}" "$@")
   # A full xdist run (`-n N`, no path argument) first compiles the suite once in N parallel
@@ -274,13 +283,6 @@ else
       -*) ;;
       *) [[ -e $checkout_root/${argument%%::*} ]] && workers=skip ;;
     esac
-  done
-  # Host protection (2026-10-21, load 66 on 24 cores): cap xdist workers at min(8, nproc/3), halved when
-  # the 1-minute load exceeds nproc, and allow one full-suite run at a time across every checkout.
-  requested=; expect_n=0
-  for argument in "$@"; do
-    if ((expect_n)); then requested=$argument; expect_n=0; continue; fi
-    case $argument in -n|--numprocesses) expect_n=1 ;; -n[0-9]*) requested=${argument#-n} ;; --numprocesses=*) requested=${argument#--numprocesses=} ;; esac
   done
   if [[ $requested =~ ^[0-9]+$ ]]; then
     cores=$(nproc); cap=$(( cores / 3 )); ((cap > 8)) && cap=8; ((cap < 1)) && cap=1

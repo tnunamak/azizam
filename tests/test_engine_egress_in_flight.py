@@ -481,3 +481,16 @@ def test_a_dropped_response_collected_while_the_count_is_read_does_not_lock_the_
             return engine_egress.in_flight("speech-a")
 
     assert asyncio.run(go()) == 0
+
+
+def test_an_interrupt_while_dropped_counts_are_settled_frees_the_lock() -> None:
+    lock = engine_egress._CountLock()
+
+    def interrupted() -> None:
+        raise KeyboardInterrupt
+
+    lock.dropped.append(interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        with lock:
+            raise AssertionError("not entered")
+    assert lock._lock.acquire(blocking=False)

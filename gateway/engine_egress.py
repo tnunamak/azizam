@@ -489,8 +489,12 @@ class _CountLock:
 
     def __enter__(self) -> None:
         self._lock.acquire()
-        while self.dropped:
-            self.dropped.popleft()()
+        try:
+            while self.dropped:
+                self.dropped.popleft()()
+        except BaseException:  # an interrupt here must not leave the lock held: __exit__ runs only after a full entry
+            self._lock.release()
+            raise
 
     def __exit__(self, *_error: Any) -> None:
         self._lock.release()
