@@ -857,13 +857,13 @@ def _own_rows(
     conn: sqlite3.Connection, since: int, app_ids: Iterable[str], owner_key_hashes: Iterable[str],
 ) -> set[int] | None:
     """The rows of these apps and keys since then, or None when they are so many that one read of all rows is quicker."""
-    owners = [("app_id", value) for value in dict.fromkeys(app_ids)]
-    owners += [(_OWNER_KEY, value) for value in dict.fromkeys(owner_key_hashes)]
     rows: set[int] = set()
-    for column, value in owners:
+    # The indexes are named: with many keys the planner reads every request of the period instead.
+    for index, column, owners in (("receipts_app_recent", "app_id", list(dict.fromkeys(app_ids))),
+                                  ("receipts_owner_key_recent", _OWNER_KEY, list(dict.fromkeys(owner_key_hashes)))):
         rows.update(row[0] for row in conn.execute(
-            f"SELECT rowid FROM receipts WHERE {column} = ? AND created_at >= ? AND parent_request_id IS NULL LIMIT ?",
-            (value, since, _MAX_OWN_USAGE_ROWS + 1),
+            f"SELECT rowid FROM receipts INDEXED BY {index} WHERE {column} IN ({','.join('?' for _ in owners)}) AND created_at >= ? "
+            "AND parent_request_id IS NULL LIMIT ?", (*owners, since, _MAX_OWN_USAGE_ROWS + 1),
         ))
         if len(rows) > _MAX_OWN_USAGE_ROWS:
             return None

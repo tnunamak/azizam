@@ -1238,7 +1238,7 @@ class MeMediaRouterTests(unittest.TestCase):
                          " WHERE request_id IN ('req_kind_0', 'req_kind_6', 'req_kind_9')")
             conn.execute("UPDATE receipts SET parent_request_id = 'req_kind_1' WHERE request_id = 'req_kind_2'")
 
-        def whole(since: int, *, path: Path, **_scope: Any) -> list:
+        def whole(since: int, *, path: Path, **_scope: object) -> list:
             with sqlite3.connect(str(path)) as conn:
                 return [(at, rid, {"job_id": None, **json.loads(raw)}) for at, rid, raw in conn.execute(
                     "SELECT created_at, request_id, receipt_json FROM receipts WHERE created_at >= ? AND parent_request_id"
