@@ -12,7 +12,7 @@
         "stable": {
           "type": "object",
           "x-azizam-entry": "collection",
-          "description": "Gateway names. A string points at a role, workflow, model id or another stable name. A list names engines in order (speech, transcriptions, rerank, decisions). Null means not configured.",
+          "description": "Gateway names. A string points at a role, workflow, model id or another stable name. A list names engines in order (speech, transcriptions, rerank, decisions), or for chat the models to try in order: a model name, or an object with model, reasoning_effort and max_plan_use_percent. Null means not configured.",
           "additionalProperties": {
             "type": [
               "string",
@@ -20,7 +20,7 @@
               "null"
             ],
             "items": {
-              "type": "string"
+              "type": ["string", "object"]
             }
           }
         },

@@ -1,0 +1,378 @@
+"""A chat name with a list of models: who is asked next, what is never sent twice, and what the caller is told."""
+import asyncio
+import gc
+import json
+
+import pytest
+from starlette.requests import Request
+from starlette.responses import JSONResponse, Response, StreamingResponse
+
+from gateway import model_fallbacks, stable_aliases, subscription_oauth
+from gateway.receipts import RouteReceipt
+from gateway.stable_aliases import ModelStep
+
+LOCAL, CLOUD, LAST = ModelStep("local"), ModelStep("cloud"), ModelStep("last", reasoning_effort="max")
+STEPS = (LOCAL, CLOUD, LAST)
+
+
+def request_for(body):
+    raw = json.dumps(body).encode()
+
+    async def receive():
+        return {"type": "http.request", "body": raw, "more_body": False}
+
+    return Request({"type": "http", "method": "POST", "path": "/v1/chat/completions", "query_string": b"",
+                    "headers": [(b"content-length", str(len(raw)).encode()), (b"x-app", b"1")], "state": {"kept": 1}}, receive)
+
+
+def refused(status, code="down", **headers):
+    return JSONResponse({"error": {"code": code, "message": f"{code} says no"}}, status_code=status, headers=headers)
+
+
+def stream(*chunks, closed=None):
+    async def source():
+        try:
+            for chunk in chunks:
+                if isinstance(chunk, Exception):
+                    raise chunk
+                yield chunk
+        finally:
+            if closed is not None:
+                closed.append(True)
+    return StreamingResponse(source(), media_type="text/event-stream")
+
+
+def data(**fields):
+    return f"data: {json.dumps(fields)}\n\n"
+
+
+ROLE = data(choices=[{"delta": {"role": "assistant", "content": ""}}])
+HELLO = data(choices=[{"delta": {"content": "hello"}}])
+ERROR = data(error={"code": "engine_died", "message": "gone"})
+
+
+class Run:
+    def __init__(self, replies, *, body=None, steps=STEPS, used=None, responses=False):
+        self.replies, self.asked, self.receipts = replies, [], []
+        self.body = body or {"model": "assistant", "messages": [{"role": "user", "content": "hi"}], "reasoning_effort": "low"}
+        self.request = request_for(self.body)
+        self.steps, self.used, self.responses = steps, used or {}, responses
+
+    async def handler(self, request):
+        body = json.loads(await request.body())
+        assert int(request.headers["content-length"]) == len(await request.body())
+        self.asked.append(body)
+        request.state.ran = body["model"]
+        self.receipts.append(RouteReceipt(protocol="openai.chat", intent="chat.completions", requested_model=body["model"]))
+        reply = self.replies[body["model"]]
+        if isinstance(reply, BaseException):
+            raise reply
+        return reply
+
+    async def send(self):
+        async def used(model):
+            return self.used.get(model)
+        response = await model_fallbacks.answer(
+            self.request, self.body, self.steps, self.handler, responses=self.responses, plan_use=used,
+            refuse=lambda status, code, message: JSONResponse({"error": {"code": code, "message": message}}, status_code=status))
+        raw = response.body if not isinstance(response, StreamingResponse) else b"".join(
+            [chunk if isinstance(chunk, bytes) else chunk.encode() async for chunk in response.body_iterator])
+        return response, raw.decode()
+
+    def go(self):
+        return asyncio.run(self.send())
+
+    @property
+    def models(self):
+        return [body["model"] for body in self.asked]
+
+
+def ok(text="fine"):
+    return JSONResponse({"choices": [{"message": {"content": text}}]})
+
+
+def test_the_first_model_that_answers_is_the_only_one_asked():
+    run = Run({"local": ok()})
+    response, _ = run.go()
+    assert run.models == ["local"] and response.status_code == 200
+    assert response.headers["x-azizam-model"] == "local" and "x-azizam-fallback" not in response.headers
+
+
+@pytest.mark.parametrize("status, code", [(503, "backend_unavailable"), (502, "x"), (500, "x"), (529, "overloaded"), (504, "timeout"),
+                                          (408, "x"), (429, "plan_limit"), (404, "model_not_found"), (400, "alias_not_configured")])
+def test_a_first_model_that_cannot_answer_leads_to_the_next(status, code):
+    run = Run({"local": refused(status, code), "cloud": ok()})
+    response, _ = run.go()
+    assert run.models == ["local", "cloud"] and response.status_code == 200
+    assert response.headers["x-azizam-model"] == "cloud"
+    assert response.headers["x-azizam-fallback"] == f"local->cloud ({code})"
+    assert run.request.state.ran == "cloud" and run.request.state.kept == 1
+
+
+@pytest.mark.parametrize("status, code", [(400, "invalid_request"), (401, "invalid_api_key"), (403, "not_in_access_plan"),
+                                          (413, "too_large"), (422, "x"), (499, "x")])
+def test_a_fault_of_the_request_or_the_caller_is_the_answer(status, code):
+    run = Run({"local": refused(status, code)})
+    response, raw = run.go()
+    assert run.models == ["local"] and response.status_code == status and code in raw
+
+
+@pytest.mark.parametrize("status", [400, 404, 413, 429, 503])
+def test_a_later_model_that_does_not_fit_is_passed_over(status):
+    run = Run({"local": refused(503), "cloud": refused(status, "no_fit"), "last": ok()})
+    response, _ = run.go()
+    assert run.models == ["local", "cloud", "last"] and response.status_code == 200
+    assert response.headers["x-azizam-fallback"] == "local->cloud (down), cloud->last (no_fit)"
+
+
+def test_a_caller_that_hung_up_stops_the_list():
+    run = Run({"local": refused(503), "cloud": Response(status_code=499)})
+    response, _ = run.go()
+    assert run.models == ["local", "cloud"] and response.status_code == 499
+
+
+def test_when_nobody_answers_the_first_refusal_is_given_with_the_shortest_wait():
+    run = Run({"local": refused(503, "off", **{"retry-after": "600"}), "cloud": refused(429, "limit", **{"retry-after": "30"}),
+               "last": refused(500)})
+    response, raw = run.go()
+    assert response.status_code == 503 and "off says no" in raw and response.headers["retry-after"] == "30"
+    assert response.headers["x-azizam-fallback"].endswith("last->none (down)")
+    assert run.request.state.ran == "local"
+
+
+@pytest.mark.parametrize("chunks, code", [((ROLE,), "empty_answer"), ((ROLE, RuntimeError("cut")), "stream_interrupted")])
+def test_when_nobody_answers_a_first_stream_that_just_stopped_is_told_as_an_error(chunks, code):
+    run = Run({"local": stream(*chunks), "cloud": refused(503), "last": refused(429, "limit", **{"retry-after": "30"})})
+    response, raw = run.go()
+    assert response.status_code == 502 and json.loads(raw)["error"]["code"] == code
+    assert response.headers["retry-after"] == "30" and response.headers["x-azizam-fallback"].startswith(f"local->cloud ({code})")
+
+
+@pytest.mark.parametrize("last", [(ROLE,), (ROLE, RuntimeError("cut")), (ROLE, ERROR)])
+def test_a_last_stream_that_fails_before_its_first_piece_is_a_failure_too(last):
+    run = Run({"local": refused(503, "off"), "cloud": refused(503), "last": stream(*last)})
+    response, raw = run.go()
+    assert response.status_code == 503 and "off says no" in raw
+
+
+def test_when_nobody_answers_a_refusal_cut_in_half_is_told_whole():
+    cut = stream(b'{"error":', RuntimeError("cut"))
+    cut.status_code = 503
+    response, raw = Run({"local": cut, "cloud": refused(500), "last": refused(500)}).go()
+    assert response.status_code == 503 and json.loads(raw)["error"]["code"] == "http_503"
+
+
+def test_each_step_keeps_the_request_and_sets_its_own_model_and_effort():
+    run = Run({"local": refused(503), "cloud": refused(503), "last": ok()})
+    run.go()
+    assert [body["reasoning_effort"] for body in run.asked] == ["low", "low", "max"]
+    assert all(body["messages"] == run.body["messages"] for body in run.asked)
+    responses = Run({"last": ok()}, body={"model": "assistant", "input": "hi", "reasoning": {"summary": "auto"}},
+                    steps=(LAST, LOCAL), responses=True)
+    responses.go()
+    assert responses.asked[0]["reasoning"] == {"summary": "auto", "effort": "max"} and "reasoning_effort" not in responses.asked[0]
+
+
+def test_an_answer_only_the_same_model_can_continue_is_not_moved():
+    run = Run({"local": refused(503)}, body={"model": "assistant", "previous_response_id": "resp_1", "input": "hi"}, responses=True)
+    response, _ = run.go()
+    assert run.models == ["local"] and response.status_code == 503
+
+
+def test_a_stream_that_fails_before_its_first_piece_leads_to_the_next():
+    for chunks, reason in (((ROLE, ERROR), "engine_died"), ((ROLE, RuntimeError("cut")), "stream_interrupted"),
+                           ((ROLE, "data: [DONE]\n\n"), "empty_answer"), ((": wait\n\n", ERROR), "engine_died"),
+                           ((ERROR[:20], ERROR[20:]), "engine_died"),
+                           (('{"error": "gone"}\n',), "stream_error"),
+                           ((ROLE, data(choices=[{"delta": {"content": "Error"}, "finish_reason": "error"}])), "stream_error"),
+                           ((ERROR.replace("\n\n", "\r\n\r"), "\n"), "engine_died"),
+                           ((f"event: error\n{data(type='error', error={'type': 'overloaded_error'})}",), "overloaded_error"),
+                           ((data(type="response.created"), data(type="response.failed", response={"error": {"code": "server_error"}})), "server_error")):
+        closed = []
+        run = Run({"local": stream(*chunks, closed=closed), "cloud": stream(ROLE, HELLO)})
+        response, raw = run.go()
+        assert raw == ROLE + HELLO and closed == [True], chunks
+        assert response.headers["x-azizam-fallback"] == f"local->cloud ({reason})"
+
+
+@pytest.mark.parametrize("error, moves", [({"code": 400}, False), ({"code": "400"}, False), ({"code": 503}, True), ({"type": "permission_error"}, False),
+                                          ({"type": "invalid_request_error", "code": "context_length_exceeded"}, False),
+                                          ({"code": "rate_limit_exceeded"}, True), ({"code": 499}, False)])
+def test_an_error_inside_a_stream_follows_the_same_rule_as_a_refusal(error, moves):
+    run = Run({"local": stream(ROLE, data(error=error)), "cloud": stream(HELLO)})
+    _, raw = run.go()
+    assert run.models == (["local", "cloud"] if moves else ["local"])
+    assert (raw == HELLO) if moves else ("error" in raw)
+
+
+def test_a_model_the_caller_may_not_use_is_not_named_to_it():
+    run = Run({"local": refused(503), "cloud": refused(403, "not_in_access_plan"), "last": ok()})
+    response, _ = run.go()
+    assert response.headers["x-azizam-fallback"] == "local->another model (down), another model->last (not_in_access_plan)"
+    assert run.receipts[2].fallback_reasons == ["local->cloud (down)", "cloud->last (not_in_access_plan)"]
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_a_refusal_of_the_caller_outranks_a_model_that_is_gone(status):
+    run = Run({"local": refused(status, "model_not_found")})
+    assert run.go()[0].status_code == status and run.models == ["local"]
+
+
+def test_a_later_crash_frees_what_the_earlier_steps_held():
+    from starlette.background import BackgroundTask
+    freed = []
+    held = refused(503)
+    held.background = BackgroundTask(lambda: freed.append(True))
+    run = Run({"local": held, "cloud": RuntimeError("boom")})
+    with pytest.raises(RuntimeError, match="boom"):
+        run.go()
+    assert freed == [True]
+
+
+def test_one_answer_that_cannot_be_freed_or_read_keeps_neither_the_others_nor_the_next_model():
+    from starlette.background import BackgroundTask
+    freed = []
+
+    def fail():
+        raise RuntimeError("cannot free")
+
+    broken, held = stream(b'{"error":', RuntimeError("cut")), refused(503)
+    broken.status_code, broken.background, held.background = 503, BackgroundTask(fail), BackgroundTask(lambda: freed.append(True))
+    run = Run({"local": broken, "cloud": held, "last": ok()})
+    response, raw = run.go()
+    assert response.status_code == 200 and "fine" in raw and freed == [True]
+
+
+def test_a_stream_that_fails_after_its_first_piece_stays_that_streams_failure():
+    run = Run({"local": stream(ROLE, HELLO, ERROR)})
+    _, raw = run.go()
+    assert run.models == ["local"] and raw == ROLE + HELLO + ERROR
+    broken = Run({"local": stream(ROLE, HELLO, RuntimeError("cut"))})
+    with pytest.raises(RuntimeError, match="cut"):
+        broken.go()
+    assert broken.models == ["local"]
+
+
+def test_a_tool_call_is_an_answer():
+    call = data(choices=[{"delta": {"tool_calls": [{"index": 0, "function": {"name": "f", "arguments": ""}}]}}])
+    run = Run({"local": stream(ROLE, call, ERROR)})
+    _, raw = run.go()
+    assert run.models == ["local"] and raw.endswith(ERROR)
+
+
+def test_a_slow_start_is_sent_on_and_nothing_of_it_is_lost(monkeypatch):
+    monkeypatch.setattr(model_fallbacks, "HOLD_SECONDS", 0.02)
+
+    async def slow():
+        yield ROLE
+        await asyncio.sleep(0.1)
+        yield HELLO
+    run = Run({"local": StreamingResponse(slow())})
+    _, raw = run.go()
+    assert run.models == ["local"] and raw == ROLE + HELLO
+
+
+def test_a_started_stream_nobody_reads_is_closed():
+    closed = []
+
+    async def go():
+        run = Run({"local": stream(HELLO, HELLO, HELLO, closed=closed)})
+        response = await model_fallbacks.answer(run.request, run.body, STEPS, run.handler, responses=False,
+                                                plan_use=None, refuse=None)
+        assert not closed
+        del response, run
+        gc.collect()
+        for _ in range(5):
+            await asyncio.sleep(0)
+        await asyncio.sleep(0.01)
+        assert closed == [True]
+    asyncio.run(go())
+
+
+def test_a_plan_above_its_share_is_passed_over():
+    steps = (ModelStep("cloud", max_plan_use_percent=80), LAST)
+    run = Run({"last": ok()}, steps=steps, used={"cloud": 80.0})
+    response, _ = run.go()
+    assert run.models == ["last"] and response.headers["x-azizam-fallback"] == "cloud->last (plan_use_limit)"
+    under = Run({"cloud": ok()}, steps=steps, used={"cloud": 79.9})
+    under.go()
+    assert under.models == ["cloud"]
+    everyone = Run({}, steps=(ModelStep("cloud", max_plan_use_percent=80), ModelStep("last", max_plan_use_percent=1)),
+                   used={"cloud": 90, "last": 5})
+    response, raw = everyone.go()
+    assert response.status_code == 429 and "plan_use_limit" in raw
+
+
+def test_plan_use_reads_the_fullest_limit_that_counts_the_model_and_has_not_reset():
+    stored = {"captured_at": 1, "windows": [
+        {"used_percent": 20, "window_minutes": 300, "resets_at": 200}, {"used_percent": 95, "resets_at": 50},
+        {"used_percent": 70, "models": "Opus", "resets_at": 900}]}
+    assert subscription_oauth.used_percent(stored, "claude-sonnet-5-6", now=100) == 20
+    assert subscription_oauth.used_percent(stored, "claude-opus-5-6", now=100) == 70
+    assert subscription_oauth.used_percent({"windows": []}, "x", now=100) is None
+
+
+def test_receipts_say_the_asked_name_the_step_and_why():
+    run = Run({"local": refused(503, "off"), "cloud": ok()})
+    run.go()
+    first, second = run.receipts
+    assert first.requested_model == second.requested_model == "assistant"
+    assert first.metadata["model_step"] == {"number": 1, "of": 3, "model": "local"} and first.fallback_reasons == []
+    assert second.metadata["model_step"]["number"] == 2 and second.fallback_reasons == ["local->cloud (off)"]
+    assert RouteReceipt(protocol="openai.chat", intent="x").metadata == {}
+
+
+def test_the_gateways_own_hop_stays_the_same_step():
+    async def go():
+        seen = []
+
+        async def inner(request):
+            seen.append(model_fallbacks.current())
+            return ok()
+
+        async def handler(request):
+            header = model_fallbacks.attempt_header()[model_fallbacks.ATTEMPT_HEADER]
+            token = model_fallbacks._attempt.set(None)
+            try:
+                assert not model_fallbacks.is_backup() and model_fallbacks.attempt_header() == {}
+                return await model_fallbacks.continue_attempt(header, request, inner) if seen or True else None
+            finally:
+                model_fallbacks._attempt.reset(token)
+        run = Run({})
+        await model_fallbacks.answer(run.request, run.body, STEPS, handler, responses=False, plan_use=None, refuse=None)
+        assert seen[0].name == "assistant" and seen[0].reasons == () and seen[0].number == 1
+    asyncio.run(go())
+
+
+CONFIG = {"chat": {"stable": {"assistant": ["Local/A", {"model": "cloud", "max_plan_use_percent": 80}], "helper": "assistant",
+                              "plain": "local"}, "openai": [{"match": "gpt-9*", "to": "helper"}]}}
+
+
+def test_a_name_a_pattern_or_another_name_leads_to_the_list():
+    steps = (ModelStep("Local/A"), ModelStep("cloud", max_plan_use_percent=80.0))
+    assert [stable_aliases.model_steps(CONFIG, name) for name in ("Assistant", "helper", "gpt-9-mini", "plain", "other", None)] == \
+        [steps, steps, steps, (), (), ()]
+    assert stable_aliases.resolve_alias(CONFIG, "chat", "gpt-9-mini").target == "Local/A"
+    assert stable_aliases.validate_aliases(CONFIG) == []
+    view = stable_aliases.describe_aliases(CONFIG)["chat"]["stable"]
+    assert view[0]["candidates"] == ["Local/A", "cloud"] and view[0]["resolves_to"] == "Local/A"
+
+
+@pytest.mark.parametrize("steps, fault", [
+    (["a"], "2 to 6"), (list("abcdefg"), "2 to 6"), (["a", "a"], "repeats"), (["x", "a"], "itself a list"), (["other", "a"], "itself a list"),
+    (["a", {"model": "b", "top_p": 1}], "step 2 must be"), (["a", {"model": "b", "reasoning_effort": "Very High"}], "step 2 must be"),
+    (["a", {"model": "b", "max_plan_use_percent": 0}], "step 2 must be"), (["a", 3], "step 2 must be")])
+def test_a_list_that_cannot_work_is_refused(steps, fault):
+    problems = stable_aliases.validate_aliases({"chat": {"stable": {"x": steps, "other": ["m", "n"]}}})
+    assert any(fault in problem for problem in problems), problems
+
+
+def test_one_model_may_be_asked_twice_with_another_effort():
+    assert stable_aliases.validate_aliases({"chat": {"stable": {"x": ["a", {"model": "a", "reasoning_effort": "low"}]}}}) == []
+
+
+def test_the_listed_name_is_as_usable_as_its_best_model_and_as_roomy_as_its_smallest():
+    row = model_fallbacks.listed({"id": "assistant", "context_window": 9, "azizam_availability": {"state": "unavailable"}}, [
+        {"id": "a", "context_window": 500, "azizam_availability": {"state": "unavailable", "reason": "stopped"}},
+        {"id": "b", "context_window": 200, "azizam_availability": {"state": "available"}}, {"id": "c"}])
+    assert row["context_window"] == 200 and row["azizam_availability"] == {"state": "available"}
