@@ -104,4 +104,4 @@ set = "observe"
 status = "pending"
 owner = "azizam maintainers"
 reason = "the song separation server ships in this repository (engines/audio_separate_server.py) and its tests run it for real; a recording needs it installed with a separation engine on the recording host"
-expires_on = 2027-03-15
+expires_on = 2027-01-08
