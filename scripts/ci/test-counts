@@ -7,9 +7,11 @@ set -uo pipefail
 cd "$(dirname "$0")/../.."
 out=$(mktemp -d "${TMPDIR:-/tmp}/azizam-test-counts.XXXXXX")
 trap 'rm -rf "$out"' EXIT
-scripts/run-hermetic-pytest.sh -q --collect-only >"$out/pytest" 2>&1 &
-(cd web && npx vitest list --root . --json="$out/vitest.json") >"$out/vitest" 2>&1 &
-wait
+scripts/run-hermetic-pytest.sh -q --collect-only >"$out/pytest" 2>&1 & pytest=$!
+(cd web && npx vitest list --root . --json="$out/vitest.json") >"$out/vitest" 2>&1 & vitest=$!
+# A collection that failed part way can still print a number: drop it, so it reads as "could not count".
+wait "$pytest" || sed -i '/tests\? collected/d' "$out/pytest"
+wait "$vitest" || rm -f "$out/vitest.json"
 python3 - "$out" tests/budgets.toml <<'P'
 import json, re, sys, tomllib
 from pathlib import Path

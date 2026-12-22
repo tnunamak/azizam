@@ -214,6 +214,9 @@ ADMIN_VISIBLE_METADATA_FIELDS = {
     "decisions",
 }
 
+# Where a receipt keeps the cost the provider itself reported. Every reader takes the path from here.
+REPORTED_COST_PATH = ("metadata", "litellm", "response_cost")
+
 # Canonical allowlist for metadata["litellm"] — mirrors the keys
 # proxy.py's _attach_litellm_response_metadata already restricts itself to
 # (small bounded scalars: a model name/group, a cost, a duration, a
@@ -226,7 +229,7 @@ _LITELLM_ADMIN_SAFE_FIELDS = frozenset(
     {
         "model_id",
         "model_group",
-        "response_cost",
+        REPORTED_COST_PATH[-1],
         "response_duration_ms",
         "attempted_retries",
         "attempted_fallbacks",

@@ -43,7 +43,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable, Collection, Iterable, Mapping
 
-from gateway.receipts import PHASE_FIELDS, RouteReceipt, serialize_receipt_for_audience, validate_retention
+from gateway.receipts import PHASE_FIELDS, REPORTED_COST_PATH, RouteReceipt, serialize_receipt_for_audience, validate_retention
 from gateway.redaction import assert_safe_mapping, assert_safe_top_level
 from gateway.ownership import stored_owner_key
 
@@ -80,7 +80,22 @@ _IMMUTABLE_ACCEPTED_FIELDS = frozenset(
     }
 )
 
-_SCHEMA = """
+#: What the Usage totals read from a request, as paths into its receipt. The totals of a month read only these.
+_USAGE_FACTS = (
+    "job_id", "app_id", "owner_key_hash", "connection_id", "app_profile", "client_hint", "metadata.client_hint",
+    "source_kind", "source_label", "status", "intent", "path", "resolved_model", "requested_model", "model",
+    "metadata.model", ".".join(REPORTED_COST_PATH), "cost.usd", "cost.cost_class", "remote",
+    "metadata.decisions.remote", "backend",
+)
+# SQLite uses an index on an expression only for the same expression, so the index and its reader share this text.
+_USAGE_COLUMNS = (
+    # A row that is no JSON object holds no receipt; its value here is NULL.
+    "CASE WHEN json_valid(receipt_json) THEN CASE json_type(receipt_json) WHEN 'object' THEN json_extract(receipt_json, "
+    + ", ".join(f"'$.{name}'" for name in _USAGE_FACTS) + ") END END, "
+    "CASE WHEN json_valid(receipt_json) THEN json_type(receipt_json, '$.started_at_ms') END"
+)
+
+_SCHEMA = f"""
 CREATE TABLE IF NOT EXISTS receipts (
   request_id TEXT PRIMARY KEY,
   created_at INTEGER NOT NULL,
@@ -105,6 +120,9 @@ CREATE INDEX IF NOT EXISTS receipts_parent ON receipts(parent_request_id);
 -- old receipt finds the attempt that took it over without reading everything newer (374 ms at 300k rows, 0.02 ms with it).
 CREATE INDEX IF NOT EXISTS receipts_fallback_from ON receipts(CASE WHEN json_valid(receipt_json) THEN json_extract(receipt_json, '$.metadata.stt.fallback_from') END)
   WHERE CASE WHEN json_valid(receipt_json) THEN json_extract(receipt_json, '$.metadata.stt.fallback_from') END IS NOT NULL;
+-- The Usage totals of a month read this index and no receipt (71k requests: 0.15 s, against 3.7 s for reading each one).
+CREATE INDEX IF NOT EXISTS receipts_usage ON receipts(created_at, request_id, {_USAGE_COLUMNS})
+  WHERE parent_request_id IS NULL;
 
 CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL);
 """
@@ -764,6 +782,57 @@ def _followed(data: Mapping[str, Any], later: str | None) -> Mapping[str, Any]:
     metadata = dict(data["metadata"])
     metadata["stt"] = {**metadata["stt"], "fallback_to": later}
     return {**data, "metadata": metadata}
+
+
+def usage_facts(since: int, *, path: Path = DB_PATH) -> list[tuple[int, str, dict[str, Any]]]:
+    """``(created_at, request_id, facts)`` of every top-level request stored since then, newest first.
+
+    ``facts`` has the shape of a receipt, with only what the Usage totals read. Requests with the same facts share one
+    object, so a caller can judge each kind of request once; do not change it. A malformed receipt is left out.
+    """
+    with reader(path) as conn:
+        rows = conn.execute(
+            f"SELECT created_at, request_id, {_USAGE_COLUMNS} FROM receipts INDEXED BY receipts_usage "
+            "WHERE created_at >= ? AND parent_request_id IS NULL ORDER BY created_at DESC, request_id DESC", (since,),
+        ).fetchall()
+    shared: dict[tuple[str, str | None], dict[str, Any]] = {}
+    out = []
+    for created_at, request_id, values, started in rows:
+        if values is None:
+            continue
+        facts = shared.get((values, started))
+        if facts is None:
+            facts = shared[values, started] = _usage_receipt(json.loads(values), started)
+        out.append((created_at, request_id, facts))
+    return out
+
+
+def _usage_receipt(values: list[Any], started: str | None) -> dict[str, Any]:
+    receipt: dict[str, Any] = {}
+    for name, value in zip(_USAGE_FACTS, values, strict=True):
+        *parents, leaf = name.split(".")
+        holder = receipt
+        for parent in parents:
+            holder = holder.setdefault(parent, {})
+        holder[leaf] = value
+    if started is not None:  # A receipt from before start times were recorded has no such key.
+        receipt["started_at_ms"] = None if started == "null" else 1
+    return receipt
+
+
+def stored(request_ids: Iterable[str], *, path: Path = DB_PATH) -> list[dict[str, Any]]:
+    """The receipts as they are stored, with ``_stored_at``: internal use only, nothing is filtered or projected."""
+    ids = sorted(set(request_ids))
+    out = []
+    with reader(path) as conn:
+        for start in range(0, len(ids), 500):
+            chunk = ids[start:start + 500]
+            for raw, created_at in conn.execute(
+                f"SELECT receipt_json, created_at FROM receipts WHERE request_id IN ({','.join('?' for _ in chunk)})", chunk,
+            ):
+                if isinstance(data := _safe_loads(raw), dict):
+                    out.append({**data, "_stored_at": created_at})
+    return out
 
 
 def get_many(

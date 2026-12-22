@@ -259,6 +259,19 @@ function assetOpenLabel(asset: MediaAsset): string {
   return `Open ${assetTitle(asset)}, ${kindLabel(asset.kind)}, ${date}`;
 }
 
+/**
+ * The name on an audio tile, for a sound that has one: an uploaded file's own name, or a song's part and then the song.
+ * A sound made from a prompt stays quiet: its prompt is in the viewer (D1.5).
+ */
+function soundName(asset: MediaAsset): { name: string; of?: string } | null {
+  const title = asset.derived_title ?? "";
+  if (asset.part_name) {
+    const part = `${asset.part_name} · `;
+    return { name: asset.part_name, of: title.startsWith(part) ? title.slice(part.length) : undefined };
+  }
+  return title && !asset.prompt?.trim() ? { name: title } : null;
+}
+
 /** A heading-length title: the prompt's first clause, or its first words. */
 function shortTitle(asset: MediaAsset): string {
   const prompt = typeof asset.prompt === "string" ? asset.prompt.trim() : "";
@@ -1545,6 +1558,7 @@ const AssetTile = memo(function AssetTile({
   const hoverTitle = playableAudio
     ? null
     : captionTitle(asset.prompt, untitledName(asset), 56);
+  const sound = playableAudio ? soundName(asset) : null;
   // The first tile of a day already wears the day chip.
   const hoverDate = day
     ? null
@@ -1589,22 +1603,23 @@ const AssetTile = memo(function AssetTile({
             <DayChip>{day}</DayChip>
           </span>
         ) : null}
-        {/* The parts of one song look alike and are told apart only by name, so a part wears its name. */}
-        {playableAudio && asset.part_name ? (
-          <span
+        {sound ? (
+          <div
             aria-hidden="true"
             className={cn(
-              "text-foreground text-badge pointer-events-none absolute inset-x-2 z-20 truncate",
+              "text-badge pointer-events-none absolute inset-x-2 z-20",
               day ? "top-9" : "top-2",
             )}
           >
-            {asset.part_name}
-          </span>
+            <p className={cn("text-foreground", sound.of ? "truncate" : "line-clamp-2")}>{sound.name}</p>
+            {sound.of ? <p className="text-muted-foreground truncate font-normal">{sound.of}</p> : null}
+          </div>
         ) : null}
         {/* D1.4: always-on captions were cut to two or three words and the
-            maker badge sat on every tile. The grid now shows media only; on
-            a wide screen, hover or keyboard focus shows a short title (whole
-            words, two lines) and the day. The day is not repeated where its
+            maker badge sat on every tile. The grid now shows media
+            only, with a name on a sound (above); on a wide screen, hover or
+            keyboard focus shows a short title (whole words, two lines) and
+            the day. The day is not repeated where its
             button's name carries the full prompt for screen readers. */}
         {hoverTitle || hoverDate ? (
           <div

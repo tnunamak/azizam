@@ -195,3 +195,11 @@ test("a song the person uploaded can be split; one another person made cannot", 
   await screen.findByRole("dialog", { name: "Their song" });
   expect(screen.queryByRole("button", { name: "Split into parts" })).toBeNull();
 });
+
+test("an uploaded song wears its own name, and a part of it says which part of which song", async () => {
+  assets = [{ ...song, prompt: null, derived_title: "Evening tape" }, { ...part("Vocals"), derived_title: "Vocals · Evening tape" }];
+  show();
+  const words = async (name: RegExp) => (await screen.findByRole("button", { name })).closest("article")!;
+  expect(await words(/^Open Evening tape/)).toHaveTextContent("Evening tape");
+  expect(await words(/^Open Vocals/)).toHaveTextContent(/Vocals\s*Evening tape/);
+});

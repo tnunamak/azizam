@@ -27,8 +27,8 @@ def test_each_owner_reads_only_their_own_name_and_time():
     assert asset_claims.latest(sidecar, lambda key: True) == (20, "Private name")
     # Stored again without a name: the time moves and the name stays.
     asset_claims.record(sidecar, "user:a", at=40)
-    sidecar["claims"] |= {"user:c": {"at": float("inf")}, "user:d": {"at": float("nan")}}
-    assert asset_claims.latest(sidecar, lambda key: key in ("user:c", "user:d")) == (None, None)
+    sidecar["claims"] |= {"user:c": {"at": float("inf")}, "user:d": {"at": float("nan")}, "user:e": {"at": 10**400}, "user:f": {"at": True}}
+    assert asset_claims.latest(sidecar, lambda key: key > "user:b") == (None, None)
     assert asset_claims.latest(sidecar, lambda key: key == "user:a") == (40, "Private name")
     asset_claims.keep_only(sidecar, {"user:b"})
     assert sidecar["claims"] == {"user:b": {"at": 20}}

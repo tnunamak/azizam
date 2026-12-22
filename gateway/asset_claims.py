@@ -7,9 +7,11 @@ is released.
 
 from __future__ import annotations
 
-from math import isfinite
 from pathlib import PurePosixPath
 from typing import Any, Callable, Iterable, Mapping
+
+
+_LATEST = 253402300800  # 10000-01-01 in seconds: a stored time past the last date Python can show is damage
 
 
 def given_name(file_name: object) -> str | None:
@@ -50,5 +52,5 @@ def _claims(metadata: Mapping[str, Any] | None) -> dict[str, dict[str, Any]]:
     if not isinstance(raw, Mapping):
         return {}
     return {str(key): dict(claim) for key, claim in raw.items()
-            if isinstance(claim, Mapping) and isinstance(claim.get("at"), (int, float)) and isfinite(claim["at"])
+            if isinstance(claim, Mapping) and type(claim.get("at")) in (int, float) and 0 <= claim["at"] < _LATEST
             and isinstance(claim.get("name"), (str, type(None)))}

@@ -3,7 +3,7 @@
     {
       "date": "2026-12-22",
       "title": "Uploaded songs keep their name",
-      "detail": "A file you upload in Try is now kept in your Library under its own name and date, and an uploaded song can be split into parts from there. The parts carry the name of the song, also when you download them, and starting one part stops the other. A file you deleted and then added again shows up again."
+      "detail": "A file you upload in Try is now kept in your Library under its own name and date, and an uploaded song can be split into parts from there. The song and its parts show their names in the Library, the parts are named after the song when you download them, and starting one part stops the other. A file you deleted and then added again shows up again."
     },
     {
       "date": "2026-12-21",

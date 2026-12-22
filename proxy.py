@@ -30618,14 +30618,14 @@ async def _run_workflow_open(workflow_id: str, request: Request, auth_context: A
         if isinstance(run_request, RunRefused):
             owner.report(status="failed", reason=run_request.code)
             return _workflow_run_response(run_request)
-        if run_request.extensions:
-            # The controls are noted as the other job routes note them: a bad prompt or metadata mode is a 400, and the
-            # prompt-memory control reaches the job's payload through the request (``_spool_media_job_payload``).
-            _begin_media_delivery(auth_context)
-            bad_control = _note_media_metadata_body({"extensions": dict(run_request.extensions)})
-            if bad_control is not None:
-                owner.report(status="failed", reason="invalid_extensions")
-                return bad_control
+        # The words and the controls are noted as the other job routes note them: what the person typed is kept with the
+        # result under their own prompt-memory choice, a bad prompt or metadata mode is a 400, and the prompt-memory
+        # control reaches the job's payload through the request (``_spool_media_job_payload``).
+        _begin_media_delivery(auth_context)
+        bad_control = _note_media_metadata_body({**run_request.inputs, "extensions": dict(run_request.extensions)})
+        if bad_control is not None:
+            owner.report(status="failed", reason="invalid_extensions")
+            return bad_control
         entry = snapshot.get(workflow_id)
         if entry is not None:
             _name_row_receipt(owner, entry.id, entry.record_revision, entry.contract_digest)
