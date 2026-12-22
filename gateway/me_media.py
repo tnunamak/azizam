@@ -1253,7 +1253,8 @@ def _media_entries(
     deleted = _deleted_asset_ids(scope, admin_db_path)
     hidden = media_jobs.hidden_assets(scope.user_ids, path=media_jobs_path) if scope.user_ids else set()
 
-    def claim_of(asset_id: str) -> tuple[int | None, str | None]:
+    @functools.lru_cache(maxsize=None)  # for this listing only: one file may be asked about several times
+    def claim_of(asset_id: str) -> tuple[float | None, str | None]:
         """When the viewer last stored this file and what they call it."""
         metadata = asset_metadata_reader(asset_id) if asset_metadata_reader else None
         return asset_claims.latest(metadata, lambda key: decide_own(scope._key_viewer, (key,)))
@@ -1316,7 +1317,7 @@ def _media_entries(
                 continue
             kind = _asset_kind(asset_id, metadata, partial(asset_media_type_resolver, asset_id, path))
             stored_at, given_name = claim_of(asset_id)
-            created_at = _asset_created_at(path, {}, receipt, embedded) or stored_at
+            created_at = _asset_created_at(path, {}, receipt, embedded) or (int(stored_at) if stored_at else None)
             prompt_record = prompts.get(asset_id)
             source = _source_projection(receipt, admin_db_path, metadata=metadata, embedded=embedded,
                                         visible_app_ids=scope.app_ids, apps=apps)

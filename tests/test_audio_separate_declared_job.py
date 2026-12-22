@@ -323,7 +323,6 @@ def test_m_a_deleted_song_uploaded_again_and_a_part_made_after_its_deletion_are_
         _until(lambda: len(engine.submits) == 2)
         _delete(client, drums)
         assert drums not in _library(client) and bass in _library(client)
-        time.sleep(1.1)  # times are kept in whole seconds
         engine.state = "ready"
         assert wait(public, key, second)["status"] == "succeeded"
         assert drums in _library(client)
@@ -332,6 +331,5 @@ def test_m_a_deleted_song_uploaded_again_and_a_part_made_after_its_deletion_are_
         assert bass not in _library(client)
         _delete(client, song)
         assert song not in _library(client)
-        time.sleep(1.1)
         assert _upload(public, key, "again.wav", stem_wav(9)) == song
     assert _library(client)[song]["derived_title"] == "again"

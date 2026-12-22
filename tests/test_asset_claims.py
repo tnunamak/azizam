@@ -20,7 +20,7 @@ def test_each_owner_reads_only_their_own_name_and_time():
     asset_claims.record(sidecar, "user:a", at=10.9, name="Private name")
     asset_claims.record(sidecar, "user:b", at=20)
     asset_claims.record(sidecar, None, at=30, name="nobody")
-    assert asset_claims.latest(sidecar, lambda key: key == "user:a") == (10, "Private name")
+    assert asset_claims.latest(sidecar, lambda key: key == "user:a") == (10.9, "Private name")
     assert asset_claims.latest(sidecar, lambda key: key == "user:b") == (20, None)
     assert asset_claims.latest(sidecar, lambda key: False) == (None, None)
     # One person's two keys: the later time, and the name from whichever has one.

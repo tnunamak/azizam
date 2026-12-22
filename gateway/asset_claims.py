@@ -25,7 +25,7 @@ def record(metadata: dict[str, Any], owner_key: str | None, *, at: float, name: 
         return
     claims = dict(_claims(metadata))
     name = name or claims.get(owner_key, {}).get("name")
-    claims[owner_key] = {"at": int(at), **({"name": name} if name else {})}
+    claims[owner_key] = {"at": float(at), **({"name": name} if name else {})}
     metadata["claims"] = claims
 
 
@@ -36,7 +36,7 @@ def keep_only(metadata: dict[str, Any], owner_keys: Iterable[str]) -> None:
         metadata["claims"] = {key: claim for key, claim in _claims(metadata).items() if key in kept}
 
 
-def latest(metadata: Mapping[str, Any] | None, holds: Callable[[str], bool]) -> tuple[int | None, str | None]:
+def latest(metadata: Mapping[str, Any] | None, holds: Callable[[str], bool]) -> tuple[float | None, str | None]:
     """When the viewer last stored the file and what they called it. ``holds`` says whether a key is the viewer's."""
     mine = sorted((claim for key, claim in _claims(metadata).items() if holds(key)), key=lambda claim: claim["at"])
     if not mine:
@@ -49,5 +49,5 @@ def _claims(metadata: Mapping[str, Any] | None) -> dict[str, dict[str, Any]]:
     if not isinstance(raw, Mapping):
         return {}
     return {str(key): dict(claim) for key, claim in raw.items()
-            if isinstance(claim, Mapping) and isinstance(claim.get("at"), int)
+            if isinstance(claim, Mapping) and isinstance(claim.get("at"), (int, float))
             and isinstance(claim.get("name"), (str, type(None)))}
