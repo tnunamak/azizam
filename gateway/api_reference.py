@@ -19,9 +19,23 @@ summary code{overflow-wrap:anywhere}pre{padding:16px;overflow:auto;background:li
 """
 
 
+# Who may call an operation, by the first credential it names: (scheme, anchor, heading, one line).
+_GROUPS = (
+    ("AppKeyBearer", "app-key", "With an App key", "Run models: chat, speech, images, video and music."),
+    ("ManagementKey", "your-account", "Your account", "Your own apps, keys, Library, usage and settings, with a management key from your Account page."),
+    ("OwnerBearer", "owner", "Owner and administrators", "Run the gateway, with the owner's or an administrator's management key."),
+    (None, "other", "Sign-in and open calls", "Calls that need no key, a browser sign-in, or a signed link."),
+)
+
+
+def _group(operation: dict) -> str:
+    named = next((name for requirement in operation.get("security") or [] for name in requirement), None)
+    return next((anchor for scheme, anchor, _, _ in _GROUPS if scheme == named), "other")
+
+
 def render_reference(schema: dict) -> str:
     """Escape schema content and render usable endpoint details without JavaScript."""
-    sections = []
+    groups: dict[str, list[str]] = {anchor: [] for _, anchor, _, _ in _GROUPS}
     for path, methods in sorted(schema.get("paths", {}).items()):
         for method, operation in methods.items():
             if method.lower() not in {"get", "post", "put", "patch", "delete", "options", "head", "trace"}:
@@ -29,11 +43,15 @@ def render_reference(schema: dict) -> str:
             summary = escape(str(operation.get("summary", "")))
             description = escape(str(operation.get("description", "")))
             details = escape(json.dumps(operation, indent=2, ensure_ascii=False))
-            sections.append(
+            groups[_group(operation)].append(
                 f'<details><summary><span class="method">{escape(method.upper())}</span> '
                 f'<code>{escape(path)}</code> {summary}</summary>'
                 f'<p>{description}</p><pre>{details}</pre></details>'
             )
+    shown = [(anchor, heading, line) for _, anchor, heading, line in _GROUPS if groups[anchor]]
+    contents = " · ".join(f'<a href="#{anchor}">{heading}</a> ({len(groups[anchor])})' for anchor, heading, _ in shown)
+    endpoints = "".join(
+        f'<h2 id="{anchor}">{heading}</h2><p>{escape(line)}</p>{"".join(groups[anchor])}' for anchor, heading, line in shown)
     title = escape(str(schema.get("info", {}).get("title", "Gateway API")))
     components = escape(json.dumps(schema.get("components", {}), indent=2, ensure_ascii=False))
     return (
@@ -42,7 +60,7 @@ def render_reference(schema: dict) -> str:
         f'<title>{title} · API reference</title><style>{_CSS}</style></head><body><main>'
         f'<h1>{title} API reference</h1><p>Requests, responses and authentication from this gateway’s OpenAPI schema.</p>'
         '<p><a href="/openapi.json">Download OpenAPI JSON</a> · <a href="/">Open gateway</a></p>'
-        f'<h2>Endpoints</h2>{"".join(sections)}'
+        f'<p>{contents}</p>{endpoints}'
         f'<h2>Shared schemas</h2><details><summary>Types and security schemes</summary><pre>{components}</pre></details>'
         '</main></body></html>'
     )

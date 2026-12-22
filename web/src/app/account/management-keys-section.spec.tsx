@@ -130,6 +130,7 @@ describe("Management keys on your settings", () => {
     keys = [];
     renderSection();
     expect(await screen.findByText("No management keys yet")).toBeVisible();
+    expect(screen.getByRole("link", { name: "See every action" })).toHaveAttribute("href", "/docs#your-account");
   });
 
   it("makes a key, shows the secret once with a copy button, then lists it", async () => {

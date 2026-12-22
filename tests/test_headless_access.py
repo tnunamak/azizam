@@ -260,6 +260,9 @@ def test_unsigned_reference_lists_every_path_of_the_schema():
         assert response.status_code == 200, url
         for path in paths:
             assert f"<code>{escape(path)}</code>" in response.text, path
+        # Grouped by who may call: the account page links to the person's own group.
+        mine = response.text.split('<h2 id="your-account">')[1].split("<h2 ")[0]
+        assert "<code>/me/api/apps</code>" in mine and "<code>/admin/api/" not in mine and "<code>/v1/" not in mine
 
 
 def _operations(schema):
