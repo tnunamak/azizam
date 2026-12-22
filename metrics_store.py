@@ -28,15 +28,27 @@ import time
 from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Iterable, NamedTuple, Optional
+from typing import Any, Callable, Iterable, Mapping, NamedTuple, Optional
+
+import yaml
 
 _default_db = Path(__file__).parent / "data" / "metrics.db"
 DB_PATH = Path(get_env("AZIZAM_METRICS_DB", _default_db))
 
-# Retention windows (seconds). Only rows marked rolled expire; hourly rollups
-# are the history and have no window.
-RAW_RETAIN_S = 7 * 24 * 3600
-MINUTE_RETAIN_S = 30 * 24 * 3600
+# Retention windows. Only rows marked rolled expire; hourly rollups are the history and have no window. The release's
+# values are registry/defaults/metrics.yml; the gateway installs the owner's (the ``metrics`` settings section).
+_RELEASE_RETENTION = yaml.safe_load(
+    (Path(__file__).parent / "registry" / "defaults" / "metrics.yml").read_text(encoding="utf-8"))
+owner_retention: Callable[[], Mapping[str, Any]] = dict
+
+
+def retention_windows() -> tuple[int, int]:
+    """(raw, minute) retention in seconds."""
+    days = {**_RELEASE_RETENTION, **(owner_retention() or {})}
+    return int(days["raw_retention_days"]) * 86400, int(days["minute_retention_days"]) * 86400
+
+
+RAW_RETAIN_S, MINUTE_RETAIN_S = retention_windows()      # the release's windows
 
 SCHEMA_VERSION = 6
 
@@ -710,8 +722,9 @@ def downsample_hour(conn: Optional[sqlite3.Connection] = None, *, now: Optional[
 def prune_old(conn: Optional[sqlite3.Connection] = None, *, now: Optional[int] = None) -> dict:
     """Delete old raw and minute rows only after hourly coverage. Returns counts."""
     now = int(time.time()) if now is None else int(now)
-    raw_cut = now - RAW_RETAIN_S
-    min_cut = now - MINUTE_RETAIN_S
+    raw_s, minute_s = retention_windows()
+    raw_cut = now - raw_s
+    min_cut = now - minute_s
 
     def _run(c: sqlite3.Connection) -> dict:
         out: dict[str, int] = {}

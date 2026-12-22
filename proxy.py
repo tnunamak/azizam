@@ -30465,6 +30465,7 @@ class _DeploymentVideoHooks(frontend_wire_shapes.VideoHooks):
 
 
 frontend_wire_shapes.VIDEO_HOOKS = _DeploymentVideoHooks()
+metrics_store.owner_retention = lambda: runtime().config.get("metrics") or {}
 frontend_shape_base.OWNER_MEDIA_JOBS["media_jobs"] = lambda: (runtime().config.get("images") or {}).get("media_jobs") or {}
 frontend_wire_shapes.DEFAULT_WORKFLOWS[frontend_wire_shapes.OpenAIVideoCreate.shape_id] = lambda: _video_default_workflow()
 

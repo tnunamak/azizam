@@ -1,0 +1,4 @@
+# Release defaults of the metrics section. Read-only; an owner's value is an override. Hourly summaries are the long
+# history and are kept; these say how long the finer rows behind the charts stay once an hourly summary covers them.
+raw_retention_days: 7
+minute_retention_days: 30
