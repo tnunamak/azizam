@@ -5945,6 +5945,8 @@ def _stt_say_recording_kept(response: Response, held: held_recordings.Held) -> N
         message = str(json.loads(response.body)["error"]["message"]).rstrip()
     except (ValueError, TypeError, KeyError):
         return
+    if message and message[-1] not in ".!?":
+        message += "."
     until = time.strftime("%B %-d", time.localtime(held.until))
     _with_error_fields(response, {
         "message": f"{message} The recording is kept in your Azizam history until {until}, and you can run it again there.",

@@ -74,7 +74,8 @@ def test_a_failed_recording_is_kept_whole_and_every_reader_is_told_where(speech)
     response, record_id = _failed_record(speech)
     assert _held(speech) == [record_id]
     error = response.json()["error"]
-    assert "Azizam history" in error["message"] and error["recording_kept_until"] > time.time()
+    assert ". The recording is kept in your Azizam history" in error["message"] and ".." not in error["message"]
+    assert error["recording_kept_until"] > time.time()
     record = _call(speech, "GET", f"/gateway/v1/requests/{record_id}").json()
     assert record["recording"] == {"bytes": len(AUDIO), "kept_until": error["recording_kept_until"], "filename": "dictation.wav"}
     assert record["recording"]["kept_until"] <= record["kept_until"], "a recording outlives its record"
