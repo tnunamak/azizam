@@ -213,7 +213,15 @@ function JobPanel({ offer, choice, personId, getSecret }: PanelProps & { offer: 
           <p className="text-muted-foreground text-sm">You can leave this page. The result will be in your Library.</p>
         )}
       </form>
-      <section aria-label={`${offer.label} result`} className="bg-card min-w-0 space-y-5 rounded-xl border p-5">
+      <section
+        aria-label={`${offer.label} result`}
+        className="bg-card min-w-0 space-y-5 rounded-xl border p-5"
+        // One part plays at a time.
+        onPlayCapture={(event) => {
+          for (const player of event.currentTarget.querySelectorAll<HTMLMediaElement>("audio, video"))
+            if (player !== event.target) player.pause();
+        }}
+      >
         {job?.status === "succeeded" ? (
           <>
             {job.assets.map((asset, index) => (

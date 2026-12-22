@@ -145,6 +145,14 @@ describe("inProgressMedia", () => {
     }])).toEqual([{ id: "timestamp", kind: "image", startedAt }]);
   });
 
+  test("a job whose run has finished is not in progress, though its first receipt still says accepted", () => {
+    const accepted = { request_id: "asked", job_id: "job-1", status: "accepted", intent: "image.generate", _stored_at: 5 };
+    expect(inProgressMedia([accepted])).toHaveLength(1);
+    expect(inProgressMedia([{ request_id: "ran", job_id: "job-1", status: "ok", intent: "image.generate" }, accepted])).toEqual([]);
+    // Requests without a job are never matched to each other.
+    expect(inProgressMedia([{ request_id: "other", status: "ok" }, { ...accepted, job_id: null }])).toHaveLength(1);
+  });
+
   test("keeps only running media requests and reads their kind and start", () => {
     expect(
       inProgressMedia([

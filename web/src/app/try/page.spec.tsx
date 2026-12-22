@@ -239,6 +239,20 @@ test("fallback model list keeps capabilities and leaves unknown rows unclassifie
   expect(screen.getByRole<HTMLSelectElement>("combobox", { name: "Voice" }).value).toBe("new-voice");
 });
 
+test("a dropped connection is asked for once more before the page says the models didn’t load", async () => {
+  const reads: string[] = [];
+  fetchMock.mockImplementation(async (url: string) => {
+    reads.push(url);
+    if (reads.filter((read) => read === url).length === 1 && /catalog|workflows/.test(url)) throw new TypeError("Failed to fetch");
+    if (url.includes("workflows")) return response({ workflows: [] });
+    return response({ aliases: [], models: [{ id: "new-chat", name: "NEW Chat", capabilities: ["chat"], locality: "local" }] });
+  });
+  render(<TryPage />);
+  await waitFor(() => expect(screen.getByRole("combobox", { name: "Model" })).toHaveTextContent("NEW Chat"));
+  expect(screen.queryByText(/We couldn’t load the models/)).toBeNull();
+  expect(reads.filter((read) => read.includes("catalog"))).toHaveLength(2);
+});
+
 test("fallback does not send an unknown model as chat", async () => {
   fetchMock.mockImplementation(async (url: string) => {
     if (url.includes("workflows")) return response({ workflows: [] });
