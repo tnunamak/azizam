@@ -10,6 +10,9 @@
     "audio.generate": [
       "audio.generate"
     ],
+    "audio.separate": [
+      "audio.separate"
+    ],
     "audio.speech": [
       "audio.speech"
     ],
@@ -165,6 +168,7 @@
     "Chat": "Chat",
     "audio": "audio",
     "audio.generate": "audio",
+    "audio.separate": "music",
     "audio.speech": "speech",
     "audio.transcribe": "transcribe",
     "audio.transcriptions": "transcribe",
@@ -269,6 +273,7 @@
     "Chat": [],
     "audio": [],
     "audio.generate": [],
+    "audio.separate": [],
     "audio.speech": [],
     "audio.transcribe": [],
     "audio.transcriptions": [],
@@ -418,6 +423,7 @@
     "Chat": [],
     "audio": [],
     "audio.generate": [],
+    "audio.separate": [],
     "audio.speech": [
       "speech"
     ],
@@ -519,6 +525,7 @@
     "Chat",
     "audio",
     "audio.generate",
+    "audio.separate",
     "audio.speech",
     "audio.transcribe",
     "audio.transcriptions",

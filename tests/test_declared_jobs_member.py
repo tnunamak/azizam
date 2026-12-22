@@ -11,7 +11,7 @@ import time
 
 import pytest
 
-from gateway import admin_store
+from gateway import admin_store, receipt_store
 from tests.support.access import store_plan
 from tests.support.fake_upstream import fake_upstreams  # noqa: F401
 from tests.support.stems_engine import STEMS, app_and_key, headers, separate, song_in_library, start_engine, stem_wav, submit, wait
@@ -33,6 +33,7 @@ def offers(client) -> list[dict]:
 
 @pytest.fixture
 def rig(owner, gateway, fake_upstreams):  # noqa: F811 - fixtures
+    receipt_store.init_db(receipt_store.DB_PATH)  # the service makes it at startup, which these tests skip
     client, _, owner_id, plan_id = owner
     return client, gateway, fake_upstreams, owner_id, plan_id
 
@@ -136,13 +137,17 @@ def test_a_person_is_offered_a_job_only_when_the_plan_try_runs_on_allows_it(rig)
     start_engine(client, fake_upstreams)
     key = try_key(client)
     assert [offer["id"] for offer in offers(client)] == ["audio.separate"]
-    # Work an owner's engine adds is allowed by a plan for all types of work, and by no plan that lists its items.
-    listed = store_plan("Listed models", path=gateway.path, models=["stems-a"])
+    # Splitting a song is Music work: a plan that lists its work allows it with Music, and only the music models it names.
     app = next(app for app in admin_store.list_apps_for_user(owner_id, path=gateway.path) if app["name"] == "Try")
-    admin_store.set_app_access_plan(app["id"], listed["id"], path=gateway.path)
-    assert offers(client) == []
-    with gateway.client() as public:  # the offer and the job route agree
-        assert submit(public, key, separate("aud_" + "0" * 64)).status_code == 403
+    song = "aud_" + "0" * 64  # nobody's, so a job the plan allows is refused for its file and not for the plan
+    for name, plan, allowed in (("No music", {"caps": ("chat", "speech")}, False),
+                                ("Music", {"caps": ("chat", "music")}, True),
+                                ("This separator", {"caps": ("music",), "models": ["stems-a"]}, True),
+                                ("Another music model", {"caps": ("music",), "models": ["songs-b"]}, False)):
+        admin_store.set_app_access_plan(app["id"], store_plan(name, path=gateway.path, **plan)["id"], path=gateway.path)
+        assert [offer["id"] for offer in offers(client)] == (["audio.separate"] if allowed else []), name
+        with gateway.client() as public:  # the offer and the job route agree
+            assert (submit(public, key, separate(song)).status_code != 403) is allowed, name
 
 
 def test_the_offers_are_only_in_the_catalog_that_names_what_try_may_run(rig):
