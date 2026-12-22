@@ -352,6 +352,7 @@ ALLOWED_RETRY_AFTER: dict[str, str] = {
     "proxy.py::_swap_deferred_response": "an integer the swap controller computed",
     "proxy.py::_handle_rerank": "an integer the transition gate computed (TransitionUnavailable.retry_after_s)",
     "proxy.py::_service_availability_response": "an integer from the owner's service override",
+    "proxy.py::_chat_off_response": "an integer the gateway computed from how long the engine has been off (engine_absence.Off)",
     "proxy.py::_transition_unavailable_response": "an integer the transition gate computed (TransitionUnavailable.retry_after_s)",
 }
 

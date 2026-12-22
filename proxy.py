@@ -279,7 +279,7 @@ from gateway.admin_runtime import (
 from gateway.api import create_gateway_router, create_request_retention_router
 from gateway.request_source import job_maker, note_connection, note_maker, note_trusted_address
 from gateway import availability
-from gateway import availability_reasons
+from gateway import availability_reasons, engine_absence
 from gateway.availability import availability_evidence_snapshot, evidence_with_current_receipts, missing_files_state, model_availability, project_capabilities, required_files_missing, unknown_state
 from gateway.availability import services_mapping as availability_services_mapping
 from gateway.model_presentation import health_base, join_health, service_health_endpoint
@@ -4348,6 +4348,14 @@ async def current_llm_model_for_backend(backend: str) -> str:
         return ""
 
 
+def _chat_off_response(engine_id: str | None, *, code: str, message: str, headers: Mapping[str, str] | None = None) -> Response:
+    """503 for a chat engine that does not answer: since when, and how long to wait. ``message`` when it did answer last."""
+    off = engine_absence.chat_off(engine_id) or engine_absence.Off(message, availability_reasons.DEFAULT_RETRY_AFTER_S)
+    response = openai_error_response(off.message, status_code=503, error_type="service_unavailable", code=code)
+    response.headers.update({**(headers or {}), "Retry-After": str(off.retry_after_s)})
+    return response
+
+
 def _current_model_unavailable_response(backend: str) -> Response:
     return openai_error_response(
         f"model 'current' requested, but backend {backend!r} has no loaded model.",
@@ -4370,12 +4378,9 @@ async def _first_servable_loaded_llm_target(
     """
     active = await get_active_backend()
     if not active:
-        return None, openai_error_response(
-            "model 'current' requested, but no local LLM backend is active.",
-            status_code=503,
-            error_type="service_unavailable",
-            code="current_model_unavailable",
-        )
+        return None, _chat_off_response(
+            next(iter(_llm_backend_candidates()), None), code="current_model_unavailable",
+            message="model 'current' requested, but no local LLM backend is active.")
     candidates = _llm_backend_candidates()
     later = candidates[candidates.index(active) + 1:] if active in candidates else []
     first_refusal: Response | None = None
@@ -4661,7 +4666,9 @@ async def check_service_health(service_id: str) -> bool:
     Default health_endpoint is "/health"; default timeout is HEALTH_CHECK_TIMEOUT.
     Returns False when the service has no probeable transport fields.
     """
-    return (await _service_resource_runtime_fact(service_id)).get("status") == "available"
+    healthy = (await _service_resource_runtime_fact(service_id)).get("status") == "available"
+    (engine_absence.answered if healthy else engine_absence.unanswered)(service_id)
+    return healthy
 
 
 async def check_embeddings_health() -> bool:
@@ -36611,14 +36618,9 @@ async def _forward_current_loaded_openai_request(
         except httpx.ConnectError:
             await cancellation_span.aclose()
             owner.report(status="failed", reason="connect_error")
-            response = openai_error_response(
-                f"Active backend {target.backend!r} is unavailable.",
-                status_code=503,
-                error_type="service_unavailable",
-                code="backend_unavailable",
-            )
-            response.headers["Retry-After"] = "10"
-            return response
+            engine_absence.unanswered(target.backend)
+            return _chat_off_response(target.backend, code="backend_unavailable",
+                                      message=f"Active backend {target.backend!r} is unavailable.")
         finally:
             if lease is not None and not lease.handed_off:
                 lease.release()
@@ -37053,6 +37055,8 @@ async def _forward_litellm_proxy_request(
             reason="completed" if 200 <= resp.status_code < 400 else "failed",
         )
         if resp.status_code >= 400:
+            if resp.status_code == 503 and engine_absence.chat_off(runtime.service_id) is not None:
+                return _chat_off_response(runtime.service_id, code="backend_unavailable", message="", headers=gateway_headers)
             return await _engine_error_response(resp, content, gateway_headers, receipt.request_id,
                                                 request_body=body_json, model=model_name)
         return Response(
@@ -37793,15 +37797,10 @@ async def _forward_internal_litellm_local_upstream(
                 status_code=None,
                 terminal_reason="connect_error",
             )
-            response = openai_error_response(
-                f"Local backend {backend!r} is unavailable.",
-                status_code=503,
-                error_type="service_unavailable",
-                code="backend_unavailable",
-            )
-            response.headers["Retry-After"] = "10"
-            return response
+            engine_absence.unanswered(backend)
+            return _chat_off_response(backend, code="backend_unavailable", message=f"Local backend {backend!r} is unavailable.")
 
+        engine_absence.answered(backend)
         content_type = client_errors.safe_content_type(resp.headers.get("content-type"))
         excluded = ("content-length", "transfer-encoding", "content-type")
         response_headers = {
