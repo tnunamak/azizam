@@ -76,8 +76,8 @@ allowed by `registry/audio_spill_policy.yml` for the exact workflow binding
 and graph template use locked gateway scratch directories. After publication the
 named output is removed at once, when two things are proven: the Library file
 holds the bytes its asset ID names, and the engine's file holds exactly the
-bytes the gateway fetched. The two files are never equal to each other, because
-the gateway takes the engine's embedded prompt and workflow out before it
+bytes the gateway fetched. The two files are not compared with each other: they
+usually differ, because the gateway takes the engine's embedded prompt and workflow out before it
 stores a file; a prompt the person keeps is in `asset_prompts`. Failed jobs and changed copies are kept
 until both the gateway's marker and the scratch file are older than seven
 days (override with `AZIZAM_MEDIA_SPILL_DAYS`). Startup and hourly maintenance

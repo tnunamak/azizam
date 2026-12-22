@@ -335,7 +335,7 @@ def remove_copied_audio(
     """Remove this published job's engine copy, once both files are proven.
 
     The Library file must hold the bytes its asset id names (``durable_digest``). It is not compared with the engine's
-    bytes: the gateway takes the engine's embedded prompt out before it stores a file, so the two always differ. The
+    bytes: the gateway takes the engine's embedded prompt out before it stores a file, so the two usually differ. The
     engine file must hold exactly the bytes the gateway fetched for this job (``raw_digest``, ``raw_size``).
     """
     name = descriptor.get("filename")

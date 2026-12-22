@@ -3228,7 +3228,7 @@ export default function LibraryPage() {
         </div>
       ) : null}
       {/* A picture made in a shared chat app is kept, but no person is recorded as its maker, so say why it is not here. */}
-      {serviceApps.length > 0 && !isLoading && !hasNextPage && !showInitialError ? (
+      {serviceApps.length > 0 && !isLoading && !hasNextPage && !showInitialError && !showRetainedError ? (
         <p className="text-muted-foreground text-meta mt-8 text-center">
           What {serviceAppNames(serviceApps)} {serviceApps.length === 1 ? "makes" : "make"} is not here. No person is behind a{" "}
           <Link prefetch={false} href="/apps/" className="underline underline-offset-4">service app</Link>, so its creations are in no one’s Library.
