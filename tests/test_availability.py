@@ -6,7 +6,7 @@ import pytest
 
 from gateway import receipt_store
 from tests.support.access import identity, plan_for  # noqa: E402
-from gateway.availability import evidence_from_receipt_store, evidence_from_receipts, evidence_from_status_rows, merge_evidence, project_capabilities, project_service
+from gateway.availability import evidence_from_receipt_store, evidence_from_receipts, evidence_from_status_rows, merge_evidence, model_availability, project_capabilities, project_service
 from gateway.capabilities import Capability
 from gateway.receipts import RouteReceipt
 
@@ -168,6 +168,25 @@ def test_startable_stopped_probe_projects_idle():
     assert projection.status == "idle"
     assert projection.available is True
     assert projection.idle_startable is True
+
+
+@pytest.mark.parametrize("driver, pinned, status, state", [
+    ("systemd", True, "unavailable", {"state": "unavailable", "reason": "backend_unavailable"}),
+    ("systemd", False, "idle", {"state": "available"}),
+    ("http-load-unload", True, "idle", {"state": "available"}),
+])
+def test_a_stopped_engine_is_ready_to_start_only_when_a_request_starts_it(driver, pinned, status, state):
+    """No request starts a pinned engine that systemd runs: its callers are refused until someone does."""
+    records = {"services": {"svc": {"enabled": True, "config": {
+        "base_url": "http://svc/v1", "gateway_lifecycle": True, "pin_loaded_model": pinned,
+        "lifecycle": {"driver": driver, "managed": True},
+    }}}}
+    evidence = {"svc": {"available": None, "status": "stopped", "source": "lifecycle"}}
+
+    projection = project_service("svc", service_records=records, evidence=evidence)
+
+    assert (projection.status, projection.idle_startable) == (status, status == "idle")
+    assert model_availability(["svc"], service_records=records, evidence=evidence) == state
 
 
 def test_on_demand_residency_projects_a_stopped_probe_as_idle_without_a_lifecycle_driver():
