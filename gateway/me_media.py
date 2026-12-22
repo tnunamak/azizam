@@ -2493,7 +2493,7 @@ def _usage_summary(
         "aggregate_complete": aggregate_complete,
         "receipt_list_has_more": request_count > USAGE_RECEIPT_LIMIT,
         "by_day": [by_day[day] for day in sorted(by_day)],
-        "by_model": sorted(by_model.values(), key=lambda row: (-row["requests"], row["model"])),
+        "by_model": sorted(by_model.values(), key=lambda row: (-row["requests"], row["model"], row["capability"])),
         "receipts": receipt_list,
         # OWNER_VISIBILITY_STEP3: remove the owner's Everyone/other-people usage list.
         "people": _usage_people(actor, admin_db_path) if actor.owner else [],

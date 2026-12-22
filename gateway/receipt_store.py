@@ -89,8 +89,9 @@ _USAGE_FACTS = (
 )
 # SQLite uses an index on an expression only for the same expression, so the index and its reader share this text.
 _USAGE_COLUMNS = (
-    "CASE WHEN json_valid(receipt_json) THEN json_extract(receipt_json, "
-    + ", ".join(f"'$.{name}'" for name in _USAGE_FACTS) + ") END, "
+    # A row that is no JSON object holds no receipt; its value here is NULL.
+    "CASE WHEN json_valid(receipt_json) THEN CASE json_type(receipt_json) WHEN 'object' THEN json_extract(receipt_json, "
+    + ", ".join(f"'$.{name}'" for name in _USAGE_FACTS) + ") END END, "
     "CASE WHEN json_valid(receipt_json) THEN json_type(receipt_json, '$.started_at_ms') END"
 )
 

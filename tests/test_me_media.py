@@ -1263,6 +1263,11 @@ class MeMediaRouterTests(unittest.TestCase):
         self.assertEqual(sum(len(list(call.args[0])) for call in stored.call_args_list), me_media.USAGE_RECEIPT_LIMIT)
         facts = [row[2] for row in receipt_store.usage_facts(0, path=self.receipts_db)]
         self.assertEqual(len({id(kind) for kind in facts}), 1, "requests of one kind are decoded and judged once")
+        # A row that holds no receipt is not a request, whether or not its text is JSON.
+        with sqlite3.connect(str(self.receipts_db)) as conn:
+            for index, text in enumerate(("[]", "null", "{broken")):
+                conn.execute("UPDATE receipts SET receipt_json = ? WHERE request_id = ?", (text, f"req_many_{index}"))
+        self.assertEqual(self.client.get("/me/api/usage/summary").json()["requests"], 117)
 
     def test_usage_failed_requests_respects_member_owner_person_and_source(self) -> None:
         self._receipt(self.app_a["id"], "req_alice_failed", status="failed")
