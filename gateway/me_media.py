@@ -1211,21 +1211,20 @@ def _scoped_jobs(
     scope: _MediaScope, *, jobs_path: Path, receipts_path: Path,
 ) -> list[tuple[dict[str, Any], Mapping[str, Any] | None]]:
     """Every finished job the viewer may read, newest first, with its receipt. Reads the jobs in one query and their receipts in a few."""
-    jobs = media_jobs.recent(
-        limit=media_jobs.count(path=jobs_path),
-        audience="internal",
-        status=media_jobs.STATUS_SUCCEEDED,
-        path=jobs_path,
-    )
+    jobs = [
+        job for job in media_jobs.recent(
+            limit=media_jobs.count(path=jobs_path),
+            audience="internal",
+            status=media_jobs.STATUS_SUCCEEDED,
+            path=jobs_path,
+        )
+        if _job_in_library(job, scope)
+    ]
     receipts = receipt_store.get_many(
         [request_id for job in jobs for request_id in _job_receipt_ids(job)],
         audience="internal", path=receipts_path,
     )
-    scoped = []
-    for job in jobs:
-        if _job_in_library(job, scope):
-            scoped.append((job, _receipt_of(job, receipts)))
-    return scoped
+    return [(job, _receipt_of(job, receipts)) for job in jobs]
 
 
 def _media_entries(
