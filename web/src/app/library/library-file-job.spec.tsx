@@ -181,3 +181,17 @@ test.each([
   await waitFor(() => expect(within(viewer).queryByRole("status")).toBeNull());
   expect(screen.queryByRole("button", { name: "Split into parts" })).toBeNull();
 });
+
+test("a song the person uploaded can be split; one another person made cannot", async () => {
+  const user = userEvent.setup();
+  assets = [{ ...song, prompt: null, derived_title: "My upload", source: { kind: "app", label: "Try" } }];
+  show();
+  await user.click(await screen.findByRole("button", { name: /^Open My upload/ }));
+  expect(await screen.findByRole("button", { name: "Split into parts" })).toBeVisible();
+  cleanup();
+  assets = [{ ...song, prompt: null, derived_title: "Their song", source: { kind: "app", label: "Sam", person_id: "person-2" } }];
+  show();
+  await user.click(await screen.findByRole("button", { name: /^Open Their song/ }));
+  await screen.findByRole("dialog", { name: "Their song" });
+  expect(screen.queryByRole("button", { name: "Split into parts" })).toBeNull();
+});

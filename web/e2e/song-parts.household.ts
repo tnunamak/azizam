@@ -143,6 +143,8 @@ test("Try splits an uploaded song into two named parts that play and download", 
   await page.goto("/try/");
   await page.getByRole("tab", { name: "Song parts" }).click();
   const panel = page.getByRole("tabpanel", { name: "Song parts" });
+  // The forms of the other tasks stay loaded, but only this one shows.
+  await expect(page.getByRole("tabpanel")).toHaveCount(1);
   await panel.locator("[data-media-file-input]").setInputFiles({ name: "song.wav", mimeType: "audio/wav", buffer: songWav() });
   await expect(panel.getByRole("combobox", { name: "Which parts" })).toHaveText("Vocals and instruments");
   await panel.getByRole("button", { name: "Split into parts" }).click();

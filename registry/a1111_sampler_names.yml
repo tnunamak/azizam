@@ -1,0 +1,12 @@
+# The sampler names an A1111 client shows, by the name a workflow declares. A name not listed here is shown as it is.
+schema_version: 1
+samplers:
+  euler: Euler
+  euler_ancestral: Euler a
+  heun: Heun
+  lms: LMS
+  ddim: DDIM
+  dpmpp_2m: DPM++ 2M
+  dpmpp_2m_sde: DPM++ 2M SDE
+  dpmpp_sde: DPM++ SDE
+  uni_pc: UniPC

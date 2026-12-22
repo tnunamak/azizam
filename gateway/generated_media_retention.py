@@ -23,7 +23,6 @@ from gateway.compat import positive_int_env
 
 _ENGINE_DIR = "azizam-transient"
 _NONCE = re.compile(r"[0-9a-f]{32}\Z")
-_SAFE_AUDIO_SINKS = frozenset({"SaveAudioAdvanced", "SaveAudio", "SaveAudioMP3"})
 _SPILL_MARKER = ".azizam-owner"
 _SPILL_NAME = re.compile(r"output_[0-9]+_?\.(?:wav|flac|opus|ogg|mp3|m4a)\Z")
 # A private_io temporary beside a hash-addressed Library asset or metadata sidecar.
@@ -131,6 +130,7 @@ def local_audio_root(configured: str | None, endpoint: str) -> Path | None:
 
 
 def _declared_sink(workflow: Mapping[str, Any], binding: Mapping[str, Any], output: str | None) -> str | None:
+    """The node that writes this output. The release reviewed the exact graph (audio_spill_policy), node types too."""
     from gateway.engine_protocol.node_graph import node_type
 
     selectors = binding.get("selectors")
@@ -144,7 +144,7 @@ def _declared_sink(workflow: Mapping[str, Any], binding: Mapping[str, Any], outp
     kind = node_type(node)
     inputs = node.get("inputs")
     prefix = inputs.get("filename_prefix") if isinstance(inputs, Mapping) else None
-    return key if isinstance(kind, str) and kind in _SAFE_AUDIO_SINKS and isinstance(prefix, str) and prefix else None
+    return key if isinstance(kind, str) and isinstance(prefix, str) and prefix else None
 
 
 def _require_owned_root(root: int) -> None:

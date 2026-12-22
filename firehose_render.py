@@ -283,7 +283,7 @@ def render_html(
       Group 4 — Capabilities (LLM, video/image workflows, voices).
       Group 5 — Recent output (videos + images).
       Group 6 — Identity (per-key activity, recent events).
-      Group 7 — Diagnostics (collapsed by default; driver, daisy, drift,
+      Group 7 — Diagnostics (collapsed by default; driver, drift,
                 config snapshot, vram measurements, errors).
     """
     display_host = _display_host(host, public_url)
@@ -350,7 +350,6 @@ def render_html(
             "Quick test endpoints": ("__manual_status_tools__",),
             "Time-series trends": ("metrics",),
             "Driver & kernel events": ("driver",),
-            "Daisy audit": ("daisy",),
             "VRAM measurements (image batcher)": ("budgets",),
             "Configuration snapshot": ("config_snapshot",),
         }
@@ -437,7 +436,6 @@ def render_html(
     _append_group("Diagnostics", [
         ("Driver & kernel events", _render_driver(payload.get("driver") or {}), True),
         (f'{_GRAPH_WORDS["label"]} view (system_stats)', _render_graph_view(payload.get(_GRAPH_WORDS["view_key"])), True),
-        ("Daisy audit", _render_daisy(payload.get("daisy") or {}), True),
         ("Workflow drift", _render_workflow_drift(payload.get("workflow_drift")), True),
         ("VRAM measurements (image batcher)", _render_vram_estimates(payload.get("budgets") or {}), True),
         ("Configuration snapshot", _render_config_snapshot(payload.get("config_snapshot") or {}), True),
@@ -571,7 +569,7 @@ def _render_banner(p: dict, *, host: Optional[str] = None) -> str:
         )
 
     # The proxy is not responsible for monitoring host machine state. The
-    # underlying signals (disk fill, Xid surge, daisy audit staleness, thermal)
+    # underlying signals (disk fill, Xid surge, thermal)
     # remain visible in their respective sections of the page. `system_health`
     # and `system_health_reasons` are still emitted in the JSON for clients,
     # but no top-level badge is rendered here.
@@ -611,7 +609,7 @@ def _render_export_links(p: dict) -> str:
 def _render_critical_strip(p: dict) -> str:
     """A thin strip just below the banner highlighting events the user almost
     certainly cares about. Pulls candidate signals from multiple sources
-    (driver Xid bursts, daisy denials, swap state, model swaps, llama crashes),
+    (driver Xid bursts, swap state, model swaps, llama crashes),
     dedups by ``(type_label, summary)`` keeping the most recent timestamp,
     ranks by ``severity * log-recency``, and caps at 5 entries.
 
@@ -627,7 +625,6 @@ def _render_critical_strip(p: dict) -> str:
         "xid_109": 100.0,
         "xid_other": 60.0,
         _CHAT_WORDS["crash_event"]: 80.0,
-        "daisy_denied": 40.0,
         "swap_in_progress": 25.0,
         "model_swap": 10.0,
     }
@@ -742,24 +739,6 @@ def _render_critical_strip(p: dict) -> str:
     if swap.get("swap_in_progress"):
         _add("swap_in_progress", now, "swap",
              f"model swap in progress: {', '.join(swap['swap_in_progress'])}", "warn")
-
-    daisy = p.get("daisy") or {}
-    for entry in (daisy.get("recent_entries") or []):
-        decision = (entry.get("decision") or "").lower()
-        if decision not in ("denied", "blocked", "rejected"):
-            continue
-        ts_raw = entry.get("ts")
-        ts_epoch: Optional[float] = None
-        if ts_raw:
-            try:
-                import datetime as _d
-                s = str(ts_raw).replace("Z", "+00:00")
-                ts_epoch = _d.datetime.fromisoformat(s).timestamp()
-            except Exception:
-                ts_epoch = None
-        summary = (entry.get("summary") or "")[:120]
-        _add("daisy_denied", ts_epoch, f"daisy {decision}", summary, "bad",
-             abs_when=str(ts_raw) if ts_raw else "")
 
     # llama-server crashes — recent_events ring, hook for future entries.
     for evt in (p.get("recent_events") or []):
@@ -2226,116 +2205,6 @@ def _render_reboot_history(history: Any) -> str:
         )
 
     return "".join(rows) if rows else '<div class="muted">unavailable</div>'
-
-
-def _render_daisy(d: dict) -> str:
-    last_mod = d.get("last_modified")
-    # The audit log only writes on approval prompts. Absence isn't a problem
-    # — it just means daisy hasn't asked to do anything risky in 24h. Surface
-    # that as informational ("no approvals in 24h"), not as a "stale" warning.
-    no_recent = bool(last_mod and (time.time() - float(last_mod)) > 86400)
-    # Move the "no approvals in 24h" pill to the section header so it doesn't
-    # sit next to recent_entries that were written days ago and contradict it.
-    parts: list[str] = []
-    if no_recent:
-        parts.append(
-            '<div style="margin:.25em 0">'
-            '<span class="pill muted">no approvals in 24h</span></div>'
-        )
-    parts.append(
-        '<table class="kv">'
-        f'<tr><th>Audit path</th><td class="mono">{_esc(d.get("path"))}</td></tr>'
-        f'<tr><th>Exists</th><td>{_esc(d.get("exists"))}</td></tr>'
-        f'<tr><th>Last modified</th><td>{_ago_with_abs(last_mod)}</td></tr>'
-        f'<tr><th>Size</th><td class="mono">{_bytes(d.get("size_bytes"))}</td></tr>'
-        f'<tr><th>Tail line count</th><td class="mono">{_esc(d.get("line_count_tail"))}</td></tr>'
-        '</table>'
-    )
-    tmux_state = d.get("tmux_state")
-    tmux_unavail = d.get("tmux_unavailable_reason")
-    if tmux_state is not None or tmux_unavail:
-        cls = {"working": "warn", "idle": "muted"}.get(tmux_state or "", "muted")
-        last_u = d.get("tmux_last_user_at")
-        last_a = d.get("tmux_last_assistant_at")
-        parts.append('<h3>Live activity (tmux peek)</h3>')
-        rows_html = ['<table class="kv">']
-        if tmux_state is not None:
-            rows_html.append(
-                f'<tr><th>State</th><td><span class="pill {cls}">{_esc(tmux_state)}</span></td></tr>'
-            )
-        if last_u:
-            rows_html.append(
-                f'<tr><th>Last user message at</th><td>{_ago(last_u)}</td></tr>'
-            )
-        if last_a:
-            rows_html.append(
-                f'<tr><th>Last assistant response at</th><td>{_ago(last_a)}</td></tr>'
-            )
-        if tmux_unavail and not (last_u or last_a):
-            rows_html.append(
-                f'<tr><th>Activity unavailable</th><td class="muted small">{_esc(tmux_unavail)}</td></tr>'
-            )
-        rows_html.append('</table>')
-        parts.append("".join(rows_html))
-
-    pi_ctx = d.get("pi_context")
-    if pi_ctx:
-        parts.append('<h3>Pi context utilization</h3>')
-        ctx_w = pi_ctx.get("context_window")
-        cur = pi_ctx.get("current_estimated")
-        pct = pi_ctx.get("percent_used")
-        parts.append(_kv_table([
-            ("Context window", ctx_w),
-            ("Current estimated", cur),
-            ("Percent used", f"{pct:.1f}%" if isinstance(pct, (int, float)) else None),
-            ("Status line", pi_ctx.get("status_line")),
-            ("Last compaction at", pi_ctx.get("last_compaction_at")),
-            ("models.json unavailable", pi_ctx.get("unavailable_reason")),
-            ("tmux unavailable", pi_ctx.get("tmux_unavailable_reason")),
-        ]))
-    bridge = d.get("telegram_bridge")
-    if bridge:
-        state = bridge.get("state") or "unknown"
-        state_cls = {"connected": "ok", "disconnected": "bad"}.get(state, "muted")
-        parts.append('<h3>Telegram bridge</h3>')
-        rows_b = [
-            '<table class="kv">',
-            f'<tr><th>State</th><td><span class="pill {state_cls}">{_esc(state)}</span></td></tr>',
-        ]
-        last_seen_b = bridge.get("last_seen")
-        if last_seen_b:
-            rows_b.append(
-                f'<tr><th>Last seen</th><td>{_esc(last_seen_b)}</td></tr>'
-            )
-        last_line_b = bridge.get("last_line")
-        if last_line_b:
-            rows_b.append(
-                f'<tr><th>Last line</th><td class="small mono">{_esc(last_line_b)}</td></tr>'
-            )
-        unavail_b = bridge.get("unavailable_reason")
-        if unavail_b:
-            rows_b.append(
-                f'<tr><th>Unavailable reason</th><td>{_esc(unavail_b)}</td></tr>'
-            )
-        rows_b.append('</table>')
-        parts.append("".join(rows_b))
-    entries = d.get("recent_entries") or []
-    if entries:
-        parts.append('<h3>Recent entries</h3>')
-        parts.append('<table><thead><tr><th>Time</th><th>Kind</th><th>Decision</th><th>Summary</th></tr></thead><tbody>')
-        for e in entries:
-            parts.append(
-                f'<tr>'
-                f'<td class="small mono">{_esc(e.get("ts") or "")}</td>'
-                f'<td class="mono">{_esc(e.get("kind") or "")}</td>'
-                f'<td>{_esc(e.get("decision") or "")}</td>'
-                f'<td class="small mono">{_esc(e.get("summary") or "")}</td>'
-                f'</tr>'
-            )
-        parts.append('</tbody></table>')
-    if d.get("error"):
-        parts.append(f'<div class="err small">{_esc(d.get("error"))}</div>')
-    return "".join(parts)
 
 
 def _render_workflow_drift(d: Optional[dict]) -> str:

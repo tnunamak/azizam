@@ -63,7 +63,7 @@ def health() -> dict:
 @app.post("/v1/faces/analyze")
 async def analyze(
     image: UploadFile = File(...),
-    model: str = Form("buffalo_l"),
+    model: str = Form(KNOWN_MODELS[0]),
     min_det_score: float = Form(0.5),
 ) -> dict:
     global _last_used, _active_requests

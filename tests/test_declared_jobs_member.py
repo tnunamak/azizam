@@ -187,6 +187,7 @@ def test_a_damaged_engine_record_hides_only_its_own_jobs(rig, tasks):
     assert good == [("smell-box", "stems-a", "audio.separate")]
     damaged = {**registry["services"]["smell-box"], "offerings": [{"id": "broken", "tasks": tasks}]}
     assert declared_operation_job.declared({"services": {"damaged": damaged, **registry["services"]}}) == good
+    assert declared_operation_job.declared({"services": {**registry["services"], "empty": None}}) == good
 
 
 def test_the_offers_are_only_in_the_catalog_that_names_what_try_may_run(rig):

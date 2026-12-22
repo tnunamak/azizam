@@ -16,6 +16,8 @@ from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Any
 
+from gateway import asset_claims
+
 
 class CacheAssetPort:
     def __init__(
@@ -99,6 +101,7 @@ class CacheAssetPort:
             if owners or metadata.get("maker_person_ids"):
                 # Another owner, or a person who made the file, still holds it: only this claim goes.
                 metadata["owner_key_hashes"] = sorted(set(owners))
+                asset_claims.keep_only(metadata, owners)
                 self._write_metadata(asset_id, metadata)
                 return
             for path in (self._path_for(asset_id), self._metadata_path(asset_id)):

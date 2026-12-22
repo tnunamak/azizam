@@ -93,7 +93,7 @@ def test_request_and_history_are_preserved_while_new_controls_take_effect(effort
     saved = copy.deepcopy((request, previous))
     result = rt.to_chat_completions(request, prior_messages=previous)
     assert result["messages"] == [
-        {"role": "system", "content": "current\n/no_think"},
+        {"role": "system", "content": "current"},
         {"role": "user", "content": "earlier"},
         {"role": "user", "content": "next"},
     ]

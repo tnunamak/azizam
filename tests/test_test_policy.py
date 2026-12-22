@@ -514,3 +514,9 @@ def test_a_ratchet_at_or_below_the_target_branch_passes(budgets: dict, delta: in
 
 def test_a_target_branch_without_ratchets_imposes_none(budgets: dict) -> None:
     assert _ratchets(budgets, _base(None)) == []
+
+
+def test_a_module_that_skips_itself_is_not_a_counted_case() -> None:
+    row = {"framework": "pytest", "file": "tests/test_a.py", "attempt": 0}
+    cases = [{**row, "case": "tests/test_a.py"}, {**row, "case": "tests/test_a.py::test_b"}]
+    assert policy.check_counts(cases, {"ceilings": {"pytest": 1}}) == ([], {"pytest": 1})

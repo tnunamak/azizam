@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Compare the number of Python and vitest cases with their ceilings in tests/budgets.toml, before a gate run.
+# The gate checks the same numbers only after every test has run. About one minute. Run it on a committed tree.
+#
+# Usage: scripts/ci/test-counts
+set -uo pipefail
+cd "$(dirname "$0")/../.."
+out=$(mktemp -d "${TMPDIR:-/tmp}/azizam-test-counts.XXXXXX")
+trap 'rm -rf "$out"' EXIT
+scripts/run-hermetic-pytest.sh -q --collect-only >"$out/pytest" 2>&1 &
+(cd web && npx vitest list --root . --json="$out/vitest.json") >"$out/vitest" 2>&1 &
+wait
+python3 - "$out" tests/budgets.toml <<'P'
+import json, re, sys, tomllib
+from pathlib import Path
+
+out, budgets = Path(sys.argv[1]), tomllib.loads(Path(sys.argv[2]).read_text())["ceilings"]
+found = re.search(r"^(\d+) tests? collected", (out / "pytest").read_text(), re.M)
+listed = out / "vitest.json"
+counts = {"pytest": int(found[1]) if found else None,
+          "vitest": len(json.loads(listed.read_text())) if listed.is_file() else None}
+failed = False
+for name, count in counts.items():
+    ceiling = budgets[name]
+    if count is None:
+        failed = True
+        print(f"{name}: could not count; last lines:", *(out / name).read_text().splitlines()[-5:], sep="\n  ")
+    else:
+        failed |= count > ceiling
+        print(f"{name}: {count} cases, ceiling {ceiling}" + (f": raise it by {count - ceiling}, with the reason" if count > ceiling else ""))
+sys.exit(failed)
+P

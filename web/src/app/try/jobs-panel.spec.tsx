@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import TryPage from "./page";
@@ -167,4 +167,19 @@ test("Try has a tab named by the offer, and none without one", async () => {
   await screen.findByRole("combobox", { name: "Model" });
   expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).not.toContain("Song parts");
   expect(screen.queryByRole("tab", { name: "More tools" })).toBeNull();
+});
+
+test("starting one part stops the part that is playing", async () => {
+  const user = userEvent.setup();
+  panel();
+  await chooseFile(user, "Audio", songFile());
+  job = { ...job, status: "succeeded", assets: [{ asset_id: "a1", name: "vocals" }, { asset_id: "a2", name: "drums" }] };
+  await user.click(screen.getByRole("button", { name: "Split into parts" }));
+  const result = screen.getByRole("region", { name: "Song parts result" });
+  await waitFor(() => expect(result.querySelectorAll("audio")).toHaveLength(2));
+  const [vocals, drums] = Array.from(result.querySelectorAll("audio"));
+  const stops = [vocals, drums].map((player) => vi.spyOn(player, "pause").mockImplementation(() => {}));
+  fireEvent.play(drums);
+  expect(stops[0]).toHaveBeenCalledOnce();
+  expect(stops[1]).not.toHaveBeenCalled();
 });

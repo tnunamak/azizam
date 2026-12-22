@@ -78,6 +78,7 @@ export interface InProgressReceipt {
   status?: string | null;
   intent?: string | null;
   path?: string | null;
+  job_id?: string | null;
   accepted_at_ms?: number | null;
   _stored_at?: number | null;
 }
@@ -111,8 +112,11 @@ export function inProgressMedia(
   receipts: InProgressReceipt[] | null | undefined,
 ): InProgressItem[] {
   const items: InProgressItem[] = [];
+  const running = (receipt: InProgressReceipt) => RUNNING.has((receipt.status ?? "").toLowerCase());
+  // One job can have two receipts: the request that was accepted, and the run that finished.
+  const finishedJobs = new Set((receipts ?? []).filter((receipt) => !running(receipt)).map((receipt) => receipt.job_id));
   for (const receipt of receipts ?? []) {
-    if (!RUNNING.has((receipt.status ?? "").toLowerCase())) continue;
+    if (!running(receipt) || (receipt.job_id && finishedJobs.has(receipt.job_id))) continue;
     const kind = receiptKind(receipt);
     if (!kind) continue;
     items.push({

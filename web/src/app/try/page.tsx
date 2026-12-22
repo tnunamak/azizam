@@ -1983,13 +1983,18 @@ export default function TryPage() {
       catalogRequests.current[section] === controller;
     setCatalogState((states) => ({ ...states, [section]: "loading" }));
     try {
-      const response = await networkFetch(
+      const read = () => networkFetch(
         section === "models" ? "/me/api/models/catalog?for=try" : "/me/api/workflows",
         {
           credentials: "same-origin",
           signal: controller.signal,
         },
       );
+      // A dropped connection is asked for once more before the page says that it couldn’t load.
+      const response = await read().catch((failure) => {
+        if (controller.signal.aborted) throw failure;
+        return read();
+      });
       let grouped: CatalogGroups;
       let unknownCount = 0;
       if (section === "workflows") {

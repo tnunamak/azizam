@@ -220,16 +220,6 @@ are checked against their embedded IPv4 destination; IPv6 site-local
 addresses are blocked.
 Servers must honor `Accept-Encoding: identity` and send uncompressed media.
 
-## Daisy integration (optional, personal-agent specific)
-
-These env vars connect the status endpoint to a [Daisy](https://github.com/daisy-agent/daisy) instance running locally. All are disabled when unset; the status endpoint still works normally without them.
-
-| Env var | What it controls | Default |
-|---|---|---|
-| `AZIZAM_DAISY_DIR` | Root directory of a Daisy installation. Sets the default for `AZIZAM_DAISY_MODELS_JSON` only. Set `AZIZAM_DAISY_AUDIT_PATH` separately. | unset |
-| `AZIZAM_DAISY_AUDIT_PATH` | Path to Daisy's `audit.jsonl`. Set it separately to surface recent Daisy decisions in `/v1/status`; `AZIZAM_DAISY_DIR` supplies no audit-path default. | unset (disabled) |
-| `AZIZAM_DAISY_MODELS_JSON` | Path to Daisy's `models.json` (context-window budget file). | `$AZIZAM_DAISY_DIR/.pi/agent/models.json` if `AZIZAM_DAISY_DIR` is set, else disabled |
-
 ## LiteLLM sidecar
 
 The chat sidecar runs in one of two launch modes, and the defaults differ:

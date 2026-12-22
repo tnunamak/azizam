@@ -24,10 +24,8 @@ Mapping summary (Responses -> Chat Completions, on request):
   max_output_tokens             -> max_tokens
   max_completion_tokens         -> max_tokens (fallback spelling)
   temperature/top_p/metadata    -> pass through
-  reasoning.effort=none|minimal -> append "/no_think" to system prompt
-                                   + chat_template_kwargs.enable_thinking=false
-  reasoning.effort=low|med|high -> no-op (local models have a binary switch)
-  reasoning.effort=xhigh        -> no-op
+  reasoning.effort=none|minimal -> thinking off (registry/thinking_controls.yml)
+  reasoning.effort, any other   -> reasoning_effort
   stream                        -> stream (event format differs; see translate_stream)
 
 Mapping back (Chat Completions -> Responses, on response):
@@ -60,6 +58,7 @@ import time
 from typing import Any, Optional
 
 from gateway import client_errors
+from gateway.reasoning_efforts import EFFORTS
 from gateway.transforms import apply_thinking_suppression
 
 
@@ -620,32 +619,9 @@ def _translate_text_format(text_cfg: Any) -> Optional[dict]:
     return None
 
 
-# Effort values that suppress thinking on local reasoning models (Qwen3.6 family,
-# binary thinking switch). Keep in sync with proxy._REASONING_EFFORT_SUPPRESS.
+# Effort values that turn thinking off on a model with a plain on/off switch.
 # "none" was added to OpenAI's spec with gpt-5.1 (Nov 2025); "minimal" predates it.
 _REASONING_EFFORT_SUPPRESS = frozenset({"none", "minimal"})
-
-
-def _apply_reasoning_effort_messages(messages: list[dict], reasoning: Any) -> list[dict]:
-    """Honor reasoning.effort=none/minimal by appending /no_think to the system
-    prompt. Llama-server's Qwen3 chat template additionally honors a
-    `chat_template_kwargs.enable_thinking=false` flag (set in
-    `_apply_reasoning_effort_kwargs`); we set the system-prompt hint as a
-    belt-and-suspenders fallback for backends that ignore the kwarg."""
-    if not isinstance(reasoning, dict):
-        return messages
-    if reasoning.get("effort") not in _REASONING_EFFORT_SUPPRESS:
-        return messages
-    hint = "/no_think"
-    out = list(messages)
-    for i, m in enumerate(out):
-        if m.get("role") == "system":
-            existing = m.get("content") or ""
-            if hint not in existing:
-                out[i] = {**m, "content": (existing + ("\n" if existing else "") + hint)}
-            return out
-    out.insert(0, {"role": "system", "content": hint})
-    return out
 
 
 def _apply_reasoning_effort_kwargs(cc: dict, reasoning: Any) -> None:
@@ -707,9 +683,6 @@ def to_chat_completions(
             messages.insert(0, {"role": "system", "content": text})
 
     messages.extend(_input_to_messages(req.get("input")))
-
-    # reasoning.effort=minimal hint (system-prompt + chat_template_kwargs)
-    messages = _apply_reasoning_effort_messages(messages, req.get("reasoning"))
 
     cc: dict = {
         "model": req.get("model") or "default",
@@ -776,7 +749,7 @@ def to_chat_completions(
     _apply_reasoning_effort_kwargs(cc, req.get("reasoning"))
     reasoning = req.get("reasoning")
     effort = reasoning.get("effort") if isinstance(reasoning, dict) else None
-    if effort in ("low", "medium", "high"):
+    if effort in EFFORTS and effort not in _REASONING_EFFORT_SUPPRESS:
         cc["reasoning_effort"] = effort
 
     return cc
