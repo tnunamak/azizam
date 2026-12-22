@@ -19,7 +19,8 @@ from insightface.app.common import Face
 
 # The parent insightface directory. It is checked when a model loads, so the health route works without it.
 MODEL_ROOT = (os.environ.get("FACE_MODEL_ROOT") or "").strip()
-KNOWN_MODELS = ("buffalo_l", "antelopev2")
+# The model packs this service may load, the first one by default: folders under FACE_MODEL_ROOT/models.
+KNOWN_MODELS = tuple(name.strip() for name in os.environ.get("FACE_MODELS", "buffalo_l,antelopev2").split(",") if name.strip())
 SCALES = (1.0, 0.5, 2.0, 0.3)
 MAX_CANVAS = 1920
 NMS_IOU = 0.4
@@ -31,7 +32,7 @@ class ModelRootMissing(RuntimeError):
     """FACE_MODEL_ROOT is unset, so no model can load; the server answers 503 with this message."""
 
 # onnxruntime sizes its thread pool to every core by default. The host is shared
-# with the LLM and Daisy, so cap it; override with FACE_ORT_THREADS.
+# with other AI services, so cap it; override with FACE_ORT_THREADS.
 _THREADS = int(os.environ.get("FACE_ORT_THREADS", "4"))
 _orig_session_init = ort.InferenceSession.__init__
 
