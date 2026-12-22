@@ -48,9 +48,6 @@
     "gateway/local_capabilities.py": {
       "mmproj": 1
     },
-    "gateway/me_media.py": {
-      "response_cost": 1
-    },
     "gateway/model_ids.py": {
       "gguf": 1
     },

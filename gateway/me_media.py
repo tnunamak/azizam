@@ -36,6 +36,7 @@ from gateway.model_ids import display_model_id
 from gateway.capability_ids import CAPABILITY_LABELS, INTENT_CAPABILITIES
 from gateway.media_job_intents import MODALITY_BY_INTENT
 from gateway.public_failure import PublicFailure
+from gateway.receipts import REPORTED_COST_PATH
 from gateway.user_runtime import UserPortalError, get_user_try_app
 
 SessionProvider = Callable[[Request], AdminSession | None]
@@ -2613,7 +2614,7 @@ def _receipt_cost(receipt: Mapping[str, Any]) -> float | None:
 
     The Usage row and the totals both read this, so a request counts the same way in each.
     """
-    for value in (_nested(receipt, "metadata", "litellm", "response_cost"), _nested(receipt, "cost", "usd")):
+    for value in (_nested(receipt, *REPORTED_COST_PATH), _nested(receipt, "cost", "usd")):
         cost = _reported_amount(value)
         if cost is not None:
             return cost

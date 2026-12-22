@@ -43,7 +43,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable, Collection, Iterable, Mapping
 
-from gateway.receipts import PHASE_FIELDS, RouteReceipt, serialize_receipt_for_audience, validate_retention
+from gateway.receipts import PHASE_FIELDS, REPORTED_COST_PATH, RouteReceipt, serialize_receipt_for_audience, validate_retention
 from gateway.redaction import assert_safe_mapping, assert_safe_top_level
 from gateway.ownership import stored_owner_key
 
@@ -84,7 +84,7 @@ _IMMUTABLE_ACCEPTED_FIELDS = frozenset(
 _USAGE_FACTS = (
     "job_id", "app_id", "owner_key_hash", "connection_id", "app_profile", "client_hint", "metadata.client_hint",
     "source_kind", "source_label", "status", "intent", "path", "resolved_model", "requested_model", "model",
-    "metadata.model", "metadata.litellm.response_cost", "cost.usd", "cost.cost_class", "remote",
+    "metadata.model", ".".join(REPORTED_COST_PATH), "cost.usd", "cost.cost_class", "remote",
     "metadata.decisions.remote", "backend",
 )
 # SQLite uses an index on an expression only for the same expression, so the index and its reader share this text.
