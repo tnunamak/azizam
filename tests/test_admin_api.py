@@ -42,7 +42,8 @@ class DeriveAdminAttentionTests(unittest.TestCase):
             "apps": [
                 {"id": "a1", "name": "Disabled", "disabled_at": 1, "effective_access_plan_id": "p1"},
                 {"id": "a2", "name": "MissingProf", "default_profile_id": "p_gone"},
-                {"id": "a3", "name": "NoKey", "effective_access_plan_id": "p1"},
+                {"id": "a3", "name": "NoKey", "kind": "service", "effective_access_plan_id": "p1"},
+                {"id": "a6", "name": "Signed in", "kind": "personal", "effective_access_plan_id": "p1"},
                 {"id": "a4", "name": "Healthy", "effective_access_plan_id": "p1"},
                 {"id": "a5", "name": "paperless", "effective_access_plan_id": "p1"},
             ],
@@ -87,6 +88,7 @@ class DeriveAdminAttentionTests(unittest.TestCase):
         self.assertNotIn("Disabled is disabled", titles)
         self.assertIn("MissingProf has no access plan", titles)
         self.assertIn("NoKey has no active key", titles)
+        self.assertNotIn("Signed in has no active key", titles)
         self.assertIn("ComfyUI is down", titles)
         self.assertIn("TabbyAPI is degraded", titles)
         self.assertNotIn("API health is degraded", titles)

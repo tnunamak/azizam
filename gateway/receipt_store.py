@@ -101,6 +101,8 @@ _OWNER_KEY = "CASE WHEN json_valid(receipt_json) THEN json_extract(receipt_json,
 _MAKER = "CASE WHEN json_valid(receipt_json) THEN json_extract(receipt_json, '$.maker_person_id') END"
 # SQLite joins at most 500 SELECTs. A person with more apps and keys than this gets the slower single query.
 _MAX_OWNER_WALKS = 400
+# Reading a row by its number costs more than reading it from the usage index, so past this many the index wins.
+_MAX_OWN_USAGE_ROWS = 2000
 
 _SCHEMA = f"""
 CREATE TABLE IF NOT EXISTS receipts (
@@ -813,17 +815,32 @@ def _followed(data: Mapping[str, Any], later: str | None) -> Mapping[str, Any]:
     return {**data, "metadata": metadata}
 
 
-def usage_facts(since: int, *, path: Path = DB_PATH) -> list[tuple[int, str, dict[str, Any]]]:
+def usage_facts(
+    since: int, *, app_ids: Iterable[str] | None = None, owner_key_hashes: Iterable[str] | None = None,
+    path: Path = DB_PATH,
+) -> list[tuple[int, str, dict[str, Any]]]:
     """``(created_at, request_id, facts)`` of every top-level request stored since then, newest first.
+
+    With ``app_ids`` or ``owner_key_hashes``, rows of other apps and keys may be left out: it saves the read of
+    everybody's requests for a person who made few. The caller still decides which rows it may use.
 
     ``facts`` has the shape of a receipt, with only what the Usage totals read. Requests with the same facts share one
     object, so a caller can judge each kind of request once; do not change it. A malformed receipt is left out.
     """
+    order = "ORDER BY created_at DESC, request_id DESC"
     with reader(path) as conn:
-        rows = conn.execute(
-            f"SELECT created_at, request_id, {_USAGE_COLUMNS} FROM receipts INDEXED BY receipts_usage "
-            "WHERE created_at >= ? AND parent_request_id IS NULL ORDER BY created_at DESC, request_id DESC", (since,),
-        ).fetchall()
+        own = None if app_ids is None and owner_key_hashes is None else _own_rows(
+            conn, since, app_ids or (), owner_key_hashes or ())
+        if own is None:
+            rows = conn.execute(
+                f"SELECT created_at, request_id, {_USAGE_COLUMNS} FROM receipts INDEXED BY receipts_usage "
+                f"WHERE created_at >= ? AND parent_request_id IS NULL {order}", (since,),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                f"SELECT created_at, request_id, {_USAGE_COLUMNS} FROM receipts "
+                f"WHERE rowid IN ({','.join(map(str, own))}) {order}",
+            ).fetchall()
     shared: dict[tuple[str, str | None], dict[str, Any]] = {}
     out = []
     for created_at, request_id, values, started in rows:
@@ -834,6 +851,23 @@ def usage_facts(since: int, *, path: Path = DB_PATH) -> list[tuple[int, str, dic
             facts = shared[values, started] = _usage_receipt(json.loads(values), started)
         out.append((created_at, request_id, facts))
     return out
+
+
+def _own_rows(
+    conn: sqlite3.Connection, since: int, app_ids: Iterable[str], owner_key_hashes: Iterable[str],
+) -> set[int] | None:
+    """The rows of these apps and keys since then, or None when they are so many that one read of all rows is quicker."""
+    owners = [("app_id", value) for value in dict.fromkeys(app_ids)]
+    owners += [(_OWNER_KEY, value) for value in dict.fromkeys(owner_key_hashes)]
+    rows: set[int] = set()
+    for column, value in owners:
+        rows.update(row[0] for row in conn.execute(
+            f"SELECT rowid FROM receipts WHERE {column} = ? AND created_at >= ? AND parent_request_id IS NULL LIMIT ?",
+            (value, since, _MAX_OWN_USAGE_ROWS + 1),
+        ))
+        if len(rows) > _MAX_OWN_USAGE_ROWS:
+            return None
+    return rows
 
 
 def _usage_receipt(values: list[Any], started: str | None) -> dict[str, Any]:

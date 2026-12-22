@@ -1238,7 +1238,7 @@ class MeMediaRouterTests(unittest.TestCase):
                          " WHERE request_id IN ('req_kind_0', 'req_kind_6', 'req_kind_9')")
             conn.execute("UPDATE receipts SET parent_request_id = 'req_kind_1' WHERE request_id = 'req_kind_2'")
 
-        def whole(since: int, *, path: Path) -> list:
+        def whole(since: int, *, path: Path, **_scope: Any) -> list:
             with sqlite3.connect(str(path)) as conn:
                 return [(at, rid, {"job_id": None, **json.loads(raw)}) for at, rid, raw in conn.execute(
                     "SELECT created_at, request_id, receipt_json FROM receipts WHERE created_at >= ? AND parent_request_id"
@@ -1252,8 +1252,12 @@ class MeMediaRouterTests(unittest.TestCase):
                 indexed = self.client.get(f"/me/api/usage/summary{query}").json()
                 with patch.object(receipt_store, "usage_facts", whole):
                     expected = self.client.get(f"/me/api/usage/summary{query}").json()
+                # A person with many requests is read from the index of all requests, with the same answer.
+                with patch.object(receipt_store, "_MAX_OWN_USAGE_ROWS", 0):
+                    many = self.client.get(f"/me/api/usage/summary{query}").json()
                 self.assertGreater(indexed["requests"], 0)
                 self.assertEqual(indexed, expected)
+                self.assertEqual(many, expected)
 
     def test_usage_reads_whole_only_the_requests_it_lists(self) -> None:
         for index in range(120):

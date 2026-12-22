@@ -1216,6 +1216,8 @@ def _scoped_jobs(
             limit=media_jobs.count(path=jobs_path),
             audience="internal",
             status=media_jobs.STATUS_SUCCEEDED,
+            # Only a job stamped with the viewer can be theirs, so the others are not read at all.
+            maker_person_ids=None if scope.app_ids is None else [scope.viewer_person_id or ""],
             path=jobs_path,
         )
         if _job_in_library(job, scope)
@@ -2259,7 +2261,7 @@ def _usage_summary(
                                   status=media_jobs.STATUS_SUCCEEDED, path=media_jobs_path))
     # Every retained request of the period counts, not only the newest. A month holds many requests and few kinds of
     # them, so each kind is judged once.
-    rows = receipt_store.usage_facts(start, path=receipts_path)
+    rows = receipt_store.usage_facts(start, app_ids=app_ids, owner_key_hashes=owner_keys, path=receipts_path)
     kinds: dict[int, dict[str, Any] | None] = {}
     for _, _, facts in rows:
         if id(facts) not in kinds:
