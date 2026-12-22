@@ -1355,15 +1355,19 @@ it("folds the keys a page made for a sign-in into one line, and still lets each 
   const [first, second] = twoKeys.credentials;
   vi.mocked(accountApi.session).mockResolvedValue({
     ...snapshot,
-    apps: [{ ...twoKeys, credentials: [first, { ...second, id: "s1", display_name: "Try session", session_bound: true }, { ...second, id: "s2", display_name: "Try session", session_bound: true }] }],
+    apps: [{ ...twoKeys, credentials: [first, { ...second, id: "s1", display_name: "Try session", session_bound: true }, { ...second, id: "s2", display_name: "Try session", session_bound: true }, { ...second, id: "s3", display_name: "Old one", session_bound: true, cutover: "keep" }] }],
   });
   renderApps(member);
-  expect(within(await screen.findByRole("list", { name: "Keys for My laptop" })).getAllByRole("listitem")).toHaveLength(1);
+  // A key that still needs the person's decision is never folded away.
+  expect(within(await screen.findByRole("list", { name: "Keys for My laptop" })).getAllByRole("listitem")).toHaveLength(2);
   const line = screen.getByText(/2 temporary keys, each ends with its sign-in/);
   expect(screen.getAllByText("Try session")[0]).not.toBeVisible();
   fireEvent.click(line);
   const temporary = within(screen.getByRole("list", { name: "Temporary keys for My laptop" }));
-  expect(temporary.getAllByRole("button", { name: "Revoke key Try session" })).toHaveLength(2);
+  const revoke = temporary.getAllByRole("button", { name: "Revoke key Try session" });
+  expect(revoke).toHaveLength(2);
+  fireEvent.click(revoke[1]);
+  expect(await screen.findByRole("dialog")).toHaveTextContent("Try session");
 });
 
 it("names a second key of an app Key 2 when the app's own name is already a key's name", async () => {

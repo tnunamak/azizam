@@ -25,7 +25,7 @@
 #   request history choice.
 #
 # request_causes: the causes that lie in the request itself. The service did what it should, so such a failure never makes
-#   a page say that transcription is degraded.
+#   a page say that transcription is degraded. configuration_refused is not here: the owner's own setup can cause it too.
 #
 # memory_stop_avg10: memory pressure (PSI "some" avg10) above which a child process killed by SIGKILL is read as a
 #   low-memory failure. Below it, a signal alone is only reported as a signal.
@@ -44,7 +44,7 @@ retry_advice: "Try again in a few minutes."
 moved_on: "This attempt failed, so Azizam sent the recording to another speech engine."
 transient_causes: [engine_unavailable, engine_connection_lost, engine_timeout, engine_not_admitted, capacity_busy, low_memory]
 recording_not_kept_causes: [invalid_audio, upload_rejected, configuration_refused, cancelled]
-request_causes: [invalid_audio, too_long, too_many_segments, upload_rejected, configuration_refused, cancelled]
+request_causes: [invalid_audio, too_long, too_many_segments, upload_rejected, cancelled]
 causes:
   engine_unavailable:
     retryable: true

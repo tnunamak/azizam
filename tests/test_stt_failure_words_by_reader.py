@@ -21,7 +21,7 @@ ADVICE = "Try again in a few minutes."
 TRANSIENT = {"engine_unavailable", "engine_connection_lost", "engine_timeout", "engine_not_admitted", "capacity_busy",
              "low_memory"}
 # The causes that lie in the request itself, so they say nothing about the service.
-OF_REQUEST = {"invalid_audio", "too_long", "too_many_segments", "upload_rejected", "configuration_refused", "cancelled"}
+OF_REQUEST = {"invalid_audio", "too_long", "too_many_segments", "upload_rejected", "cancelled"}
 
 
 def receipt(cause, *, plan=True, stage="send", detail=None, retryable=True):
