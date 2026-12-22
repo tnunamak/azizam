@@ -21,7 +21,7 @@ const refused = () =>
   Response.json({ error: { code: "invalid_adapter", message: refusalText } }, { status: 400 });
 
 function button() {
-  return screen.getByRole<HTMLButtonElement>("button", { name: "Upload your own style adapter" });
+  return screen.getByRole<HTMLButtonElement>("button", { name: "Library actions" });
 }
 
 function fileInput() {
@@ -49,7 +49,8 @@ it("opens the hidden safetensors picker, then sends the chosen file and reports 
   expect(input.hidden).toBe(true);
   expect(input.accept).toBe(".safetensors");
   const click = vi.spyOn(input, "click");
-  fireEvent.click(button());
+  fireEvent.keyDown(button(), { key: "Enter" });
+  fireEvent.click(screen.getByRole("menuitem", { name: "Upload your own style adapter…" }));
   expect(click).toHaveBeenCalledTimes(1);
   click.mockRestore();
 
