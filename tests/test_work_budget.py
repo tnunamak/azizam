@@ -7,7 +7,11 @@ per-item query or probe; a bounded count keeps the constant part honest.
 """
 from __future__ import annotations
 
+import json
+import random
+import sqlite3
 import time
+from unittest.mock import patch
 from tests.support.app_keys import accountable_person
 from pathlib import Path
 
@@ -531,9 +535,7 @@ def test_the_newest_external_request_is_found_in_constant_work(tmp_path: Path) -
 # -- receipt queries: the plan must not read every top-level receipt ---------------------
 
 def test_receipt_queries_use_the_created_at_index_not_the_parent_index(tmp_path: Path) -> None:
-    import sqlite3
     import time as _time
-    from unittest.mock import patch
 
     from gateway import availability
 
@@ -564,3 +566,57 @@ def test_receipt_queries_use_the_created_at_index_not_the_parent_index(tmp_path:
             plan = " ".join(row[3] for row in conn.execute("EXPLAIN QUERY PLAN " + statement))
             assert "receipts_parent" not in plan, f"reads every top-level receipt: {statement[:90]} -> {plan}"
             assert "receipts_created_at" in plan, plan
+
+
+def test_a_persons_newest_requests_are_found_without_reading_everybodys(tmp_path, monkeypatch):
+    """What a person made, through their apps, their keys or any app, comes from an index: never from every receipt."""
+    db = tmp_path / "receipts.db"
+    receipt_store.init_db(db)
+    apps, keys, people = [f"app_{n}" for n in range(4)], [f"hash_{n}" for n in range(4)], ["usr_a", "usr_b"]
+    now, pick, rows = int(time.time()), random.Random(7), []
+    for n in range(240):
+        row = {"request_id": f"req_{n:03d}", "app_id": pick.choice([*apps, None]), "owner_key_hash": pick.choice([*keys, None]),
+               "maker_person_id": pick.choice([*people, None]), "parent_request_id": pick.choice([None, None, "req_000"])}
+        rows.append({**row, "created_at": now - pick.randrange(90)})  # many share a second: the id decides
+        with sqlite3.connect(db) as conn:
+            conn.execute("INSERT INTO receipts(request_id, created_at, app_id, parent_request_id, receipt_json) VALUES (?,?,?,?,?)",
+                         (row["request_id"], rows[-1]["created_at"], row["app_id"], row["parent_request_id"], json.dumps(row)))
+    with sqlite3.connect(db) as conn:
+        conn.execute("INSERT INTO receipts(request_id, created_at, app_id, receipt_json) VALUES ('req_bad', ?, 'app_other', '{')", (now + 5,))
+    rows.sort(key=lambda row: (row["created_at"], row["request_id"]), reverse=True)
+
+    def expected(limit, app_ids=(), owner_key_hashes=(), include_null_app_id=False, maker_person_id=None, outer_only=True):
+        owned = [row for row in rows if (not (app_ids or owner_key_hashes or include_null_app_id))
+                 or row["app_id"] in app_ids or row["owner_key_hash"] in owner_key_hashes
+                 or include_null_app_id and row["app_id"] is None]
+        return [row["request_id"] for row in owned if (maker_person_id is None or row["maker_person_id"] == maker_person_id)
+                and not (outer_only and row["parent_request_id"])][:limit]
+
+    scopes = [{"app_ids": apps[:1]}, {"owner_key_hashes": keys[:2]}, {"app_ids": apps[1:3], "owner_key_hashes": keys[2:]},
+              {"app_ids": [*apps, "app_none"], "owner_key_hashes": keys, "include_null_app_id": True},
+              {"maker_person_id": "usr_a"}, {"app_ids": apps[:2], "owner_key_hashes": keys[:1], "maker_person_id": "usr_b"},
+              {"app_ids": apps[:2], "outer_only": False}]
+    seen: list[str] = []
+    real = sqlite3.connect
+
+    def connect(*args, **kwargs):
+        connection = real(*args, **kwargs)
+        connection.set_trace_callback(seen.append)
+        return connection
+
+    def check():
+        for scope in scopes:
+            for limit in (1, 7, 500):
+                found = [row["request_id"] for row in receipt_store.recent(limit=limit, path=db, **scope)]
+                assert found == expected(limit, **scope), (scope, limit)
+
+    with patch.object(sqlite3, "connect", connect):
+        check()
+    queries = [statement for statement in seen if "SELECT receipt_json, created_at FROM receipts" in statement]
+    assert len(queries) == 3 * len(scopes)
+    with sqlite3.connect(db) as conn:
+        for statement in queries:
+            plan = [row[3] for row in conn.execute("EXPLAIN QUERY PLAN " + statement)]
+            assert not [step for step in plan if step.startswith("SCAN receipts")], (statement[:200], plan)
+    monkeypatch.setattr(receipt_store, "_MAX_OWNER_WALKS", 1)  # a person with very many apps and keys: slower, never different
+    check()

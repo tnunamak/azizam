@@ -95,6 +95,13 @@ _USAGE_COLUMNS = (
     "CASE WHEN json_valid(receipt_json) THEN json_type(receipt_json, '$.started_at_ms') END"
 )
 
+# The key a request was sent with and the person who made it, for the indexes below and for ``recent``, which must share
+# this text.
+_OWNER_KEY = "CASE WHEN json_valid(receipt_json) THEN json_extract(receipt_json, '$.owner_key_hash') END"
+_MAKER = "CASE WHEN json_valid(receipt_json) THEN json_extract(receipt_json, '$.maker_person_id') END"
+# SQLite joins at most 500 SELECTs. A person with more apps and keys than this gets the slower single query.
+_MAX_OWNER_WALKS = 400
+
 _SCHEMA = f"""
 CREATE TABLE IF NOT EXISTS receipts (
   request_id TEXT PRIMARY KEY,
@@ -112,7 +119,12 @@ CREATE TABLE IF NOT EXISTS receipts (
 );
 CREATE INDEX IF NOT EXISTS receipts_created_at ON receipts(created_at);
 CREATE INDEX IF NOT EXISTS receipts_app_profile ON receipts(app_profile);
-CREATE INDEX IF NOT EXISTS receipts_app_id ON receipts(app_id);
+-- The newest requests of one app, one key and one person: ``recent`` walks these and stops after a page. They hold
+-- parent_request_id, so a walk opens no receipt to leave out the inner ones.
+DROP INDEX IF EXISTS receipts_app_id;
+CREATE INDEX IF NOT EXISTS receipts_app_recent ON receipts(app_id, created_at, request_id, parent_request_id);
+CREATE INDEX IF NOT EXISTS receipts_owner_key_recent ON receipts({_OWNER_KEY}, created_at, request_id, parent_request_id);
+CREATE INDEX IF NOT EXISTS receipts_maker_recent ON receipts({_MAKER}, created_at, request_id, parent_request_id);
 CREATE INDEX IF NOT EXISTS receipts_job_id ON receipts(job_id);
 CREATE INDEX IF NOT EXISTS receipts_parent ON receipts(parent_request_id);
 -- A row whose JSON is malformed holds no link and must not stop a write or the index.
@@ -973,22 +985,16 @@ def recent(
         return []
     clauses: list[str] = []
     params: list[Any] = []
+    # Each app and each key whose requests may be returned: any one of them admits a row.
+    owners: list[tuple[str, list[Any]]] = [("app_id = ?", [app_id]) for app_id in dict.fromkeys(app_ids or ())]
+    owners += [(f"{_OWNER_KEY} = ?", [key]) for key in dict.fromkeys(owner_key_hashes or ())]
+    if include_null_app_id and (app_ids is not None or owner_key_hashes is not None):
+        owners.append(("app_id IS NULL", []))
     if app_profile is not None:
         clauses.append("app_profile = ?")
         params.append(app_profile)
-    if app_ids is not None or owner_key_hashes is not None:
-        ownership = []
-        if app_ids:
-            ownership.append(f"app_id IN ({','.join('?' for _ in app_ids)})")
-            params.extend(app_ids)
-        if owner_key_hashes:
-            ownership.append(f"json_extract(receipt_json, '$.owner_key_hash') IN ({','.join('?' for _ in owner_key_hashes)})")
-            params.extend(owner_key_hashes)
-        if include_null_app_id:
-            ownership.append("app_id IS NULL")
-        clauses.append("(" + " OR ".join(ownership) + ")")
     if maker_person_id is not None:
-        clauses.append("json_extract(receipt_json, '$.maker_person_id') = ?")
+        clauses.append(f"{_MAKER} = ?")
         params.append(maker_person_id)
     if since_s is not None:
         clauses.append("created_at >= ?")
@@ -1008,17 +1014,27 @@ def recent(
         # The unary plus keeps SQLite on the created_at index. Without it the planner takes the
         # parent_request_id index and sorts every top-level receipt to return a handful.
         clauses.append("+parent_request_id IS NULL")
+    newest = " ORDER BY created_at DESC, request_id DESC LIMIT ?"
+    if owners and len(owners) <= _MAX_OWNER_WALKS:
+        # The newest ``limit`` of each owner, each read in order from its index, hold the newest ``limit`` of all.
+        # One query for all of them reads and parses every receipt in the store (540 ms at 110k rows, 1 ms with this).
+        walks = " UNION ".join(
+            f"SELECT * FROM (SELECT rowid FROM receipts WHERE {' AND '.join([owned, *clauses])}{newest})" for owned, _ in owners)
+        params = [value for _, owned in owners for value in [*owned, *params, int(limit)]]
+        clauses = [f"rowid IN ({walks})"]
+    elif owners:
+        clauses.insert(0, "(" + " OR ".join(owned for owned, _ in owners) + ")")
+        params = [*(value for _, owned in owners for value in owned), *params]
     where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
     params.append(int(limit))
     # Newest first with no owner filter: walk the created_at index and stop after `limit` rows.
     # Left to itself the planner flips between that and a full scan with a full sort on the
     # value of LIMIT (3 and 5 plan differently), so the index is named.
     ordered = (" INDEXED BY receipts_created_at"
-               if app_ids is None and owner_key_hashes is None and maker_person_id is None else "")
+               if not owners and maker_person_id is None else "")
 
     with _conn(path) as conn:
-        query = (f"SELECT receipt_json, created_at FROM receipts{ordered}{where} "
-                 "ORDER BY created_at DESC, request_id DESC LIMIT ?")
+        query = f"SELECT receipt_json, created_at FROM receipts{ordered}{where}{newest}"
         try:
             rows = conn.execute(query, params).fetchall()
         except sqlite3.OperationalError:
