@@ -1532,16 +1532,6 @@ admin_cfg = config.get("admin", {}) or {}
 # Health
 HEALTH_CHECK_TIMEOUT = 5
 
-# Vision model detection patterns (case-insensitive)
-VISION_MODEL_PATTERNS = [
-    "vl",      # Qwen-VL, Qwen2-VL, Qwen3-VL
-    "vision",  # generic
-    "pixtral", # Mistral vision
-    "llava",   # LLaVA models
-    "cogvlm",  # CogVLM
-    "internvl",# InternVL
-]
-
 
 # =============================================================================
 # Live runtime registry — hot-reload without process restart
@@ -1830,23 +1820,6 @@ def _publish_runtime_config(new_cfg: dict[str, Any], *, registry_problem: Mappin
     )
     return updates
 
-
-def is_vision_model(model_name: str) -> bool:
-    """Detect if a model supports vision based on naming patterns."""
-    if not model_name:
-        return False
-    name_lower = model_name.lower()
-    # Check for common vision model patterns
-    for pattern in VISION_MODEL_PATTERNS:
-        # Match pattern as word boundary (e.g., "vl" in "Qwen3-VL" but not in "evolve")
-        # Check if pattern appears after a separator or at start/end
-        if f"-{pattern}" in name_lower or f"_{pattern}" in name_lower:
-            return True
-        if name_lower.startswith(pattern) or name_lower.endswith(pattern):
-            return True
-        if f"-{pattern}-" in name_lower or f"_{pattern}_" in name_lower:
-            return True
-    return False
 
 # TTS endpoints - route to TTS backend
 TTS_PATHS = [
@@ -17689,14 +17662,17 @@ def _remote_decision_models(
             providers.require_remote_allowed(auth.identity, provider)
         except providers.ProviderError:
             continue
-        for model in decision_provider_execution.catalog_models(provider):
+        for model, record in decision_provider_execution.catalog_rows(provider).items():
             cap = decision_provider_execution.capability_for(provider, model)
             if _capability_for_access(cap, auth, registry=registry).policy_available is False:
                 continue
+            limit = record.get("max_state_tokens")
             rows.append(decisions_api.DecisionModel(
                 id=model, root=model.partition("/")[2], backend=provider.id,
                 backend_kind="provider", cost_class=provider.cost_class, remote=True,
                 available=provider.configured, reason=None if provider.configured else "provider_key_missing",
+                release_date=record.get("release_date"),
+                limits={**decisions_api.DEFAULT_LIMITS, **({"max_state_tokens": limit} if limit else {})},
                 capabilities={"calibrated": True},
             ))
     return rows
@@ -33574,6 +33550,8 @@ async def _forward_chat_completions(
         parent_request_id=parent_request_id,
         read_timeout=upstream_read_timeout(),
     )
+    if getattr(getattr(request, "state", None), "thinking_not_requested", False):
+        loopback_request.headers[_THINKING_NOT_REQUESTED_HEADER] = "1"
     client = engine_egress.async_client(timeout=loopback_request.timeout)
     if stream:
         # The caller owns the client only once it is returned.
@@ -34078,12 +34056,13 @@ async def anthropic_messages(request: Request):
         return _anthropic_error_response("Invalid JSON body", status_code=400)
 
     try:
-        canonical = anthropic_protocol.messages_request_to_canonical(body)
+        canonical = anthropic_protocol.messages_request_to_canonical(body, reasoning=config.get("reasoning"))
     except anthropic_protocol.AnthropicTranslationError as e:
         return _anthropic_error_response(
             str(e), status_code=e.http_status, error_type=e.error_type
         )
 
+    request.state.thinking_not_requested = anthropic_protocol.thinking_off(body)
     decision = _protocol_policy_decision(
         auth_context,
         protocol="anthropic.messages",
@@ -34417,6 +34396,26 @@ async def _ollama_model_catalog_summaries(
     return filtered
 
 
+async def _with_model_metadata(summary: dict[str, Any]) -> dict[str, Any]:
+    """The summary with the metadata fields `/v1/models` gives the same model.
+
+    An alias is typed by its target, and `current` by the model it would serve,
+    as in the list. Its context window is left as the catalog summary has it.
+    """
+    model_id = str(summary.get("id") or "")
+    alias = next((entry for entry in await asyncio.to_thread(_stable_alias_model_entries)
+                  if entry["id"] == model_id and "decisions" not in entry["azizam_resolves_to"]), {})
+    entry = {**summary, **{key: value for key, value in alias.items() if key.startswith("azizam_")}}
+    targets = {str(target) for op, target in entry.get("azizam_resolves_to", {}).items()
+               if op in ("chat", "embeddings") and target}
+    origins = {name: model_metadata.ORIGIN_LLM_CATALOG for name in {model_id, *targets}}
+    sources = await asyncio.to_thread(_model_metadata_sources, origins)
+    if model_id in USE_LOADED_MODEL_ALIASES:
+        sources, _ = _with_loaded_model_inheritance(sources, await _model_list_served_declarations())
+    model_metadata.annotate_entries([entry], sources, catalog=[{"id": name} for name in sorted(targets)])
+    return entry
+
+
 def _ollama_summary_matches_model(summary: Mapping[str, Any], model: str) -> bool:
     requested = normalize_model_id(model)
     if requested.endswith(":latest"):
@@ -34530,9 +34529,10 @@ async def ollama_chat(request: Request):
         return await _ollama_load_response(request, auth_context, body, endpoint="chat")
 
     try:
-        canonical = ollama_protocol.chat_request_to_canonical(body)
+        canonical = ollama_protocol.chat_request_to_canonical(body, reasoning=config.get("reasoning"))
     except ollama_protocol.OllamaTranslationError as e:
         return _ollama_error_response(str(e), status_code=e.http_status)
+    request.state.thinking_not_requested = ollama_protocol.thinking_off(body)
 
     if canonical.get("stream"):
         return await _ollama_forward_streaming(
@@ -34588,9 +34588,10 @@ async def ollama_generate(request: Request):
         )
 
     try:
-        canonical = ollama_protocol.generate_request_to_canonical(body)
+        canonical = ollama_protocol.generate_request_to_canonical(body, reasoning=config.get("reasoning"))
     except ollama_protocol.OllamaTranslationError as e:
         return _ollama_error_response(str(e), status_code=e.http_status)
+    request.state.thinking_not_requested = ollama_protocol.thinking_off(body)
 
     if canonical.get("stream"):
         return await _ollama_forward_streaming(
@@ -34745,7 +34746,7 @@ async def ollama_show(request: Request):
     for summary in await _ollama_model_catalog_summaries(request, auth_context):
         if _ollama_summary_matches_model(summary, model):
             return _json_error_response(
-                ollama_protocol.show_response_from_model_summary(summary),
+                ollama_protocol.show_response_from_model_summary(await _with_model_metadata(summary)),
                 status_code=200,
             )
     return _ollama_error_response(f"model not found: {model}", status_code=404)
@@ -35363,6 +35364,9 @@ _OPENAI_COMPAT_JSON_BODY_OPENAPI = {
 
 _INTERNAL_PROTOCOL_FORWARD_HEADER = "x-azizam-internal-protocol-forward"
 _INTERNAL_PROTOCOL_FORWARD_SECRET = secrets.token_urlsafe(32)
+# Set by a frontend whose caller asked for no thinking: the effort in the translated request is then the gateway's word
+# for "off", which some paid models read as a request to think. Believed only on an internal forward.
+_THINKING_NOT_REQUESTED_HEADER = "x-azizam-thinking-not-requested"
 _INTERNAL_PROTOCOL_FORWARD_HOSTS = frozenset({"127.0.0.1", "::1"})
 _INTERNAL_LITELLM_KEY_ENV = "AZIZAM_INTERNAL_LITELLM_KEY"
 
@@ -36448,6 +36452,8 @@ async def _forward_litellm_proxy_request(
             return admission
 
         identity = auth_context.identity
+        if request.headers.get(_THINKING_NOT_REQUESTED_HEADER) and _is_internal_protocol_forward(request):
+            body_json = {key: value for key, value in body_json.items() if key != "reasoning_effort"}
         return await provider_execution.execute_paid_litellm(
             request, request_path=request_path, body=body_json,
             provider=remote_provider, identity=identity,

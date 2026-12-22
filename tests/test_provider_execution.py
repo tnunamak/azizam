@@ -16,7 +16,7 @@ from unittest.mock import AsyncMock, patch
 import httpx
 from starlette.requests import Request
 
-from gateway import provider_execution, providers, receipt_store
+from gateway import paid_request_fields, provider_execution, providers, receipt_store
 from tests.support.access import identity as identity_of, plan_for  # noqa: E402
 from gateway.backends.llm_execution import LiteLlmRuntimeConfig, sanitize_litellm_execution_request
 from gateway.providers import ProviderRef
@@ -746,38 +746,44 @@ class ProviderExecutionTests(unittest.IsolatedAsyncioTestCase):
         )
 
     def test_paid_priced_field_allowlist_is_explicit(self) -> None:
+        rows = paid_request_fields.fields("chat")
         self.assertEqual(
-            provider_execution.PAID_PRICED_REQUEST_FIELDS,
-            frozenset(
-                {
-                    "best_of",
-                    "frequency_penalty",
-                    "function_call",
-                    "functions",
-                    "input",
-                    "logit_bias",
-                    "logprobs",
-                    "max_tokens",
-                    "messages",
-                    "model",
-                    "n",
-                    "parallel_tool_calls",
-                    "presence_penalty",
-                    "prompt",
-                    "response_format",
-                    "seed",
-                    "stop",
-                    "stream",
-                    "stream_options",
-                    "suffix",
-                    "temperature",
-                    "tool_choice",
-                    "tools",
-                    "top_logprobs",
-                    "top_p",
-                    "user",
-                }
-            ),
+            {name for name, row in rows.items() if row["class"] != "refused"},
+            {
+                "best_of",
+                "frequency_penalty",
+                "function_call",
+                "functions",
+                "input",
+                "logit_bias",
+                "logprobs",
+                "max_completion_tokens",
+                "max_tokens",
+                "messages",
+                "model",
+                "n",
+                "parallel_tool_calls",
+                "presence_penalty",
+                "prompt",
+                "prompt_cache_key",
+                "reasoning_effort",
+                "response_format",
+                "safety_identifier",
+                "seed",
+                "service_tier",
+                "stop",
+                "store",
+                "stream",
+                "stream_options",
+                "suffix",
+                "temperature",
+                "tool_choice",
+                "tools",
+                "top_logprobs",
+                "top_p",
+                "user",
+                "verbosity",
+            },
         )
 
     async def test_predispatch_transport_failure_releases_reserved_budget(self) -> None:

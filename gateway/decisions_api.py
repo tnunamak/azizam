@@ -31,10 +31,10 @@ State = str | list[Any] | dict[str, Any]
 ModelsResult = Sequence["DecisionModel"] | Sequence[Mapping[str, Any]]
 
 
+# The gateway's own ceilings, true of every model. A model's own limits come from its record.
 DEFAULT_LIMITS = {
     "max_options": MAX_CHOICE_OPTIONS,
     "max_levels": MAX_SCORE_LEVELS,
-    "max_state_tokens": 32768,
 }
 
 
@@ -78,6 +78,7 @@ class DecisionModel:
     available: bool = True
     reason: str | None = None
     engine: str | None = None
+    release_date: str | None = None
     limits: Mapping[str, Any] = field(default_factory=lambda: DEFAULT_LIMITS)
     capabilities: Mapping[str, Any] = field(default_factory=dict)
 
@@ -85,7 +86,8 @@ class DecisionModel:
         out: JSON = {
             "name": self.id,
             "description": str(self.capabilities.get("description") or self.root or self.id),
-            "release_date": str(self.capabilities.get("release_date") or "2026-10-03"),
+            # The published shape requires this field, so an unknown date is empty, never invented.
+            "release_date": self.release_date or "",
         }
         meta = {
             "backend": self.backend,

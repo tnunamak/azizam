@@ -321,6 +321,25 @@ class ModelListEndpointTests(unittest.TestCase):
         self.assertEqual(by_id["embed"]["type"], "embedding")
         self.assertEqual(by_id["decide"]["type"], "decision")
 
+    def test_ollama_show_claims_exactly_what_the_model_list_says(self) -> None:
+        listed = {entry["id"]: entry for entry in self._list()["data"]}
+        shown = {}
+        for row in self.client.get("/api/tags").json()["models"]:
+            response = self.client.post("/api/show", json={"model": row["name"]})
+            self.assertEqual(response.status_code, 200, response.text)
+            shown[row["name"]] = response.json()["capabilities"]
+        for model_id, capabilities in shown.items():
+            entry = listed[model_id]
+            tags = entry.get("tags", [])
+            expected = ["embedding"] if entry["type"] == "embedding" else ["completion"] + [
+                word for word, tag in (("vision", "vision"), ("tools", "tool-use"), ("thinking", "reasoning")) if tag in tags]
+            with self.subTest(model=model_id):
+                self.assertEqual(capabilities, expected)
+        self.assertEqual(shown["default"], ["completion", "vision", "tools", "thinking"])
+        self.assertEqual(shown["default-fast"], ["completion", "vision", "tools"])
+        self.assertEqual(shown["nomic-embed-text-v1.5"], ["embedding"])
+        self.assertIn("current", shown)
+
     def test_dynamic_current_aliases_use_declared_fallback_when_unobserved(self) -> None:
         declarations = proxy._model_metadata_sources().declared
         by_id = {entry["id"]: entry for entry in self._list()["data"]}

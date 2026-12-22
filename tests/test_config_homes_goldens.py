@@ -87,10 +87,11 @@ ENTRIES_CHANGED_ON_PURPOSE = {
     # page reads LiteLLM up from the first health probe"). The tracked and live-like inputs already list backends.
     # model_aliases: the deployment's OmniVoice speech engine declares custom_voice_transcript (train 59: whether an
     # engine takes a custom voice's reference transcript is data, not an engine name in code; set on live 2026-11-13).
+    # reasoning (2026-12-21): the release section gained client_thinking, the efforts for thinking a client names its own way.
     # audio (2026-12-11): ACE Music V1 Flash is the music default; the moves are in _golden_after_2026_12_11.
-    "tracked": {"models", "routing", "admin", "workflow_execution", "videos", "images", "backends", "model_aliases", "identity", "audio", "metrics"},
-    "live_like": {"models", "routing", "admin", "workflow_execution", "videos", "images", "backends", "model_aliases", "identity", "audio", "metrics"},
-    "first_run": {"models", "workflow_execution", "videos", "images", "backends", "identity", "audio", "metrics"},
+    "tracked": {"models", "routing", "admin", "workflow_execution", "videos", "images", "backends", "model_aliases", "identity", "audio", "metrics", "reasoning"},
+    "live_like": {"models", "routing", "admin", "workflow_execution", "videos", "images", "backends", "model_aliases", "identity", "audio", "metrics", "reasoning"},
+    "first_run": {"models", "workflow_execution", "videos", "images", "backends", "identity", "audio", "metrics", "reasoning"},
 }
 
 

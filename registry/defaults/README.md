@@ -16,7 +16,7 @@ sections. The existing `adapter_uploads` owner setting remains the sole home for
 | `model_aliases` | the stable names, engines and voice aliases of each operation | the config API (`/admin/api/config`) |
 | `llm` | whether the loaded model is pinned, and the swap drain of a model switch | the config API |
 | `model_routing` | the model switch and upstream read timeouts | the config API |
-| `reasoning` | the reasoning settings (no reader yet: an edit is stored and changes nothing) | the config API |
+| `reasoning` | the default reasoning effort, the thinking tokens of each effort, and the effort for thinking that an Anthropic or Ollama client names its own way | the config API |
 | `roles` | the model roles (no roles in the release) | the config API |
 | `model_compatibility` | OpenAI model-name recognition and the default model of each operation (no model id in the release) | the config API |
 | `identity` | the face sidecar of the likeness check and how long the identity scene waits (no face service in the release) | the config API |

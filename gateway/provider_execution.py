@@ -19,7 +19,7 @@ from fastapi import Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from starlette.background import BackgroundTask
 
-from gateway import category_enforcement, client_errors, protocol_family, providers, receipt_telemetry
+from gateway import category_enforcement, client_errors, paid_request_fields, protocol_family, providers, receipt_telemetry
 from gateway.backends.llm_execution import (
     ClientDisconnectedBeforeHeaders, LlmExecutionPredispatchError,
     LiteLlmRuntimeConfig, LlmExecutionRequest, RequestDisconnectWatcher,
@@ -60,12 +60,13 @@ def invalid_request_response(message: str, *, param: str | None = None) -> JSONR
     return JSONResponse({"error": error}, status_code=400)
 
 
-def paid_option_unsupported_response(param: str) -> JSONResponse:
+def paid_option_unsupported_response(param: str, reason: str | None = None) -> JSONResponse:
     return JSONResponse(
         {
             "error": {
                 "code": "paid_option_unsupported",
                 "message": (
+                    f"{param} is not supported this way for paid remote providers. {reason}" if reason else
                     f"{param} is not supported for paid remote providers because "
                     "the gateway cannot bound its provider cost."
                 ),
@@ -76,58 +77,8 @@ def paid_option_unsupported_response(param: str) -> JSONResponse:
     )
 
 
-PAID_PRICED_REQUEST_FIELDS = frozenset(
-    {
-        "best_of",
-        "frequency_penalty",
-        "function_call",
-        "functions",
-        "input",
-        "logit_bias",
-        "logprobs",
-        "max_tokens",
-        "messages",
-        "model",
-        "n",
-        "parallel_tool_calls",
-        "presence_penalty",
-        "prompt",
-        "response_format",
-        "seed",
-        "stop",
-        "stream",
-        "stream_options",
-        "suffix",
-        "temperature",
-        "tool_choice",
-        "tools",
-        "top_logprobs",
-        "top_p",
-        "user",
-    }
-)
-
-PAID_EMBEDDINGS_REQUEST_FIELDS = frozenset({"dimensions", "encoding_format", "input", "model", "user"})
 _EMBEDDING_ENCODING_FORMATS = frozenset({"float", "base64"})
 
-_PAID_OUTPUT_LIMIT_FIELDS = frozenset(
-    {"max_tokens", "max_completion_tokens", "max_output_tokens"}
-)
-
-_PAID_CALLER_ROUTING_FIELDS = frozenset(
-    {
-        "context_window_fallback_dict",
-        "default_fallbacks",
-        "fallbacks",
-        "litellm_metadata",
-        "metadata",
-        "model_group_retry_policy",
-        "num_retries",
-        "max_retries",
-        "router_settings",
-        "router_settings_override",
-    }
-)
 _STREAM_ASSEMBLY_MAX_BYTES = 8 * 1024 * 1024
 _BILLING_WORD_RE = re.compile(r"(?:^|[_:/.-])(search|online|realtime)(?=$|[_:/.-])")
 
@@ -179,11 +130,9 @@ def _paid_priced_outbound_payload(
     payload: dict[str, Any] = {}
     output_limits: list[int] = []
     for key, value in body.items():
-        if key in _PAID_CALLER_ROUTING_FIELDS:
+        if key in paid_request_fields.REMOVED or paid_request_fields.unset("chat", key, value):
             continue
-        if key in _PAID_OUTPUT_LIMIT_FIELDS:
-            if key == "max_output_tokens":
-                return paid_option_unsupported_response(key)
+        if paid_request_fields.output_cap("chat", key):
             limit = _positive_int(value)
             if limit is None:
                 return invalid_request_response(
@@ -192,8 +141,8 @@ def _paid_priced_outbound_payload(
                 )
             output_limits.append(limit)
             continue
-        if key not in PAID_PRICED_REQUEST_FIELDS:
-            return paid_option_unsupported_response(key)
+        if not paid_request_fields.accepts("chat", key, value):
+            return paid_option_unsupported_response(key, paid_request_fields.reason("chat", key))
         payload[key] = value
 
     if output_limits:
@@ -214,10 +163,10 @@ def _paid_embeddings_outbound_payload(
     """Embeddings take their own fields. The chat output limits and messages do not apply to them."""
     payload: dict[str, Any] = {}
     for key, value in body.items():
-        if key in _PAID_CALLER_ROUTING_FIELDS:
+        if key in paid_request_fields.REMOVED:
             continue
-        if key not in PAID_EMBEDDINGS_REQUEST_FIELDS:
-            return paid_option_unsupported_response(key)
+        if not paid_request_fields.accepts("embeddings", key, value):
+            return paid_option_unsupported_response(key, paid_request_fields.reason("embeddings", key))
         payload[key] = value
 
     if "encoding_format" in payload:

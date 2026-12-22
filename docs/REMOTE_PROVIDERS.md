@@ -163,7 +163,11 @@ choose fallback targets, and each paid attempt needs its own permission and
 reservation. Paid attempts use `num_retries: 0`; a single reservation cannot
 authorize multiple potentially billable retries.
 
-Paid execution has a stricter field allowlist tied to the token cost model.
+Paid execution has a stricter field list tied to the token cost model:
+`registry/paid_request_fields.yml`. Each field there passes, is priced by a named
+rule, or is refused with a reason, and names the provider page it was read from.
+A field that is not listed is refused. The file ships with a release; no owner
+setting changes it, because it guards spending.
 It filters and normalizes the request before reservation, then estimates the
 exact payload sent to the shared transport. Supported output limits
 (`max_tokens` and `max_completion_tokens`) become one outbound `max_tokens`
@@ -171,9 +175,17 @@ using their maximum. Invalid limits return HTTP 400. `max_output_tokens` is
 unsupported on this paid chat/completion path and returns HTTP 400 with
 `paid_option_unsupported` before reservation or dispatch.
 
+`reasoning_effort` and `verbosity` pass. They can use more output tokens, and the
+output limit bounds those: reasoning tokens count against it. A request without an
+output limit has an unknown cost, so any spending limit refuses it. OpenRouter
+states that the limit covers reasoning "on most providers", not on all. An
+Anthropic or Ollama client that asks for no thinking sends no effort to a paid
+model; the model uses its own default.
+
 Unmodeled billing options also return `paid_option_unsupported`, including
-search, service tiers, audio/modalities, prediction, storage/background work,
-and unknown fields. This applies even without configured caps. Tools must be
+search, service tiers other than `default`, audio/modalities, prediction,
+`store: true`, background work, and unknown fields. This applies even without
+configured caps. Tools must be
 client-executed function tools; provider-executed tools are unsupported.
 Nested function schemas remain intact. The explicit field-list regression
 requires a pricing decision when supported fields change.

@@ -1,0 +1,262 @@
+# The fields a paid model request may carry. gateway/paid_request_fields.py reads this file and
+# gateway/provider_execution.py applies it before any money is reserved. It guards spending, so it ships with a release:
+# no owner setting changes it. A field that is not listed is refused, so a mistake here costs a refusal, never money.
+#
+# class: passes    the field does not change the price of a token or add a charge.
+#        priced    the field changes how many tokens are billed; `rule` names how the reservation covers it:
+#                    input_tokens       its size counts as input
+#                    output_cap         it is the output cap; reasoning tokens count against it
+#                    within_output_cap  it can use more output tokens, never more than the output cap. Without a cap the
+#                                       amount is unknown, and a request under any spending limit is refused
+#                    candidates         it multiplies the output cap
+#        refused   the field can add a charge, or cannot be kept as asked; `reason` is shown to the caller.
+# values: the only values accepted. Another value is refused with `reason`; null means the field was not sent.
+# source: the provider page the class was read from (checked 2026-12-21).
+version: 1
+# Taken out of the request without an error: the LLM router would read them as its own retry and fallback instructions.
+removed:
+  - context_window_fallback_dict
+  - default_fallbacks
+  - fallbacks
+  - litellm_metadata
+  - metadata
+  - model_group_retry_policy
+  - num_retries
+  - max_retries
+  - router_settings
+  - router_settings_override
+# Chat and text completions.
+chat:
+  model:
+    class: passes
+    source: https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create
+  messages:
+    class: priced
+    rule: input_tokens
+    source: https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create
+  tools:
+    class: priced
+    rule: input_tokens
+    source: https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create
+  functions:
+    class: priced
+    rule: input_tokens
+    source: https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create
+  response_format:
+    class: priced
+    rule: input_tokens
+    source: https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create
+  prompt:
+    class: priced
+    rule: input_tokens
+    source: https://developers.openai.com/api/reference/resources/completions/methods/create
+  suffix:
+    class: priced
+    rule: input_tokens
+    source: https://developers.openai.com/api/reference/resources/completions/methods/create
+  input:
+    class: priced
+    rule: input_tokens
+    source: https://developers.openai.com/api/reference/resources/embeddings/methods/create
+  max_tokens:
+    class: priced
+    rule: output_cap
+    source: https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create
+  max_completion_tokens:
+    class: priced
+    rule: output_cap
+    source: https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create
+  n:
+    class: priced
+    rule: candidates
+    source: https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create
+  best_of:
+    class: priced
+    rule: candidates
+    source: https://developers.openai.com/api/reference/resources/completions/methods/create
+  reasoning_effort:
+    class: priced
+    rule: within_output_cap
+    values: [none, minimal, low, medium, high, xhigh]
+    reason: Use none, minimal, low, medium, high or xhigh.
+    source: https://developers.openai.com/api/docs/guides/reasoning
+  verbosity:
+    class: priced
+    rule: within_output_cap
+    values: [low, medium, high]
+    reason: Use low, medium or high.
+    source: https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create
+  temperature:
+    class: passes
+    source: https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create
+  top_p:
+    class: passes
+    source: https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create
+  frequency_penalty:
+    class: passes
+    source: https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create
+  presence_penalty:
+    class: passes
+    source: https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create
+  logit_bias:
+    class: passes
+    source: https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create
+  logprobs:
+    class: passes
+    source: https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create
+  top_logprobs:
+    class: passes
+    source: https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create
+  seed:
+    class: passes
+    source: https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create
+  stop:
+    class: passes
+    source: https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create
+  stream:
+    class: passes
+    source: https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create
+  stream_options:
+    class: passes
+    source: https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create
+  tool_choice:
+    class: passes
+    source: https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create
+  function_call:
+    class: passes
+    source: https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create
+  parallel_tool_calls:
+    class: passes
+    source: https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create
+  user:
+    class: passes
+    source: https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create
+  safety_identifier:
+    class: passes
+    source: https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create
+  prompt_cache_key:
+    class: passes
+    source: https://developers.openai.com/api/docs/guides/prompt-caching
+  service_tier:
+    class: passes
+    values: [default]
+    reason: Every other service tier has its own prices, or takes the tier of the provider account.
+    source: https://openrouter.ai/docs/guides/features/service-tiers
+  store:
+    class: passes
+    values: [false]
+    reason: The provider would keep the reply after the request.
+    source: https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create
+  max_output_tokens:
+    class: refused
+    reason: Send max_tokens or max_completion_tokens.
+    source: https://developers.openai.com/api/reference/resources/responses/methods/create
+  prediction:
+    class: refused
+    reason: Predicted text that the model does not use is billed as output.
+    source: https://developers.openai.com/api/docs/guides/predicted-outputs
+  web_search_options:
+    class: refused
+    reason: Each web search is billed on top of the tokens.
+    source: https://developers.openai.com/api/docs/pricing
+  modalities:
+    class: refused
+    reason: Audio output has its own prices.
+    source: https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create
+  audio:
+    class: refused
+    reason: Audio output has its own prices.
+    source: https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create
+  moderation:
+    class: refused
+    reason: It runs a second model on the request.
+    source: https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create
+  prompt_cache_options:
+    class: refused
+    reason: Writing to the prompt cache has its own price.
+    source: https://developers.openai.com/api/docs/guides/prompt-caching
+  cache_control:
+    class: refused
+    reason: Writing to the prompt cache has its own price.
+    source: https://platform.claude.com/docs/en/about-claude/pricing#prompt-caching
+  prompt_cache_retention:
+    class: refused
+    reason: The provider would keep the prompt for longer.
+    source: https://developers.openai.com/api/docs/guides/prompt-caching
+  background:
+    class: refused
+    reason: The work could go on after the request ends.
+    source: https://developers.openai.com/api/docs/guides/background
+  speed:
+    class: refused
+    reason: Fast mode has higher prices.
+    source: https://platform.claude.com/docs/en/about-claude/pricing#fast-mode-pricing
+  inference_geo:
+    class: refused
+    reason: Choosing a region raises the price of every token.
+    source: https://platform.claude.com/docs/en/about-claude/pricing#data-residency-pricing
+  container:
+    class: refused
+    reason: Code execution has its own charges.
+    source: https://platform.claude.com/docs/en/api/messages/create
+  mcp_servers:
+    class: refused
+    reason: The provider would call tools during the request, and that adds tokens.
+    source: https://platform.claude.com/docs/en/api/messages/create
+  thinking:
+    class: refused
+    reason: Send reasoning_effort.
+    source: https://platform.claude.com/docs/en/api/messages/create
+  reasoning:
+    class: refused
+    reason: Send reasoning_effort.
+    source: https://openrouter.ai/docs/guides/best-practices/reasoning-tokens
+  plugins:
+    class: refused
+    reason: Plugins such as web search add their own charges.
+    source: https://openrouter.ai/docs/api/api-reference/chat/send-chat-completion-request
+  models:
+    class: refused
+    reason: The provider could answer with another model at another price.
+    source: https://openrouter.ai/docs/api/api-reference/chat/send-chat-completion-request
+  route:
+    class: refused
+    reason: The provider could answer with another model at another price.
+    source: https://openrouter.ai/docs/api/api-reference/chat/send-chat-completion-request
+  provider:
+    class: refused
+    reason: It can choose an endpoint with other prices.
+    source: https://openrouter.ai/docs/api/api-reference/chat/send-chat-completion-request
+  top_k:
+    class: refused
+    reason: Some paid providers reject it.
+    source: https://openrouter.ai/docs/api/reference/parameters
+  top_a:
+    class: refused
+    reason: Some paid providers reject it.
+    source: https://openrouter.ai/docs/api/reference/parameters
+  min_p:
+    class: refused
+    reason: Some paid providers reject it.
+    source: https://openrouter.ai/docs/api/reference/parameters
+  repetition_penalty:
+    class: refused
+    reason: Some paid providers reject it.
+    source: https://openrouter.ai/docs/api/reference/parameters
+embeddings:
+  model:
+    class: passes
+    source: https://developers.openai.com/api/reference/resources/embeddings/methods/create
+  input:
+    class: priced
+    rule: input_tokens
+    source: https://developers.openai.com/api/reference/resources/embeddings/methods/create
+  dimensions:
+    class: passes
+    source: https://developers.openai.com/api/reference/resources/embeddings/methods/create
+  encoding_format:
+    class: passes
+    source: https://developers.openai.com/api/reference/resources/embeddings/methods/create
+  user:
+    class: passes
+    source: https://developers.openai.com/api/reference/resources/embeddings/methods/create
