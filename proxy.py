@@ -17,7 +17,7 @@ Features:
 
 from gateway.capability_ids import INNER_HOP_ADMISSION, INNER_HOP_ENDPOINTS, INTENT_CAPABILITIES, inner_hop_endpoints_for
 from gateway.service_priority import service_priority
-from gateway import job_retry_hint, job_wake, gpu_admission, engine_egress, engine_inventory, engine_record_defaults, status_words, workflow_prompts
+from gateway import job_retry_hint, job_wake, gpu_admission, engine_egress, engine_inventory, engine_record_defaults, status_words, workflow_prompts, memory_failure_words
 from gateway.image_size import SIZE_REFUSAL, read_size
 
 _GRAPH_WORDS = status_words.words("images")
@@ -5804,14 +5804,8 @@ def _record_stt_input_shape(
     }
 
 
-_RESOURCE_ERROR = re.compile(
-    r"alloc|out of memory|\boom\b|cudamalloc|cuda error|insufficient (?:vram|memory)|not enough (?:vram|memory)",
-    re.IGNORECASE,
-)
-
-
 def _speech_allocation_failed(status: int, text: str) -> bool:
-    return status in (500, 502, 507) and bool(_RESOURCE_ERROR.search(text[:4096]))
+    return status in (500, 502, 507) and memory_failure_words.speech_says(text[:4096])
 
 
 # 503s the gateway itself raises: another engine behind the same gateway would hit them too.
@@ -9023,7 +9017,7 @@ def has_vision_content(messages) -> bool:
     return False
 
 
-_says_out_of_memory = graph_round.says_out_of_memory
+_says_out_of_memory = memory_failure_words.node_graph_says
 
 
 def _graph_error_message(job: Mapping[str, Any] | None, graph: Mapping[str, Any] | None = None, *, capability: str) -> str | None:
@@ -9294,7 +9288,7 @@ def _round_failure_response(failed: "graph_round.RoundFailure", adapter: Any, gr
         return plain("Image backend connection dropped", 502)
     if kind == graph_round.REFUSED:
         # What the engine said decides whether to free its memory and retry; it is never passed on (decision D44).
-        if graph_round.says_out_of_memory(failed.excerpt, plain=True):
+        if memory_failure_words.node_graph_says(failed.excerpt, plain=True):
             refused = client_errors.client_error(502, "upstream_out_of_memory", error_type="api_error", subject=engine)
         else:
             refused = client_errors.client_error(502, "upstream_refused", error_type="api_error", subject=engine)
