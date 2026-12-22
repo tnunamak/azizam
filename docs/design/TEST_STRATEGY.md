@@ -348,7 +348,7 @@ Every target is provisional until measured on this host at the recorded load. Ti
 
 **Count units:** pytest collected items (each parameter set counts; subtests reported, not counted); vitest test cases; Playwright test × project. Quarantined cases count before deselection, so quarantine cannot buy budget.
 
-**Count ceilings** in `tests/budgets.toml`, enforced by `policy` from T0. T0 sets them at today's counts. A slice that must add cases (S13 adds ≤ 40 browser cases; FK1 and S6/S7 add the protocol × capability matrix) raises the ceiling in the same PR to a stated integer, computed from the matrix dimensions (protocols × capabilities × sources × variants) and reviewed there; S14 lowers it. No other raises, and no open-ended exception.
+**Count ceilings** in `tests/budgets.toml`, enforced by `policy` from T0. T0 sets them at today's counts. A slice that must add cases (S13 adds ≤ 40 browser cases; FK1 and S6/S7 add the protocol × capability matrix) raises the ceiling in the same PR to a stated integer, computed from the matrix dimensions (protocols × capabilities × sources × variants) and reviewed there; S14 lowers it. No other raises, and no open-ended exception. `scripts/ci/test-counts` compares both counts with their ceilings in a minute; run it before a gate run, which checks them only at its end.
 
 **Cost delta per slice (v3.1).** Each slice PR records, against the gate before it: collected-case delta, test-second delta, matrix dimensions, setup cost and slowest-lane delta. Recorded delays in transcripts and scenarios run on the virtual clock. Whether the 360 s gate target is reachable with the v3 additions is UNVERIFIED until these deltas are measured.
 

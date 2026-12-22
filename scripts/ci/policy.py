@@ -265,10 +265,12 @@ def check_quarantine(root: Path, files: list[str], code: list[str]) -> list[str]
 
 def check_counts(cases: list[dict], budgets: dict) -> tuple[list[str], dict[str, int]]:
     # First attempts count: a case ID can repeat (a vitest it.each title), and
-    # retries, which are banned anyway, must not inflate the count.
+    # retries, which are banned anyway, must not inflate the count. A Python module that skips itself
+    # whole is one row named by its file; it holds no collected case, so --collect-only does not count it.
     counts: dict[str, int] = defaultdict(int)
     for row in cases:
-        counts[row["framework"]] += row["attempt"] == 0
+        whole_module = row["framework"] == "pytest" and row["case"] == row["file"]
+        counts[row["framework"]] += row["attempt"] == 0 and not whole_module
     counts = dict(sorted(counts.items()))
     ceilings = budgets.get("ceilings", {})
     problems = []

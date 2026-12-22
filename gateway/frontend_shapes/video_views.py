@@ -14,7 +14,7 @@ from typing import Any
 
 from starlette.responses import JSONResponse, Response
 
-from gateway import media_delivery, media_metadata, provenance
+from gateway import asset_types, media_delivery, media_metadata, provenance
 from gateway.openai_media_schemas import VIDEO_DELETED_OBJECT
 from gateway.frontend_shapes import _wire
 from gateway.frontend_shapes._base import TERMINAL
@@ -41,8 +41,6 @@ def public_failure_message(failure: Any) -> str:
 
 NO_RESULT = "no_result"              # the run core's failure code for a run that ended without a result file
 EXPIRES_AFTER_S = 86400                 # the old record's expiry: a day after it was made
-MEDIA_TYPES = {".mp4": "video/mp4", ".webm": "video/webm", ".mov": "video/quicktime", ".mkv": "video/x-matroska"}
-FALLBACK_MEDIA_TYPE = "application/octet-stream"
 # Facts of the request a status body shows by the name the wire gives them (fact key -> body key).
 BODY_FACTS = (("model", "model"), ("size", "size"), ("seconds", "seconds"), ("actual_seconds", "actual_seconds"),
               ("resolved_model", "azizam_resolved_model"), ("remixed_from_video_id", "remixed_from_video_id"),
@@ -187,7 +185,7 @@ class VideoViews:
         content = self.read(view, ref, jobs, caller)
         filename = view.result_metadata.get("filename")
         suffix = posixpath.splitext(filename)[1].lower() if isinstance(filename, str) else ""
-        media_type = MEDIA_TYPES.get(suffix, FALLBACK_MEDIA_TYPE) if suffix else ref.media_type
+        media_type = asset_types.media_type_for_suffix(suffix) if suffix else ref.media_type
         try:
             if mode == provenance.METADATA_NONE:
                 content = media_delivery.deliver_bytes(content, suffix or ".bin", mode)

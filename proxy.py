@@ -14200,12 +14200,7 @@ async def proxy_graph_video_content(
                 )
 
             ext = Path(file_info["filename"]).suffix.lower()
-            content_type = {
-                ".mp4": "video/mp4",
-                ".webm": "video/webm",
-                ".mov": "video/quicktime",
-                ".mkv": "video/x-matroska",
-            }.get(ext, "application/octet-stream")
+            content_type = asset_types.media_type_for_suffix(ext)
 
             record = _video_job_records.get(prompt_id) or {}
             if record.get(domain_rows.AUDIO) is False:
@@ -27595,16 +27590,11 @@ def _video_response_status(response: Response) -> tuple[str | None, int]:
 def _video_suffix_for_response(response: Response, *, filename: str | None = None) -> str:
     if filename:
         suffix = Path(filename).suffix.lower()
-        if suffix in {".mp4", ".webm", ".mov", ".mkv"}:
+        if asset_types.media_type_for_suffix(suffix).startswith("video/"):
             return suffix
     media_type = str(getattr(response, "media_type", None) or response.headers.get("content-type", ""))
     media_type = media_type.split(";", 1)[0].strip().lower()
-    return {
-        "video/mp4": ".mp4",
-        "video/webm": ".webm",
-        "video/quicktime": ".mov",
-        "video/x-matroska": ".mkv",
-    }.get(media_type, ".mp4")
+    return asset_types.ALIAS_SUFFIXES.get(media_type, ".mp4") if media_type.startswith("video/") else ".mp4"
 
 
 def _video_filename_from_response(response: Response, *, default: str) -> str:

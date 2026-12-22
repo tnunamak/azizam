@@ -25,8 +25,7 @@ Mapping summary (Responses -> Chat Completions, on request):
   max_completion_tokens         -> max_tokens (fallback spelling)
   temperature/top_p/metadata    -> pass through
   reasoning.effort=none|minimal -> thinking off (registry/thinking_controls.yml)
-  reasoning.effort=low|med|high -> no-op (local models have a binary switch)
-  reasoning.effort=xhigh        -> no-op
+  reasoning.effort, any other   -> reasoning_effort
   stream                        -> stream (event format differs; see translate_stream)
 
 Mapping back (Chat Completions -> Responses, on response):
@@ -59,6 +58,7 @@ import time
 from typing import Any, Optional
 
 from gateway import client_errors
+from gateway.reasoning_efforts import EFFORTS
 from gateway.transforms import apply_thinking_suppression
 
 
@@ -749,7 +749,7 @@ def to_chat_completions(
     _apply_reasoning_effort_kwargs(cc, req.get("reasoning"))
     reasoning = req.get("reasoning")
     effort = reasoning.get("effort") if isinstance(reasoning, dict) else None
-    if effort in ("low", "medium", "high"):
+    if effort in EFFORTS and effort not in _REASONING_EFFORT_SUPPRESS:
         cc["reasoning_effort"] = effort
 
     return cc

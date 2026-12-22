@@ -62,6 +62,12 @@ class ResponsesTranslatorTests(unittest.TestCase):
                          "request_options": {"reason_enabled": False}},
                     )
 
+    def test_every_level_of_thinking_reaches_the_model_policy(self):
+        sent = {effort: rt.to_chat_completions({"model": "m", "input": "hi", "reasoning": {"effort": effort}}).get("reasoning_effort")
+                for effort in ("none", "minimal", "low", "medium", "high", "xhigh", "unknown")}
+        self.assertEqual(sent, {"none": None, "minimal": None, "low": "low", "medium": "medium", "high": "high",
+                                "xhigh": "xhigh", "unknown": None})
+
     def test_reasoning_kwargs_preserve_explicit_values_and_non_suppressed_body(self):
         from contextlib import nullcontext
         from gateway import transforms
