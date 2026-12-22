@@ -29,9 +29,25 @@ def test_the_wait_grows_with_the_time_the_engine_is_off_and_has_an_end(monkeypat
     off = engine_absence.chat_off("chat")
     since = "December 20, 9:04 PM" if off_for > 3 * 3600 else "9:04 PM"
     assert off == (f"Local chat has been off since at least {since}. It may be paused while another job uses the graphics "
-                   f"card. Try again in about {words}.", wait)
+                   f"card. Try again in about {words}.", wait, int(now))
     engine_absence.answered("chat")
-    assert engine_absence.chat_off("chat") is None and engine_absence.chat_off(None) is None
+    assert engine_absence.chat_off("chat") is None and engine_absence.chat_off() is None
+
+
+def test_an_engine_that_is_never_used_does_not_move_the_time_back(monkeypatch):
+    for engine_id, at in (("unused", 1000.0), ("chat", 5000.0)):
+        monkeypatch.setattr(engine_absence.time, "time", lambda at=at: at)
+        engine_absence.unanswered(engine_id)
+    assert engine_absence.chat_off("unused", "chat").since == engine_absence.chat_off("chat", "unused").since == 5000
+    assert engine_absence.chat_off("other") is None
+
+
+@pytest.mark.parametrize("error, status", [
+    ({"off_since": 1000}, 502), ({"off_since": "1000"}, 503), ({"off_since": True}, 503), ({"off_since": 10**12}, 503),
+    ({"off_since": -5}, 503), ({}, 503), ("off_since", 503), (None, 503)])
+def test_only_a_past_time_in_a_503_is_read_from_a_reply(error, status):
+    assert engine_absence.off_in_reply(error, status) is None
+    assert engine_absence.off_in_reply({"off_since": 1000}, 503).since == 1000
 
 
 def test_a_health_check_starts_and_ends_it_and_the_loaded_model_route_says_it(monkeypatch):

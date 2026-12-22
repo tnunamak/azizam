@@ -3861,6 +3861,7 @@ def openai_error_response(
     error_type: str = "invalid_request_error",
     param: str | None = None,
     code: str | None = None,
+    off_since: int | None = None,
 ) -> Response:
     # OpenAI error objects always carry all four keys; param and code are null when not applicable.
     error: dict[str, Any] = {
@@ -3868,6 +3869,7 @@ def openai_error_response(
         "type": error_type,
         "param": param,
         "code": code,
+        **({"off_since": off_since} if off_since is not None else {}),
     }
     return Response(
         content=json.dumps({"error": availability_reasons.stamp(error)}),
@@ -4356,10 +4358,11 @@ async def current_llm_model_for_backend(backend: str) -> str:
         return ""
 
 
-def _chat_off_response(engine_id: str | None, *, code: str, message: str, headers: Mapping[str, str] | None = None) -> Response:
-    """503 for a chat engine that does not answer: since when, and how long to wait. ``message`` when it did answer last."""
-    off = engine_absence.chat_off(engine_id) or engine_absence.Off(message, availability_reasons.DEFAULT_RETRY_AFTER_S)
-    response = openai_error_response(off.message, status_code=503, error_type="service_unavailable", code=code)
+def _chat_off_response(*engine_ids: str, code: str, message: str, headers: Mapping[str, str] | None = None) -> Response:
+    """503 for chat engines that do not answer: since when, and how long to wait. ``message`` when they did answer last."""
+    off = engine_absence.chat_off(*engine_ids) or engine_absence.Off(message, availability_reasons.DEFAULT_RETRY_AFTER_S)
+    response = openai_error_response(off.message, status_code=503, error_type="service_unavailable", code=code,
+                                     off_since=off.since)
     response.headers.update({**(headers or {}), "Retry-After": str(off.retry_after_s)})
     return response
 
@@ -4387,7 +4390,7 @@ async def _first_servable_loaded_llm_target(
     active = await get_active_backend()
     if not active:
         return None, _chat_off_response(
-            next(iter(_llm_backend_candidates()), None), code="current_model_unavailable",
+            *_llm_backend_candidates(), code="current_model_unavailable",
             message="model 'current' requested, but no local LLM backend is active.")
     candidates = _llm_backend_candidates()
     later = candidates[candidates.index(active) + 1:] if active in candidates else []
@@ -33670,7 +33673,7 @@ async def _build_prior_messages(previous_response_id: Optional[str], auth_contex
     return responses_translator.stored_chain_to_messages(chain)
 
 
-def _responses_upstream_error(payload: Any, status_code: int, request_body: Mapping[str, Any]) -> Response:
+def _responses_upstream_error(payload: Any, status_code: int, request_body: Mapping[str, Any], headers: Mapping[str, str]) -> Response:
     """OpenAI-shaped error for a failed chat call behind /v1/responses.
 
     Built from ``client_errors.error_fields``: the code and type only from the fixed lists, the param only when it names a
@@ -33689,13 +33692,14 @@ def _responses_upstream_error(payload: Any, status_code: int, request_body: Mapp
         )
     return Response(
         content=json.dumps({"error": {
-            "message": fields["message"],
+            "message": _upstream_reply_message(payload, status_code),
             "type": "upstream_error",
             "param": fields["param"],
             "code": fields["code"] or "upstream_error",
         }}),
         status_code=status_code,
         media_type="application/json",
+        headers=headers,
     )
 
 
@@ -33888,7 +33892,8 @@ def _upstream_reply_message(payload: Any, status_code: int) -> str:
     (decision D45), so a reply that was not rewritten still cannot carry an engine's text to the caller.
     """
     error = payload.get("error") if isinstance(payload, Mapping) else None
-    return client_errors.error_fields(error, status_code)["message"]
+    off = engine_absence.off_in_reply(error, status_code)
+    return off.message if off else client_errors.error_fields(error, status_code)["message"]
 
 
 class UpstreamStreamError(Exception):
@@ -35284,7 +35289,7 @@ async def create_response(request: Request):
                     refusal = _upstream_admission_response(upstream, "openai")
                     if refusal is not None:
                         return refusal
-                    return _responses_upstream_error(upstream_json, upstream.status_code, req_body)
+                    return _responses_upstream_error(upstream_json, upstream.status_code, req_body, _upstream_retry_after(upstream))
 
                 translator = responses_translator.StreamTranslator(
                     response_id=response_id,
@@ -35365,7 +35370,7 @@ async def create_response(request: Request):
                 refusal = _upstream_admission_response(upstream, "openai")
                 if refusal is not None:
                     return refusal
-                return _responses_upstream_error(upstream_json, upstream.status_code, req_body)
+                return _responses_upstream_error(upstream_json, upstream.status_code, req_body, _upstream_retry_after(upstream))
 
             try:
                 cc_json = upstream.json()
@@ -37088,8 +37093,12 @@ async def _forward_litellm_proxy_request(
             reason="completed" if 200 <= resp.status_code < 400 else "failed",
         )
         if resp.status_code >= 400:
-            if resp.status_code == 503 and engine_absence.chat_off(runtime.service_id) is not None:
-                return _chat_off_response(runtime.service_id, code="backend_unavailable", message="", headers=gateway_headers)
+            # LiteLLM rewords the refusal of the engine behind it and drops the wait, so ask about that engine here.
+            local = _configured_litellm_local_model_target(
+                model_name, service_id=logical_target.logical_service_id if logical_target else None,
+            ) if resp.status_code == 503 else None
+            if local is not None and engine_absence.chat_off(local.backend) is not None:
+                return _chat_off_response(local.backend, code="backend_unavailable", message="", headers=gateway_headers)
             return await _engine_error_response(resp, content, gateway_headers, receipt.request_id,
                                                 request_body=body_json, model=model_name)
         return Response(
