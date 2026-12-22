@@ -106,38 +106,42 @@ def _provider_has_capability(provider: providers.ProviderRef, registry: Mapping[
 
 
 
-def catalog_models(provider: providers.ProviderRef) -> list[str]:
+def catalog_rows(provider: providers.ProviderRef) -> dict[str, Mapping[str, Any]]:
+    """{qualified model id: its record} of the provider's enabled models. A bare name has an empty record."""
     raw = provider.config.get("models")
     if raw is None:
         raw = provider.config.get("default_models")
-    out: list[str] = []
+    out: dict[str, Mapping[str, Any]] = {}
 
-    def add(value: Any) -> None:
+    def add(value: Any, row: Mapping[str, Any]) -> None:
         if not value:
             return
         item = str(value)
         if not item.startswith(f"{provider.id}/"):
             item = f"{provider.id}/{item}"
-        if item not in out:
-            out.append(item)
+        out.setdefault(item, row)
 
     if isinstance(raw, Mapping):
         for key, value in raw.items():
             if isinstance(value, Mapping):
                 if value.get("enabled") is False:
                     continue
-                add(value.get("id") or value.get("model_group") or value.get("model") or value.get("upstream_model") or key)
+                add(value.get("id") or value.get("model_group") or value.get("model") or value.get("upstream_model") or key, value)
             else:
-                add(key)
+                add(key, {})
     elif isinstance(raw, (list, tuple, set)):
         for item in raw:
             if isinstance(item, Mapping):
                 if item.get("enabled") is False:
                     continue
-                add(item.get("id") or item.get("model_group") or item.get("model") or item.get("upstream_model"))
+                add(item.get("id") or item.get("model_group") or item.get("model") or item.get("upstream_model"), item)
             else:
-                add(item)
+                add(item, {})
     return out
+
+
+def catalog_models(provider: providers.ProviderRef) -> list[str]:
+    return list(catalog_rows(provider))
 
 def _model_declared(provider: providers.ProviderRef, model: str) -> bool:
     raw = provider.config.get("models")

@@ -116,7 +116,15 @@ config:
   models:
     - model_group: typesafe/jev-latest
       upstream_model: jev-latest
+      max_state_tokens: 8192       # optional, an example: use the limit the provider states
+      release_date: "2026-01-31"   # optional, an example: YYYY-MM-DD
 ```
+
+A model shows the input limit and release date that its record states, from the
+provider's own documentation. Without them the listing has no `max_state_tokens`
+and an empty `release_date`, which the TypeSafe shape requires as a field.
+`PUT /admin/api/providers/{id}/models` accepts both; a body that does not name
+them keeps the stored values, and `null` removes them.
 
 Add the operator's current contracted token rates to the record's `price`
 configuration before granting a capped plan. The provider module rejects unknown

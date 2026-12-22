@@ -17678,14 +17678,17 @@ def _remote_decision_models(
             providers.require_remote_allowed(auth.identity, provider)
         except providers.ProviderError:
             continue
-        for model in decision_provider_execution.catalog_models(provider):
+        for model, record in decision_provider_execution.catalog_rows(provider).items():
             cap = decision_provider_execution.capability_for(provider, model)
             if _capability_for_access(cap, auth, registry=registry).policy_available is False:
                 continue
+            limit = record.get("max_state_tokens")
             rows.append(decisions_api.DecisionModel(
                 id=model, root=model.partition("/")[2], backend=provider.id,
                 backend_kind="provider", cost_class=provider.cost_class, remote=True,
                 available=provider.configured, reason=None if provider.configured else "provider_key_missing",
+                release_date=record.get("release_date"),
+                limits={**decisions_api.DEFAULT_LIMITS, **({"max_state_tokens": limit} if limit else {})},
                 capabilities={"calibrated": True},
             ))
     return rows
