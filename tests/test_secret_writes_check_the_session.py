@@ -86,6 +86,8 @@ CLEAN_UP_ONLY = {
 OWN_RACE = {
     ("POST", "/admin/api/apps/{app_id}/trusted-addresses"): "a trusted address lets a device in with no key",
     ("POST", "/me/api/apps/{app_id}/trusted-addresses"): "a trusted address lets a device in with no key (tests/test_me_trusted_addresses.py races a sign-out)",
+    ("PUT", "/admin/api/apps/{app_id}/signed-names"): "the secret a shared app signs people's names with",
+    ("DELETE", "/admin/api/apps/{app_id}/signed-names"): "the secret a shared app signs people's names with",
     ("PUT", "/admin/api/signin"): "the identity provider's issuer and client secret (tests/test_signin_settings_api.py)",
 }
 
@@ -193,6 +195,28 @@ def test_a_trusted_address_is_not_added_after_sign_out_everywhere(gateway, monke
 
     assert response.status_code == 401, response.text
     assert gateway.rows("SELECT * FROM app_trusted_addresses") == []
+
+
+@pytest.mark.parametrize("method", ["PUT", "DELETE"])
+def test_signed_names_do_not_change_when_the_owner_signs_out_first(gateway, monkeypatch, method):
+    owner, owner_id, _, _ = owner_and_admin(gateway)
+    made = owner.post("/admin/api/apps", headers=csrf_for(owner), json={"name": "chat app", "kind": "service", "access_plan": "person"})
+    path = f"/admin/api/apps/{made.json()['app']['id']}/signed-names"
+    if method == "DELETE":
+        assert owner.put(path, headers=csrf_for(owner), json={"program": "open_webui"}).status_code == 200
+    before = gateway.rows("SELECT * FROM app_signed_names"), gateway.rows("SELECT * FROM provider_secrets")
+    original = admin_store.set_app_signed_names
+
+    def sign_out_then_set(*args, **kw):
+        accounts.revoke_person_sessions(owner_id, path=gateway.path)
+        return original(*args, **kw)
+
+    monkeypatch.setattr(admin_store, "set_app_signed_names", sign_out_then_set)
+
+    response = owner.request(method, path, headers=csrf_for(owner), json={"program": "open_webui"} if method == "PUT" else None)
+
+    assert response.status_code == 401, response.text
+    assert (gateway.rows("SELECT * FROM app_signed_names"), gateway.rows("SELECT * FROM provider_secrets")) == before
 
 
 # -- a refused request leaves no secret behind (from the independent review of d9740dc9) -------------

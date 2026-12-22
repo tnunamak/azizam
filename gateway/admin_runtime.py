@@ -30,7 +30,7 @@ from typing import Any, Iterable, Mapping
 from fastapi import Request, status
 
 from gateway import log_scrub
-from gateway import admin_store, browser_sessions, config_fold, engine_check, step_up, extension_packages, projection, projection_types, record_carriers, record_integrity, route_registry, secret_commands, secret_refs, secret_store, service_registry, trusted_addresses
+from gateway import admin_store, browser_sessions, config_fold, engine_check, step_up, extension_packages, projection, projection_types, record_carriers, record_integrity, route_registry, secret_commands, secret_refs, secret_store, service_registry, signed_names, trusted_addresses
 from gateway.admin_store import OIDC_CLIENT_SECRET_REF
 from gateway import provider_connections, session_guard
 from gateway.admin_api import (
@@ -637,6 +637,33 @@ class AdminSQLiteStore:
         # What the cut-over does to each entry, and the remedy the App's person has (the rule their keep route applies).
         view = admin_store.cutover_for_bindings(app.get("owner_user_id"), addresses=entries, path=self.path)
         return [{**entry, **view.get(entry["id"], {})} for entry in entries]
+
+    def set_signed_names(self, *, app_id: str, program: str | None, actor: AdminContext) -> dict[str, Any] | None:
+        """Let a service App say which person a request is for, or stop it (``program`` None). Owner only: it puts files
+        in other people's Libraries. Turning it on answers with the settings to copy, which hold a new secret, once."""
+        if "owner" not in actor.roles:
+            raise PermissionError("Only the owner can let an app name people.")
+        if admin_store.get_app(app_id, path=self.path) is None:
+            return None
+        settings: dict[str, str] = {}
+        if program is None:
+            signed_names.turn_off(app_id, session=actor.browser_session, path=self.path)
+        else:
+            settings = signed_names.turn_on(app_id, program, created_by=actor.audit_actor_id,
+                                            session=actor.browser_session, path=self.path)
+        admin_store.record_audit(
+            "app.signed_names.off" if program is None else "app.signed_names.on",
+            actor_kind=actor.actor_kind, actor_id=actor.audit_actor_id, actor_label=actor.actor_label,
+            target_kind="app", target_id=app_id, metadata={"program": program} if program else {}, path=self.path,
+        )
+        return {**self.signed_names(app_id=app_id), "settings": settings}
+
+    def signed_names(self, *, app_id: str) -> dict[str, Any] | None:
+        app = admin_store.get_app(app_id, path=self.path)
+        if app is None:
+            return None
+        return {"program": app["names_people"],
+                "programs": [{"id": row.id, "label": row.label, "needs": row.needs} for row in signed_names.programs().values()]}
 
     def add_trusted_address(
         self, *, app_id: str, data: Mapping[str, Any], actor: AdminContext
