@@ -94,6 +94,7 @@ def test_one_folder_that_cannot_be_marked_does_not_stop_the_others(tmp_path, cap
     other = tmp_path / "a.db.broken-1700000000-0123456789abcdef0123456789abcdef"
     other.mkdir()
     (other / quarantine_alert.MARKER).symlink_to(tmp_path / "missing" / "file")  # looks unmarked; cannot be written
-    reports, _ = make(tmp_path)
-    assert alert(tmp_path, reports, retry_after_s=()) == 1
+    reports, poster = make(tmp_path)
+    assert alert(tmp_path, reports, retry_after_s=(0, 0)) == 2
+    assert len(poster.sent) == 2  # each told once, not once per retry
     assert (folder / quarantine_alert.MARKER).exists() and other.name in capsys.readouterr().out

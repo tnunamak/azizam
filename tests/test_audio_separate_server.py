@@ -57,7 +57,8 @@ def decoded(data: bytes) -> array:
 
 
 def leftovers(tmp_path) -> list[str]:
-    return sorted(str(path.relative_to(tmp_path / "work")) for path in (tmp_path / "work").rglob("*") if path.is_file())
+    return sorted(str(path.relative_to(tmp_path / "work")) for path in (tmp_path / "work").rglob("*")
+                  if path.is_file() and path.name != "in-use")
 
 
 def mp3(frames: int = 22050) -> bytes:
@@ -153,3 +154,18 @@ def test_parts_nobody_fetches_are_deleted_when_they_expire(tmp_path):
                 break
             time.sleep(0.1)
         assert client.get(f"/v1/jobs/{job_id}").status_code == 404 and leftovers(tmp_path) == []
+
+
+def test_a_start_removes_the_songs_a_killed_server_left_and_nothing_else(tmp_path):
+    abandoned, foreign = tmp_path / "work" / "separate-dead", tmp_path / "work" / "separate-mine"
+    for folder in (abandoned, foreign):
+        folder.mkdir(parents=True)
+        (folder / "input.wav").write_bytes(b"song")
+    (abandoned / "in-use").touch()
+    with FakeSeparator() as engine, running(tmp_path, engine.url) as first:
+        assert not abandoned.exists() and foreign.exists()
+        job_id = submit(first, level_wav(500, 4410)).json()["job"]["id"]
+        wait(first, job_id)
+        with running(tmp_path, engine.url):  # a second server beside the first
+            assert first.get(f"/v1/jobs/{job_id}").status_code == 200
+            assert any("flac" in name for name in leftovers(tmp_path))

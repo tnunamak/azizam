@@ -748,7 +748,9 @@ def _ollama_capabilities(summary: Mapping[str, Any]) -> list[str]:
     """Ollama capability names. Clients use them to enable tools and images.
 
     They come from the model's metadata, the fields `/v1/models` publishes
-    (docs/api/MODEL_METADATA.md). A model with no metadata claims text only.
+    (docs/api/MODEL_METADATA.md). For a chat model nobody has described, the
+    answer is unknown, not "no": it claims everything, so a client keeps its
+    image, tool and thinking controls and the model itself answers.
     """
     explicit = summary.get("capabilities")
     if isinstance(explicit, list) and all(isinstance(c, str) for c in explicit) and any(
@@ -760,7 +762,9 @@ def _ollama_capabilities(summary: Mapping[str, Any]) -> list[str]:
         return ["embedding"]
     if kind != "language":
         return []
-    tags = summary.get("tags") or ()
+    tags = summary.get("tags")
+    if tags is None:
+        return ["completion", "vision", "tools", "thinking"]
     return ["completion"] + [name for name, tag in (
         ("vision", "vision"), ("tools", "tool-use"), ("thinking", "reasoning"),
     ) if tag in tags]

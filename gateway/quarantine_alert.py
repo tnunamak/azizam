@@ -48,7 +48,10 @@ async def _tell(path: Path, database: str, reports: problem_reports.ProblemRepor
         row = {"id": filed["report_id"], "status": "open"}
     if row["status"] == "open" and not await reports.tell(row["id"]):
         return False
-    await asyncio.to_thread((path / MARKER).touch, 0o600)
+    try:
+        await asyncio.to_thread((path / MARKER).touch, 0o600)
+    except OSError as error:  # told all the same: sending it again now would only repeat it
+        print(f"[sqlite] {path.name} could not be marked as reported ({type(error).__name__}); the next start says it again", flush=True)
     return True
 
 

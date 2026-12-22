@@ -83,6 +83,23 @@ def test_reconciliation_barrier_does_not_age_out(scope, tmp_path, monkeypatch):
     providers.reserve_provider_spend(plan, target, estimate, path=ledger, admin_db_path=admin_db, now=2000000000)
 
 
+def test_the_owner_corrects_a_refused_request_that_was_charged_at_its_estimate_once(tmp_path, monkeypatch):
+    monkeypatch.setenv('RECON_TEST_KEY', 'test')
+    ledger = tmp_path / 'spend.db'
+    ref = providers.ProviderRef('one', 'https://provider.test', ('openai',), 'RECON_TEST_KEY',
+                                'paid-remote', {}, {'credential_origin': 'https://provider.test', 'spend_caps_usd': {'daily': '0.02'}})
+    plan = identity_of(plan_for('one-plan', paid=['one']))
+    estimate = providers.Cost(Decimal('0.015'), 'price-table', 'one')
+    refused = providers.reserve_provider_spend(plan, ref, estimate, path=ledger)
+    providers.settle_provider_spend(refused, replace(estimate, source=providers.RESERVED_ESTIMATE), path=ledger)
+    with pytest.raises(providers.BudgetExceeded):
+        providers.reserve_provider_spend(plan, ref, estimate, path=ledger)
+    providers.reconcile_provider_spend(refused.id, '0', provider_id='one', path=ledger)
+    providers.reserve_provider_spend(plan, ref, estimate, path=ledger)
+    with pytest.raises(ValueError, match='already settled'):
+        providers.reconcile_provider_spend(refused.id, '0.01', provider_id='one', path=ledger)
+
+
 @pytest.mark.parametrize('amount', ['NaN', 'Infinity', '-1', True, '1e1000', None])
 def test_manual_reconciliation_rejects_invalid_cost(amount, tmp_path):
     with pytest.raises(ValueError):

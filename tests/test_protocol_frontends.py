@@ -1653,11 +1653,13 @@ class OllamaTagsAndErrorTests(unittest.TestCase):
             return oll.show_response_from_model_summary({"id": "my-embed-chat", **facts})["capabilities"]
 
         self.assertEqual(shown(type="embedding"), ["embedding"])
-        self.assertEqual(shown(type="language"), ["completion"])
+        self.assertEqual(shown(type="language", tags=[]), ["completion"])
+        everything = ["completion", "vision", "tools", "thinking"]
+        self.assertEqual(shown(type="language"), everything)  # nobody described it: hide no control on a guess
         self.assertEqual(shown(type="language", tags=["tool-use", "reasoning"]), ["completion", "tools", "thinking"])
         self.assertEqual(shown(type="language", tags=["vision"]), ["completion", "vision"])
         self.assertEqual(shown(type="reranking"), [])
-        self.assertEqual(shown(), ["completion"])
+        self.assertEqual(shown(), everything)
 
     def test_ps_response_from_summaries(self) -> None:
         out = oll.ps_response_from_model_summaries(

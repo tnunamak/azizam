@@ -28862,15 +28862,15 @@ async def assets_create(request: Request):
     try:
         form = await request_forms.read_form(request)
     except Exception:  # noqa: BLE001 - a body that is not multipart is the caller's mistake
-        return openai_error_response("Send the image as one multipart/form-data file part named 'file'.",
+        return openai_error_response("Send the file as one multipart/form-data file part named 'file'.",
                                      status_code=400, param="file", code="missing_file")
     upload = form.get("file")
     if upload is None or not hasattr(upload, "read"):
-        return openai_error_response("Send the image as one multipart/form-data file part named 'file'.",
+        return openai_error_response("Send the file as one multipart/form-data file part named 'file'.",
                                      status_code=400, param="file", code="missing_file")
     limit = media_fetch.max_bytes()
     if (getattr(upload, "size", None) or 0) > limit:
-        return openai_error_response(f"The image is larger than the {limit}-byte media input limit.",
+        return openai_error_response(f"The file is larger than the {limit}-byte media input limit.",
                                      status_code=413, param="file", code="file_too_large")
     data = await upload.read()
     return await asyncio.to_thread(_store_uploaded_image, data, auth_context)
@@ -28878,9 +28878,9 @@ async def assets_create(request: Request):
 
 def _store_uploaded_image(data: bytes, auth_context: AuthContext) -> Response:
     if not data:
-        return openai_error_response("The image is empty.", status_code=400, param="file", code="invalid_image")
+        return openai_error_response("The file is empty.", status_code=400, param="file", code="invalid_image")
     if len(data) > media_fetch.max_bytes():
-        return openai_error_response(f"The image is larger than the {media_fetch.max_bytes()}-byte media input limit.",
+        return openai_error_response(f"The file is larger than the {media_fetch.max_bytes()}-byte media input limit.",
                                      status_code=413, param="file", code="file_too_large")
     measured = media_inputs.measure(data)
     if not media_inputs.accepted(measured.media_type, ("image/*", "audio/*")):

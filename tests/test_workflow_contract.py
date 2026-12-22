@@ -345,10 +345,12 @@ def test_an_asset_has_no_default():
 
 def test_the_sniffed_type_table_is_what_the_sniffer_returns():
     samples = [
-        b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF89a", b"RIFF\x00\x00\x00\x00WEBP", b"\x00\x00\x00\x00ftyp",
+        b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF89a", b"RIFF\x00\x00\x00\x00WEBP", b"\x00\x00\x00\x00ftyp", b"\x00\x00\x00\x20ftypM4A ",
         b"RIFF\x00\x00\x00\x00WAVE", b"ID3", b"fLaC", b"OggS", b"glTF\x02\x00\x00\x00",
     ]
     assert {workflow_call.sniff(sample)[0] for sample in samples} == set(workflow_call.SNIFFED_MEDIA_TYPES)
+    assert {workflow_call.sniff(bytes([0xFF, second]))[0] for second in (0xFA, 0xFB, 0xF2, 0xF3, 0xE2, 0xE3)} == {"audio/mpeg"}
+    assert workflow_call.sniff(b"\xff\xf1")[0] != "audio/mpeg"  # AAC
 
 
 # ------------------------------------------------------------------------------------------------- D6: generators

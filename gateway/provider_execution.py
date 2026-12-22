@@ -657,7 +657,7 @@ async def execute_paid_litellm(
             # Do not reflect vendor exception text, URLs or auth headers.
             unbilled_rejection = cost.usd is None and response.status_code in UNBILLED_REJECTIONS
             if cost.usd is None and response.status_code in CHARGED_AS_RESERVED and reservation.estimated_usd > 0:
-                cost = providers.Cost(reservation.estimated_usd, "reserved_estimate", provider.id, "paid-remote")
+                cost = providers.Cost(reservation.estimated_usd, providers.RESERVED_ESTIMATE, provider.id, "paid-remote")
             if unbilled_rejection:
                 providers.release_provider_spend(reservation, path=ledger_path)
             else:

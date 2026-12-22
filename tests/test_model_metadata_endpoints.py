@@ -330,7 +330,7 @@ class ModelListEndpointTests(unittest.TestCase):
             shown[row["name"]] = response.json()["capabilities"]
         for model_id, capabilities in shown.items():
             entry = listed[model_id]
-            tags = entry.get("tags", [])
+            tags = entry.get("tags", ["vision", "tool-use", "reasoning"])
             expected = ["embedding"] if entry["type"] == "embedding" else ["completion"] + [
                 word for word, tag in (("vision", "vision"), ("tools", "tool-use"), ("thinking", "reasoning")) if tag in tags]
             with self.subTest(model=model_id):

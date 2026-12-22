@@ -734,8 +734,9 @@ The Anthropic and Ollama frontends are live, but intentionally narrow:
   unsupported-operation error (501) because the gateway does not mutate local
   model files through this protocol surface. The `capabilities` in `/api/show`
   (`vision`, `tools`, `thinking`, `embedding`) come from the model's metadata,
-  the same fields `/v1/models` publishes. A model with no declared metadata
-  shows `completion` only; declare its inputs and tags on its record.
+  the same fields `/v1/models` publishes. A chat model with no declared tags
+  shows all of them, because nothing says it lacks one; declare its inputs and
+  tags on its record to narrow the list.
 - Ollama sampling options (`temperature`, `top_p`, `top_k`, `min_p`,
   `typical_p`, `repeat_penalty`, `repeat_last_n`, `mirostat*`, `num_predict`,
   `seed`, `stop`, `presence_penalty`, `frequency_penalty`) reach the backend.

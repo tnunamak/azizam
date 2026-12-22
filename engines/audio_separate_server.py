@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import fcntl
 import http.client
 import json
 import mmap
@@ -55,7 +56,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 from python_multipart.multipart import MultipartParser, parse_options_header
 
@@ -230,6 +231,28 @@ class Job:
     canceled: bool = False
 
 
+def hold(folder: Path) -> IO[str] | None:
+    """Mark a folder as in use for as long as this process lives; None when another process uses it."""
+    lock = open(folder / "in-use", "w")  # noqa: SIM115 - kept open: closing it gives the folder up
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        lock.close()
+        return None
+    return lock
+
+
+def remove_abandoned(work_dir: Path) -> None:
+    """Delete the songs a killed server left behind. A folder without the mark is left alone: it may not be ours."""
+    for folder in work_dir.glob("separate-*"):
+        if not (folder / "in-use").is_file():
+            continue
+        lock = hold(folder)
+        if lock is not None:
+            shutil.rmtree(folder, ignore_errors=True)
+            lock.close()
+
+
 class Jobs:
     """The queue, the one worker and the parts waiting to be fetched."""
 
@@ -237,7 +260,9 @@ class Jobs:
         self.config = config
         if config.work_dir:
             Path(config.work_dir).mkdir(mode=0o700, parents=True, exist_ok=True)
+            remove_abandoned(Path(config.work_dir))
         self.root = Path(tempfile.mkdtemp(prefix="separate-", dir=config.work_dir)).resolve()
+        self.held = hold(self.root)
         self.lock = threading.Condition()
         self.jobs: dict[str, Job] = {}
         self.waiting: deque[Job] = deque()
