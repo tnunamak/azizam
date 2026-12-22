@@ -247,7 +247,7 @@ def test_the_asset_upload_route_closes_its_spilled_part_when_the_request_ends(wo
         kept.append(request)
         return object()
 
-    def store(data: bytes, auth_context: object) -> JSONResponse:
+    def store(data: bytes, auth_context: object, file_name: str | None) -> JSONResponse:
         samples.append(world.held_files_holding())
         return JSONResponse({"size_bytes": len(data)})
 

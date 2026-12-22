@@ -11,7 +11,6 @@ It names no workflow, model, engine or modality.
 from __future__ import annotations
 
 import hashlib
-import time
 from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
 from pathlib import Path
@@ -83,14 +82,8 @@ class CacheAssetPort:
 
     def put(self, data: bytes, *, kind: str, suffix: str, owner_key: str | None) -> str:
         # An input of a run is not a creation: it has no maker and keeps no prompt.
-        asset_id = self._store(data, kind=kind, suffix=suffix, owner_key_hash=owner_key, maker_person_id=None,
-                               keep_prompt=False)
-        with self._lock:
-            metadata = dict(self._read_metadata(asset_id))
-            if owner_key in (metadata.get("owner_key_hashes") or []):
-                asset_claims.record(metadata, owner_key, at=time.time())
-                self._write_metadata(asset_id, metadata)
-        return asset_id
+        return self._store(data, kind=kind, suffix=suffix, owner_key_hash=owner_key, maker_person_id=None,
+                           keep_prompt=False)
 
     def has_claim(self, asset_id: str, owner_key: str) -> bool:
         if not self.exists(asset_id):

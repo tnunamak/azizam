@@ -150,11 +150,6 @@ sites:
     count: 1
     category: wire_enum
     reason: The 200 response description in _OPENAI_COMPAT_JSON_BODY_OPENAPI, published in /openapi.json for the OpenAI-compatible JSON routes; it selects no workflow, model, engine or intent.
-  - file: gateway/a1111_api.py
-    literal: "upscaling is not supported by this adapter; use the seedvr2-upscale workflow"
-    count: 2
-    category: wire_enum
-    reason: "Names the seedvr2-upscale workflow as a recommendation inside the adapter's published unsupported-route error message table; it does not select that workflow."
   - file: gateway/mcp_server.py
     literal: "Filter by intent, e.g. image.generate, video.generate, audio.generate."
     count: 1
