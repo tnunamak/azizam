@@ -1140,6 +1140,7 @@ describe("Library honesty and access", () => {
               unavailable_reason: "source_unavailable",
             }),
             picture("lost2", "A lost owl", {
+              kind: "audio",
               available: false,
               unavailable_reason: "missing_or_expired",
             }),
@@ -1159,6 +1160,9 @@ describe("Library honesty and access", () => {
     fireEvent.click(screen.getByText("Show them"));
     expect(screen.getAllByText("This file is unavailable.")).toHaveLength(2);
     expect(screen.getAllByText("File no longer stored")).toHaveLength(1);
+    // A picture's tile shows its prompt on hover; a sound's never does, even when its file is gone.
+    expect(screen.getByText("Lost fox")).toBeInTheDocument();
+    expect(screen.queryByText("Lost owl")).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: (name) => name.startsWith("Open A lost fox, ") }));
     let dialog = await screen.findByRole("dialog");
