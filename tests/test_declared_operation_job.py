@@ -37,7 +37,7 @@ def _runtime(adapter, timing=(0.001, 0.01)):
 
 
 def _file():
-    return SimpleNamespace(id="result-asset", content_type="application/octet-stream", size=3)
+    return SimpleNamespace(id="result-asset", content_type="application/octet-stream", size=3, name=None)
 
 
 @pytest.fixture
@@ -211,9 +211,9 @@ def test_unresponsive_cancel_does_not_hold_terminal_accounting(job_store, caller
 def test_v1_fetches_and_completes_all_assets_in_engine_order(job_store):
     # Use the real protocol runner, not a monkeypatch of the function under test.
     refs = [
-        SimpleNamespace(id="result-z", content_type="image/png", size=31),
-        SimpleNamespace(id="result-a", content_type="audio/wav", size=47),
-        SimpleNamespace(id="result-m", content_type="application/octet-stream", size=5),
+        SimpleNamespace(id="result-z", content_type="image/png", size=31, name=None),
+        SimpleNamespace(id="result-a", content_type="audio/wav", size=47, name=None),
+        SimpleNamespace(id="result-m", content_type="application/octet-stream", size=5, name=None),
     ]
     upstream = SimpleNamespace(id="upstream-job")
     observed = SimpleNamespace(state=protocol_jobs.JobState.succeeded)

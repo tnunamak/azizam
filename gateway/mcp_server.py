@@ -411,6 +411,9 @@ class McpDeps:
     # ``run`` or ``job`` so a later report can carry it (request, auth, facts).
     problem_report: Callable[[Request, Any, Mapping[str, Any]], Awaitable[dict[str, Any]]] | None = None
     note_failure: Callable[[Request, Any, Mapping[str, Any]], None] | None = None
+    # (request, auth) -> the job operations enabled engine descriptions declare, for this caller:
+    # [{"target": operation, "models": [id], "files": {name: {"accepts": [type], "required": bool}}}]
+    declared_jobs: Callable[[Request, Any], list[dict[str, Any]]] | None = None
 
 
 # ------------------------------------------------------------------ JSON-RPC
@@ -893,7 +896,8 @@ async def _assets_from_response(deps: McpDeps, request: Request, auth: Any, resp
                     assets.append(_asset(stored, name + suffix))
                 elif item.get("url") or item.get("content_url"):
                     asset_id = item.get("asset_id") or asset_id_in(str(item.get("url") or item.get("content_url")))
-                    assets.append(_asset({**item, "url": item.get("url") or item.get("content_url"), "asset_id": asset_id}, name))
+                    assets.append(_asset({**item, "url": item.get("url") or item.get("content_url"), "asset_id": asset_id},
+                                         item.get("name") or name))
             if assets:
                 return assets, None
         return [], payload
@@ -908,6 +912,7 @@ async def _assets_from_response(deps: McpDeps, request: Request, auth: Any, resp
     return [_asset(stored, stem + suffix)], None
 
 
+_DECLARED_FAMILY = "media_job"  # the job profile that submits, polls and reads a declared operation
 _STATUS_MAP = {"queued": "queued", "running": "running", "in_progress": "running", "processing": "running",
                "succeeded": "succeeded", "completed": "succeeded", "failed": "failed",
                "canceled": "canceled", "cancelled": "canceled"}
@@ -974,6 +979,41 @@ class Tools:
         return [entry for entry in self.deps.catalog()
                 if self.deps.visible(self.request, self.auth, {"id": entry["id"], "intent": entry["intent"]})]
 
+    def _declared(self) -> list[dict[str, Any]]:
+        return self.deps.declared_jobs(self.request, self.auth) if self.deps.declared_jobs is not None else []
+
+    @staticmethod
+    def _declared_row(job: Mapping[str, Any]) -> dict[str, Any]:
+        return {"target": job["target"], "intent": job["target"], "aliases": [],
+                "description": "Takes " + ", ".join(job["files"]) + " from the Library; returns files.",
+                "typical_seconds": None, "mode": "async"}
+
+    def _declared_detail(self, job: Mapping[str, Any]) -> dict[str, Any]:
+        properties: dict[str, Any] = {"model": {"type": "string", "enum": job["models"]}}
+        for name, spec in job["files"].items():
+            properties[name] = {"type": "string",
+                                "description": "Asset id of a Library file: " + ", ".join(spec["accepts"])}
+        required = ["model", *(name for name, spec in job["files"].items() if spec["required"])]
+        return {**self._declared_row(job),
+                "inputs": {"type": "object", "properties": properties, "required": required}}
+
+    async def _run_declared(self, job: Mapping[str, Any], inputs: Mapping[str, Any], mode: str,
+                            wait: int) -> dict[str, Any]:
+        if mode == "sync":
+            raise CallError(f"mode 'sync' is not available for {job['target']}; available: ['async']")
+        fields = dict(inputs)
+        model = fields.pop("model", None)
+        if model not in job["models"]:
+            raise CallError(f"`model` must be one of: {', '.join(job['models'])}")
+        files = {name: {"asset_id": fields.pop(name)} for name in job["files"] if name in fields}
+        body = {"intent": job["target"], "model": model, "input": fields, "files": files}
+        # The job collection is the parent of the profile's poll route.
+        submit = _job_profile(_DECLARED_FAMILY).poll[1].rsplit("/", 1)[0]
+        resp = await self._send(BuiltRequest("POST", submit, json=body), 60.0)
+        if resp.status_code >= 400:
+            raise error_from(resp)
+        return await self._await(str(resp.json()["id"]), wait, {"short_id": job["target"]}, _DECLARED_FAMILY)
+
     def resolve(self, target: str, inputs: Mapping[str, Any] | None = None) -> tuple[str, dict[str, Any] | McpTarget | None, str | None]:
         """(kind, workflow/operation descriptor, selected model alias).
 
@@ -994,10 +1034,14 @@ class Tools:
                 accepts = all(name in props for name in (inputs or {}))
                 return (0 if accepts else 1, 0 if entry["intent"].endswith(".generate") else 1)
             return "workflow", min(matches, key=rank), None
+        for job in self._declared():
+            if t == job["target"]:
+                return "declared", job, None
         names = sorted({e["short_id"] for e in entries} | {a for e in entries for a in e.get("aliases") or []})
         raise CallError(f"unknown target {target!r}; call `capabilities` to list valid targets",
                         targets=names + [name for descriptor in self.registry.targets
-                                         for name in (descriptor.target, *self._operation_names(descriptor))])
+                                         for name in (descriptor.target, *self._operation_names(descriptor))]
+                                 + [job["target"] for job in self._declared()])
 
     # -- capabilities -----------------------------------------------------
 
@@ -1025,6 +1069,8 @@ class Tools:
                     except Exception:  # noqa: BLE001 - optional discovery supplement
                         pass
                 return detail
+            if kind == "declared":
+                return self._declared_detail(entry)
             return self._describe(entry)
         query = str(args.get("query") or "").lower()
         intent = str(args.get("intent") or "")
@@ -1050,6 +1096,10 @@ class Tools:
             rows.append({"target": descriptor.target, "intent": descriptor.intent,
                          "aliases": self._operation_names(descriptor), "description": descriptor.summary,
                          "typical_seconds": None, "mode": descriptor.mode})
+        for job in self._declared():
+            row = self._declared_row(job)
+            if (not query or query in f"{row['target']} {row['description']}".lower()) and (not intent or intent == row["intent"]):
+                rows.append(row)
         # An agent asks "what should I use": everything to choose today comes before the workflows it replaced.
         rows.sort(key=lambda row: row.get("status") == "superseded")
         reply: dict[str, Any] = {"workflows": rows, "hint": (
@@ -1110,6 +1160,8 @@ class Tools:
         if kind == "operation":
             assert isinstance(entry, McpTarget)
             return await self._operation(entry, inputs, model, mode)
+        if kind == "declared":
+            return await self._run_declared(entry, inputs, mode, wait)
         assert entry is not None
         validate_inputs(effective_schema(entry), inputs)
         chosen = self._mode_for(entry, mode)

@@ -17485,6 +17485,25 @@ PROBLEM_REPORTS = problem_reports.ProblemReports(
 )
 
 
+def _mcp_declared_jobs(_request: Request, auth: Any) -> list[dict[str, Any]]:
+    """The declared job operations this caller can see, with each one's models and file inputs, from the records."""
+    if not isinstance(auth, AuthContext):
+        return []
+    registry = ADMIN_STORE.get_service_registry()
+    jobs: dict[str, dict[str, Any]] = {}
+    for engine_id, model, operation in declared_operation_job.declared(registry):
+        # The same facts the job route judges: the operation, the model and the engine that serves it.
+        if not discovery_allows(auth.identity, make_policy_request(intent=operation, model=model, backend=engine_id)):
+            continue
+        if operation not in jobs:
+            target = declared_operation_job.resolve(registry, operation, model)
+            files = target.description.operations[operation].files
+            jobs[operation] = {"target": operation, "models": [], "files": {
+                name: {"accepts": list(spec.accepts), "required": spec.required} for name, spec in files.items()}}
+        jobs[operation]["models"].append(model)
+    return [jobs[name] for name in sorted(jobs)]
+
+
 def _mcp_problem_caller(auth: Any) -> problem_reports.Caller:
     identity = getattr(auth, "identity", None)
     return problem_reports.Caller(
@@ -17520,6 +17539,7 @@ def _mount_mcp(app: FastAPI) -> None:
             owner_visible=_mcp_stt_measurement_visible,
             catalog=_mcp_catalog,
             availability=_mcp_availability,
+            declared_jobs=_mcp_declared_jobs,
             aliases=lambda: _gateway_aliases_provider(),
             visible=lambda _request, auth, entry: isinstance(auth, AuthContext) and _category_entry_visible(auth, entry),
             store_asset=_mcp_store_asset,
@@ -28184,7 +28204,8 @@ async def _submit_declared_operation_job(*, request: Request, payload: Mapping[s
             canceled = (isinstance(exc, (asyncio.CancelledError, media_jobs.CancellationPending))
                         or bool(remote_options and isinstance(exc, ProtocolError) and exc.code == 'protocol_dispatch_refused'))
             media_jobs.update_status(job_id, media_jobs.STATUS_CANCELED if canceled else media_jobs.STATUS_FAILED,
-                                     error=None if canceled else "The engine job failed", path=media_jobs.DB_PATH,
+                                     error=None if canceled else _public_protocol_advice(exc) or "The engine job failed",
+                                     path=media_jobs.DB_PATH,
                                      **({'metadata_patch': {'remote_end_reason': 'remote_operation_cancelled'}}
                                         if canceled and remote_options else {}))
             await receipt_owner.settle(asyncio.CancelledError() if canceled else exc)
@@ -28537,9 +28558,15 @@ def _mesh_job_content(job: Mapping[str, Any]) -> Response:
     return FileResponse(path, media_type=mesh_api.MESH_MEDIA_TYPE, headers={"x-asset-id": str(asset_id)})
 
 
-def _declared_operation_job_content(job: Mapping[str, Any]) -> Response:
-    """A finished declared-operation job's content is the one file the engine returned, in its own media type."""
-    asset = next((a for a in job.get("assets") or [] if isinstance(a, Mapping) and a.get("asset_id")), None)
+def _declared_operation_job_content(job: Mapping[str, Any], request: Request) -> Response:
+    """A finished declared-operation job's content is the one file the engine returned, in its own media type; with
+    several files it is a list of signed handles in the engine's order, each with the name the engine gave it."""
+    assets = [a for a in job.get("assets") or [] if isinstance(a, Mapping) and a.get("asset_id")]
+    if len(assets) > 1:
+        data = [{**{k: a[k] for k in ("asset_id", "name", "media_type", "size_bytes") if a.get(k) is not None},
+                 "url": (url := build_signed_asset_url(request, a["asset_id"])), "content_url": url} for a in assets]
+        return JSONResponse({"object": "list", "job_id": job.get("job_id"), "data": data})
+    asset = assets[0] if assets else None
     path = asset_cache_path(str(asset["asset_id"])) if asset else None
     if path is None:
         return JSONResponse({"error": {"message": "media job has no result file", "type": "api_error",
@@ -28646,7 +28673,7 @@ async def gateway_media_job_content(job_id: str, request: Request):
     if intent == mesh_api.MESH_INTENT:
         return _mesh_job_content(job)  # the plan was checked above, with the other kinds
     if (job.get("metadata") or {}).get("mode") == declared_operation_job.MODE:
-        return _declared_operation_job_content(job)
+        return _declared_operation_job_content(job, request)
     if intent == domain_rows.IMAGE_GENERATE:
         payload = _openai_image_payload_from_media_job(job)
         missing_message = "media job has no image assets"
@@ -28799,20 +28826,21 @@ ASSETS_CREATE_OPENAPI = {
     "requestBody": {"required": True, "content": {"multipart/form-data": {"schema": {
         "type": "object", "required": ["file"],
         "properties": {"file": {"type": "string", "format": "binary",
-                                "description": "One image. Its type is read from its bytes. The size limit is the media input limit "
+                                "description": "One image or audio file. Its type is read from its bytes. The size limit is the media input limit "
                                                "(AZIZAM_MEDIA_FETCH_MAX_BYTES), not the JSON body limit."}}}}}},
     "responses": {
-        "200": {"description": "The image is stored. Send its id as chat image_url.url instead of the image.",
+        "200": {"description": "The file is stored. Send an image's id as chat image_url.url instead of the image; "
+                               "give either id to a media job that takes a Library file.",
                 "content": {"application/json": {"schema": {
                     "type": "object", "required": ["id", "object", "media_type", "size_bytes"],
                     "properties": {"id": {"type": "string"}, "object": {"type": "string", "enum": ["gateway.asset"]},
                                    "media_type": {"type": "string"}, "size_bytes": {"type": "integer"}}}}}},
-        "400": {"description": "No file, an empty file, or a file that is not an image."},
+        "400": {"description": "No file, an empty file, or a file that is not an image or audio."},
         "413": {"description": "file_too_large: the image is over the media input limit."}}}
 
 
 async def assets_create(request: Request):
-    """Store one image for the caller and return its id, so a large picture need not ride in a JSON body."""
+    """Store one image or audio file for the caller and return its id, so it need not ride in a JSON body."""
     auth_context = await asyncio.to_thread(authenticate_request, request, "/v1/assets")
     if isinstance(auth_context, Response):
         return auth_context
@@ -28840,12 +28868,13 @@ def _store_uploaded_image(data: bytes, auth_context: AuthContext) -> Response:
         return openai_error_response(f"The image is larger than the {media_fetch.max_bytes()}-byte media input limit.",
                                      status_code=413, param="file", code="file_too_large")
     measured = media_inputs.measure(data)
-    if not measured.media_type.startswith("image/"):
-        return openai_error_response("The file is not an image this gateway can read.",
+    if not media_inputs.accepted(measured.media_type, ("image/*", "audio/*")):
+        return openai_error_response("The file is not an image or audio this gateway can read.",
                                      status_code=400, param="file", code="invalid_image_format")
     try:
         # An uploaded input is not a creation: it has no maker and keeps no prompt.
-        asset_id = store_asset_bytes(data, kind="img", suffix=measured.suffix, owner_key_hash=_asset_owner_key(auth_context),
+        asset_id = store_asset_bytes(data, kind=asset_types.asset_prefix_for_media_type(measured.media_type),
+                                     suffix=measured.suffix, owner_key_hash=_asset_owner_key(auth_context),
                                      maker_person_id=None, keep_prompt=False)
     except media_metadata.MediaMetadataError:
         return openai_error_response(client_errors.CODE_REASONS["invalid_image"], status_code=400, param="file", code="invalid_image")
@@ -36923,6 +36952,15 @@ def _provider_alias_model(engine_id: str, service_id: str | None, spec: Mapping[
     return model if model.startswith(provider.id + "/") else provider.id + "/" + model
 
 
+def _public_protocol_advice(error: BaseException) -> str | None:
+    """The description's own words for a refusal status. Operator-authored public copy, but it must not expose a
+    filesystem path."""
+    advice = error.advice if isinstance(error, ProtocolUpstreamError) else None
+    if advice and len(advice) <= 512 and not re.search(r"/\S|[A-Za-z]:[\\/]|\\\\", advice):
+        return advice
+    return None
+
+
 def _protocol_failure(error: ProtocolError) -> Response:
     # Internal diagnostics can hold filesystem paths or upstream error bodies.
     logging.getLogger("gateway.engine_protocol").warning("Engine protocol failure (%s): %s", error.code, type(error).__name__)
@@ -36936,9 +36974,7 @@ def _protocol_failure(error: ProtocolError) -> Response:
         seconds = client_errors.retry_after(next((v for k, v in error.headers.items() if str(k).lower() == "retry-after"), None))
         headers = {"retry-after": seconds} if seconds is not None else {}
         message = gateway_messages.GATEWAY_MESSAGES["protocol_upstream_refused"]
-        # Advice is operator-authored public copy, but must not expose a filesystem path.
-        if error.advice and len(error.advice) <= 512 and not re.search(r"/\S|[A-Za-z]:[\\/]|\\\\", error.advice):
-            message = error.advice
+        message = _public_protocol_advice(error) or message
     elif isinstance(error, TransportFailure) and error.kind == "timeout":
         status = 504
     elif isinstance(error, ProtocolValueRefused):

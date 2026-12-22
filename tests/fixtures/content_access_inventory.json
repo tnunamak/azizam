@@ -272,7 +272,7 @@
     {
       "path": "gateway/declared_operation_job.py",
       "function": "_complete",
-      "source_sha256": "461de5adfcb2aee581c0de0f1c65c49f2b7ff79846fca935cdbdfbd1dd0b6a43",
+      "source_sha256": "90321bb047dc07058da9ef4b596e2e2a0f2003477ce1cfcfdf2a4e1610580b48",
       "call": "append_event",
       "event": "'succeeded'",
       "access": "content:job:read"
@@ -418,7 +418,8 @@
     "read_preview_asset": "content:creation:read",
     "note_failure": "none",
     "problem_report": "own-account",
-    "availability": "operational"
+    "availability": "operational",
+    "declared_jobs": "none"
   },
   "mcp_tools": [
     {
@@ -3937,20 +3938,23 @@
     "waiting_for_gpu": "content:job:read"
   },
   "mcp_dispatch": {
-    "<module>": "fbc1eecc4a14f20543f0d8db5c3248a17f8f7d9cdef4d5e6fc43fc317a5049ac",
+    "<module>": "d13cc1ae993d98a8c2e6f7472c2a1693a05fe7a82fb2ba766f0c10832d8d91cf",
     "ImagePreview": "8f44951015df28c66372989c4069505718b02231b49826bf7a57cd16b7e67350",
-    "McpDeps": "debb2f28a8a7b1ddab1e245621d7fc17cf16c5112edf346247cbd706e34ecd7a",
+    "McpDeps": "0f8ebb9a91ad7a3a5d88bff7ec8319a73ab633f6adc13de51ccc0e4bf65964be",
     "McpJobProfile": "f472c2045b00112bb38d5489834312870b93f7bedfc064ca5361de0b5241e0f8",
     "McpRegistry": "11408d732b0e6dfc48065755bd363e67ea95a1236a6c83f0c2e53f3ea68148fb",
     "McpTarget": "42afb40adfc28ae672f14ffe3925163e2d23e686e00e32b0ff16202b9e649cb4",
-    "Tools": "037e79a6da639c82e0c223976beaba2bd55457f875a38e3a8f531b67db8e03e0",
+    "Tools": "9e3ef8a37b7a4e61a7a9382805a9526fde0b03c6f4ec3014f7029cb3193f8bc9",
     "__init__": "0a016fe90dfe9a244de7100c3cfb558d5f48d8ecc692a80bca3d35ed2eff2479",
     "_asset": "bdeb44dadbbd2f2bb8186cf7a2112a938431337c60f64edb4569e44c46e49f7e",
-    "_assets_from_response": "cf283156a090b1a96432eb757ba933193baa4661e69a480b818b7bf5b35ada20",
+    "_assets_from_response": "947c45c29f525cf19c33d3b53a2a633c97944bb5bdd39c510f0b72be8da4913e",
     "_availability": "cc2379ce25cd50a24606d5363d3e5492f47cfd7dea7da0aaddb133cb3502b246",
     "_await": "ac295b20abb13a30a95738b2b5cc098912182e0af6360d7d6b2bf1678b8acf40",
     "_bad_request": "a294e7977da5864ff89dd16e015edfcec2fa1d8e301de8da7bdd95120665f97a",
     "_catalog": "71ae813200fdc060939f2dba7acb9faa48c8f13abab0d60ece0dbeb2b2ad5dfe",
+    "_declared": "ce1e48e69a82ed44561571a256a8a0859187b00e174a8e5f1cf613c37ced4aac",
+    "_declared_detail": "49610749df272a9d8db12eaa32894effda0ae206e4330b800f4577dc8af5f25e",
+    "_declared_row": "75fc4b0574e016342e9f5de3679c9f20f33765f316513a0e0710449de91e99d2",
     "_decode_header_value": "34648136c6a4cdfc8071129770a4beb60738f3a5053d8f974c6ce18c4b605878",
     "_describe": "af79720854d4ec22352fd930a1d2804c4cddcf4249d3292c268ffb0ae86e9b4a",
     "_done": "758fcaf9dd5da692064f7d820b5e4bb15dc2efb3eb22d29e7ec2cd0a19c84f77",
@@ -3975,6 +3979,7 @@
     "_poll": "d6b52a11aa558272e6ebefab4d19cb34bb410dd980b4105ca59b6649c39c3036",
     "_quoted": "b5c1398422b4a8d3081e4f0d7620a28718369daca734207393de9e2fc1c0ae7d",
     "_reduced_image_preview": "3f8bc420807bb7bbef2f50d210ba20102ca3378cf96fffc48be4fc6b1d5b05e3",
+    "_run_declared": "e344587be04cdca7554108cd62ec86123cd348226039ca51248811f7fb19c079",
     "_run_tag": "1f71df421d5eaa633bd8a419568c6af9b2062f26a0ce6e11ee5cb44ccff04738",
     "_run_video_command": "218dd1eeadb774745cefcc04c1ea4319045d0dd8925ba71d371fb134566753e0",
     "_send": "1d51e900b2ff00a75fd18358817ca28a5dc65f85ca895299ffd9efed077b4f52",
@@ -3992,7 +3997,7 @@
     "base": "0d79c831f9739e2fffcef5e991fe1c26c61d0f9f70a6f446f46cadb7358bca8e",
     "bearer_challenge": "39a19c7740529da1df86cb38aad57a7e54ed8b3220ab24d7134c2f626a44e63c",
     "call_tool": "6dc8edf23de87c783e2b472d9003e975992712a48cd7f4f02c86c22c2637c2c8",
-    "capabilities": "c1cb1d864368e737a467658ad1ded099dbb77f725134799bfd36cad0623ee56b",
+    "capabilities": "e01a2ca84db951110f5490e5448084b088b860f4805ba92aebc09f1f676bfec0",
     "compile_mcp_registry": "afdc6227f343927ed13c155c995d55da5aa84a9bbfb3877a86bb37819f626f14",
     "dispatch": "53ccec55be40dacbb05313d7625f8cf06d11ed24f923ac934792f0cbdf3821d9",
     "grab": "f782fcf3c6b3d96936cf8e8f2d07790ece9e02280d6ce232b9b76753984267aa",
@@ -4006,9 +4011,9 @@
     "rank": "0b045bdafd1ab65458de7bd9f45a79a1c2fa18bd5cd8a8eeedb53a30d8d46f55",
     "register_mcp_routes": "23da16a0a1fe022c5b5a26fbedb7632bbdda4a5e628c25ca55b75dbb0682a019",
     "rename": "2f7b61af84cd091b444556c024ab01e678e568de109e6d232ae85dc7a3dd7cdc",
-    "resolve": "5f418b4c0ab7723b76e73d1c297931a4acda13f3eee99c74b417696e97989194",
+    "resolve": "ed9fea9ae0a471ae12133c83bfebca54e4302cd60465cdc631e03706797a9cb7",
     "rpc_error": "a23c4b9c67defee55675b673cded5661de031a6216b4231e661eef8f2c62e7a2",
-    "run": "1df9b4b04b482bf5aa68e78e75174b6024171661d1a83a4e55e58b4ebc613aa9",
+    "run": "d01910dc2941894efe0c0b499c286a5561ce04a6b87a4b355db40caf77f2bebf",
     "tool_result": "e1efa86a533c6754836ea6f5cf96ada46537d05b4e1fa96a599b7689573c38d9"
   }
 }
