@@ -86,6 +86,15 @@ def exception_text(exc_info: Any) -> str:
         return type(exc_info[1]).__name__
 
 
+def _trace_text(text: str) -> str:
+    """A traceback for the log: scrubbed whole, then cut in the middle. Its end names the exception and where it was raised."""
+    text = log_scrub.scrub(text, limit=1 << 30)
+    if len(text) <= LIMIT:
+        return text
+    head, tail = text[:LIMIT // 4], text[-(LIMIT - LIMIT // 4):]
+    return f"{head.rpartition(chr(10))[0] or head}\n  ...[middle cut]\n{tail.partition(chr(10))[2] or tail}"
+
+
 # -- records ----------------------------------------------------------------------------------------------------------
 
 
@@ -124,12 +133,12 @@ def clean(record: logging.LogRecord) -> logging.LogRecord:
             message = f"{record.name}: a log message that could not be formatted"
         record.msg, record.args = log_scrub.scrub(message, limit=LIMIT), None
     if record.exc_info:
-        record.exc_text = log_scrub.scrub(exception_text(record.exc_info), limit=LIMIT)
+        record.exc_text = _trace_text(exception_text(record.exc_info))
         record.exc_info = None
     elif record.exc_text:
-        record.exc_text = log_scrub.scrub(record.exc_text, limit=LIMIT)
+        record.exc_text = _trace_text(record.exc_text)
     if record.stack_info:
-        record.stack_info = log_scrub.scrub(record.stack_info, limit=LIMIT)
+        record.stack_info = _trace_text(record.stack_info)
     for key in [key for key in record.__dict__ if key not in _STANDARD]:
         value = record.__dict__[key]
         record.__dict__[key] = log_scrub.scrub(value, limit=LIMIT) if isinstance(value, (str, bytes, Mapping, list, tuple, set)) else value

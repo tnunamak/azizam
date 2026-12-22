@@ -154,3 +154,31 @@ def test_a_character_still_cut_when_the_stream_ends_is_written_as_the_replacemen
     stream.flush(final=True)
     inner.flush()
     assert inner.buffer.getvalue().decode("utf-8") == "caf�"
+
+
+def test_a_long_traceback_keeps_its_end_and_no_secret_at_the_cut():
+    """A request passes many layers, so its traceback is long; the exception and the line that raised it come last."""
+    def layer(depth: int) -> None:
+        if depth == 0:
+            raise KeyError("upstream text")
+        [layer, other_layer][depth % 2](depth - 1)
+
+    def other_layer(depth: int) -> None:
+        layer(depth - 1) if depth else layer(0)
+
+    secret = "sk-cut-in-the-middle-0123456789"
+    log_scrub.remember(secret, "test-long-traceback")
+    try:
+        try:
+            layer(80)
+        except KeyError as error:
+            record = logging.LogRecord("gateway.x", logging.ERROR, __file__, 1, "failed", (), (KeyError, error, error.__traceback__))
+        whole = log_egress.exception_text(record.exc_info)
+        text = log_egress.clean(record).exc_text
+        assert len(whole) > log_egress.LIMIT >= len(text) - len("\n  ...[middle cut]\n")
+        assert text.startswith("Traceback (most recent call last):") and "...[middle cut]" in text
+        assert text.endswith("KeyError") and 'raise KeyError("upstream text")' in text  # our own source line, not the text of the error
+        for at in range(log_egress.LIMIT // 4 - len(secret) - 2, log_egress.LIMIT // 4 + 2):
+            assert "cut-in-the-middle" not in log_egress._trace_text("x" * at + secret + "\ny" * log_egress.LIMIT)
+    finally:
+        log_scrub.forget("test-long-traceback")
