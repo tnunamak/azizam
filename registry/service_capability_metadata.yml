@@ -14,3 +14,7 @@ augmentation:
   capability: vision
   match_type: language
   input_modalities: [image]
+# A service is found by the capability it declares. An install whose service predates the declaration keeps
+# working: when no enabled, addressed service declares the capability, the id named here is used.
+undeclared_services:
+  realtime: realtime
