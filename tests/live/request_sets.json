@@ -55,5 +55,8 @@
     "images": {"feature": "image.generate", "steps": [
       {"method": "POST", "path": "/v1/images/generations", "stream": false,
        "json": {"model": "{{model}}", "prompt": "hi", "response_format": "b64_json"}}]}
+  },
+  "audio-separate": {
+    "observe": {"feature": "observe", "steps": [{"method": "GET", "path": "/v1/models", "stream": false}]}
   }
 }

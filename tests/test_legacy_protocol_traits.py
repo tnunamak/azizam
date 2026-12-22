@@ -20,6 +20,7 @@ def traits(doc):
 
 def test_shipped_traits_golden():
     assert {name: traits(doc) for name, doc in description.load_registry(description.REGISTRY_DIR).items()} == {
+        "audio-separate": ("", "", (), {}),
         "chunked-stt": ("chunked_transcription", "", (), {}),
         "gateway-compose": ("", "", (), {}),
         "http-multipart": ("multipart_post", "", (), {"service": "service", "path": "path", "map": "map"}),
