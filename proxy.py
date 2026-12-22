@@ -218,7 +218,7 @@ from gateway.admin_api import (
 from gateway.settings_api import create_settings_router, instance_settings, prompt_memory_settings
 from gateway import config_api
 from gateway.activity_api import create_activity_router
-from gateway import problem_reports
+from gateway import problem_reports, quarantine_alert
 from gateway import category_presets
 from gateway.category_api import create_category_router
 from gateway.setup_api import build_setup_api_router
@@ -15202,9 +15202,16 @@ async def _serve(app: FastAPI):
     status_endpoint.open_snapshot(_build_status_snapshot)
     status_endpoint.start_backend_samples(lambda: config)
 
+    # A store that came up empty because its file was damaged is told to the operator, not only to the log.
+    damage_alert_task = asyncio.create_task(quarantine_alert.report(
+        (path.parent for path in (ADMIN_STORE.path, media_jobs.DB_PATH, receipt_store.DB_PATH, responses_store.DB_PATH,
+                                  metrics_store.DB_PATH)), PROBLEM_REPORTS))
+
     async with _media_staging_maintenance(IMAGE_CACHE_DIR):
         yield
 
+    damage_alert_task.cancel()
+    await asyncio.gather(damage_alert_task, return_exceptions=True)
     await SUBSCRIPTIONS.close()
     await status_endpoint.stop_snapshot()
     await status_endpoint.stop_backend_samples()
