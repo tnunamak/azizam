@@ -29490,7 +29490,7 @@ class _WorkflowRunPort:
         service_id, record, protocol, _ = engine
         # The result files are kept for the person who asked, so the adapter is built over that person's asset store.
         owner = _asset_owner_key(ctx.caller) if ctx.caller is not None else None
-        assets = GatewayAssetStore(store=store_claimed_asset_bytes, path_for=asset_cache_path, owner=owner,
+        assets = GatewayAssetStore(store=store_asset_bytes, path_for=asset_cache_path, owner=owner,
                                    origin=workflow_run.asset_origin(ctx.pin.contract, ctx.request_id))
         adapter = reviewed_adapters.adapter_for_backend(record, next(iter(protocol.serves), ""), assets=assets)
 
@@ -29817,7 +29817,7 @@ def _graph_runner_host() -> node_graph_runner.GraphHost:
         origin = workflow_run.asset_origin(ctx.pin.contract, ctx.request_id)
         built = reviewed_adapters.adapter_for_backend(
             record, next(iter(protocol.serves), ""),
-            assets=GatewayAssetStore(store=store_claimed_asset_bytes, path_for=asset_cache_path, owner=owner,
+            assets=GatewayAssetStore(store=store_asset_bytes, path_for=asset_cache_path, owner=owner,
                                      origin={**origin, "sources": [dict(item) for item in sources]} if sources else origin))
         embed = getattr(built, "embed_workflow_with", None)
         if embed is not None:       # the output carries the graph that made it, as the first-party routes' outputs do
@@ -37200,7 +37200,7 @@ async def _try_protocol_request(request, auth_context, op, *, body=None, receipt
     if admission is not None:
         return await run_receipt_write(media_ingestion.finish_response, receipt, admission) if owns_receipt else admission
     _begin_media_delivery(auth_context, receipt)
-    store = GatewayAssetStore(store=store_claimed_asset_bytes, path_for=asset_cache_path, owner=_asset_owner_key(auth_context))
+    store = GatewayAssetStore(store=store_asset_bytes, path_for=asset_cache_path, owner=_asset_owner_key(auth_context))
     lease = None
     try:
         runtime = await asyncio.to_thread(
