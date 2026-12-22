@@ -28,7 +28,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 
 # One budget covers private copying, verification and SQLite backup retries.
-BACKUP_TIMEOUT_SECONDS = 5.0
+# Long enough for a busy disk: a refusal here stops a rollback. It only bounds a copy that never ends.
+BACKUP_TIMEOUT_SECONDS = 30.0
 
 # The commit that taught the job store's readers tombstones (JobService.delete: a deleted job is hidden from every
 # workflow read and listing, and reaped after its window). A rollback target that contains it hides a deleted job from
@@ -158,6 +159,7 @@ def inspect_store(store: str, *, reads_tombstones: bool = False) -> tuple[int, d
 
             with closing(sqlite3.connect(uri, uri=True, timeout=0)) as reader:
                 with closing(sqlite3.connect(str(snapshot))) as writer:
+                    writer.execute("PRAGMA synchronous=OFF")  # the snapshot is read once and deleted: no flush to disk
                     reader.backup(writer, pages=128, progress=check_deadline, sleep=0.01)
             require_no_hot_journal(source)
             if copied_wal_before is not None:
