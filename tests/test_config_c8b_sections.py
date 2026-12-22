@@ -90,7 +90,9 @@ def test_the_legacy_import_gives_each_section_its_startup_block(tmp_path, name, 
     startup = raw_config("tracked")[name]
     assert not_owned <= set(startup)
     owned = {key: value for key, value in effective[name].items() if key != "aliases"}
-    assert owned == {key: value for key, value in startup.items() if key not in not_owned | {"aliases"}}
+    # Release keys that no startup block ever held keep their release values.
+    since = {key: _release(name)[key] for key in ("max_shots", "max_state_ledger_chars") if key in _release(name)}
+    assert owned == {**since, **{key: value for key, value in startup.items() if key not in not_owned | {"aliases"}}}
     # The older exact names stay served beside the ones folded from model_aliases (stable_aliases.fold_workflow_aliases).
     assert {**effective[name]["aliases"], **startup["aliases"]} == effective[name]["aliases"]
 

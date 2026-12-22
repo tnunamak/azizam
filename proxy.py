@@ -1482,6 +1482,14 @@ def _video_allow_untracked_ids() -> bool:
     return bool(_videos().get("allow_untracked_ids", False))
 
 
+def _video_max_shots() -> int:
+    return int(_videos().get("max_shots", 12))
+
+
+def _video_max_state_ledger_chars() -> int:
+    return int(_videos().get("max_state_ledger_chars", 8000))
+
+
 def _video_chain_segment_seconds() -> float:
     return float(_videos().get("chain_segment_seconds", 8))
 
@@ -13491,10 +13499,6 @@ async def _proxy_graph_video_create(
 # the persisted record work as for any other video. A failure fails the whole
 # job; the error names the segment that failed and how many were finished.
 
-_CHAIN_MAX_SHOTS = 12
-_CHAIN_MAX_TEXT = 8000
-
-
 def _chain_workflow_for(requested_model: Any) -> tuple[str | None, dict | None]:
     """Return (name, cfg) of the chain workflow a model name leads to, if any.
 
@@ -13635,9 +13639,9 @@ def _parse_chain_options(body: Mapping[str, Any], engine: video_extend.ChainEngi
     options: dict[str, Any] = {}
     ledger = block.get("state_ledger")
     if ledger is not None:
-        if not isinstance(ledger, str) or len(ledger) > _CHAIN_MAX_TEXT:
+        if not isinstance(ledger, str) or len(ledger) > _video_max_state_ledger_chars():
             raise video_extend.PlanError(
-                f"state_ledger must be text of at most {_CHAIN_MAX_TEXT} characters",
+                f"state_ledger must be text of at most {_video_max_state_ledger_chars()} characters",
                 code="invalid_value", param="state_ledger",
             )
         options["state_ledger"] = ledger
@@ -13668,9 +13672,9 @@ def _parse_chain_shots(body: Mapping[str, Any], *, default_seconds: float, min_s
         value = default_seconds if seconds is None else _chain_number(
             seconds, param="seconds", minimum=min_seconds)
         return [(prompt.strip(), value)]
-    if not isinstance(shots, list) or not shots or len(shots) > _CHAIN_MAX_SHOTS:
+    if not isinstance(shots, list) or not shots or len(shots) > _video_max_shots():
         raise video_extend.PlanError(
-            f"shots must be a list of 1 to {_CHAIN_MAX_SHOTS} {{prompt, seconds}} objects",
+            f"shots must be a list of 1 to {_video_max_shots()} {{prompt, seconds}} objects",
             code="invalid_shots", param="shots")
     out: list[tuple[str, float]] = []
     for index, shot in enumerate(shots):

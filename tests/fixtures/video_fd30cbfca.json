@@ -12,7 +12,9 @@
     "_submit_video_chain": "ecc019fa2fca6098d18be2e60928a2a5b84e9df8679d2a1e45a21a443b77ff76",
     "_video_workflow_table": "c52cd013684452c264332e13efaf5ad45e3abf87dc331c4936b59df8cdb2cd8e",
     "model_compatibility_error": "839573be84f80b51050bdb7c9577cdcaef9352b5772f4f52a6aad6aa1bfe5602",
-    "proxy_graph_video_create": "92253e7f0605131fb5411d78e23d18ab184adf00cc17bd74d883012494ce48d0"
+    "proxy_graph_video_create": "92253e7f0605131fb5411d78e23d18ab184adf00cc17bd74d883012494ce48d0",
+    "_parse_chain_options": "7816f65a5aecba3cacc7e3fc90051fcf6b8879bf92874a199e32b6daca574298",
+    "_parse_chain_shots": "f51aae326fd7f889f640b7145834b40212265bc25860a0d4d22a2b05c3089659"
   },
   "grid_sha256": "27ff3458d1c3f59aac16698c5d434f70c250656b1a35052d79393ba5338b1d98",
   "proxy_blob": "24dc7738957c8e5aa8f2c160a74c076f3e19c6ab",
@@ -99,8 +101,6 @@
     "_operator_service_availability_overrides": "e6139058fa604671dae83dd4bfb779fb1d87f271cfb8f15ffbb479572264d41a",
     "_optional_int_config": "e0a3b6b21ef08daa564b6a9df4780754339536d3b65a734dea81998cd2c409d4",
     "_parse_asset_id": "dea33f48bcfec8f7cba391349b214fb7ca5064a7ccb3f0a2d2debfc67738c803",
-    "_parse_chain_options": "7816f65a5aecba3cacc7e3fc90051fcf6b8879bf92874a199e32b6daca574298",
-    "_parse_chain_shots": "f51aae326fd7f889f640b7145834b40212265bc25860a0d4d22a2b05c3089659",
     "_persist_video_record": "b02b19964a924bb7223d96d2f904dadbf3c024f8bd6ded6995f6065c1b6b4de3",
     "_prompt_id_from_video_id": "41395a8edd356d0d741ad2353937b1db7217d2032ab6a7cc4a78ffeca2c11b7b",
     "_read_asset_metadata": "bc88f1564b488f897854b02579d6e325972fa28e87ab71040c37d374e9366849",
