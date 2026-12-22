@@ -1391,6 +1391,36 @@ def test_declared_switch_and_load_reach_local_forward_before_request():
     _run(scenario())
 
 
+def test_a_declared_load_waits_for_running_requests_as_long_as_the_owner_set():
+    from gateway import lifecycle_drivers
+
+    svc = {
+        "connection": {"address": "http://127.0.0.1:18091"},
+        "offerings": [{"id": "target", "selection": {"mode": "request_field", "implicit_load": False}}],
+        "residency": {"load": {"op": "load"}},
+    }
+    fake_driver = MagicMock()
+    fake_driver._SWAPPABLE = False
+    fake_driver.ensure_ready = AsyncMock(return_value=True)
+    fake_runtime = MagicMock()
+    fake_runtime.load = AsyncMock(return_value=True)
+    drain = MagicMock()
+    drain.clear_for_swap = AsyncMock()
+    activation = proxy.LocalModelActivation(backend="fixture-load", model="target")
+
+    async def scenario():
+        with patch.dict(proxy.config["backends"], {"fixture-load": svc}), \
+             patch.object(lifecycle_drivers, "_external_driver", fake_driver), \
+             patch("gateway.engine_control.EngineControlRuntime", return_value=fake_runtime), \
+             patch.object(proxy, "_swap_drain", drain), \
+             patch.object(proxy, "_swap_drain_settings", return_value=proxy.SwapDrainSettings(enabled=False, timeout_s=77)):
+            ready, _lease = await proxy._ensure_target_leased("fixture-load", activation)
+            assert ready
+            drain.clear_for_swap.assert_awaited_once_with("fixture-load", proxy.SwapDrainSettings(enabled=True, timeout_s=77))
+
+    _run(scenario())
+
+
 def test_offering_identity_survives_legacy_upstream_activation_name():
     from gateway import lifecycle_drivers
 

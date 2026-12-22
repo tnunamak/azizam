@@ -2516,9 +2516,8 @@ async def _ensure_target(
                 leased = False
                 try:
                     async with _admission_lock(backend):
-                        await _swap_drain.clear_for_swap(
-                            backend, SwapDrainSettings(enabled=True, timeout_s=30)
-                        )
+                        # A load always waits for running requests, for as long as the owner's setting allows.
+                        await _swap_drain.clear_for_swap(backend, replace(_swap_drain_settings(), enabled=True))
                         if not await runtime.load():
                             return False, None
                         lease = _swap_drain.lease(
