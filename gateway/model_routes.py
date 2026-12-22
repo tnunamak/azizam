@@ -284,7 +284,7 @@ def carries_route_state(body: Any) -> bool:
 async def dispatch_routes(*, snapshot, target, request, body, surface, identity,
                           fresh_identity, admission, prepare_body, subscriptions,
                           runtime, ledger_path, admin_db_path=None, local_executor=None,
-                          deadline=None, available=None):
+                          deadline=None, available=None, backup=False):
     """One request owner, one ordered pass, one deadline, no speculative sends.
 
     Callbacks supply the ingress's existing authentication, admission,
@@ -430,7 +430,8 @@ async def dispatch_routes(*, snapshot, target, request, body, surface, identity,
                 service = snapshot.services[edge.service_id]
                 connection_id = step.connection_id
                 paid = step.provider_id is not None
-                escalation = step.paid_fallback
+                # After another model of the caller's list failed, a paid step is a fallback even when it is this chain's first.
+                escalation = step.paid_fallback or (backup and paid)
                 started = clock()
                 fact = {"route_id": edge.id, "outcome": "skipped", "elapsed_ms": 0}
                 attempts.append(fact)

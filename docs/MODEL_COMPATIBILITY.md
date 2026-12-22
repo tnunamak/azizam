@@ -55,6 +55,39 @@ category heuristics below only decide which OpenAI names are *wrong* for an
 endpoint (400); they no longer choose targets for names that `model_aliases`
 covers.
 
+### Backup models: a chat name with a list
+
+A chat name may point to a list of two to six models. Azizam asks the first; when it cannot answer, it asks the next.
+The owner makes the list under **Backup models** on the Models page, or in the settings:
+
+```yaml
+model_aliases:
+  chat:
+    stable:
+      assistant:
+        - current
+        - model: claude-sonnet-5-6
+          max_plan_use_percent: 80
+        - model: gpt-6-luna
+          reasoning_effort: max
+```
+
+- Every chat API takes the name: Chat Completions, Completions, Responses, Messages and Ollama, streamed or not.
+- It moves on when a model is off, unreachable, busy, out of allowance or fails before its first word. It does not when
+  the request is wrong, the caller may not use the first model, or part of an answer was already sent. The caller gets
+  one model's answer. The conversation itself goes to every model that is tried, and each try can use an allowance.
+- Each model is used under the caller's own access plan. A model the caller may not use is passed over. A paid provider
+  after the first model also needs "paid fallback" in the access plan.
+- `max_plan_use_percent` passes over a connected plan once more than that share of any of its limits is used. It
+  reads the last known use: a brake, not a hard cap.
+- `reasoning_effort` is the effort for that model; the app's own effort is used where it is absent.
+- The reply's `model` and the header `x-azizam-model` say who answered; `x-azizam-fallback` says why the others did not.
+  When nobody answers, the caller gets the first model's error with the shortest `Retry-After`.
+- An app that asks for one of the models by its own name never moves to another.
+- Turn off an app's own fallback or retry list when it uses such a name, or every retry walks the list again.
+
+Design and reasons: `docs/design/MODEL_FALLBACKS.md`.
+
 ### An alias and the model behind it
 
 An alias is a name that points at a model (`fast` -> `default-fast`, `decide`
