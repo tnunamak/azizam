@@ -1,0 +1,262 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { ArrowDown, ArrowUp, X } from "lucide-react";
+import { useViewer } from "@/components/shell/session";
+import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { CopyButton } from "@/components/ui/copy-button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Field } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { OverflowMenu, OverflowMenuItem, OverflowMenuSeparator } from "@/components/ui/overflow-menu";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { adminFetch } from "@/lib/api";
+import { safeModelId } from "@/lib/model-name";
+import type { CatalogRow } from "@/lib/product-api";
+import { preferredTerms } from "@/lib/terms";
+import { choices, efforts, errorCopy, isConflict, listsFrom, nameIssue, pointer, prefix, saveBody, sectionPath, validPercent, type BackupList, type Section, type Step } from "./backup-models-data";
+
+type Props = { rows: CatalogRow[]; onSaved: () => void | Promise<unknown> };
+type Draft = { name: string; editing: boolean; steps: Step[] };
+const effortLabels: Record<string, string> = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Maximum" };
+function stepWords({ model, effort, percent }: Step): string {
+  const set = [effort && `effort ${(effortLabels[effort] ?? effort).toLowerCase()}`, percent && `stops at ${percent}%`].filter(Boolean);
+  return safeModelId(model) + (set.length ? ` (${set.join(", ")})` : "");
+}
+const order = (list: BackupList) => list.steps.map(stepWords).join(" → ");
+
+function price(row: CatalogRow): string {
+  if (row.cost.kind === "included") return row.cost.plan_label ? `Included in the ${row.cost.plan_label} subscription` : "Included in a subscription";
+  if (row.cost.kind === "paid") {
+    const amount = row.cost.price;
+    if (typeof amount === "string" && amount.trim()) return amount;
+    if (typeof amount === "number" && Number.isFinite(amount)) return `Paid · ${amount}`;
+    return "Paid · price not recorded";
+  }
+  if (row.locality === "local") return preferredTerms.localPricing;
+  return row.cost.kind === "free" ? "No provider charge" : "Cost not recorded";
+}
+
+export function BackupModels(props: Props) {
+  const viewer = useViewer();
+  return viewer?.role === "owner" || viewer?.role === "superadmin" ? <OwnerBackupModels {...props} /> : null;
+}
+
+function OwnerBackupModels({ rows, onSaved }: Props) {
+  const [snapshot, setSnapshot] = useState<Section | null>(null);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [search, setSearch] = useState("");
+  const [removing, setRemoving] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [changed, setChanged] = useState(false);
+  const pending = useRef(false);
+  const createButton = useRef<HTMLButtonElement>(null);
+  const lists = snapshot ? listsFrom(snapshot) : [];
+  const models = new Map(rows.map((row) => [row.id, row]));
+  const find = (name: string) => lists.find((list) => list.name === name);
+  const savedDraft = draft?.editing ? find(draft.name) : undefined;
+  const removingList = removing ? find(removing) : undefined;
+  const problem = draft && nameIssue(draft.name, rows, lists, draft.editing);
+  const canSave = !!draft && !problem && (!draft.editing || !!savedDraft)
+    && draft.steps.length >= 2 && draft.steps.length <= 6 && draft.steps.every((step) => validPercent(step.percent));
+
+  useEffect(() => {
+    let active = true;
+    adminFetch<Section>(sectionPath).then((value) => { if (active) setSnapshot(value); })
+      .catch((failure: unknown) => { if (active) setError(errorCopy(failure, "Could not load backup models.")); });
+    return () => { active = false; };
+  }, []);
+
+  async function read() {
+    try {
+      setSnapshot(await adminFetch<Section>(sectionPath));
+    } catch {
+      setSnapshot(null);
+      setError((message) => message || "Could not load backup models.");
+    }
+  }
+
+  function clear() {
+    setError(""); setNotice(""); setChanged(false);
+  }
+
+  function start(list?: BackupList) {
+    clear(); setSearch("");
+    setDraft(list ? { name: list.name, editing: true, steps: list.steps } : { name: "", editing: false, steps: [] });
+  }
+
+  function updateSteps(steps: Step[]) { setDraft((value) => value && { ...value, steps }); }
+
+  async function write(mode: "save" | "remove") {
+    if (pending.current || !snapshot) return;
+    const name = mode === "save" ? draft?.name : removing;
+    if (!name || (mode === "save" ? !canSave || !draft : !removingList?.removable)) return;
+    pending.current = true; setBusy(true); clear();
+    try {
+      if (mode === "save" && draft) {
+        await adminFetch(`${prefix}/changes`, { method: "PATCH", body: saveBody(snapshot.revision, name, draft.steps) });
+        setDraft(null);
+      } else {
+        await adminFetch(`${sectionPath}/entries?${new URLSearchParams({ pointer: pointer(name) })}`, {
+          method: "DELETE", headers: { "If-Match": `"${snapshot.revision}"` },
+        });
+      }
+      setNotice(mode === "save" ? `Saved. Apps can now ask for ${name}.` : `Removed ${name}.`);
+      await Promise.all([read(), Promise.resolve().then(onSaved).catch(() => {})]);
+    } catch (failure) {
+      if (isConflict(failure)) {
+        setChanged(true);
+        setError(mode === "save"
+          ? "Someone changed this at the same time. Your list is kept. Check it and save again."
+          : "Someone changed this at the same time. Check the current list before removing it.");
+        await read();
+      } else {
+        setError(errorCopy(failure, mode === "save" ? "Could not save the list." : "Could not remove the list."));
+      }
+      if (mode === "remove") throw failure;
+    } finally {
+      pending.current = false; setBusy(false);
+    }
+  }
+
+  let localSeen = false;
+  const destinations = new Set<string>();
+  for (const step of draft?.steps ?? []) {
+    const row = models.get(step.model);
+    if (row?.locality === "local") localSeen = true;
+    if (localSeen && row?.locality === "remote") destinations.add(row.cost.plan_label ?? row.engine_label ?? row.provider ?? "another provider");
+  }
+  const options = draft ? choices(rows, lists, draft.steps, search) : [];
+
+  return <section aria-label="Backup models" className="rounded-panel border-border space-y-3 border p-4">
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h2 className="text-body font-semibold">Backup models</h2>
+        <p className="text-meta text-muted-foreground">Give a name to a list of chat models. When the first cannot answer, the next one does.</p>
+      </div>
+      <Button ref={createButton} size="sm" variant="secondary" disabled={!snapshot || busy} onClick={() => start()}>Make a list</Button>
+    </div>
+    {!snapshot && !error && <p role="status" className="text-meta">Loading backup models…</p>}
+    {!draft && !removing && error && <p role="alert" className="text-meta">{error}</p>}
+    {!snapshot && error && !draft && !removing && <Button size="sm" onClick={() => { setError(""); void read(); }}>Try again</Button>}
+    {notice && <p role="status" className="text-meta">{notice}</p>}
+    {lists.length > 0 && <ul className="divide-border divide-y">{lists.map((list) =>
+      <li key={list.name} className="flex items-center justify-between gap-3 py-2">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <span className="break-all font-mono text-body">{list.name}</span>
+            <CopyButton value={list.name} variant="ghost" aria-label={`Copy model name ${list.name}`} />
+          </div>
+          <p className="break-words text-meta text-muted-foreground">{order(list)}</p>
+        </div>
+        <OverflowMenu label={`Actions for ${list.name}`}>
+          <OverflowMenuItem disabled={busy} onSelect={() => start(list)}>Edit</OverflowMenuItem>
+          {list.removable && <>
+            <OverflowMenuSeparator />
+            <OverflowMenuItem danger disabled={busy} onSelect={() => { clear(); setRemoving(list.name); }}>Remove</OverflowMenuItem>
+          </>}
+        </OverflowMenu>
+      </li>,
+    )}</ul>}
+    <Dialog open={!!draft} onOpenChange={(open) => { if (!open && !pending.current) setDraft(null); }}>
+      {draft && <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-xl" showCloseButton={!busy}
+        onCloseAutoFocus={(event) => { event.preventDefault(); createButton.current?.focus(); }}>
+        <DialogHeader>
+          <DialogTitle>{draft.editing ? "Edit backup models" : "Make a list"}</DialogTitle>
+          <DialogDescription>Apps ask for the name you choose. Models are tried in the order below.</DialogDescription>
+        </DialogHeader>
+        <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); void write("save"); }}>
+          <Field label="Name apps will use" error={draft.name ? problem : undefined}>
+            <Input value={draft.name} readOnly={draft.editing} disabled={busy} maxLength={64} autoCapitalize="none" spellCheck={false}
+              onChange={(event) => setDraft({ ...draft, name: event.target.value })} />
+          </Field>
+          <fieldset className="space-y-2" disabled={busy}>
+            <legend className="mb-2 text-body font-medium">Ask in this order</legend>
+            <ol className="space-y-2">{draft.steps.map((step, index) => {
+              const row = models.get(step.model);
+              const label = safeModelId(step.model);
+              const replace = (next: Partial<Step>) => updateSteps(draft.steps.map((item, at) => at === index ? { ...item, ...next } : item));
+              const move = (to: number) => {
+                const next = [...draft.steps];
+                next.splice(index, 1); next.splice(to, 0, step); updateSteps(next);
+              };
+              // A saved list may ask one model twice, each time with another effort.
+              const turn = draft.steps.slice(0, index).filter((item) => item.model === step.model).length;
+              return <li key={`${step.model} ${turn}`} className="rounded-control border-border space-y-2 border p-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0 grow text-body">
+                    <span className="text-muted-foreground">{index + 1}. </span>
+                    <span className="break-all font-mono">{label}</span>
+                    {!row && <span className="text-meta text-muted-foreground"> · not available now</span>}
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <Button type="button" size="sm" variant="ghost" disabled={index === 0} aria-label={`Move ${label} up`} onClick={() => move(index - 1)}><ArrowUp aria-hidden size={16} /></Button>
+                    <Button type="button" size="sm" variant="ghost" disabled={index === draft.steps.length - 1} aria-label={`Move ${label} down`} onClick={() => move(index + 1)}><ArrowDown aria-hidden size={16} /></Button>
+                    <Button type="button" size="sm" variant="ghost" aria-label={`Remove ${label}`} onClick={() => updateSteps(draft.steps.filter((_, at) => at !== index))}><X aria-hidden size={16} /></Button>
+                  </div>
+                </div>
+                <details>
+                  <summary className="cursor-pointer text-meta">Options<span className="sr-only"> for {label}</span></summary>
+                  <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                    <div className="space-y-1">
+                      <p className="text-meta">Effort</p>
+                      <Select value={step.effort || "app"} disabled={busy} onValueChange={(value) => replace({ effort: value === "app" ? "" : value })}>
+                        <SelectTrigger aria-label={`Effort for ${label}`}><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="app">The app&apos;s choice</SelectItem>
+                          {[...new Set([...efforts, step.effort])].filter(Boolean).map((option) => <SelectItem key={option} value={option}>{effortLabels[option] ?? option}</SelectItem>)}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    {row?.cost.kind === "included" && <Field label="Stop at" help="Skip this model once this much of the subscription is used."
+                      error={validPercent(step.percent) ? undefined : "Enter a percent from 1 to 100."}>
+                      <Input type="number" min={1} max={100} step="any" placeholder="Percent" value={step.percent} onChange={(event) => replace({ percent: event.target.value })} />
+                    </Field>}
+                  </div>
+                </details>
+              </li>;
+            })}</ol>
+            {draft.steps.length === 6 ? <p className="text-meta text-muted-foreground">Six models is the most.</p> : <>
+              <Field label="Add a model"><Input type="search" placeholder="Search chat models" value={search} onChange={(event) => setSearch(event.target.value)} /></Field>
+              {options.length ? <ul aria-label="Chat models" className="max-h-40 space-y-1 overflow-y-auto">
+                {options.map((row) => <li key={row.id}>
+                  <Button type="button" size="sm" variant="ghost" className="h-auto w-full flex-col items-start whitespace-normal py-1.5 text-left"
+                    aria-label={`Add ${row.id}`} onClick={() => {
+                      updateSteps([...draft.steps, { model: row.id, effort: "", percent: "" }]); setSearch("");
+                    }}>
+                    <span className="break-all font-mono">{row.id}</span>
+                    <span className="text-meta text-muted-foreground">
+                      {row.locality === "local" ? "On your equipment" : row.engine_label ?? row.provider ?? "Provider not specified"} · {price(row)}
+                    </span>
+                  </Button>
+                </li>)}
+              </ul> : <p className="text-meta text-muted-foreground">No matching chat models.</p>}
+            </>}
+          </fieldset>
+          {destinations.size > 0 && <p className="text-meta text-muted-foreground">When a model on your equipment cannot answer, the conversation goes to {Array.from(destinations).join(" or ")}.</p>}
+          {error && <p role="alert" className="text-meta">{error}</p>}
+          {changed && savedDraft && <p className="text-meta">Saved now: {order(savedDraft)}</p>}
+          {draft.editing && snapshot && !savedDraft && <p className="text-meta">This name is no longer saved. Your draft is still here.</p>}
+          {!snapshot && <Button type="button" size="sm" disabled={busy} onClick={() => void read()}>Read current lists</Button>}
+          <DialogFooter>
+            <Button type="button" variant="ghost" disabled={busy} onClick={() => setDraft(null)}>Cancel</Button>
+            <Button type="submit" disabled={!snapshot || !canSave || busy}>Save</Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>}
+    </Dialog>
+    <ConfirmDialog open={!!removing} onOpenChange={(open) => { if (!open) { setRemoving(null); setError(""); } }}
+      title={`Remove ${removing ?? ""}?`} confirmLabel="Remove" confirmDisabled={!removingList?.removable}
+      fallbackFocus={() => [createButton.current]}
+      description={<>
+        Apps that ask for it will get an error.
+        {error && <span role="alert" className="mt-2 block">{error}</span>}
+        {changed && removingList && <span className="mt-2 block">Saved now: {order(removingList)}</span>}
+        {!snapshot && <Button type="button" size="sm" onClick={() => void read()}>Read current lists</Button>}
+      </>}
+      onConfirm={() => write("remove")} />
+  </section>;
+}

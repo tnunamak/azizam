@@ -197,12 +197,13 @@ def test_authenticated_chat_auth_runs_before_body_and_is_reused(monkeypatch):
         order.append("body")
         return {"type": "http.request", "body": b'{"model":"unknown-test","messages":[]}', "more_body": False}
 
-    handler = AsyncMock(return_value=proxy.Response(status_code=200))
+    admission = Mock(return_value=proxy.Response(status_code=200))
     monkeypatch.setattr(proxy, "authenticate_runtime_request", authenticate)
     monkeypatch.setattr(proxy, "resolve_stable_alias", lambda *args: None)
-    monkeypatch.setattr(proxy, "_handle_openai_litellm_request_once", handler)
+    monkeypatch.setattr(proxy, "_azizam_policy_decision", lambda *args, **kwargs: None)
+    monkeypatch.setattr(proxy, "_model_dispatch_admission_response", admission)
     request = Request(_scope(), receive)
     response = asyncio.run(proxy._handle_openai_litellm_request(request, "/v1/chat/completions"))
     assert response.status_code == 200
     assert order == ["auth", "body"]
-    assert handler.call_args.kwargs["route_auth"] is route_auth
+    assert admission.call_args.args[0] is route_auth.auth_context

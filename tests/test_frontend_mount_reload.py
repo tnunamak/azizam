@@ -9,6 +9,7 @@ Builtin rows win every collision, whatever the order of the records.
 from __future__ import annotations
 
 import asyncio
+import inspect
 
 import pytest
 from fastapi import FastAPI, Request
@@ -72,7 +73,7 @@ def test_a_row_that_collides_with_post_chat_completions_is_skipped_and_the_other
 
     chat = [route for route in mounts.app.routes
             if getattr(route, "path", "") == "/v1/chat/completions" and "POST" in route.methods]
-    assert [route.endpoint for route in chat] == [proxy.chat_completions]
+    assert [inspect.unwrap(route.endpoint) for route in chat] == [proxy.chat_completions]
     assert any(getattr(route, "path", "") == "/acme/api/version" for route in mounts.app.routes)
     [error] = _broken(mounts)["acme"]
     assert "POST /v1/chat/completions" in error["message"]

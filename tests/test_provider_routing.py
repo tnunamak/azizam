@@ -108,63 +108,6 @@ class ProviderRoutingTests(unittest.TestCase):
         with patch.object(proxy, "config", aliases):
             self.assertIsNone(proxy.resolve_stable_alias("chat", "openrouter/openai/gpt-4.1-mini"))
 
-    def test_alias_paid_fallback_is_explicit_and_marked(self) -> None:
-        body = {"model": "assistant", "messages": [{"role": "user", "content": "hi"}]}
-        request = _request(body)
-        alias_config = {
-            "backends": {
-                "local": {"host": "127.0.0.1", "port": 18123, "enabled": True},
-                "openrouter": {"enabled": True, "provider_type": "paid-remote"},
-            },
-            "model_aliases": {"chat": {
-                "stable": {"assistant": ["free", "paid"]},
-                "engines": {
-                    "free": {"service": "local", "model": "local-test"},
-                    "paid": {"service": "openrouter", "model": "openai/gpt-4.1-mini"},
-                },
-            }},
-        }
-        handler = AsyncMock(side_effect=[proxy.Response(status_code=503), proxy.Response(status_code=200)])
-        with patch.object(proxy, "config", alias_config), patch.object(proxy, "_handle_openai_litellm_request_once", handler):
-            response = asyncio.run(proxy._handle_openai_litellm_request(request, "/v1/chat/completions"))
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.headers["x-azizam-fallback"], "free->paid (http_503)")
-        self.assertEqual(handler.await_count, 2)
-        self.assertEqual(handler.call_args.kwargs["model_override"], "openrouter/openai/gpt-4.1-mini")
-        self.assertTrue(request.state.paid_provider_fallback)
-
-    def test_skipped_primary_chat_alias_is_explicit_without_remaining_fallbacks(self) -> None:
-        body = {"model": "assistant", "messages": [{"role": "user", "content": "hi"}]}
-        request = _request(body)
-        alias_config = {
-            "backends": {
-                "local": {"enabled": False},
-                "fallback": {"host": "127.0.0.1", "port": 18124, "enabled": True},
-            },
-            "model_aliases": {"chat": {
-                "stable": {"assistant": ["free", "paid"]},
-                "engines": {
-                    "free": {"service": "local", "model": "local-test"},
-                    "paid": {"service": "fallback", "model": "paid-test"},
-                },
-            }},
-        }
-        handler = AsyncMock(return_value=proxy.Response(status_code=200))
-        with patch.object(proxy, "config", alias_config), patch.object(proxy, "_handle_openai_litellm_request_once", handler):
-            response = asyncio.run(proxy._handle_openai_litellm_request(request, "/v1/chat/completions"))
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.headers["x-azizam-fallback"], "free->paid (not_deployed)")
-        self.assertEqual(getattr(request.state, "gateway_fallback_reasons"), ["free->paid (not_deployed)"])
-        self.assertEqual(handler.await_count, 1)
-
-    def test_no_alias_never_attempts_paid_fallback(self) -> None:
-        request = _request({"model": "local-test", "messages": []})
-        handler = AsyncMock(return_value=proxy.Response(status_code=503))
-        with patch.object(proxy, "config", {"model_aliases": {}}), patch.object(proxy, "_handle_openai_litellm_request_once", handler):
-            response = asyncio.run(proxy._handle_openai_litellm_request(request, "/v1/chat/completions"))
-        self.assertEqual(response.status_code, 503)
-        self.assertEqual(handler.await_count, 1)
-
     def test_known_chat_alias_with_no_deployed_candidate_is_503(self) -> None:
         request = _request({"model": "assistant", "messages": []})
         alias_config = {
@@ -175,33 +118,9 @@ class ProviderRoutingTests(unittest.TestCase):
             }},
         }
         with patch.object(proxy, "config", alias_config):
-            response = asyncio.run(proxy._handle_openai_litellm_request_once(request, "/v1/chat/completions"))
-        self.assertEqual(response.status_code, 503)
-        self.assertEqual(json.loads(response.body)["error"]["code"], "model_not_deployed")
-
-    def test_failed_chat_fallback_attempt_reports_actual_substitution(self) -> None:
-        body = {"model": "assistant", "messages": [{"role": "user", "content": "hi"}]}
-        request = _request(body)
-        alias_config = {
-            "backends": {
-                "local": {"host": "127.0.0.1", "port": 18123, "enabled": True},
-                "fallback": {"host": "127.0.0.1", "port": 18124, "enabled": True},
-            },
-            "model_aliases": {"chat": {
-                "stable": {"assistant": ["free", "paid"]},
-                "engines": {
-                    "free": {"service": "local", "model": "local-test"},
-                    "paid": {"service": "fallback", "model": "paid-test"},
-                },
-            }},
-        }
-        handler = AsyncMock(side_effect=[proxy.Response(status_code=503), proxy.Response(status_code=503)])
-        with patch.object(proxy, "config", alias_config), patch.object(proxy, "_handle_openai_litellm_request_once", handler):
             response = asyncio.run(proxy._handle_openai_litellm_request(request, "/v1/chat/completions"))
         self.assertEqual(response.status_code, 503)
-        self.assertEqual(response.headers["x-azizam-fallback"], "free->paid (http_503)")
-        self.assertEqual(getattr(request.state, "gateway_fallback_reasons"), ["free->paid (http_503)"])
-        self.assertEqual(handler.await_count, 2)
+        self.assertEqual(json.loads(response.body)["error"]["code"], "model_not_deployed")
 
     def setUp(self) -> None:
         self.client = TestClient(proxy.app)
@@ -253,6 +172,21 @@ class ProviderRoutingTests(unittest.TestCase):
         self.assertEqual(kwargs["body"]["model"], "openrouter/openai/gpt-4.1-mini")
         prepare.assert_not_called()
         ensure_target.assert_not_called()
+
+    def test_a_paid_model_asked_as_a_backup_is_marked_as_paid_fallback(self) -> None:
+        execute = AsyncMock(side_effect=[
+            proxy.Response(content=b"{}", status_code=503, media_type="application/json"),
+            proxy.Response(content=b'{"ok":true}', status_code=200, media_type="application/json"),
+        ])
+        names = {"chat": {"stable": {"assistant": ["openrouter/openai/gpt-4.1", "openrouter/openai/gpt-4.1-mini"]}}}
+        with patch.object(proxy.provider_execution, "execute_paid_litellm", execute), \
+             patch.dict(proxy.config, {"model_aliases": names}):
+            response = self.client.post("/v1/chat/completions", json={
+                "model": "assistant", "messages": [{"role": "user", "content": "hi"}]})
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual([call.kwargs["paid_fallback"] for call in execute.call_args_list], [False, True])
+        self.assertEqual(response.headers["x-azizam-model"], "openrouter/openai/gpt-4.1-mini")
 
     def test_remote_provider_vision_request_skips_local_activation(self) -> None:
         execute = AsyncMock(
@@ -427,53 +361,6 @@ class ProviderRoutingTests(unittest.TestCase):
         self.assertEqual(outbound["model"], "local-chat")
         self.assertNotIn("fallbacks", outbound)
 
-    def test_litellm_forward_reports_gateway_fallback_state(self) -> None:
-        import gateway.backends.llm_execution as llm_execution_module
-
-        body = {
-            "model": "paid-chat",
-            "messages": [{"role": "user", "content": "hi"}],
-        }
-        request = _request(body)
-        request.state.provider_requested_model = "assistant"
-        request.state.gateway_fallback_reasons = ["free->paid (http_503)"]
-
-        class _CapturingClient:
-            def __init__(self) -> None:
-                self.content = b""
-
-            def build_request(self, **kwargs):
-                self.content = kwargs["content"]
-                return object()
-
-            async def send(self, req, stream=True):
-                return _Response(body=b'{"ok":true}')
-
-            async def aclose(self) -> None:
-                pass
-
-        client = _CapturingClient()
-        receipts = []
-        with patch.object(llm_execution_module.httpx, "AsyncClient", lambda **kwargs: client), \
-             patch.object(proxy.receipt_store, "begin", side_effect=lambda receipt: receipts.append(receipt)), \
-             patch.object(proxy.receipt_store, "finalize", return_value=True):
-            response = asyncio.run(
-                proxy._forward_litellm_proxy_request(
-                    request,
-                    request_path="/v1/chat/completions",
-                    auth_context=proxy.NO_AUTH_CONTEXT,
-                    body_json=body,
-                    runtime_config=self.runtime,
-                )
-            )
-
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.headers["x-azizam-fallback"], "free->paid (http_503)")
-        receipt = receipts[0]
-        self.assertEqual(receipt.requested_model, "assistant")
-        self.assertEqual(receipt.resolved_model, "paid-chat")
-        self.assertIn("free->paid (http_503)", receipt.fallback_reasons)
-
     def test_receipt_keeps_the_name_the_caller_sent_when_it_points_at_a_model(self) -> None:
         import gateway.backends.llm_execution as llm_execution_module
 
@@ -502,7 +389,7 @@ class ProviderRoutingTests(unittest.TestCase):
         assert (receipts[0].requested_model, receipts[0].resolved_model) == ("fast", "local-chat")
         assert not receipts[0].fallback_reasons
 
-    def test_proxy_wrapper_passes_paid_fallback_flag_to_executor(self) -> None:
+    def test_proxy_wrapper_passes_the_asked_name_to_executor(self) -> None:
         execute = AsyncMock(
             return_value=proxy.Response(
                 content=b'{"ok":true}',
@@ -515,7 +402,6 @@ class ProviderRoutingTests(unittest.TestCase):
             "messages": [{"role": "user", "content": "hi"}],
         }
         request = _request(body)
-        request.state.paid_provider_fallback = True
         request.state.provider_requested_model = "assistant-paid"
 
         with patch.object(proxy.provider_execution, "execute_paid_litellm", execute):
@@ -531,5 +417,4 @@ class ProviderRoutingTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         execute.assert_awaited_once()
-        self.assertTrue(execute.call_args.kwargs["paid_fallback"])
         self.assertEqual(execute.call_args.kwargs["requested_model"], "assistant-paid")
