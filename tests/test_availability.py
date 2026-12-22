@@ -170,20 +170,22 @@ def test_startable_stopped_probe_projects_idle():
     assert projection.idle_startable is True
 
 
-@pytest.mark.parametrize("pinned, status, state", [
-    (True, "unavailable", {"state": "unavailable", "reason": "backend_unavailable"}),
-    (False, "idle", {"state": "available"}),
+@pytest.mark.parametrize("driver, pinned, status, state", [
+    ("systemd", True, "unavailable", {"state": "unavailable", "reason": "backend_unavailable"}),
+    ("systemd", False, "idle", {"state": "available"}),
+    ("http-load-unload", True, "idle", {"state": "available"}),
 ])
-def test_a_stopped_engine_is_ready_to_start_only_when_a_request_starts_it(pinned, status, state):
-    """No request starts an engine with a pinned model: its callers are refused until someone does."""
+def test_a_stopped_engine_is_ready_to_start_only_when_a_request_starts_it(driver, pinned, status, state):
+    """No request starts a pinned engine that systemd runs: its callers are refused until someone does."""
     records = {"services": {"svc": {"enabled": True, "config": {
         "base_url": "http://svc/v1", "gateway_lifecycle": True, "pin_loaded_model": pinned,
+        "lifecycle": {"driver": driver, "managed": True},
     }}}}
     evidence = {"svc": {"available": None, "status": "stopped", "source": "lifecycle"}}
 
     projection = project_service("svc", service_records=records, evidence=evidence)
 
-    assert (projection.status, projection.idle_startable) == (status, not pinned)
+    assert (projection.status, projection.idle_startable) == (status, status == "idle")
     assert model_availability(["svc"], service_records=records, evidence=evidence) == state
 
 

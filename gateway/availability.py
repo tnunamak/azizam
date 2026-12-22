@@ -819,14 +819,15 @@ def _is_configured(service: Mapping[str, Any]) -> bool:
 
 
 def _is_idle_startable(service: Mapping[str, Any]) -> bool:
-    """Whether a request starts this service when it is stopped. The gateway can restart an engine with a pinned model,
-    but no request does: a caller gets a refusal until someone starts it, so stopped means down there."""
+    """Whether a request starts this service when it is stopped. Not when its model is pinned and systemd runs it: that
+    driver then skips every start (``SystemdDriver.swap``), so callers are refused until someone starts it. The other
+    drivers ignore the pin."""
     config = service.get("config") if isinstance(service.get("config"), Mapping) else service
-    if config.get("pin_loaded_model") is True:
-        return False
     lifecycle = service_registry.legacy_lifecycle_from_service(service)
     if isinstance(lifecycle, Mapping):
         driver = str(lifecycle.get("driver") or lifecycle.get("type") or "external").strip().lower()
+        if driver == "systemd" and config.get("pin_loaded_model") is True:
+            return False
         if driver and driver != "external":
             return True
         if lifecycle.get("managed") is True or lifecycle.get("service_name"):
