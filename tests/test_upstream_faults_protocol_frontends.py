@@ -270,6 +270,7 @@ def test_every_chat_route_says_since_when_local_chat_is_off(
     monkeypatch.setattr(proxy.engine_absence, "time", SimpleNamespace(
         time=lambda: now, localtime=time.localtime, strftime=time.strftime))
     monkeypatch.setattr(proxy.engine_absence, "_since", {"unused": now - 9000, "local": now - 600})
+    monkeypatch.setattr(proxy.engine_absence, "_seen", {"local"})
 
     async def pinned(*_args, **_kwargs) -> bool:
         return True   # a pinned model is never started or switched for a request

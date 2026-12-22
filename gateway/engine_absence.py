@@ -15,6 +15,7 @@ from gateway import gateway_messages
 FIRST_WAIT_SECONDS, LONGEST_WAIT_SECONDS = 30, 900
 
 _since: dict[str, float] = {}
+_seen: set[str] = set()  # engines that answered since this process started
 
 
 class Off(NamedTuple):
@@ -25,6 +26,7 @@ class Off(NamedTuple):
 
 def answered(engine_id: str) -> None:
     _since.pop(engine_id, None)
+    _seen.add(engine_id)
 
 
 def unanswered(engine_id: str) -> None:
@@ -34,9 +36,11 @@ def unanswered(engine_id: str) -> None:
 def chat_off(*engine_ids: str) -> Off | None:
     """What to tell a caller while these chat engines do not answer, or None when they did the last time they were asked.
 
-    With several, chat went off when the last of them did: one that is never used says nothing about the others."""
-    since = [_since[engine_id] for engine_id in engine_ids if engine_id in _since]
-    return _off_since(max(since)) if since else None
+    With several, chat went off when the last one that worked did. When none did since this process started, it was off
+    from the first look: an unused engine that is asked later says nothing about the others."""
+    off = {engine_id: _since[engine_id] for engine_id in engine_ids if engine_id in _since}
+    worked = [since for engine_id, since in off.items() if engine_id in _seen]
+    return _off_since(max(worked) if worked else min(off.values())) if off else None
 
 
 def off_in_reply(error: Any, status: int) -> Off | None:
