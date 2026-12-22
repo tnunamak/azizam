@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import secrets
+import threading
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -26,6 +27,7 @@ _FILE = Path(__file__).resolve().parents[1] / "registry" / "signed_names.yml"
 _ALGORITHMS = frozenset({"HS256", "HS384", "HS512"})  # a shared secret signs; no other kind of key is accepted
 _CLOCK_LEEWAY_S = 60
 _LONGEST_TOKEN = 4096
+_CHANGE = threading.Lock()  # the setting and its secret are two writes: one change at a time (one process serves)
 
 
 @dataclass(frozen=True)
@@ -73,15 +75,17 @@ def turn_on(app_id: str, program_id: str, *, created_by: str | None, session: An
         raise ValueError("Pick one of the programs that can sign a name.")
     secret = secrets.token_urlsafe(32)
     # Off, then the new secret, then on: a stop in between leaves the App unable to name anyone, never on an old secret.
-    admin_store.set_app_signed_names(app_id, None, created_by=created_by, session=session, path=path)
-    secret_store.put_provider_secret(_secret_id(app_id), secret, db_path=path, keep_suffix=False, session=session)
-    admin_store.set_app_signed_names(app_id, program_id, created_by=created_by, session=session, path=path)
+    with _CHANGE:
+        admin_store.set_app_signed_names(app_id, None, created_by=created_by, session=session, path=path)
+        secret_store.put_provider_secret(_secret_id(app_id), secret, db_path=path, keep_suffix=False, session=session)
+        admin_store.set_app_signed_names(app_id, program_id, created_by=created_by, session=session, path=path)
     return {name: value.replace("{secret}", secret) for name, value in program.settings.items()}
 
 
 def turn_off(app_id: str, *, session: Any = None, path: Path) -> None:
-    admin_store.set_app_signed_names(app_id, None, created_by=None, session=session, path=path)
-    secret_store.delete_provider_secret(_secret_id(app_id), db_path=path, session=session)
+    with _CHANGE:
+        admin_store.set_app_signed_names(app_id, None, created_by=None, session=session, path=path)
+        secret_store.delete_provider_secret(_secret_id(app_id), db_path=path, session=session)
 
 
 def _email(token: str, program: Program, secret: str, now: float) -> str | None:

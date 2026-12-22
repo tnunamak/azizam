@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import json
+import threading
 import time
 
 import pytest
@@ -105,6 +106,36 @@ def test_a_new_secret_ends_the_old_one_and_off_ends_both(chat):
     answer = chat.store.set_signed_names(app_id=chat.app, program=None, actor=chat.owner_ctx)
     assert answer["program"] is None and answer["settings"] == {}
     assert _named(chat, new) is None
+
+
+def test_two_changes_at_once_leave_one_answer_that_works(chat, monkeypatch):
+    """The setting and its secret are two writes. A second change waits for the first, so the last answer is the good one."""
+    first_is_halfway, second_started, answers = threading.Event(), threading.Event(), {}
+    real = signed_names.secret_store.put_provider_secret
+
+    def slow(*args, **kwargs):
+        real(*args, **kwargs)
+        if not first_is_halfway.is_set():
+            first_is_halfway.set()
+            second_started.wait(5)
+            time.sleep(0.2)  # time for the second change to get in between, if it could
+
+    monkeypatch.setattr(signed_names.secret_store, "put_provider_secret", slow)
+
+    def change(name):
+        answers[name] = signed_names.turn_on(chat.app, "open_webui", created_by=None, path=chat.admin)[SECRET_SETTING]
+        order.append(name)
+
+    order: list[str] = []
+    first = threading.Thread(target=change, args=("first",))
+    first.start()
+    assert first_is_halfway.wait(5)
+    second = threading.Thread(target=change, args=("second",))
+    second.start()
+    second_started.set()
+    first.join(10), second.join(10)
+    assert order == ["first", "second"]
+    assert _named(chat, _token(answers["second"])) == chat.robin["id"] and _named(chat, _token(answers["first"])) is None
 
 
 def test_only_the_owner_sets_it_and_only_on_a_service_app(chat):
