@@ -17,15 +17,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
-from gateway import private_io, private_tmp
+from gateway import asset_types, domain_rows, private_io, private_tmp
 
-VIDEO_SUFFIXES = (".mp4", ".webm", ".mov", ".mkv")
-_MIME_SUFFIX = {
-    "video/mp4": ".mp4",
-    "video/webm": ".webm",
-    "video/quicktime": ".mov",
-    "video/x-matroska": ".mkv",
-}
+VIDEO_SUFFIXES = tuple(asset_types.suffix_types(domain_rows.VIDEO))
 MAX_SOURCE_VIDEO_BYTES = 256 * 1024 * 1024
 # Starlette caps a multipart text part at 1 MB; a data URI for a source video or
 # reference image is far larger (base64 is 4/3 of the file).
@@ -46,10 +40,9 @@ class VideoProbe:
 def suffix_for_video(filename: str | None, content_type: str | None = None) -> str:
     """Return a video file suffix, preferring the filename, then the MIME type."""
     suffix = Path(filename or "").suffix.lower()
-    if suffix in VIDEO_SUFFIXES:
+    if suffix in asset_types.suffix_types(domain_rows.VIDEO):
         return suffix
-    mime = (content_type or "").split(";", 1)[0].strip().lower()
-    return _MIME_SUFFIX.get(mime, ".mp4")
+    return asset_types.stored_suffix(domain_rows.VIDEO, content_type) or ".mp4"
 
 
 def _parse_rate(text: str | None) -> float:

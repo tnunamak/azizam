@@ -13,7 +13,7 @@ import binascii
 from dataclasses import dataclass
 from typing import Any, Iterable, Mapping, Protocol
 
-from gateway import asset_types, compatibility, media_job_intents, media_jobs
+from gateway import asset_types, compatibility, media_job_intents, media_jobs, media_metadata
 from gateway.capability_ids import AUDIO_RULE
 from gateway.discovery_metadata import operation_intent
 
@@ -21,21 +21,6 @@ AUDIO_ASSET_KIND = asset_types.ASSET_PREFIX_BY_TOP_TYPE[AUDIO_RULE["type"]]
 DEFAULT_AUDIO_MEDIA_TYPE = "audio/wav"
 DEFAULT_AUDIO_SUFFIX = ".wav"
 _AUDIO_INTENTS = media_job_intents.AUDIO_INTENTS
-_AUDIO_RESPONSE_FORMAT_SUFFIXES = {
-    "wav": ".wav",
-    "mp3": ".mp3",
-    "flac": ".flac",
-    "ogg": ".ogg",
-    "opus": ".ogg",
-    "m4a": ".m4a",
-}
-_AUDIO_MEDIA_TYPES = {
-    ".wav": "audio/wav",
-    ".mp3": "audio/mpeg",
-    ".flac": "audio/flac",
-    ".ogg": "audio/ogg",
-    ".m4a": "audio/mp4",
-}
 
 
 class AudioAssetStore(Protocol):
@@ -133,13 +118,13 @@ def audio_artifacts_from_result(
 ) -> list[AudioArtifact]:
     """Extract audio bytes from common OpenAI-ish audio generation results."""
     suffix = suffix_for_response_format(response_format)
-    default_media_type = media_type or _AUDIO_MEDIA_TYPES.get(suffix, DEFAULT_AUDIO_MEDIA_TYPE)
+    default_media_type = media_type or asset_types.suffix_types(AUDIO_RULE["type"]).get(suffix, DEFAULT_AUDIO_MEDIA_TYPE)
     if isinstance(result, (bytes, bytearray, memoryview)):
         content = bytes(result)
         # Bytes are stored by what they are: the backend's container decides,
         # not the format the caller asked for (a FLAC workflow answers FLAC).
         actual = _suffix_from_content(content) or _suffix_from_media_type(media_type or "") or suffix
-        return [AudioArtifact(content, _AUDIO_MEDIA_TYPES.get(actual, default_media_type), actual)]
+        return [AudioArtifact(content, asset_types.suffix_types(AUDIO_RULE["type"]).get(actual, default_media_type), actual)]
 
     data = result.get("data") if isinstance(result, Mapping) else None
     if isinstance(data, list):
@@ -174,7 +159,10 @@ def complete_audio_job_payload(assets: Iterable[Mapping[str, Any]]) -> dict[str,
 
 def suffix_for_response_format(response_format: str | None) -> str:
     raw = str(response_format or "").strip().lower().lstrip(".")
-    return _AUDIO_RESPONSE_FORMAT_SUFFIXES.get(raw, DEFAULT_AUDIO_SUFFIX)
+    if f".{raw}" in asset_types.suffix_types(AUDIO_RULE["type"]):
+        return f".{raw}"
+    # A speech format whose name is not a suffix (opus is stored as Ogg).
+    return asset_types.stored_suffix(AUDIO_RULE["type"], media_metadata.SPEECH_FORMATS.get(raw)) or DEFAULT_AUDIO_SUFFIX
 
 
 def _safe_request_metadata(request_body: Mapping[str, Any]) -> dict[str, Any]:
@@ -220,7 +208,7 @@ def _normalize_suffix(suffix: str) -> str:
     suffix = str(suffix or DEFAULT_AUDIO_SUFFIX).strip().lower()
     if not suffix.startswith("."):
         suffix = f".{suffix}"
-    if suffix not in _AUDIO_MEDIA_TYPES:
+    if suffix not in asset_types.suffix_types(AUDIO_RULE["type"]):
         return DEFAULT_AUDIO_SUFFIX
     return suffix
 
@@ -229,7 +217,7 @@ def _normalize_media_type(media_type: str, suffix: str) -> str:
     media_type = str(media_type or "").strip().lower()
     if media_type.startswith("audio/"):
         return media_type
-    return _AUDIO_MEDIA_TYPES.get(suffix, DEFAULT_AUDIO_MEDIA_TYPE)
+    return asset_types.suffix_types(AUDIO_RULE["type"]).get(suffix, DEFAULT_AUDIO_MEDIA_TYPE)
 
 
 def _suffix_from_content(content: bytes) -> str | None:
@@ -248,11 +236,7 @@ def _suffix_from_content(content: bytes) -> str | None:
 
 
 def _suffix_from_media_type(media_type: str) -> str | None:
-    normalized = str(media_type or "").split(";", 1)[0].strip().lower()
-    for suffix, candidate in _AUDIO_MEDIA_TYPES.items():
-        if candidate == normalized:
-            return suffix
-    return None
+    return asset_types.stored_suffix(AUDIO_RULE["type"], media_type)
 
 
 def _safe_scalar(value: Any) -> bool:

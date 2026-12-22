@@ -12123,8 +12123,9 @@ async def _resolve_input_reference(
             # data:image/jpeg;base64,...
             if "image/" in header:
                 mime = header.split("image/", 1)[1].split(";", 1)[0].strip().lower()
-                if mime in ("jpeg", "jpg", "png", "webp", "gif"):
-                    ext = "jpg" if mime == "jpeg" else mime
+                named = asset_types.stored_suffix(domain_rows.IMAGE, f"image/{mime}") or asset_types.suffix_for_media_type(f"image/{mime}")
+                if named != ".bin":
+                    ext = named[1:]
         except _InputReferenceError:
             raise
         except Exception as e:
@@ -12387,9 +12388,13 @@ async def _resolve_video_workflow_asset(
         data, name = await _resolve_input_reference(value, auth_context, request=request, holder=holder, accepts=accepts)
     except _InputReferenceError as exc:
         raise _VideoAssetError(f"{param}: {exc}", param=param, echoes_input=True) from exc
-    suffix = Path(name).suffix.lower()
-    mime = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif"}.get(suffix, "image/png")
-    return data, name, mime
+    return data, name, _reference_picture_type(name, data)
+
+
+def _reference_picture_type(name: str, data: bytes) -> str:
+    """A reference picture's media type: what its name says when that is a picture type, else what its bytes are."""
+    named = asset_types.media_type_for_suffix(Path(name).suffix)
+    return named if named.startswith("image/") else media_inputs.measure(data).media_type
 
 
 async def _resolve_video_workflow_assets(

@@ -109,6 +109,12 @@ speech_formats:
     suffix_mime_types: []
     error_order: 6
 
+# Uploaded voice recordings named differently from the asset_suffixes rows below.
+voice_sample_suffixes:
+  audio/webm: .webm
+  video/mp4: .m4a
+  video/webm: .webm
+
 asset_suffixes:
   .png: image/png
   .jpg: image/jpeg

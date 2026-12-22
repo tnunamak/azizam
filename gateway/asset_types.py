@@ -85,12 +85,27 @@ def load_kind_names(path: Path = KIND_NAMES_PATH) -> dict[str, dict[str, Any]]:
 
 KIND_NAMES: dict[str, dict[str, Any]] = load_kind_names()
 
+def _rows_mapping(path: Path | None, key: str) -> dict[Any, Any]:
+    path = path or KIND_NAMES_PATH.with_name("media_metadata_formats.yml")
+    rows = yaml.safe_load(path.read_text(encoding="utf-8")).get(key)
+    if not isinstance(rows, dict) or not rows:
+        raise ValueError(f"{key} must be a nonempty mapping")
+    return rows
+
+
+def load_voice_sample_suffixes(path: Path | None = None) -> dict[str, str]:
+    """Media types an uploaded voice recording is named by, ahead of ``asset_suffixes``."""
+    rows = _rows_mapping(path, "voice_sample_suffixes")
+    for media_type, suffix in rows.items():
+        if (not isinstance(media_type, str) or re.fullmatch(r"[^\s/]+/[^\s/]+", media_type) is None
+                or not isinstance(suffix, str) or re.fullmatch(r"\.[a-z0-9]{1,5}", suffix) is None):
+            raise ValueError("voice_sample_suffixes requires media types and short lowercase suffixes")
+    return dict(rows)
+
+
 def load_suffix_media_types(path: Path | None = None) -> dict[str, str]:
     """Load ordered suffix overrides; standard-library MIME discovery remains the fallback."""
-    path = path or KIND_NAMES_PATH.with_name("media_metadata_formats.yml")
-    rows = yaml.safe_load(path.read_text(encoding="utf-8")).get("asset_suffixes")
-    if not isinstance(rows, dict) or not rows:
-        raise ValueError("asset_suffixes must be a nonempty mapping")
+    rows = _rows_mapping(path, "asset_suffixes")
     for suffix, media_type in rows.items():
         if (not isinstance(suffix, str) or re.fullmatch(r"\.[a-z0-9]+", suffix) is None
                 or not isinstance(media_type, str) or re.fullmatch(r"[^\s/]+/[^\s/]+", media_type) is None):
@@ -99,6 +114,36 @@ def load_suffix_media_types(path: Path | None = None) -> dict[str, str]:
 
 
 SUFFIX_MEDIA_TYPES: dict[str, str] = load_suffix_media_types()
+VOICE_SAMPLE_SUFFIXES: dict[str, str] = load_voice_sample_suffixes()
+
+
+def load_format_rows(path: Path | None = None) -> tuple[dict[str, str], dict[str, str]]:
+    """(media type -> its row's first suffix, media type -> its row's handler) from the ``formats`` rows."""
+    path = path or KIND_NAMES_PATH.with_name("media_metadata_formats.yml")
+    rows = yaml.safe_load(path.read_text(encoding="utf-8"))["formats"]
+    return ({mime: row["suffixes"][0] for row in rows for mime in row["mime_types"] if row["suffixes"]},
+            {mime: row["handler"] for row in rows for mime in row["mime_types"]})
+
+
+ALIAS_SUFFIXES, FORMAT_HANDLERS = load_format_rows()
+
+
+def suffix_types(kind: str) -> dict[str, str]:
+    """The listed suffixes of one kind (``video``...) with their media types, in the data file's order."""
+    return {suffix: media for suffix, media in SUFFIX_MEDIA_TYPES.items() if kind_for_media_type(media) == kind}
+
+
+def stored_suffix(kind: str, media_type: str | None) -> str | None:
+    """The listed suffix a file of this kind and media type (or a ``formats`` alias of it) is stored under.
+
+    None when the type is of another kind or no listed suffix can serve it. The standard library is not asked: a
+    caller that accepts files accepts only what the data lists."""
+    clean = str(media_type or "").split(";")[0].strip().lower()
+    if kind_for_media_type(clean) != kind:
+        return None
+    types = suffix_types(kind)
+    alias = ALIAS_SUFFIXES.get(clean)
+    return alias if alias in types else next((suffix for suffix, media in types.items() if media == clean), None)
 
 
 def media_type_for_suffix(suffix: str) -> str:

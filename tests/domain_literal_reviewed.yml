@@ -80,21 +80,6 @@ sites:
     count: 1
     category: wire_enum
     reason: Names the audio payload field of the OpenAI Audio speech.audio.delta streaming event.
-  - file: gateway/workflows_catalog.py
-    literal: audio
-    count: 1
-    category: media_type
-    reason: Names the IANA audio media type family in the MIME-family-to-example-filename-suffix table.
-  - file: gateway/workflows_catalog.py
-    literal: image
-    count: 1
-    category: media_type
-    reason: Names the IANA image media type family in the MIME-family-to-example-filename-suffix table.
-  - file: gateway/workflows_catalog.py
-    literal: video
-    count: 1
-    category: media_type
-    reason: Names the IANA video media type family in the MIME-family-to-example-filename-suffix table.
   - file: gateway/video_media_jobs.py
     literal: video
     count: 2

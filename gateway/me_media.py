@@ -1026,7 +1026,14 @@ def _find_asset(
     return None
 
 
-_IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp"}
+# The metadata handlers whose tags are read in this process; every other kind needs ``ffprobe``.
+_EXIF_HANDLERS = frozenset({"jpeg", "webp"})
+
+
+def _picture_handler(path: Path) -> str | None:
+    """``png`` or an EXIF handler for a listed picture suffix whose tags are read in this process, else None."""
+    handler = asset_types.FORMAT_HANDLERS.get(asset_types.SUFFIX_MEDIA_TYPES.get(path.suffix.lower()))
+    return handler if handler == "png" or handler in _EXIF_HANDLERS else None
 _EMBEDDED_MEMO: dict[tuple[str, int, int], dict[str, Any]] = {}
 _EMBEDDED_MEMO_MAX = 4096
 
@@ -1047,7 +1054,7 @@ def _embedded_provenance_cached(path: Path | None, *, probe: bool) -> dict[str, 
     hit = _EMBEDDED_MEMO.get(key)
     if hit is not None:
         return hit
-    if not probe and path.suffix.lower() not in _IMAGE_SUFFIXES:
+    if not probe and _picture_handler(path) is None:
         return {}
     value = _embedded_provenance(path)
     if len(_EMBEDDED_MEMO) >= _EMBEDDED_MEMO_MAX:
@@ -1619,13 +1626,13 @@ def _embedded_provenance(path: Path | None) -> dict[str, Any]:
     if path is None or not path.is_file():
         return {}
     try:
-        if path.suffix.lower() == ".png":
+        if _picture_handler(path) == "png":
             if path.stat().st_size > 32 * 1024 * 1024:
                 return {}
             chunks = media_metadata.png_text_chunks_from_path(path)
             raw = provenance.read_provenance_value(chunks)
             workflow = chunks.get("workflow")
-        elif path.suffix.lower() in {".jpg", ".jpeg", ".webp"}:
+        elif _picture_handler(path) in _EXIF_HANDLERS:
             from PIL import Image
             with Image.open(path) as image:
                 exif = image.getexif()
@@ -1652,7 +1659,7 @@ def _embedded_provenance(path: Path | None) -> dict[str, Any]:
         if not isinstance(data, dict):
             return {}
         data = provenance.sanitize_provenance(data)
-        data["workflow_available"] = bool(workflow) and path.suffix.lower() == ".png"
+        data["workflow_available"] = bool(workflow) and _picture_handler(path) == "png"
         return data
     except (OSError, ValueError, subprocess.TimeoutExpired, media_metadata.MediaMetadataError):
         return {}

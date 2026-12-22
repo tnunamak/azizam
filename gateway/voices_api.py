@@ -21,7 +21,7 @@ from typing import Any, Awaitable, Callable, Mapping
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 
-from gateway import private_tmp, request_forms, workflow_prompts
+from gateway import asset_types, private_tmp, request_forms, workflow_prompts
 from gateway.custom_voices import (
     VOICE_ID_RE,
     VoiceError,
@@ -29,14 +29,10 @@ from gateway.custom_voices import (
     validate_labels,
     validate_name,
 )
+from gateway.capability_ids import AUDIO_RULE
 from gateway.voice_design import DesignPromptError, design_instruct
 from gateway.voice_audio import ProcessedSample, SampleLimits, VoiceSampleError, process_sample
 
-AUDIO_EXTENSIONS = {
-    "audio/mpeg": "mp3", "audio/mp3": "mp3", "audio/wav": "wav", "audio/x-wav": "wav", "audio/wave": "wav",
-    "audio/ogg": "ogg", "audio/aac": "aac", "audio/flac": "flac", "audio/webm": "webm", "audio/mp4": "m4a",
-    "audio/x-m4a": "m4a", "video/mp4": "m4a", "video/webm": "webm",
-}
 _EXTENSION_RE = re.compile(r"^[a-z0-9]{1,5}$")
 MIN_PAGE, MAX_PAGE = 1, 100
 FORM_OVERHEAD_BYTES = 256 * 1024
@@ -106,12 +102,16 @@ async def _read_upload(form: Any, field: str, max_bytes: int, code: str = "sampl
     if len(data) > max_bytes:
         raise VoiceError(400, code, f"{field} is larger than {max_bytes // (1024 * 1024)} MiB.", param=field)
     mime = (getattr(upload, "content_type", "") or "").split(";")[0].strip().lower()
-    extension = AUDIO_EXTENSIONS.get(mime)
-    if extension is None:
-        name = getattr(upload, "filename", "") or ""
-        suffix = name.rsplit(".", 1)[-1].lower() if "." in name else ""
-        extension = suffix if _EXTENSION_RE.match(suffix) else "bin"
-    return data, extension
+    return data, sample_extension(mime, getattr(upload, "filename", "") or "")
+
+
+def sample_extension(mime: str, filename: str) -> str:
+    """The extension a stored recording gets: the voice-sample name of its type, the listed audio suffix, or its own."""
+    listed = asset_types.VOICE_SAMPLE_SUFFIXES.get(mime) or asset_types.stored_suffix(AUDIO_RULE["type"], mime)
+    if listed:
+        return listed[1:]
+    suffix = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+    return suffix if _EXTENSION_RE.match(suffix) else "bin"
 
 
 def _text_field(form: Any, field: str) -> str | None:
