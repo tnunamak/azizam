@@ -36,6 +36,7 @@ Engine-agnostic: backends are opaque strings.
 from __future__ import annotations
 
 import asyncio
+import math
 import time
 import weakref
 from contextlib import aclosing
@@ -53,7 +54,7 @@ def _positive_float(value: object, default: float) -> float:
         number = float(value)  # type: ignore[arg-type]
     except (TypeError, ValueError):
         return default
-    return number if number > 0 else default
+    return number if number > 0 and math.isfinite(number) else default  # a wait without an end would hold the lock
 
 
 @dataclass(frozen=True)
