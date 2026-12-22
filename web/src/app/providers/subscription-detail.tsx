@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState, type ReactNode } from "react";
+import { StateWord } from "@/components/product/status-ui";
 import type { ConnectionStatus } from "@/lib/api";
 import { formatRelativeTime } from "@/lib/format";
 import { subscriptionLabel, subscriptionRowState } from "./subscription-state";
@@ -19,13 +20,20 @@ export function navigateSubscription(kind: string | null) {
   window.dispatchEvent(new PopStateEvent("popstate"));
 }
 export function SubscriptionDetail({ sub, children, stale }: { sub?: ConnectionStatus; children?: ReactNode; stale: boolean }) {
-  return <div className="space-y-4">
-    <a className="underline underline-offset-2" href="/providers/" onClick={(event) => { event.preventDefault(); navigateSubscription(null); }}>Back to Providers</a>
-    <h2 className="text-title">{sub ? subscriptionLabel(sub) : "Plan not found"}</h2>
+  const state = sub && subscriptionRowState(sub);
+  return <div className="space-y-6">
+    <a className="text-meta underline underline-offset-2" href="/providers/" onClick={(event) => { event.preventDefault(); navigateSubscription(null); }}>Back to Providers</a>
+    <div className="space-y-1">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <h2 className="text-title">{sub ? subscriptionLabel(sub) : "Plan not found"}</h2>
+        {state && <StateWord tone={state.tone} word={state.word} />}
+      </div>
+      {sub && state && <p className="text-meta text-muted-foreground">
+        {state.state === "ready" ? sub.account_email : state.detail}
+        {sub.last_ok_at ? `${state.state === "ready" && !sub.account_email ? "" : " · "}Last answered ${formatRelativeTime(sub.last_ok_at)}` : ""}
+      </p>}
+    </div>
     {stale && <p role="alert">Status could not refresh. Showing previously loaded data.</p>}
-    {sub && <><p>{subscriptionRowState(sub).detail}</p><p>{sub.account_email}</p>
-      <p>Last successful request: {sub.last_ok_at ? formatRelativeTime(sub.last_ok_at) : "Not recorded"}.</p>
-      {sub.last_error && <p>Last error: {sub.last_error.code}.</p>}
-      {children}</>}
+    {sub && children}
   </div>;
 }

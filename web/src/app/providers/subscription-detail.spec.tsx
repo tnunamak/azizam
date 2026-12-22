@@ -25,12 +25,12 @@ it("shows an unknown link rather than selecting the first plan", async () => {
   expect(await screen.findByText("Plan not found")).toBeInTheDocument();
 });
 it("does not fetch connection data for a non-owner", () => { show(false); expect(adminFetch).not.toHaveBeenCalled(); });
-it("separates allowance from recorded counts and explains refresh", async () => {
+it("shows no usage for a plan that is not connected, and offers to connect it", async () => {
   window.history.replaceState({}, "", "/providers/?subscription=fixture");
   show();
-  expect(await screen.findByRole("group", { name: "Provider allowance" })).toBeInTheDocument();
-  expect(screen.getByRole("group", { name: "Through Azizam" })).toHaveTextContent("unavailable");
-  expect(screen.getByRole("button", { name: "Refresh displayed usage" })).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: "Connect" })).toBeInTheDocument();
+  expect(screen.queryByRole("group", { name: "Plan limits" })).toBeNull();
+  expect(screen.queryByRole("group", { name: "Used through Azizam" })).toBeNull();
 });
 
 it("ages the displayed allowance after reset without a reload", async () => {
@@ -43,7 +43,7 @@ it("ages the displayed allowance after reset without a reload", async () => {
       window_minutes: 300, resets_at: now / 1000 + 1 }] } }} subscriptions={[]} />);
   expect(screen.getByText(/42% used/)).toBeInTheDocument();
   act(() => { vi.advanceTimersByTime(30_001); });
-  expect(screen.getByText(/out of date/)).toBeInTheDocument();
+  expect(screen.getByText(/out of date/i)).toBeInTheDocument();
   expect(screen.queryByText(/42% used/)).not.toBeInTheDocument();
   vi.useRealTimers();
 });

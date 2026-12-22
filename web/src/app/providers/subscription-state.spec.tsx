@@ -5,7 +5,8 @@ import type { AccessPlan, App } from "@/lib/api";
 import { disconnectImpact, impactSentence } from "./subscription-access";
 import {
   formatResetTime,
-  planUsageDetail,
+  planCounts,
+  planUsage,
   routeChainLines,
   sameRouteChain,
   subscriptionRowState,
@@ -130,6 +131,9 @@ const usage = (capturedAgo: number) => ({
     { used_percent: 18, window_minutes: 10080, resets_at: at(6 * 86400) - 12 * 3600 },
   ],
 });
+/** A limit as the page shows it: its name, how much is used, and when it resets. */
+const limits = (sub: Parameters<typeof planUsage>[0], now: number, zone?: string) =>
+  planUsage(sub, now, zone).map((line) => [line.name, line.value, line.resets].filter(Boolean).join(" | "));
 const live = { ...chatgpt, status: "connected", account_email: "o@example.com", models: ["m"] };
 
 it("names each window by its length", () => {
@@ -170,21 +174,17 @@ it("says when a window resets: a time today, a weekday this week, else a date", 
 it("shows a fresh reading as percent used and reset time", () => {
   const sub = { ...live, usage_limits: usage(120) };
   expect(subscriptionRowState(sub, NOON).detail).toBe("o@example.com · 5-hour limit 42% used · 7-day limit 18% used · 1 model");
-  expect(planUsageDetail(sub, NOON, "UTC")).toEqual([
-    "5-hour limit: 42% used, resets 3:10 PM",
-    "7-day limit: 18% used, resets Thu 12:00 AM",
-    "Read from ChatGPT 2m ago.",
-  ]);
+  expect(limits(sub, NOON, "UTC")).toEqual(["5-hour limit | 42% used | Resets 3:10 PM", "7-day limit | 18% used | Resets Thu 12:00 AM"]);
 });
 
 it("says out of date, with no number, once a reading is older than its window or its window reset", () => {
   const sub = { ...live, usage_limits: usage(6 * 3600) };
   expect(subscriptionRowState(sub, NOON).detail).toBe("o@example.com · 5-hour limit reading out of date · 7-day limit 18% used · 1 model");
-  const lines = planUsageDetail(sub, NOON, "UTC");
-  expect(lines[0]).toBe("5-hour limit: out of date (read 6h ago)");
+  const lines = limits(sub, NOON, "UTC");
+  expect(lines[0]).toBe("5-hour limit | Out of date");
   expect(lines[0]).not.toContain("42");
   const reset = { ...live, usage_limits: { captured_at: at(-60), windows: [{ used_percent: 90, window_minutes: 300, resets_at: at(-1) }] } };
-  expect(planUsageDetail(reset, NOON, "UTC")[0]).toBe("5-hour limit: out of date (read 1m ago)");
+  expect(limits(reset, NOON, "UTC")[0]).toBe("5-hour limit | Out of date");
 });
 
 it("never rounds a reading under the limit up to 100% used", () => {
@@ -192,16 +192,16 @@ it("never rounds a reading under the limit up to 100% used", () => {
     ...live,
     usage_limits: { captured_at: at(-60), windows: [{ used_percent: percent, window_minutes: 300, resets_at: at(3600) }] },
   });
-  expect(planUsageDetail(reading(99.6), NOON, "UTC")[0]).toBe("5-hour limit: 99% used, resets 1:00 PM");
-  expect(planUsageDetail(reading(100), NOON, "UTC")[0]).toBe("5-hour limit: 100% used, resets 1:00 PM");
-  expect(planUsageDetail(reading(42.6), NOON, "UTC")[0]).toBe("5-hour limit: 43% used, resets 1:00 PM");
+  expect(limits(reading(99.6), NOON, "UTC")[0]).toBe("5-hour limit | 99% used | Resets 1:00 PM");
+  expect(limits(reading(100), NOON, "UTC")[0]).toBe("5-hour limit | 100% used | Resets 1:00 PM");
+  expect(limits(reading(42.6), NOON, "UTC")[0]).toBe("5-hour limit | 43% used | Resets 1:00 PM");
 });
 
 it("keeps malformed percentages out of usage text and identifies overage without false precision", () => {
   for (const [percent, label] of [[105, "100% or more used"], [-3, "reading unavailable"], [NaN, "reading unavailable"]] as const) {
     const sub = { ...live, usage_limits: { captured_at: at(-60), windows: [{ used_percent: percent, window_minutes: 300, resets_at: null }] } };
     expect(subscriptionRowState(sub, NOON).detail).toBe(`o@example.com · 5-hour limit ${label} · 1 model`);
-    expect(planUsageDetail(sub, NOON, "UTC")[0]).toBe(`5-hour limit: ${label}`);
+    expect(limits(sub, NOON, "UTC")[0]).toBe(`5-hour limit | ${label}`);
   }
 });
 
@@ -218,7 +218,7 @@ it("gives a fresh reading the unknown-window allowance for absent and nonpositiv
   for (const minutes of [-1, 0, null]) {
     const sub = { ...live, usage_limits: { captured_at: at(-60), windows: [{ used_percent: 42, window_minutes: minutes, resets_at: null }] } };
     expect(subscriptionRowState(sub, NOON).detail).toBe("o@example.com · usage limit 42% used · 1 model");
-    expect(planUsageDetail(sub, NOON, "UTC")[0]).toBe("Usage limit: 42% used");
+    expect(limits(sub, NOON, "UTC")[0]).toBe("Usage limit | 42% used");
   }
 });
 
@@ -228,10 +228,10 @@ it("treats a non-finite window length as unknown and ages it out", () => {
     usage_limits: { captured_at: at(-60), windows: [{ used_percent: 42, window_minutes: Infinity, resets_at: null }] },
   };
   expect(subscriptionRowState(sub, NOON).detail).toBe("o@example.com · usage limit 42% used · 1 model");
-  expect(planUsageDetail(sub, NOON, "UTC")[0]).toBe("Usage limit: 42% used");
+  expect(limits(sub, NOON, "UTC")[0]).toBe("Usage limit | 42% used");
   const later = NOON + 61 * 60 * 1000;
   expect(subscriptionRowState(sub, later).detail).toContain("usage limit reading out of date");
-  expect(planUsageDetail(sub, later, "UTC")[0]).toContain("Usage limit: out of date");
+  expect(limits(sub, later, "UTC")[0]).toContain("Usage limit | Out of date");
 });
 
 it("omits an out-of-range reset time from a full limit row and its details", () => {
@@ -241,18 +241,19 @@ it("omits an out-of-range reset time from a full limit row and its details", () 
     last_error: { code: "plan_usage_limit_exceeded", at: at(-60) },
   };
   expect(subscriptionRowState(sub, NOON).detail).toBe("ChatGPT said the usage limit was reached 1m ago.");
-  expect(planUsageDetail(sub, NOON, "UTC")[0]).toBe("5-hour limit: 100% used");
+  expect(limits(sub, NOON, "UTC")[0]).toBe("5-hour limit | 100% used");
 });
 
 it("points to the provider's own usage page when the plan has sent no usage", () => {
   const withPage = { ...live, usage_page_url: "https://chatgpt.com/settings/usage" };
-  expect(planUsageDetail(withPage, NOON)).toEqual(["ChatGPT has not sent plan usage to Azizam. ChatGPT shows it on its own Usage page."]);
-  expect(planUsageDetail({ ...withPage, usage_limits: usage(120) }, NOON, "UTC")[0]).toBe("5-hour limit: 42% used, resets 3:10 PM");
+  expect(limits(withPage, NOON)).toEqual([]);
+  expect(detailMarkup(withPage)).toContain("ChatGPT does not tell Azizam how much of the plan is used.");
+  expect(limits({ ...withPage, usage_limits: usage(120) }, NOON, "UTC")[0]).toBe("5-hour limit | 42% used | Resets 3:10 PM");
 });
 
 it("says plainly when the plan has not reported usage yet", () => {
   expect(subscriptionRowState(live, NOON).detail).toBe("o@example.com · 1 model");
-  expect(planUsageDetail(live, NOON)).toEqual(["Plan usage shows here only if ChatGPT reports it."]);
+  expect(detailMarkup(live)).toContain("ChatGPT does not tell Azizam how much of the plan is used.");
 });
 
 it("adds when a reached limit resets", () => {
@@ -273,16 +274,30 @@ it("names the full window rather than the other usage window", () => {
 
 });
 
-it("adds reported token counts with coverage and sign-in scope", () => {
-  const sub = { ...chatgpt, status: "connected", token_totals: {
-    day: { requests: 1, input_tokens: 1200, cached_input_tokens: 800, output_tokens: 300 },
-    week: { requests: 12, input_tokens: 45000, cached_input_tokens: 0, output_tokens: 2000 },
-  } };
-  const text = planUsageDetail(sub, NOW).join(" ");
-  expect(text).toContain("1 request. Reported tokens: 1,200 input tokens");
-  expect(text).toContain("800 cached input (subset)");
-  expect(text).toContain("partial history");
-  expect(text).toContain("including previous sign-ins");
+it("counts the current sign-in alone, and says in words what the numbers leave out", () => {
+  const read_at = sec(0);
+  const none = { requests: 0, input_tokens: 0, cached_input_tokens: 0, output_tokens: 0 };
+  const day = { requests: 1, input_tokens: 1200, cached_input_tokens: 800, output_tokens: 300 };
+  const week = { requests: 12, input_tokens: 45000, cached_input_tokens: 0, output_tokens: 2000, reasoning_tokens: 50 };
+  const sub = { ...chatgpt, status: "connected", token_totals: { read_at, day: none, week: none,
+    sign_in: { generation: 1, since: read_at - 30 * 86_400, day, week } } };
+  expect(planCounts(sub, NOW)).toEqual({ notes: [], rows: [
+    { label: "Requests", day: "1", week: "12" },
+    { label: "Tokens sent", day: "1,200", week: "45,000" },
+    { label: "of these, reused from cache", day: "800", week: "0", part: true },
+    { label: "Tokens received", day: "300", week: "2,000" },
+    { label: "of these, reasoning", day: "0", week: "50", part: true },
+  ] });
+  const recent = { ...sub, token_totals: { ...sub.token_totals, sign_in: { generation: 2, since: read_at - 86_400, day,
+    week: { ...week, incomplete_attempts: 1, unattributed_requests: 3 } } } };
+  expect(planCounts(recent, NOW)?.notes).toEqual([
+    expect.stringMatching(/^Counted since you connected this plan, /),
+    "1 request ended without a token count, so the token numbers are low.",
+    "3 more requests may belong to an earlier sign-in.",
+  ]);
+  const short = { ...sub, token_totals: { read_at, day, week: { ...week, covered_since: read_at - 86_400 } } };
+  expect(planCounts(short, NOW)?.notes).toEqual([expect.stringMatching(/^Azizam has counts since /)]);
+  expect(planCounts({ ...chatgpt, status: "connected" }, NOW)).toBeNull();
 });
 
 const detailMarkup = (sub: Parameters<typeof SubscriptionDetails>[0]["sub"]) =>
@@ -295,7 +310,6 @@ it("renders an HTTPS usage link with a screen-reader cue and no link for invalid
   for (const usage_page_url of ["http://example.test/usage", "not a URL"]) {
     const rejected = detailMarkup({ ...live, usage_page_url });
     expect(rejected).not.toContain("Open ChatGPT usage");
-    expect(rejected).toContain("Plan usage shows here only if ChatGPT reports it.");
   }
 });
 
@@ -349,13 +363,13 @@ it("trims model labels and keeps literal dollar text in usage window names", () 
     const sub = { ...live, usage_limits: { captured_at: at(-60), windows: [
       { used_percent: 25, window_minutes, resets_at: null, models },
     ] } };
-    return { full: planUsageDetail(sub, NOON, "UTC")[0], short: subscriptionRowState(sub, NOON).detail };
+    return { full: limits(sub, NOON, "UTC")[0], short: subscriptionRowState(sub, NOON).detail };
   };
-  expect(detail("Opus ", 1440).full).toBe("Daily Opus limit: 25% used");
-  expect(detail("  ", 1440).full).toBe("Daily limit: 25% used");
-  expect(detail(" Sonnet ", null).full).toBe("Sonnet usage limit: 25% used");
+  expect(detail("Opus ", 1440).full).toBe("Daily Opus limit | 25% used");
+  expect(detail("  ", 1440).full).toBe("Daily limit | 25% used");
+  expect(detail(" Sonnet ", null).full).toBe("Sonnet usage limit | 25% used");
   expect(detail(" Sonnet ", null).short).toContain("· Sonnet usage limit 25% used ·");
-  expect(detail("Opus $&", 1440).full).toBe("Daily Opus $& limit: 25% used");
+  expect(detail("Opus $&", 1440).full).toBe("Daily Opus $& limit | 25% used");
 });
 
 it("names a full model window in the reached sentence, but keeps the generic fallback", () => {
@@ -371,18 +385,10 @@ it("names a full model window in the reached sentence, but keeps the generic fal
   expect(detail()).toBe(`ChatGPT said the usage limit was reached 1m ago. 7-day limit resets ${formatResetTime(resets_at, NOON)}.`);
 });
 
-it("labels partial recorded counts and distinct allowance scopes", () => {
+it("tells the limits of the account and of paid overage apart", () => {
   const sub = { ...chatgpt, status: "connected", usage_limits: { captured_at: sec(1), windows: [
     { id: "base", scope: "Account", used_percent: 10, window_minutes: 10080, resets_at: sec(-60) },
     { id: "extra", scope: "Overage", used_percent: 20, window_minutes: 10080, resets_at: sec(-60) },
-  ] }, token_totals: { read_at: sec(2), day: { requests: 1, input_tokens: 5, cached_input_tokens: 0,
-    output_tokens: 2, incomplete_attempts: 1, covered_since: sec(30) },
-    week: { requests: 1, input_tokens: 5, cached_input_tokens: 0, output_tokens: 2, incomplete_attempts: 1, covered_since: sec(30) } } };
-  const text = planUsageDetail(sub, NOW).join(" ");
-  expect(text).toContain("Account");
-  expect(text).toContain("Overage");
-  expect(text).toContain("Reported tokens");
-  expect(text).toContain("1 attempt without complete usage");
-  expect(text).toContain("partial history");
-  expect(text).toContain("Counts as of");
+  ] } };
+  expect(planUsage(sub, NOW).map((line) => line.name)).toEqual(["Account · 7-day limit", "Overage · 7-day limit"]);
 });

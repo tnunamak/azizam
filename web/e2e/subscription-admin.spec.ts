@@ -95,7 +95,7 @@ test("saved plan detail links persist a selected route order", async ({ page, ba
   // The preceding journey leaves the plan disconnected; its saved detail link still opens.
   await page.goto("/providers/?subscription=test-plan");
   await expect(page.getByRole("heading", { name: ROW })).toBeVisible();
-  await expect(page.getByRole("group", { name: "Through Azizam" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Connect", exact: true })).toBeVisible();
   await page.reload();
   await expect(page.getByRole("heading", { name: ROW })).toBeVisible();
   await page.getByRole("button", { name: "Connect", exact: true }).click();
