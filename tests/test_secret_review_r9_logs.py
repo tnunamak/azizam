@@ -20,6 +20,7 @@ from __future__ import annotations
 import base64
 import io
 import logging
+import sqlite3
 from urllib.parse import quote, quote_plus
 
 import pytest
@@ -188,3 +189,24 @@ def test_a_traceback_formatted_elsewhere_is_withheld():
     record = logging.LogRecord("gateway.x", logging.ERROR, __file__, 1, "failed", (), None)
     record.exc_text = "Traceback (most recent call last):\nKeyError: what the upstream said"
     assert "upstream said" not in str(log_egress.clean(record).exc_text)
+
+
+def test_a_database_error_says_which_kind_and_nothing_of_its_text(tmp_path):
+    """"OperationalError" alone does not tell a busy database from a full disk or a missing table."""
+    path = tmp_path / "held.db"
+    holder, other = sqlite3.connect(path), sqlite3.connect(path, timeout=0)
+    try:
+        holder.execute("CREATE TABLE t (x)")
+        holder.commit()
+        holder.execute("BEGIN IMMEDIATE")
+        try:
+            try:
+                other.execute("BEGIN IMMEDIATE")
+            except sqlite3.OperationalError as busy:
+                raise RuntimeError("words of an upstream") from busy
+        except RuntimeError as error:
+            text = log_egress.exception_text((RuntimeError, error, error.__traceback__))
+        assert text.endswith("RuntimeError [SQLITE_BUSY]") and "database is locked" not in text
+    finally:
+        other.close()
+        holder.close()

@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import codecs
 import logging
+import sqlite3
 import sys
 import threading
 import traceback
@@ -70,19 +71,32 @@ def _blank(root: traceback.TracebackException) -> None:
         pending += [getattr(te, "__cause__", None), getattr(te, "__context__", None), *(getattr(te, "exceptions", None) or [])]
 
 
+def _database_reason(error: "BaseException | None") -> str:
+    """SQLite's own name for what went wrong (``SQLITE_BUSY``), of the error or one it came from: a fixed word, never data."""
+    seen: set[int] = set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        name = getattr(error, "sqlite_errorname", None) if isinstance(error, sqlite3.Error) else None
+        if isinstance(name, str) and name.startswith("SQLITE_") and name.replace("_", "").isalnum():
+            return f" [{name}]"
+        error = error.__cause__ or error.__context__
+    return ""
+
+
 def exception_text(exc_info: Any) -> str:
     """The traceback of ``exc_info`` as type and location only (an empty string when there is none).
 
     Each exception is its type; each frame is its file, line and function and the source line of the code (ours, not data).
     ``str(exc)`` (where an upstream's body or an HTTP error's URL ends up), a syntax error's text, an exception's notes and
-    every local value are dropped, for the exception and for each exception it was raised from or during.
+    every local value are dropped, for the exception and for each exception it was raised from or during. A database error
+    adds SQLite's own name for its cause.
     """
     if not exc_info or not isinstance(exc_info, tuple) or exc_info[1] is None:
         return ""
     try:
         te = traceback.TracebackException(exc_info[0], exc_info[1], exc_info[2], capture_locals=False)
         _blank(te)
-        return "".join(te.format()).rstrip("\n")
+        return "".join(te.format()).rstrip("\n") + _database_reason(exc_info[1])
     except Exception:  # noqa: BLE001 - an exception that cannot be described names only its class
         return type(exc_info[1]).__name__
 
