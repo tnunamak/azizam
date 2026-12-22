@@ -1,4 +1,4 @@
-"""The release's explicit permission to treat one audio result as scratch."""
+"""The release's explicit permission to treat one generated file as scratch."""
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -14,14 +14,14 @@ from gateway.projection import ProjectionViolation, project
 from gateway.strict_yaml import safe_load_strict
 from gateway.workflow_kernel import digest
 
-_POLICY = Path(__file__).resolve().parents[2] / "registry" / "audio_spill_policy.yml"
+_POLICY = Path(__file__).resolve().parents[2] / "registry" / "output_spill_policy.yml"
 
 
 @lru_cache(maxsize=1)
 def _release_policy() -> tuple[str | None, dict[str, tuple[str, str]]]:
     try:
         document = safe_load_strict(_POLICY.read_text(encoding="utf-8"))
-        classified = project("AudioSpillReleasePolicy", document)
+        classified = project("OutputSpillReleasePolicy", document)
     except (OSError, UnicodeError, yaml.YAMLError, ProjectionViolation):
         return None, {}
     # Do not use a projected subset: omissions, redactions or shape repairs must disable the whole policy.

@@ -10,7 +10,9 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
+import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -280,3 +282,33 @@ def test_a_video_file_over_the_asset_limit_is_refused_while_it_is_read(tmp_path:
         status, _ = await refused_video(world, result_limits={"max_asset_bytes": 10})
         refusal_of(status, "asset_too_large", 502)
     run_video(tmp_path, exercise)
+
+
+def test_a_picture_is_written_to_the_scratch_folder_which_is_emptied_after_its_grace(tmp_path: Path):
+    """The engine's own copy lands where only the sweep looks, stays while it is recent, and then goes."""
+    nonce, now = "b" * 32, time.time()
+    root = tmp_path / "engine-output"
+    root.mkdir(mode=0o700)
+    by_hand = root / "fox_00001_.png"
+    by_hand.write_bytes(_png())
+    folder = f"azizam-transient/{nonce}"
+    answer = history({"9": {"images": [{**entry("output_00001_.png", "output"), "subfolder": folder}]}})
+    rig, made = build(tmp_path, answer, (_png(), "image/png"))
+    try:
+        retention = proxy.generated_media_retention
+        made.set(proxy, "_managed_spill_root", lambda adapter, *, endpoint, capability: root)
+        made.monkeypatch.setenv("AZIZAM_COMFY_SPILL_OUTPUT_ROOT", str(root))
+        made.set(retention, "uuid4", lambda: SimpleNamespace(hex=nonce))
+        response = asyncio.run(made.call("POST", "/v1/images/generations", label="generate", json_body=IMAGE_BODY))
+        assert response.status_code == 200, response.text
+        graph = [json.loads(call["body"]["text"])["prompt"] for call in made.recorder.engine if call["path"] == "/prompt"]
+        prefix = graph[0]["9"]["inputs"]["filename_prefix"]  # the rig masks the long id in what it records
+        assert prefix.startswith("azizam-transient/") and prefix.endswith("/output")
+    finally:
+        rig.__exit__(None, None, None)
+    engine_copy = root / folder / "output_00001_.png"
+    engine_copy.write_bytes(_png())
+    assert retention.OutputSpillSweep().prune(root, now=now + 6 * 86400) == 0
+    assert engine_copy.exists()
+    assert retention.OutputSpillSweep().prune(root, now=now + 8 * 86400) == 1
+    assert not engine_copy.exists() and by_hand.exists(), "a file made by hand is never touched"

@@ -168,18 +168,18 @@ def _song_with_scratch(tmp_path: Path, *, as_job: bool, on_disk: bytes | None = 
         fake = made.engine("comfy", scenario("comfyui", "audio-route-scratch", comfy_exchanges(
             history=answer, views=[(raw, "audio/wav")], strict=False)), host=GRAPH_HOST)
         made.set(proxy, "GRAPH_HOST", fake.base_url)
-        made.set(proxy, "_managed_audio_spill_root", lambda adapter, *, endpoint: engine_root)
-        made.monkeypatch.setenv("AZIZAM_COMFY_AUDIO_OUTPUT_ROOT", str(engine_root))
+        made.set(proxy, "_managed_spill_root", lambda adapter, *, endpoint: engine_root)
+        made.monkeypatch.setenv("AZIZAM_COMFY_SPILL_OUTPUT_ROOT", str(engine_root))
         retention = proxy.generated_media_retention
         made.set(retention, "uuid4", lambda: SimpleNamespace(hex=NONCE))
-        tag = retention.tag_audio_spill
+        tag = retention.tag_spill
 
         def tag_and_save(*args: Any, **kwargs: Any):
             graph, lease = tag(*args, **kwargs)
             (engine_root / spill / "output_00001_.wav").write_bytes(raw if on_disk is None else on_disk)
             return graph, lease
 
-        made.set(retention, "tag_audio_spill", tag_and_save)
+        made.set(retention, "tag_spill", tag_and_save)
         if store is not None:
             made.set(proxy, "store_asset_bytes", store)
 

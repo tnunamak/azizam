@@ -24,7 +24,7 @@ from gateway.compat import positive_int_env
 _ENGINE_DIR = "azizam-transient"
 _NONCE = re.compile(r"[0-9a-f]{32}\Z")
 _SPILL_MARKER = ".azizam-owner"
-_SPILL_NAME = re.compile(r"output_[0-9]+_?\.(?:wav|flac|opus|ogg|mp3|m4a)\Z")
+_SPILL_NAME = re.compile(r"output_[0-9]+_?\.(?:wav|flac|opus|ogg|mp3|m4a|png|jpe?g|webp)\Z")
 # A private_io temporary beside a hash-addressed Library asset or metadata sidecar.
 _MEDIA_STAGE_NAME = re.compile(r"\.[0-9a-f]{64}\.(?:meta\.json|[a-z0-9]{1,16})\.[a-z0-9_]{8}\.tmp\Z")
 _DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
@@ -119,7 +119,7 @@ def prune_staging(cache: Path, *, now: float | None = None, max_remove: int = 25
     return removed
 
 
-def local_audio_root(configured: str | None, endpoint: str) -> Path | None:
+def local_output_root(configured: str | None, endpoint: str) -> Path | None:
     """An explicitly mapped same-host output directory, not an engine label."""
     if not configured or not Path(configured).is_absolute():
         return None
@@ -131,7 +131,7 @@ def local_audio_root(configured: str | None, endpoint: str) -> Path | None:
 
 
 def _declared_sink(workflow: Mapping[str, Any], binding: Mapping[str, Any], output: str | None) -> str | None:
-    """The node that writes this output. The release reviewed the exact graph (audio_spill_policy), node types too."""
+    """The node that writes this output. The release reviewed the exact graph (output_spill_policy), node types too."""
     from gateway.engine_protocol.node_graph import node_type
 
     selectors = binding.get("selectors")
@@ -169,7 +169,7 @@ def _spill_namespace(root: Path, *, create: bool = False) -> Iterator[int]:
 
 
 @dataclass
-class AudioSpill:
+class OutputSpill:
     root: Path
     nonce: str
     marker: int
@@ -196,9 +196,9 @@ def _report_unusable_root(root: Path, error: OSError) -> None:
     _LOG.warning("Generated files are kept twice: the engine's output folder cannot be used for clean-up (%s)", reason)
 
 
-def tag_audio_spill(
+def tag_spill(
     root: Path, workflow: Mapping[str, Any], binding: Mapping[str, Any], *, output: str | None,
-) -> tuple[Mapping[str, Any], AudioSpill | None]:
+) -> tuple[Mapping[str, Any], OutputSpill | None]:
     """Reserve and lock only the output authorized by reviewed release policy."""
     key = _declared_sink(workflow, binding, output)
     if key is None:
@@ -219,7 +219,7 @@ def tag_audio_spill(
     node = workflow[key]
     result = dict(workflow)
     result[key] = {**node, "inputs": {**node["inputs"], "filename_prefix": f"{_ENGINE_DIR}/{nonce}/output"}}
-    return result, AudioSpill(root, nonce, marker)
+    return result, OutputSpill(root, nonce, marker)
 
 
 def _owned_file(entry: os.stat_result) -> bool:
@@ -265,7 +265,7 @@ def _prune_spill(spill: int, *, cutoff: float, max_remove: int) -> tuple[int, bo
         os.close(marker)
 
 
-class AudioSpillSweep:
+class OutputSpillSweep:
     """Resume a bounded namespace scan so recent or unsafe entries cannot starve later ones."""
 
     def __init__(self) -> None:
@@ -339,7 +339,7 @@ def _read_exact(fd: int, expected_len: int | None, expected_digest: str, *, owne
     return after
 
 
-def remove_copied_audio(
+def remove_copied_output(
     root: Path, nonce: str, descriptor: Mapping[str, Any], durable: Path,
     *, raw_digest: str, raw_size: int, durable_digest: str,
 ) -> bool:

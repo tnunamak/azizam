@@ -159,7 +159,7 @@ from gateway import engine_check, engine_lifecycle
 from gateway.engine_connection import InferenceConnectionError, inference_connection
 from gateway import speech_stream
 from gateway.engine_protocol import inline_tts as tts_adapter
-from gateway.engine_protocol import audio_graph, audio_spill_policy, node_graph
+from gateway.engine_protocol import audio_graph, output_spill_policy, node_graph
 from gateway.engine_protocol import reviewed as reviewed_adapters
 from gateway.engine_protocol import live_stt
 from gateway.engine_protocol.types import JobRef, JobState
@@ -9150,6 +9150,20 @@ def _graph_result_source(manifest: Mapping[str, Any] | None, capability: str) ->
     return {"binding": binding if isinstance(binding, Mapping) else None, "contract_outputs": manifest.get("outputs")}
 
 
+def _picture_spill_output(manifest: Mapping[str, Any] | None, capability: str) -> str | None:
+    """The result the engine may write to the gateway's scratch folder, for a workflow the release reviewed, else None."""
+    if not isinstance(manifest, Mapping) or not output_spill_policy.configured_output_root():
+        return None
+    binding = (manifest.get("bindings") or {}).get(_graph_adapter(capability).binding)
+    if not isinstance(binding, Mapping):
+        return None
+    try:
+        template = _workflow_template_bytes(_graph_template_ref(binding))
+        return output_spill_policy.reviewed_output(str(manifest.get("id")), binding, json.loads(template)) if template else None
+    except (OSError, ValueError, ManifestError):
+        return None  # The run itself reports a broken template; here it only means that no scratch folder is used.
+
+
 def _video_manifest_of_job(prompt_id: str) -> dict | None:
     """The manifest of the workflow a tracked video job was made from, or None (an untracked job, or a workflow with none)."""
     name = (_video_job_records.get(prompt_id) or {}).get("resolved_model")
@@ -9204,6 +9218,7 @@ async def _graph_run_round(
     binding: Mapping[str, Any] | None = None,
     contract_outputs: Mapping[str, Any] | None = None,
     intent: str | None = None,
+    spill_output: str | None = None,
     capability: str,
 ) -> tuple[Optional[Response], list[bytes]]:
     """Submit a single prompt to the graph engine selected for family *capability* and harvest the resulting image bytes.
@@ -9231,6 +9246,7 @@ async def _graph_run_round(
                 print(f"[proxy] VRAM probe stop error: {e}", flush=True)
 
     lease = None
+    spill: generated_media_retention.OutputSpill | None = None
     succeeded = False
 
     def completed() -> None:
@@ -9240,6 +9256,10 @@ async def _graph_run_round(
     try:
         adapter = _graph_adapter(capability)
         graph = _graph(client, capability)
+        if spill_output is not None:
+            root = _managed_spill_root(adapter, endpoint=_graph_service(capability).host, capability=capability)
+            if root is not None:
+                workflow, spill = generated_media_retention.tag_spill(root, workflow, binding or {}, output=spill_output)
         submit_payload = _build_graph_submit_payload(workflow, capability)
         # A synchronous caller waits a bounded time for the host's memory, then gets the retryable busy answer.
         admit = getattr(adapter, "admit_prompt", None)
@@ -9261,6 +9281,8 @@ async def _graph_run_round(
     except graph_round.RoundFailure as failed:
         return _round_failure_response(failed, adapter, graph), []
     finally:
+        if spill is not None:
+            spill.close()  # The sweep removes the engine's copy after its grace, counted from now.
         if lease is not None:
             lease.finish(succeeded)
         await _finalize_probe()
@@ -9726,6 +9748,7 @@ async def _generate_images_with_adaptive_batching(
             vram_probe=probe,
             request=request,
             capability=_GRAPH_CAPABILITY,
+            spill_output=_picture_spill_output(manifest, _GRAPH_CAPABILITY),
             **_graph_result_source(manifest, _GRAPH_CAPABILITY),
         )
         if err is not None and not models_freed and _image_free_vram_on_exhaustion():
@@ -9752,6 +9775,7 @@ async def _generate_images_with_adaptive_batching(
                         label=f"image round {rounds_run}/{max_rounds} after model unload",
                         request=request,
                         capability=_GRAPH_CAPABILITY,
+                        spill_output=_picture_spill_output(manifest, _GRAPH_CAPABILITY),
                         **_graph_result_source(manifest, _GRAPH_CAPABILITY),
                     )
         if models_freed:
@@ -23851,6 +23875,7 @@ async def _run_single_graph_image(
         label,
         request=request,
         capability=_GRAPH_CAPABILITY,
+        spill_output=_picture_spill_output(manifest, _GRAPH_CAPABILITY),
         **_graph_result_source(manifest, _GRAPH_CAPABILITY),
     )
     if err is not None:
@@ -31330,7 +31355,7 @@ class _PreparedAudioGeneration:
     selected_name: str = dataclasses.field(init=False)
     assets: list[dict[str, Any]] = dataclasses.field(init=False)
     spill_output: str | None = None
-    spill: generated_media_retention.AudioSpill | None = dataclasses.field(init=False, default=None)
+    spill: generated_media_retention.OutputSpill | None = dataclasses.field(init=False, default=None)
     spill_result: tuple[dict[str, Any], str, int] | None = dataclasses.field(init=False, default=None)
 
     @property
@@ -31415,9 +31440,9 @@ class _PreparedAudioGeneration:
         workflow = self.workflow
         endpoint = getattr(getattr(conn, "conn", None), "address", None)
         if endpoint and self.spill_output is not None:
-            root = _managed_audio_spill_root(self.graph_adapter, endpoint=endpoint)
+            root = _managed_spill_root(self.graph_adapter, endpoint=endpoint)
             if root is not None:
-                workflow, self.spill = generated_media_retention.tag_audio_spill(
+                workflow, self.spill = generated_media_retention.tag_spill(
                     root, workflow, self.graph_binding, output=self.spill_output)
         try:
             response = await conn.submit(
@@ -31545,7 +31570,7 @@ class _PreparedAudioGeneration:
                 return
             durable = asset_cache_path(str(self.assets[0]["asset_id"]))
             if durable is not None:
-                generated_media_retention.remove_copied_audio(
+                generated_media_retention.remove_copied_output(
                     self.spill.root, self.spill.nonce, descriptor, durable,
                     raw_digest=digest, raw_size=size, durable_digest=stored[0][1],
                 )
@@ -31717,8 +31742,8 @@ async def proxy_audio_generate(
     if target_decision is not None and target_decision.denied:
         return _policy_denied_response(target_decision)
 
-    spill_output = (audio_spill_policy.reviewed_output(workflow_id, graph_binding, workflow)
-                    if audio_spill_policy.configured_output_root() else None)
+    spill_output = (output_spill_policy.reviewed_output(workflow_id, graph_binding, workflow)
+                    if output_spill_policy.configured_output_root() else None)
     try:
         workflow = node_graph.compile_workflow(effective, DERIVED._GRAPH_BINDING, workflow, inputs)
     except node_graph.InputRefused as error:
@@ -33472,17 +33497,17 @@ async def status_dashboard_raw(request: Request):
 # server with no first-party hosted-tool surface.
 # =============================================================================
 
-def _managed_audio_spill_root(adapter: Any, *, endpoint: str) -> Path | None:
-    configured = audio_spill_policy.configured_output_root()
+def _managed_spill_root(adapter: Any, *, endpoint: str, capability: str = _AUDIO_GRAPH_CAPABILITY) -> Path | None:
+    configured = output_spill_policy.configured_output_root()
     if not configured or not node_graph.owns_shipped_output_layout(adapter):
         return None
-    service = _graph_service(_AUDIO_GRAPH_CAPABILITY)
+    service = _graph_service(capability)
     if not service.enabled or endpoint != service.host:
         return None
-    return generated_media_retention.local_audio_root(configured, endpoint)
+    return generated_media_retention.local_output_root(configured, endpoint)
 
 
-_AUDIO_SPILL_SWEEP = generated_media_retention.AudioSpillSweep()
+_OUTPUT_SPILL_SWEEP = generated_media_retention.OutputSpillSweep()
 
 
 async def _prune_media_staging(cache_dir: Path) -> None:
@@ -33492,15 +33517,16 @@ async def _prune_media_staging(cache_dir: Path) -> None:
             print(f"[proxy] reclaimed {removed} abandoned media staging files", flush=True)
     except OSError as error:
         print(f"[proxy] media staging cleanup skipped: {type(error).__name__}", flush=True)
-    if not audio_spill_policy.configured_output_root():
+    if not output_spill_policy.configured_output_root():
         return
     try:
-        root = _managed_audio_spill_root(
-            _graph_adapter(_AUDIO_GRAPH_CAPABILITY), endpoint=_graph_service(_AUDIO_GRAPH_CAPABILITY).host)
-        if root is not None:
-            spills = await asyncio.to_thread(_AUDIO_SPILL_SWEEP.prune, root)
+        # Songs and pictures come from services that may differ, but they share the one configured folder.
+        roots = {_managed_spill_root(_graph_adapter(capability), endpoint=_graph_service(capability).host, capability=capability)
+                 for capability in (_AUDIO_GRAPH_CAPABILITY, _GRAPH_CAPABILITY)}
+        for root in roots - {None}:
+            spills = await asyncio.to_thread(_OUTPUT_SPILL_SWEEP.prune, root)
             if spills:
-                print(f"[proxy] reclaimed {spills} abandoned engine output files", flush=True)
+                print(f"[proxy] reclaimed {spills} engine output files past their grace", flush=True)
     except Exception as error:
         print(f"[proxy] engine output cleanup skipped: {type(error).__name__}", flush=True)
 

@@ -112,11 +112,14 @@ def test_sweep_does_not_follow_aliases_or_touch_nonprivate_directories(tmp_path,
     assert old.exists()
 
 
-@pytest.mark.parametrize("name", ["ace-music-v1-flash", "sa3-small-sfx", "yue2-song"])
-def test_release_permission_uses_exact_audio_definition_with_or_without_pin(tmp_path, name):
+@pytest.mark.parametrize("name, result", [
+    ("ace-music-v1-flash", "audio"), ("sa3-small-sfx", "audio"), ("yue2-song", "audio"), ("ideogram-4.6", "image"),
+    ("krea2-turbo", "image"), ("qwen-image-2.1-edit", "image"), ("seedvr2-upscale", "image"),
+])
+def test_release_permission_uses_exact_definition_with_or_without_pin(tmp_path, name, result):
     from types import SimpleNamespace
 
-    from gateway.engine_protocol import audio_spill_policy
+    from gateway.engine_protocol import output_spill_policy
     from gateway.pinned_definitions import PINNED_MANIFEST_FIELDS, PinnedDefinitions
 
     base = Path(__file__).resolve().parents[1]
@@ -125,7 +128,7 @@ def test_release_permission_uses_exact_audio_definition_with_or_without_pin(tmp_
     binding = manifest["bindings"][binding_key]
     graph_bytes = (base / binding["workflow"]).read_bytes()
     graph = json.loads(graph_bytes)
-    sink = binding["selectors"]["audio"]["node"]
+    sink = binding["selectors"][result]["node"]
     original = graph[sink]["inputs"]["filename_prefix"]
     pin = PinnedDefinitions(
         envelope=SimpleNamespace(source_id=manifest["id"]),
@@ -134,39 +137,39 @@ def test_release_permission_uses_exact_audio_definition_with_or_without_pin(tmp_
         template=graph_bytes,
     )
     pinned_manifest = pin.manifest(binding_key)
-    output = audio_spill_policy.reviewed_output(manifest["id"], binding, graph)
-    assert output == "audio"
-    assert audio_spill_policy.reviewed_output(
+    output = output_spill_policy.reviewed_output(manifest["id"], binding, graph)
+    assert output == result
+    assert output_spill_policy.reviewed_output(
         pinned_manifest["id"], pinned_manifest["bindings"][binding_key], pin.graph(),
     ) == output
-    assert audio_spill_policy.reviewed_output("owner.custom", binding, graph) is None
-    assert audio_spill_policy.reviewed_output(manifest["id"], {**binding, "selectors": {}}, graph) is None
+    assert output_spill_policy.reviewed_output("owner.custom", binding, graph) is None
+    assert output_spill_policy.reviewed_output(manifest["id"], {**binding, "selectors": {}}, graph) is None
     altered = {**graph, sink: {**graph[sink], "inputs": {**graph[sink]["inputs"], "filename_prefix": "other"}}}
-    assert audio_spill_policy.reviewed_output(manifest["id"], binding, altered) is None
+    assert output_spill_policy.reviewed_output(manifest["id"], binding, altered) is None
 
-    assert retention.tag_audio_spill(tmp_path, graph, binding, output=None) == (graph, None)
-    assert retention.tag_audio_spill(tmp_path, graph, {"selectors": {}}, output=output) == (graph, None)
+    assert retention.tag_spill(tmp_path, graph, binding, output=None) == (graph, None)
+    assert retention.tag_spill(tmp_path, graph, {"selectors": {}}, output=output) == (graph, None)
     assert not (tmp_path / "azizam-transient").exists()
-    tagged, spill = retention.tag_audio_spill(tmp_path, graph, binding, output=output)
+    tagged, spill = retention.tag_spill(tmp_path, graph, binding, output=output)
     assert spill is not None
     try:
         assert tagged[sink]["inputs"]["filename_prefix"] == f"azizam-transient/{spill.nonce}/output"
         assert graph[sink]["inputs"]["filename_prefix"] == original
     finally:
         spill.close()
-    assert retention.local_audio_root("/tmp/engine", "http://127.0.0.1:8188") == Path("/tmp/engine")
-    assert retention.local_audio_root("/tmp/engine", "http://192.0.2.1:8188") is None
-    assert retention.local_audio_root(None, "http://localhost:8188") is None
+    assert retention.local_output_root("/tmp/engine", "http://127.0.0.1:8188") == Path("/tmp/engine")
+    assert retention.local_output_root("/tmp/engine", "http://192.0.2.1:8188") is None
+    assert retention.local_output_root(None, "http://localhost:8188") is None
 
 
 def test_reviewed_audio_root_requires_explicit_operator_setting(monkeypatch):
-    from gateway.engine_protocol import audio_spill_policy
+    from gateway.engine_protocol import output_spill_policy
 
-    setting = "AZIZAM_COMFY_AUDIO_OUTPUT_ROOT"
+    setting = "AZIZAM_COMFY_SPILL_OUTPUT_ROOT"
     monkeypatch.delenv(setting, raising=False)
-    assert audio_spill_policy.configured_output_root() is None
+    assert output_spill_policy.configured_output_root() is None
     monkeypatch.setenv(setting, "/private/output")
-    assert audio_spill_policy.configured_output_root() == "/private/output"
+    assert output_spill_policy.configured_output_root() == "/private/output"
 
 
 @pytest.mark.parametrize("invalid", [
@@ -179,20 +182,20 @@ def test_reviewed_audio_root_requires_explicit_operator_setting(monkeypatch):
     "output_root_env: AZIZAM_FAKE_OUTPUT_ROOT\nworkflows: {audio: {definition: sha256:" + "0" * 64 + ", output: clip, other: true}}",
 ])
 def test_missing_or_invalid_release_policy_denies_spills(tmp_path, monkeypatch, invalid):
-    from gateway.engine_protocol import audio_spill_policy
+    from gateway.engine_protocol import output_spill_policy
 
     source = tmp_path / "policy.yml"
     if invalid is not None:
         source.write_text(invalid, encoding="utf-8")
-    monkeypatch.setattr(audio_spill_policy, "_POLICY", source)
+    monkeypatch.setattr(output_spill_policy, "_POLICY", source)
     monkeypatch.setenv("AZIZAM_FAKE_OUTPUT_ROOT", "/fixture/output")
-    audio_spill_policy._release_policy.cache_clear()
+    output_spill_policy._release_policy.cache_clear()
     try:
-        assert audio_spill_policy._release_policy() == (None, {})
-        assert audio_spill_policy.configured_output_root() is None
-        assert audio_spill_policy.reviewed_output("audio", {}, {}) is None
+        assert output_spill_policy._release_policy() == (None, {})
+        assert output_spill_policy.configured_output_root() is None
+        assert output_spill_policy.reviewed_output("audio", {}, {}) is None
     finally:
-        audio_spill_policy._release_policy.cache_clear()
+        output_spill_policy._release_policy.cache_clear()
 
 
 def test_only_the_exact_shipped_graph_adapter_owns_local_layout():
@@ -211,7 +214,7 @@ def test_only_the_exact_shipped_graph_adapter_owns_local_layout():
 def _scratch(tmp_path):
     graph = {"8": {"class_type": "SaveAudio", "inputs": {"filename_prefix": "test"}}}
     binding = {"selectors": {"clip": {"node": "8", "from": "output_dir"}}}
-    _, spill = retention.tag_audio_spill(tmp_path, graph, binding, output="clip")
+    _, spill = retention.tag_spill(tmp_path, graph, binding, output="clip")
     assert spill is not None
     return spill, tmp_path / "azizam-transient" / spill.nonce
 
@@ -236,7 +239,7 @@ def test_spill_sweep_ages_out_only_reserved_unlocked_abandoned_outputs(tmp_path)
     names[4].unlink()
     names[4].symlink_to(unrelated)
 
-    sweep = retention.AudioSpillSweep()
+    sweep = retention.OutputSpillSweep()
     try:
         assert sweep.prune(tmp_path, now=now, max_remove=1) == 1
         assert sweep.prune(tmp_path, now=now, max_remove=1) == 1
@@ -257,7 +260,7 @@ def test_an_output_folder_others_can_write_to_is_refused_and_said_once(tmp_path,
     graph = {"8": {"class_type": "SaveAudio", "inputs": {"filename_prefix": "test"}}}
     binding = {"selectors": {"clip": {"node": "8", "from": "output_dir"}}}
     for _ in range(2):
-        assert retention.tag_audio_spill(root, graph, binding, output="clip") == (graph, None)
+        assert retention.tag_spill(root, graph, binding, output="clip") == (graph, None)
     said = [record.getMessage() for record in caplog.records]
     assert len(said) == 1 and "not shared-writable" in said[0]
     assert list(root.iterdir()) == []
@@ -272,7 +275,7 @@ def test_spill_sweep_resumes_a_small_scan_budget(tmp_path):
         out = folder / "output_00001_.flac"
         out.touch()
         os.utime(out, (0, 0))
-    sweep = retention.AudioSpillSweep()
+    sweep = retention.OutputSpillSweep()
     assert sweep.prune(tmp_path, now=20 * 86400, max_scan=1) == 1
     assert sweep.prune(tmp_path, now=20 * 86400, max_scan=1) == 1
     assert sweep.prune(tmp_path, now=20 * 86400, max_scan=1) == 0
@@ -294,18 +297,18 @@ def test_copied_output_cleanup_only_with_exact_durable_copy_and_returned_descrip
     options = {"raw_digest": hashlib.sha256(raw).hexdigest(), "raw_size": len(raw),
                "durable_digest": hashlib.sha256(clean).hexdigest()}
 
-    assert not retention.remove_copied_audio(root, nonce, descriptor, durable, **options)
+    assert not retention.remove_copied_output(root, nonce, descriptor, durable, **options)
     for damaged in (b"", clean[:-1], b"some other file"):  # an empty, cut short or different Library file proves nothing
         durable.write_bytes(damaged)
-        assert not retention.remove_copied_audio(root, nonce, descriptor, durable, **options)
+        assert not retention.remove_copied_output(root, nonce, descriptor, durable, **options)
     durable.write_bytes(clean)
     original.write_bytes(raw + b"!")  # not what the gateway fetched
-    assert not retention.remove_copied_audio(root, nonce, descriptor, durable, **options)
+    assert not retention.remove_copied_output(root, nonce, descriptor, durable, **options)
     original.write_bytes(raw)
-    assert not retention.remove_copied_audio(root, nonce, {**descriptor, "filename": "../other"}, durable, **options)
-    assert not retention.remove_copied_audio(root, nonce, {**descriptor, "type": "temp"}, durable, **options)
+    assert not retention.remove_copied_output(root, nonce, {**descriptor, "filename": "../other"}, durable, **options)
+    assert not retention.remove_copied_output(root, nonce, {**descriptor, "type": "temp"}, durable, **options)
     other = spill / "output_00002_.flac"
     other.write_bytes(b"unselected")
-    assert retention.remove_copied_audio(root, nonce, descriptor, durable, **options)
+    assert retention.remove_copied_output(root, nonce, descriptor, durable, **options)
     assert not original.exists()
     assert other.read_bytes() == b"unselected" and durable.read_bytes() == clean
