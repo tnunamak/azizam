@@ -36,8 +36,6 @@ from gateway import likeness
 from gateway import openai_media_schemas
 from gateway.likeness import FaceRecord, Person
 
-MAX_ATTEMPTS = 8
-MAX_PEOPLE = 5
 def load_profile(path=None, *, overrides=None) -> Mapping[str, Any]:
     """Resolve and validate one identity profile before scene work begins."""
     import json
@@ -56,6 +54,9 @@ def load_profile(path=None, *, overrides=None) -> Mapping[str, Any]:
     validate(result, schema)
     if result["default_refs_per_person"] > result["max_refs_per_person"]:
         raise ValueError("default reference count exceeds profile capacity")
+    edit = result["edit"]
+    if edit["attempts"] > edit["max_attempts"] or edit["steps"] > edit["max_steps"]:
+        raise ValueError("a default attempt or step count exceeds its maximum")
     return result
 
 
@@ -128,11 +129,11 @@ class SceneRequest:
     photos: list[bytes]
     prompt: str
     people: list[PersonSpec] = field(default_factory=list)
-    attempts: int = 3
+    attempts: int | None = None                      # None here and below: the profile's edit block
     seed: int = 0
     resolution: int | None = None                    # None: chosen from the number of reference images
-    steps: int = 25
-    cfg: float = 1.0
+    steps: int | None = None
+    cfg: float | None = None
     only_listed_people: bool = True
     photo_as_canvas: bool = True
     stop_when_pass: bool = True
@@ -140,7 +141,7 @@ class SceneRequest:
     pooling: str = "best"             # how several reference photos of one person are scored
     max_refs_per_person: int | None = None  # reference heads sent to the generator per person
     refine: str = "auto"              # off | auto (people below the match threshold) | all
-    refine_attempts: int = 2          # seeds tried per person in the refinement pass
+    refine_attempts: int | None = None  # seeds tried per person in the refinement pass
     pose_policy: str = "likeness"     # likeness: steer away from profile; as_written: leave the prompt alone
     thresholds: Mapping[str, float] | None = None
     on_progress: ProgressFn | None = None
@@ -150,6 +151,9 @@ class SceneRequest:
         self.profile = load_profile(overrides=self.profile)
         if self.max_refs_per_person is None:
             self.max_refs_per_person = self.profile["default_refs_per_person"]
+        for name in ("attempts", "steps", "cfg", "refine_attempts"):
+            if getattr(self, name) is None:
+                setattr(self, name, self.profile["edit"][name])
 
 
 @dataclass
@@ -274,13 +278,12 @@ _PROFILE_RULES: tuple[tuple[re.Pattern[str], str | None], ...] = (
     (re.compile(r"\bcheek[- ]to[- ]cheek\b", re.I), "heads close together"),
 )
 _NEGATED = re.compile(r"\b(?:not|no|never|without|avoid|isn't|non)\W+(?:\w+\W+){0,2}$", re.I)
-STEERING_SENTENCE = (
-    "Keep each person's whole face clearly visible, near-frontal or in three-quarter view with both eyes visible, "
-    "not in profile and not hidden behind the other person."
-)
+STEERING_SENTENCE = DEFAULT_PROFILE["edit"]["steering_sentence"]
 
 
-def steer_prompt(prompt: str, policy: str) -> tuple[str, list[dict[str, str]]]:
+def steer_prompt(
+    prompt: str, policy: str, *, profile: Mapping[str, Any] | None = None
+) -> tuple[str, list[dict[str, str]]]:
     """Move a pose request toward what keeps likeness. Returns (prompt, warnings).
 
     Under ``likeness`` a profile or forehead-touching phrase is rewritten and a warning says so;
@@ -316,17 +319,16 @@ def steer_prompt(prompt: str, policy: str) -> tuple[str, list[dict[str, str]]]:
                 "message": "The prompt asks for a profile or touching foreheads; expect low likeness scores.",
             })
     if policy == "likeness":
-        out = f"{out.strip()} {STEERING_SENTENCE}"
+        out = f"{out.strip()} {(profile or DEFAULT_PROFILE)['edit']['steering_sentence']}"
     return out, warnings
 
 
-def auto_resolution(image_count: int) -> int:
+def auto_resolution(image_count: int, *, profile: Mapping[str, Any] | None = None) -> int:
     """Per-reference pixel budget: fewer pixels per image as the number of references grows."""
-    if image_count <= 3:
-        return 1536
-    if image_count <= 5:
-        return 1280
-    return 1024
+    edit = (profile or DEFAULT_PROFILE)["edit"]
+    return next(
+        (step["pixels"] for step in edit["resolution_steps"] if image_count <= step["max_images"]), edit["resolution"]
+    )
 
 
 def build_prompt(
@@ -538,7 +540,7 @@ def assign_faces(
 ) -> list[tuple[FaceRecord, str]]:
     """One face per person, no face twice. Raises ``ambiguous_faces`` instead of guessing.
 
-    Tries every one-to-one assignment (at most 5 people), scores it by the cues, and accepts the best
+    Tries every one-to-one assignment (the profile bounds the people), scores it by the cues, and accepts the best
     only if it beats the second best by ``ASSIGN_MIN_MARGIN``. A lone person with a lone face needs no cue.
     """
     profile = profile or DEFAULT_PROFILE
@@ -604,8 +606,9 @@ async def resolve_people(
                 raise IdentityError(f"no face was found in photo {i}", domain="identity_scene", logical_param="reference_photos", code="no_face")
             largest = max(faces, key=lambda f: f.width)
             specs.append(PersonSpec(label=f"person {i + 1}", image=i, box=tuple(largest.bbox), auto=True))
-    if len(specs) > MAX_PEOPLE:
-        raise IdentityError(f"at most {MAX_PEOPLE} people are supported", param="people")
+    max_people = profile["edit"]["max_people"]
+    if len(specs) > max_people:
+        raise IdentityError(f"at most {max_people} people are supported", param="people")
     labels = [spec.label or f"person {n}" for n, spec in enumerate(specs, start=1)]
     if len(set(labels)) != len(labels):
         raise IdentityError("people labels must be unique", param="people")
@@ -718,12 +721,9 @@ async def resolve_people(
 
 # -------------------------------------------------------------------- refinement
 
-REFINE_PROMPT = (
-    "Edit <image1>: the {where} person in <image1> ({who}) must become the person shown in {refs}. "
-    "Replace that person's face and head with the face and head from {refs}: the same face shape, hair colour "
-    "and style, eye colour and any glasses. Keep every other person, the poses, head angles, expressions, "
-    "clothing, lighting and background of <image1> unchanged."
-)
+def _fill(template: str, **values: str) -> str:
+    """Put the named values into an owner's template in one pass; any other brace is text."""
+    return re.sub(r"\{(%s)\}" % "|".join(values), lambda match: values[match[1]], template)
 
 
 def where_in_frame(face_bbox: Sequence[float], image_width: int) -> str:
@@ -806,7 +806,8 @@ async def refine_people(
             graph = prepare_workflow(
                 template, image_nodes=image_nodes, used_images=len(uploads),
                 prompt_node=prompt_node, seed_node=seed_node,
-                prompt=REFINE_PROMPT.format(where=where_in_frame(entry["match"]["bbox"], width), who=who, refs=refs),
+                prompt=_fill(req.profile["edit"]["refine_prompt"],
+                             where=where_in_frame(entry["match"]["bbox"], width), who=who, refs=refs),
                 seed=req.seed + 1000 + 17 * attempt + len(log), resolution=resolution,
                 steps=req.steps, cfg=req.cfg,
             )
@@ -846,8 +847,9 @@ async def run_identity_scene(
     started = time.monotonic()
     if not req.prompt.strip():
         raise IdentityError("prompt is required", param="prompt")
-    if not 1 <= req.attempts <= MAX_ATTEMPTS:
-        raise IdentityError(f"attempts must be between 1 and {MAX_ATTEMPTS}", param="attempts")
+    max_attempts = profile["edit"]["max_attempts"]
+    if not 1 <= req.attempts <= max_attempts:
+        raise IdentityError(f"attempts must be between 1 and {max_attempts}", param="attempts")
     if req.pooling not in likeness.POOLINGS:
         raise IdentityError(f"pooling must be one of {', '.join(likeness.POOLINGS)}", param="pooling")
     if req.refine not in ("off", "auto", "all"):
@@ -857,7 +859,7 @@ async def run_identity_scene(
     _emit(req, "resolve", 0.0)
     warnings: list[dict[str, str]] = []
     people = await resolve_people(req, deps, warnings=warnings)
-    steered, pose_warnings = steer_prompt(req.prompt, req.pose_policy)
+    steered, pose_warnings = steer_prompt(req.prompt, req.pose_policy, profile=profile)
     warnings.extend(pose_warnings)
     prompt = build_prompt(
         steered, people, photo_as_canvas=req.photo_as_canvas, only_listed_people=req.only_listed_people,
@@ -878,7 +880,7 @@ async def run_identity_scene(
                 )
             uploads[image_nodes[slot]] = head
             slot += 1
-    resolution = req.resolution if req.resolution is not None else auto_resolution(slot)
+    resolution = req.resolution if req.resolution is not None else auto_resolution(slot, profile=profile)
     _emit(req, "resolve", 0.05, people=len(people), images=slot)
 
     best: tuple[tuple[float, ...], bytes, dict[str, Any], int] | None = None

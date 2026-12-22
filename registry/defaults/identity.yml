@@ -33,3 +33,26 @@ profile:
     small_face_px: 48            # a face narrower than this carries little identity signal
     low_det_score: 0.6           # a shaky detection is not a trustworthy crop
     join_iou: 0.3                # box overlap that makes two models' detections the same face
+  # The identity scene's numbers and instructions, fitted to one edit model (the workflow bound to the identity
+  # route). It changes as one block: an owner who binds another edit model replaces the whole of it.
+  edit:
+    attempts: 3           # seeds tried by default
+    max_attempts: 8
+    refine_attempts: 2    # seeds tried per person in the refinement pass
+    max_people: 5
+    steps: 25
+    max_steps: 60
+    cfg: 1.0
+    resolution_steps:     # per-reference pixel budget by the number of reference images; first that fits
+      - {max_images: 3, pixels: 1536}
+      - {max_images: 5, pixels: 1280}
+    resolution: 1024      # beyond the last step
+    # {where}, {who} and {refs} are filled in per person.
+    refine_prompt: >-
+      Edit <image1>: the {where} person in <image1> ({who}) must become the person shown in {refs}.
+      Replace that person's face and head with the face and head from {refs}: the same face shape, hair colour
+      and style, eye colour and any glasses. Keep every other person, the poses, head angles, expressions,
+      clothing, lighting and background of <image1> unchanged.
+    steering_sentence: >-
+      Keep each person's whole face clearly visible, near-frontal or in three-quarter view with both eyes visible,
+      not in profile and not hidden behind the other person.

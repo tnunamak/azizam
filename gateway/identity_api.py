@@ -229,16 +229,17 @@ def parse_people(raw: Any, photo_count: int) -> list[PersonSpec]:
 def build_scene_request(source: Any, photos: list[bytes], prompt: str, *, default_people: Any = None) -> SceneRequest:
     """Build a SceneRequest from form fields or extension options (same names in both)."""
     profile = ids.load_profile()
+    edit = profile["edit"]
     return SceneRequest(
         profile=profile,
         photos=photos,
         prompt=prompt,
         people=parse_people(_json_field(source, "people"), len(photos)),
-        attempts=_number(source, "attempts", int, 3, 1, ids.MAX_ATTEMPTS),
+        attempts=_number(source, "attempts", int, edit["attempts"], 1, edit["max_attempts"]),
         seed=_number(source, "seed", int, 0, 0, 2**31 - 1),
         resolution=_number(source, "resolution", int, None, 512, 2048),
-        steps=_number(source, "steps", int, 25, 1, 60),
-        cfg=_number(source, "cfg", float, 1.0, 0, 10),
+        steps=_number(source, "steps", int, edit["steps"], 1, edit["max_steps"]),
+        cfg=_number(source, "cfg", float, edit["cfg"], 0, 10),
         only_listed_people=_bool(source, "only_listed_people", True),
         photo_as_canvas=_bool(source, "photo_as_canvas", True),
         stop_when_pass=_bool(source, "stop_when_pass", True),
@@ -246,7 +247,7 @@ def build_scene_request(source: Any, photos: list[bytes], prompt: str, *, defaul
         pooling=_enum(source, "pooling", likeness.POOLINGS, "best"),
         max_refs_per_person=_number(source, "max_refs_per_person", int, profile["default_refs_per_person"], 1, profile["max_refs_per_person"]),
         refine=_enum(source, "refine", ("off", "auto", "all"), "auto"),
-        refine_attempts=_number(source, "refine_attempts", int, 2, 1, 4),
+        refine_attempts=_number(source, "refine_attempts", int, edit["refine_attempts"], 1, 4),
         pose_policy=_enum(source, "pose_policy", ("likeness", "as_written"), "likeness"),
         thresholds=parse_thresholds(_json_field(source, "thresholds")),
     )
@@ -340,13 +341,12 @@ IDENTITY_OPENAPI: dict[str, Any] = {
             "properties": {
                 **_identity_reference_schema()["properties"],
                 "people": _people_schema(),
-                "attempts": {"type": "integer", "minimum": 1, "maximum": ids.MAX_ATTEMPTS, "default": 3,
+                "attempts": {"type": "integer", "minimum": 1,
                              "description": "Maximum seeds to try; stops early when every person meets the threshold. ~2 min each."},
                 "seed": {"type": "integer", "minimum": 0, "default": 0},
-                "resolution": {"type": "integer", "minimum": 512, "maximum": 2048,
-                               "description": "Per-reference pixel budget. Default: 1536 for up to 3 images, 1280 up to 5, 1024 beyond."},
-                "steps": {"type": "integer", "minimum": 1, "maximum": 60, "default": 25},
-                "cfg": {"type": "number", "minimum": 0, "maximum": 10, "default": 1.0},
+                "resolution": {"type": "integer", "minimum": 512, "maximum": 2048},
+                "steps": {"type": "integer", "minimum": 1},
+                "cfg": {"type": "number", "minimum": 0, "maximum": 10},
                 "photo_as_canvas": {"type": "boolean", "default": True,
                                     "description": "Also pass the first photo whole as the style, clothing and setting reference."},
                 "only_listed_people": {"type": "boolean", "default": True},
@@ -357,7 +357,7 @@ IDENTITY_OPENAPI: dict[str, Any] = {
                                         "description": "Reference heads sent to the generator per person: the best by size, sharpness and frontal pose. All photos are used for scoring."},
                 "refine": {"type": "string", "enum": ["off", "auto", "all"], "default": "auto",
                            "description": "Per-person head refinement after composing: auto refines people below the match threshold, all refines everybody. A pass is kept only if it helps that person and hurts nobody."},
-                "refine_attempts": {"type": "integer", "minimum": 1, "maximum": 4, "default": 2},
+                "refine_attempts": {"type": "integer", "minimum": 1, "maximum": 4},
                 "pose_policy": {"type": "string", "enum": ["likeness", "as_written"], "default": "likeness",
                                 "description": "likeness rewrites profile / forehead-touching requests to a three-quarter view and says so in warnings[]; as_written keeps your wording."},
                 "mode": {"type": "string", "enum": ["auto", "sync", "async"], "default": "auto",
@@ -388,13 +388,34 @@ IDENTITY_OPENAPI: dict[str, Any] = {
 # --------------------------------------------------------------------- routes
 
 
+def _resolution_words(edit: Mapping[str, Any]) -> str:
+    parts = [f"{step['pixels']} {'for ' if not index else ''}up to {step['max_images']}{' images' if not index else ''}"
+             for index, step in enumerate(edit["resolution_steps"])]
+    parts.append(f"{edit['resolution']}{' beyond' if parts else ''}")
+    return f"Per-reference pixel budget. Default: {', '.join(parts)}."
+
+
+def profile_fields(profile: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
+    """The advertised facts of each option that follow the identity profile."""
+    edit = profile["edit"]
+    return {
+        "attempts": {"maximum": edit["max_attempts"], "default": edit["attempts"]},
+        "resolution": {"description": _resolution_words(edit)},
+        "steps": {"maximum": edit["max_steps"], "default": edit["steps"]},
+        "cfg": {"default": edit["cfg"]},
+        "refine_attempts": {"default": edit["refine_attempts"]},
+        "max_refs_per_person": {"maximum": profile["max_refs_per_person"], "default": profile["default_refs_per_person"]},
+    }
+
+
 def identity_openapi(profile: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """Advertise the same resolved profile that validates identity requests."""
     import copy
     schema = copy.deepcopy(IDENTITY_OPENAPI)
     profile = profile if profile is not None else ids.load_profile()
-    field = schema["requestBody"]["content"]["multipart/form-data"]["schema"]["properties"]["max_refs_per_person"]
-    field.update(default=profile["default_refs_per_person"], maximum=profile["max_refs_per_person"])
+    properties = schema["requestBody"]["content"]["multipart/form-data"]["schema"]["properties"]
+    for name, facts in profile_fields(profile).items():
+        properties[name].update(facts)
     return schema
 
 

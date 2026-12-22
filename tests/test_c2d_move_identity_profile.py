@@ -75,3 +75,25 @@ def test_recogniser_numbers_change_together():
     import pytest
     with pytest.raises(jsonschema.ValidationError):
         scene.load_profile(overrides={"recogniser": {"models": ["other_net"]}})
+
+
+def test_an_owner_edit_profile_sets_attempts_steps_and_size(monkeypatch):
+    """A new edit model needs no code: the scene graph, the request defaults and the API reference follow its block."""
+    from gateway import identity_api
+    from test_identity_scene import scene as run_scene, Fakes, OUT_LIST, PHOTO
+
+    edit = {**scene.DEFAULT_PROFILE["edit"], "attempts": 2, "max_attempts": 2, "steps": 8, "cfg": 3.5,
+            "resolution_steps": [{"max_images": 2, "pixels": 1024}], "resolution": 768}
+    profile = scene.load_profile(overrides={"edit": edit})
+    fakes = Fakes([OUT_LIST[0], OUT_LIST[0]])
+    request = scene.SceneRequest(photos=[PHOTO], prompt="x", refine="off", profile=profile)
+    assert len(run_scene(fakes, request).attempts) == 2
+    graph = fakes.graphs[0]
+    assert (graph["8"]["inputs"]["steps"], graph["8"]["inputs"]["cfg"], graph["7"]["inputs"]["resolution"]) == (8, 3.5, 768)
+
+    monkeypatch.setattr(scene, "load_profile", lambda **kwargs: profile)
+    built = identity_api.build_scene_request({}, [b"picture"], "portrait")
+    assert (built.attempts, built.steps, built.cfg) == (2, 8, 3.5)
+    fields = identity_api.identity_openapi()["requestBody"]["content"]["multipart/form-data"]["schema"]["properties"]
+    assert (fields["attempts"]["default"], fields["attempts"]["maximum"], fields["steps"]["default"]) == (2, 2, 8)
+    assert "1024 for up to 2 images, 768 beyond" in fields["resolution"]["description"]

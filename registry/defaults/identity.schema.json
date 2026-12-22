@@ -78,6 +78,93 @@
           "type": "integer",
           "minimum": 1
         },
+        "edit": {
+          "description": "The identity scene's numbers and instructions for one edit model. One entry: it is replaced as a whole.",
+          "x-azizam-entry": "atomic",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "attempts",
+            "max_attempts",
+            "refine_attempts",
+            "max_people",
+            "steps",
+            "max_steps",
+            "cfg",
+            "resolution_steps",
+            "resolution",
+            "refine_prompt",
+            "steering_sentence"
+          ],
+          "properties": {
+            "attempts": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "max_attempts": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "refine_attempts": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4
+            },
+            "max_people": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 8
+            },
+            "steps": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "max_steps": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "cfg": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 10
+            },
+            "resolution_steps": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "max_images",
+                  "pixels"
+                ],
+                "properties": {
+                  "max_images": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "pixels": {
+                    "type": "integer",
+                    "minimum": 512,
+                    "maximum": 2048
+                  }
+                }
+              }
+            },
+            "resolution": {
+              "type": "integer",
+              "minimum": 512,
+              "maximum": 2048
+            },
+            "refine_prompt": {
+              "type": "string",
+              "minLength": 1
+            },
+            "steering_sentence": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
         "recogniser": {
           "description": "The face recogniser's model names and every number measured in its score or detector units. One entry: it is replaced as a whole.",
           "x-azizam-entry": "atomic",

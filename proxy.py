@@ -38968,19 +38968,19 @@ def _gateway_openapi() -> dict[str, Any]:
     declared_intents = declared_operation_job.intents(ADMIN_STORE.get_service_registry())
     image_limit = _max_images_per_request()
     identity_profile = identity_scene.load_profile(overrides=_identity_cfg().get("profile") or {})
-    identity_fields = identity_api.identity_openapi(identity_profile)["requestBody"]["content"]["multipart/form-data"]["schema"]["properties"]
-    identity_refs = identity_fields["max_refs_per_person"]
-    inputs = json.dumps([aliases, limits, registry_view.digest, declared_intents, image_limit, identity_refs], sort_keys=True, default=str)
+    identity_fields = identity_api.profile_fields(identity_profile)
+    inputs = json.dumps([aliases, limits, registry_view.digest, declared_intents, image_limit, identity_fields], sort_keys=True, default=str)
     if app.openapi_schema and _OPENAPI_INPUTS[0] == inputs:
         return app.openapi_schema
     app.openapi_schema = None
     schema = _fastapi_openapi()
     identity_post = schema.get("paths", {}).get(identity_api.IDENTITY_PATH, {}).get("post")
     if identity_post is not None:
-        refs = identity_post["requestBody"]["content"]["multipart/form-data"]["schema"]["properties"]["max_refs_per_person"]
-        for key in ("default", "maximum"):
-            value = identity_refs[key]
-            refs[key] = float(value) if isinstance(refs.get(key), float) else value
+        properties = identity_post["requestBody"]["content"]["multipart/form-data"]["schema"]["properties"]
+        for name, facts in identity_fields.items():
+            field = properties[name]
+            for key, value in facts.items():
+                field[key] = float(value) if isinstance(field.get(key), float) else value
     for path, operation in schema.get("paths", {}).items():
         if not path.startswith("/v1/images/"):
             continue
