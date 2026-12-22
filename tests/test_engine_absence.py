@@ -16,6 +16,7 @@ from tests.support.config_snapshot import derived_patch
 @pytest.fixture(autouse=True)
 def fresh(monkeypatch):
     monkeypatch.setattr(engine_absence, "_since", {})
+    monkeypatch.setattr(engine_absence, "_seen", set())
 
 
 @pytest.mark.parametrize("off_for, wait, words", [
@@ -34,11 +35,19 @@ def test_the_wait_grows_with_the_time_the_engine_is_off_and_has_an_end(monkeypat
     assert engine_absence.chat_off("chat") is None and engine_absence.chat_off() is None
 
 
-def test_an_engine_that_is_never_used_does_not_move_the_time_back(monkeypatch):
-    for engine_id, at in (("unused", 1000.0), ("chat", 5000.0)):
-        monkeypatch.setattr(engine_absence.time, "time", lambda at=at: at)
+@pytest.mark.parametrize("worked, looks, since", [
+    (["chat"], [("unused", 1000), ("chat", 5000)], 5000),   # chat stopped long after the unused one was first asked
+    (["chat"], [("chat", 5000), ("unused", 8000)], 5000),
+    ([], [("chat", 5000), ("unused", 8000)], 5000),         # a restart during the pause: none has worked yet
+    (["chat", "second"], [("chat", 5000), ("second", 9000)], 9000)])
+def test_an_engine_that_is_never_used_does_not_move_the_time(monkeypatch, worked, looks, since):
+    for engine_id in worked:
+        engine_absence.answered(engine_id)
+    for engine_id, at in looks:
+        monkeypatch.setattr(engine_absence.time, "time", lambda at=at: float(at))
         engine_absence.unanswered(engine_id)
-    assert engine_absence.chat_off("unused", "chat").since == engine_absence.chat_off("chat", "unused").since == 5000
+    engines = [engine_id for engine_id, _ in looks]
+    assert engine_absence.chat_off(*engines).since == engine_absence.chat_off(*reversed(engines)).since == since
     assert engine_absence.chat_off("other") is None
 
 
