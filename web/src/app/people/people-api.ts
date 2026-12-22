@@ -16,16 +16,12 @@ export interface Person {
   role?: "owner" | "admin" | "member";
 }
 
-export function grantSourceLabel(source: "manual" | "oidc-claim"): string {
-  return source === "oidc-claim" ? "OIDC claim" : "Manual";
-}
-
 const roleWords = { owner: "Owner", admin: "Administrator", member: "Member" };
 
-/** A role and where it came from, as words: "Owner (manual)". */
+/** A role as words. One that the sign-in service gives says so, because it cannot be taken away here. */
 export function grantLabel(grant: { role: string; source: "manual" | "oidc-claim" }): string {
   const role = roleWords[grant.role as keyof typeof roleWords] ?? grant.role;
-  return `${role} (${grant.source === "oidc-claim" ? "OIDC claim" : "manual"})`;
+  return grant.source === "oidc-claim" ? `${role} (from sign-in)` : role;
 }
 
 /** The role a protected account without grants shows in place of them. */

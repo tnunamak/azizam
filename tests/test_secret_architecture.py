@@ -32,6 +32,8 @@ KEY_READERS = {
     "gateway/engine_credentials.py", "gateway/engine_admin.py", "gateway/providers.py", "gateway/provider_admin.py",
     "gateway/admin_runtime.py", "gateway/secret_store.py", "gateway/secret_refs.py", "gateway/runtime_secrets.py", "proxy.py",
     "gateway/provider_sidecar.py",
+    # The secret a shared app signs people's names with, read to check a signature on this machine and sent nowhere.
+    "gateway/signed_names.py",
     # The owner's plan connection: its token set and a pending sign-in's PKCE verifier are secrets in the store. It reads
     # them to call the plan's upstream, and registers them with the log scrubber when it does.
     "gateway/subscription_store.py",

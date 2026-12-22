@@ -86,6 +86,7 @@ import {
 } from "@/lib/trusted-addresses";
 import { useViewer } from "@/components/shell/session";
 import { AppGuide } from "@/components/product/app-guide";
+import { SignedNamesDialog } from "./signed-names";
 import { TrustedAddressesDialog } from "./trusted-addresses";
 import { RenameAppDialog, RenameKeysDialog } from "./rename";
 import { OUTAGE_MESSAGE } from "@/lib/error-copy";
@@ -320,6 +321,7 @@ function AppsContents() {
   const [replacingKeyId, setReplacingKeyId] = useState<string | null>(null);
   const [action, setAction] = useState<KeyAction | null>(null);
   const [trustingApp, setTrustingApp] = useState<AccountApp | null>(null);
+  const [namingApp, setNamingApp] = useState<AccountApp | null>(null);
   const [renamingApp, setRenamingApp] = useState<AccountApp | null>(null);
   // Only the id: the keys dialog reads the live app, so a saved name shows at once.
   const [renamingKeysOf, setRenamingKeysOf] = useState<string | null>(null);
@@ -1070,7 +1072,7 @@ function AppsContents() {
               app.kind === "service" && app.request_history?.manager_name
                 ? `Answers to ${app.request_history.manager_name}`
                 : null,
-              app.kind === "service" ? "No Library or prompt memory" : null,
+              app.kind === "service" ? (app.names_people ? "In each person’s Library, no prompt memory" : "No Library or prompt memory") : null,
               `${app.credentials.length} ${app.credentials.length === 1 ? "key" : "keys"}`,
               app.access_plan ? (
                 <span key="plan">
@@ -1253,14 +1255,24 @@ function AppsContents() {
                           </DropdownMenuItem>
                         )}
                         {owner && app.kind === "service" ? (
-                          <DropdownMenuItem
-                            onSelect={() => {
-                              rememberAppFocus(app.id);
-                              setHandOverApp(app);
-                            }}
-                          >
-                            Change who it answers to…
-                          </DropdownMenuItem>
+                          <>
+                            <DropdownMenuItem
+                              onSelect={() => {
+                                rememberAppFocus(app.id);
+                                setNamingApp(app);
+                              }}
+                            >
+                              Creations in each person’s Library…
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                              onSelect={() => {
+                                rememberAppFocus(app.id);
+                                setHandOverApp(app);
+                              }}
+                            >
+                              Change who it answers to…
+                            </DropdownMenuItem>
+                          </>
                         ) : null}
                         <DropdownMenuItem
                           variant="destructive"
@@ -1571,6 +1583,13 @@ function AppsContents() {
           setTrustingApp(null);
           setFocusCheck(false);
         }}
+        onChanged={() => void refresh()}
+        onCloseAutoFocus={restoreDialogFocus}
+      />
+      <SignedNamesDialog
+        app={namingApp}
+        appName={namingApp ? formatAppName(namingApp.name, accountData?.user?.email) : ""}
+        onClose={() => setNamingApp(null)}
         onChanged={() => void refresh()}
         onCloseAutoFocus={restoreDialogFocus}
       />

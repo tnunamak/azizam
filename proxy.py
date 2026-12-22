@@ -255,7 +255,7 @@ from gateway.local_owner import (
     load_or_create_signing_key as local_load_signing_key,
 )
 from gateway.setup_render import render_setup_page
-from gateway import maker_stamp_migration, signin_admin, signin_rules_migration
+from gateway import maker_stamp_migration, signed_names, signin_admin, signin_rules_migration
 from gateway.signin_api import create_signin_api
 from gateway.admin_runtime import (
     ADMIN_CONTROL_ROLES,
@@ -2903,6 +2903,11 @@ class RuntimeRouteAuth:
     auth_context: AuthContext
 
 
+def _auth_named_person_id(auth_context: AuthContext | None) -> str | None:
+    """The person a service App named for this request: the maker of its finished files, and nothing else."""
+    return getattr(getattr(auth_context, "identity", None), "named_person_id", None) or None
+
+
 def hash_api_key(api_key: str) -> str:
     """Hash a client-facing proxy key for storage and lookup."""
     return runtime_hash_api_key(api_key)
@@ -3147,6 +3152,10 @@ def authenticate_request(request: Request, request_path: str) -> AuthContext | R
     """Resolve the caller, and leave the identity in the request state for request-history capture."""
     result = _authenticate_request(request, request_path)
     if isinstance(result, AuthContext):
+        if result.identity is not None and result.identity.auth_kind == "service_key" and result.identity.app_id:
+            named = signed_names.person_named(result.identity.app_id, request.headers, path=ADMIN_STORE.path)
+            if named:
+                result = replace(result, identity=replace(result.identity, named_person_id=named))
         setattr(request.state, request_history_capture.IDENTITY_STATE_KEY, result)
         if result.identity is not None:
             # Receipts this request makes name the person it ran as, and no one else (REQUEST_RETENTION.md 13.3).
@@ -3852,6 +3861,7 @@ def openai_error_response(
     error_type: str = "invalid_request_error",
     param: str | None = None,
     code: str | None = None,
+    off_since: int | None = None,
 ) -> Response:
     # OpenAI error objects always carry all four keys; param and code are null when not applicable.
     error: dict[str, Any] = {
@@ -3859,6 +3869,7 @@ def openai_error_response(
         "type": error_type,
         "param": param,
         "code": code,
+        **({"off_since": off_since} if off_since is not None else {}),
     }
     return Response(
         content=json.dumps({"error": availability_reasons.stamp(error)}),
@@ -4347,10 +4358,11 @@ async def current_llm_model_for_backend(backend: str) -> str:
         return ""
 
 
-def _chat_off_response(engine_id: str | None, *, code: str, message: str, headers: Mapping[str, str] | None = None) -> Response:
-    """503 for a chat engine that does not answer: since when, and how long to wait. ``message`` when it did answer last."""
-    off = engine_absence.chat_off(engine_id) or engine_absence.Off(message, availability_reasons.DEFAULT_RETRY_AFTER_S)
-    response = openai_error_response(off.message, status_code=503, error_type="service_unavailable", code=code)
+def _chat_off_response(*engine_ids: str, code: str, message: str, headers: Mapping[str, str] | None = None) -> Response:
+    """503 for chat engines that do not answer: since when, and how long to wait. ``message`` when they did answer last."""
+    off = engine_absence.chat_off(*engine_ids) or engine_absence.Off(message, availability_reasons.DEFAULT_RETRY_AFTER_S)
+    response = openai_error_response(off.message, status_code=503, error_type="service_unavailable", code=code,
+                                     off_since=off.since)
     response.headers.update({**(headers or {}), "Retry-After": str(off.retry_after_s)})
     return response
 
@@ -4378,7 +4390,7 @@ async def _first_servable_loaded_llm_target(
     active = await get_active_backend()
     if not active:
         return None, _chat_off_response(
-            next(iter(_llm_backend_candidates()), None), code="current_model_unavailable",
+            *_llm_backend_candidates(), code="current_model_unavailable",
             message="model 'current' requested, but no local LLM backend is active.")
     candidates = _llm_backend_candidates()
     later = candidates[candidates.index(active) + 1:] if active in candidates else []
@@ -8803,7 +8815,8 @@ def _store_asset_bytes(
         if not target.exists():
             private_io.atomic_write_bytes(target, content)
         _record_asset_owner(asset_id, owner_key_hash)
-        person_id = (getattr(delivery, "person_id", None) or getattr(decision, "person_id", None)) if maker_person_id is _CURRENT_MAKER else maker_person_id
+        person_id = (getattr(delivery, "person_id", None) or getattr(decision, "person_id", None)
+                     or getattr(delivery, "named_person_id", None)) if maker_person_id is _CURRENT_MAKER else maker_person_id
         metadata_sidecar = _read_asset_metadata(asset_id)
         makers = set(metadata_sidecar.get("maker_person_ids") or [])
         if person_id:
@@ -12854,6 +12867,7 @@ async def _submit_video_graph(
                         "app_profile": plan_ref(auth_context.identity),
                         "app_id": auth_context.identity.app_id if auth_context.identity else None,
                         "person_id": _auth_person_id(auth_context),
+                        "named_person_id": _auth_named_person_id(auth_context),
                         "api_key_name": auth_context.identity.name if auth_context.identity else None,
                         "owner_key_hash": _asset_owner_key(auth_context),
                         "deleted_at": None,
@@ -14416,7 +14430,7 @@ async def proxy_graph_video_content(
                         kind="vid",
                         suffix=ext,
                         owner_key_hash=record.get("owner_key_hash") if isinstance(record.get("owner_key_hash"), str) else None,
-                        maker_person_id=person_id,
+                        maker_person_id=person_id or record.get("named_person_id"),
                     )
                     if person_id:
                         await asyncio.to_thread(prompt_memory.move, f"video_{prompt_id}", asset_id, person_id,
@@ -15588,6 +15602,7 @@ def _begin_media_delivery(auth_context: AuthContext | None, receipt: Any = None)
     identity = getattr(auth_context, "identity", None)
     ctx.app_id = getattr(identity, "app_id", None)
     ctx.person_id = _auth_person_id(auth_context)
+    ctx.named_person_id = _auth_named_person_id(auth_context)
     if receipt is not None:
         receipt.maker_person_id = ctx.person_id
     return ctx
@@ -25649,6 +25664,7 @@ def _persist_image_media_job_payload(
         "auth": {"name": identity.name if identity else None,
                  "key_hash": identity.key_hash if identity else None,
                  "app_id": getattr(identity, "app_id", None), "person_id": _auth_person_id(auth_context),
+                 "named_person_id": _auth_named_person_id(auth_context),
                  "connection_id": getattr(identity, "connection_id", None),
                  "trusted_address": getattr(identity, "trusted_address", None)},
         "created_at": int(time.time()),
@@ -26225,6 +26241,9 @@ def _auth_context_from_image_job_payload(payload: Mapping[str, Any]) -> AuthCont
         identity = runtime_identity_for_app_credential_hash(key_hash, path=ADMIN_STORE.path)
     if identity is None or identity.denial:
         return None
+    named = auth.get("named_person_id")
+    if isinstance(named, str) and named and identity.auth_kind == "service_key":
+        identity = replace(identity, named_person_id=named)  # checked when the request came in
     name = auth.get("name")
     # The name is display only: an MCP sign-in shows its client ("ChatGPT (MCP)").
     return AuthContext(identity=replace(identity, name=name) if isinstance(name, str) and name else identity)
@@ -33654,7 +33673,7 @@ async def _build_prior_messages(previous_response_id: Optional[str], auth_contex
     return responses_translator.stored_chain_to_messages(chain)
 
 
-def _responses_upstream_error(payload: Any, status_code: int, request_body: Mapping[str, Any]) -> Response:
+def _responses_upstream_error(payload: Any, status_code: int, request_body: Mapping[str, Any], headers: Mapping[str, str]) -> Response:
     """OpenAI-shaped error for a failed chat call behind /v1/responses.
 
     Built from ``client_errors.error_fields``: the code and type only from the fixed lists, the param only when it names a
@@ -33673,13 +33692,14 @@ def _responses_upstream_error(payload: Any, status_code: int, request_body: Mapp
         )
     return Response(
         content=json.dumps({"error": {
-            "message": fields["message"],
+            "message": _upstream_reply_message(payload, status_code),
             "type": "upstream_error",
             "param": fields["param"],
             "code": fields["code"] or "upstream_error",
         }}),
         status_code=status_code,
         media_type="application/json",
+        headers=headers,
     )
 
 
@@ -33872,7 +33892,8 @@ def _upstream_reply_message(payload: Any, status_code: int) -> str:
     (decision D45), so a reply that was not rewritten still cannot carry an engine's text to the caller.
     """
     error = payload.get("error") if isinstance(payload, Mapping) else None
-    return client_errors.error_fields(error, status_code)["message"]
+    off = engine_absence.off_in_reply(error, status_code)
+    return off.message if off else client_errors.error_fields(error, status_code)["message"]
 
 
 class UpstreamStreamError(Exception):
@@ -35268,7 +35289,7 @@ async def create_response(request: Request):
                     refusal = _upstream_admission_response(upstream, "openai")
                     if refusal is not None:
                         return refusal
-                    return _responses_upstream_error(upstream_json, upstream.status_code, req_body)
+                    return _responses_upstream_error(upstream_json, upstream.status_code, req_body, _upstream_retry_after(upstream))
 
                 translator = responses_translator.StreamTranslator(
                     response_id=response_id,
@@ -35349,7 +35370,7 @@ async def create_response(request: Request):
                 refusal = _upstream_admission_response(upstream, "openai")
                 if refusal is not None:
                     return refusal
-                return _responses_upstream_error(upstream_json, upstream.status_code, req_body)
+                return _responses_upstream_error(upstream_json, upstream.status_code, req_body, _upstream_retry_after(upstream))
 
             try:
                 cc_json = upstream.json()
@@ -37072,8 +37093,12 @@ async def _forward_litellm_proxy_request(
             reason="completed" if 200 <= resp.status_code < 400 else "failed",
         )
         if resp.status_code >= 400:
-            if resp.status_code == 503 and engine_absence.chat_off(runtime.service_id) is not None:
-                return _chat_off_response(runtime.service_id, code="backend_unavailable", message="", headers=gateway_headers)
+            # LiteLLM rewords the refusal of the engine behind it and drops the wait, so ask about that engine here.
+            local = _configured_litellm_local_model_target(
+                model_name, service_id=logical_target.logical_service_id if logical_target else None,
+            ) if resp.status_code == 503 else None
+            if local is not None and engine_absence.chat_off(local.backend) is not None:
+                return _chat_off_response(local.backend, code="backend_unavailable", message="", headers=gateway_headers)
             return await _engine_error_response(resp, content, gateway_headers, receipt.request_id,
                                                 request_body=body_json, model=model_name)
         return Response(

@@ -1,0 +1,16 @@
+{
+  "protocol": "openai-compatible",
+  "name": "engine-off",
+  "description": "The router in front of a stopped engine answers 503 in its own words, without a Retry-After.",
+  "provenance": {"source": "hand-written", "reference": "LiteLLM proxy: litellm.ServiceUnavailableError for a deployment that answered 503"},
+  "exchanges": [
+    {
+      "id": "chat",
+      "match": {"method": "POST", "path": "{{path}}", "json": {"model": "{{model}}"}},
+      "response": {
+        "status": 503,
+        "json": {"error": {"message": "litellm.ServiceUnavailableError: off", "type": null, "param": null, "code": "503", "off_since": 1000}}
+      }
+    }
+  ]
+}
