@@ -128,6 +128,9 @@ class RealtimeTranscriptionCase(RouteCase):
 
 class SequencesThroughTheSocket(RealtimeTranscriptionCase):
     def check(self, letter: str, sock: Socket) -> None:
+        # The last answer can come after the last item has settled (K ends with a refused second delete).
+        with __import__("contextlib").suppress(AssertionError):
+            sock.wait(lambda events: match_expected([e["type"] for e in events], SEQUENCES[letter]["expect"]))
         self.assertTrue(match_expected(sock.types(), SEQUENCES[letter]["expect"]), f"{letter}: {sock.types()}")
         check_global_invariants(sock.events)
 
