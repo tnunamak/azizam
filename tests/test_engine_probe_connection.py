@@ -12,7 +12,9 @@ those settings must still probe the same URL, with no headers, as before.
 from __future__ import annotations
 
 import asyncio
+from typing import Any
 
+import httpx
 import pytest
 
 import proxy
@@ -143,6 +145,22 @@ def test_the_current_model_and_context_window_probes_use_the_saved_connection(mo
                     context_window_probe={"endpoint": "/v1/models"})
     assert asyncio.run(proxy.current_llm_model_for_backend("probe-llm")) == "served-id"
     assert asyncio.run(proxy._probed_context_window("probe-llm")) == 32768
+
+
+def test_a_switched_off_engine_keeps_the_context_size_it_last_reported(monkeypatch):
+    replies: list[Any] = [MODELS, None, httpx.ConnectError("off"), {"data": [{"id": "served-id"}]}]
+
+    async def probe(*_args: Any) -> Any:
+        reply = replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    _saved_registry(monkeypatch, "probe-llm", _saved(), context_window_probe={"endpoint": "/v1/models"})
+    monkeypatch.setattr(proxy, "_get_probe_json", probe)
+    monkeypatch.setattr(proxy, "_MODEL_CONTEXT_CACHE_TTL_S", 0.0)
+    seen = [asyncio.run(proxy._probed_context_window("probe-llm")) for _ in range(4)]
+    assert seen == [32768, 32768, 32768, None]  # the last answer has no size, and that is the engine's word
 
 
 def test_active_backend_health_keeps_the_root_path_with_saved_headers_and_key(monkeypatch, fake_upstreams):

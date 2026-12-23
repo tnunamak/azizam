@@ -32047,7 +32047,11 @@ def _context_window_probe_request(backend: str | None) -> tuple[str, dict[str, s
 
 
 async def _probed_context_window(backend: str) -> int | None:
-    """The context window the service itself reports at its declared probe endpoint."""
+    """The context window the service itself reports at its declared probe endpoint.
+
+    A service that is switched off keeps the size it last reported: an app that reads no size may assume a smaller one
+    and shorten its conversation much earlier.
+    """
     if _context_window_probe_endpoint(backend) is None:
         return None
     cached = _MODEL_CONTEXT_CACHE.get(backend)
@@ -32058,10 +32062,11 @@ async def _probed_context_window(backend: str) -> int | None:
     if request is None:
         return None
 
-    value: int | None = None
+    value: int | None = cached[1] if cached else None
     try:
         payload = await _get_probe_json(*request, 2.0)
         if payload is not None:
+            value = None  # it answered, so what it says now replaces what it said before
             data = payload.get("data") if isinstance(payload, Mapping) else None
             if isinstance(data, list):
                 for item in data:

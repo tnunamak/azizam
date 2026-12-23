@@ -331,6 +331,7 @@ Selected successful workflows are exercised separately.
 
 | Method and path | Auth class | App key | Handler / auth call | Schema |
 | --- | --- | --- | --- | --- |
+| `GET /admin/api/activity/backup-models` | owner-bearer | denied | `gateway.activity_api.backup_models`; AdminAuthenticator / _require_admin; owner/admin/superadmin; owner role required | owner |
 | `GET /admin/api/activity/requests` | owner-bearer | denied | `gateway.activity_api.requests`; AdminAuthenticator / _require_admin; owner/admin/superadmin; owner role required | owner |
 | `GET /admin/api/problem-reports` | owner-bearer | denied | `gateway.problem_reports.list_reports`; AdminAuthenticator / _require_admin; owner/admin/superadmin; owner role required | owner |
 | `GET /admin/api/problem-reports/destinations` | owner-bearer | denied | `gateway.problem_reports.get_destinations`; AdminAuthenticator / _require_admin; owner/admin/superadmin; owner role required | owner |

@@ -66,6 +66,14 @@
   {
     "auth": "owner-bearer",
     "gate": "AdminAuthenticator / _require_admin; owner/admin/superadmin; owner role required",
+    "handler": "gateway.activity_api.backup_models",
+    "method": "GET",
+    "path": "/admin/api/activity/backup-models",
+    "schema": true
+  },
+  {
+    "auth": "owner-bearer",
+    "gate": "AdminAuthenticator / _require_admin; owner/admin/superadmin; owner role required",
     "handler": "gateway.activity_api.requests",
     "method": "GET",
     "path": "/admin/api/activity/requests",
