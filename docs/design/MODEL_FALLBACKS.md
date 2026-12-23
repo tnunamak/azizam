@@ -87,8 +87,9 @@ says nothing uses its normal time limit; the list does not shorten it, so an app
   does not reach is written "another model"; the receipt has every name.
 - Each step keeps its own receipt, marked with the asked name, the step number and why the earlier ones did not answer,
   so Activity reads "asked for assistant; current was off; claude-sonnet-5-6 answered".
-- `/v1/models` lists the name. It is available when any step is; its context window is the smallest known one, so an
-  app that fills it still fits every step. It says which models are behind it.
+- `/v1/models` lists the name. It is available when any step is; its context window is the smallest known one. A
+  model from a plan states no size there, so a request that fills the window can still be too long for that step; the
+  refusal is then the answer. It says which models are behind it.
 - **Models → Backup models** (owner): make a name, pick models from the list, order them, set effort and the plan limit,
   and check each step with a small tool-call request before an app depends on it.
 
