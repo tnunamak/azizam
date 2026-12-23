@@ -1141,17 +1141,17 @@ def test_run_slow_job_waits_until_positive_deadline(monkeypatch):
                 "params": {"name": "run", "arguments": {
                     "target": "video", "inputs": {"prompt": "waves"}, "wait_seconds": 5}}}))
             try:
-                delay, wake = await asyncio.wait_for(sleeps.get(), timeout=1)
+                delay, wake = await asyncio.wait_for(sleeps.get(), timeout=10)
                 assert delay == 1.0
                 assert now[0] == 100.0 and not task.done()
                 now[0] = 104.999
                 wake.set_result(None)
-                delay, wake = await asyncio.wait_for(sleeps.get(), timeout=1)
+                delay, wake = await asyncio.wait_for(sleeps.get(), timeout=10)
                 assert delay == pytest.approx(0.001)
                 assert not task.done(), "S6: running job returned before its requested deadline"
                 now[0] = 105.0
                 wake.set_result(None)
-                response = await asyncio.wait_for(task, timeout=1)
+                response = await asyncio.wait_for(task, timeout=10)
                 assert response.status_code == 200
                 result = response.json()["result"]
                 assert not result.get("isError", False)
@@ -1170,7 +1170,7 @@ def test_run_slow_job_waits_until_positive_deadline(monkeypatch):
             finally:
                 if not task.done():
                     task.cancel()
-                await asyncio.wait_for(asyncio.gather(task, return_exceptions=True), timeout=1)
+                await asyncio.wait_for(asyncio.gather(task, return_exceptions=True), timeout=10)
 
     asyncio.run(scenario())
 

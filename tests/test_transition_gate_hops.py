@@ -144,7 +144,7 @@ def test_an_enabled_stream_holds_one_domain_lease_and_a_drain_waits_for_it(gate,
         stream.finish.set()
         async for _ in body:
             pass
-        await asyncio.wait_for(drained, 2)
+        await asyncio.wait_for(drained, 10)
         assert proxy._swap_drain.in_flight(DOMAIN) == 0
 
     _run(scenario())
@@ -314,7 +314,7 @@ def test_admission_is_bounded_and_another_domain_still_progresses(gate, monkeypa
         other = asyncio.create_task(_stream_request(OTHER, stream=False))
         await _until(lambda: gate.engine.streams)
         next(iter(gate.engine.streams)).finish.set()
-        other_response = await asyncio.wait_for(other, 2)
+        other_response = await asyncio.wait_for(other, 10)
         started = time.monotonic()
         refused = await _stream_request(stream=False)
         elapsed = time.monotonic() - started

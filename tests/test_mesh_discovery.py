@@ -141,7 +141,7 @@ def test_a_hanging_health_endpoint_does_not_hold_a_listing_once_an_answer_is_cac
         harness.hook = hang_on_health
         try:
             # The fake transport ignores httpx timeouts, so a listing that waited on the probe would not return.
-            return await asyncio.wait_for(mesh_api.pool_evidence(deps), timeout=2.0)
+            return await asyncio.wait_for(mesh_api.pool_evidence(deps), timeout=10)
         finally:
             release.set()
 

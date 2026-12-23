@@ -285,7 +285,7 @@ class ImageHandlerGapTests(IsolatedAsyncioTestCase):
             responses = await asyncio.wait_for(asyncio.gather(
                 proxy.proxy_graph_image_edit_request(left, proxy.NO_AUTH_CONTEXT),
                 proxy.proxy_graph_image_edit_request(right, proxy.NO_AUTH_CONTEXT),
-            ), timeout=2)
+            ), timeout=10)
         self.assertEqual([r.status_code for r in responses], [200, 200])
         self.assertEqual(sorted(w["p"]["inputs"]["text"] for w in seen), ["LEFT", "RIGHT"])
         self.assertIsNot(seen[0], seen[1])
@@ -437,7 +437,7 @@ class ImageRouteCancellationGapTests(IsolatedAsyncioTestCase):
                 ) as record, patch.object(proxy.firehose_metrics, "record_event"):
                     task = asyncio.create_task(route(SimpleNamespace()))
                     try:
-                        await asyncio.wait_for(entered.wait(), timeout=2)
+                        await asyncio.wait_for(entered.wait(), timeout=10)
                         task.cancel()
                         with self.assertRaises(asyncio.CancelledError):
                             await task

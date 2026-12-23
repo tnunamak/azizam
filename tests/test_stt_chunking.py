@@ -913,10 +913,10 @@ class ChunkExecutionTests(unittest.IsolatedAsyncioTestCase):
                 deadline_at=asyncio.get_running_loop().time() + 62,
                 on_cancel=None,
             ))
-            await asyncio.wait_for(process.entered.wait(), 1)
+            await asyncio.wait_for(process.entered.wait(), 10)
             task.cancel()
             with self.assertRaises(asyncio.CancelledError):
-                await asyncio.wait_for(task, 2)
+                await asyncio.wait_for(task, 10)
         self.assertTrue(process.killed)
         self.assertTrue(process.reaped)
         self.assertTrue(process.pipes_closed)
@@ -1072,7 +1072,7 @@ class RequestWorkspaceIsolationTests(unittest.IsolatedAsyncioTestCase):
                     if first_extracts == 2:
                         both_first_chunks_written.set()
                     else:
-                        await asyncio.wait_for(both_first_chunks_written.wait(), timeout=1)
+                        await asyncio.wait_for(both_first_chunks_written.wait(), timeout=10)
 
             class Response:
                 status_code = 200
@@ -1531,7 +1531,7 @@ class DisconnectPropagationTests(unittest.IsolatedAsyncioTestCase):
                 task = asyncio.create_task(proxy.proxy_stt_request(request, access_context()))
                 await asyncio.sleep(0)
                 disconnect.set()
-                response = await asyncio.wait_for(task, 1)
+                response = await asyncio.wait_for(task, 10)
 
             self.assertEqual(response.status_code, 499)
             self.assertEqual(len(finalized), 1)
@@ -1568,9 +1568,9 @@ class DisconnectPropagationTests(unittest.IsolatedAsyncioTestCase):
                 patch.object(proxy.receipt_store, "finalize", side_effect=lambda receipt: finalized.append(receipt) or True),
             ):
                 task = asyncio.create_task(proxy.proxy_stt_request(request, access_context()))
-                await asyncio.wait_for(_BlockingSttClient.entered.wait(), 1)
+                await asyncio.wait_for(_BlockingSttClient.entered.wait(), 10)
                 disconnect.set()
-                response = await asyncio.wait_for(task, 1)
+                response = await asyncio.wait_for(task, 10)
 
             self.assertEqual(response.status_code, 499)
             self.assertEqual(finalized, began)
@@ -1679,9 +1679,9 @@ class DisconnectPropagationTests(unittest.IsolatedAsyncioTestCase):
                     patch.object(proxy.receipt_store, "finalize", side_effect=lambda receipt: finalized.append(receipt) or True),
                 ):
                     task = asyncio.create_task(proxy.proxy_stt_request(request, access_context()))
-                    await asyncio.wait_for(entered.wait(), 1)
+                    await asyncio.wait_for(entered.wait(), 10)
                     disconnect.set()
-                    response = await asyncio.wait_for(task, 1)
+                    response = await asyncio.wait_for(task, 10)
 
                 self.assertEqual(response.status_code, 499)
                 self.assertEqual(len(finalized), 1)

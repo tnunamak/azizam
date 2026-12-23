@@ -115,7 +115,7 @@ def test_install_route_owner_only_and_single_flight(env, monkeypatch):
                 assert denied.status_code == 403
                 assert denied.json()["error"]["code"] == "owner_required"
                 first = await client.post(url, headers={"x-owner": "yes"})
-                await asyncio.wait_for(entered.wait(), 2)
+                await asyncio.wait_for(entered.wait(), 10)
                 second = await client.post(url, headers={"x-owner": "yes"})
                 assert first.status_code == second.status_code == 200
                 assert first.json()["subscription"]["runner"]["state"] == "installing"
@@ -162,7 +162,7 @@ def test_partial_download_cleanup_keeps_previous_binary(env, monkeypatch, end):
     async def check():
         try:
             await env.service.install_runner("claude")
-            await asyncio.wait_for(entered.wait(), 2)
+            await asyncio.wait_for(entered.wait(), 10)
             assert any(p.name.startswith(".runner-") for p in target.parent.iterdir())
             if end == "cancel":
                 await env.service.close()

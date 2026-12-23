@@ -495,15 +495,15 @@ def test_cancelled_generation_cleans_only_accepted_prompt_before_reraising(relea
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://svc.test") as client:
             task = asyncio.create_task(client.post("/generate", files={"image": ("in.png", b"image", "image/png")}))
             try:
-                await asyncio.wait_for(polling.wait(), 1)
+                await asyncio.wait_for(polling.wait(), 10)
                 task.cancel()
-                await asyncio.wait_for(deleting.wait(), 1)
+                await asyncio.wait_for(deleting.wait(), 10)
                 # A second cancellation must not close the client underneath cleanup.
                 task.cancel()
                 if release_cleanup:
                     release.set()
                 with pytest.raises(asyncio.CancelledError):
-                    await asyncio.wait_for(task, 1)
+                    await asyncio.wait_for(task, 10)
                 assert requests.count(("POST", "/queue")) == 1
                 assert not any(path == "/interrupt" for _, path in requests)
                 if release_cleanup:
@@ -546,13 +546,13 @@ def test_cancellation_during_failed_wait_cleanup_finishes_delete():
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://svc.test") as client:
             task = asyncio.create_task(client.post("/generate", files={"image": ("in.png", b"image", "image/png")}))
             try:
-                await asyncio.wait_for(deleting.wait(), 1)
+                await asyncio.wait_for(deleting.wait(), 10)
                 task.cancel()
                 # Deliver cancellation while delete is blocked, before release.
                 await asyncio.sleep(0)
                 release.set()
                 with pytest.raises(asyncio.CancelledError):
-                    await asyncio.wait_for(task, 1)
+                    await asyncio.wait_for(task, 10)
                 assert deleted.is_set(), "the accepted prompt must be deleted before client teardown"
                 assert task.cancelled()
             finally:

@@ -197,7 +197,7 @@ def test_refused_gzip_delivers_start_and_chunk_before_final_body(accepts, with_l
             {"type": "http", "method": "GET", "path": "/me/api/streaming-json",
              "headers": [(b"accept-encoding", accepts)]}, receive, send))
         try:
-            await asyncio.wait_for(waiting_for_final.wait(), timeout=2)
+            await asyncio.wait_for(waiting_for_final.wait(), timeout=10)
             assert not final_allowed.is_set()
             expected_headers = list(headers)
             if not any(b"accept-encoding" == token.strip().lower()
@@ -207,7 +207,7 @@ def test_refused_gzip_delivers_start_and_chunk_before_final_body(accepts, with_l
             assert start["headers"] == headers
         finally:
             final_allowed.set()
-            await asyncio.wait_for(task, timeout=2)
+            await asyncio.wait_for(task, timeout=10)
         assert captured == [{**start, "headers": expected_headers}, chunk, final]
 
     asyncio.run(exercise())

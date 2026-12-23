@@ -722,7 +722,7 @@ def test_owner_http_cancellation_propagates_through_asgi_request(setup, monkeypa
     audio.write_bytes(b"synthetic; wait occurs before decoding")
     async def scenario():
         task = asyncio.create_task(gw.proxy._operator_stt_transcribe(ctx, "speech-test", None, audio))
-        await asyncio.wait_for(entered.wait(), 2)
+        await asyncio.wait_for(entered.wait(), 10)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task

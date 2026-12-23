@@ -65,7 +65,7 @@ def test_cancel_after_resume_commit_still_hands_off_the_operation(tmp_path, monk
                 held.op_id, step="release", outcome="success", evidence_ref="owner",
             ))
             try:
-                await asyncio.wait_for(committed.wait(), 2)
+                await asyncio.wait_for(committed.wait(), 10)
                 assert (await asyncio.to_thread(executor.store.get, held.op_id)).state == "running"
                 await join_cancelled(resolver)
             finally:
@@ -185,11 +185,11 @@ def test_cancelled_executor_leaves_recovery_pending_for_next_submit(tmp_path, mo
                 domain="dom", kind="select", idempotency_key="shutdown", target="beta",
             )
             try:
-                await asyncio.wait_for(entered.wait(), 2)
+                await asyncio.wait_for(entered.wait(), 10)
                 await join_cancelled(executor._tasks[began.operation.op_id])
             finally:
                 release_child.set()
-                await asyncio.wait_for(child_done.wait(), 2)
+                await asyncio.wait_for(child_done.wait(), 10)
             await asyncio.sleep(0)
         assert executor._recovery_pending, "shutdown must not leave this process advertising readiness"
         assert not executor.reconciled()

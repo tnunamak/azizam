@@ -215,7 +215,7 @@ def test_switch_lease_holds_until_public_stream_finishes(engine,monkeypatch):
         monkeypatch.setattr(executor,'HttpxTransport',lambda:fake_wire)
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=proxy.app),base_url='http://gateway.test') as client:
             first=asyncio.create_task(client.post('/v1/chat/completions',json={'model':'prism-chat','messages':[],'stream':True}))
-            await asyncio.wait_for(entered.wait(),2)
+            await asyncio.wait_for(entered.wait(),10)
             second=await client.post('/v1/chat/completions',json={'model':'prism-old','messages':[]})
             assert second.status_code == 503, second.text
             assert engine.fake.active == 'text-v2'

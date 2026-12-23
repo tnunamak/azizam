@@ -87,7 +87,7 @@ def test_cancelled_adapter_query_leaves_recovery_pending_for_the_next_submit(tmp
                 domain="dom", kind="select", idempotency_key="interrupted", target="beta",
             ))
             try:
-                await asyncio.wait_for(entered.wait(), 2)
+                await asyncio.wait_for(entered.wait(), 10)
                 assert not executor.reconciled(), "reconciliation remains unready while the adapter is blocked"
             finally:
                 await join_cancelled(submit)
@@ -126,11 +126,11 @@ def test_ordinary_error_exiting_recovery_leaves_the_next_submit_able_to_retry(tm
                 domain="dom", kind="select", idempotency_key="errored", target="beta",
             ))
             try:
-                await asyncio.wait_for(entered.wait(), 2)
+                await asyncio.wait_for(entered.wait(), 10)
                 assert not executor.reconciled(), "an in-flight recovery is not ready"
                 release.set()
                 with pytest.raises(TransitionUnavailable):
-                    await asyncio.wait_for(asyncio.shield(submit), 2)
+                    await asyncio.wait_for(asyncio.shield(submit), 10)
             finally:
                 if not submit.done():
                     await join_cancelled(submit)

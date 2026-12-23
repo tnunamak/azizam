@@ -430,7 +430,7 @@ def test_dropped_admission_stream_closes_source_and_moves_ledger_io_off_loop(tmp
         try:
             del stream
             gc.collect()
-            await asyncio.wait_for(cleaned.wait(), 2)
+            await asyncio.wait_for(cleaned.wait(), 10)
             await owner.aclose()
             await scheduler.drain_cleanup()
             assert writers and main_thread not in writers

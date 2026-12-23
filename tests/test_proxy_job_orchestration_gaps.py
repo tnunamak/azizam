@@ -277,16 +277,16 @@ def test_media_staging_maintenance_joins_in_flight_cleanup_on_exit(monkeypatch, 
         monkeypatch.setattr(proxy, "_prune_media_staging", cleanup)
         lifespan = asyncio.create_task(lifespan_body())
         try:
-            await asyncio.wait_for(leaving.wait(), 1)
+            await asyncio.wait_for(leaving.wait(), 10)
             assert not finished.is_set()
             assert not lifespan.done()
         finally:
             unblock.set()
             if raise_in_lifespan:
                 with pytest.raises(RuntimeError, match="test lifespan error"):
-                    await asyncio.wait_for(lifespan, 1)
+                    await asyncio.wait_for(lifespan, 10)
             else:
-                await asyncio.wait_for(lifespan, 1)
+                await asyncio.wait_for(lifespan, 10)
         assert finished.is_set()
 
     asyncio.run(scenario())

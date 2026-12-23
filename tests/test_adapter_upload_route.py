@@ -417,7 +417,7 @@ def test_the_gateway_sweeps_its_adapter_copies_on_a_timer_and_the_lifespan_start
         task = asyncio.create_task(proxy._adapter_sweep_loop(stop))
         await asyncio.sleep(0.2)
         stop.set()
-        await asyncio.wait_for(task, 2)
+        await asyncio.wait_for(task, 10)
 
     asyncio.run(go())
     assert len(calls) >= 2

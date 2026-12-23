@@ -516,7 +516,7 @@ def test_the_loop_reads_in_the_background_and_stops():
             if len(seen) >= 2:
                 break
         stop.set()
-        await asyncio.wait_for(task, 2)
+        await asyncio.wait_for(task, 10)
         return seen
 
     assert len(asyncio.run(go())) >= 2

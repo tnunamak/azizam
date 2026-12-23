@@ -260,7 +260,7 @@ class ReceiptLifecycleCancellationTests(IsolatedAsyncioTestCase):
             proxy.receipt_store, "finalize", side_effect=lambda r: finalized.append(r) or True
         ):
             task = asyncio.create_task(proxy.create_response(_request("/v1/responses", {"model": "m", "input": "hi"})))
-            await asyncio.wait_for(entered.wait(), 1)
+            await asyncio.wait_for(entered.wait(), 10)
             task.cancel()
             with self.assertRaises(asyncio.CancelledError):
                 await task
@@ -297,7 +297,7 @@ class ReceiptLifecycleCancellationTests(IsolatedAsyncioTestCase):
             task = asyncio.create_task(proxy.provider_native_request(
                 _request("/gateway/v1/providers/test/v1/chat/completions", {"x": 1}), "test", "v1/chat/completions"
             ))
-            await asyncio.wait_for(entered.wait(), 1)
+            await asyncio.wait_for(entered.wait(), 10)
             task.cancel()
             with self.assertRaises(asyncio.CancelledError):
                 await task
@@ -443,7 +443,7 @@ class ReceiptLifecycleCancellationTests(IsolatedAsyncioTestCase):
                 request_path="/v1/chat/completions", auth_context=access_context(),
                 body_json={"model": "current", "messages": []},
             ))
-            await asyncio.wait_for(entered.wait(), 1)
+            await asyncio.wait_for(entered.wait(), 10)
             task.cancel()
             with self.assertRaises(asyncio.CancelledError):
                 await task

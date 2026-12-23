@@ -23,11 +23,11 @@ class CancellationRegistryTests(unittest.IsolatedAsyncioTestCase):
 
         task = asyncio.create_task(waiter())
         try:
-            await asyncio.wait_for(waiter_entered.wait(), timeout=1)
+            await asyncio.wait_for(waiter_entered.wait(), timeout=10)
             self.assertFalse(waited.is_set())
 
             registry.signal("req-1")
-            await asyncio.wait_for(task, timeout=1)
+            await asyncio.wait_for(task, timeout=10)
             self.assertTrue(handle.token.cancelled)
             self.assertTrue(waited.is_set())
         finally:

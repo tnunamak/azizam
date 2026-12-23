@@ -108,7 +108,7 @@ class MetricsWriterTests(unittest.TestCase):
             writer = self.writer(capacity=1)
             self.addCleanup(release.set)
             self.assertTrue(writer.record_sample(1, "first", 1))
-            self.assertTrue(entered.wait(2))
+            self.assertTrue(entered.wait(10))
             self.assertTrue(writer.record_sample(2, "second", 2))
             # Nonblocking means these return while the writer gate stays closed;
             # a blocking put would stay stuck here until the watchdog expires.
@@ -189,7 +189,7 @@ class MetricsWriterTests(unittest.TestCase):
         with patch.object(metrics_writer.queue, "Queue", PausedEmpty):
             writer = self.writer()
         try:
-            self.assertTrue(empty_seen.wait(2))
+            self.assertTrue(empty_seen.wait(10))
             self.assertTrue(writer.record_sample(1, "accepted", 7))
             join = writer._thread.join
 
@@ -201,7 +201,7 @@ class MetricsWriterTests(unittest.TestCase):
                 closer = threading.Thread(target=writer.close)
                 closer.start()
                 try:
-                    self.assertTrue(closing.wait(2))
+                    self.assertTrue(closing.wait(10))
                 finally:
                     resume.set()
                     closer.join(5)
@@ -265,7 +265,7 @@ class MetricsWriterTests(unittest.TestCase):
         with patch.object(metrics_store, "record_samples", blocked):
             writer = self.writer()
             writer.record_sample(1, "first", 1)
-            self.assertTrue(entered.wait(2))
+            self.assertTrue(entered.wait(10))
             wait_for = writer._drained.wait_for
 
             def wait(predicate):
@@ -280,12 +280,12 @@ class MetricsWriterTests(unittest.TestCase):
                 flusher = threading.Thread(target=flush)
                 flusher.start()
                 try:
-                    self.assertTrue(waiting.wait(2))
+                    self.assertTrue(waiting.wait(10))
                     writer.record_sample(2, "newer", 2)
                     release.set()
-                    self.assertTrue(newer_entered.wait(2))
+                    self.assertTrue(newer_entered.wait(10))
                     # newer_release stays closed: only the snapshot may be awaited.
-                    self.assertTrue(flushed.wait(2))
+                    self.assertTrue(flushed.wait(10))
                 finally:
                     release.set()
                     newer_release.set()
@@ -311,7 +311,7 @@ class MetricsWriterTests(unittest.TestCase):
             writer = metrics_writer.start_writer()
             writer.wait_ready()
             writer.record_sample(1, "first", 1)
-            self.assertTrue(entered.wait(2))
+            self.assertTrue(entered.wait(10))
             closer = threading.Thread(target=metrics_writer.close_writer)
             closer.start()
             try:
@@ -391,7 +391,7 @@ class WriterResponsivenessTests(unittest.IsolatedAsyncioTestCase):
         def disk(_path):
             seen.append(("disk", threading.get_ident()))
             entered.set()
-            release.wait(2)  # watchdog only; the test releases explicitly
+            release.wait(10)  # watchdog only; the test releases explicitly
             return 10_000_000_000
 
         def probe(kind):

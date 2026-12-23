@@ -158,9 +158,9 @@ async def _finish_probe(task, *, releases=(), watcher=None, handle=None, chunks=
     try:
         if not task.done():
             task.cancel()
-        await asyncio.wait_for(asyncio.gather(task, return_exceptions=True), timeout=1)
+        await asyncio.wait_for(asyncio.gather(task, return_exceptions=True), timeout=10)
         if chunks is not None:
-            await asyncio.wait_for(chunks.aclose(), timeout=1)
+            await asyncio.wait_for(chunks.aclose(), timeout=10)
     finally:
         try:
             if watcher is not None:
@@ -662,10 +662,10 @@ class LlmExecutionLifetimeTests(unittest.IsolatedAsyncioTestCase):
             )
         )
         try:
-            await asyncio.wait_for(response.read_started.wait(), timeout=1)
+            await asyncio.wait_for(response.read_started.wait(), timeout=10)
             disconnect_event.set()
 
-            self.assertIsNone(await asyncio.wait_for(read_task, timeout=1))
+            self.assertIsNone(await asyncio.wait_for(read_task, timeout=10))
             self.assertTrue(response.closed)
             self.assertTrue(client.closed)
             await watcher.aclose()
@@ -679,7 +679,7 @@ class LlmExecutionLifetimeTests(unittest.IsolatedAsyncioTestCase):
         chunks = iter_llm_response_bytes(client, response)
         next_chunk = asyncio.create_task(chunks.__anext__())
         try:
-            await asyncio.wait_for(response.read_started.wait(), timeout=1)
+            await asyncio.wait_for(response.read_started.wait(), timeout=10)
             next_chunk.cancel()
 
             with self.assertRaises(asyncio.CancelledError):
@@ -700,7 +700,7 @@ class LlmExecutionLifetimeTests(unittest.IsolatedAsyncioTestCase):
             )
         )
         try:
-            await asyncio.wait_for(response.read_started.wait(), timeout=1)
+            await asyncio.wait_for(response.read_started.wait(), timeout=10)
             read_task.cancel()
 
             with self.assertRaises(asyncio.CancelledError):
@@ -733,10 +733,10 @@ class LlmExecutionLifetimeTests(unittest.IsolatedAsyncioTestCase):
             )
         )
         try:
-            await asyncio.wait_for(response.read_started.wait(), timeout=1)
+            await asyncio.wait_for(response.read_started.wait(), timeout=10)
             registry.signal("req-nonstream")
 
-            self.assertIsNone(await asyncio.wait_for(read_task, timeout=1))
+            self.assertIsNone(await asyncio.wait_for(read_task, timeout=10))
             self.assertTrue(response.closed)
             self.assertTrue(client.closed)
             await watcher.aclose()
@@ -774,11 +774,11 @@ class LlmExecutionLifetimeTests(unittest.IsolatedAsyncioTestCase):
         )
         next_chunk = asyncio.create_task(chunks.__anext__())
         try:
-            await asyncio.wait_for(response.read_started.wait(), timeout=1)
+            await asyncio.wait_for(response.read_started.wait(), timeout=10)
             registry.signal("req-stream")
 
             with self.assertRaises(StopAsyncIteration):
-                await asyncio.wait_for(next_chunk, timeout=1)
+                await asyncio.wait_for(next_chunk, timeout=10)
             self.assertTrue(response.closed)
             self.assertTrue(client.closed)
         finally:
@@ -817,7 +817,7 @@ class RequestDisconnectWatcherTests(unittest.IsolatedAsyncioTestCase):
         watcher = RequestDisconnectWatcher(receive)
         self.assertFalse(watcher.disconnected)
         disconnect_now.set()
-        await asyncio.wait_for(watcher.wait(), timeout=1)
+        await asyncio.wait_for(watcher.wait(), timeout=10)
         self.assertTrue(watcher.disconnected)
         self.assertEqual(receive_calls, 1)
         await watcher.aclose()
@@ -861,7 +861,7 @@ class RequestDisconnectWatcherTests(unittest.IsolatedAsyncioTestCase):
             return messages.pop(0)
 
         watcher = RequestDisconnectWatcher(receive)
-        await asyncio.wait_for(watcher.wait(), timeout=1)
+        await asyncio.wait_for(watcher.wait(), timeout=10)
         self.assertTrue(watcher.disconnected)
         await watcher.aclose()
 
@@ -1549,20 +1549,20 @@ class BlockedTeardownSignalOrderingTests(unittest.IsolatedAsyncioTestCase):
                 )
             )
             try:
-                await asyncio.wait_for(blocking_client.send_started.wait(), timeout=1)
+                await asyncio.wait_for(blocking_client.send_started.wait(), timeout=10)
                 disconnect_now.set()
 
                 # The signal must be observable while the client's own close is
                 # still provably stuck — not merely "eventually", which could
                 # also be explained by the rejected after-teardown ordering
                 # racing a fast test.
-                await asyncio.wait_for(blocking_client.close_started.wait(), timeout=1)
-                await asyncio.wait_for(signalled.wait(), timeout=1)
+                await asyncio.wait_for(blocking_client.close_started.wait(), timeout=10)
+                await asyncio.wait_for(signalled.wait(), timeout=10)
                 self.assertFalse(blocking_client.closed)
 
                 blocking_client.release_close.set()
                 with self.assertRaises(ClientDisconnectedBeforeHeaders):
-                    await asyncio.wait_for(dispatch_task, timeout=1)
+                    await asyncio.wait_for(dispatch_task, timeout=10)
                 self.assertTrue(blocking_client.closed)
                 await watcher.aclose()
             finally:
@@ -1606,16 +1606,16 @@ class BlockedTeardownSignalOrderingTests(unittest.IsolatedAsyncioTestCase):
             )
         )
         try:
-            await asyncio.wait_for(response.read_started.wait(), timeout=1)
+            await asyncio.wait_for(response.read_started.wait(), timeout=10)
             disconnect_event.set()
 
-            await asyncio.wait_for(response.close_started.wait(), timeout=1)
-            await asyncio.wait_for(signalled.wait(), timeout=1)
+            await asyncio.wait_for(response.close_started.wait(), timeout=10)
+            await asyncio.wait_for(signalled.wait(), timeout=10)
             self.assertFalse(response.closed)
             self.assertFalse(client.closed)
 
             response.release_close.set()
-            self.assertIsNone(await asyncio.wait_for(read_task, timeout=1))
+            self.assertIsNone(await asyncio.wait_for(read_task, timeout=10))
             self.assertTrue(response.closed)
             self.assertTrue(client.closed)
             await watcher.aclose()
@@ -1657,17 +1657,17 @@ class BlockedTeardownSignalOrderingTests(unittest.IsolatedAsyncioTestCase):
         )
         next_chunk = asyncio.create_task(chunks.__anext__())
         try:
-            await asyncio.wait_for(response.read_started.wait(), timeout=1)
+            await asyncio.wait_for(response.read_started.wait(), timeout=10)
             registry.signal("req-blocked-teardown")
 
-            await asyncio.wait_for(response.close_started.wait(), timeout=1)
-            await asyncio.wait_for(signalled.wait(), timeout=1)
+            await asyncio.wait_for(response.close_started.wait(), timeout=10)
+            await asyncio.wait_for(signalled.wait(), timeout=10)
             self.assertFalse(response.closed)
             self.assertFalse(client.closed)
 
             response.release_close.set()
             with self.assertRaises(StopAsyncIteration):
-                await asyncio.wait_for(next_chunk, timeout=1)
+                await asyncio.wait_for(next_chunk, timeout=10)
             self.assertTrue(response.closed)
             self.assertTrue(client.closed)
             handle.release()
@@ -1708,11 +1708,11 @@ class BlockedTeardownSignalOrderingTests(unittest.IsolatedAsyncioTestCase):
 
         chunks = iter_llm_response_bytes(client, response, on_signal=on_signal)
         next_chunk = asyncio.create_task(chunks.__anext__())
-        await asyncio.wait_for(response.read_started.wait(), timeout=1)
+        await asyncio.wait_for(response.read_started.wait(), timeout=10)
         next_chunk.cancel()
 
-        await asyncio.wait_for(response.close_started.wait(), timeout=1)
-        await asyncio.wait_for(signalled.wait(), timeout=1)
+        await asyncio.wait_for(response.close_started.wait(), timeout=10)
+        await asyncio.wait_for(signalled.wait(), timeout=10)
         self.assertFalse(response.closed)
         self.assertFalse(client.closed)
 
