@@ -94,13 +94,20 @@ def _derive_cache_key(kind: SubscriptionKind, namespace: str, payload: Mapping[s
     return f"{prefix}-{hashlib.sha256(material.encode('utf-8')).hexdigest()[:32]}"
 
 
+def _developer_message(text: str) -> dict[str, Any]:
+    return {"type": "message", "role": "developer", "content": [{"type": "input_text", "text": text}]}
+
+
 def _with_request_defaults(payload: Mapping[str, Any], kind: SubscriptionKind, namespace: str) -> dict[str, Any]:
     """What every plan request carries, as Codex CLI's request builder sends it: ``include`` holds the kind's entries
-    (the client's own stay), and the client's ``prompt_cache_key`` is kept or one is derived."""
+    (the client's own stay), and the client's ``prompt_cache_key`` is kept or one is derived. A kind may ask for the
+    instructions as the first input message, when its upstream does not reuse the ``instructions`` field."""
     out = dict(payload)
     wanted = [str(item) for item in kind.request.get("include") or ()]
     sent = [item for item in out.get("include") or [] if isinstance(item, str)]
     out["include"] = [*wanted, *[item for item in sent if item not in wanted]]
+    if kind.request.get("instructions_as_message") and isinstance(out.get("instructions"), str) and out["instructions"]:
+        out["input"] = [_developer_message(out.pop("instructions")), *out["input"]]
     if not isinstance(out.get("prompt_cache_key"), str) or not out["prompt_cache_key"]:
         out["prompt_cache_key"] = _derive_cache_key(kind, namespace, out)
     return out
@@ -160,7 +167,11 @@ def _chat_to_responses(body: Mapping[str, Any], kind: SubscriptionKind, slug: st
             raise RequestError("plan_input_required", "Each message must be an object.", param="messages")
         role = message.get("role")
         if role in ("system", "developer"):
-            instructions.append(_text_of(message.get("content"), param="messages"))
+            text = _text_of(message.get("content"), param="messages")
+            if not items:
+                instructions.append(text)
+            elif text:  # stays where the app put it: moved to the start, it would change the text already read
+                items.append(_developer_message(text))
         elif role == "user":
             items.append({"type": "message", "role": "user", "content": _user_parts(message.get("content"))})
         elif role == "assistant":

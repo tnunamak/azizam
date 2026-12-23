@@ -841,6 +841,46 @@ class TestGatewayRouterMounting(unittest.TestCase):
         # connection-pool transport isn't leaked.
         self.assertTrue(tracked_client.close_attempted)
 
+    def test_current_model_keeps_the_engines_own_token_counts(self) -> None:
+        """Activity can then show how much of a conversation the local model read again; the reply is not changed."""
+        usage = {"prompt_tokens": 1200, "completion_tokens": 5, "total_tokens": 1205, "prompt_tokens_details": {"cached_tokens": 1100}}
+        events = [{"choices": [{"index": 0, "delta": {"content": "pong"}}]}, {"choices": [], "usage": usage}]
+        streamed = "".join(f"data: {json.dumps(event)}\n\n" for event in events) + "data: [DONE]\n\n"
+
+        class Reply(_FakeLiteLLMResponse):
+            def __init__(self, stream: bool) -> None:
+                self.headers = {"content-type": "text/event-stream" if stream else "application/json"}
+
+            async def aread(self):
+                return json.dumps({**json.loads(await super().aread()), "usage": usage}).encode()
+
+            async def aiter_bytes(self):
+                yield streamed[:90].encode()
+                yield streamed[90:].encode()
+
+            aiter_raw = aiter_bytes
+
+        for stream in (False, True):
+            receipts: list[Any] = []
+
+            async def fake_send(execution_request, **_kwargs):
+                return _FakeStreamClient(), Reply(stream)
+
+            with self.subTest(stream=stream), authenticated(), derived_patch(
+                "LLM_BACKEND_HOSTS", {"kobold": "http://127.0.0.1:5051"},
+            ), patch.object(proxy, "get_active_backend", AsyncMock(return_value="kobold")), patch.object(
+                proxy, "current_llm_model_for_backend", AsyncMock(return_value="Manual-Experiment.gguf"),
+            ), patch.object(proxy, "_service_availability_response", lambda *_args, **_kwargs: None), patch.object(
+                proxy, "send_llm_execution_request", fake_send,
+            ), patch.object(
+                proxy.receipt_store, "finalize", lambda receipt, *_args, **_kwargs: receipts.append(receipt) or True,
+            ):
+                response = TestClient(proxy.app).post("/v1/chat/completions", json={
+                    "model": "current", "stream": stream, "messages": [{"role": "user", "content": "ping"}]})
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertIn("pong", response.text)
+                self.assertEqual(receipts[-1].usage["prompt_tokens_details"], {"cached_tokens": 1100})
+
     def test_current_fast_model_uses_loaded_backend_without_overriding_reasoning(self) -> None:
         calls: list[Any] = []
 

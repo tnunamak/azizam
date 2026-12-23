@@ -428,7 +428,11 @@
           "status": "succeeded",
           "stream": false,
           "updated_at_ms": "<time>",
-          "usage": null,
+          "usage": {
+            "completion_tokens": 5,
+            "prompt_tokens": 4,
+            "total_tokens": 9
+          },
           "visibility": "full",
           "warnings": []
         },

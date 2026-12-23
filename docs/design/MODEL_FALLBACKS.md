@@ -42,7 +42,8 @@ This is different from [model routes](../REMOTE_PROVIDERS.md): routes are severa
 
 ## What one request does
 
-1. Take the steps in order. Every request starts at step 1; nothing is remembered between requests.
+1. Take the steps in order. A new conversation starts at step 1. A conversation another step answered stays there (see
+   [Staying with a model](#staying-with-a-model)).
 2. Run the step through the same handler as a direct request for that model. Sign-in, access plans, spending limits,
    transforms, receipts and error shapes are the ones that model already has.
 3. If the step answers, return it. If it fails in a way the table allows, go to the next step.
@@ -72,6 +73,27 @@ fallback" in the access plan, as routes do.
 only when no part of the answer has reached the app. After the first text or tool-call piece is sent, a failure is the
 failure of that stream. Two models' output is never joined.
 
+### Staying with a model
+
+A plan counts text it still has in its prompt cache at about a tenth of new text. When a long conversation moves to
+another model, the new model reads all of it as new; when it moves back, so does the first one. So a conversation is
+kept with the step that answered it, in memory, per caller and list name:
+
+| Next request of the conversation | Starts at |
+| --- | --- |
+| Continues a turn (a tool result) | the step that answered, also when its plan passed `max_plan_use_percent` meanwhile |
+| A new message, within an hour | the step that answered |
+| A new message, and an earlier step is a local model that nobody saw fail for 10 minutes | that local model: going back costs nothing |
+| After an hour without a request, or after the app shortened the conversation to less than half | step 1: the cache is gone |
+| Carries something only the last model can continue | the step that answered |
+
+When the kept step fails, the list is asked from step 1. The receipt and `x-azizam-fallback` say `conversation_kept` for
+steps that were not asked. A conversation is known by `prompt_cache_key`, or by its start up to the first user message.
+A gateway restart forgets the places; the next request then starts at step 1.
+
+An hour is the cache life of a Claude plan. ChatGPT plans promise 30 minutes; staying a little longer costs nothing there,
+because the other model would have to read everything too.
+
 **Held start of a stream.** To see an error that comes right after "200 OK", Azizam holds the events that carry no
 answer (role, created, ping) until the first real piece, an error or 20 seconds, whichever is first. After 20
 seconds they are sent and the step is final.
@@ -87,8 +109,9 @@ says nothing uses its normal time limit; the list does not shorten it, so an app
   does not reach is written "another model"; the receipt has every name.
 - Each step keeps its own receipt, marked with the asked name, the step number and why the earlier ones did not answer,
   so Activity reads "asked for assistant; current was off; claude-sonnet-5-6 answered".
-- `/v1/models` lists the name. It is available when any step is; its context window is the smallest known one, so an
-  app that fills it still fits every step. It says which models are behind it.
+- `/v1/models` lists the name. It is available when any step is; its context window is the smallest known one. A
+  model from a plan states no size there, so a request that fills the window can still be too long for that step; the
+  refusal is then the answer. It says which models are behind it.
 - **Models → Backup models** (owner): make a name, pick models from the list, order them, set effort and the plan limit,
   and check each step with a small tool-call request before an app depends on it.
 
@@ -101,7 +124,8 @@ leave its own list empty; otherwise each app retry walks the whole list again.
 | --- | --- | --- |
 | In the gateway | Each app's own list | Apps differ in triggers and most cannot see why a model is down; one list serves every app and one page shows it. |
 | A new name | Automatic backup for existing names | Different models differ in privacy, cost and quality. The app must opt in by name. |
-| Start at step 1 every time | Stay on the backup for a while | Being down is known at once here, so a cooldown saves nothing and would keep a healthy local model unused. |
+| Stay with the model that answered while its cache is warm | Start at step 1 every time (the first version) | Starting over is cheap in time but not in plan use: with two plans, each move makes a plan read the whole conversation as new text. |
+| Go back to a local model early, after 10 quiet minutes | Stay on the plan for as long as the conversation goes on | Local answers cost no plan, and a new message is a clean point to change. The wait keeps an engine that comes and goes from pulling conversations back and forth. |
 | Return the first error if all fail | Return the last | The first step is what the owner cares about; "plan limit reached" from step 3 would send them to the wrong place. A first step whose stream only stopped is told as a 502 error, never as an empty answer. |
 | Fields a model cannot take are refused by that step | Drop them silently | The step's normal rules already say what is dropped and list it. |
 | No joining of a broken stream | Continue from the text so far | Tool-call pieces and reasoning cannot be continued by another model. |

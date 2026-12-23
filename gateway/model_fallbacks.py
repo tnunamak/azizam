@@ -3,16 +3,20 @@
 The owner makes the list (``gateway/stable_aliases.model_steps``). A step is the same request with that step's model,
 run by the same handler as a direct request for it, so sign-in, access, spending limits, transforms and receipts are the
 ones that model already has. The next step is asked only while nothing of an answer has reached the caller: a tool call
-or a text is never sent twice and two models' output is never joined. Every request starts at the first step.
+or a text is never sent twice and two models' output is never joined. A new conversation starts at the first step and
+stays with the model that answered it while that model still has it in its prompt cache (``Places``).
 Design: docs/design/MODEL_FALLBACKS.md.
 """
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import re
+import time
 import weakref
+from collections import OrderedDict
 from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass
@@ -45,6 +49,7 @@ _LOG = logging.getLogger(__name__)
 
 Handler = Callable[[Request], Awaitable[Response]]
 PlanUse = Callable[[str], Awaitable[float | None]]
+Free = Callable[[str], bool]
 Refuse = Callable[[int, str, str], Response]
 
 
@@ -308,18 +313,120 @@ def _retry_after(responses: Sequence[Response]) -> str | None:
     return str(min(waits)) if waits else None
 
 
+@dataclass(frozen=True)
+class _Place:
+    """Where a conversation is: the step that answered it last, when, and how long the conversation was."""
+
+    number: int
+    step: ModelStep
+    at: float
+    length: int
+
+
+def _conversation(body: Mapping[str, Any]) -> list[Any]:
+    for field in ("messages", "input"):
+        if isinstance(body.get(field), list):
+            return body[field]
+    return []
+
+
+def _is_new_message(items: Sequence[Any]) -> bool:
+    """Whether the person (not a tool) spoke last: a turn begins, so nothing is half-done by the last model."""
+    last = items[-1] if items else None
+    if not isinstance(last, Mapping) or last.get("role") != "user":
+        return False
+    content = last.get("content")  # the Messages API returns tool results in a user message
+    return not (isinstance(content, list) and any(
+        isinstance(part, Mapping) and part.get("type") == "tool_result" for part in content))
+
+
+class Places:
+    """Which step each conversation is with, in memory only.
+
+    A plan reads text it has in its prompt cache for about a tenth of its share of the plan, so moving a long
+    conversation to another model, and back, reads all of it at the full share each time. A conversation therefore stays
+    with the step that answered it while the cache can be warm. It starts at the first step again after ``STAY_SECONDS``
+    without a request, or when the app has shortened it (its cache is gone then too). A step that costs nothing, a local
+    model, gets the conversation back sooner: at the person's next message, once nobody has seen it fail for
+    ``REST_SECONDS``, so an engine that comes and goes does not pull conversations back and forth."""
+
+    STAY_SECONDS = 3600.0  # the longest cache life of a connected plan: Claude's hour
+    REST_SECONDS = 600.0
+    _LIMIT = 4096
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+        self._clock = clock
+        self._places: OrderedDict[str, _Place] = OrderedDict()
+        self._failed: dict[str, float] = {}
+
+    @staticmethod
+    def key(name: str, caller: str, body: Mapping[str, Any]) -> str | None:
+        """One conversation of one caller: the app's own cache key, else its start up to the first user message."""
+        items = _conversation(body)
+        if not items:
+            return None
+        own = body.get("prompt_cache_key")
+        if isinstance(own, str) and own:
+            start: list[Any] = [own]
+        else:
+            first = next((at for at, item in enumerate(items) if isinstance(item, Mapping) and item.get("role") == "user"), 0)
+            start = [body.get("system"), body.get("instructions"), items[:first + 1]]
+        return hashlib.sha256(json.dumps([name, caller, start], sort_keys=True).encode("utf-8")).hexdigest()
+
+    def order(self, key: str | None, body: Mapping[str, Any], steps: Sequence[ModelStep], free: Free) -> tuple[list[int], bool]:
+        """The step numbers to ask, in order, and whether the first of them must finish a turn it began."""
+        usual = list(range(1, len(steps) + 1))
+        place = self._places.get(key) if key is not None else None
+        items, now = _conversation(body), self._clock()
+        if (place is None or place.step not in steps[place.number - 1:place.number] or now - place.at > self.STAY_SECONDS
+                or len(items) * 2 < place.length):
+            return usual, False
+        new_message = _is_new_message(items)
+        start = place.number
+        if new_message:
+            start = next((number for number in usual[:place.number - 1] if free(steps[number - 1].model)
+                          and now - self._failed.get(steps[number - 1].model, -self.REST_SECONDS) >= self.REST_SECONDS), start)
+        return [start, *(number for number in usual if number != start)], not new_message
+
+    def now(self) -> float:
+        return self._clock()
+
+    def answered(self, key: str | None, body: Mapping[str, Any], number: int, step: ModelStep, asked_at: float) -> None:
+        length, known = len(_conversation(body)), self._places.get(key) if key is not None else None
+        # A slow older request must not take the place of a longer one that was answered while it ran.
+        if key is None or (known is not None and known.length > length and known.at >= asked_at):
+            return
+        self._places[key] = _Place(number, step, self._clock(), length)
+        self._places.move_to_end(key)
+        while len(self._places) > self._LIMIT:
+            self._places.popitem(last=False)
+
+    def failed(self, model: str) -> None:
+        self._failed[model] = self._clock()
+
+    def clear(self) -> None:
+        self._places.clear()
+        self._failed.clear()
+
+
+PLACES = Places()
+
+
 async def answer(request: Request, body: Mapping[str, Any], steps: Sequence[ModelStep], handler: Handler, *,
-                 responses: bool, plan_use: PlanUse, refuse: Refuse) -> Response:
+                 responses: bool, plan_use: PlanUse, refuse: Refuse, free: Free, caller: str = "") -> Response:
     """The first answer of ``steps``, or the first step's refusal with the shortest wait any step named."""
     name = str(body.get("model"))
     bound = carries_route_state(body)  # only the model that kept it can continue it
-    trail = _Trail(steps)
-    failed: list[Response] = []
-    silent: _StreamFailure | None = None  # the first failure, when its response does not say that it is one
+    place = PLACES.key(name, caller, body)
+    asked_at = PLACES.now()
+    order, mid_turn = PLACES.order(place, body, steps, free)
+    trail = _Trail(steps, order)
+    failed: list[tuple[int, Response, _StreamFailure]] = []
     served: Response | None = None
     try:
-        for number, step in enumerate(steps, 1):
-            if step.max_plan_use_percent is not None and not bound:
+        for number in order:
+            step = steps[number - 1]
+            if step.max_plan_use_percent is not None and not bound and not (mid_turn and number == order[0]):
                 used = await plan_use(step.model)
                 if used is not None and used >= step.max_plan_use_percent:
                     trail.add(number, "plan_use_limit")
@@ -337,23 +444,29 @@ async def answer(request: Request, body: Mapping[str, Any], steps: Sequence[Mode
                     response, failure = await _started(response)
             finally:
                 _attempt.reset(token)
-            if failure is None or bound or not moves_on(failure.status, failure.code, first=number == 1):
+            # After a model that knew the conversation, a refusal of the first model is about that model, not the request.
+            if failure is None or bound or not moves_on(failure.status, failure.code, first=number == 1 == order[0]):
                 served = response
                 _keep_state(request, attempt)
                 response.headers[MODEL_HEADER] = step.model
+                if failure is None:
+                    PLACES.answered(place, body, number, step, asked_at)
                 break
+            if moves_on(failure.status, failure.code, first=True):
+                PLACES.failed(step.model)  # it is the model that is away, not this request that does not fit it
             trail.add(number, failure.code, hidden=failure.status in {401, 403})
-            if not failed:
+            if not failed or number < failed[0][0]:
                 _keep_state(request, attempt)
-                silent = None if failure.told else failure
-            failed.append(response)
+            failed.append((number, response, failure))
+            failed.sort(key=lambda item: item[0])
         if served is None and failed:
-            served = failed[0] if silent is None else refuse(silent.status, silent.code, "The model stopped before it gave an answer.")
-            wait = _retry_after(failed)
+            _, first, failure = failed[0]
+            served = first if failure.told else refuse(failure.status, failure.code, "The model stopped before it gave an answer.")
+            wait = _retry_after([response for _, response, _ in failed])
             if wait is not None and served.status_code >= 400:
                 served.headers["retry-after"] = wait
     finally:
-        for response in failed:
+        for _, response, _ in failed:
             if response is not served:
                 await _drop(response)
     if served is None:
@@ -364,18 +477,20 @@ async def answer(request: Request, body: Mapping[str, Any], steps: Sequence[Mode
 
 
 class _Trail:
-    """Why each step that did not answer was left, as ``model->next (reason)``."""
+    """Why each step that did not answer was left, as ``model->next (reason)``. A step that was not asked because the
+    conversation is with a later one says ``conversation_kept``."""
 
-    def __init__(self, steps: Sequence[ModelStep]) -> None:
-        self._steps = steps
-        self._left: list[tuple[int, str]] = []
+    def __init__(self, steps: Sequence[ModelStep], order: Sequence[int]) -> None:
+        self._steps, self._order = steps, list(order)
+        self._left: list[tuple[int, int | None, str]] = [(1, order[0], "conversation_kept")] if order[0] != 1 else []
         self._hidden: set[int] = set()
 
     def __len__(self) -> int:
         return len(self._left)
 
     def add(self, number: int, reason: str, *, hidden: bool = False) -> None:
-        self._left.append((number, reason))
+        after = self._order[self._order.index(number) + 1:]
+        self._left.append((number, after[0] if after else None, reason))
         if hidden:
             self._hidden.add(number)
 
@@ -388,9 +503,9 @@ class _Trail:
         return self._lines(self._hidden)
 
     def _lines(self, hidden: Collection[int]) -> tuple[str, ...]:
-        def label(number: int) -> str:
-            return "none" if number > len(self._steps) else "another model" if number in hidden else self._steps[number - 1].model
-        return tuple(f"{label(number)}->{label(number + 1)} ({reason})" for number, reason in self._left)
+        def label(number: int | None) -> str:
+            return "none" if number is None else "another model" if number in hidden else self._steps[number - 1].model
+        return tuple(f"{label(number)}->{label(after)} ({reason})" for number, after, reason in self._left)
 
 
 def listed(entry: Mapping[str, Any], models: Sequence[Mapping[str, Any]]) -> dict[str, Any]:

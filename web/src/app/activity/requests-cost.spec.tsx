@@ -46,6 +46,16 @@ test.each([
   if (!("cost_usd" in receipt)) expect(spend.textContent).not.toContain("$0");
 });
 
+test.each([
+  [{ input_tokens: 205020, cached_input_tokens: 190884, output_tokens: 314 }, "205,020 tokens, 190,884 of them reused from an earlier request"],
+  [{ prompt_tokens: 1200, prompt_tokens_details: { cached_tokens: 0 } }, "1,200 tokens, 0 of them reused from an earlier request"],
+  [{ prompt_tokens: 1200 }, "1,200 tokens"],
+])("a request says how much text was read and reused", async (usage, words) => {
+  mountReceipt({ usage });
+  await userEvent.click(await screen.findByRole("button", { name: "Request details: Chat by Mira" }));
+  expect(screen.getByText("Text read").nextElementSibling).toHaveTextContent(words);
+});
+
 test("Activity shows plan cost, logical identity and ordered route attempts", async () => {
   mountReceipt({
     cost: { usd: null, source: "plan", provider: "chatgpt", cost_class: "plan", mode: "plan" }, logical_model: "logical-demo", route_id: "plan/demo",
