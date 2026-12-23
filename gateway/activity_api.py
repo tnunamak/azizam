@@ -107,9 +107,9 @@ def create_activity_router(
         until = int(time.time()) + 1  # the end is not counted, and an answer of this second should be
         since = until - WINDOW_SECONDS
         if not receipts_path.exists():
-            return {"since": since, "until": until, "names": []}
+            return {"names": []}
         with sqlite_startup.connect_readonly(receipts_path) as conn:
-            return backup_model_use(conn, since=since, until=until)
+            return {"names": backup_model_use(conn, since=since, until=until)}
 
     return router
 

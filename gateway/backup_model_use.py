@@ -11,7 +11,7 @@ WINDOW_SECONDS = 7 * 24 * 60 * 60
 
 def backup_model_use(
     conn: sqlite3.Connection, *, since: int, until: int
-) -> dict:
+) -> list[dict]:
     """Answers per asked name and model from ``since`` up to ``until``, at most seven days; the busiest model first."""
     if type(since) is not int or type(until) is not int:
         raise ValueError("receipt bounds must be integer seconds")
@@ -48,4 +48,4 @@ def backup_model_use(
         entry = names.setdefault(name, {"name": name, "answers": 0, "steps": []})
         entry["answers"] += answers
         entry["steps"].append({"model": model, "answers": answers})
-    return {"since": since, "until": until, "names": list(names.values())}
+    return list(names.values())

@@ -35,17 +35,15 @@ def test_backup_model_use_counts_successful_steps_only():
             (since - 1, "succeeded", receipt("list-a", "old")),
             (until, "succeeded", receipt("list-a", "future")),
         ])
-        assert backup_model_use(conn, since=since, until=until) == {
-            "since": since, "until": until, "names": [
-                {"name": "list-a", "answers": 3, "steps": [
-                    {"model": "backup", "answers": 2},
-                    {"model": "current", "answers": 1},
-                ]},
-                {"name": "list-b", "answers": 1, "steps": [
-                    {"model": "different", "answers": 1},
-                ]},
-            ],
-        }
+        assert backup_model_use(conn, since=since, until=until) == [
+            {"name": "list-a", "answers": 3, "steps": [
+                {"model": "backup", "answers": 2},
+                {"model": "current", "answers": 1},
+            ]},
+            {"name": "list-b", "answers": 1, "steps": [
+                {"model": "different", "answers": 1},
+            ]},
+        ]
 
 
 def test_backup_model_use_rejects_unbounded_or_invalid_windows():

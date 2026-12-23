@@ -122,10 +122,8 @@ def test_the_owner_reads_how_often_each_backup_model_answered(activity):
                               'requested_model': 'helper', 'metadata': {'model_step': {'number': 1, 'of': 2, 'model': model}}},
                              created_at=at, path=path)
     seed(path, apps[0], 'plain')
-    body = client.get('/admin/api/activity/backup-models').json()
-    assert body['until'] - body['since'] == 7 * 86400
-    assert body['names'] == [{'name': 'helper', 'answers': 3, 'steps': [
-        {'model': 'plan', 'answers': 2}, {'model': 'local', 'answers': 1}]}]
+    assert client.get('/admin/api/activity/backup-models').json() == {'names': [{'name': 'helper', 'answers': 3, 'steps': [
+        {'model': 'plan', 'answers': 2}, {'model': 'local', 'answers': 1}]}]}
 
 
 @pytest.mark.parametrize(('role', 'status'), [('member', 403), ('admin', 403), ('anonymous', 401)])
