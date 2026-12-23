@@ -80,6 +80,12 @@ def send(service, ident, access, surface, body):
                                  app_profile=None, request_path="/v1/" + ("responses" if surface == "responses" else "chat/completions")))
 
 
+def starts_with_developer_message(bodies: list, text: str) -> bool:
+    """The upstream never reads the ``instructions`` field from its prompt cache, so the text is the first message."""
+    first = {"type": "message", "role": "developer", "content": [{"type": "input_text", "text": text}]}
+    return all("instructions" not in body and body["input"][0] == first for body in bodies)
+
+
 def prefix_bytes(items: list, count: int) -> bytes:
     return json.dumps(items[:count], sort_keys=False, separators=(",", ":")).encode()
 
@@ -114,7 +120,7 @@ def test_responses_turns_round_trip_reasoning_and_keep_one_cache_key(plan):
     assert next(item for item in two["input"] if item["type"] == "reasoning")["encrypted_content"] == "ENC-1"
     assert prefix_bytes(two["input"], len(first_input)) == prefix_bytes(one["input"], len(first_input))
     assert prefix_bytes(three["input"], len(second_input)) == prefix_bytes(two["input"], len(second_input))
-    assert one["instructions"] == two["instructions"] == three["instructions"]
+    assert starts_with_developer_message(chat.bodies, "be brief")
 
 
 def test_a_client_key_is_kept_and_include_entries_are_merged(plan):
@@ -181,6 +187,17 @@ def messages_for(turns: int) -> list[dict]:
     return out
 
 
+def test_a_later_system_message_stays_where_it_is_and_leaves_the_start_unchanged(plan):
+    service, chat, ident, access = plan
+    messages = messages_for(1)
+    for extra in ([], [{"role": "assistant", "content": "a"}, {"role": "system", "content": "now in French"},
+                       {"role": "user", "content": "go on"}]):
+        send(service, ident, access, "chat", {"model": MODEL, "messages": messages + extra})
+    one, two = chat.bodies
+    assert starts_with_developer_message(chat.bodies, "be brief")
+    assert two["input"][:len(one["input"])] == one["input"] and two["input"][-2]["role"] == "developer"
+
+
 def test_chat_turns_keep_a_byte_stable_prefix_and_one_cache_key(plan):
     service, chat, ident, access = plan
     replies = [json.loads(send(service, ident, access, "chat", {
@@ -188,7 +205,7 @@ def test_chat_turns_keep_a_byte_stable_prefix_and_one_cache_key(plan):
     one, two, three = chat.bodies
     assert all(body["reasoning"] == {"effort": "low"} for body in chat.bodies)
     assert one["prompt_cache_key"] == two["prompt_cache_key"] == three["prompt_cache_key"]
-    assert one["instructions"] == two["instructions"] == three["instructions"] == "be brief"
+    assert starts_with_developer_message(chat.bodies, "be brief")
     assert prefix_bytes(two["input"], len(one["input"])) == prefix_bytes(one["input"], len(one["input"]))
     assert prefix_bytes(three["input"], len(two["input"])) == prefix_bytes(two["input"], len(two["input"]))
     assert all("ENC" not in json.dumps(body["input"]) for body in chat.bodies)  # chat cannot carry reasoning items

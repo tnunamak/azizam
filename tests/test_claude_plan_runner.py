@@ -469,6 +469,19 @@ def test_a_later_turn_resumes_a_copy_of_the_session_and_reads_the_cache(env, mon
     assert argv3[argv3.index("--resume") + 1] == argv[argv.index("--session-id") + 1]
 
 
+def test_turns_another_model_answered_are_added_to_the_session_as_a_transcript(env):
+    connect(env)
+    messages = [{"role": "user", "content": "hi"}]
+    reply = body_of(run(dispatch(env, {"model": MODEL, "messages": messages})))["choices"][0]["message"]["content"]
+    messages += [{"role": "assistant", "content": reply}, {"role": "user", "content": "asked elsewhere"},
+                 {"role": "assistant", "content": "answered elsewhere"}, {"role": "user", "content": "again"}]
+    assert run(dispatch(env, {"model": MODEL, "messages": messages})).status_code == 200
+    one, two = runs(env)
+    assert two["argv"][two["argv"].index("--resume") + 1] == one["argv"][one["argv"].index("--session-id") + 1]
+    assert [part["text"] for part in two["stdin"][0]["message"]["content"]][1:] == [
+        "[user]\nasked elsewhere", "[assistant]\nanswered elsewhere", "[user]\nagain"]
+
+
 def test_an_expired_session_loses_its_file_and_nothing_outside_the_session_directory(env):
     connect(env)
     run(dispatch(env, {"model": MODEL, "messages": [{"role": "user", "content": "hi"}]}))
