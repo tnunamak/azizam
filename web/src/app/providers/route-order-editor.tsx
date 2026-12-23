@@ -4,7 +4,7 @@ import { adminFetch, type RouteEditorState, type RouteTargetChoice } from "@/lib
 import { Button } from "@/components/ui/button";
 const key = (row: RouteTargetChoice) => `${row.service_id}\n${row.model_id}`;
 const endpoint = "/admin/api/operator/model-routes";
-export function RouteOrderEditor({ serviceId, modelId }: { serviceId: string; modelId: string }) {
+export function RouteOrderEditor({ serviceId, modelId, compact = false }: { serviceId: string; modelId: string; compact?: boolean }) {
   const [saved, setSaved] = useState<RouteEditorState | null>(null);
   const [draft, setDraft] = useState<RouteTargetChoice[]>([]);
   const [open, setOpen] = useState(false);
@@ -41,8 +41,9 @@ export function RouteOrderEditor({ serviceId, modelId }: { serviceId: string; mo
       try { await read(); } catch { /* The original error remains actionable. */ }
     } finally { setBusy(false); }
   }
-  if (!open) return <Button size="sm" variant="outline" onClick={() => void load()}>Route order for {modelId}</Button>;
-  return <div role="group" aria-label={`Route order for ${modelId}`} className="space-y-3">
+  if (!open) return <Button size="sm" variant={compact ? "ghost" : "outline"} className={compact ? "shrink-0" : undefined}
+    aria-label={`Route order for ${modelId}`} onClick={() => void load()}>{compact ? "Route order" : `Route order for ${modelId}`}</Button>;
+  return <div role="group" aria-label={`Route order for ${modelId}`} className={compact ? "min-w-0 basis-full space-y-3 break-words" : "space-y-3"}>
     <p>Choose routes that serve this same model. A paid route placed first is used directly; provider grants and spend limits still apply. Pins select one route and never fall back.</p>
     {error && <p role="alert">{error}</p>}
     {saved && <>
