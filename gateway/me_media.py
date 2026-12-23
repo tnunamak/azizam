@@ -53,6 +53,8 @@ MEDIA_DEFAULT_LIMIT = 24
 MEDIA_MAX_LIMIT = 100
 USAGE_RECEIPT_LIMIT = 50
 _FAILED_OUTCOMES = frozenset({"failed", "error", "backend_failed", "refused", "rejected", "timed_out"})
+# The caller was told to try again: every place for this work was taken, or its engine was in use for something else.
+_BUSY_REASON = "resource_admission_denied"
 _OTHER_OUTCOMES = frozenset({"success", "succeeded", "ok", "accepted", "running", "in_progress", "cancelled", "disconnected"})
 
 _KINDS_BY_PREFIX = asset_types.asset_kind_names_by_prefix()
@@ -2301,6 +2303,7 @@ def _usage_summary(
     # sources by activity whichever source is currently selected.
     source_requests: dict[str, int] = {}
     source_failed: dict[str, int | None] = {}  # None once an outcome is not known
+    source_busy: dict[str, int] = {}
     counted: dict[tuple[int, int], int] = {}  # (day, kind) -> requests
     requests: list[tuple[Mapping[str, Any], int, int]] = []  # (receipt, day, how many)
     newest: list[str] = []
@@ -2315,6 +2318,7 @@ def _usage_summary(
             if tallied:
                 source_requests[tallied] = source_requests.get(tallied, 0) + 1
                 _tally_failed(source_failed, tallied, entry, 1)
+                source_busy[tallied] = source_busy.get(tallied, 0) + _busy(entry)
             if not _source_matches_filter(entry["source"], source_filter):
                 continue
             requests.append((entry, day, 1))
@@ -2333,12 +2337,14 @@ def _usage_summary(
         if tallied:
             source_requests[tallied] = source_requests.get(tallied, 0) + count
             _tally_failed(source_failed, tallied, kind, count)
+            source_busy[tallied] = source_busy.get(tallied, 0) + count * _busy(kind)
         if listed[key]:
             requests.append((kind, day, count))
     request_count = sum(count for _, _, count in requests)
     for source_row in sources:
         source_row["requests"] = source_requests.get(str(source_row.get("id")), 0)
         source_row["failed_requests"] = source_failed.get(str(source_row.get("id")), 0)
+        source_row["busy_requests"] = source_busy.get(str(source_row.get("id")), 0)
     # A disconnected connection stays listed only while it has requests to show.
     sources[:] = [row for row in sources if not (row.get("kind") == "connection" and row.get("disabled") and not row["requests"])]
     by_day: dict[str, dict[str, Any]] = {}
@@ -2349,10 +2355,11 @@ def _usage_summary(
     unknown_paid_requests = 0
     local_requests = 0
     plan_requests = 0
-    failed_requests = 0
+    failed_requests = busy_requests = 0
     outcomes_known = True
     for receipt, day_number, count in requests:
         failed = _failed(receipt)
+        busy_requests += count * _busy(receipt)
         if failed:
             failed_requests += count
         elif failed is None:
@@ -2498,7 +2505,7 @@ def _usage_summary(
         "schema_version": 1, "period": "month", "scope": scope_label,
         "source": source_filter, "sources": sources,
         "requests": request_count, "media_count": len(made),
-        "failed_requests": failed_requests if outcomes_known else None,
+        "failed_requests": failed_requests if outcomes_known else None, "busy_requests": busy_requests,
         "remote_spend": round(spend, 6), "remote_spend_available": measured > 0,
         "remote_spend_source": "receipt costs" if measured else "not_available",
         "remote_spend_coverage": "This total includes recorded request costs only; other charges may be missing.",
@@ -2520,11 +2527,18 @@ def _usage_summary(
 
 
 def _failed(receipt: Mapping[str, Any]) -> bool | None:
-    """Whether a request failed; None when its receipt does not say how it ended."""
+    """Whether a request failed; None when its receipt does not say how it ended. A busy answer is no failure."""
     status = receipt.get("status")
     if not isinstance(status, str) or status not in _FAILED_OUTCOMES | _OTHER_OUTCOMES:
         return None
-    return status in _FAILED_OUTCOMES
+    return status in _FAILED_OUTCOMES and not _busy(receipt)
+
+
+def _busy(receipt: Mapping[str, Any]) -> bool:
+    """Whether the request was turned away only for the moment."""
+    metadata = receipt.get("metadata")
+    return (receipt.get("status") == "rejected" and isinstance(metadata, Mapping)
+            and metadata.get("terminal_reason") == _BUSY_REASON)
 
 
 def _tally_failed(failed: dict[str, int | None], source_id: str, receipt: Mapping[str, Any], count: int) -> None:

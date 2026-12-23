@@ -705,6 +705,116 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
+test("Usage chart fills gaps without adding days to the recorded totals table", async () => {
+  renderUsage({ requests: 8, by_day: [
+    { date: "2026-12-06", total: 3 },
+    { date: "2026-12-03", total: 5 },
+    { date: "2026-12-05", total: null },
+  ] });
+  const chart = await screen.findByTestId("usage-chart");
+  expect(JSON.parse(chart.getAttribute("data-values")!)).toEqual([
+    { label: "Dec 3", total: 5 },
+    { label: "Dec 4", total: 0 },
+    { label: "Dec 5", total: null },
+    { label: "Dec 6", total: 3 },
+  ]);
+  await userEvent.setup().click(screen.getByText("View daily totals"));
+  const table = screen.getByRole("table", { name: "Requests by day and task" });
+  expect(within(table).queryByText("2026-12-04")).not.toBeInTheDocument();
+  expect(within(table).getByText("2026-12-05")).toBeVisible();
+});
+
+test.each([
+  { filterName: "App or connection", selected: "First app", other: "Second app" },
+  { filterName: "Whose usage", selected: "First person", other: "Second person" },
+])("Usage keeps $filterName enabled, focused and populated during a new choice", async ({ filterName, selected, other }) => {
+  const pending = deferred<Response>();
+  let calls = 0;
+  const options = {
+    people: [{ id: "person-a", label: "First person" }, { id: "person-b", label: "Second person" }],
+    sources: [{ id: "app-a", label: "First app", requests: 1234 }, { id: "app-b", label: "Second app", requests: 0 }],
+  };
+  renderUsage({}, () => ++calls === 1
+    ? Promise.resolve(Response.json({ requests: 1234, media_count: 0, ...options }))
+    : pending.promise);
+  await screen.findByText("1,234");
+  const user = userEvent.setup();
+  const filter = screen.getByRole("combobox", { name: filterName });
+  filter.focus();
+  await user.keyboard("{Enter}");
+  await user.click(await screen.findByRole("option", { name: selected }));
+  await waitFor(() => expect(calls).toBe(2));
+  expect(screen.queryByText("1,234")).not.toBeInTheDocument();
+  expect(filter).toBeEnabled();
+  expect(filter).toHaveFocus();
+  expect(filter).toHaveTextContent(selected);
+  await user.keyboard("{Enter}");
+  expect(await screen.findByRole("option", { name: other })).toBeVisible();
+  await user.keyboard("{Escape}");
+  await act(async () => pending.resolve(Response.json({ requests: 7654, media_count: 0, ...options })));
+  expect(await screen.findByText("7,654")).toBeVisible();
+  expect(filter).toHaveFocus();
+});
+
+test("Usage tells busy answers apart from failures", async () => {
+  const app = (id: string, requests: number, failed_requests: number, busy_requests: number) =>
+    ({ id: `app:${id}`, kind: "app", label: id, requests, failed_requests, busy_requests, disabled: false, created_at: 1 });
+  renderUsage({ requests: 20000, failed_requests: 200, busy_requests: 10835, sources: [app("Recorder", 15000, 100, 10835), app("Notes", 5000, 100, 0)] });
+  const stat = (await screen.findByText("Failed requests", { selector: "dt" })).closest<HTMLElement>('[data-slot="stat"]')!;
+  expect(stat).toHaveTextContent("1% of requests this month. Another 10,835 came while a service was busy and were told to try again.");
+  const table = screen.getByRole("table", { name: "Apps and connections" });
+  expect(within(table).getAllByRole("columnheader").map((cell) => cell.textContent)).toEqual(["Name", "Requests", "Failed", "Busy"]);
+  expect(within(table).getAllByRole("row").slice(1).map((row) => within(row).getAllByRole("cell").slice(1).map((cell) => cell.textContent)))
+    .toEqual([["15,000", "100", "10,835"], ["5,000", "100", "0"]]);
+});
+
+test("Usage says nothing about busy services when none was", async () => {
+  renderUsage({ requests: 20, failed_requests: 2, busy_requests: 0, sources: [
+    { id: "app:a", label: "One", requests: 12, failed_requests: 2, busy_requests: 0 }, { id: "app:b", label: "Two", requests: 8, failed_requests: 0 }] });
+  const table = await screen.findByRole("table", { name: "Apps and connections" });
+  expect(within(table).queryByRole("columnheader", { name: "Busy" })).not.toBeInTheDocument();
+  expect(screen.queryByText(/told to try again/)).not.toBeInTheDocument();
+});
+
+test("Usage filters stay enabled and focused in the load after a failed first one", async () => {
+  let calls = 0;
+  renderUsage({}, () => ++calls === 1 ? Promise.resolve(new Response(null, { status: 500 })) : deferred<Response>().promise);
+  expect(await screen.findByText("Couldn’t load your usage", { exact: true })).toBeVisible();
+  const user = userEvent.setup();
+  const filter = screen.getByRole("combobox", { name: "Whose usage" });
+  filter.focus();
+  await user.keyboard("{Enter}");
+  await user.click(await screen.findByRole("option", { name: "You" }));
+  await waitFor(() => expect(calls).toBe(2));
+  expect(filter).toBeEnabled();
+  expect(filter).toHaveFocus();
+});
+
+test.each(["loads", "fails"])("Usage offers no app of the previous person when another person's usage %s", async (outcome) => {
+  const pending = deferred<Response>();
+  let calls = 0;
+  renderUsage({}, () => ++calls === 1
+    ? Promise.resolve(Response.json({ requests: 1234, media_count: 0,
+      people: [{ id: "person-a", label: "First person" }], sources: [{ id: "app-a", label: "First app", requests: 1234 }] }))
+    : pending.promise);
+  await screen.findByText("1,234");
+  const user = userEvent.setup();
+  screen.getByRole("combobox", { name: "Whose usage" }).focus();
+  await user.keyboard("{Enter}");
+  await user.click(await screen.findByRole("option", { name: "First person" }));
+  await waitFor(() => expect(calls).toBe(2));
+  if (outcome === "fails") {
+    await act(async () => pending.resolve(new Response(null, { status: 500 })));
+    await screen.findByText("Couldn’t load your usage", { exact: true });
+  }
+  const filter = screen.getByRole("combobox", { name: "App or connection" });
+  expect(filter).toBeEnabled();
+  filter.focus();
+  await user.keyboard("{Enter}");
+  expect(await screen.findByRole("option", { name: "All apps and connections" })).toBeVisible();
+  expect(screen.queryByRole("option", { name: "First app" })).not.toBeInTheDocument();
+});
+
 test("Usage announces loading with the shared Busy status and no invented totals", async () => {
   const pending = deferred<Response>();
   renderUsage({}, () => pending.promise);

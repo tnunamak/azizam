@@ -673,6 +673,10 @@ def test_a_quiet_network_hides_interface_changes_and_keeps_local_connections() -
     local = subprocess.run([*quiet, sys.executable, "-c", LOOPBACK], capture_output=True, text=True)
     assert (local.returncode, local.stdout, local.stderr) == (0, "connected\n", "")
     assert subprocess.run([*quiet, "sh", "-c", "exit 7"]).returncode == 7
+    missing = subprocess.run([*quiet, "./no-such-command"], capture_output=True, text=True)
+    assert (missing.returncode, missing.stderr) == (127, "quiet_network: ./no-such-command: No such file or directory\n")
+    signals = subprocess.run([*quiet, "grep", "SigIgn", "/proc/self/status"], capture_output=True, text=True)
+    assert int(signals.stdout.split()[1], 16) & (1 << 12 | 1 << 24) == 0  # SIGPIPE and SIGXFSZ
 
 
 def test_the_browser_lanes_run_in_a_quiet_network(world: World) -> None:

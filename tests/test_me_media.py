@@ -360,6 +360,7 @@ class MeMediaRouterTests(unittest.TestCase):
         usd: str | None = None,
         job_id: str | None = None,
         attempt_number: int | None = None,
+        reason: str | None = None,
     ) -> None:
         receipt = RouteReceipt(
             protocol="openai.images",
@@ -383,6 +384,8 @@ class MeMediaRouterTests(unittest.TestCase):
         receipt.updated_at_ms = 1_700_000_001_000
         if started:
             receipt.started_at_ms = 1_700_000_000_500
+        if reason is not None:
+            receipt.metadata["terminal_reason"] = reason
         if cost is not None:
             receipt.metadata["litellm"] = {"response_cost": cost}
         if cost_class is not None or usd is not None:
@@ -1301,6 +1304,34 @@ class MeMediaRouterTests(unittest.TestCase):
                     for row in self.client.get(f"/me/api/usage/summary{query}").json()["sources"]}
             self.assertEqual(rows[f"app:{self.app_a['id']}"], (3, 2), query)
             self.assertEqual(rows[f"app:{self.app_b['id']}"], (3, None), query)
+
+    def test_a_request_told_to_try_again_is_busy_and_not_failed(self) -> None:
+        busy = {"status": "rejected", "reason": "resource_admission_denied"}
+        self._receipt(self.app_a["id"], "req_done")
+        self._receipt(self.app_a["id"], "req_refused", status="rejected", reason="invalid_inputs")
+        self._receipt(self.app_a["id"], "req_busy_1", **busy)
+        self._receipt(self.app_a["id"], "req_busy_2", **busy)
+        self._receipt(self.app_b["id"], "req_busy_b", **busy)
+        # An engine that breaks during a request is a failure, whatever the reason says.
+        self._receipt(self.app_b["id"], "req_broken_b", status="failed", reason="resource_admission_denied")
+        summary = self.client.get("/me/api/usage/summary").json()
+        self.assertEqual((summary["requests"], summary["failed_requests"], summary["busy_requests"]), (4, 1, 2))
+        self.current_user = self.owner
+        summary = self.client.get("/me/api/usage/summary?person=all").json()
+        self.assertEqual((summary["requests"], summary["failed_requests"], summary["busy_requests"]), (6, 2, 3))
+        rows = {row["id"]: (row["requests"], row["failed_requests"], row["busy_requests"]) for row in summary["sources"]}
+        self.assertEqual(rows[f"app:{self.app_a['id']}"], (4, 1, 2))
+        self.assertEqual(rows[f"app:{self.app_b['id']}"], (2, 1, 1))
+
+    def test_a_store_from_before_the_reason_was_read_gets_the_new_index(self) -> None:
+        self._receipt(self.app_a["id"], "req_busy", status="rejected", reason="resource_admission_denied")
+        with sqlite3.connect(self.receipts_db) as conn:
+            conn.executescript("DROP INDEX receipts_usage_2; CREATE INDEX receipts_usage ON receipts(created_at, request_id);")
+        receipt_store.init_db(path=self.receipts_db)
+        with sqlite3.connect(self.receipts_db) as conn:
+            names = {name for (name,) in conn.execute("SELECT name FROM sqlite_master WHERE name LIKE 'receipts_usage%'")}
+        self.assertEqual(names, {"receipts_usage_2"})
+        self.assertEqual(self.client.get("/me/api/usage/summary").json()["busy_requests"], 1)
 
     def test_usage_failed_requests_is_null_when_outcomes_are_not_computable(self) -> None:
         self._receipt(self.app_a["id"], "req_known_failure", status="failed")

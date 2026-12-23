@@ -42,6 +42,8 @@ export interface UsageSource {
   requests: number | null;
   /** How many of them failed; null when not reported or an outcome is not known. */
   failed?: number | null;
+  /** How many were told to try again because a service was busy; not among the failed ones. */
+  busy?: number | null;
   disabled: boolean;
   createdAt: number | null;
 }
@@ -124,6 +126,7 @@ export function sourceGroups(all: UsageSource[], selectedId?: string): SourceGro
 export interface SourceUsage extends SourceOption {
   requests: number;
   failed: number | null;
+  busy: number;
 }
 
 /** Every app and connection with requests this month, busiest first, named and listed as in the picker. */
@@ -131,6 +134,6 @@ export function sourceUsage(all: UsageSource[]): SourceUsage[] {
   const once = all.filter((source, index) => all.findIndex((other) => other.id === source.id) === index);
   const groups = sourceGroups(once);
   const labels = new Map([...groups.connections, ...groups.active, ...groups.inactive].map((item) => [item.id, item.label]));
-  return once.sort(busiestFirst).flatMap(({ id, label, requests, failed }) =>
-    requests ? [{ id, label: labels.get(id) ?? label, requests, failed: failed ?? null }] : []);
+  return once.sort(busiestFirst).flatMap(({ id, label, requests, failed, busy }) =>
+    requests ? [{ id, label: labels.get(id) ?? label, requests, failed: failed ?? null, busy: busy ?? 0 }] : []);
 }
