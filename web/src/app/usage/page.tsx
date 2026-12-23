@@ -108,6 +108,7 @@ interface UsagePerson {
 interface UsageSummary {
   requests: number;
   failedRequests: number | null;
+  busyRequests: number;
   mediaCount: number;
   remoteSpendUsd: number | null;
   spendMeasured: boolean;
@@ -501,6 +502,11 @@ function failedShare(summary: UsageSummary): string {
   return `${share === 0 && summary.failedRequests > 0 ? "Less than 0.1" : share}% of requests this month`;
 }
 
+/** Requests that came while a service was busy: an app sends them again, so they are not failures. */
+function busyNote(count: number): string {
+  return `Another ${formatNumber(count)} came while a service was busy and ${count === 1 ? "was" : "were"} told to try again.`;
+}
+
 function SummaryRow({ summary }: { summary: UsageSummary }) {
   return (
     <StatStrip label="This month">
@@ -522,7 +528,9 @@ function SummaryRow({ summary }: { summary: UsageSummary }) {
       <Stat
         label="Failed requests"
         value={summary.failedRequests === null ? "Unknown" : formatNumber(summary.failedRequests)}
-        note={failedShare(summary)}
+        note={summary.busyRequests > 0
+          ? `${failedShare(summary)}. ${busyNote(summary.busyRequests)}`
+          : failedShare(summary)}
       />
     </StatStrip>
   );
@@ -694,6 +702,7 @@ function AppTable({ rows, requests, onSelect }: {
   const [showAll, setShowAll] = useState(false);
   const tableId = useId();
   if (rows.length < 2) return null;
+  const anyBusy = rows.some((row) => row.busy > 0);
   const unnamed = requests === null ? 0 : requests - rows.reduce((sum, row) => sum + row.requests, 0);
   return (
     <Card>
@@ -711,6 +720,7 @@ function AppTable({ rows, requests, onSelect }: {
               <TableHead scope="col">Name</TableHead>
               <TableHead scope="col" numeric>Requests</TableHead>
               <TableHead scope="col" numeric>Failed</TableHead>
+              {anyBusy && <TableHead scope="col" numeric>Busy</TableHead>}
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -727,6 +737,7 @@ function AppTable({ rows, requests, onSelect }: {
                 </TableCell>
                 <TableCell numeric>{formatNumber(row.requests)}</TableCell>
                 <TableCell numeric>{row.failed === null ? "Unknown" : formatNumber(row.failed)}</TableCell>
+                {anyBusy && <TableCell numeric>{formatNumber(row.busy)}</TableCell>}
               </TableRow>
             ))}
           </TableBody>
@@ -1261,6 +1272,7 @@ function normalizeSummary(raw: unknown): UsageSummary {
   return {
     requests,
     failedRequests: nullableNumber(data.failed_requests),
+    busyRequests: nullableNumber(data.busy_requests) ?? 0,
     mediaCount,
     remoteSpendUsd,
     spendMeasured: remoteSpendAvailable || remoteSpendUsd !== null,
@@ -1276,6 +1288,7 @@ function normalizeSummary(raw: unknown): UsageSummary {
           kind: string(row.kind, "app"),
           requests: requestCount(row.requests),
           failed: requestCount(row.failed_requests),
+          busy: requestCount(row.busy_requests),
           disabled: row.disabled === true,
           createdAt: nullableNumber(row.created_at),
         };

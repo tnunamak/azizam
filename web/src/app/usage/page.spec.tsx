@@ -756,6 +756,26 @@ test.each([
   expect(filter).toHaveFocus();
 });
 
+test("Usage tells busy answers apart from failures", async () => {
+  const app = (id: string, requests: number, failed_requests: number, busy_requests: number) =>
+    ({ id: `app:${id}`, kind: "app", label: id, requests, failed_requests, busy_requests, disabled: false, created_at: 1 });
+  renderUsage({ requests: 20000, failed_requests: 200, busy_requests: 10835, sources: [app("Recorder", 15000, 100, 10835), app("Notes", 5000, 100, 0)] });
+  const stat = (await screen.findByText("Failed requests", { selector: "dt" })).closest<HTMLElement>('[data-slot="stat"]')!;
+  expect(stat).toHaveTextContent("1% of requests this month. Another 10,835 came while a service was busy and were told to try again.");
+  const table = screen.getByRole("table", { name: "Apps and connections" });
+  expect(within(table).getAllByRole("columnheader").map((cell) => cell.textContent)).toEqual(["Name", "Requests", "Failed", "Busy"]);
+  expect(within(table).getAllByRole("row").slice(1).map((row) => within(row).getAllByRole("cell").slice(1).map((cell) => cell.textContent)))
+    .toEqual([["15,000", "100", "10,835"], ["5,000", "100", "0"]]);
+});
+
+test("Usage says nothing about busy services when none was", async () => {
+  renderUsage({ requests: 20, failed_requests: 2, busy_requests: 0, sources: [
+    { id: "app:a", label: "One", requests: 12, failed_requests: 2, busy_requests: 0 }, { id: "app:b", label: "Two", requests: 8, failed_requests: 0 }] });
+  const table = await screen.findByRole("table", { name: "Apps and connections" });
+  expect(within(table).queryByRole("columnheader", { name: "Busy" })).not.toBeInTheDocument();
+  expect(screen.queryByText(/told to try again/)).not.toBeInTheDocument();
+});
+
 test("Usage filters stay enabled and focused in the load after a failed first one", async () => {
   let calls = 0;
   renderUsage({}, () => ++calls === 1 ? Promise.resolve(new Response(null, { status: 500 })) : deferred<Response>().promise);
