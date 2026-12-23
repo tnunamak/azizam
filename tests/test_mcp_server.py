@@ -533,6 +533,23 @@ def test_capabilities_filters_by_query_and_intent(env):
     assert [r["target"] for r in rows] == ["sfx"]
 
 
+def test_capabilities_search_matches_words_in_any_order_and_explains_an_empty_result(env):
+    def search(**args):
+        result = call(env, "capabilities", args)["structuredContent"]
+        return [row["target"] for row in result["workflows"]], result.get("note")
+
+    every, note = search()
+    assert note is None and len(every) > 4
+    both, note = search(query="generate VIDEO")  # the text says "video.generate": the order does not matter
+    assert both == ["ltx"] and note is None
+    closest, note = search(query="a zebra sfx")  # "a" is in every description and must not match them all
+    assert closest == ["sfx"] and "match the most" in note
+    assert search(query="zebra") == ([], "Nothing matches the query. Leave it out to list everything.")
+    none, note = search(intent="video.make")
+    assert none == [] and note.startswith("No entry has the intent 'video.make'. Intents: ") and "video.generate" in note
+    assert search(intent="video.generate", query="sfx")[0] == [], "the closest matches stay inside the asked intent"
+
+
 def test_capabilities_target_returns_typed_inputs_with_route_fields(env):
     detail = call(env, "capabilities", {"target": "image"})["structuredContent"]
     assert detail["target"] == "krea"  # ambiguous alias: generate wins with no inputs
