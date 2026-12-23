@@ -16,6 +16,9 @@ Save WORKFLOW_READERS_JSON as compact JSON with sorted keys (json.dumps(..., sor
 newline), compressed with gzip mtime=0. The committed file has this form.
 Review every existing entry that changes before replacing it.
 
+Re-captured 2026-12-23 for ACE Music V1 Flash: its description and purpose now say that it makes instrumentals too, and its
+manifest hash moves with them. No other value changed.
+
 Re-captured 2026-12-14 for ACE Music V1 Flash and Ideogram 4.6: both now declare typical times of 64 and 88 seconds, above the
 30-second sync limit, so their recommended route is async and their member-catalog examples use the media jobs route. The ACE
 lyrics help states the combined length limit. Their manifest hashes move with those edits. No other value changed.

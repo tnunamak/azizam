@@ -74,8 +74,9 @@ test("Usage downloads only loaded receipts with display names and no extra fetch
         cost_usd: 0.000123,
       }],
     });
+    await userEvent.setup().click(await screen.findByRole("button", { name: "View recent requests" }));
     const button = await screen.findByRole("button", { name: "Download CSV" });
-    expect(screen.getByText(/Recent receipts only; excludes requests not loaded/)).toBeVisible();
+    expect(screen.getByText("1 request below. Older requests this month are not included.")).toBeVisible();
     await waitFor(() => expect(button).toBeEnabled());
     const calls = vi.mocked(fetch).mock.calls.length;
     await userEvent.setup().click(button);
@@ -116,6 +117,7 @@ test("Usage CSV writes 0 for plan-served and refused requests and leaves an unre
           remote: true },
       ],
     });
+    await userEvent.setup().click(await screen.findByRole("button", { name: "View recent requests" }));
     const button = await screen.findByRole("button", { name: "Download CSV" });
     await waitFor(() => expect(button).toBeEnabled());
     await userEvent.setup().click(button);
@@ -151,8 +153,9 @@ test("Usage CSV follows the selected app rather than the previous loaded view", 
         resolved_model: "friendly-model", cost_usd: 0,
       }],
     }));
-    await screen.findByRole("button", { name: "Download CSV" });
     const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "View recent requests" }));
+    await screen.findByRole("button", { name: "Download CSV" });
     screen.getByRole("combobox", { name: "App or connection" }).focus();
     await user.keyboard(" ");
     await user.keyboard("{ArrowDown}{Enter}");
@@ -264,6 +267,53 @@ test("Usage marks a failure count above zero with the warning badge", async () =
   const badge = stat.querySelector('[data-slot="badge"]');
   expect(badge).toBeNull();
   expect(within(stat).getAllByText("Failed requests")).toHaveLength(1);
+});
+
+test("Usage never rounds a few failures down to none", async () => {
+  renderUsage({ requests: 5000, failed_requests: 2 });
+  const stat = (await screen.findByText("Failed requests", { selector: "dt" })).closest<HTMLElement>('[data-slot="stat"]')!;
+  expect(within(stat).getByText("Less than 0.1% of requests this month")).toBeVisible();
+});
+
+const appSources = [
+  { id: "app:small", kind: "app", label: "Small app", requests: 2, failed_requests: 2, disabled: false, created_at: 10 },
+  { id: "app:idle", kind: "app", label: "Idle app", requests: 0, failed_requests: 0, disabled: false, created_at: 20 },
+  { id: "connection:chat", kind: "connection", label: "ChatGPT", requests: 1200, failed_requests: 0, disabled: false, created_at: 30 },
+  { id: "app:old", kind: "app", label: "Old app", requests: 40, failed_requests: null, disabled: true, created_at: 40 },
+];
+
+test("Usage shows an owner which app the requests and failures come from, and narrows to one", async () => {
+  renderUsage({ requests: 1245, sources: appSources });
+  const table = await screen.findByRole("table", { name: "Apps and connections" });
+  expect(within(table).getAllByRole("row").slice(1).map((row) => within(row).getAllByRole("cell").map((cell) => cell.textContent)))
+    .toEqual([["ChatGPT", "1,200", "0"], ["Old app", "40", "Unknown"], ["Small app", "2", "2"]]);
+  expect(screen.getByText("Requests this month, busiest first. 3 more requests have no app recorded.")).toBeVisible();
+  await userEvent.setup().click(within(table).getByRole("button", { name: "Show only Small app" }));
+  await waitFor(() => expect(screen.queryByRole("table", { name: "Apps and connections" })).not.toBeInTheDocument());
+  expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes("source=app%3Asmall"))).toBe(true);
+  expect(screen.getByRole("combobox", { name: "App or connection" })).toHaveTextContent("Small app");
+  expect(screen.getByRole("combobox", { name: "App or connection" })).toHaveFocus();
+});
+
+test("Usage names no remainder while an app's count is unknown, and lists one id once", async () => {
+  renderUsage({ requests: 1300, sources: [...appSources, appSources[2], { id: "app:new", kind: "app", label: "New app" }] });
+  const table = await screen.findByRole("table", { name: "Apps and connections" });
+  expect(within(table).getAllByRole("button").map((button) => button.textContent)).toEqual(["ChatGPT", "Old app", "Small app"]);
+  expect(screen.queryByText(/no app recorded/)).not.toBeInTheDocument();
+});
+
+test("Usage gives a member the same table without the filter only an owner has", async () => {
+  renderUsage({ requests: 1242, sources: appSources }, undefined, {}, "member");
+  const table = await screen.findByRole("table", { name: "Apps and connections" });
+  expect(within(table).getByText("ChatGPT")).toBeVisible();
+  expect(within(table).queryByRole("button")).not.toBeInTheDocument();
+  expect(screen.getByText("Requests this month, busiest first")).toBeVisible();
+});
+
+test("Usage leaves the app table out when one app made every request", async () => {
+  renderUsage({ requests: 2, sources: appSources.slice(0, 2) });
+  await screen.findByText("Request counts and recorded spend this month, busiest models first");
+  expect(screen.queryByRole("table", { name: "Apps and connections" })).not.toBeInTheDocument();
 });
 
 test("Usage keeps zero failures quiet", async () => {
@@ -629,6 +679,7 @@ test("Usage CSV writes zero spend only for a request served here", async () => {
         { request_id: "refused", capability: "chat", resolved_model: "local-chat", remote: false, status: "failed" },
       ],
     });
+    await userEvent.setup().click(await screen.findByRole("button", { name: "View recent requests" }));
     const button = await screen.findByRole("button", { name: "Download CSV" });
     await waitFor(() => expect(button).toBeEnabled());
     await userEvent.setup().click(button);
@@ -1676,6 +1727,7 @@ test("Usage filtered empty state clears both filters and returns to the period e
   await user.click(await screen.findByRole("option", { name: "Open WebUI" }));
   await screen.findByText("No requests match these filters this month");
   expect(screen.queryByRole("link", { name: "Connect an app" })).not.toBeInTheDocument();
+  expect(screen.queryByText(/Use a connected app/)).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Clear filters" }));
   expect(await screen.findByText("No requests this month")).toBeVisible();
   expect(screen.getByRole("combobox", { name: "Whose usage" })).toHaveTextContent("Everyone");

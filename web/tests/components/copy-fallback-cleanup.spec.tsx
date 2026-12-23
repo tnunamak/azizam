@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { CopyButton, copyText } from "@/components/ui/copy-button";
 
@@ -99,5 +99,90 @@ it("removes the fallback textarea even when the browser throws", async () => {
       .forEach((element) => element.remove());
     if (original) Object.defineProperty(document, "execCommand", original);
     else Reflect.deleteProperty(document, "execCommand");
+  }
+});
+
+function deniedClipboardFixture() {
+  const user = userEvent.setup();
+  const write = vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("Copy denied"));
+  const original = Object.getOwnPropertyDescriptor(document, "execCommand");
+  Object.defineProperty(document, "execCommand", { configurable: true, value: () => false });
+  return {
+    user,
+    write,
+    restore() {
+      write.mockRestore();
+      if (original) Object.defineProperty(document, "execCommand", original);
+      else Reflect.deleteProperty(document, "execCommand");
+    },
+  };
+}
+
+it("focuses and selects the existing fallback after a second failed copy", async () => {
+  const { user, restore } = deniedClipboardFixture();
+  try {
+    render(<CopyButton value="fixture-copy-text" />);
+    const button = screen.getByRole("button", { name: "Copy" });
+    await user.click(button);
+    const field = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Text to copy" });
+    field.setSelectionRange(0, 0);
+    button.focus();
+    expect(button).toHaveFocus();
+    await user.click(button);
+    await waitFor(() => expect(field).toHaveFocus());
+    expect(field.value.slice(field.selectionStart, field.selectionEnd)).toBe("fixture-copy-text");
+  } finally {
+    restore();
+  }
+});
+
+it("removes the manual fallback after a later successful copy", async () => {
+  const { user, write, restore } = deniedClipboardFixture();
+  try {
+    render(<CopyButton value="fixture-copy-text" />);
+    const button = screen.getByRole("button", { name: "Copy" });
+    await user.click(button);
+    expect(await screen.findByRole("textbox", { name: "Text to copy" })).toBeVisible();
+    write.mockResolvedValueOnce();
+    await user.click(button);
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: "Text to copy" })).toBeNull());
+    expect(screen.getByText("Copied to clipboard")).toBeInTheDocument();
+    expect(button).toHaveFocus();
+  } finally {
+    restore();
+  }
+});
+
+it("clears the manual fallback when its value changes", async () => {
+  const { user, restore } = deniedClipboardFixture();
+  try {
+    const { rerender } = render(<CopyButton value="fixture-copy-text" />);
+    const button = screen.getByRole("button", { name: "Copy" });
+    await user.click(button);
+    expect(await screen.findByRole("textbox", { name: "Text to copy" })).toBeVisible();
+    button.focus();
+    rerender(<CopyButton value="new-fixture-text" />);
+    expect(screen.queryByRole("textbox", { name: "Text to copy" })).toBeNull();
+    expect(button).toHaveFocus();
+  } finally {
+    restore();
+  }
+});
+
+it("does not steal focus on an ordinary rerender with the same copy value", async () => {
+  const { user, restore } = deniedClipboardFixture();
+  try {
+    const { rerender } = render(<CopyButton value="fixture-copy-text" />);
+    const button = screen.getByRole("button", { name: "Copy" });
+    await user.click(button);
+    const field = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Text to copy" });
+    field.setSelectionRange(0, 0);
+    button.focus();
+    rerender(<CopyButton value="fixture-copy-text" className="fixture-rerender" />);
+    expect(field).toBeVisible();
+    expect(button).toHaveFocus();
+    expect(field.selectionStart).toBe(field.selectionEnd);
+  } finally {
+    restore();
   }
 });
