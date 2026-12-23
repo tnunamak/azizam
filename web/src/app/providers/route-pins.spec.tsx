@@ -28,7 +28,7 @@ it("inspects connection route pins from the common owner status", () => {
   ]);
   const region = screen.getByRole("region", { name: "Subscriptions" });
   fireEvent.click(within(region).getByRole("button", { name: "Open Account subscription" }));
-  expect(within(region).getByDisplayValue("account/model")).toBeInTheDocument();
+  expect(within(region).getByText("account/model")).toBeInTheDocument();
   expect(within(region).getByRole("button", { name: "Copy the pinned name for model" })).toBeInTheDocument();
 });
 
