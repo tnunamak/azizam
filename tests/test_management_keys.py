@@ -112,6 +112,8 @@ def test_an_admin_key_still_cannot_issue_a_key_for_a_persons_app(db):
     response = _client(db).post(f"/admin/api/apps/{app['id']}/keys", json={}, headers=_bearer(_service_account_key(db, owner)))
     assert response.status_code == 403
     assert response.json()["error"]["code"] == "not_your_app"
+    message = response.json()["error"]["message"]  # it tells an agent how to go on
+    assert "management key" in message and f"/apps/?app={app['id']}" in message
 
 
 def test_a_management_key_cannot_issue_a_key_for_someone_elses_app(db):

@@ -761,7 +761,14 @@ def _boot_effective_runtime_config(raw_config: Mapping[str, Any]) -> tuple[dict[
     return effective, problem
 
 
+_CLI_COMMANDS = frozenset({"refresh-openai-models", "config", "generate-admin-key"})  # what handle_cli_command answers
+
+
 def _write_litellm_config_artifact(registry: Mapping[str, Any]) -> None:
+    if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] in _CLI_COMMANDS:
+        # A command loads this module too, perhaps with other settings in its shell. The running gateway's router
+        # reloads when this file changes, so a command never writes it.
+        return
     try:
         path = write_litellm_config_artifact(
             registry,
@@ -3490,7 +3497,7 @@ def prepare_downstream_headers(
 
 
 def handle_cli_command() -> bool:
-    if len(sys.argv) < 2:
+    if len(sys.argv) < 2 or sys.argv[1] not in _CLI_COMMANDS:
         return False
 
     if sys.argv[1] == "refresh-openai-models":
