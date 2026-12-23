@@ -10,7 +10,8 @@ An entry the owner wrote by hand in the section's ``engines`` wins when it has t
 merged field by field. A name the owner's section resolves by a stable name or an OpenAI pattern is the owner's too.
 A derived speech entry never sets ``custom_voices`` (a cloned voice needs a server that accepts a reference clip,
 which a record does not say), so a derived engine accepts no custom voice. A derived transcription entry carries
-only ``service`` and ``model``.
+``service``, ``model`` and the record's ``upload_format`` when it states one (``wav16k``: the engine reads only WAV, so
+the gateway converts every upload first).
 
 Pure: no config loading, no network.
 """
@@ -115,8 +116,14 @@ def derive_speech_engines(
 def derive_transcription_engines(
     services: Mapping[str, Any] | None, *, only: set[str] | None = None, include_disabled: bool = False,
 ) -> dict[str, dict[str, Any]]:
-    """``{engine id: {service, model}}`` for the enabled transcription records in ``services``."""
-    return derive_engines(services, TRANSCRIPTION_CAPABILITY, only=only, include_disabled=include_disabled)
+    """``{engine id: {service, model, upload_format?}}`` for the enabled transcription records in ``services``."""
+    out = derive_engines(services, TRANSCRIPTION_CAPABILITY, only=only, include_disabled=include_disabled)
+    records = _mapping(services)
+    for entry in out.values():
+        upload_format = _stated(_mapping(records.get(entry["service"])), "upload_format")
+        if upload_format:
+            entry["upload_format"] = str(upload_format).strip()
+    return out
 
 
 def with_derived_engines(

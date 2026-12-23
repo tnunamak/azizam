@@ -89,6 +89,14 @@ def test_a_derived_transcription_entry_carries_only_service_and_model():
     assert set(entry) == {"service", "model"}
 
 
+def test_a_record_that_reads_only_wav_says_so_on_each_of_its_engines():
+    engines = derived_engines.derive_transcription_engines(
+        {"garage-stt": _record(("ear-a", "up-a"), ("ear-b", "up-b"), upload_format="wav16k"), "z-stt": _record(("ear-z", "up-z"))})
+
+    assert {name: entry.get("upload_format") for name, entry in engines.items()} == {
+        "ear-a": "wav16k", "ear-b": "wav16k", "ear-z": None}
+
+
 def test_the_speech_derivation_is_the_shared_rule_plus_voices():
     record = _record(("voice-a", "up-a"), capabilities=("audio", "speech"), voices=["nova"], default_voice="nova")
 

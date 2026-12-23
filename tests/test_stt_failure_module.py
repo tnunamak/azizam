@@ -154,6 +154,12 @@ def test_after_the_whole_body_is_sent_no_failure_is_safe_to_send_again():
         assert _failure(error, "send").retryable is True, error      # the body was still going out
         assert _failure(error, "read").retryable is False, error     # the body was out
     assert _failure(stt_chunking.SttBackendUnavailable("x"), "send").retryable is True  # refused before any body
+    for status in (429, 503):  # "not now": the caller may send again later, unless the caller of make() says no
+        for explicit, told in ((None, True), (True, True), (False, False)):
+            later = stt_failure.make("engine_refused", stt_failure.RunSite(), stage="read", retryable=explicit,
+                                     detail={"status": status})
+            assert later.retryable is told
+            assert not stt_failure.may_retry(later, engine_is_priced=False)  # the gateway itself never sends it again
     for explicit in (True, None):
         refused = stt_failure.make("engine_refused", stt_failure.RunSite(), stage="read", retryable=explicit)
         assert refused.retryable is False  # not even where a raise site says so: the stage decides
