@@ -36447,7 +36447,8 @@ async def _forward_current_loaded_openai_request(
             enforce_gateway_policy=enforce_gateway_policy,
         )
         if target_error is not None:
-            owner.report(status="failed", reason="failed")
+            # No engine with a loaded model: the engine's doing, not the request's.
+            owner.report(status="failed", reason="connect_error")
             return target_error
         assert target is not None
         # "current" serves whatever is loaded, but a swap would still cut it
@@ -36464,10 +36465,10 @@ async def _forward_current_loaded_openai_request(
                     if loaded_model:
                         lease = _swap_drain.lease(target.backend)
             except TransitionUnavailable as refused:
-                owner.report(status="failed", reason="failed")
+                owner.report(status="failed", reason="connect_error")
                 return _transition_unavailable_response(refused)
             if not loaded_model:
-                owner.report(status="failed", reason="failed")
+                owner.report(status="failed", reason="connect_error")
                 return _current_model_unavailable_response(target.backend)
             target = replace(target, model=loaded_model)
         try:
