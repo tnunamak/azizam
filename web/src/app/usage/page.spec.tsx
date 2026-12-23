@@ -756,14 +756,18 @@ test.each([
   expect(filter).toHaveFocus();
 });
 
-test("Usage filters can still be changed when the first load fails", async () => {
-  renderUsage({}, () => Promise.resolve(new Response(null, { status: 500 })));
+test("Usage filters stay enabled and focused in the load after a failed first one", async () => {
+  let calls = 0;
+  renderUsage({}, () => ++calls === 1 ? Promise.resolve(new Response(null, { status: 500 })) : deferred<Response>().promise);
   expect(await screen.findByText("Couldn’t load your usage", { exact: true })).toBeVisible();
   const user = userEvent.setup();
-  screen.getByRole("combobox", { name: "Whose usage" }).focus();
+  const filter = screen.getByRole("combobox", { name: "Whose usage" });
+  filter.focus();
   await user.keyboard("{Enter}");
   await user.click(await screen.findByRole("option", { name: "You" }));
-  await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes("person=self"))).toBe(true));
+  await waitFor(() => expect(calls).toBe(2));
+  expect(filter).toBeEnabled();
+  expect(filter).toHaveFocus();
 });
 
 test.each(["loads", "fails"])("Usage offers no app of the previous person when another person's usage %s", async (outcome) => {

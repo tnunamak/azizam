@@ -211,7 +211,6 @@ export default function UsagePage() {
   const people = (data ?? lastOptions)?.people ?? [];
   const keptSources = lastOptions?.person === effectivePerson ? lastOptions.sources : [];
   const sources = sourceGroups(data?.sources ?? keptSources, source);
-  const filtersDisabled = isPending && !lastOptions;
   const hasUsage = Boolean(
     data && (data.requests > 0 || data.mediaCount > 0 || data.receipts.length),
   );
@@ -275,7 +274,6 @@ export default function UsagePage() {
               <PersonFilter
                 value={effectivePerson}
                 people={people}
-                disabled={filtersDisabled}
                 onChange={(value) => {
                   setPerson(value);
                   setSource("all");
@@ -291,7 +289,6 @@ export default function UsagePage() {
                 <Select
                   value={source}
                   onValueChange={setSource}
-                  disabled={filtersDisabled}
                 >
                   <SelectTrigger
                     id="usage-source"
@@ -451,12 +448,10 @@ export default function UsagePage() {
 function PersonFilter({
   value,
   people,
-  disabled,
   onChange,
 }: {
   value: string;
   people: UsagePerson[];
-  disabled: boolean;
   onChange: (value: string) => void;
 }) {
   const unnamed = people.filter((person) => person.label.startsWith(UNNAMED_PERSON));
@@ -468,7 +463,7 @@ function PersonFilter({
       >
         Whose usage
       </label>
-      <Select value={value} onValueChange={onChange} disabled={disabled}>
+      <Select value={value} onValueChange={onChange}>
         <SelectTrigger
           id="usage-person"
           size="sm"
