@@ -1072,7 +1072,7 @@ class Tools:
             if kind == "declared":
                 return self._declared_detail(entry)
             return self._describe(entry)
-        words = str(args.get("query") or "").lower().split()
+        words = set(str(args.get("query") or "").lower().split())
         intent = str(args.get("intent") or "")
         found: list[tuple[str, str, dict[str, Any]]] = []  # the text a query searches, the intent it filters by, the row
         entries = self._catalog()
@@ -1514,7 +1514,7 @@ def _tool_argument_error(message: str, version: str) -> dict[str, Any]:
     return tool_result({"status": "error", "error": message}, is_error=True, version=version)
 
 
-def _closest(searchable: list[tuple[str, dict[str, Any]]], words: list[str]) -> list[dict[str, Any]]:
+def _closest(searchable: list[tuple[str, dict[str, Any]]], words: set[str]) -> list[dict[str, Any]]:
     """The rows that match the most words of a search; none when no word matches."""
     # A word of one or two letters ("a", "to") is in nearly every description and says nothing about a match.
     scored = [(sum(word in hay for word in words if len(word) > 2), row) for hay, row in searchable]
