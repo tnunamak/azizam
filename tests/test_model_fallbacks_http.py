@@ -8,7 +8,7 @@ from starlette.responses import JSONResponse, StreamingResponse
 from starlette.routing import Route
 
 import proxy
-from gateway import receipt_store
+from gateway import model_fallbacks, receipt_store
 from tests.support.config_snapshot import section_published
 from tests.support.fake_upstream import FakeUpstreams, fake_upstreams  # noqa: F401 - fixture
 from tests.support.gateway import gateway_client, register_litellm, use_admin_db
@@ -74,7 +74,7 @@ def router(fake_upstreams: FakeUpstreams, monkeypatch, tmp_path):  # noqa: F811
     monkeypatch.setattr(receipt_store, "finalize", lambda row: rows.append(row.to_dict()))
     fake.receipts = rows
     fake.filed = []
-    monkeypatch.setattr(receipt_store, "file_under", lambda ids, answer: fake.filed.append((ids, answer)))
+    monkeypatch.setattr(receipt_store, "file_under", lambda ids, answer: fake.filed.append((ids, answer)) or 0)
     with section_published("model_aliases", ALIASES):
         yield fake
 
@@ -83,6 +83,7 @@ def send(path, **fields):
     async def call():
         async with asyncio.timeout(20), gateway_client() as client:
             response = await client.post(path, json={"model": "assistant", **ROUTES[path], **fields})
+            await asyncio.gather(*model_fallbacks._filing)
             return response, response.text
     return asyncio.run(call())
 
@@ -117,6 +118,8 @@ def test_a_stream_that_dies_at_once_is_not_shown(router, path):
 def test_when_both_are_down_the_first_refusal_is_told_in_the_apps_own_form(router, path):
     router.down.update({"model-a": (503, "model_loading"), "model-b": (429, "rate_limit_exceeded")})
     response, _ = send(path)
+    steps = {row["request_id"]: row["metadata"]["model_step"]["number"] for row in router.receipts}
+    assert [([steps[item] for item in ids], steps[answer]) for ids, answer in router.filed] == [([2], 1)]
     direct, _ = send(path, model="model-a")
     assert response.status_code == direct.status_code == 503
     assert response.json() == direct.json()

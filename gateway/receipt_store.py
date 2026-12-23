@@ -630,28 +630,30 @@ def update_retention(request_id: str, entry: Mapping[str, Any], *, path: Path = 
 
 
 def file_under(request_ids: Collection[str], answer_id: str, *, path: Path = DB_PATH) -> int:
-    """File tries that another model took over from under the request that gave the answer; returns how many.
+    """File ended tries that another model took over from under the request that counts; returns how many still run.
 
-    One question is then one request in every list and total. A try that succeeded or cost money stays a request of its
-    own, so no answer and no amount leaves the totals. The link is an accepted field, so a try that is still ending
-    keeps it.
+    One question is then one request in every list and total. A try that succeeded, went to a paid provider or cost
+    money stays a request of its own, so no answer and no amount, known now or later, leaves the totals.
     """
     ids = sorted({item for item in request_ids if item and item != answer_id})
     if not ids or not answer_id or not path.exists():
         return 0
+    which = f"request_id IN ({','.join('?' for _ in ids)}) AND parent_request_id IS NULL"
     with _conn(path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         if conn.execute("SELECT 1 FROM receipts WHERE request_id = ? AND parent_request_id IS NULL", (answer_id,)).fetchone() is None:
             conn.rollback()
             return 0
-        filed = conn.execute(
+        conn.execute(
             "UPDATE receipts SET parent_request_id = ?, receipt_json = json_set(receipt_json, '$.parent_request_id', ?) "
-            f"WHERE request_id IN ({','.join('?' for _ in ids)}) AND parent_request_id IS NULL AND json_valid(receipt_json) "
-            "AND status NOT IN ('succeeded', 'ok') AND COALESCE(json_extract(receipt_json, '$.cost.usd'), 0) = 0",
+            f"WHERE {which} AND status NOT IN ('succeeded', 'ok', 'in_progress') AND CASE WHEN json_valid(receipt_json) THEN "
+            "COALESCE(json_extract(receipt_json, '$.remote'), 0) = 0 AND COALESCE(json_extract(receipt_json, '$.cost.usd'), 0) = 0 "
+            "AND COALESCE(json_extract(receipt_json, '$.cost.cost_class'), '') NOT LIKE 'paid%' ELSE 0 END",
             (answer_id, answer_id, *ids),
-        ).rowcount
+        )
+        running = conn.execute(f"SELECT COUNT(*) FROM receipts WHERE {which} AND status = 'in_progress'", ids).fetchone()[0]
         conn.commit()
-        return filed
+        return int(running)
 
 
 def merge_job_metadata(job_id: str, entries: Mapping[str, Any], *, path: Path = DB_PATH) -> int:
