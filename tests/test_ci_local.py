@@ -25,7 +25,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-COPIED = ("scripts/ci/install_cached.py", "scripts/ci-local", "scripts/lib/scratch.sh", "scripts/low-priority", "scripts/ci/gate_cost.py", "scripts/ci/merge_cases.py", "scripts/ci/policy.py", "scripts/ci/prune_receipts.py", "scripts/ci/replay_scan.py", "scripts/ci/public_leak_scan.py", "scripts/ci/pi-unit", "scripts/ci/journey_clock.py")
+COPIED = ("scripts/ci/install_cached.py", "scripts/ci-local", "scripts/lib/scratch.sh", "scripts/low-priority", "scripts/ci/gate_cost.py", "scripts/ci/merge_cases.py", "scripts/ci/policy.py", "scripts/ci/prune_receipts.py", "scripts/ci/replay_scan.py", "scripts/ci/public_leak_scan.py", "scripts/ci/pi-unit", "scripts/ci/journey_clock.py", "scripts/ci/quiet_network.py")
 
 STUBS = {
     # Tools on PATH.
@@ -653,6 +653,32 @@ def test_a_browser_write_into_the_shared_build_fails_the_run(world: World) -> No
     assert result.returncode == 1, result.stdout + result.stderr
     log = (world.receipts / "logs" / "e2e-tree-unchanged.log").read_text()
     assert "browser tests wrote into the shared build tree:" in log and "web/stray-output.json" in log
+
+
+NETLINK = "import socket; socket.socket(socket.AF_NETLINK, socket.SOCK_RAW).close()"
+LOOPBACK = """
+import socket
+with socket.create_server(("127.0.0.1", 0)) as server, socket.create_connection(server.getsockname()):
+    print("connected")
+"""
+
+
+def test_a_quiet_network_hides_interface_changes_and_keeps_local_connections() -> None:
+    quiet = [sys.executable, "-I", str(ROOT / "scripts/ci/quiet_network.py")]
+    subprocess.run([sys.executable, "-c", NETLINK], check=True)  # allowed outside, so the refusal below is the filter's
+    child = f"import subprocess, sys; sys.exit(subprocess.run([sys.executable, '-c', {NETLINK!r}]).returncode)"
+    for code in (NETLINK, child):
+        refused = subprocess.run([*quiet, sys.executable, "-c", code], capture_output=True, text=True)
+        assert refused.returncode == 1 and "Address family not supported" in refused.stderr
+    local = subprocess.run([*quiet, sys.executable, "-c", LOOPBACK], capture_output=True, text=True)
+    assert (local.returncode, local.stdout, local.stderr) == (0, "connected\n", "")
+    assert subprocess.run([*quiet, "sh", "-c", "exit 7"]).returncode == 7
+
+
+def test_the_browser_lanes_run_in_a_quiet_network(world: World) -> None:
+    """A container that starts elsewhere on the host once cancelled a page load and failed the gate."""
+    result = world.run(FAKE_BROWSER_GATE=f'! python3 -c "{NETLINK}" 2>/dev/null')
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 # These barriers prove actual overlap without depending on scheduler speed.
