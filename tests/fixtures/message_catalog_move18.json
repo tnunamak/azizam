@@ -3729,7 +3729,7 @@
   "video_extend_shots": "shots is not supported on extensions; call extensions once per shot, or send shots to POST /v1/videos"
  },
  "chunking_notes": {
-  "defaults": "Values listed in from_bundled_defaults are not saved on this engine; they come from the bundled defaults (registry/stt_chunking_defaults.yml). Save them on the engine to fix them.",
+  "defaults": "Some of these values are Azizam's defaults, not saved on this engine, so a later version can change them. Save a value to keep it.",
   "saved": "All values are saved on this engine."
  }
 }

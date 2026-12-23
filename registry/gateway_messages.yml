@@ -33,7 +33,7 @@ definition_unavailable: A definition this job was accepted with is no longer ava
 asset_delete_not_found_description: '{error_code}: no such asset, or it is not owned by this App''s accountable person.'
 protocol_failure_default: The engine protocol request failed. Check Status or gateway logs.
 protocol_upstream_refused: The engine refused the request. Check its status and protocol configuration.
-stt_chunking_defaults_note: Values listed in from_bundled_defaults are not saved on this engine; they come from the bundled defaults (registry/stt_chunking_defaults.yml). Save them on the engine to fix them.
+stt_chunking_defaults_note: Some of these values are Azizam's defaults, not saved on this engine, so a later version can change them. Save a value to keep it.
 stt_chunking_all_saved_note: All values are saved on this engine.
 tables:
   removed_auth_settings:
