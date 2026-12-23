@@ -720,7 +720,7 @@ function AppTable({ rows, requests, onSelect }: {
               <TableHead scope="col">Name</TableHead>
               <TableHead scope="col" numeric>Requests</TableHead>
               <TableHead scope="col" numeric>Failed</TableHead>
-              {anyBusy && <TableHead scope="col" numeric>Busy</TableHead>}
+              {anyBusy && <TableHead scope="col" numeric className="max-sm:hidden">Busy</TableHead>}
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -734,10 +734,12 @@ function AppTable({ rows, requests, onSelect }: {
                       {row.label}
                     </button>
                   ) : <span className="block whitespace-normal wrap-anywhere">{row.label}</span>}
+                  {/* A phone has no room for a fourth column. */}
+                  {row.busy > 0 && <span className="text-meta block font-normal sm:hidden">{formatNumber(row.busy)} busy</span>}
                 </TableCell>
                 <TableCell numeric>{formatNumber(row.requests)}</TableCell>
                 <TableCell numeric>{row.failed === null ? "Unknown" : formatNumber(row.failed)}</TableCell>
-                {anyBusy && <TableCell numeric>{formatNumber(row.busy)}</TableCell>}
+                {anyBusy && <TableCell numeric className="max-sm:hidden">{formatNumber(row.busy)}</TableCell>}
               </TableRow>
             ))}
           </TableBody>
