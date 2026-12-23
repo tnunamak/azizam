@@ -353,5 +353,5 @@ class UsageTap:
 
 def _boundary(data: bytes | bytearray, start: int = 0) -> int | None:
     """End of the first complete SSE event (blank-line terminated) at or after ``start``, or None."""
-    ends = [position + len(mark) for mark in (b"\n\n", b"\r\n\r\n") if (position := data.find(mark, start)) != -1]
+    ends = [position + len(mark) for mark in (b"\n\n", b"\r\n\r\n", b"\r\r") if (position := data.find(mark, start)) != -1]
     return min(ends) if ends else None

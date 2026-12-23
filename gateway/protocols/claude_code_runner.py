@@ -312,7 +312,7 @@ class _SessionBook:
 def _conversation_keys(scope: list[Any], turns: list[tuple[str, str]]) -> list[str]:
     """The key of the conversation after each number of turns, 0 to all of them, in one pass."""
     def digest(*parts: Any) -> str:
-        return hashlib.sha256(json.dumps(parts, separators=(",", ":"), ensure_ascii=False).encode("utf-8")).hexdigest()
+        return hashlib.sha256(json.dumps(parts, separators=(",", ":"), ensure_ascii=False).encode("utf-8", "surrogatepass")).hexdigest()
     keys = [digest(scope)]
     for role, text in turns:
         keys.append(digest(keys[-1], role, text.strip()))
@@ -326,7 +326,8 @@ def _conversation_key(scope: list[Any], turns: list[tuple[str, str]]) -> str:
 def _transcript_blocks(turns: list[tuple[str, str]], *, resumed: bool) -> list[dict[str, str]]:
     """Turns the session does not hold, as one text block per turn."""
     start = "The conversation went on" if resumed else "The conversation so far"
-    return [{"type": "text", "text": f"{start}, oldest turn first. Answer the last user turn."},
+    ask = "Go on from the last result." if turns[-1][0] == "result" else "Answer the last user turn."
+    return [{"type": "text", "text": f"{start}, oldest turn first. {ask}"},
             *({"type": "text", "text": f"[{role}]\n{text}"} for role, text in turns)]
 
 

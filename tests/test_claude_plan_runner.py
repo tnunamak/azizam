@@ -469,6 +469,11 @@ def test_a_later_turn_resumes_a_copy_of_the_session_and_reads_the_cache(env, mon
     assert argv3[argv3.index("--resume") + 1] == argv[argv.index("--session-id") + 1]
 
 
+def test_the_conversation_key_takes_any_tool_text():
+    """A tool's description is not checked for broken characters: they must not fail the request."""
+    assert claude_code_runner._conversation_key([[{"description": "\ud800"}]], [("user", "hi")])
+
+
 def test_turns_another_model_answered_are_added_to_the_session_as_a_transcript(env):
     connect(env)
     messages = [{"role": "user", "content": "hi"}]

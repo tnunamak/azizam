@@ -367,6 +367,7 @@ def test_lost_park_discloses_rebuilt_in_responses(env):
             assert out["metadata"]["plan_turn_start"] == "rebuilt"
             assert len(runs(env)) == 2
             assert "already ran" in json.dumps(runs(env)[1]["stdin"])
+            assert "Go on from the last result." in json.dumps(runs(env)[1]["stdin"])
         finally:
             await runner.RUNNER.close_parks()
             await mcp_park.close()
