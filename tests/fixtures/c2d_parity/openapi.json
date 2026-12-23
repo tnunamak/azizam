@@ -1412,11 +1412,11 @@
   },
   "workflows": {
     "audio.generate.ace-music-v1-flash": {
-      "bytes": 16732,
+      "bytes": 16754,
       "full": {
         "catalog_entry": {
           "aliases": [],
-          "description": "Make a full song with vocals from a style and lyrics, up to ten minutes long.",
+          "description": "Make a song or an instrumental from a style and optional lyrics, up to ten minutes long.",
           "display_name": "ACE Music V1 Flash",
           "execution": {
             "async": {
@@ -1740,7 +1740,7 @@
         "components": {
           "WorkflowInputs_audio_generate_ace_music_v1_flash": {
             "additionalProperties": false,
-            "description": "Make a full song with vocals from a style and lyrics, up to ten minutes long.",
+            "description": "Make a song or an instrumental from a style and optional lyrics, up to ten minutes long.",
             "properties": {
               "abc": {
                 "description": "ABC notation. Omit to compose, or pass an empty string to record without a score.",
@@ -1998,7 +1998,7 @@
         "extension_ref": "#/components/schemas/WorkflowInputs_audio_generate_ace_music_v1_flash",
         "run_path": null
       },
-      "sha256": "15268d253caf9d321f89428b0638d4f9aae799d8bc28e1b73d93543ea275df3e"
+      "sha256": "2a3a16aca43244ee40f0c11d3a31243077d026c18300f403dd4f420faa62d5c4"
     },
     "audio.generate.ace-step-1.5-xl-turbo": {
       "bytes": 10481,

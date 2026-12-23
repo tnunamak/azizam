@@ -40,6 +40,8 @@ export interface UsageSource {
   kind: string;
   /** Requests this month in the current person scope; null when not reported. */
   requests: number | null;
+  /** How many of them failed; null when not reported or an outcome is not known. */
+  failed?: number | null;
   disabled: boolean;
   createdAt: number | null;
 }
@@ -117,4 +119,17 @@ export function sourceGroups(all: UsageSource[], selectedId?: string): SourceGro
     })),
     inactive: sources.filter(isInactive).sort(busiestFirst).map(option),
   };
+}
+
+export interface SourceUsage extends SourceOption {
+  requests: number;
+  failed: number | null;
+}
+
+/** Every app and connection with requests this month, busiest first, named as the picker names them. */
+export function sourceUsage(all: UsageSource[]): SourceUsage[] {
+  const groups = sourceGroups(all);
+  const labels = new Map([...groups.active, ...groups.connections, ...groups.inactive].map((item) => [item.id, item.label]));
+  return [...all].sort(busiestFirst).flatMap(({ id, label, requests, failed }) =>
+    requests ? [{ id, label: labels.get(id) ?? label, requests, failed: failed ?? null }] : []);
 }
