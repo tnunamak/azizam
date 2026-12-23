@@ -201,13 +201,17 @@ export default function UsagePage() {
   useEffect(() => {
     if (selectedReceiptKey !== null && selected === null) setSelectedReceiptKey(null);
   }, [selectedReceiptKey, selected]);
-  const [lastOptions, setLastOptions] = useState<Pick<UsageSummary, "people" | "sources"> | null>(null);
+  // The filters keep the last answer's options while a new choice loads. An app or connection belongs to
+  // one person's usage, so those are kept for the same person only.
+  const [lastOptions, setLastOptions] = useState<(Pick<UsageSummary, "people" | "sources"> & { person: string }) | null>(null);
   useEffect(() => {
     if (!owner) setLastOptions(null);
-    else if (data) setLastOptions({ people: data.people, sources: data.sources });
-  }, [data, owner]);
-  const options = data ?? lastOptions;
-  const sources = sourceGroups(options?.sources ?? [], source);
+    else if (data) setLastOptions({ people: data.people, sources: data.sources, person: effectivePerson });
+  }, [data, owner, effectivePerson]);
+  const people = (data ?? lastOptions)?.people ?? [];
+  const keptSources = lastOptions?.person === effectivePerson ? lastOptions.sources : [];
+  const sources = sourceGroups(data?.sources ?? keptSources, source);
+  const filtersDisabled = isPending && !lastOptions;
   const hasUsage = Boolean(
     data && (data.requests > 0 || data.mediaCount > 0 || data.receipts.length),
   );
@@ -270,8 +274,8 @@ export default function UsagePage() {
             <div className="flex flex-wrap items-center gap-2">
               <PersonFilter
                 value={effectivePerson}
-                people={options?.people ?? []}
-                disabled={isPending && !options}
+                people={people}
+                disabled={filtersDisabled}
                 onChange={(value) => {
                   setPerson(value);
                   setSource("all");
@@ -287,7 +291,7 @@ export default function UsagePage() {
                 <Select
                   value={source}
                   onValueChange={setSource}
-                  disabled={isPending && !options}
+                  disabled={filtersDisabled}
                 >
                   <SelectTrigger
                     id="usage-source"

@@ -759,7 +759,36 @@ test.each([
 test("Usage filters can still be changed when the first load fails", async () => {
   renderUsage({}, () => Promise.resolve(new Response(null, { status: 500 })));
   expect(await screen.findByText("Couldn’t load your usage", { exact: true })).toBeVisible();
-  for (const name of ["App or connection", "Whose usage"]) expect(screen.getByRole("combobox", { name })).toBeEnabled();
+  const user = userEvent.setup();
+  screen.getByRole("combobox", { name: "Whose usage" }).focus();
+  await user.keyboard("{Enter}");
+  await user.click(await screen.findByRole("option", { name: "You" }));
+  await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes("person=self"))).toBe(true));
+});
+
+test.each(["loads", "fails"])("Usage offers no app of the previous person when another person's usage %s", async (outcome) => {
+  const pending = deferred<Response>();
+  let calls = 0;
+  renderUsage({}, () => ++calls === 1
+    ? Promise.resolve(Response.json({ requests: 1234, media_count: 0,
+      people: [{ id: "person-a", label: "First person" }], sources: [{ id: "app-a", label: "First app", requests: 1234 }] }))
+    : pending.promise);
+  await screen.findByText("1,234");
+  const user = userEvent.setup();
+  screen.getByRole("combobox", { name: "Whose usage" }).focus();
+  await user.keyboard("{Enter}");
+  await user.click(await screen.findByRole("option", { name: "First person" }));
+  await waitFor(() => expect(calls).toBe(2));
+  if (outcome === "fails") {
+    await act(async () => pending.resolve(new Response(null, { status: 500 })));
+    await screen.findByText("Couldn’t load your usage", { exact: true });
+  }
+  const filter = screen.getByRole("combobox", { name: "App or connection" });
+  expect(filter).toBeEnabled();
+  filter.focus();
+  await user.keyboard("{Enter}");
+  expect(await screen.findByRole("option", { name: "All apps and connections" })).toBeVisible();
+  expect(screen.queryByRole("option", { name: "First app" })).not.toBeInTheDocument();
 });
 
 test("Usage announces loading with the shared Busy status and no invented totals", async () => {
