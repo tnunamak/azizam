@@ -10,6 +10,7 @@ import ctypes
 import errno
 import os
 import platform
+import signal
 import struct
 import sys
 
@@ -26,7 +27,7 @@ class Program(ctypes.Structure):
 
 
 def refuse_netlink() -> None:
-    if platform.machine() not in SYSTEMS:
+    if platform.machine() not in SYSTEMS or sys.byteorder != "little":
         raise OSError(errno.ENOSYS, f"no filter for {platform.machine()}")
     architecture, socket_call = SYSTEMS[platform.machine()]
     # (operation, skip when equal, skip when not, value); the data is seccomp_data: call 0, architecture 4, first argument 16.
@@ -48,4 +49,11 @@ if __name__ == "__main__":
         refuse_netlink()
     except OSError as error:
         print(f"quiet_network: network changes can still cancel requests: {error}", file=sys.stderr, flush=True)
-    os.execvp(sys.argv[1], sys.argv[1:])
+    # Python ignores these two, and a command inherits that; give it the usual ones.
+    for ignored in (signal.SIGPIPE, signal.SIGXFSZ):
+        signal.signal(ignored, signal.SIG_DFL)
+    try:
+        os.execvp(sys.argv[1], sys.argv[1:])
+    except OSError as error:
+        print(f"quiet_network: {sys.argv[1]}: {error.strerror}", file=sys.stderr)
+        sys.exit(127 if error.errno == errno.ENOENT else 126)

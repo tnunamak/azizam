@@ -11,7 +11,7 @@ import {
 } from "recharts";
 
 interface UsageChartProps {
-  rows: Array<{ label: string; total: number }>;
+  rows: Array<{ label: string; total: number | null }>;
 }
 
 export default function UsageChart({ rows }: UsageChartProps) {
