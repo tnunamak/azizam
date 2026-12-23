@@ -2326,7 +2326,7 @@
       "sha256": "475872224e133ec43e87e222f52d63e42c962edeedc1e64e463e8cbacbfd138f"
     },
     {
-      "bytes": 2239,
+      "bytes": 2245,
       "full": {
         "alias": false,
         "availability": {
@@ -2422,7 +2422,7 @@
         "workflow": "audio.generate.ace-music-v1-flash"
       },
       "id": "audio.generate.ace-music-v1-flash",
-      "sha256": "3ba4b006d31d6a1f54e75312734b01039220b88a12c0d0297c921cb5c0c894bd"
+      "sha256": "3c1a7e555ddbf9e14208bd06d571b178705ccc191aa017079015065ae8d06bf3"
     },
     {
       "bytes": 2276,
