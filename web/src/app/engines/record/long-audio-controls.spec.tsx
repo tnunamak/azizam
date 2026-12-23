@@ -89,7 +89,7 @@ describe("Long-audio operator controls", () => {
     expect(writes).toHaveLength(1);
     expect(writes[0][0]).toBe("/admin/api/engines/speech/stt-settings");
     expect(writes[0][1].headers).toEqual({ "If-Match": '"os-4"' });
-    expect(JSON.parse(writes[0][1].body)).toEqual({
+    expect(writes[0][1].body).toEqual({
       search_seconds: 0,
     });
   });
@@ -100,7 +100,7 @@ describe("Long-audio operator controls", () => {
     await user.click(screen.getByLabelText("Streaming mode uses native long audio"));
     await user.click(screen.getByRole("button", { name: "Save long-audio settings" }));
     const writes = request.mock.calls.filter(([, init]) => init?.method);
-    expect(JSON.parse(writes[0][1].body)).toEqual({
+    expect(writes[0][1].body).toEqual({
       native_long_audio_offline: true,
       native_long_audio_streaming: true,
     });
@@ -123,7 +123,7 @@ describe("Long-audio operator controls", () => {
     expect(writes[0][0]).toBe("/admin/api/engines/speech/stt-settings");
     expect(writes[0][1].method).toBe("PATCH");
     expect(writes[0][1].headers).toEqual({ "If-Match": '"os-4"' });
-    expect(JSON.parse(writes[0][1].body)).toEqual({ convert_to_wav: true });
+    expect(writes[0][1].body).toEqual({ convert_to_wav: true });
   });
 
   it("treats an older gateway's missing WAV setting as false when comparing changes", async () => {
@@ -164,7 +164,7 @@ describe("Long-audio operator controls", () => {
     const writes = request.mock.calls.filter(([, init]) => init?.method);
     expect(writes).toHaveLength(1);
     expect(writes[0][0]).toBe("/admin/api/engines/speech/stt-measurements");
-    expect(JSON.parse(writes[0][1].body)).toEqual({
+    expect(writes[0][1].body).toEqual({
       sample_ids: ["sample"],
       lengths: [20, 30, 40],
       search_widths: [0, 2],
@@ -404,7 +404,7 @@ it("patches only an edited target and leaves derived defaults unpinned", async (
     screen.getByRole("button", { name: "Save long-audio settings" }),
   );
   const write = request.mock.calls.find(([, init]) => init?.method === "PATCH");
-  expect(JSON.parse(write![1].body)).toEqual({ target_seconds: 50 });
+  expect(write![1].body).toEqual({ target_seconds: 50 });
 });
 
 it("does not pin a default when an edit is returned to its original effective value", async () => {
@@ -472,7 +472,7 @@ it("rejects blank trial tokens but preserves explicit zero search width", async 
   await user.click(measure);
   const writes = request.mock.calls.filter(([, init]) => init?.method);
   expect(writes).toHaveLength(1);
-  expect(JSON.parse(writes[0][1].body)).toEqual({
+  expect(writes[0][1].body).toEqual({
     sample_ids: ["sample"], lengths: [20, 30], search_widths: [2, 0],
   });
 });
@@ -491,7 +491,7 @@ it("keeps cleared search seconds invalid until an explicit number is entered", a
   await user.click(save);
   const writes = request.mock.calls.filter(([, init]) => init?.method);
   expect(writes).toHaveLength(1);
-  expect(JSON.parse(writes[0][1].body)).toEqual({ search_seconds: 0 });
+  expect(writes[0][1].body).toEqual({ search_seconds: 0 });
 });
 
 it("never shows job A commands for job B when B command loading fails", async () => {

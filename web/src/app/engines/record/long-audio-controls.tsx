@@ -178,7 +178,7 @@ function LongAudioControlsForService({ serviceId, locked }: { serviceId: string;
     try {
       await adminFetch(`${base}${path}`, {
         method,
-        body: JSON.stringify(body),
+        body,  // adminFetch encodes it
         headers: registry ? { "If-Match": options!.revision } : undefined,
       });
       setDraft(null);
