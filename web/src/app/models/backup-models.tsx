@@ -15,7 +15,7 @@ import { adminFetch } from "@/lib/api";
 import { safeModelId } from "@/lib/model-name";
 import type { CatalogRow } from "@/lib/product-api";
 import { preferredTerms } from "@/lib/terms";
-import { choices, efforts, errorCopy, isConflict, listsFrom, nameIssue, pointer, prefix, saveBody, sectionPath, validPercent, type BackupList, type Section, type Step } from "./backup-models-data";
+import { choices, efforts, errorCopy, isConflict, listsFrom, nameIssue, pointer, prefix, saveBody, sectionPath, usePath, validPercent, type BackupList, type BackupUse, type Section, type Step } from "./backup-models-data";
 
 type Props = { rows: CatalogRow[]; onSaved: () => void | Promise<unknown> };
 type Draft = { name: string; editing: boolean; steps: Step[] };
@@ -25,6 +25,14 @@ function stepWords({ model, effort, percent }: Step): string {
   return safeModelId(model) + (set.length ? ` (${set.join(", ")})` : "");
 }
 const order = (list: BackupList) => list.steps.map(stepWords).join(" → ");
+
+function answerWords(use: BackupUse | "failed", name: string): string {
+  if (use === "failed") return "Could not load how often each model answered.";
+  const row = use.names.find((item) => item.name === name);
+  if (!row) return "No answers in the last 7 days.";
+  const parts = row.steps.map((step) => `${safeModelId(step.model)} ${step.answers.toLocaleString("en-US")}`);
+  return `Answers in the last 7 days: ${parts.join(", ")}`;
+}
 
 function price(row: CatalogRow): string {
   if (row.cost.kind === "included") return row.cost.plan_label ? `Included in the ${row.cost.plan_label} subscription` : "Included in a subscription";
@@ -45,6 +53,7 @@ export function BackupModels(props: Props) {
 
 function OwnerBackupModels({ rows, onSaved }: Props) {
   const [snapshot, setSnapshot] = useState<Section | null>(null);
+  const [use, setUse] = useState<BackupUse | "failed" | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [search, setSearch] = useState("");
   const [removing, setRemoving] = useState<string | null>(null);
@@ -67,6 +76,7 @@ function OwnerBackupModels({ rows, onSaved }: Props) {
     let active = true;
     adminFetch<Section>(sectionPath).then((value) => { if (active) setSnapshot(value); })
       .catch((failure: unknown) => { if (active) setError(errorCopy(failure, "Could not load backup models.")); });
+    adminFetch<BackupUse>(usePath).then((value) => { if (active) setUse(value); }).catch(() => { if (active) setUse("failed"); });
     return () => { active = false; };
   }, []);
 
@@ -151,6 +161,7 @@ function OwnerBackupModels({ rows, onSaved }: Props) {
             <CopyButton value={list.name} variant="ghost" aria-label={`Copy model name ${list.name}`} />
           </div>
           <p className="break-words text-meta text-muted-foreground">{order(list)}</p>
+          {use && <p className="break-words text-meta text-muted-foreground">{answerWords(use, list.name)}</p>}
         </div>
         <OverflowMenu label={`Actions for ${list.name}`}>
           <OverflowMenuItem disabled={busy} onSelect={() => start(list)}>Edit</OverflowMenuItem>

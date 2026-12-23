@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import math
+import time
 from pathlib import Path
 
 from fastapi import APIRouter, Query, Request
@@ -10,6 +11,7 @@ from fastapi.responses import JSONResponse
 
 from gateway import admin_store, receipt_store, sqlite_startup
 from gateway.admin_api import AdminAuth, _require_admin
+from gateway.backup_model_use import WINDOW_SECONDS, backup_model_use
 from gateway.receipt_context import person_label, receipt_context
 from gateway.receipts import sanitize_route_metadata
 
@@ -96,6 +98,18 @@ def create_activity_router(
             last_request_id, last_created_at = rows[limit - 1]
             cursor = json.dumps([last_created_at, last_request_id])
         return {"records": records, "next_cursor": cursor, "people": people, "sources": sources}
+
+    @router.get("/backup-models")
+    def backup_models(request: Request):
+        caller = authorize(request)
+        if isinstance(caller, JSONResponse):
+            return caller
+        until = int(time.time()) + 1  # the end is not counted, and an answer of this second should be
+        since = until - WINDOW_SECONDS
+        if not receipts_path.exists():
+            return {"since": since, "until": until, "names": []}
+        with sqlite_startup.connect_readonly(receipts_path) as conn:
+            return backup_model_use(conn, since=since, until=until)
 
     return router
 

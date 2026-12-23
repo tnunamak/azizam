@@ -63,6 +63,7 @@ ADDED_PATHS: dict[str, str] = {
     "/me/api/credentials/{credential_id}/replace": "a person replaces a key they cannot keep, on their own App; tests/test_me_binding_adoption.py covers it",
     "/me/api/apps/{app_id}/trusted-addresses/{entry_id}": "a person removes a trusted address from their own App; tests/test_me_binding_adoption.py covers it",
     "/admin/api/apps/{app_id}/signed-names": "the owner lets a shared app name the person behind a request, or stops it; tests/test_signed_names.py covers it",
+    "/admin/api/activity/backup-models": "the owner reads how often each backup model answered; tests/test_activity_api.py covers it",
     "/me/api/management-keys": "a person lists and makes their own management keys; tests/test_management_keys.py covers it",
     "/me/api/management-keys/{credential_id}": "a person revokes their own management key; tests/test_management_keys.py covers it",
     "/gateway/v1/media/jobs/{job_id}/results/{name:path}": "an authenticated read of one published JSON result of a job, from the job's result bundle; every refusal is one 404; tests/test_media_job_results.py covers it",

@@ -813,6 +813,12 @@
       "access": "operational"
     },
     {
+      "handler": "gateway.activity_api.create_activity_router.<locals>.backup_models",
+      "method": "GET",
+      "path": "/admin/api/activity/backup-models",
+      "access": "operational"
+    },
+    {
       "handler": "gateway.activity_api.create_activity_router.<locals>.requests",
       "method": "GET",
       "path": "/admin/api/activity/requests",

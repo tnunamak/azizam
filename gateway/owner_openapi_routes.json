@@ -1,4 +1,9 @@
 {
+  "GET /admin/api/activity/backup-models": {
+    "tag": "usage and receipts",
+    "gate": "AdminAuthenticator / _require_admin; owner/admin/superadmin; owner role required",
+    "owner_only": true
+  },
   "GET /admin/api/activity/requests": {
     "tag": "usage and receipts",
     "gate": "AdminAuthenticator / _require_admin; owner/admin/superadmin; owner role required",
