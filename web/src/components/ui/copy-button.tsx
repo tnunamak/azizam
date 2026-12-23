@@ -42,10 +42,11 @@ export async function copyText(value: string): Promise<boolean> {
 export function useCopied(value?: string): {
   copied: boolean;
   failed: boolean;
+  failures: number;
   copy: (value: string) => Promise<void>;
 } {
   const [copied, setCopied] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failures, setFailures] = useState(0);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const generation = useRef(0);
   const [shownValue, setShownValue] = useState(value);
@@ -53,7 +54,7 @@ export function useCopied(value?: string): {
     // New content was never copied; clear the old result during render.
     setShownValue(value);
     setCopied(false);
-    setFailed(false);
+    setFailures(0);
   }
 
   useEffect(() => {
@@ -77,11 +78,11 @@ export function useCopied(value?: string): {
     if (timer.current) clearTimeout(timer.current);
     timer.current = null;
     setCopied(ok);
-    setFailed(!ok);
+    setFailures((previous) => ok ? 0 : previous + 1);
     if (ok) timer.current = setTimeout(() => setCopied(false), 2000);
   }, []);
 
-  return { copied, failed, copy };
+  return { copied, failed: failures > 0, failures, copy };
 }
 
 export interface CopyButtonProps {
@@ -95,8 +96,6 @@ export interface CopyButtonProps {
   "aria-label"?: string;
 }
 
-const focusOnce = (field: HTMLTextAreaElement | null) => field?.focus();
-
 export function CopyButton({
   value,
   children,
@@ -105,7 +104,14 @@ export function CopyButton({
   className,
   "aria-label": ariaLabel,
 }: CopyButtonProps) {
-  const { copied, failed, copy } = useCopied(value);
+  const { copied, failed, failures, copy } = useCopied(value);
+  const fallbackField = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (failures > 0) {
+      fallbackField.current?.focus();
+      fallbackField.current?.select();
+    }
+  }, [failures]);
   return (
     <>
     <Button
@@ -137,9 +143,8 @@ export function CopyButton({
     {failed && (
       <span className="min-w-0 basis-full space-y-1">
         <span role="alert" className="text-destructive block text-sm">{"Couldn't copy. Select the text and copy it yourself."}</span>
-        {/* Focused and selected when it appears, so the keyboard alone can copy it. */}
         <textarea readOnly rows={1} value={value} aria-label="Text to copy" onFocus={(event) => event.currentTarget.select()}
-          ref={focusOnce} className="border-input rounded-control bg-background w-full border px-3 py-2 font-mono text-sm" />
+          ref={fallbackField} className="border-input rounded-control bg-background w-full border px-3 py-2 font-mono text-sm" />
       </span>
     )}
     </>
