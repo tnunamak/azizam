@@ -21,6 +21,7 @@ import { capabilityLabels as registeredCapabilityLabels, capabilityRequestNouns 
 import { RequestReceiptSheet } from "../activity/requests";
 import { useModelName } from "@/lib/use-model-name";
 import { sourceGroups, sourceUsage, usageCsv, type SourceUsage, type UsageSource } from "./source-options";
+import { dayRows } from "./day-rows";
 import { normalizeCapability, type UsageCapability } from "./usage-capability";
 import { costState, costCopy, receiptCost, receiptCostUsd, type CostCounts, type CostState } from "@/app/usage/receipt-cost";
 import { Badge } from "@/components/ui/badge";
@@ -200,7 +201,13 @@ export default function UsagePage() {
   useEffect(() => {
     if (selectedReceiptKey !== null && selected === null) setSelectedReceiptKey(null);
   }, [selectedReceiptKey, selected]);
-  const sources = sourceGroups(data?.sources ?? [], source);
+  const [lastOptions, setLastOptions] = useState<Pick<UsageSummary, "people" | "sources"> | null>(null);
+  useEffect(() => {
+    if (!owner) setLastOptions(null);
+    else if (data) setLastOptions({ people: data.people, sources: data.sources });
+  }, [data, owner]);
+  const options = data ?? lastOptions;
+  const sources = sourceGroups(options?.sources ?? [], source);
   const hasUsage = Boolean(
     data && (data.requests > 0 || data.mediaCount > 0 || data.receipts.length),
   );
@@ -263,8 +270,8 @@ export default function UsagePage() {
             <div className="flex flex-wrap items-center gap-2">
               <PersonFilter
                 value={effectivePerson}
-                people={data?.people ?? []}
-                disabled={isPending}
+                people={options?.people ?? []}
+                disabled={isPending && !options}
                 onChange={(value) => {
                   setPerson(value);
                   setSource("all");
@@ -280,7 +287,7 @@ export default function UsagePage() {
                 <Select
                   value={source}
                   onValueChange={setSource}
-                  disabled={isPending}
+                  disabled={isPending && !options}
                 >
                   <SelectTrigger
                     id="usage-source"
@@ -562,9 +569,9 @@ function CoverageNote({ summary }: { summary: UsageSummary }) {
 }
 
 function DailyChart({ days, models, requests }: { days: UsageDay[]; models: UsageModel[]; requests: number }) {
-  const rows = days.filter((day) => day.total !== null).map((day) => ({
+  const rows = dayRows(days).map((day) => ({
     label: shortDate(day.date),
-    total: day.total as number,
+    total: day.total,
   }));
   const tasks = capabilities.map((capability) => {
     const modelsForTask = models.filter((model) => model.capability === capability);
@@ -593,7 +600,7 @@ function DailyChart({ days, models, requests }: { days: UsageDay[]; models: Usag
         </CardDescription>
       </CardHeader>
       <CardContent>
-        {rows.length < 1 ? (
+        {!days.some((day) => day.total !== null) ? (
           <EmptyState icon={Activity} title="Daily totals weren’t recorded for these requests." />
         ) : (
           <>

@@ -705,6 +705,63 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
+test("Usage chart fills gaps without adding days to the recorded totals table", async () => {
+  renderUsage({ requests: 8, by_day: [
+    { date: "2026-12-06", total: 3 },
+    { date: "2026-12-03", total: 5 },
+    { date: "2026-12-05", total: null },
+  ] });
+  const chart = await screen.findByTestId("usage-chart");
+  expect(JSON.parse(chart.getAttribute("data-values")!)).toEqual([
+    { label: "Dec 3", total: 5 },
+    { label: "Dec 4", total: 0 },
+    { label: "Dec 5", total: null },
+    { label: "Dec 6", total: 3 },
+  ]);
+  await userEvent.setup().click(screen.getByText("View daily totals"));
+  const table = screen.getByRole("table", { name: "Requests by day and task" });
+  expect(within(table).queryByText("2026-12-04")).not.toBeInTheDocument();
+  expect(within(table).getByText("2026-12-05")).toBeVisible();
+});
+
+test.each([
+  { filterName: "App or connection", selected: "First app", other: "Second app" },
+  { filterName: "Whose usage", selected: "First person", other: "Second person" },
+])("Usage keeps $filterName enabled, focused and populated during a new choice", async ({ filterName, selected, other }) => {
+  const pending = deferred<Response>();
+  let calls = 0;
+  const options = {
+    people: [{ id: "person-a", label: "First person" }, { id: "person-b", label: "Second person" }],
+    sources: [{ id: "app-a", label: "First app", requests: 1234 }, { id: "app-b", label: "Second app", requests: 0 }],
+  };
+  renderUsage({}, () => ++calls === 1
+    ? Promise.resolve(Response.json({ requests: 1234, media_count: 0, ...options }))
+    : pending.promise);
+  await screen.findByText("1,234");
+  const user = userEvent.setup();
+  const filter = screen.getByRole("combobox", { name: filterName });
+  filter.focus();
+  await user.keyboard("{Enter}");
+  await user.click(await screen.findByRole("option", { name: selected }));
+  await waitFor(() => expect(calls).toBe(2));
+  expect(screen.queryByText("1,234")).not.toBeInTheDocument();
+  expect(filter).toBeEnabled();
+  expect(filter).toHaveFocus();
+  expect(filter).toHaveTextContent(selected);
+  await user.keyboard("{Enter}");
+  expect(await screen.findByRole("option", { name: other })).toBeVisible();
+  await user.keyboard("{Escape}");
+  await act(async () => pending.resolve(Response.json({ requests: 7654, media_count: 0, ...options })));
+  expect(await screen.findByText("7,654")).toBeVisible();
+  expect(filter).toHaveFocus();
+});
+
+test("Usage filters can still be changed when the first load fails", async () => {
+  renderUsage({}, () => Promise.resolve(new Response(null, { status: 500 })));
+  expect(await screen.findByText("Couldn’t load your usage", { exact: true })).toBeVisible();
+  for (const name of ["App or connection", "Whose usage"]) expect(screen.getByRole("combobox", { name })).toBeEnabled();
+});
+
 test("Usage announces loading with the shared Busy status and no invented totals", async () => {
   const pending = deferred<Response>();
   renderUsage({}, () => pending.promise);
