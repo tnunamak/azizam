@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { adminFetch } from "@/lib/api";
 import { Button } from "@/components/ui/button";
@@ -13,6 +13,7 @@ interface Settings {
   max_segment_seconds: number;
   native_long_audio_offline: boolean;
   native_long_audio_streaming: boolean;
+  convert_to_wav: boolean;
 }
 interface Estimate {
   excess_pp: number;
@@ -37,7 +38,7 @@ interface Job {
       failed: boolean;
     }[];
     seam_excess: (Estimate & { search: number; noise: Estimate })[];
-    recommendation: (Settings & { reasons: string[] }) | null;
+    recommendation: (Omit<Settings, "convert_to_wav"> & { reasons: string[] }) | null;
     note: string;
     recommendation_note?: string;
   };
@@ -93,6 +94,7 @@ export function LongAudioControls({
 function LongAudioControlsForService({ serviceId, locked }: { serviceId: string; locked: boolean }) {
   const base = `/admin/api/engines/${encodeURIComponent(serviceId)}`;
   const client = useQueryClient();
+  const wavDescriptionId = useId();
   const { data: options, isPending, error: queryError, refetch } = useQuery({
     queryKey: ["sttMeasurement", serviceId],
     queryFn: () => adminFetch<Options>(`${base}/stt-measurements`),
@@ -117,10 +119,11 @@ function LongAudioControlsForService({ serviceId, locked }: { serviceId: string;
   const noHardLimit = options?.known_limit === false
     && !(options.settings.native_long_audio_offline && options.settings.native_long_audio_streaming);
   const running = !!job && !terminal.has(job.status);
-  const settings = options ? { ...options.settings, ...draft } : undefined;
+  const savedSettings = options ? { ...options.settings, convert_to_wav: options.settings.convert_to_wav ?? false } : undefined;
+  const settings = savedSettings ? { ...savedSettings, ...draft } : undefined;
   const settingChanges = Object.fromEntries(
     Object.entries(draft ?? {}).filter(
-      ([key, value]) => value !== options?.settings[key as keyof Settings],
+      ([key, value]) => value !== savedSettings?.[key as keyof Settings],
     ),
   );
   const hasSettingChanges = Object.keys(settingChanges).length > 0;
@@ -175,7 +178,7 @@ function LongAudioControlsForService({ serviceId, locked }: { serviceId: string;
     try {
       await adminFetch(`${base}${path}`, {
         method,
-        body: JSON.stringify(body),
+        body,  // adminFetch encodes it
         headers: registry ? { "If-Match": options!.revision } : undefined,
       });
       setDraft(null);
@@ -274,6 +277,18 @@ function LongAudioControlsForService({ serviceId, locked }: { serviceId: string;
               />
               Streaming mode uses native long audio
             </label>
+            <label className="text-meta flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={settings.convert_to_wav}
+                onChange={(event) => setDraft({ ...draft, convert_to_wav: event.target.checked })}
+                aria-describedby={wavDescriptionId}
+              />
+              Convert recordings to WAV first
+            </label>
+            <p id={wavDescriptionId} className="text-meta text-muted-foreground">
+              For an engine that reads only WAV files. MP3, M4A, OGG and WebM recordings then work too.
+            </p>
             <p className="text-meta text-muted-foreground">
               Save these values directly, or measure public speech to get a
               recommendation. Saving does not run a measurement.

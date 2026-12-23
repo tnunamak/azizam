@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
 from gateway import litellm_substrate, service_registry
+from tests.support.fake_upstream.loopback import LoopbackServer
 
 
 def test_duplicate_paid_deployments_cannot_disagree_with_gateway_lookup() -> None:
@@ -219,6 +222,7 @@ def test_lifecycle_service_exposes_current_loaded_aliases() -> None:
         "model": "openai/current",
         "api_base": "http://127.0.0.1:5000/internal/litellm/current/v1",
         "api_key": "os.environ/AZIZAM_INTERNAL_LITELLM_KEY",
+        "num_retries": 0, "max_retries": 0,
     }
     assert entries["current"]["model_info"]["gateway_current_loaded"] is True
     assert entries["current-fast"]["litellm_params"]["model"] == "openai/current-fast"
@@ -730,12 +734,38 @@ def test_lifecycle_backed_models_route_through_gateway_internal_target() -> None
         "model": "openai/Qwen3.6-27B-UD-Q4_K_XL-mtp.gguf",
         "api_base": "http://127.0.0.1:5000/internal/litellm/local/kobold/v1",
         "api_key": "os.environ/AZIZAM_INTERNAL_LITELLM_KEY",
+        "num_retries": 0, "max_retries": 0,
     }
     assert entry["model_info"] == {
         "gateway_lifecycle": True,
         "gateway_backend": "kobold",
         "gateway_upstream_model": "Qwen3.6-27B-UD-Q4_K_XL-mtp.gguf",
     }
+
+
+@pytest.mark.parametrize("name", ["default", "current"])
+def test_litellm_passes_on_that_a_local_engine_is_off_without_asking_again(name: str) -> None:
+    """With the written settings, the real router asks once; by itself it would ask three times and sleep 30 s between."""
+    import litellm
+
+    asked = []
+
+    async def engine_is_off(scope, receive, send) -> None:
+        asked.append(scope["path"])
+        await send({"type": "http.response.start", "status": 503,
+                    "headers": [(b"content-type", b"application/json"), (b"retry-after", b"30")]})
+        await send({"type": "http.response.body", "body": b'{"error": {"message": "off", "code": "backend_unavailable"}}'})
+
+    entry = next(row for row in compile_litellm_substrate_config(_lifecycle_service())["model_list"] if row["model_name"] == name)
+    server = LoopbackServer(engine_is_off).start()
+    try:
+        entry["litellm_params"].update(api_base=f"http://127.0.0.1:{server.port}/v1", api_key="fk")
+        ask = litellm.Router(model_list=[entry]).acompletion(name, [{"role": "user", "content": "hi"}])
+        with pytest.raises(litellm.exceptions.ServiceUnavailableError):
+            asyncio.run(asyncio.wait_for(ask, 20))
+    finally:
+        server.stop()
+    assert len(asked) == 1
 
 
 def _lifecycle_service(**config) -> dict:

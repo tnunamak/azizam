@@ -6829,7 +6829,9 @@ async def _stt_attempt(
             if wants_stream and native_stream and stream_model:
                 # One weight file served in two modes: offline answers fastest, streaming sends deltas.
                 fields = stt_chunking.replace_model_field(fields, model=stream_model)
-            wav16k_input = str(engine_spec.get("upload_format") or "") == "wav16k"
+            # The engine's own record says that it reads only WAV; an engine entry written by hand may say it too.
+            wav16k_input = (stt_measurement.converts_to_wav(execution.backend_config)
+                            or stt_measurement.converts_to_wav(engine_spec))
             multipart_fields: dict[str, str | list[str]] = {}
             for field_name, field_value in fields:
                 if field_name == "stream" and wants_stream and not native_stream:
@@ -36447,7 +36449,8 @@ async def _forward_current_loaded_openai_request(
             enforce_gateway_policy=enforce_gateway_policy,
         )
         if target_error is not None:
-            owner.report(status="failed", reason="failed")
+            # No engine with a loaded model: the engine's doing, not the request's.
+            owner.report(status="failed", reason="connect_error")
             return target_error
         assert target is not None
         # "current" serves whatever is loaded, but a swap would still cut it
@@ -36464,10 +36467,10 @@ async def _forward_current_loaded_openai_request(
                     if loaded_model:
                         lease = _swap_drain.lease(target.backend)
             except TransitionUnavailable as refused:
-                owner.report(status="failed", reason="failed")
+                owner.report(status="failed", reason="connect_error")
                 return _transition_unavailable_response(refused)
             if not loaded_model:
-                owner.report(status="failed", reason="failed")
+                owner.report(status="failed", reason="connect_error")
                 return _current_model_unavailable_response(target.backend)
             target = replace(target, model=loaded_model)
         try:

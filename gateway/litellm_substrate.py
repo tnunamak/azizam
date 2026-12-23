@@ -48,6 +48,9 @@ from gateway.service_registry import (
 OPENAI_COMPATIBLE_PROTOCOLS = frozenset({"openai", protocol_family.chat_protocol_id()})
 SECRET_PLACEHOLDER = "<external-secret>"
 LOCAL_NO_AUTH_API_KEY = "sk-local"
+# Without this LiteLLM asks a model twice more, and sleeps as long as a refusal's Retry-After says in between: a person
+# waited up to 90 s to read that the chat engine is off. The one who asked decides about another try.
+NO_RETRIES = {"num_retries": 0, "max_retries": 0}
 DEFAULT_LISTEN_PORT = 5000
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 _LOG = logging.getLogger(__name__)
@@ -563,6 +566,7 @@ def _current_loaded_entries(service_records: list[Mapping[str, Any]]) -> list[di
                     "api_base": gateway_current_base_url(),
                     "api_key": api_key_ref,
                     **({"timeout": timeout} if timeout is not None else {}),
+                    **NO_RETRIES,
                 },
                 "model_info": {
                     "gateway_current_loaded": True,
@@ -608,6 +612,7 @@ def _model_list_entries(
             timeout = _lifecycle_router_timeout(service, config)
             if timeout is not None:
                 litellm_params["timeout"] = timeout
+            litellm_params.update(NO_RETRIES)
             model_info.update(
                 {
                     "gateway_lifecycle": True,
@@ -629,8 +634,7 @@ def _model_list_entries(
                 # Container DNS and LAN addresses are as valid as loopback here.
                 litellm_params["api_key"] = LOCAL_NO_AUTH_API_KEY
             if is_remote_provider_config(config):
-                litellm_params["num_retries"] = 0
-                litellm_params["max_retries"] = 0
+                litellm_params.update(NO_RETRIES)
                 model_info.update(
                     {
                         "gateway_remote_provider": True,

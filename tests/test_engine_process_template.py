@@ -99,7 +99,8 @@ class Folders:
         os.symlink(sys.executable, self.outside / "venv" / "bin" / "python")
         self.allowed = [str(self.allowed_root)]
 
-    def values(self, port=40111, folder=None):
+    # Below the range that the system hands out by itself, so no other test can hold it.
+    def values(self, port=28111, folder=None):
         return {"folder": str(folder or self.install), "port": port}
 
 
@@ -121,12 +122,12 @@ def refusal(template, values, **kw):
 def test_a_template_resolves_to_a_literal_process_block(folders):
     resolved = resolve(TEMPLATE, folders.values(), allowed_folders=folders.allowed, port_free=lambda _port: True)
     real = os.path.realpath(folders.install)
-    assert resolved.argv == [f"{real}/venv/bin/python", f"{real}/stub.py", "--port", "40111"]
+    assert resolved.argv == [f"{real}/venv/bin/python", f"{real}/stub.py", "--port", "28111"]
     block = resolved.process_block()
-    assert block == {"driver": "process", "start": resolved.argv, "port": {"fixed": 40111}, "stop_timeout_s": 2.0,
+    assert block == {"driver": "process", "start": resolved.argv, "port": {"fixed": 28111}, "stop_timeout_s": 2.0,
                      "cwd": real}
     assert resolved.observations() == {"process_ready": {"http": {"path": "/health", "expect": 200}}}
-    assert resolved.address == "http://127.0.0.1:40111"
+    assert resolved.address == "http://127.0.0.1:28111"
     # Nothing of the template is left: no slot token, and no environment value of any kind.
     assert not any("{" in word for word in [*block["start"], block["cwd"]]) and "env" not in block
     assert resolved.preview()["env_names"] == ["STUB_TOKEN"]
@@ -169,7 +170,7 @@ def test_a_marker_that_is_a_symlink_out_of_the_allowed_folders_is_refused(folder
     (12, "not_a_path"),
 ])
 def test_a_path_value_must_be_an_absolute_existing_path(folders, value, code):
-    refused = refusal(TEMPLATE, {"folder": value, "port": 40111}, allowed_folders=folders.allowed)
+    refused = refusal(TEMPLATE, {"folder": value, "port": 28111}, allowed_folders=folders.allowed)
     assert refused.problems[0].code == code
 
 
@@ -205,7 +206,7 @@ def test_a_port_the_gateway_listens_on_is_refused(folders):
     assert [(p.code, p.slot) for p in refused.problems] == [("reserved_port", "port")]
 
 
-@pytest.mark.parametrize("port", [80, 1023, 65536, "40111", True, 40111.0])
+@pytest.mark.parametrize("port", [80, 1023, 65536, "28111", True, 28111.0])
 def test_a_port_outside_1024_to_65535_or_not_a_whole_number_is_refused(folders, port):
     refused = refusal(TEMPLATE, folders.values(port=port), allowed_folders=folders.allowed)
     assert refused.problems[0].code == "bad_port"

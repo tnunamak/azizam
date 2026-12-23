@@ -18,7 +18,8 @@
 #   No cause's own sentence says "try again": a cause with no wait to outlast must not read as one.
 # moved_on: the one sentence that follows the cause on an attempt a later attempt took over. It replaces the retry
 #   advice and the "not kept" line: the recording was not lost, another engine had it.
-# transient_causes: the causes a wait can clear. A cause outside this list never gets the advice.
+# transient_causes: the causes a wait can clear. A cause outside this list never gets the advice. engine_refused is here
+#   for an engine that answers 429 or 503 ("not now"); its other answers are not retryable, so they get no advice.
 #
 # recording_not_kept_causes: the causes that do not keep the recording for "Run again": the file is no recording, the
 #   request was refused as it was asked, or the person stopped it. Every other failure keeps it, under the person's own
@@ -42,7 +43,7 @@ memory_resume_avg10: 15
 memory_floor_percent: 7
 retry_advice: "Try again in a few minutes."
 moved_on: "This attempt failed, so Azizam sent the recording to another speech engine."
-transient_causes: [engine_unavailable, engine_connection_lost, engine_timeout, engine_not_admitted, capacity_busy, low_memory]
+transient_causes: [engine_unavailable, engine_connection_lost, engine_timeout, engine_not_admitted, engine_refused, capacity_busy, low_memory]
 recording_not_kept_causes: [invalid_audio, upload_rejected, configuration_refused, cancelled]
 request_causes: [invalid_audio, too_long, too_many_segments, upload_rejected, cancelled]
 causes:

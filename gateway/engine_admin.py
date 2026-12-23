@@ -1516,11 +1516,12 @@ class EngineService:
         return view
 
     def configure_stt(self, ctx: Any, service_id: str, body: Any, *, expected_generation: int, apply_recommendation: bool = False) -> dict[str, Any]:
-        """Change only the owner's cutting fields, through the existing registry CAS/hot-reload path."""
-        from gateway.stt_measurement import SETTING_KEYS, settings_patch
+        """Change only the owner's cutting fields and WAV conversion, through the existing registry CAS/hot-reload path."""
+        from gateway.stt_measurement import AS_SENT_UPLOAD_FORMAT, CONVERT_KEY, SETTING_KEYS, WAV_UPLOAD_FORMAT, converts_to_wav, settings_patch
         if not _is_owner(ctx):
             raise _owner_only("Only the owner can change long-audio settings.")
         patch = settings_patch(body)
+        convert = patch.pop(CONVERT_KEY, None)
         registry, generation = self.store.get_service_registry_snapshot()
         if generation != expected_generation:
             raise EngineRouteError(409, "generation_mismatch", "The registry changed; refresh and try again.")
@@ -1558,8 +1559,12 @@ class EngineService:
             stt_chunking.SttExecutionConfig.from_service(service_id=service_id, service_config=config, config_directory=self.db_path.parent)
         except stt_chunking.SttConfigurationError:
             raise EngineRouteError(400, "invalid_stt_settings", "The target must fit the hard maximum and all cutting limits must be valid.") from None
-        result = self.store.update_service(service_id=service_id, data={"chunking": chunking}, actor=ctx, expected_generation=expected_generation)
-        return {"settings": {k: chunking[k] for k in SETTING_KEYS if k in chunking}, "revision": f'"os-{result["operator_settings_generation"]}"'}
+        # One write for both. A change of the conversion alone leaves the cutting block as it was, also when there is none.
+        data: dict[str, Any] = {"chunking": chunking} if patch else {}
+        if convert is not None:
+            config["upload_format"] = data["upload_format"] = WAV_UPLOAD_FORMAT if convert else AS_SENT_UPLOAD_FORMAT
+        result = self.store.update_service(service_id=service_id, data=data, actor=ctx, expected_generation=expected_generation)
+        return {"settings": {**{k: chunking[k] for k in SETTING_KEYS if k in chunking}, CONVERT_KEY: converts_to_wav(config)}, "revision": f'"os-{result["operator_settings_generation"]}"'}
 
     async def create(self, ctx: Any, body: Mapping[str, Any], *, expected_generation: int) -> dict[str, Any]:
         catalog = self.catalog()

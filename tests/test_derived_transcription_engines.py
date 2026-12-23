@@ -320,6 +320,23 @@ def test_a_second_transcription_record_is_reached_by_its_model_name(gateway, fak
     assert [_model_field(call) for call in second.calls("transcription")] == ["fake-stt-2"]
 
 
+def test_an_engine_whose_record_says_it_reads_only_wav_gets_every_upload_as_wav(gateway, fake_upstreams, monkeypatch, tmp_path):
+    owner, key, first, second = _rig(gateway, fake_upstreams, monkeypatch, tmp_path)
+    first.waive("transcription")
+    revision = owner.get("/admin/api/operator/service-registry").headers["etag"]
+    saved = owner.patch("/admin/api/engines/garage-stt/stt-settings", json={"convert_to_wav": True},
+                        headers={**csrf_for(owner), "If-Match": revision})
+    assert saved.status_code == 200, saved.text
+
+    heard = _transcribe(owner, key, ADDED_MODEL)
+
+    assert heard.status_code == 200, heard.text
+    [call] = second.calls("transcription")
+    sent = call.body[call.body.index(b"RIFF"):]
+    with wave.open(io.BytesIO(sent)) as audio:  # the caller's clip was 8 kHz; the engine gets the converted one
+        assert (audio.getframerate(), audio.getnchannels(), audio.getsampwidth()) == (16_000, 1, 2)
+
+
 def test_a_hand_entry_for_the_same_id_beats_the_record_through_the_real_gateway(gateway, fake_upstreams, monkeypatch, tmp_path):
     owner, key, first, second = _rig(gateway, fake_upstreams, monkeypatch, tmp_path)
     first.waive("transcription")

@@ -202,6 +202,8 @@ ENGINE_FAULTS = {
     "timeout after the upload": ("after", raising(httpx.ReadTimeout("slow")), (504, "stt_request_timeout"),
                                  "engine_timeout", "read", False, {}),
     "engine 500": ("after", _status(500), (500, None), "engine_refused", "read", False, {"status": 500}),
+    "engine 503": ("after", _status(503), (503, None), "engine_refused", "read", True, {"status": 503}),
+    "engine 429": ("after", _status(429), (429, None), "engine_refused", "read", True, {"status": 429}),
     "engine 400": ("after", _status(400), (400, None), "engine_refused", "read", False, {"status": 400}),
     "oversize reply": ("after", lambda: httpx.Response(200, content=b'{"text":"' + b"x" * 5000 + b'"}'),
                        (502, "stt_chunk_attempt_failed"), "response_too_large", "read", False, {}),

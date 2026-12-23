@@ -5,6 +5,7 @@ from __future__ import annotations
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from gateway import custom_voices as cv
 
@@ -149,6 +150,22 @@ class QuotaTests(StoreTestCase):
         with self.assertRaises(cv.VoiceError) as ctx:
             make_voice(store, "a", original=b"x" * 400)
         self.assertEqual(ctx.exception.code, "voice_quota_exceeded")
+
+    def test_the_storage_count_passes_over_a_voice_that_is_deleted_while_it_counts(self) -> None:
+        folder = self.root / "count"
+        for name in ("going", "staying"):
+            (folder / name).mkdir(parents=True)
+            (folder / name / "reference.wav").write_bytes(b"12345")
+        real_stat = cv.os.stat
+
+        def deleted_first(path, *args, **kwargs):  # another request deletes the voice just before its size is read
+            if str(path).endswith("going/reference.wav"):
+                Path(path).unlink(missing_ok=True)
+            return real_stat(path, *args, **kwargs)
+
+        with patch.object(cv.os, "stat", deleted_first):
+            self.assertEqual(cv._dir_bytes(folder), 5)
+        self.assertEqual(cv._dir_bytes(folder / "never-made"), 0)
 
     def test_delete_frees_quota(self) -> None:
         store = cv.VoiceStore(self.root, cv.VoiceLimits(max_voices=1))

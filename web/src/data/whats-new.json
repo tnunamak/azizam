@@ -3,7 +3,7 @@
     {
       "date": "2026-12-23",
       "title": "See which app your requests come from",
-      "detail": "Usage now lists each app and connection with its requests this month and how many of them failed. The download button is now next to the recent requests it exports."
+      "detail": "Usage now lists each app and connection with its requests this month and how many of them failed. Requests that were only told to try again, because a service was busy, are counted apart. The download button is now next to the recent requests it exports."
     },
     {
       "date": "2026-12-22",

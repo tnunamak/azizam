@@ -85,7 +85,7 @@ _USAGE_FACTS = (
     "job_id", "app_id", "owner_key_hash", "connection_id", "app_profile", "client_hint", "metadata.client_hint",
     "source_kind", "source_label", "status", "intent", "path", "resolved_model", "requested_model", "model",
     "metadata.model", ".".join(REPORTED_COST_PATH), "cost.usd", "cost.cost_class", "remote",
-    "metadata.decisions.remote", "backend",
+    "metadata.decisions.remote", "backend", "metadata.terminal_reason",
 )
 # SQLite uses an index on an expression only for the same expression, so the index and its reader share this text.
 _USAGE_COLUMNS = (
@@ -135,7 +135,9 @@ CREATE INDEX IF NOT EXISTS receipts_parent ON receipts(parent_request_id);
 CREATE INDEX IF NOT EXISTS receipts_fallback_from ON receipts(CASE WHEN json_valid(receipt_json) THEN json_extract(receipt_json, '$.metadata.stt.fallback_from') END)
   WHERE CASE WHEN json_valid(receipt_json) THEN json_extract(receipt_json, '$.metadata.stt.fallback_from') END IS NOT NULL;
 -- The Usage totals of a month read this index and no receipt (71k requests: 0.15 s, against 3.7 s for reading each one).
-CREATE INDEX IF NOT EXISTS receipts_usage ON receipts(created_at, request_id, {_USAGE_COLUMNS})
+-- An index keeps the facts it was made with, so a change of _USAGE_FACTS needs a new name.
+DROP INDEX IF EXISTS receipts_usage;
+CREATE INDEX IF NOT EXISTS receipts_usage_2 ON receipts(created_at, request_id, {_USAGE_COLUMNS})
   WHERE parent_request_id IS NULL;
 
 CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL);
@@ -860,7 +862,7 @@ def usage_facts(
             conn, since, app_ids or (), owner_key_hashes or ())
         if own is None:
             rows = conn.execute(
-                f"SELECT created_at, request_id, {_USAGE_COLUMNS} FROM receipts INDEXED BY receipts_usage "
+                f"SELECT created_at, request_id, {_USAGE_COLUMNS} FROM receipts INDEXED BY receipts_usage_2 "
                 f"WHERE created_at >= ? AND parent_request_id IS NULL {order}", (since,),
             ).fetchall()
         else:

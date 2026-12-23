@@ -939,8 +939,11 @@ class TestGatewayRouterMounting(unittest.TestCase):
         async def forbidden_activation(*_args, **_kwargs):
             raise AssertionError("unloaded current model request must not load")
 
+        ended: list[Any] = []
         client = TestClient(proxy.app)
-        with authenticated(), derived_patch("LLM_BACKEND_HOSTS", {"kobold": "http://127.0.0.1:5051"},
+        with patch.object(
+            proxy.receipt_store, "finalize", side_effect=lambda receipt, *_args, **_kwargs: ended.append(receipt),
+        ), authenticated(), derived_patch("LLM_BACKEND_HOSTS", {"kobold": "http://127.0.0.1:5051"},
         ), patch.object(
             proxy,
             "get_active_backend",
@@ -968,13 +971,19 @@ class TestGatewayRouterMounting(unittest.TestCase):
 
         self.assertEqual(response.status_code, 503, response.text)
         self.assertEqual(response.json()["error"]["code"], "current_model_unavailable")
+        # The record names the engine as the cause, not only that the request failed.
+        self.assertEqual([(receipt.status, receipt.metadata["terminal_reason"]) for receipt in ended],
+                         [("failed", "connect_error")])
 
     def test_current_model_returns_503_when_no_backend_is_active(self) -> None:
         async def forbidden_send(*_args, **_kwargs):
             raise AssertionError("inactive current model request must not forward")
 
+        ended: list[Any] = []
         client = TestClient(proxy.app)
-        with authenticated(), patch.object(
+        with patch.object(
+            proxy.receipt_store, "finalize", side_effect=lambda receipt, *_args, **_kwargs: ended.append(receipt),
+        ), authenticated(), patch.object(
             proxy,
             "get_active_backend",
             AsyncMock(return_value=None),
@@ -993,6 +1002,9 @@ class TestGatewayRouterMounting(unittest.TestCase):
 
         self.assertEqual(response.status_code, 503, response.text)
         self.assertEqual(response.json()["error"]["code"], "current_model_unavailable")
+        # The record names the engine as the cause, not only that the request failed.
+        self.assertEqual([(receipt.status, receipt.metadata["terminal_reason"]) for receipt in ended],
+                         [("failed", "connect_error")])
 
     def test_litellm_activation_lookup_uses_registered_model_name_only(self) -> None:
         service_cfg = {

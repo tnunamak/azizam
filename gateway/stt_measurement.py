@@ -141,6 +141,10 @@ def load_policy(path: Path) -> dict:
 
 SETTING_KEYS = frozenset({"target_seconds", "search_seconds", "max_segment_seconds",
                          "native_long_audio_offline", "native_long_audio_streaming"})
+# The owner's word that the engine reads only WAV. It is saved as the record's own ``upload_format``, not as a cutting value.
+CONVERT_KEY = "convert_to_wav"
+WAV_UPLOAD_FORMAT = "wav16k"
+AS_SENT_UPLOAD_FORMAT = "as_sent"  # written out for "off": a partial edit of a record does not save an empty value
 TERMINAL = frozenset({"succeeded", "failed", "cancelled", "interrupted"})
 # This context is created only by the authenticated operator worker, never by an HTTP header.
 TRIAL: contextvars.ContextVar[dict | None] = contextvars.ContextVar("stt_measurement_trial", default=None)
@@ -227,16 +231,21 @@ def fingerprint(record: Mapping[str, Any]) -> str:
 
 
 def settings_patch(body: Any) -> dict:
-    if not isinstance(body, dict) or not body or set(body) - (SETTING_KEYS | {"threshold_seconds"}):
-        raise EngineRouteError(400, "invalid_stt_settings", "Use only target_seconds, threshold_seconds, search_seconds, max_segment_seconds and native long-audio settings.")
+    if not isinstance(body, dict) or not body or set(body) - (SETTING_KEYS | {"threshold_seconds", CONVERT_KEY}):
+        raise EngineRouteError(400, "invalid_stt_settings", "Use only target_seconds, threshold_seconds, search_seconds, max_segment_seconds, convert_to_wav and native long-audio settings.")
     patch = dict(body)
     for key, value in patch.items():
-        if key in {"native_long_audio_offline", "native_long_audio_streaming"}:
+        if key in {"native_long_audio_offline", "native_long_audio_streaming", CONVERT_KEY}:
             if not isinstance(value, bool):
                 raise EngineRouteError(400, "invalid_stt_settings", f"{key} must be a boolean.")
         elif isinstance(value, bool) or not isinstance(value, (float, int)) or not math.isfinite(value) or (value < 0 if key == "search_seconds" else value <= 0):
             raise EngineRouteError(400, "invalid_stt_settings", "Target and maximum must be positive; search width may be zero. All times must be finite seconds.")
     return patch
+
+
+def converts_to_wav(config: Mapping[str, Any]) -> bool:
+    """Whether a service record's config says that its engine reads only WAV, so every upload is converted first."""
+    return str(config.get("upload_format") or "") == WAV_UPLOAD_FORMAT
 
 
 def _finite(value: Any) -> Any:

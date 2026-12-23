@@ -14,7 +14,9 @@
       "litellm_params": {
         "model": "openai/default",
         "api_base": "http://127.0.0.1:5000/internal/litellm/local/kobold/v1",
-        "api_key": "os.environ/AZIZAM_INTERNAL_LITELLM_KEY"
+        "api_key": "os.environ/AZIZAM_INTERNAL_LITELLM_KEY",
+        "num_retries": 0,
+        "max_retries": 0
       },
       "model_info": {
         "gateway_lifecycle": true,
@@ -27,7 +29,9 @@
       "litellm_params": {
         "model": "openai/coder",
         "api_base": "http://127.0.0.1:5000/internal/litellm/local/kobold/v1",
-        "api_key": "os.environ/AZIZAM_INTERNAL_LITELLM_KEY"
+        "api_key": "os.environ/AZIZAM_INTERNAL_LITELLM_KEY",
+        "num_retries": 0,
+        "max_retries": 0
       },
       "model_info": {
         "gateway_lifecycle": true,
@@ -40,7 +44,9 @@
       "litellm_params": {
         "model": "openai/coder-q5",
         "api_base": "http://127.0.0.1:5000/internal/litellm/local/kobold/v1",
-        "api_key": "os.environ/AZIZAM_INTERNAL_LITELLM_KEY"
+        "api_key": "os.environ/AZIZAM_INTERNAL_LITELLM_KEY",
+        "num_retries": 0,
+        "max_retries": 0
       },
       "model_info": {
         "gateway_lifecycle": true,
@@ -53,7 +59,9 @@
       "litellm_params": {
         "model": "openai/coder-q8",
         "api_base": "http://127.0.0.1:5000/internal/litellm/local/kobold/v1",
-        "api_key": "os.environ/AZIZAM_INTERNAL_LITELLM_KEY"
+        "api_key": "os.environ/AZIZAM_INTERNAL_LITELLM_KEY",
+        "num_retries": 0,
+        "max_retries": 0
       },
       "model_info": {
         "gateway_lifecycle": true,
@@ -66,7 +74,9 @@
       "litellm_params": {
         "model": "openai/default-fast",
         "api_base": "http://127.0.0.1:5000/internal/litellm/local/kobold/v1",
-        "api_key": "os.environ/AZIZAM_INTERNAL_LITELLM_KEY"
+        "api_key": "os.environ/AZIZAM_INTERNAL_LITELLM_KEY",
+        "num_retries": 0,
+        "max_retries": 0
       },
       "model_info": {
         "gateway_lifecycle": true,
@@ -79,7 +89,9 @@
       "litellm_params": {
         "model": "openai/current",
         "api_base": "http://127.0.0.1:5000/internal/litellm/local/kobold/v1",
-        "api_key": "os.environ/AZIZAM_INTERNAL_LITELLM_KEY"
+        "api_key": "os.environ/AZIZAM_INTERNAL_LITELLM_KEY",
+        "num_retries": 0,
+        "max_retries": 0
       },
       "model_info": {
         "gateway_lifecycle": true,
@@ -92,7 +104,9 @@
       "litellm_params": {
         "model": "openai/current-fast",
         "api_base": "http://127.0.0.1:5000/internal/litellm/local/kobold/v1",
-        "api_key": "os.environ/AZIZAM_INTERNAL_LITELLM_KEY"
+        "api_key": "os.environ/AZIZAM_INTERNAL_LITELLM_KEY",
+        "num_retries": 0,
+        "max_retries": 0
       },
       "model_info": {
         "gateway_lifecycle": true,
@@ -105,7 +119,9 @@
       "litellm_params": {
         "model": "openai/rp",
         "api_base": "http://127.0.0.1:5000/internal/litellm/local/kobold/v1",
-        "api_key": "os.environ/AZIZAM_INTERNAL_LITELLM_KEY"
+        "api_key": "os.environ/AZIZAM_INTERNAL_LITELLM_KEY",
+        "num_retries": 0,
+        "max_retries": 0
       },
       "model_info": {
         "gateway_lifecycle": true,
@@ -118,7 +134,9 @@
       "litellm_params": {
         "model": "openai/current",
         "api_base": "http://127.0.0.1:5000/internal/litellm/current/v1",
-        "api_key": "os.environ/AZIZAM_INTERNAL_LITELLM_KEY"
+        "api_key": "os.environ/AZIZAM_INTERNAL_LITELLM_KEY",
+        "num_retries": 0,
+        "max_retries": 0
       },
       "model_info": {
         "gateway_current_loaded": true,
@@ -131,7 +149,9 @@
       "litellm_params": {
         "model": "openai/current-fast",
         "api_base": "http://127.0.0.1:5000/internal/litellm/current/v1",
-        "api_key": "os.environ/AZIZAM_INTERNAL_LITELLM_KEY"
+        "api_key": "os.environ/AZIZAM_INTERNAL_LITELLM_KEY",
+        "num_retries": 0,
+        "max_retries": 0
       },
       "model_info": {
         "gateway_current_loaded": true,

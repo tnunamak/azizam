@@ -12,8 +12,10 @@ crash leaves no half-created voice. Deleting a voice removes its directory, engi
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
+import os
 import re
 import secrets
 import shutil
@@ -102,7 +104,13 @@ def _write_json(path: Path, data: dict[str, Any]) -> None:
 
 
 def _dir_bytes(path: Path) -> int:
-    return sum(p.stat().st_size for p in path.rglob("*") if p.is_file()) if path.exists() else 0
+    """The bytes of the files under ``path``. A file or folder that is deleted while this counts adds nothing."""
+    total = 0
+    for folder, _, names in os.walk(path):  # os.walk passes over a folder that is gone
+        for name in names:
+            with contextlib.suppress(FileNotFoundError):
+                total += os.stat(os.path.join(folder, name)).st_size
+    return total
 
 
 class VoiceStore:

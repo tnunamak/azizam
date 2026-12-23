@@ -21,6 +21,7 @@ import { capabilityLabels as registeredCapabilityLabels, capabilityRequestNouns 
 import { RequestReceiptSheet } from "../activity/requests";
 import { useModelName } from "@/lib/use-model-name";
 import { sourceGroups, sourceUsage, usageCsv, type SourceUsage, type UsageSource } from "./source-options";
+import { dayRows } from "./day-rows";
 import { normalizeCapability, type UsageCapability } from "./usage-capability";
 import { costState, costCopy, receiptCost, receiptCostUsd, type CostCounts, type CostState } from "@/app/usage/receipt-cost";
 import { Badge } from "@/components/ui/badge";
@@ -107,6 +108,7 @@ interface UsagePerson {
 interface UsageSummary {
   requests: number;
   failedRequests: number | null;
+  busyRequests: number;
   mediaCount: number;
   remoteSpendUsd: number | null;
   spendMeasured: boolean;
@@ -200,7 +202,16 @@ export default function UsagePage() {
   useEffect(() => {
     if (selectedReceiptKey !== null && selected === null) setSelectedReceiptKey(null);
   }, [selectedReceiptKey, selected]);
-  const sources = sourceGroups(data?.sources ?? [], source);
+  // The filters keep the last answer's options while a new choice loads. An app or connection belongs to
+  // one person's usage, so those are kept for the same person only.
+  const [lastOptions, setLastOptions] = useState<(Pick<UsageSummary, "people" | "sources"> & { person: string }) | null>(null);
+  useEffect(() => {
+    if (!owner) setLastOptions(null);
+    else if (data) setLastOptions({ people: data.people, sources: data.sources, person: effectivePerson });
+  }, [data, owner, effectivePerson]);
+  const people = (data ?? lastOptions)?.people ?? [];
+  const keptSources = lastOptions?.person === effectivePerson ? lastOptions.sources : [];
+  const sources = sourceGroups(data?.sources ?? keptSources, source);
   const hasUsage = Boolean(
     data && (data.requests > 0 || data.mediaCount > 0 || data.receipts.length),
   );
@@ -263,8 +274,7 @@ export default function UsagePage() {
             <div className="flex flex-wrap items-center gap-2">
               <PersonFilter
                 value={effectivePerson}
-                people={data?.people ?? []}
-                disabled={isPending}
+                people={people}
                 onChange={(value) => {
                   setPerson(value);
                   setSource("all");
@@ -280,7 +290,6 @@ export default function UsagePage() {
                 <Select
                   value={source}
                   onValueChange={setSource}
-                  disabled={isPending}
                 >
                   <SelectTrigger
                     id="usage-source"
@@ -440,12 +449,10 @@ export default function UsagePage() {
 function PersonFilter({
   value,
   people,
-  disabled,
   onChange,
 }: {
   value: string;
   people: UsagePerson[];
-  disabled: boolean;
   onChange: (value: string) => void;
 }) {
   const unnamed = people.filter((person) => person.label.startsWith(UNNAMED_PERSON));
@@ -457,7 +464,7 @@ function PersonFilter({
       >
         Whose usage
       </label>
-      <Select value={value} onValueChange={onChange} disabled={disabled}>
+      <Select value={value} onValueChange={onChange}>
         <SelectTrigger
           id="usage-person"
           size="sm"
@@ -495,6 +502,11 @@ function failedShare(summary: UsageSummary): string {
   return `${share === 0 && summary.failedRequests > 0 ? "Less than 0.1" : share}% of requests this month`;
 }
 
+/** Requests that came while a service was busy: an app sends them again, so they are not failures. */
+function busyNote(count: number): string {
+  return `Another ${formatNumber(count)} came while a service was busy and ${count === 1 ? "was" : "were"} told to try again.`;
+}
+
 function SummaryRow({ summary }: { summary: UsageSummary }) {
   return (
     <StatStrip label="This month">
@@ -516,7 +528,9 @@ function SummaryRow({ summary }: { summary: UsageSummary }) {
       <Stat
         label="Failed requests"
         value={summary.failedRequests === null ? "Unknown" : formatNumber(summary.failedRequests)}
-        note={failedShare(summary)}
+        note={summary.busyRequests > 0
+          ? `${failedShare(summary)}. ${busyNote(summary.busyRequests)}`
+          : failedShare(summary)}
       />
     </StatStrip>
   );
@@ -562,9 +576,9 @@ function CoverageNote({ summary }: { summary: UsageSummary }) {
 }
 
 function DailyChart({ days, models, requests }: { days: UsageDay[]; models: UsageModel[]; requests: number }) {
-  const rows = days.filter((day) => day.total !== null).map((day) => ({
+  const rows = dayRows(days).map((day) => ({
     label: shortDate(day.date),
-    total: day.total as number,
+    total: day.total,
   }));
   const tasks = capabilities.map((capability) => {
     const modelsForTask = models.filter((model) => model.capability === capability);
@@ -593,7 +607,7 @@ function DailyChart({ days, models, requests }: { days: UsageDay[]; models: Usag
         </CardDescription>
       </CardHeader>
       <CardContent>
-        {rows.length < 1 ? (
+        {!days.some((day) => day.total !== null) ? (
           <EmptyState icon={Activity} title="Daily totals weren’t recorded for these requests." />
         ) : (
           <>
@@ -688,6 +702,7 @@ function AppTable({ rows, requests, onSelect }: {
   const [showAll, setShowAll] = useState(false);
   const tableId = useId();
   if (rows.length < 2) return null;
+  const anyBusy = rows.some((row) => row.busy > 0);
   const unnamed = requests === null ? 0 : requests - rows.reduce((sum, row) => sum + row.requests, 0);
   return (
     <Card>
@@ -705,6 +720,7 @@ function AppTable({ rows, requests, onSelect }: {
               <TableHead scope="col">Name</TableHead>
               <TableHead scope="col" numeric>Requests</TableHead>
               <TableHead scope="col" numeric>Failed</TableHead>
+              {anyBusy && <TableHead scope="col" numeric className="max-sm:hidden">Busy</TableHead>}
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -718,9 +734,12 @@ function AppTable({ rows, requests, onSelect }: {
                       {row.label}
                     </button>
                   ) : <span className="block whitespace-normal wrap-anywhere">{row.label}</span>}
+                  {/* A phone has no room for a fourth column. */}
+                  {row.busy > 0 && <span className="text-meta block font-normal sm:hidden">{formatNumber(row.busy)} busy</span>}
                 </TableCell>
                 <TableCell numeric>{formatNumber(row.requests)}</TableCell>
                 <TableCell numeric>{row.failed === null ? "Unknown" : formatNumber(row.failed)}</TableCell>
+                {anyBusy && <TableCell numeric className="max-sm:hidden">{formatNumber(row.busy)}</TableCell>}
               </TableRow>
             ))}
           </TableBody>
@@ -1255,6 +1274,7 @@ function normalizeSummary(raw: unknown): UsageSummary {
   return {
     requests,
     failedRequests: nullableNumber(data.failed_requests),
+    busyRequests: nullableNumber(data.busy_requests) ?? 0,
     mediaCount,
     remoteSpendUsd,
     spendMeasured: remoteSpendAvailable || remoteSpendUsd !== null,
@@ -1270,6 +1290,7 @@ function normalizeSummary(raw: unknown): UsageSummary {
           kind: string(row.kind, "app"),
           requests: requestCount(row.requests),
           failed: requestCount(row.failed_requests),
+          busy: requestCount(row.busy_requests),
           disabled: row.disabled === true,
           createdAt: nullableNumber(row.created_at),
         };
