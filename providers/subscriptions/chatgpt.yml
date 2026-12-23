@@ -40,6 +40,10 @@ request:
   include:
     - reasoning.encrypted_content
   cache_key_prefix: azizam-plan
+  # The instructions go as the first input message, a developer message. Measured 2026-12-22 on gpt-6.2-sol: text in the
+  # `instructions` field is never read from the prompt cache (a 5,000-token one stayed uncached on every request), and
+  # the same text as a developer message is. The other plan models reuse both.
+  instructions_as_message: true
   # ChatGPT-account traffic picks its prompt-cache shard from these HTTP headers, not from the body's prompt_cache_key
   # (codex-rs: "ChatGPT derives cache affinity from the Responses session-id header"; Codex PR #44862, issue #44716).
   # Each carries the request's prompt_cache_key, so one conversation keeps one cache.

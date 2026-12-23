@@ -51,8 +51,18 @@ HELLO = data(choices=[{"delta": {"content": "hello"}}])
 ERROR = data(error={"code": "engine_died", "message": "gone"})
 
 
+@pytest.fixture(autouse=True)
+def places(monkeypatch):
+    """No conversation is known yet; ``places.clock`` is the time."""
+    fresh = model_fallbacks.Places(clock=lambda: fresh.clock)
+    fresh.clock = 10_000.0
+    monkeypatch.setattr(model_fallbacks, "PLACES", fresh)
+    return fresh
+
+
 class Run:
-    def __init__(self, replies, *, body=None, steps=STEPS, used=None, responses=False):
+    def __init__(self, replies, *, body=None, steps=STEPS, used=None, responses=False, free=("local",), caller="me"):
+        self.free, self.caller = free, caller
         self.replies, self.asked, self.receipts = replies, [], []
         self.body = body or {"model": "assistant", "messages": [{"role": "user", "content": "hi"}], "reasoning_effort": "low"}
         self.request = request_for(self.body)
@@ -74,6 +84,7 @@ class Run:
             return self.used.get(model)
         response = await model_fallbacks.answer(
             self.request, self.body, self.steps, self.handler, responses=self.responses, plan_use=used,
+            free=lambda model: model in self.free, caller=self.caller,
             refuse=lambda status, code, message: JSONResponse({"error": {"code": code, "message": message}}, status_code=status))
         raw = response.body if not isinstance(response, StreamingResponse) else b"".join(
             [chunk if isinstance(chunk, bytes) else chunk.encode() async for chunk in response.body_iterator])
@@ -189,7 +200,7 @@ def test_a_stream_that_fails_before_its_first_piece_leads_to_the_next():
                            ((f"event: error\n{data(type='error', error={'type': 'overloaded_error'})}",), "overloaded_error"),
                            ((data(type="response.created"), data(type="response.failed", response={"error": {"code": "server_error"}})), "server_error")):
         closed = []
-        run = Run({"local": stream(*chunks, closed=closed), "cloud": stream(ROLE, HELLO)})
+        run = Run({"local": stream(*chunks, closed=closed), "cloud": stream(ROLE, HELLO)}, caller=str(chunks))
         response, raw = run.go()
         assert raw == ROLE + HELLO and closed == [True], chunks
         assert response.headers["x-azizam-fallback"] == f"local->cloud ({reason})"
@@ -278,7 +289,7 @@ def test_a_started_stream_nobody_reads_is_closed():
     async def go():
         run = Run({"local": stream(HELLO, HELLO, HELLO, closed=closed)})
         response = await model_fallbacks.answer(run.request, run.body, STEPS, run.handler, responses=False,
-                                                plan_use=None, refuse=None)
+                                                plan_use=None, refuse=None, free=lambda _model: False)
         assert not closed
         del response, run
         gc.collect()
@@ -294,11 +305,11 @@ def test_a_plan_above_its_share_is_passed_over():
     run = Run({"last": ok()}, steps=steps, used={"cloud": 80.0})
     response, _ = run.go()
     assert run.models == ["last"] and response.headers["x-azizam-fallback"] == "cloud->last (plan_use_limit)"
-    under = Run({"cloud": ok()}, steps=steps, used={"cloud": 79.9})
+    under = Run({"cloud": ok()}, steps=steps, used={"cloud": 79.9}, caller="another")
     under.go()
     assert under.models == ["cloud"]
     everyone = Run({}, steps=(ModelStep("cloud", max_plan_use_percent=80), ModelStep("last", max_plan_use_percent=1)),
-                   used={"cloud": 90, "last": 5})
+                   used={"cloud": 90, "last": 5}, caller="a third")
     response, raw = everyone.go()
     assert response.status_code == 429 and "plan_use_limit" in raw
 
@@ -310,6 +321,130 @@ def test_plan_use_reads_the_fullest_limit_that_counts_the_model_and_has_not_rese
     assert subscription_oauth.used_percent(stored, "claude-sonnet-5-6", now=100) == 20
     assert subscription_oauth.used_percent(stored, "claude-opus-5-6", now=100) == 70
     assert subscription_oauth.used_percent({"windows": []}, "x", now=100) is None
+
+
+def chat(*roles):
+    return {"model": "assistant", "messages": [{"role": "system", "content": "s"}] + [
+        {"role": role, "content": f"{role} {at}"} for at, role in enumerate(roles)]}
+
+
+ASK, TOOLS_RAN = chat("user"), chat("user", "assistant", "tool")
+NEXT = chat("user", "assistant", "tool", "assistant", "user")
+AWAY = {"local": refused(503, "off"), "cloud": ok(), "last": ok()}
+BACK = {"local": ok(), "cloud": ok(), "last": ok()}
+PLANS = (ModelStep("plan-a"), ModelStep("plan-b"))
+
+
+def asked(replies, body, **options):
+    run = Run(replies, body=body, **options)
+    response, _ = run.go()
+    return run.models, response.headers.get("x-azizam-fallback")
+
+
+def test_a_conversation_stays_with_the_model_that_answered_it(places):
+    """Between two plans: going back to the first one would make it read the whole conversation again."""
+    away = {"plan-a": refused(429, "busy"), "plan-b": ok()}
+    both = {"plan-a": ok(), "plan-b": ok()}
+    assert asked(away, ASK, steps=PLANS)[0] == ["plan-a", "plan-b"]
+    for body in (TOOLS_RAN, NEXT):
+        places.clock += 1800
+        assert asked(both, body, steps=PLANS) == (["plan-b"], "plan-a->plan-b (conversation_kept)")
+    assert asked(both, NEXT, steps=PLANS, caller="someone else")[0] == ["plan-a"]
+    assert asked(both, {**NEXT, "messages": NEXT["messages"][1:]}, steps=PLANS)[0] == ["plan-a"]  # another conversation
+
+
+@pytest.mark.parametrize("why", ["idle", "shortened"])
+def test_a_conversation_whose_cache_is_gone_starts_at_the_first_model(places, why):
+    asked({"plan-a": refused(429), "plan-b": ok()}, chat("user", *["assistant", "tool"] * 5), steps=PLANS)
+    if why == "idle":
+        places.clock += places.STAY_SECONDS + 1
+    body = TOOLS_RAN if why == "shortened" else chat("user", *["assistant", "tool"] * 6)
+    assert asked({"plan-a": ok(), "plan-b": ok()}, body, steps=PLANS)[0] == ["plan-a"]
+
+
+def test_a_local_model_gets_the_conversation_back_at_a_new_message_once_it_has_rested(places):
+    asked(AWAY, ASK)
+    assert asked(BACK, NEXT)[0] == ["cloud"]  # it failed a moment ago
+    places.clock += places.REST_SECONDS
+    assert asked(BACK, chat("user", "assistant", "user", "assistant", "tool"))[0] == ["cloud"]  # a turn is not split
+    assert asked(BACK, NEXT) == (["local"], None)
+    assert asked(BACK, TOOLS_RAN)[0] == ["local"]
+
+
+def test_a_local_model_that_is_still_away_costs_one_question_and_rests_again(places):
+    asked(AWAY, ASK)
+    places.clock += places.REST_SECONDS
+    assert asked(AWAY, NEXT)[0] == ["local", "cloud"]
+    places.clock += places.REST_SECONDS / 2
+    assert asked(AWAY, NEXT)[0] == ["cloud"]
+
+
+def test_a_request_that_does_not_fit_a_model_does_not_make_it_rest(places):
+    asked({"local": refused(503), "cloud": refused(400, "too_long"), "last": ok()}, ASK, free=("local", "cloud"))
+    assert set(places._failed) == {"local"}
+
+
+def test_a_kept_model_that_fails_leads_to_the_list_from_its_start(places):
+    asked(AWAY, ASK)
+    dead = {"local": refused(503, "off"), "cloud": refused(500, "broke"), "last": refused(502, "gone")}
+    run = Run(dead, body=TOOLS_RAN)
+    response, raw = run.go()
+    assert run.models == ["cloud", "local", "last"] and response.status_code == 503 and "off says no" in raw
+    assert response.headers["x-azizam-fallback"] == (
+        "local->cloud (conversation_kept), cloud->local (broke), local->last (off), last->none (gone)")
+
+
+def test_after_a_kept_model_the_first_models_refusal_does_not_end_the_list():
+    asked(AWAY, ASK)
+    replies = {"local": refused(400, "too_long"), "cloud": refused(500, "broke"), "last": ok()}
+    assert asked(replies, TOOLS_RAN)[0] == ["cloud", "local", "last"]
+
+
+def test_a_slow_older_request_does_not_move_a_longer_conversation(places):
+    key = places.key("assistant", "me", ASK)
+    asked_at = places.now()
+    places.clock += 5
+    places.answered(key, NEXT, 2, PLANS[1], places.now())
+    places.clock += 5
+    places.answered(key, ASK, 1, PLANS[0], asked_at)
+    assert places.order(key, NEXT, PLANS, lambda _model: False)[0] == [2, 1]
+
+
+def test_a_list_the_owner_changed_starts_at_its_first_model():
+    asked({"plan-a": refused(429), "plan-b": ok()}, ASK, steps=PLANS)
+    changed = (ModelStep("plan-a"), ModelStep("plan-c"))
+    assert asked({"plan-a": ok(), "plan-c": ok()}, NEXT, steps=changed)[0] == ["plan-a"]
+
+
+def test_a_plan_that_passes_its_share_in_the_middle_of_a_turn_finishes_the_turn():
+    steps = (ModelStep("plan-a", max_plan_use_percent=80), ModelStep("plan-b"))
+    both = {"plan-a": ok(), "plan-b": ok()}
+    asked(both, ASK, steps=steps, used={"plan-a": 79})
+    assert asked(both, TOOLS_RAN, steps=steps, used={"plan-a": 81})[0] == ["plan-a"]
+    assert asked(both, NEXT, steps=steps, used={"plan-a": 81})[0] == ["plan-b"]
+
+
+def test_what_one_model_kept_goes_back_to_that_model(places):
+    body = {"model": "assistant", "input": [{"role": "user", "content": "hi"}]}
+    asked(AWAY, body)
+    kept = {**body, "input": [*body["input"], {"type": "reasoning", "encrypted_content": "x"},
+                              {"type": "function_call_output", "call_id": "1", "output": "2"}]}
+    assert asked(BACK, kept)[0] == ["cloud"]
+
+
+@pytest.mark.parametrize("last,new", [
+    ({"role": "user", "content": "hi"}, True), ({"role": "tool", "content": "1"}, False),
+    ({"type": "function_call_output", "output": "1"}, False),
+    ({"role": "user", "content": [{"type": "tool_result", "content": "1"}]}, False),
+    ({"role": "user", "content": [{"type": "text", "text": "hi"}]}, True)])
+def test_a_tool_result_is_not_a_new_message(last, new):
+    assert model_fallbacks._is_new_message([last]) is new
+
+
+def test_the_apps_own_conversation_key_tells_two_equal_starts_apart(places):
+    one, two = ({**ASK, "prompt_cache_key": key} for key in ("a", "b"))
+    assert places.key("n", "me", one) != places.key("n", "me", two)
+    assert places.key("n", "me", {"model": "n", "prompt": "text"}) is None
 
 
 def test_receipts_say_the_asked_name_the_step_and_why():
@@ -339,7 +474,8 @@ def test_the_gateways_own_hop_stays_the_same_step():
             finally:
                 model_fallbacks._attempt.reset(token)
         run = Run({})
-        await model_fallbacks.answer(run.request, run.body, STEPS, handler, responses=False, plan_use=None, refuse=None)
+        await model_fallbacks.answer(run.request, run.body, STEPS, handler, responses=False, plan_use=None, refuse=None,
+                                     free=lambda _model: False)
         assert seen[0].name == "assistant" and seen[0].reasons == () and seen[0].number == 1
     asyncio.run(go())
 

@@ -36579,6 +36579,8 @@ async def _forward_current_loaded_openai_request(
                 await cancellation_span.stop_watcher_for_streaming_handoff()
 
                 sse_repair = _ChatCompletionSseRepair(repair=request_path == "/v1/chat/completions", request_fields=_request_fields(body_json))
+                # The engine's own token counts, when the client asked for them; the stream itself is not changed.
+                usage_tap = receipt_telemetry.UsageTap(hide=False, on_usage=lambda usage: setattr(receipt, "usage", dict(usage)))
 
                 async def stream_response():
                     try:
@@ -36590,10 +36592,13 @@ async def _forward_current_loaded_openai_request(
                                 on_signal=cancellation_span._signal,
                             )
                         ):
+                            chunk = usage_tap.feed(chunk)
                             if sse_repair is not None:
                                 chunk = sse_repair.feed(chunk)
                             if chunk:
                                 yield chunk
+                        if (tail := usage_tap.flush()) and (tail := sse_repair.feed(tail)):
+                            yield tail
                         if sse_repair is not None and (rest := sse_repair.flush()):
                             yield rest
                     except asyncio.CancelledError:
@@ -36641,6 +36646,7 @@ async def _forward_current_loaded_openai_request(
                     response_json = json.loads(content)
                     if isinstance(response_json, dict):
                         _clean_success_error_object(response_json, resp.status_code, body_json)
+                        receipt.usage = receipt_telemetry.usage_from_payload(response_json.get("usage")) or receipt.usage
                         if 200 <= resp.status_code < 300 and request_path == "/v1/chat/completions":
                             _normalize_chat_completion_payload(response_json)
                             _normalize_toolcall_args(response_json)
@@ -38041,15 +38047,25 @@ async def internal_litellm_local_not_served(rest: str, request: Request):
     )
 
 
-async def _plan_use_percent(request: Request, model: str) -> float | None:
-    """How much of the connected plan behind ``model`` is used, from the last reading; None when no plan or no reading."""
+def _model_route_chain(request: Request, model: str) -> tuple[model_routes.RouteStep, ...] | None:
+    """The ordered ways to reach ``model``; None when the name leads nowhere."""
     snapshot = registry_snapshot.snapshot_of(request, GATEWAY_REGISTRY_PROVIDER)
     try:
         target = resolve_public_target(snapshot, model)
     except AliasPolicyResolutionError:
         return None
-    plan = next((step for step in model_routes.route_chain(snapshot.services, target.routes, pinned=False)
-                 if step.connection_id), None) if target is not None else None
+    return None if target is None else model_routes.route_chain(snapshot.services, target.routes, pinned=False)
+
+
+def _model_is_local(request: Request, model: str) -> bool:
+    """Whether every way to reach ``model`` is an engine of this gateway: no connected plan and no paid provider."""
+    chain = _model_route_chain(request, model)
+    return bool(chain) and all(step.kind == "local" for step in chain)
+
+
+async def _plan_use_percent(request: Request, model: str) -> float | None:
+    """How much of the connected plan behind ``model`` is used, from the last reading; None when no plan or no reading."""
+    plan = next((step for step in _model_route_chain(request, model) or () if step.connection_id), None)
     if plan is None:
         return None
     rows = await asyncio.to_thread(SUBSCRIPTIONS.store.connections)
@@ -38072,7 +38088,9 @@ def _with_model_fallbacks(handler: model_fallbacks.Handler, *, refuse: model_fal
         if not steps:
             return await handler(request)
         return await model_fallbacks.answer(request, body, steps, handler, responses=responses, refuse=refuse,
-                                            plan_use=lambda model: _plan_use_percent(request, model))
+                                            plan_use=lambda model: _plan_use_percent(request, model),
+                                            free=lambda model: _model_is_local(request, model),
+                                            caller=_authorization_bearer(request) or request.headers.get("x-api-key", ""))
     return with_fallbacks
 
 

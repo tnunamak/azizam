@@ -11,9 +11,10 @@ kind's named refusals (its ``errors`` table).
 
 Conversations and the plan's prompt cache: the binary keeps each conversation as a session in its config home. After a
 turn, the gateway remembers which session holds the whole conversation so far (keyed by connection generation, caller,
-model, system prompt and the exact turns). A later request that repeats that conversation and adds user turns resumes
+model, system prompt, tools and the exact turns). A later request that repeats that conversation and goes on resumes
 a copy of that session (``--resume <old> --fork-session --session-id <new>``) and sends only the new turns, so the
-binary sends the same prefix as before and the plan's prompt cache is read. The old session is never changed, so a
+binary sends the same prefix as before and the plan's prompt cache is read. New turns that are not only the user's
+(another model answered since, or a parked run was lost) go in as a transcript. The old session is never changed, so a
 retry or two requests at once are safe. Any other request starts a new session; earlier turns, when there are any, go
 into its first message as a transcript. The memory is in-process and bounded; after a restart a conversation's next
 turn starts a new session.
@@ -308,17 +309,25 @@ class _SessionBook:
         self._entries.clear()
 
 
+def _conversation_keys(scope: list[Any], turns: list[tuple[str, str]]) -> list[str]:
+    """The key of the conversation after each number of turns, 0 to all of them, in one pass."""
+    def digest(*parts: Any) -> str:
+        return hashlib.sha256(json.dumps(parts, separators=(",", ":"), ensure_ascii=False).encode("utf-8")).hexdigest()
+    keys = [digest(scope)]
+    for role, text in turns:
+        keys.append(digest(keys[-1], role, text.strip()))
+    return keys
+
+
 def _conversation_key(scope: list[Any], turns: list[tuple[str, str]]) -> str:
-    material = json.dumps([scope, [[role, text.strip()] for role, text in turns]], separators=(",", ":"), ensure_ascii=False)
-    return hashlib.sha256(material.encode("utf-8")).hexdigest()
+    return _conversation_keys(scope, turns)[-1]
 
 
-def _transcript_blocks(head: list[tuple[str, str]], tail: list[tuple[str, str]]) -> list[dict[str, str]]:
-    """Earlier turns for a new session: one text block per turn, then the new user turns."""
-    blocks = [{"type": "text", "text": "The conversation so far, oldest turn first. Answer the last user turn."}]
-    blocks += [{"type": "text", "text": f"[{role}]\n{text}"} for role, text in head]
-    blocks += [{"type": "text", "text": f"[user]\n{text}"} for _, text in tail]
-    return blocks
+def _transcript_blocks(turns: list[tuple[str, str]], *, resumed: bool) -> list[dict[str, str]]:
+    """Turns the session does not hold, as one text block per turn."""
+    start = "The conversation went on" if resumed else "The conversation so far"
+    return [{"type": "text", "text": f"{start}, oldest turn first. Answer the last user turn."},
+            *({"type": "text", "text": f"[{role}]\n{text}"} for role, text in turns)]
 
 
 # --------------------------------------------------------------------------------------------- one run
@@ -410,7 +419,11 @@ class _Run:
         self._park_time = 0.0
         self._continuation = False
         self._epoch = 0
-        self.started = "rebuilt" if any(r == "result" for r, _ in payload["turns"]) else "new"
+        self._note_start(None)
+
+    def _note_start(self, resume: str | None) -> None:
+        with_tools = any(role == "result" for role, _ in self._payload["turns"])
+        self.started = "resumed" if resume else "rebuilt" if with_tools else "new"
         self.headers["x-plan-turn-start"] = self.started
 
     # -- the executor's interface
@@ -556,7 +569,7 @@ class _Run:
         runner = self._kind.row["runner"]
         deadline = asyncio.get_running_loop().time() + float(runner.get("timeout_seconds") or 600)
         plan = self._current_plan if self._continuation else self._runner._plan(
-            self._kind, self._payload, self._credential, fresh=self.started == "rebuilt")
+            self._kind, self._payload, self._credential)
         try:
             if self._continuation:
                 async for item in self._read_run(plan, deadline):
@@ -571,6 +584,7 @@ class _Run:
                     self._runner._sessions.drop(plan.lookup_key)
                     attempt = self._runner._plan(self._kind, self._payload, self._credential, fresh=True)
                 outcome = None
+                self._note_start(attempt.resume)
                 self._attempted.append(attempt)
                 async for item in self._one_run(attempt, deadline):
                     if isinstance(item, bytes):
@@ -897,18 +911,20 @@ class ClaudeCodeRunner:
               fresh: bool = False) -> _Plan:
         turns = [(str(role), str(text)) for role, text in payload["turns"]]
         scope = [credential.connection_id, credential.generation, payload.get("caller") or "", payload["model"],
-                 payload["system"], payload.get("affinity")]
-        last_reply = max((index for index, (role, _) in enumerate(turns) if role == "assistant"), default=-1)
-        head, tail = turns[:last_reply + 1], turns[last_reply + 1:]
-        lookup_key = _conversation_key(scope, head)
-        resume = None if fresh or not head else self._sessions.find(lookup_key, time.monotonic())
-        if resume:
-            blocks = [{"type": "text", "text": text} for _, text in tail]
-        elif head or any(role in ("call", "result") for role, _ in turns):
-            blocks = _transcript_blocks(turns, [])
+                 payload["system"], payload.get("affinity"), payload.get("tools") or None]
+        keys = _conversation_keys(scope, turns)
+        # The longest part of the conversation that a session holds: another model may have answered since.
+        resume, known = None, 0
+        for index in () if fresh else reversed(range(len(turns))):
+            if turns[index][0] == "assistant" and (resume := self._sessions.find(keys[index + 1], time.monotonic())):
+                known = index + 1
+                break
+        new = turns[known:]
+        if any(role != "user" for role, _ in new):
+            blocks = _transcript_blocks(new, resumed=resume is not None)
         else:
-            blocks = [{"type": "text", "text": text} for _, text in tail]
-        return _Plan(scope=scope, turns=turns, resume=resume, lookup_key=lookup_key, blocks=blocks,
+            blocks = [{"type": "text", "text": text} for _, text in new]
+        return _Plan(scope=scope, turns=turns, resume=resume, lookup_key=keys[known], blocks=blocks,
                      system=str(payload["system"]), effort=payload.get("effort"),
                      ttl=float(kind.row["runner"].get("session_ttl_seconds") or 0), home=credential.value.home)
 
