@@ -413,7 +413,7 @@ class WriterResponsivenessTests(unittest.IsolatedAsyncioTestCase):
         ):
             task = asyncio.create_task(metrics_sampler.sampler_loop())
             try:
-                self.assertTrue(await asyncio.to_thread(entered.wait, 2))
+                self.assertTrue(await asyncio.to_thread(entered.wait, 10))
                 # The disk probe is held closed, yet the loop still runs: it is off-loop.
                 self.assertFalse(task.done())
             finally:

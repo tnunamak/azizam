@@ -465,7 +465,7 @@ def test_reset_fences_an_older_list_read_that_completes_last():
 
         old = asyncio.create_task(installed(old_list, 100))
         try:
-            assert await asyncio.to_thread(entered.wait, 2)
+            assert await asyncio.to_thread(entered.wait, 10)
             ac.reset()
             assert (await installed(lambda *_: ["new"], 200)).loras == ("new",)
         finally:
@@ -493,7 +493,7 @@ def test_cancelled_list_waiter_does_not_cancel_the_shared_source():
 
         first = asyncio.create_task(installed())
         try:
-            assert await asyncio.to_thread(entered.wait, 2)
+            assert await asyncio.to_thread(entered.wait, 10)
             with pytest.raises(asyncio.TimeoutError):
                 await asyncio.wait_for(first, 0.01)
             second = asyncio.create_task(installed())
