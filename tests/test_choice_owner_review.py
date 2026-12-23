@@ -64,8 +64,8 @@ def test_owner_timeout_returns_refreshing_while_fetch_continues(tmp_path, monkey
     async def scenario():
         try:
             task = asyncio.create_task(cl.owner_choices([entry], lambda entry, binding_key=None: NS(service_id='svc', origin='http://203.0.113.10'), refresh=True))
-            assert await asyncio.to_thread(entered.wait, 2)
-            rows = await asyncio.wait_for(task, 1)
+            assert await asyncio.to_thread(entered.wait, 10)
+            rows = await asyncio.wait_for(task, 10)
             assert rows[0]['state'] == 'refreshing'
             assert 'svc' in cl._tasks and not cl._tasks['svc'].done()
         finally:

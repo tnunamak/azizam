@@ -173,8 +173,12 @@ it("lists the models in the provider's order, with their efforts and pinned name
   const items = within(models).getAllByRole("listitem");
   expect(items).toHaveLength(2);
   expect(items[0].textContent).toContain("gpt-z");
-  expect(items[1].textContent).toContain("gpt-a · low · high");
-  expect(within(items[1]).getByDisplayValue("sub/gpt-a")).toBeInTheDocument();
+  expect(within(items[1]).getByText("gpt-a")).toBeInTheDocument();
+  expect(within(items[1]).getByText("Reasoning: low, high")).toBeInTheDocument();
+  expect(within(items[0]).queryByText(/^Reasoning:/)).toBeNull();
+  expect(within(items[1]).getByText("sub/gpt-a")).toBeInTheDocument();
+  expect(within(items[1]).getByRole("button", { name: "Copy the pinned name for gpt-a" })).toBeInTheDocument();
+  expect(within(items[1]).queryByRole("textbox")).toBeNull();
   expect(within(items[0]).queryByRole("button", { name: /pinned name/ })).not.toBeInTheDocument();
   expect(screen.getByText("Use the pinned name to send requests only through this subscription, never through another connection or paid key.")).toBeInTheDocument();
 });
@@ -207,13 +211,13 @@ it.each([
     name: "a pin-only model before the model list is available",
     models: undefined,
     routes: [{ id: "sub/group-b", logical_model: "group-b", service_id: "sub", model_id: "group-b" }],
-    expected: [{ text: "group-b", pin: "sub/group-b" }],
+    expected: [{ slug: "group-b", reasoning: null, pin: "sub/group-b" }],
   },
   {
     name: "one model",
     models: ["gpt-a"],
     routes: [{ id: "sub/gpt-a", logical_model: "gpt-a", service_id: "sub", model_id: "gpt-a" }],
-    expected: [{ text: "gpt-a · low", pin: "sub/gpt-a" }],
+    expected: [{ slug: "gpt-a", reasoning: "Reasoning: low", pin: "sub/gpt-a" }],
   },
   {
     name: "many models, with a pin-only model and a repeated name",
@@ -223,10 +227,10 @@ it.each([
       { id: "sub/group-b", logical_model: "group-b", service_id: "sub", model_id: "group-b" },
     ],
     expected: [
-      { text: "gpt-z · high · xhigh", pin: null },
-      { text: "gpt-a · low", pin: "sub/gpt-a" },
-      { text: "gpt-m", pin: null },
-      { text: "group-b", pin: "sub/group-b" },
+      { slug: "gpt-z", reasoning: "Reasoning: high, xhigh", pin: null },
+      { slug: "gpt-a", reasoning: "Reasoning: low", pin: "sub/gpt-a" },
+      { slug: "gpt-m", reasoning: null, pin: null },
+      { slug: "group-b", reasoning: null, pin: "sub/group-b" },
     ],
   },
 ])("lists $name in the opened row: unique names in the provider's order, each model's efforts, the copyable pinned name", async ({ models, routes, expected }) => {
@@ -241,13 +245,16 @@ it.each([
   // Next's Link drops the trailing slash under jsdom; the built export keeps it.
   expect(screen.getByRole("link", { name: "access plans" }).getAttribute("href")).toMatch(/^\/people\/?$/);
   const items = within(screen.getByRole("list", { name: "Models of ChatGPT subscription" })).getAllByRole("listitem");
-  expect(items.map((item) => item.querySelector("p")?.textContent)).toEqual(expected.map((model) => model.text));
+  expect(items.map((item) => item.querySelector("p")?.textContent)).toEqual(expected.map((model) => model.slug));
   expected.forEach((model, index) => {
-    const slug = model.text.split(" · ")[0];
-    const copy = within(items[index]).queryByRole("button", { name: `Copy the pinned name for ${slug}` });
+    const row = within(items[index]);
+    if (model.reasoning) expect(row.getByText(model.reasoning)).toBeInTheDocument();
+    else expect(row.queryByText(/^Reasoning:/)).toBeNull();
+    const copy = row.queryByRole("button", { name: `Copy the pinned name for ${model.slug}` });
     if (model.pin) {
       expect(copy).toBeInTheDocument();
-      expect(within(items[index]).getByDisplayValue(model.pin)).toBeInTheDocument();
+      expect(row.getByText(model.pin)).toBeInTheDocument();
+      expect(row.queryByRole("textbox")).toBeNull();
     } else {
       expect(copy).not.toBeInTheDocument();
     }

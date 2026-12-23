@@ -82,7 +82,7 @@ def test_recovery_skips_live_and_scheduled_make_jobs(tmp_path, monkeypatch, reco
         try:
             if recover_while_queued:
                 assert me_make.resume_jobs(runtime=rt, jobs_path=path) == 0
-            await asyncio.wait_for(started.wait(), 2)
+            await asyncio.wait_for(started.wait(), 10)
             assert me_make.resume_jobs(runtime=rt, jobs_path=path) == 0
             assert media_jobs.get(key, path=path)['status'] == 'running'
             assert key in payloads

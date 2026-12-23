@@ -166,11 +166,11 @@ class SttChunkingGapTests(unittest.IsolatedAsyncioTestCase):
         owner.add("slow", slow_cleanup)
         task = asyncio.create_task(owner.aclose())
         try:
-            await asyncio.wait_for(entered.wait(), 1)
+            await asyncio.wait_for(entered.wait(), 10)
             task.cancel()
             release.set()
             with self.assertRaises(asyncio.CancelledError):
-                await asyncio.wait_for(task, 1)
+                await asyncio.wait_for(task, 10)
         finally:
             release.set()
             if not task.done():

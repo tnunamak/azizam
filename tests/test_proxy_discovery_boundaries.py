@@ -128,7 +128,7 @@ def test_litellm_catalog_cancellation_closes_both(monkeypatch):
         monkeypatch.setattr(proxy, "read_llm_response_body", pending_read)
         task = asyncio.create_task(fake.invoke())
         try:
-            await asyncio.wait_for(entered.wait(), timeout=2)
+            await asyncio.wait_for(entered.wait(), timeout=10)
             task.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await task

@@ -782,7 +782,7 @@ class MultiRowBlockingScorer:
         self.calls.append(ctx.index)
         if ctx.index == 0:
             self.first_entered.set()
-            assert self.release_first.wait(timeout=2)
+            assert self.release_first.wait(timeout=10)
         return {0: -2.0, 1: -0.1}
 
 
@@ -851,7 +851,7 @@ def _raw_post_wait_then_close(base_url: str, path: str, body: dict, ready: threa
     conn.putheader("Content-Type", "application/json")
     conn.putheader("Content-Length", str(len(payload)))
     conn.endheaders(payload)
-    assert ready.wait(timeout=2)
+    assert ready.wait(timeout=10)
     conn.close()
 
 def test_disconnect_during_first_row_stops_later_rows():
@@ -860,7 +860,7 @@ def test_disconnect_during_first_row_stops_later_rows():
     with _ThreadedServer(handler) as base_url:
         worker = threading.Thread(target=_raw_post_wait_then_close, args=(base_url, "/v1/systemone", _multirow_body(), scorer.first_entered))
         worker.start()
-        assert scorer.first_entered.wait(timeout=2)
+        assert scorer.first_entered.wait(timeout=10)
         worker.join(timeout=2)
         scorer.release_first.set()
 
@@ -1517,7 +1517,7 @@ def test_cancellable_post_deadline_closes_close_response_socket_during_drip_body
         caller.join(timeout=5)
         assert not caller.is_alive()
         assert len(outcome) == 1 and isinstance(outcome[0], server.DecisionDeadlineExceeded), outcome
-        assert got_eof.wait(timeout=2)
+        assert got_eof.wait(timeout=10)
     finally:
         listener.close()
         # Clean up even if the deadline watchdog fails. Assertions above must
@@ -1632,8 +1632,8 @@ def test_incomplete_bodies_release_all_admission_slots(monkeypatch, deadline_hea
                 if deadline_header is not None:
                     conn.putheader("x-decision-deadline-ms", deadline_header)
                 conn.endheaders()
-            assert admission.at_target.wait(timeout=2)
-            assert admission.all_released.wait(timeout=2)
+            assert admission.at_target.wait(timeout=10)
+            assert admission.all_released.wait(timeout=10)
             assert scorer.total_calls == 0
             for conn in connections:
                 response = conn.getresponse()

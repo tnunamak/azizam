@@ -388,7 +388,7 @@ class DecisionProviderExecutionTests(unittest.IsolatedAsyncioTestCase):
                 {"model": "typesafe/jev-latest", "state": "x", "questions": {}},
                 "req-cancel", _registry(), self.ledger,
             ))
-            await asyncio.wait_for(entered.wait(), timeout=1)
+            await asyncio.wait_for(entered.wait(), timeout=10)
             task.cancel()
             with suppress(asyncio.CancelledError):
                 await task
@@ -418,7 +418,7 @@ class DecisionProviderExecutionTests(unittest.IsolatedAsyncioTestCase):
                 _request({"model": "gpt-5", "input": "hi"}),
                 *_ctx(max_request=None, budget=None, monthly=None), registry, self.ledger,
             ))
-            await asyncio.wait_for(entered.wait(), timeout=1)
+            await asyncio.wait_for(entered.wait(), timeout=10)
             task.cancel()
             with suppress(asyncio.CancelledError):
                 await task

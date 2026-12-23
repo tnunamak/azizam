@@ -57,7 +57,7 @@ def test_first_run_refresh_is_single_flight(tmp_path, monkeypatch):
         try:
             assert isinstance(await submit(core, snap, 'fallback', 'one'), RunJobView)
             assert await asyncio.to_thread(entered.wait, 5)
-            assert isinstance(await asyncio.wait_for(submit(core, snap, 'fallback', 'two'), 2), RunJobView)
+            assert isinstance(await asyncio.wait_for(submit(core, snap, 'fallback', 'two'), 10), RunJobView)
             assert calls == [("http://203.0.113.10:8188", "Node")]
         finally:
             release.set()

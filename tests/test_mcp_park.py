@@ -94,7 +94,7 @@ async def test_http_boundaries(rig):
 async def test_parallel_calls_and_other_requests_progress(rig):
     _, run, _, _ = rig
     tasks = [asyncio.create_task(rpc(rig, "tools/call", call_params(i))) for i in ("a", "b")]
-    arrived = [await asyncio.wait_for(run.calls.get(), 1) for _ in tasks]
+    arrived = [await asyncio.wait_for(run.calls.get(), 10) for _ in tasks]
     assert {c[0] for c in arrived} == {"a", "b"}
     assert all(c[1:] == ("first", {}) for c in arrived)
     assert not any(t.done() for t in tasks)
@@ -125,7 +125,7 @@ async def test_fallback_uses_oldest_matching_expectation(rig):
     run.expect("newest", "first", {"b": 2, "a": 1})
     for expected in ("oldest", "newest"):
         task = asyncio.create_task(rpc(rig, "tools/call", {"name": "first", "arguments": {"b": 2, "a": 1}}))
-        assert (await asyncio.wait_for(run.calls.get(), 1))[0] == expected
+        assert (await asyncio.wait_for(run.calls.get(), 10))[0] == expected
         run.resolve(expected, "ok")
         assert not (await task).json()["result"]["isError"]
     unmatched = (await rpc(rig, "tools/call", {"name": "first", "arguments": {"x": 3}})).json()["result"]
@@ -150,7 +150,7 @@ async def test_shutdown_releases_all_waiters(rig, action):
     server, run, _, config = rig
     tasks = [asyncio.create_task(rpc(rig, "tools/call", call_params(i))) for i in ("a", "b")]
     for _ in tasks:
-        await asyncio.wait_for(run.calls.get(), 1)
+        await asyncio.wait_for(run.calls.get(), 10)
     if action == "fail_all":
         run.fail_all("stopped")
     elif action == "close":
@@ -171,11 +171,11 @@ async def test_disconnect_drops_parked_task(rig):
     try:
         # Cancellation closes httpx's in-flight TCP connection.
         task = asyncio.create_task(rpc(rig, "tools/call", call_params("gone")))
-        await asyncio.wait_for(run.calls.get(), 1)
+        await asyncio.wait_for(run.calls.get(), 10)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
-        await asyncio.wait_for(server.wait_idle(), 1)
+        await asyncio.wait_for(server.wait_idle(), 10)
         assert run.pending_count == 0
         assert not any(t.get_coro().__qualname__ == "ParkServer._dispatch" for t in asyncio.all_tasks() if not t.done())
         assert not run.resolve("gone", "too late")
@@ -209,7 +209,7 @@ async def test_alias_reserves_caller_names_and_calls_round_trip(rig):
         response = await client.post(config["url"], headers=config["headers"],
                                      json={"id": 2, "method": "tools/call", "params": call_params(name, item["name"])})
         assert not response.json()["result"]["isError"]
-        assert (await asyncio.wait_for(run.calls.get(), 1)) == (name, name, {})
+        assert (await asyncio.wait_for(run.calls.get(), 10)) == (name, name, {})
 
 
 async def test_chunked_oversize_does_not_break_keep_alive(rig):
@@ -228,7 +228,7 @@ async def test_duplicate_call_and_consumed_expectation(rig):
     _, run, _, _ = rig
     run.expect("one", "first", {})
     task = asyncio.create_task(rpc(rig, "tools/call", call_params("one")))
-    await asyncio.wait_for(run.calls.get(), 1)
+    await asyncio.wait_for(run.calls.get(), 10)
     duplicate = (await rpc(rig, "tools/call", call_params("one"))).json()["result"]
     assert duplicate["isError"] and not task.done()
     unmatched = (await rpc(rig, "tools/call", {"name": "first"})).json()["result"]

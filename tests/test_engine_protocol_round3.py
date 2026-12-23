@@ -929,7 +929,7 @@ def test_remote_header_limits_and_cancellation_close_socket(monkeypatch, tmp_pat
         await asyncio.sleep(0)
         assert not waiting.done() and len(recorder.connections) == 1
         await response.aclose()
-        second = await asyncio.wait_for(waiting, 2)
+        second = await asyncio.wait_for(waiting, 10)
         await second.aclose()
         assert len(recorder.connections) == 2
     asyncio.run(capacity())

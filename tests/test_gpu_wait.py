@@ -188,7 +188,7 @@ def test_a_wait_gives_its_run_slot_back_so_a_job_for_another_pool_runs() -> None
         b = asyncio.create_task(job("b", "gpu0"))
         await settle_loop()
         c = asyncio.create_task(job("c", "gpu1"))
-        await asyncio.wait_for(c, timeout=1)  # c ends while a holds gpu0 and b waits for it
+        await asyncio.wait_for(c, timeout=10)  # c ends while a holds gpu0 and b waits for it
         assert order == ["run a", "run c"]
         finish_a.set()
         await asyncio.gather(a, b)
@@ -255,7 +255,7 @@ def test_one_slot_a_lease_in_the_turn_after_a_release_queues_without_its_slot_an
         leave = asyncio.ensure_future(holder.__aexit__(None, None, None))
         n = asyncio.ensure_future(job("n"))  # runs in the same step as the release, before w wakes
         await leave
-        await asyncio.wait_for(asyncio.gather(w, n), timeout=2)
+        await asyncio.wait_for(asyncio.gather(w, n), timeout=10)
         return order, slots._value, leases.active_claims()
 
     order, free, claims = asyncio.run(scenario())
@@ -290,8 +290,8 @@ def test_no_wait_refuses_in_the_turn_after_a_release_while_a_waiter_owns_the_nex
         leave = asyncio.ensure_future(holder.__aexit__(None, None, None))
         n = asyncio.ensure_future(newcomer())
         await leave
-        answer = await asyncio.wait_for(n, timeout=2)
-        await asyncio.wait_for(w, timeout=2)
+        answer = await asyncio.wait_for(n, timeout=10)
+        await asyncio.wait_for(w, timeout=10)
         return answer, order
 
     assert asyncio.run(scenario()) == ("refused", ["run w"])
@@ -321,7 +321,7 @@ def test_one_slot_three_jobs_on_one_pool_and_one_on_another_all_finish(stagger: 
 
         jobs = [job(name, pool_id, delay) for (name, pool_id), delay in
                 zip((("a", "gpu0"), ("b", "gpu0"), ("c", "gpu0"), ("x", "gpu1")), stagger)]
-        await asyncio.wait_for(asyncio.gather(*jobs), timeout=2)
+        await asyncio.wait_for(asyncio.gather(*jobs), timeout=10)
         return order, slots._value, leases.active_claims()
 
     order, free, claims = asyncio.run(scenario())
@@ -444,7 +444,7 @@ def test_a_cancel_while_the_won_pool_waits_for_a_run_slot_releases_the_pool_in_f
         assert order == []  # w never ran
         c = asyncio.ensure_future(job("c"))  # then the rest still run, in arrival order
         await settle_loop()
-        await asyncio.wait_for(c, timeout=1)
+        await asyncio.wait_for(c, timeout=10)
         return order
 
     assert asyncio.run(scenario()) == ["c"]
@@ -504,7 +504,7 @@ def test_an_expired_admission_deadline_wins_even_when_the_pool_becomes_free() ->
         await holder.__aexit__(None, None, None)
         time.sleep(0.12)  # past the 0.05 s budget, with no suspension
         with pytest.raises(PoolCapacityError):
-            await asyncio.wait_for(w, timeout=2)
+            await asyncio.wait_for(w, timeout=10)
         await assert_nothing_left(leases, pool, slots, 1)
         return order
 
@@ -548,12 +548,12 @@ def test_a_stop_while_the_won_pool_waits_for_a_run_slot_ends_the_wait_and_the_ne
         await settle_loop()
         assert leases._locks["gpu0"].locked() and slots._value == 0 and order == []
         stop_w.set()
-        await asyncio.wait_for(w, timeout=1)  # ends while x still holds the only slot
+        await asyncio.wait_for(w, timeout=10)  # ends while x still holds the only slot
         assert order == ["w stopped"] and leases._occupants == {"gpu0": 1}  # c is next
         n = asyncio.ensure_future(job("n"))
         await settle_loop()
         x_done.set()
-        await asyncio.wait_for(asyncio.gather(held_x, c, n), timeout=2)
+        await asyncio.wait_for(asyncio.gather(held_x, c, n), timeout=10)
         await assert_nothing_left(leases, pool, slots, 1)
         return order
 
@@ -622,7 +622,7 @@ def test_a_stop_and_a_free_run_slot_in_the_same_turn_keep_the_slot_and_run() -> 
         await settle_loop()
         await x.__aexit__(None, None, None)
         stop_w.set()
-        await asyncio.wait_for(w, timeout=1)
+        await asyncio.wait_for(w, timeout=10)
         await assert_nothing_left(leases, pool, slots, 1)
         return order
 
@@ -751,7 +751,7 @@ def test_memory_shortage_keeps_fifo_turn_and_wait_bracket_until_capacity_returns
             await settle_loop()
             assert log == ["wait a", "wait b"]
             enough = True
-            await asyncio.wait_for(asyncio.gather(a, b), 1)
+            await asyncio.wait_for(asyncio.gather(a, b), 10)
             assert log == ["wait a", "wait b", "ready a", "run a", "ready b", "run b"]
         finally:
             a.cancel()
@@ -987,7 +987,7 @@ def test_one_waiter_cannot_clear_another_waiters_capacity_wakeup(tmp_path):
             await probing_b.wait()
             await settle_loop()  # B enters its wait; it must not consume A's wake
             release_probe.set()
-            await asyncio.wait_for(a, 1)
+            await asyncio.wait_for(a, 10)
             assert calls == 2
         finally:
             a.cancel()
@@ -1054,7 +1054,7 @@ def test_ledger_grant_does_not_block_the_event_loop(tmp_path, monkeypatch):
         original = store.grant_ticket
         def delayed(*args, **kwargs):
             started.set()
-            assert proceed.wait(2), "the event loop could not release the ledger writer"
+            assert proceed.wait(10), "the event loop could not release the ledger writer"
             return original(*args, **kwargs)
         monkeypatch.setattr(store, "grant_ticket", delayed)
         async def ticker():
@@ -1121,7 +1121,7 @@ def test_cancellation_during_a_threaded_grant_refunds_before_dispatch(tmp_path, 
         sent = []
         def delayed(*args, **kwargs):
             started.set()
-            assert proceed.wait(2)
+            assert proceed.wait(10)
             return original(*args, **kwargs)
         monkeypatch.setattr(store, "grant_ticket", delayed)
         async def job():

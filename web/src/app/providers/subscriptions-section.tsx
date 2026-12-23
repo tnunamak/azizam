@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { CopyField } from "@/components/product/copy-field";
+import { CopyButton } from "@/components/ui/copy-button";
 import { Fragment, useEffect, useId, useState } from "react";
 import { useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -327,30 +327,39 @@ export function SubscriptionDetails({
           </p>
         </div>
       )}
+      {pins.size > 0 && (
+        <p className="text-muted-foreground">Use the pinned name to send requests only through this subscription, never through another connection or paid key.</p>
+      )}
       {slugs.length > 0 && (
-        <ul id={modelsId} className="space-y-2" aria-label={`Models of ${subscriptionLabel(sub)}`}>
+        <ul id={modelsId} className="min-w-0 divide-y" aria-label={`Models of ${subscriptionLabel(sub)}`}>
           {slugs.map((slug) => (
-            <li key={slug} hidden={canCollapse && !showAllModels && !firstModels.has(slug)} className="space-y-1">
-              <p>
-                <span className="text-foreground">{slug}</span>
-                {efforts.get(slug)?.length ? ` · ${efforts.get(slug)!.join(" · ")}` : ""}
-              </p>
+            <li key={slug} hidden={canCollapse && !showAllModels && !firstModels.has(slug)} className="min-w-0 space-y-1 py-2">
+              <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+                <div className="min-w-0 basis-full sm:flex-1">
+                  <p className="text-foreground font-mono break-all">{slug}</p>
+                  {!!efforts.get(slug)?.length && (
+                    <p className="text-muted-foreground break-words">Reasoning: {efforts.get(slug)!.join(", ")}</p>
+                  )}
+                </div>
+                {pins.has(slug) && (
+                  <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1 sm:justify-end">
+                    <span className="min-w-0 flex-1 font-mono wrap-anywhere select-all sm:text-right">
+                      {pins.get(slug)!.split("/").map((part, index) => <Fragment key={index}>{index > 0 && <>/<wbr /></>}{part}</Fragment>)}
+                    </span>
+                    <CopyButton variant="ghost" className="shrink-0" value={pins.get(slug)!}
+                      aria-label={`Copy the pinned name for ${slug}`} />
+                  </div>
+                )}
+                {showRouteEditor && sub.routes?.find((route) => route.logical_model === slug) && (() => {
+                  const route = sub.routes!.find((item) => item.logical_model === slug)!;
+                  return <RouteOrderEditor serviceId={route.service_id} modelId={route.model_id} compact />;
+                })()}
+              </div>
               {hasLevelWarning(slug) ? (
-                <p className="text-muted-foreground">
+                <p className="text-muted-foreground break-words">
                   Uses {knownEfforts.get(slug)![0]}: this model has no level at or below {sub.top_effort}.
                 </p>
               ) : null}
-              {pins.has(slug) && (
-                <CopyField
-                  label={`Pinned name for ${slug}`}
-                  value={pins.get(slug)!}
-                  buttonLabel={`Copy the pinned name for ${slug}`}
-                />
-              )}
-              {showRouteEditor && sub.routes?.find((route) => route.logical_model === slug) && (() => {
-                const route = sub.routes!.find((item) => item.logical_model === slug)!;
-                return <RouteOrderEditor serviceId={route.service_id} modelId={route.model_id} />;
-              })()}
               {!shared && chains.has(slug) && steps(`Steps for ${slug}`, routeChainLines(chains.get(slug)!, subscriptions))}
             </li>
           ))}
@@ -373,9 +382,6 @@ export function SubscriptionDetails({
           person&apos;s or the app&apos;s access plan leaves out.
           {fallback ? " If a paid key ends up first for someone, it is used directly, not as a fallback." : ""}
         </p>
-      )}
-      {pins.size > 0 && (
-        <p className="text-muted-foreground">Use the pinned name to send requests only through this subscription, never through another connection or paid key.</p>
       )}
       </section>
     </div>

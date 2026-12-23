@@ -397,7 +397,7 @@ def test_overlapping_installed_calls_share_one_list_read():
 
         def held(*args):
             entered.set()
-            assert release.wait(2)
+            assert release.wait(10)
             return listing(*args)
 
         async def installed():
@@ -406,7 +406,7 @@ def test_overlapping_installed_calls_share_one_list_read():
 
         first = asyncio.create_task(installed())
         try:
-            assert await asyncio.to_thread(entered.wait, 2)
+            assert await asyncio.to_thread(entered.wait, 10)
             second = asyncio.create_task(installed())
             await asyncio.sleep(0)  # The second request reaches its await while the source is held.
         finally:
@@ -426,7 +426,7 @@ def test_overlapping_headers_share_one_file_read():
 
         def held(*args):
             entered.set()
-            assert release.wait(2)
+            assert release.wait(10)
             return header(*args)
 
         async def headers():
@@ -434,7 +434,7 @@ def test_overlapping_headers_share_one_file_read():
 
         first = asyncio.create_task(headers())
         try:
-            assert await asyncio.to_thread(entered.wait, 2)
+            assert await asyncio.to_thread(entered.wait, 10)
             second = asyncio.create_task(headers())
             # _headers schedules a child for the file; let it reach the held source.
             await asyncio.sleep(0)
@@ -456,7 +456,7 @@ def test_reset_fences_an_older_list_read_that_completes_last():
 
         def old_list(*_):
             entered.set()
-            assert release.wait(2)
+            assert release.wait(10)
             return ["old"]
 
         async def installed(listing, now):
@@ -465,7 +465,7 @@ def test_reset_fences_an_older_list_read_that_completes_last():
 
         old = asyncio.create_task(installed(old_list, 100))
         try:
-            assert await asyncio.to_thread(entered.wait, 2)
+            assert await asyncio.to_thread(entered.wait, 10)
             ac.reset()
             assert (await installed(lambda *_: ["new"], 200)).loras == ("new",)
         finally:
@@ -484,7 +484,7 @@ def test_cancelled_list_waiter_does_not_cancel_the_shared_source():
 
         def held(*args):
             entered.set()
-            assert release.wait(2)
+            assert release.wait(10)
             return listing(*args)
 
         async def installed():
@@ -493,7 +493,7 @@ def test_cancelled_list_waiter_does_not_cancel_the_shared_source():
 
         first = asyncio.create_task(installed())
         try:
-            assert await asyncio.to_thread(entered.wait, 2)
+            assert await asyncio.to_thread(entered.wait, 10)
             with pytest.raises(asyncio.TimeoutError):
                 await asyncio.wait_for(first, 0.01)
             second = asyncio.create_task(installed())

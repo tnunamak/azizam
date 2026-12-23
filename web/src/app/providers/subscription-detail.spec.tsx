@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { adminFetch } from "@/lib/api";
 import { SubscriptionsSection } from "./subscriptions-section";
@@ -91,7 +91,14 @@ it("puts models beyond the first five behind the button when every model has a r
     kind: "fixture", status: "connected", models,
     routes: models.map((id) => ({ id: `fixture/${id}`, logical_model: id, service_id: "fixture", model_id: id })),
   }} subscriptions={[]} showRouteEditor />);
-  expect(screen.getByRole("button", { name: "Route order for model-5" })).toBeVisible();
+  const routeButton = screen.getByRole("button", { name: "Route order for model-5" });
+  expect(routeButton).toBeVisible();
+  expect(routeButton).toHaveTextContent(/^Route order$/);
+  const row = within(routeButton.closest("li")!);
+  expect(row.getByText("model-5")).toBeVisible();
+  expect(row.getByText("fixture/model-5")).toBeVisible();
+  expect(row.getByRole("button", { name: "Copy the pinned name for model-5" })).toBeVisible();
+  expect(row.queryByRole("textbox")).toBeNull();
   expect(screen.queryByRole("button", { name: "Route order for model-7" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Show all 7 models" }));
   expect(screen.getByRole("button", { name: "Route order for model-7" })).toBeVisible();

@@ -463,7 +463,7 @@ TOOLS: list[dict[str, Any]] = [
             "type": "object",
             "properties": {
                 "target": {"type": "string", "description": "Workflow id, short id, alias, or an operation target. Returns its typed inputs."},
-                "query": {"type": "string", "description": "Case-insensitive filter on id, alias, intent and description."},
+                "query": {"type": "string", "description": "Words to look for in id, alias, intent and description, in any order."},
                 "intent": {"type": "string", "description": "Filter by intent, e.g. image.generate, video.generate, audio.generate."},
             },
             "additionalProperties": False,
@@ -1072,34 +1072,38 @@ class Tools:
             if kind == "declared":
                 return self._declared_detail(entry)
             return self._describe(entry)
-        query = str(args.get("query") or "").lower()
+        words = set(str(args.get("query") or "").lower().split())
         intent = str(args.get("intent") or "")
-        rows = []
+        found: list[tuple[str, str, dict[str, Any]]] = []  # the text a query searches, the intent it filters by, the row
         entries = self._catalog()
         health = await self._availability([entry["id"] for entry in entries])
         for entry in entries:
             hay = " ".join([entry["id"], entry.get("description") or "", entry["intent"], *(entry.get("aliases") or [])]).lower()
-            if query and query not in hay or intent and entry["intent"] != intent:
-                continue
-            rows.append({
+            found.append((hay, entry["intent"], {
                 "target": entry["short_id"], "intent": entry["intent"], "aliases": entry.get("aliases") or [],
                 "description": (entry.get("description") or "")[:160],
                 "typical_seconds": entry.get("typical_seconds"), "mode": self._mode_for(entry, "auto"),
                 "availability": health.get(entry["id"]),
                 "status": entry.get("status") or "current", "superseded_by": entry.get("superseded_by"),
-            })
+            }))
         for descriptor in self.registry.targets:
-            if query and query not in self._target_haystack(descriptor):
-                continue
-            if intent and (not descriptor.filter_by_intent or intent != descriptor.intent):
-                continue
-            rows.append({"target": descriptor.target, "intent": descriptor.intent,
-                         "aliases": self._operation_names(descriptor), "description": descriptor.summary,
-                         "typical_seconds": None, "mode": descriptor.mode})
+            filters_as = descriptor.intent if descriptor.filter_by_intent else ""
+            found.append((self._target_haystack(descriptor), filters_as, {
+                "target": descriptor.target, "intent": descriptor.intent,
+                "aliases": self._operation_names(descriptor), "description": descriptor.summary,
+                "typical_seconds": None, "mode": descriptor.mode}))
         for job in self._declared():
             row = self._declared_row(job)
-            if (not query or query in f"{row['target']} {row['description']}".lower()) and (not intent or intent == row["intent"]):
-                rows.append(row)
+            found.append((f"{row['target']} {row['description']}".lower(), row["intent"], row))
+        in_intent = [(hay, row) for hay, filters_as, row in found if not intent or intent == filters_as]
+        rows = [row for hay, row in in_intent if all(word in hay for word in words)]
+        note = ""
+        if found and not in_intent:
+            note = f"No entry has the intent {intent!r}. Intents: {', '.join(sorted({f for _, f, _ in found if f}))}."
+        elif in_intent and not rows:
+            rows = _closest(in_intent, words)
+            note = ("Nothing matches every word of the query; these match the most." if rows
+                    else "Nothing matches the query. Leave it out to list everything.")
         # An agent asks "what should I use": everything to choose today comes before the workflows it replaced.
         rows.sort(key=lambda row: row.get("status") == "superseded")
         reply: dict[str, Any] = {"workflows": rows, "hint": (
@@ -1107,6 +1111,8 @@ class Tools:
             "Speech and transcription also run over the OpenAI-shaped routes. "
             "GET /health at the gateway root is the public health route."
         )}
+        if note:
+            reply["note"] = note
         if self.deps.problem_report is not None:
             reply["report_problem"] = HOW_TO_REPORT
         return reply
@@ -1506,6 +1512,14 @@ async def _history_tool(deps: McpDeps, request: Request, auth: Any, name: str, a
 
 def _tool_argument_error(message: str, version: str) -> dict[str, Any]:
     return tool_result({"status": "error", "error": message}, is_error=True, version=version)
+
+
+def _closest(searchable: list[tuple[str, dict[str, Any]]], words: set[str]) -> list[dict[str, Any]]:
+    """The rows that match the most words of a search; none when no word matches."""
+    # A word of one or two letters ("a", "to") is in nearly every description and says nothing about a match.
+    scored = [(sum(word in hay for word in words if len(word) > 2), row) for hay, row in searchable]
+    best = max(score for score, _row in scored)
+    return [row for score, row in scored if best and score == best]
 
 
 def _with_report_hint(deps: McpDeps, request: Request, auth: Any, tool: str, args: Mapping[str, Any],

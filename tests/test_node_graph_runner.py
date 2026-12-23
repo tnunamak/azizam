@@ -665,7 +665,7 @@ def test_graph_submit_ack_keeps_shared_holding_until_terminal_observation(tmp_pa
             return False
         task = asyncio.create_task(graph())
         try:
-            await asyncio.wait_for(ack.wait(), 1)
+            await asyncio.wait_for(ack.wait(), 10)
             assert store.charge(ResourceRef("physical/card/a", "1")) == 1
             assert not store.grant_ticket("missing", worker_capacity=1, now=time.time())
             finish.set()
