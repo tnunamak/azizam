@@ -500,6 +500,8 @@ class RouteReceipt:
             self.requested_model = attempt.name
             self.fallback_reasons.extend(attempt.reasons)
             self.metadata["model_step"] = {"number": attempt.number, "of": attempt.steps, "model": attempt.model}
+            if not self.parent_request_id:
+                model_fallbacks.note_opened(self.request_id)
         self._note_frontend_loss()
         if self.source_kind is not None:
             return

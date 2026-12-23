@@ -25,12 +25,14 @@ from typing import Any
 from starlette.requests import Request
 from starlette.responses import Response, StreamingResponse
 
+from gateway import receipt_store
 from gateway.model_routes import carries_route_state
 from gateway.stable_aliases import ModelStep
 
 # Carries ``Attempt`` over the gateway's own hop from Messages, Ollama or Responses to chat. Read only on that hop.
 ATTEMPT_HEADER = "x-azizam-fallback-attempt"
 MODEL_HEADER, FALLBACK_HEADER = "x-azizam-model", "x-azizam-fallback"
+_REQUEST_ID_HEADER = "x-azizam-request-id"
 # How long the start of a stream may be held to see whether an error follows it.
 HOLD_SECONDS = 20.0
 _HOLD_BYTES = 256 * 1024
@@ -70,10 +72,18 @@ class Attempt:
 
 
 _attempt: ContextVar[Attempt | None] = ContextVar("model_fallback_attempt", default=None)
+# The caller's requests that the running step has opened a receipt for.
+_opened: ContextVar[list[str] | None] = ContextVar("model_fallback_opened", default=None)
 
 
 def current() -> Attempt | None:
     return _attempt.get()
+
+
+def note_opened(request_id: str) -> None:
+    opened = _opened.get()
+    if opened is not None:
+        opened.append(request_id)
 
 
 def is_backup() -> bool:
@@ -293,6 +303,22 @@ async def _drop(response: Response) -> None:
                 _LOG.warning("a model's unused answer could not be freed", exc_info=True)
 
 
+def _request_ids(response: Response, opened: Sequence[str]) -> list[str]:
+    """The request a step was: the receipt it opened here, or the one its answer names after the gateway's own hop."""
+    named = response.headers.get(_REQUEST_ID_HEADER)
+    return list(opened) or ([named] if named else [])
+
+
+async def _file_tries(tries: Sequence[str], answer: Sequence[str]) -> None:
+    """Keep the tries that did not answer with the request that did, so one question counts as one request."""
+    if not tries or not answer:
+        return
+    try:
+        await asyncio.to_thread(receipt_store.file_under, tries, answer[0])
+    except Exception:  # noqa: BLE001 - the caller has an answer; how it is listed must not take that away
+        _LOG.warning("the tries before an answer could not be filed with it", exc_info=True)
+
+
 async def _read_error(response: Response) -> Response:
     """A refusal with its whole body in memory, so its code can be read and it can be sent later."""
     if not isinstance(response, StreamingResponse):
@@ -422,6 +448,7 @@ async def answer(request: Request, body: Mapping[str, Any], steps: Sequence[Mode
     order, mid_turn = PLACES.order(place, body, steps, free)
     trail = _Trail(steps, order)
     failed: list[tuple[int, Response, _StreamFailure]] = []
+    asked: dict[Response, list[str]] = {}
     served: Response | None = None
     try:
         for number in order:
@@ -432,6 +459,8 @@ async def answer(request: Request, body: Mapping[str, Any], steps: Sequence[Mode
                     trail.add(number, "plan_use_limit")
                     continue
             token = _attempt.set(Attempt(name, step.model, number, len(steps), step.reasoning_effort, trail.full()))
+            opened: list[str] = []
+            listening = _opened.set(opened)
             try:
                 attempt = _step_request(request, step_body(body, step, responses=responses))
                 response = await handler(attempt)
@@ -443,7 +472,9 @@ async def answer(request: Request, body: Mapping[str, Any], steps: Sequence[Mode
                 elif isinstance(response, StreamingResponse) and not bound:
                     response, failure = await _started(response)
             finally:
+                _opened.reset(listening)
                 _attempt.reset(token)
+            asked[response] = _request_ids(response, opened)
             # After a model that knew the conversation, a refusal of the first model is about that model, not the request.
             if failure is None or bound or not moves_on(failure.status, failure.code, first=number == 1 == order[0]):
                 served = response
@@ -469,6 +500,8 @@ async def answer(request: Request, body: Mapping[str, Any], steps: Sequence[Mode
         for _, response, _ in failed:
             if response is not served:
                 await _drop(response)
+        if served in asked:
+            await _file_tries([item for response, ids in asked.items() if response is not served for item in ids], asked[served])
     if served is None:
         return refuse(429, "plan_use_limit", "Every model behind this name has used the share of its plan its owner allows.")
     if trail:

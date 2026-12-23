@@ -73,6 +73,8 @@ def router(fake_upstreams: FakeUpstreams, monkeypatch, tmp_path):  # noqa: F811
     rows = []
     monkeypatch.setattr(receipt_store, "finalize", lambda row: rows.append(row.to_dict()))
     fake.receipts = rows
+    fake.filed = []
+    monkeypatch.setattr(receipt_store, "file_under", lambda ids, answer: fake.filed.append((ids, answer)))
     with section_published("model_aliases", ALIASES):
         yield fake
 
@@ -98,6 +100,8 @@ def test_the_second_model_answers_when_the_first_is_down(router, path, stream):
     assert router.asked[1]["reasoning_effort"] == "high" and router.asked[0].get("reasoning_effort") != "high"
     assert {row["requested_model"] for row in router.receipts} == {"assistant"}
     assert router.receipts[-1]["metadata"]["model_step"] == {"number": 2, "of": 2, "model": "model-b"}
+    steps = {row["request_id"]: row["metadata"]["model_step"]["number"] for row in router.receipts}
+    assert [([steps[item] for item in ids], steps[answer]) for ids, answer in router.filed] == [([1], 2)]
 
 
 @pytest.mark.parametrize("path", [path for path in ROUTES if "completions" not in path or "chat" in path])
