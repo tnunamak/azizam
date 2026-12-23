@@ -396,15 +396,25 @@ class AdminSQLiteStore:
         raise PermissionError("Only the owner can do this for an App that someone else answers for.")
 
     @staticmethod
-    def _require_accountable_person(actor: AdminContext, accountable_user_id: str) -> None:
+    def _require_accountable_person(actor: AdminContext, app: Mapping[str, Any]) -> None:
         """Only the App's accountable person adds a key or a trusted address (owner visibility §3.5).
 
         The owner role is not enough: it runs plans and disables Apps, but a binding is a credential
         the person must issue for themselves. A control-plane key is not a person, so it adds none.
         """
+        accountable_user_id = str(app.get("owner_user_id") or "")
         if actor.actor_kind == "user" and accountable_user_id and actor.audit_actor_id == accountable_user_id:
             return
-        raise NotYourApp("Only the person this App answers for can add a key or a trusted address to it.")
+        # An agent reads this: say which key can do it and where the person does it by hand.
+        page = f"/apps/?app={app.get('id')}"
+        if actor.actor_kind != "user":
+            raise NotYourApp(
+                "An automation key belongs to no person, so it cannot add a key or a trusted address to an App. "
+                "Use a management key of the person this App answers for, which they make on the Account page, "
+                f"or ask them to add it on the App's page: {page}")
+        raise NotYourApp(
+            "Only the person this App answers for can add a key or a trusted address to it, "
+            f"with their own management key or on the App's page: {page}")
 
     def create_app(
         self, *, data: Mapping[str, Any], actor: AdminContext
@@ -672,7 +682,7 @@ class AdminSQLiteStore:
         app = admin_store.get_app(app_id, path=self.path)
         if app is None:
             return None
-        self._require_accountable_person(actor, str(app.get("owner_user_id") or ""))
+        self._require_accountable_person(actor, app)
         try:
             address = trusted_addresses.normalize_entry(data.get("address"))
             record = admin_store.add_trusted_address(
@@ -730,7 +740,7 @@ class AdminSQLiteStore:
         app = admin_store.get_app(app_id, path=self.path)
         if app is None:
             raise ValueError(f"app {app_id!r} not found")
-        self._require_accountable_person(actor, str(app.get("owner_user_id") or ""))
+        self._require_accountable_person(actor, app)
         api_key = generate_app_api_key()
         record = admin_store.create_credential_hash(
             subject_kind="app",
