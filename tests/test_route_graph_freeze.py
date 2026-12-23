@@ -235,7 +235,9 @@ def test_the_openapi_document_is_unchanged(monkeypatch) -> None:
         # scheme; no operation that was there moved. Before, 499dbfc7ca177616426a37e4c782578155b6286384ddfa49b96466c67a25424e.
         # Re-captured 2026-12-22: three operations are new on /admin/api/apps/{app_id}/signed-names; nothing else moved.
         # Before, 8d4b31ce24d055cf533eb33d622134bdc6956d40924c577581a2b7138e476eb4.
-        assert route_graph.openapi_digest(proxy.app) == "89d4e584df997be53505d464ceb72e0dc3b5a116373281c7717d107a99be84ef"
+        # Re-captured 2026-12-23: GET /admin/api/activity/backup-models is new; nothing else moved.
+        # Before, 89d4e584df997be53505d464ceb72e0dc3b5a116373281c7717d107a99be84ef.
+        assert route_graph.openapi_digest(proxy.app) == "313fe15415bb7094185957f5956ef064aa57a386b9e76cb5a2b8dbf0cb9d7fda"
     # Re-captured 2026-12-11: the frozen digest moved from a8de91f3... to 1c0ca46d... in commit 37c671b1f, which changed the
     # Ideogram 4.6 width and height help text that this document publishes. The reduced-set assertion above is unchanged.
     # Re-captured 2026-12-11: the frozen digest moved from 1c0ca46d... to 73202a89... in commit 491cbcb82, which makes the
@@ -251,5 +253,6 @@ def test_the_openapi_document_is_unchanged(monkeypatch) -> None:
     # fixture already held them), then to 0bd2e66a... because GET /gateway/v1/receipts gains the input_kind and model filters.
     # Re-captured 2026-12-22: 6f22e2a4... to 17c3c2b8... for the same two request history operations, then to cfd3fd29...
     # for the 58 /me/api operations above, then to 0085f285... for the three signed-names operations.
+    # Re-captured 2026-12-23: 0085f285... to ab3d907a... for GET /admin/api/activity/backup-models.
     proxy.app.openapi_schema = None
     assert route_graph.openapi_digest(proxy.app) == _frozen()["openapi_sha256"]
