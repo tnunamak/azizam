@@ -18,6 +18,7 @@ const options = {
     max_segment_seconds: 40,
     native_long_audio_offline: false,
     native_long_audio_streaming: false,
+    convert_to_wav: false,
   },
   policy: {
     sample_ids: ["sample"],
@@ -45,7 +46,7 @@ const options = {
   job: null,
   commands: { start: "curl owner start", configure: "curl owner configure" },
 };
-function mount(data: unknown = options) {
+function mount(data: unknown = options, locked = false) {
   request.mockImplementation(
     async (_path: string, init?: { method?: string }) =>
       init?.method ? {} : data,
@@ -55,7 +56,7 @@ function mount(data: unknown = options) {
   });
   render(
     <QueryClientProvider client={client}>
-      <LongAudioControls serviceId="speech" />
+      <LongAudioControls serviceId="speech" locked={locked} />
     </QueryClientProvider>,
   );
   return userEvent.setup();
@@ -103,6 +104,44 @@ describe("Long-audio operator controls", () => {
       native_long_audio_offline: true,
       native_long_audio_streaming: true,
     });
+  });
+
+  it.each([true, false])("shows the saved WAV conversion setting (%s)", async (convert_to_wav) => {
+    mount({ ...options, settings: { ...options.settings, convert_to_wav } });
+    const checkbox = await screen.findByRole("checkbox", { name: "Convert recordings to WAV first" });
+    if (convert_to_wav) expect(checkbox).toBeChecked();
+    else expect(checkbox).not.toBeChecked();
+    expect(checkbox).toHaveAccessibleDescription("For an engine that reads only WAV files. MP3, M4A, OGG and WebM recordings then work too.");
+  });
+
+  it("saves only the changed WAV conversion setting", async () => {
+    const user = mount();
+    await user.click(await screen.findByRole("checkbox", { name: "Convert recordings to WAV first" }));
+    await user.click(screen.getByRole("button", { name: "Save long-audio settings" }));
+    const writes = request.mock.calls.filter(([, init]) => init?.method);
+    expect(writes).toHaveLength(1);
+    expect(writes[0][0]).toBe("/admin/api/engines/speech/stt-settings");
+    expect(writes[0][1].method).toBe("PATCH");
+    expect(writes[0][1].headers).toEqual({ "If-Match": '"os-4"' });
+    expect(JSON.parse(writes[0][1].body)).toEqual({ convert_to_wav: true });
+  });
+
+  it("treats an older gateway's missing WAV setting as false when comparing changes", async () => {
+    const user = mount({ ...options, settings: { ...options.settings, convert_to_wav: undefined } });
+    const checkbox = await screen.findByRole("checkbox", { name: "Convert recordings to WAV first" });
+    const save = screen.getByRole("button", { name: "Save long-audio settings" });
+    expect(checkbox).not.toBeChecked();
+    expect(save).toBeDisabled();
+    await user.click(checkbox);
+    expect(save).toBeEnabled();
+    await user.click(checkbox);
+    expect(save).toBeDisabled();
+    expect(request.mock.calls.filter(([, init]) => init?.method)).toHaveLength(0);
+  });
+
+  it("disables the WAV conversion setting while locked", async () => {
+    mount(options, true);
+    expect(await screen.findByRole("checkbox", { name: "Convert recordings to WAV first" })).toBeDisabled();
   });
 
   it("starts measurement with manifest samples and exact-cut baseline, without saving", async () => {
