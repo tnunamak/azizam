@@ -637,13 +637,13 @@ function DailyChart({ days, models, requests }: { days: UsageDay[]; models: Usag
           <h2 className="text-heading font-semibold">By task</h2>
           {tasks.length ? (
             <>
-              <p className="text-muted-foreground text-meta">Request counts and recorded spend this month · share of this month’s requests</p>
+              <p className="text-muted-foreground text-meta">Request counts and recorded spend this month</p>
               <Table dense aria-label="By task">
                 <TableHeader>
                   <TableRow>
                     <TableHead scope="col" className="max-sm:px-2">Task</TableHead>
                     <TableHead scope="col" numeric className="max-sm:px-2">Requests</TableHead>
-                    <TableHead scope="col" numeric className="max-sm:px-2">Share of requests (%)</TableHead>
+                    <TableHead scope="col" numeric className="max-sm:hidden">Share of requests (%)</TableHead>
                     <TableHead scope="col" numeric className="max-sm:px-2">Spend (USD)</TableHead>
                   </TableRow>
                 </TableHeader>
@@ -652,7 +652,7 @@ function DailyChart({ days, models, requests }: { days: UsageDay[]; models: Usag
                     <TableRow key={task.capability} className="max-sm:h-(--row-phone-2)">
                       <TableCell rowName className="max-sm:px-2 max-sm:whitespace-normal">{capabilityLabels[task.capability]}</TableCell>
                       <TableCell numeric className="max-sm:px-2">{formatRequests(task.requests)}</TableCell>
-                      <TableCell numeric className="max-sm:px-2">{requests > 0 && task.requests !== null ? `${Math.round(task.requests / requests * 1000) / 10}%` : "Unknown"}</TableCell>
+                      <TableCell numeric className="max-sm:hidden">{requests > 0 && task.requests !== null ? `${Math.round(task.requests / requests * 1000) / 10}%` : "Unknown"}</TableCell>
                       <TableCell numeric className="max-sm:px-2 max-sm:whitespace-normal">
                         <CostCell
                           state={task.cost}
@@ -705,13 +705,14 @@ function AppTable({ rows, requests, onSelect }: {
           <TableBody>
             {(showAll ? rows : rows.slice(0, 5)).map((row) => (
               <TableRow key={row.id}>
-                <TableCell rowName className="w-full max-w-0 whitespace-normal break-words">
+                <TableCell className="w-full max-w-0 text-body font-medium">
+                  {/* The cell keeps the table's nowrap; the name wraps inside it. */}
                   {onSelect ? (
-                    <Button variant="link" className="h-auto min-h-8 max-w-full justify-start p-0 text-left whitespace-normal max-sm:min-h-11"
-                      aria-label={`Show only ${row.label}`} onClick={() => onSelect(row.id)}>
+                    <button type="button" aria-label={`Show only ${row.label}`} onClick={() => onSelect(row.id)}
+                      className="text-link focus-visible:outline-ring block min-h-6 w-full text-left whitespace-normal wrap-anywhere underline-offset-4 hover:underline focus-visible:outline-2 max-sm:min-h-11">
                       {row.label}
-                    </Button>
-                  ) : row.label}
+                    </button>
+                  ) : <span className="block whitespace-normal wrap-anywhere">{row.label}</span>}
                 </TableCell>
                 <TableCell numeric>{formatNumber(row.requests)}</TableCell>
                 <TableCell numeric>{row.failed === null ? "Unknown" : formatNumber(row.failed)}</TableCell>
