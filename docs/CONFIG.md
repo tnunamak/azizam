@@ -291,8 +291,9 @@ engine page shows which values came from there (`stt_chunking.from_bundled_defau
 | `native_long_audio_streaming` | `true` when the engine takes long streaming transcription audio whole. |
 
 An engine that reads only WAV declares `upload_format: wav16k` in its service record, beside `chunking`. The gateway then
-turns every upload (MP3, M4A, OGG, FLAC, WebM) into a 16 kHz mono WAV before it sends it. Left out, the file goes to the
-engine as it came. An entry written by hand under `model_aliases.transcriptions.engines` carries its own `upload_format`.
+turns every upload (MP3, M4A, OGG, FLAC, WebM) into a 16 kHz mono WAV before it sends it. Left out, or `as_sent`, the file goes to the
+engine as it came. The owner sets it on the engine's page ("Convert recordings to WAV first"). An entry written by hand
+under `model_aliases.transcriptions.engines` may state it too.
 
 The same block also declares what the engine does with a request option:
 

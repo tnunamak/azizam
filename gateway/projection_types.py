@@ -67,7 +67,7 @@ PROCESS = Obj("Process", {
 CONFIG_SCALAR_KEYS = (
     "request_protocol", "billing_mode",
     "probe_with_inference_connection", "port", "base_path", "path_prefix", "scheme", "protocol", "native_passthrough", "definition", "definition_version",
-    "timeout", "api_key_env", "api_key_ref", "credential_origin", "driver_credential_origin", "pin_loaded_model", "preset", "downstream_service", "model_policy_schema_version", "name", "enabled", "role",
+    "timeout", "upload_format", "api_key_env", "api_key_ref", "credential_origin", "driver_credential_origin", "pin_loaded_model", "preset", "downstream_service", "model_policy_schema_version", "name", "enabled", "role",
     "priority", "managed", "base_url_env", "api_base_env", "default_model", "activation_model", "model_id", "model",
     "execution_substrate", "paid_remote", "remote_provider", "preset_id", "provider_id", "provider_type", "cost_class",
     "cost_model", "litellm_model", "litellm_provider", "provider_adapter", "concurrency_limit", "id_param", "cost_path",

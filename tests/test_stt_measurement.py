@@ -134,6 +134,33 @@ def test_owner_settings_route_uses_real_store_cas_and_keeps_unnamed_config(setup
     assert owner.patch(path, headers={**csrf_for(owner), "If-Match": f'"os-{generation}"'}, json=body).status_code == 409
 
 
+def test_the_owner_says_an_engine_reads_only_wav_without_touching_the_cutting_settings(setup):
+    gw, owner, admin, runner, _ = setup
+    path = "/admin/api/engines/speech-test"
+    before = runner.record("speech-test")[0]["config"]
+
+    def save(client, body):
+        return client.patch(f"{path}/stt-settings", json=body, headers={
+            **csrf_for(client), "If-Match": f'"os-{runner.record("speech-test")[1]}"'})
+
+    def shown():
+        return owner.get(f"{path}/stt-measurements").json()["settings"]["convert_to_wav"]
+
+    assert shown() is False
+    assert save(admin, {"convert_to_wav": True}).status_code == 403
+    assert save(owner, {"convert_to_wav": "yes"}).status_code == 400
+
+    on = save(owner, {"convert_to_wav": True})
+    assert on.status_code == 200 and on.json()["settings"]["convert_to_wav"] is True, on.text
+    config = runner.record("speech-test")[0]["config"]
+    assert config["upload_format"] == "wav16k" and config["chunking"] == before["chunking"] and shown() is True
+
+    both = save(owner, {"convert_to_wav": False, "search_seconds": 1})  # one write for both kinds of setting
+    assert both.status_code == 200 and both.json()["settings"]["convert_to_wav"] is False, both.text
+    config = runner.record("speech-test")[0]["config"]
+    assert config["upload_format"] == "as_sent" and config["chunking"] == {**before["chunking"], "search_seconds": 1} and shown() is False
+
+
 @pytest.mark.parametrize("mode", ["offline", "streaming"])
 def test_mode_specific_native_audio_setting_can_be_configured(setup, mode):
     gw, owner, _, runner, _ = setup

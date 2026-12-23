@@ -12,7 +12,7 @@ from fastapi.responses import JSONResponse
 
 from gateway import admin_store, egress
 from gateway.engine_admin import EngineRouteError
-from gateway.stt_measurement import Measurements
+from gateway.stt_measurement import CONVERT_KEY, Measurements, converts_to_wav
 from gateway import stt_chunking, stt_samples
 from pathlib import Path
 
@@ -75,6 +75,7 @@ async def operate(runner: Measurements, ctx: Any, service_id: str, action: str, 
             settings = {k: getattr(execution, k) for k in ("target_seconds", "search_seconds", "max_segment_seconds",
                 "native_long_audio_offline", "native_long_audio_streaming")}
             note = execution.chunking_view()["note"]
+        settings[CONVERT_KEY] = converts_to_wav(record.get("config") or {})
         safe_trial_seconds = settings["max_segment_seconds"]
         trial_lengths = [length for length in options["policy"]["lengths"] if length <= safe_trial_seconds]
         trial_lengths_note = None if len(set(trial_lengths)) >= 2 else (

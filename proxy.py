@@ -6829,7 +6829,9 @@ async def _stt_attempt(
             if wants_stream and native_stream and stream_model:
                 # One weight file served in two modes: offline answers fastest, streaming sends deltas.
                 fields = stt_chunking.replace_model_field(fields, model=stream_model)
-            wav16k_input = str(engine_spec.get("upload_format") or "") == "wav16k"
+            # The engine's own record says that it reads only WAV; an engine entry written by hand may say it too.
+            wav16k_input = (stt_measurement.converts_to_wav(execution.backend_config)
+                            or stt_measurement.converts_to_wav(engine_spec))
             multipart_fields: dict[str, str | list[str]] = {}
             for field_name, field_value in fields:
                 if field_name == "stream" and wants_stream and not native_stream:

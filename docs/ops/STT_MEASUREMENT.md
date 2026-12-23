@@ -131,7 +131,7 @@ changes saved settings.
 
 REST paths under `/admin/api/engines/{service_id}`:
 
-- `PATCH /stt-settings`: edit target, search, hard maximum, and native long-audio fields independently; requires `If-Match`.
+- `PATCH /stt-settings`: edit target, search, hard maximum, native long-audio and `convert_to_wav` fields independently; requires `If-Match`.
 - `GET /stt-measurements`: sample choices, policy, latest job, revision and shell commands.
 - `POST /stt-measurements`: start; optional `sample_ids`, `lengths`, `search_widths`, `model`.
 - `GET /stt-measurements/{job_id}`: progress, report and generated owner REST commands.

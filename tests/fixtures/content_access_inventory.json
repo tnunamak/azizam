@@ -3981,7 +3981,7 @@
     "waiting_for_gpu": "content:job:read"
   },
   "mcp_dispatch": {
-    "<module>": "d9fba5d4ae4dd977c2e2e0142c7e225cba5f58d24f331a3464d9f797e6ec6468",
+    "<module>": "0d15659604225de97f376449abd373ab9506b976ccea4d589c61481f3019c9d4",
     "ImagePreview": "8f44951015df28c66372989c4069505718b02231b49826bf7a57cd16b7e67350",
     "McpDeps": "0f8ebb9a91ad7a3a5d88bff7ec8319a73ab633f6adc13de51ccc0e4bf65964be",
     "McpJobProfile": "f472c2045b00112bb38d5489834312870b93f7bedfc064ca5361de0b5241e0f8",
