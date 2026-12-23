@@ -155,6 +155,9 @@ MAX_TRIES_PER_PART = len(RETRY_DELAYS_S) + 1
 MAX_RETRIES_PER_REQUEST = 6
 # The causes of a failure after the body went out that a local engine's restart or a busy moment can clear.
 _TRANSIENT_AFTER_SEND = frozenset({"engine_connection_lost", "engine_timeout", "engine_unavailable"})
+# An engine's answers that say "not now": too many requests, or no room for its model. The caller may send again later;
+# the gateway does not (``may_retry``), because what holds the room is another request's work.
+_NOT_NOW_STATUSES = frozenset({429, 503})
 
 
 def may_retry(failure: "Failure", *, engine_is_priced: bool) -> bool:
@@ -489,7 +492,8 @@ def make(cause: str, site: RunSite, *, stage: str | None = None, retryable: bool
     if stage == "read":
         # The whole body went out, so the engine may already have done the work: sending the piece again could cost a
         # second charge on a priced engine. Only a failure before that point is safe to resend, whatever its cause.
-        retryable = False
+        # The exception is an engine that answered that it cannot take the request now: it did no work.
+        retryable = cause == "engine_refused" and (detail or {}).get("status") in _NOT_NOW_STATUSES
     return Failure(
         cause=cause, stage=stage,
         piece=site.piece if per_piece else None, pieces=site.pieces,

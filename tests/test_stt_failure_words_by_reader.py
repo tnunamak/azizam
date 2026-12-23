@@ -18,7 +18,7 @@ PROGRESS = {"pieces_done": 2, "seconds_done": 120.0}
 DETAIL = {"status": 502}
 ADVICE = "Try again in a few minutes."
 # The causes where waiting and sending again can work.
-TRANSIENT = {"engine_unavailable", "engine_connection_lost", "engine_timeout", "engine_not_admitted", "capacity_busy",
+TRANSIENT = {"engine_unavailable", "engine_connection_lost", "engine_timeout", "engine_not_admitted", "engine_refused", "capacity_busy",
              "low_memory"}
 # The causes that lie in the request itself, so they say nothing about the service.
 OF_REQUEST = {"invalid_audio", "too_long", "too_many_segments", "upload_rejected", "cancelled"}
@@ -146,6 +146,12 @@ def test_an_operator_turned_off_refusal_gets_no_advice_and_the_member_never_sees
     out = client(receipt("engine_unavailable", retryable=False))
     assert "advice" not in out["stt"]["failure"]
     assert "retryable" not in json.dumps(out)
+
+
+def test_an_engine_without_room_now_gets_the_advice_and_an_engine_error_does_not():
+    advice = "Try again in a few minutes."
+    assert client(receipt("engine_refused", retryable=True))["stt"]["failure"]["advice"] == advice
+    assert "advice" not in client(receipt("engine_refused", retryable=False))["stt"]["failure"]
 
 
 # -- wording that holds for every way a cause can happen ----------------------------------------------------------------
