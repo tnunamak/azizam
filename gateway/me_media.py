@@ -52,6 +52,8 @@ PathProvider = Path | Callable[[], Path]
 MEDIA_DEFAULT_LIMIT = 24
 MEDIA_MAX_LIMIT = 100
 USAGE_RECEIPT_LIMIT = 50
+_FAILED_OUTCOMES = frozenset({"failed", "error", "backend_failed", "refused", "rejected", "timed_out"})
+_OTHER_OUTCOMES = frozenset({"success", "succeeded", "ok", "accepted", "running", "in_progress", "cancelled", "disconnected"})
 
 _KINDS_BY_PREFIX = asset_types.asset_kind_names_by_prefix()
 # Published usage keys differ from the registry's canonical capability ids.
@@ -2298,6 +2300,7 @@ def _usage_summary(
     # Requests per source across the whole scope, so the Source picker can rank
     # sources by activity whichever source is currently selected.
     source_requests: dict[str, int] = {}
+    source_failed: dict[str, int | None] = {}  # None once an outcome is not known
     counted: dict[tuple[int, int], int] = {}  # (day, kind) -> requests
     requests: list[tuple[Mapping[str, Any], int, int]] = []  # (receipt, day, how many)
     newest: list[str] = []
@@ -2311,6 +2314,7 @@ def _usage_summary(
             tallied = _source_id(entry["source"])
             if tallied:
                 source_requests[tallied] = source_requests.get(tallied, 0) + 1
+                _tally_failed(source_failed, tallied, entry, 1)
             if not _source_matches_filter(entry["source"], source_filter):
                 continue
             requests.append((entry, day, 1))
@@ -2328,11 +2332,13 @@ def _usage_summary(
         tallied = _source_id(kind["source"])
         if tallied:
             source_requests[tallied] = source_requests.get(tallied, 0) + count
+            _tally_failed(source_failed, tallied, kind, count)
         if listed[key]:
             requests.append((kind, day, count))
     request_count = sum(count for _, _, count in requests)
     for source_row in sources:
         source_row["requests"] = source_requests.get(str(source_row.get("id")), 0)
+        source_row["failed_requests"] = source_failed.get(str(source_row.get("id")), 0)
     # A disconnected connection stays listed only while it has requests to show.
     sources[:] = [row for row in sources if not (row.get("kind") == "connection" and row.get("disabled") and not row["requests"])]
     by_day: dict[str, dict[str, Any]] = {}
@@ -2346,15 +2352,10 @@ def _usage_summary(
     failed_requests = 0
     outcomes_known = True
     for receipt, day_number, count in requests:
-        status = receipt.get("status")
-        if not isinstance(status, str):
-            status = None
-        if status in {"failed", "error", "backend_failed", "refused", "rejected", "timed_out"}:
+        failed = _failed(receipt)
+        if failed:
             failed_requests += count
-        elif status not in {
-            "success", "succeeded", "ok", "accepted", "running", "in_progress",
-            "cancelled", "disconnected",
-        }:
+        elif failed is None:
             outcomes_known = False
         day = datetime.fromtimestamp(day_number * 86400, timezone.utc).strftime("%Y-%m-%d")
         capability = _capability(receipt)
@@ -2516,6 +2517,19 @@ def _usage_summary(
         # OWNER_VISIBILITY_STEP3: remove the owner's Everyone/other-people usage list.
         "people": _usage_people(actor, admin_db_path) if actor.owner else [],
     }
+
+
+def _failed(receipt: Mapping[str, Any]) -> bool | None:
+    """Whether a request failed; None when its receipt does not say how it ended."""
+    status = receipt.get("status")
+    if not isinstance(status, str) or status not in _FAILED_OUTCOMES | _OTHER_OUTCOMES:
+        return None
+    return status in _FAILED_OUTCOMES
+
+
+def _tally_failed(failed: dict[str, int | None], source_id: str, receipt: Mapping[str, Any], count: int) -> None:
+    before, outcome = failed.get(source_id, 0), _failed(receipt)
+    failed[source_id] = None if before is None or outcome is None else before + count * outcome
 
 
 def _usage_app_scope(request: Request, actor: _Actor, admin_db_path: Path) -> tuple[list[str] | None, str, list[str] | None]:

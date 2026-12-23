@@ -230,6 +230,8 @@ interrupted run, lock waiting, and a killed controller.
   in-flight requests on any host network change (`net::ERR_NETWORK_CHANGED`),
   so the browser lanes start only after Compose finishes. The native
   fresh-instance journey runs beside the lanes; it needs no Docker network.
+  Containers of other projects change the network too, so the lanes run under
+  `scripts/ci/quiet_network.py`: Chromium cannot see interfaces change there.
 - `--browser-workers N` (default `10`) and `--browser-servers N` (default `2`)
   size the main run. It is one `playwright test` invocation with up to six
   servers: the parallel pool (project `chromium`, N workers spread over the

@@ -1277,7 +1277,7 @@
       },
       "WorkflowInputs_audio_generate_ace_music_v1_flash": {
         "additionalProperties": false,
-        "description": "Make a full song with vocals from a style and lyrics, up to ten minutes long.",
+        "description": "Make a song or an instrumental from a style and optional lyrics, up to ten minutes long.",
         "properties": {
           "abc": {
             "description": "ABC notation. Omit to compose, or pass an empty string to record without a score.",
@@ -40367,7 +40367,7 @@
       "aliases": [
         "music"
       ],
-      "description": "Make a full song with vocals from a style and lyrics, up to ten minutes long.",
+      "description": "Make a song or an instrumental from a style and optional lyrics, up to ten minutes long.",
       "display_name": "ACE Music V1 Flash",
       "execution": {
         "async": {

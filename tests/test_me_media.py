@@ -1293,6 +1293,14 @@ class MeMediaRouterTests(unittest.TestCase):
         self.assertEqual(self.client.get("/me/api/usage/summary?person=self").json()["failed_requests"], 0)
         self.assertEqual(self.client.get(f"/me/api/usage/summary?person={self.alice['id']}").json()["failed_requests"], 2)
         self.assertEqual(self.client.get(f"/me/api/usage/summary?person=all&source=app:{self.app_b['id']}").json()["failed_requests"], 2)
+        # Each app says how many of its own requests failed, whichever app is selected; an unknown outcome makes it unknown.
+        self._receipt(self.app_a["id"], "req_alice_done")
+        self._receipt(self.app_b["id"], "req_bob_unknown", status="unrecognized")
+        for query in ("?person=all", f"?person=all&source=app:{self.app_a['id']}"):
+            rows = {row["id"]: (row["requests"], row["failed_requests"])
+                    for row in self.client.get(f"/me/api/usage/summary{query}").json()["sources"]}
+            self.assertEqual(rows[f"app:{self.app_a['id']}"], (3, 2), query)
+            self.assertEqual(rows[f"app:{self.app_b['id']}"], (3, None), query)
 
     def test_usage_failed_requests_is_null_when_outcomes_are_not_computable(self) -> None:
         self._receipt(self.app_a["id"], "req_known_failure", status="failed")

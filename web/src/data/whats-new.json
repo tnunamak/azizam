@@ -1,6 +1,11 @@
 {
   "entries": [
     {
+      "date": "2026-12-23",
+      "title": "See which app your requests come from",
+      "detail": "Usage now lists each app and connection with its requests this month and how many of them failed. The download button is now next to the recent requests it exports."
+    },
+    {
       "date": "2026-12-22",
       "title": "Long chats use less of a connected plan",
       "detail": "A ChatGPT or Claude plan counts text it has read a moment ago for much less than new text. Azizam now sends long chats and agent work in a way that lets the plan reuse more of it, and a chat stays with the backup model that answered it while that saves the most. Open a request in Activity to see how much text was read and how much of it was reused."

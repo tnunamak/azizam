@@ -467,6 +467,7 @@ if ((browser_ready)); then
     ln -sfn "$cache_dir" "$work/web/$cache"
   done
   touch "$run/browser-start"
+  # quiet_network.py: a container that another project starts must not cancel a page load here.
   for i in 0 1 2; do
     start_job "$work/web" bash -c '
       failed=0
@@ -477,7 +478,7 @@ if ((browser_ready)); then
       UI_E2E_STATE_ROOT="$run/state/${browser_names[i]}" UI_E2E_RUN_ID="$seed" UI_E2E_PYTHON="$work/venv/bin/python" \
       CASE_RECEIPTS_FILE="$receipts/raw/${browser_names[i]}.cases.jsonl" \
       PLAYWRIGHT_PROJECTS_FILE="$receipts/raw/${browser_names[i]}.projects.json" \
-      ./node_modules/.bin/playwright test --config "${browser_configs[i]}"
+      python3 -I "$repo/scripts/ci/quiet_network.py" ./node_modules/.bin/playwright test --config "${browser_configs[i]}"
   done
 fi
 start_job "$run/fresh" bash -c '

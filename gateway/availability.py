@@ -593,7 +593,9 @@ def evidence_from_receipt_store(
             f"SELECT {_EVIDENCE_COLUMNS} FROM receipts "
             # The unary plus keeps SQLite on the created_at index; without it the planner reads
             # and sorts every top-level receipt ever recorded.
-            "WHERE +parent_request_id IS NULL AND created_at >= ? "
+            # A try that a backup model took over from is filed under the answer and still tells about its engine.
+            "WHERE (+parent_request_id IS NULL"
+            " OR json_valid(receipt_json) AND json_type(receipt_json, '$.metadata.model_step') = 'object') AND created_at >= ? "
             "ORDER BY created_at DESC, request_id DESC LIMIT ?",
             (now_s - max_age_s - EVIDENCE_SCAN_SLACK_S, int(scan_limit)),
         ):
