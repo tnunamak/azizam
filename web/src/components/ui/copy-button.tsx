@@ -95,6 +95,8 @@ export interface CopyButtonProps {
   "aria-label"?: string;
 }
 
+const focusOnce = (field: HTMLTextAreaElement | null) => field?.focus();
+
 export function CopyButton({
   value,
   children,
@@ -132,7 +134,14 @@ export function CopyButton({
         {copied ? "Copied to clipboard" : ""}
       </span>
     </Button>
-    {failed && <span role="alert" className="text-destructive text-sm">{"Couldn't copy. Select the text and copy it yourself."}</span>}
+    {failed && (
+      <span className="min-w-0 basis-full space-y-1">
+        <span role="alert" className="text-destructive block text-sm">{"Couldn't copy. Select the text and copy it yourself."}</span>
+        {/* Focused and selected when it appears, so the keyboard alone can copy it. */}
+        <textarea readOnly rows={1} value={value} aria-label="Text to copy" onFocus={(event) => event.currentTarget.select()}
+          ref={focusOnce} className="border-input rounded-control bg-background w-full border px-3 py-2 font-mono text-sm" />
+      </span>
+    )}
     </>
   );
 }

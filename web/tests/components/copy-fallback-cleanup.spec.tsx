@@ -40,7 +40,10 @@ it.each([false, "throw"])(
         "Couldn't copy. Select the text and copy it yourself.",
       );
       expect(screen.queryByText("Copied to clipboard")).toBeNull();
-      expect(document.querySelector("textarea")).toBeNull();
+      expect(document.querySelector("textarea.sr-only")).toBeNull();
+      const field = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Text to copy" });
+      expect(field).toHaveFocus();
+      expect(field.value.slice(field.selectionStart, field.selectionEnd)).toBe("fixture-copy-text");
     } finally {
       if (original) Object.defineProperty(document, "execCommand", original);
       else Reflect.deleteProperty(document, "execCommand");
