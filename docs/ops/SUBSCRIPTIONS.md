@@ -183,9 +183,10 @@ the same run, so the prompt cache stays warm.
 - A waiting run ends after `runner.park_ttl_seconds` (30 minutes by default), after a gateway restart, or when its
   caller has more than `runner.park_limit_per_principal` (4) waiting runs, or its connection more than
   `runner.park_limit_per_connection` (8). A run also ends when the next request changes the history, the tools, the
-  model or the effort. The next request then starts a new run with the whole conversation as a transcript, tool calls
-  and results included as text. The gateway never runs the caller's tools itself. A Responses answer shows how the
-  turn started in `metadata.plan_turn_start` (`new`, `continued` or `rebuilt`).
+  model or the effort. The next request then starts a new run from the last finished answer it still has a session for,
+  with the turns after it as a transcript, tool calls and results included as text. With no session, the transcript
+  holds the whole conversation, and the plan reads all of it again. The gateway never runs the caller's tools itself. A
+  Responses answer shows how the turn started in `metadata.plan_turn_start` (`new`, `continued`, `resumed` or `rebuilt`).
 - Send the same `prompt_cache_key` on every request of one conversation. It keeps that conversation's runs and
   cache apart from the caller's other conversations.
 - A waiting run does not count toward `runner.max_concurrent`; `runner.timeout_seconds` bounds each request, not the

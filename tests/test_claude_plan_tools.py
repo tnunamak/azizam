@@ -367,6 +367,7 @@ def test_lost_park_discloses_rebuilt_in_responses(env):
             assert out["metadata"]["plan_turn_start"] == "rebuilt"
             assert len(runs(env)) == 2
             assert "already ran" in json.dumps(runs(env)[1]["stdin"])
+            assert "Go on from the last result." in json.dumps(runs(env)[1]["stdin"])
         finally:
             await runner.RUNNER.close_parks()
             await mcp_park.close()
@@ -431,6 +432,28 @@ def test_a_tool_run_keeps_the_lockdown_and_loads_only_the_callers_server(env):
             assert list(servers) == ["caller"] and servers["caller"]["url"].startswith("http://127.0.0.1:")
             assert record["env"]["ENABLE_TOOL_SEARCH"] == "false"
             assert record["env"]["MCP_TOOL_TIMEOUT"] == str(1800 * 1000)
+        finally:
+            await runner.RUNNER.close_parks()
+            await mcp_park.close()
+    run(check())
+
+
+def test_the_message_after_a_tool_turn_resumes_the_session(env):
+    """The plan reads only what is new. Before, a tool result anywhere in the history sent all of it again as text."""
+    connect(env)
+    async def check():
+        try:
+            first = body_of(await dispatch(env, body()))["choices"][0]["message"]
+            follow = follow_up(first)
+            reply = body_of(await dispatch(env, follow))["choices"][0]["message"]["content"]
+            follow["messages"] += [{"role": "assistant", "content": reply}, {"role": "user", "content": "and now"}]
+            assert (await dispatch(env, follow)).status_code == 200
+            one, two = runs(env)
+            assert two["argv"][two["argv"].index("--resume") + 1] == one["argv"][one["argv"].index("--session-id") + 1]
+            assert two["stdin"][0]["message"]["content"] == [{"type": "text", "text": "and now"}]
+            other = {**follow, "tools": [{"type": "function", "function": {"name": "other"}}]}
+            await dispatch(env, other)  # a session holds calls to the tools it was given
+            assert "--resume" not in runs(env)[2]["argv"]
         finally:
             await runner.RUNNER.close_parks()
             await mcp_park.close()

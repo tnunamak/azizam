@@ -682,6 +682,20 @@ export function ResultsStatus({ message, label }: { message: string; label?: str
     className="sr-only">{message}</p>;
 }
 
+const count = (value: unknown) => (typeof value === "number" && value >= 0 ? value : null);
+
+/** How much text the model read, and how much of it it still had from an earlier request. A connected plan and a local
+ * engine report the same numbers under different names. */
+export function textRead(usage: unknown): string | null {
+  if (!isObject(usage)) return null;
+  const read = count(usage.input_tokens) ?? count(usage.prompt_tokens);
+  if (read === null) return null;
+  const details = isObject(usage.prompt_tokens_details) ? usage.prompt_tokens_details : {};
+  const reused = count(usage.cached_input_tokens) ?? count(details.cached_tokens);
+  const tokens = `${read.toLocaleString("en-US")} tokens`;
+  return reused === null ? tokens : `${tokens}, ${reused.toLocaleString("en-US")} of them reused from an earlier request`;
+}
+
 /** Shared receipt presentation for Activity and Usage. Raw routing stays in details. */
 export function RequestReceiptSheet({ record, onOpenChange, title, description, cost, returnFocus }: {
   record: (Omit<RequestRecord, "created_at"> & { created_at: number | string | null }) | null;
@@ -794,6 +808,10 @@ export function RequestReceiptSheet({ record, onOpenChange, title, description, 
                     <dt className="text-muted-foreground">Time taken</dt>
                     <dd className="mt-1">{duration(record.receipt.latency_ms)}</dd>
                   </div>
+                  {textRead(record.receipt.usage) && <div>
+                    <dt className="text-muted-foreground">Text read</dt>
+                    <dd className="mt-1">{textRead(record.receipt.usage)}</dd>
+                  </div>}
                   <div><dt className="text-muted-foreground">Spend</dt><dd className="mt-1">{cost ?? "Cost not recorded"}</dd></div>
                   <div>
                     <dt className="text-muted-foreground">When</dt>

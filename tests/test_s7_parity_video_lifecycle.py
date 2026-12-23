@@ -841,10 +841,10 @@ def test_video_130_create_answers_queued_while_the_engine_never_answers(tmp_path
     engine's reply, so an engine that never answers costs the caller no time."""
     async def exercise(w):
         w.engine.prompt_gate = asyncio.Event()           # never set: the engine holds the submission for good
-        started = asyncio.get_running_loop().time()
+        # An answer at all is the proof: a create that waited for the engine would never end. The limit only ends a hang,
+        # so it leaves room for a loaded gate host (one second did not, 2026-12-22).
         response = await asyncio.wait_for(
-            w.call("POST", "/v1/videos", owner=ALICE, json_body={"prompt": "never answered", "model": MODEL}), timeout=1.0)
-        assert asyncio.get_running_loop().time() - started < 1.0
+            w.call("POST", "/v1/videos", owner=ALICE, json_body={"prompt": "never answered", "model": MODEL}), timeout=10.0)
         assert response.status_code == 200, response.text
         body = response.json()
         vid = w.track(body["id"])

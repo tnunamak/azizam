@@ -261,6 +261,21 @@ def test_when_the_gateway_asked_totals_are_removed_from_every_chunk_and_empty_le
     assert asked_by_client.feed(wire) + asked_by_client.flush() == wire
 
 
+@pytest.mark.parametrize("ending", [b"\n", b"\r\n", b"\r"])
+@pytest.mark.parametrize("size", [1, 7, 10_000])
+def test_an_event_that_loses_its_totals_keeps_its_line_endings(ending: bytes, size: int) -> None:
+    first = {"id": "c", **CHUNK, "choices": [{"index": 0, "delta": {"content": "hi"}, "finish_reason": None}]}
+    second = {"id": "c", **CHUNK, "choices": [{"index": 0, "delta": {"content": "!"}, "finish_reason": "stop"}]}
+    usage = {"prompt_tokens": 5, "completion_tokens": 2, "total_tokens": 7}
+
+    def wire(*events: Any) -> bytes:
+        return b"".join(b"id: 1" + ending + b"data: " + json.dumps(e, separators=(",", ":")).encode() + ending * 2 for e in events)
+
+    tap, sent = receipt_telemetry.UsageTap(hide=True), wire({**first, "usage": usage}, second)
+    assert b"".join(tap.feed(sent[i:i + size]) for i in range(0, len(sent), size)) + tap.flush() == wire(first, second)
+    assert tap.usage == usage
+
+
 def test_a_huge_event_is_scanned_once_not_once_per_wire_chunk() -> None:
     import time
 
