@@ -126,10 +126,11 @@ export interface SourceUsage extends SourceOption {
   failed: number | null;
 }
 
-/** Every app and connection with requests this month, busiest first, named as the picker names them. */
+/** Every app and connection with requests this month, busiest first, named and listed as in the picker. */
 export function sourceUsage(all: UsageSource[]): SourceUsage[] {
-  const groups = sourceGroups(all);
-  const labels = new Map([...groups.active, ...groups.connections, ...groups.inactive].map((item) => [item.id, item.label]));
-  return [...all].sort(busiestFirst).flatMap(({ id, label, requests, failed }) =>
+  const once = all.filter((source, index) => all.findIndex((other) => other.id === source.id) === index);
+  const groups = sourceGroups(once);
+  const labels = new Map([...groups.connections, ...groups.active, ...groups.inactive].map((item) => [item.id, item.label]));
+  return once.sort(busiestFirst).flatMap(({ id, label, requests, failed }) =>
     requests ? [{ id, label: labels.get(id) ?? label, requests, failed: failed ?? null }] : []);
 }

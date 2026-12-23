@@ -410,8 +410,13 @@ export default function UsagePage() {
           {source === "all" ? (
             <AppTable
               rows={sourceUsage(data.sources)}
-              requests={data.requests}
-              onSelect={owner ? setSource : undefined}
+              // A count that is not known could be the missing requests, so then no remainder is named.
+              requests={data.sources.every((item) => item.requests !== null) ? data.requests : null}
+              onSelect={owner ? (id) => {
+                setSource(id);
+                // The pressed name goes away with the table; the filter now says what the page shows.
+                document.getElementById("usage-source")?.focus();
+              } : undefined}
             />
           ) : null}
           <ModelTable
@@ -676,14 +681,14 @@ function DailyChart({ days, models, requests }: { days: UsageDay[]; models: Usag
 /** Which app or connection the requests came from, and where the failed ones are. One alone would repeat the totals. */
 function AppTable({ rows, requests, onSelect }: {
   rows: SourceUsage[];
-  requests: number;
+  requests: number | null;
   /** Narrows the page to one app; only an owner has that filter. */
   onSelect?: (id: string) => void;
 }) {
   const [showAll, setShowAll] = useState(false);
   const tableId = useId();
   if (rows.length < 2) return null;
-  const unnamed = requests - rows.reduce((sum, row) => sum + row.requests, 0);
+  const unnamed = requests === null ? 0 : requests - rows.reduce((sum, row) => sum + row.requests, 0);
   return (
     <Card>
       <CardHeader>

@@ -292,6 +292,14 @@ test("Usage shows an owner which app the requests and failures come from, and na
   await waitFor(() => expect(screen.queryByRole("table", { name: "Apps and connections" })).not.toBeInTheDocument());
   expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes("source=app%3Asmall"))).toBe(true);
   expect(screen.getByRole("combobox", { name: "App or connection" })).toHaveTextContent("Small app");
+  expect(screen.getByRole("combobox", { name: "App or connection" })).toHaveFocus();
+});
+
+test("Usage names no remainder while an app's count is unknown, and lists one id once", async () => {
+  renderUsage({ requests: 1300, sources: [...appSources, appSources[2], { id: "app:new", kind: "app", label: "New app" }] });
+  const table = await screen.findByRole("table", { name: "Apps and connections" });
+  expect(within(table).getAllByRole("button").map((button) => button.textContent)).toEqual(["ChatGPT", "Old app", "Small app"]);
+  expect(screen.queryByText(/no app recorded/)).not.toBeInTheDocument();
 });
 
 test("Usage gives a member the same table without the filter only an owner has", async () => {
