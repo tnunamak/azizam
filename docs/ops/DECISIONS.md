@@ -70,8 +70,9 @@ Local cost is zero. Receipt views expose the question count, actual CPU/GPU
 engine, latency, requested model, resolved model, and local cost without state
 or question text. The App owns the persisted receipt. Failures also get receipts.
 
-The local routing deadline is 15 seconds across lifecycle startup and free
-fallback attempts. Starting/unavailable engines return 529 with Retry-After;
+The local routing deadline is the first engine's configured `timeout`, or 15
+seconds, across lifecycle startup and free fallback attempts. An engine that
+does not start leaves an equal share of that time to each engine after it. Starting/unavailable engines return 529 with Retry-After;
 the TypeSafe SDK can retry. Invalid requests return 422 before dispatch.
 The model context is configured to 4096 tokens; engine tokenization must reject
 an oversized prompt before inference. Local discovery advertises at most 4096
