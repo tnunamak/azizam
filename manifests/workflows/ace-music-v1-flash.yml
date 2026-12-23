@@ -5,9 +5,9 @@ id: audio.generate.ace-music-v1-flash
 intent: audio.generate
 capability: music
 display_name: ACE Music V1 Flash
-purpose: Songs with vocals, up to ten minutes
+purpose: Songs and instrumentals, up to ten minutes
 prompt_hint: Describe the music you want
-description: Make a full song with vocals from a style and lyrics, up to ten minutes long.
+description: Make a song or an instrumental from a style and optional lyrics, up to ten minutes long.
 technical_description: Portable audio.generate contract bound to the ACE Music V1 Flash ComfyUI workflow. Use Accept application/vnd.azizam.preview+json to return the editable plan and ABC score without recording. The length is a maximum; the model decides the real length.
 typical_seconds: 64
 inputs:
