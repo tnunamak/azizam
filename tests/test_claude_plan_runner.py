@@ -566,6 +566,11 @@ def test_the_first_run_after_a_restart_clears_only_old_files_of_the_gateway_s_ow
     run(dispatch(env, {"model": MODEL, "messages": [{"role": "user", "content": "hi"}]}))
     assert not stale.exists() and all(path.exists() for path in kept)
 
+    linked = env.home / "projects" / "-linked"
+    linked.symlink_to(other)
+    claude_code_runner._delete_stale_session_files(env.home, Path("/linked"), ttl)
+    assert kept[-1].exists()  # a folder that is a link is left alone
+
 
 def test_a_session_id_that_is_not_a_uuid_deletes_nothing(tmp_path):
     home = tmp_path / "home"

@@ -257,11 +257,11 @@ def _delete_stale_session_files(home: Path, workdir: Path, ttl: float) -> None:
     """Delete the session files an earlier gateway process left: the book is in memory, so a restart forgets them.
 
     Only the binary's folder for the gateway's own working directory is read, and only files named by a UUID that were
-    last written more than two lifetimes ago. Twice, because another gateway process may still be answering."""
+    last written more than two lifetimes ago. That folder is one gateway's own: its name holds the state directory, and
+    one gateway runs on a state directory at a time."""
     folder = home / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(workdir))
     try:
-        root = (home / "projects").resolve()
-        paths = list(folder.glob("*.jsonl")) if folder.resolve().parent == root else []
+        paths = [] if folder.is_symlink() or folder.parent.is_symlink() else list(folder.glob("*.jsonl"))
     except OSError:
         return
     for path in paths:
