@@ -294,7 +294,7 @@ class UsageTap:
     def _event(self, event: bytes) -> bytes:
         if b"usage" not in event:
             return event
-        lines = event.split(b"\n")
+        lines = event.splitlines(keepends=True)  # each line keeps its own ending: LF, CRLF or CR
         for number, line in enumerate(lines):
             stripped = line.strip()
             if not stripped.startswith(b"data:"):
@@ -324,9 +324,9 @@ class UsageTap:
             if not choices or all(isinstance(choice, dict) and not choice.get("delta") and not choice.get("text")
                                   and not choice.get("finish_reason") for choice in choices):
                 return b""
-            ending = b"\r" if line.endswith(b"\r") else b""
+            ending = line[len(line.rstrip(b"\r\n")):]
             lines[number] = b"data: " + json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8") + ending
-            return b"\n".join(lines)
+            return b"".join(lines)
         return event
 
     async def wrap(self, source: AsyncIterator[bytes], on_done: Any = None) -> AsyncIterator[bytes]:
