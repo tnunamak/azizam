@@ -29,12 +29,13 @@ for (const width of [1440, 390]) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.screenshot({ path: info.outputPath(`list-${width}.png`) });
 
-    const order = await section.locator("li p").innerText();
+    await expect(section.getByText("No answers in the last 7 days.")).toBeVisible();
+    const order = await section.locator("li p").first().innerText();
     await section.getByRole("button", { name: `Actions for ${name}` }).click();
     await page.getByRole("menuitem", { name: "Edit" }).click();
     await editor.getByRole("button", { name: /^Move .* down$/ }).first().click();
     await editor.getByRole("button", { name: "Save" }).click();
-    await expect(section.locator("li p")).toHaveText(order.split(" → ").reverse().join(" → "));
+    await expect(section.locator("li p").first()).toHaveText(order.split(" → ").reverse().join(" → "));
 
     await section.getByRole("button", { name: `Actions for ${name}` }).click();
     await page.getByRole("menuitem", { name: "Remove" }).click();

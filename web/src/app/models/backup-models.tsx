@@ -30,8 +30,9 @@ function answerWords(use: BackupUse | "failed", name: string): string {
   if (use === "failed") return "Could not load how often each model answered.";
   const row = use.names.find((item) => item.name === name);
   if (!row) return "No answers in the last 7 days.";
-  const parts = row.steps.map((step) => `${safeModelId(step.model)} ${step.answers.toLocaleString("en-US")}`);
-  return `Answers in the last 7 days: ${parts.join(", ")}`;
+  const parts = row.steps.map(({ model, answers }, index) =>
+    `${answers.toLocaleString("en-US")} ${index ? "" : answers === 1 ? "answer " : "answers "}from ${safeModelId(model)}`);
+  return `Last 7 days: ${parts.join(", ")}`;
 }
 
 function price(row: CatalogRow): string {

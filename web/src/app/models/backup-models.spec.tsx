@@ -85,7 +85,7 @@ describe("BackupModels", () => {
     request.mockResolvedValue(saved);
     countRequest.mockResolvedValue({ names: [{ name: "existing", answers: 1203, steps: [{ model: "local-a", answers: 1200 }, { model: "gone", answers: 3 }] }] } satisfies BackupUse);
     mount();
-    expect(await screen.findByText("Answers in the last 7 days: local-a 1,200, gone 3")).toBeVisible();
+    expect(await screen.findByText("Last 7 days: 1,200 answers from local-a, 3 from gone")).toBeVisible();
     cleanup();
     countRequest.mockResolvedValue({ names: [] } satisfies BackupUse);
     mount();
