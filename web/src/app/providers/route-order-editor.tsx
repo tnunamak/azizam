@@ -55,7 +55,7 @@ export function RouteOrderEditor({ serviceId, modelId, compact = false }: { serv
         <Button size="sm" variant="outline" disabled={busy || draft.length === 1} aria-label={`Remove ${route.name}`} onClick={() => { setDraft(draft.filter((_, at) => at !== index)); setNotice(""); }}>Remove</Button>
       </li>)}</ol>
       <label className="block">Add route for {modelId}
-        <select className="border-input rounded-control min-h-11 border bg-background px-3 py-2" value="" disabled={busy}
+        <select className="border-input rounded-control min-h-11 max-w-full border bg-background px-3 py-2" value="" disabled={busy}
           onChange={(event) => { const row = saved.targets.find((target) => key(target) === event.target.value); if (row) { setDraft([...draft, row]); setNotice(""); } }}>
           <option value="">Choose a same-model target</option>
           {saved.targets.filter((target) => !draft.some((row) => key(row) === key(target))).map((target) =>

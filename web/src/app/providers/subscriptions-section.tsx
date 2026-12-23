@@ -343,7 +343,7 @@ export function SubscriptionDetails({
                 </div>
                 {pins.has(slug) && (
                   <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1 sm:justify-end">
-                    <span className="min-w-0 flex-1 font-mono wrap-anywhere sm:text-right">
+                    <span className="min-w-0 flex-1 font-mono wrap-anywhere select-all sm:text-right">
                       {pins.get(slug)!.split("/").map((part, index) => <Fragment key={index}>{index > 0 && <>/<wbr /></>}{part}</Fragment>)}
                     </span>
                     <CopyButton variant="ghost" className="shrink-0" value={pins.get(slug)!}
