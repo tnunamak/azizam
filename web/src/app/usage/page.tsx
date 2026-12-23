@@ -20,7 +20,7 @@ import { memberTerms, taskNames } from "@/lib/terms";
 import { capabilityLabels as registeredCapabilityLabels, capabilityRequestNouns } from "@/lib/capability-words";
 import { RequestReceiptSheet } from "../activity/requests";
 import { useModelName } from "@/lib/use-model-name";
-import { sourceGroups, usageCsv, type UsageSource } from "./source-options";
+import { sourceGroups, sourceUsage, usageCsv, type SourceUsage, type UsageSource } from "./source-options";
 import { normalizeCapability, type UsageCapability } from "./usage-capability";
 import { costState, costCopy, receiptCost, receiptCostUsd, type CostCounts, type CostState } from "@/app/usage/receipt-cost";
 import { Badge } from "@/components/ui/badge";
@@ -333,20 +333,6 @@ export default function UsagePage() {
         ) : null}
       </PageHeader>
       <ReceiptDeepLink />
-      {data ? (
-        <div className="flex flex-wrap items-center gap-2">
-          <Button variant="outline" size="sm" disabled={isFetching} onClick={downloadCsv}
-            aria-describedby="usage-csv-scope">
-            Download CSV
-          </Button>
-          <p id="usage-csv-scope" className="text-muted-foreground text-xs">
-            Exports {data.receipts.length} loaded request receipts for these filters.
-            {data.truncated || data.requests > data.receipts.length
-              ? " Recent receipts only; excludes requests not loaded."
-              : ""}
-          </p>
-        </div>
-      ) : null}
       {isError && data ? (
         <ErrorState
           severity="attention"
@@ -382,7 +368,9 @@ export default function UsagePage() {
               : "No requests this month"
           }
           description={
-            data.retentionDays
+            filtersActive
+              ? undefined
+              : data.retentionDays
               ? `Use a connected app to see its requests and generated media here. Request receipts are kept for ${data.retentionDays} days.`
               : "Use a connected app to see its requests, generated media and request receipts here."
           }
@@ -414,9 +402,18 @@ export default function UsagePage() {
               loading={isFetching}
               showPerson={owner && effectivePerson === "all"}
               onSelect={(receipt) => setSelectedReceiptKey(receipt.selectionKey)}
+              onDownload={downloadCsv}
+              more={data.truncated || data.requests > data.receipts.length}
             />
           ) : null}
           <DailyChart days={data.byDay} models={data.byModel} requests={data.requests} />
+          {source === "all" ? (
+            <AppTable
+              rows={sourceUsage(data.sources)}
+              requests={data.requests}
+              onSelect={owner ? setSource : undefined}
+            />
+          ) : null}
           <ModelTable
             rows={data.byModel}
             nameModel={nameModel}
@@ -489,7 +486,8 @@ function PersonFilter({
 /** What part of this month's requests failed; nothing to say while there are none or the gateway does not know. */
 function failedShare(summary: UsageSummary): string {
   if (summary.failedRequests === null || summary.requests <= 0) return "This month";
-  return `${Math.round((summary.failedRequests / summary.requests) * 1000) / 10}% of requests this month`;
+  const share = Math.round((summary.failedRequests / summary.requests) * 1000) / 10;
+  return `${share === 0 && summary.failedRequests > 0 ? "Less than 0.1" : share}% of requests this month`;
 }
 
 function SummaryRow({ summary }: { summary: UsageSummary }) {
@@ -675,6 +673,63 @@ function DailyChart({ days, models, requests }: { days: UsageDay[]; models: Usag
   );
 }
 
+/** Which app or connection the requests came from, and where the failed ones are. One alone would repeat the totals. */
+function AppTable({ rows, requests, onSelect }: {
+  rows: SourceUsage[];
+  requests: number;
+  /** Narrows the page to one app; only an owner has that filter. */
+  onSelect?: (id: string) => void;
+}) {
+  const [showAll, setShowAll] = useState(false);
+  const tableId = useId();
+  if (rows.length < 2) return null;
+  const unnamed = requests - rows.reduce((sum, row) => sum + row.requests, 0);
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Apps and connections</CardTitle>
+        <CardDescription>
+          Requests this month, busiest first
+          {unnamed > 0 && `. ${formatNumber(unnamed)} more ${unnamed === 1 ? "request has" : "requests have"} no app recorded.`}
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        <Table id={tableId} dense aria-label="Apps and connections">
+          <TableHeader>
+            <TableRow>
+              <TableHead scope="col">Name</TableHead>
+              <TableHead scope="col" numeric>Requests</TableHead>
+              <TableHead scope="col" numeric>Failed</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {(showAll ? rows : rows.slice(0, 5)).map((row) => (
+              <TableRow key={row.id}>
+                <TableCell rowName className="w-full max-w-0 whitespace-normal break-words">
+                  {onSelect ? (
+                    <Button variant="link" className="h-auto min-h-8 max-w-full justify-start p-0 text-left whitespace-normal max-sm:min-h-11"
+                      aria-label={`Show only ${row.label}`} onClick={() => onSelect(row.id)}>
+                      {row.label}
+                    </Button>
+                  ) : row.label}
+                </TableCell>
+                <TableCell numeric>{formatNumber(row.requests)}</TableCell>
+                <TableCell numeric>{row.failed === null ? "Unknown" : formatNumber(row.failed)}</TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+        {rows.length > 5 ? (
+          <Button variant="ghost" className="min-h-11 min-w-11" aria-expanded={showAll} aria-controls={tableId}
+            onClick={() => setShowAll((value) => !value)}>
+            {showAll ? "Show top 5" : `View all ${rows.length}`}
+          </Button>
+        ) : null}
+      </CardContent>
+    </Card>
+  );
+}
+
 function ModelTable({
   rows,
   nameModel,
@@ -855,12 +910,17 @@ function ReceiptsList({
   onSelect,
   loading,
   showPerson,
+  onDownload,
+  more,
 }: {
   receipts: UsageReceipt[];
   nameModel: (id: string) => string;
   onSelect: (receipt: UsageReceipt) => void;
   loading: boolean;
   showPerson: boolean;
+  onDownload: () => void;
+  /** Requests of the month that this list leaves out. */
+  more: boolean;
 }) {
   return (
     <Card id="usage-receipts">
@@ -871,6 +931,15 @@ function ReceiptsList({
         </CardDescription>
       </CardHeader>
       <CardContent>
+        <div className="mb-2 flex flex-wrap items-center gap-2">
+          <Button variant="outline" size="sm" disabled={loading} onClick={onDownload} aria-describedby="usage-csv-scope">
+            Download CSV
+          </Button>
+          <p id="usage-csv-scope" className="text-muted-foreground text-xs">
+            {`${formatNumber(receipts.length)} ${receipts.length === 1 ? "request" : "requests"} below.`}
+            {more ? " Older requests this month are not included." : ""}
+          </p>
+        </div>
         {loading && !receipts.length ? (
           <div role="status" aria-label="Loading receipts" aria-busy="true" className="space-y-3">
             {[0, 1, 2].map((item) => (
@@ -1194,6 +1263,7 @@ function normalizeSummary(raw: unknown): UsageSummary {
           label: string(row.label, "Source"),
           kind: string(row.kind, "app"),
           requests: requestCount(row.requests),
+          failed: requestCount(row.failed_requests),
           disabled: row.disabled === true,
           createdAt: nullableNumber(row.created_at),
         };
