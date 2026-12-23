@@ -253,6 +253,24 @@ def _delete_session_file(home: Path, session_id: str) -> None:
         pass
 
 
+def _delete_stale_session_files(home: Path, workdir: Path, ttl: float) -> None:
+    """Delete the session files an earlier gateway process left: the book is in memory, so a restart forgets them.
+
+    Only the binary's folder for the gateway's own working directory is read, and only files named by a UUID that were
+    last written more than two lifetimes ago. That folder is one gateway's own: its name holds the state directory, and
+    one gateway runs on a state directory at a time."""
+    folder = home / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(workdir))
+    try:
+        paths = [] if folder.is_symlink() or folder.parent.is_symlink() else list(folder.glob("*.jsonl"))
+    except OSError:
+        return
+    for path in paths:
+        with contextlib.suppress(ValueError, OSError):
+            uuid.UUID(path.stem)
+            if time.time() - path.lstat().st_mtime > 2 * ttl:
+                path.unlink()
+
+
 class _SessionBook:
     """Conversation digest -> the session that holds exactly that conversation. Bounded, expiring, in-process.
 
@@ -809,6 +827,7 @@ class ClaudeCodeRunner:
         self._sessions = _SessionBook()
         self._running: dict[str, int] = {}
         self._parks = OrderedDict()
+        self._swept: set[Path] = set()  # config homes cleared of an earlier process's session files
 
     # -- data
 
@@ -911,6 +930,10 @@ class ClaudeCodeRunner:
     def _plan(self, kind: SubscriptionKind, payload: Mapping[str, Any], credential: "Credential", *,
               fresh: bool = False) -> _Plan:
         turns = [(str(role), str(text)) for role, text in payload["turns"]]
+        ttl = float(kind.row["runner"].get("session_ttl_seconds") or 0)
+        if credential.value.home not in self._swept:
+            self._swept.add(credential.value.home)
+            _delete_stale_session_files(credential.value.home, credential.value.workdir, ttl)
         scope = [credential.connection_id, credential.generation, payload.get("caller") or "", payload["model"],
                  payload["system"], payload.get("affinity"), payload.get("tools") or None]
         keys = _conversation_keys(scope, turns)
@@ -927,7 +950,7 @@ class ClaudeCodeRunner:
             blocks = [{"type": "text", "text": text} for _, text in new]
         return _Plan(scope=scope, turns=turns, resume=resume, lookup_key=keys[known], blocks=blocks,
                      system=str(payload["system"]), effort=payload.get("effort"),
-                     ttl=float(kind.row["runner"].get("session_ttl_seconds") or 0), home=credential.value.home)
+                     ttl=ttl, home=credential.value.home)
 
     def _remember(self, plan: _Plan, reply: str) -> None:
         self._sessions.put(_conversation_key(plan.scope, [*plan.turns, ("assistant", reply)]), plan.session_id,

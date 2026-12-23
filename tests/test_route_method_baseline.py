@@ -221,6 +221,8 @@ def _deliberate(key: str) -> str | None:
         return "access-plans"
     if path == MANAGEMENT_KEYS_PATH or path.startswith(MANAGEMENT_KEYS_PATH + "/"):
         return "management_keys"  # a person makes, lists and revokes their own management keys; tests/test_management_keys.py
+    if path == "/admin/api/activity/backup-models":
+        return "backup_use"  # the owner reads how often each backup model answered, added after the baseline
     if path.startswith("/admin/api/apps/") and path.endswith("/signed-names"):
         return "signed-names"  # the owner lets a shared app name people, added after the baseline (gateway/signed_names.py)
     if path.startswith("/admin/api/apps/") and "/trusted-addresses" in path:
@@ -363,6 +365,8 @@ def test_routing_differs_from_baseline_only_where_reviewed(current):
             continue  # the access plan API replaced /admin/api/profiles
         if kind == "management_keys" and key not in old:
             continue  # new person routes; tests/test_management_keys.py covers who may use them
+        if kind == "backup_use" and key not in old:
+            continue  # a new owner route; tests/test_activity_api.py covers it
         if kind == "signed-names" and key not in old:
             continue  # new owner routes; tests/test_signed_names.py covers them
         if kind == "trusted-addresses":
@@ -530,7 +534,7 @@ def test_live_outcomes_differ_from_baseline_only_where_reviewed(current, live_cl
         if old.get(key) == new.get(key):
             continue
         kind = _deliberate(key)
-        if kind in {"ui", "deleted", "new", "access-plans", "mcp_oauth", "trusted-addresses", "signed-names", "adopt", "rename", "signin", "engines", "host_commands", "sessions", "session_end_token", "browser_people", "secret_entries", "native", "avatar", "adapter_upload", "use_in_try", "remembered", "request_history", "provider_sign_out", "problem_report_rest", "management_keys"}:
+        if kind in {"ui", "deleted", "new", "access-plans", "mcp_oauth", "trusted-addresses", "signed-names", "backup_use", "adopt", "rename", "signin", "engines", "host_commands", "sessions", "session_end_token", "browser_people", "secret_entries", "native", "avatar", "adapter_upload", "use_in_try", "remembered", "request_history", "provider_sign_out", "problem_report_rest", "management_keys"}:
             continue
         if kind == "retention_ledger" and key not in old:
             continue

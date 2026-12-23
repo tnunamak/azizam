@@ -501,9 +501,9 @@ function SummaryRow({ summary }: { summary: UsageSummary }) {
         note="This month"
       />
       <Stat
-        label="Spend this month (USD)"
+        label="Spend (USD)"
         value={<SpendFigure summary={summary} />}
-        note={<><span>{spendCoverageDetail(summary)}</span><CoverageNote summary={summary} /></>}
+        note={<><span>{["This month", spendCoverageDetail(summary)].filter(Boolean).join(". ")}</span><CoverageNote summary={summary} /></>}
       />
       <Stat
         label="Generated media"

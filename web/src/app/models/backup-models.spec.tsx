@@ -2,14 +2,16 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ViewerContext, type Viewer } from "@/components/shell/session";
-import { adminFetch, ApiError } from "@/lib/api";
+import { ApiError } from "@/lib/api";
 import type { CatalogRow } from "@/lib/product-api";
 import { BackupModels } from "./backup-models";
-import { choices, errorCopy, listsFrom, nameIssue, pointer, sectionPath, validPercent } from "./backup-models-data";
+import { choices, errorCopy, listsFrom, nameIssue, pointer, sectionPath, usePath, validPercent, type BackupUse } from "./backup-models-data";
 
+const { request, countRequest } = vi.hoisted(() => ({ request: vi.fn(), countRequest: vi.fn() }));
 vi.mock("@/lib/api", async (original) => ({
   ...await original<typeof import("@/lib/api")>(),
-  adminFetch: vi.fn(),
+  // The answer counts have their own mock, so the tests of saving can queue the settings replies in order.
+  adminFetch: (path: string, ...rest: unknown[]) => (path === usePath ? countRequest() : request(path, ...rest)),
 }));
 
 const owner: Viewer = { authenticated: true, name: "Owner", email: "owner@example.test", role: "owner", admin: true };
@@ -36,7 +38,6 @@ const saved = {
   entries: [{ pointer: "/chat/stable/existing", override: { op: "set" } }],
 };
 const blank = { revision: "rev-0", effective: { chat: { stable: {} } } };
-const request = vi.mocked(adminFetch);
 const button = (name: string) => screen.getByRole("button", { name });
 const save = () => button("Save");
 const mount = (viewer = owner) => {
@@ -55,7 +56,10 @@ async function menu(item: string) {
   await userEvent.click(await screen.findByRole("menuitem", { name: item }));
 }
 
-beforeEach(() => request.mockReset().mockResolvedValue(blank));
+beforeEach(() => {
+  request.mockReset().mockResolvedValue(blank);
+  countRequest.mockReset().mockResolvedValue({ names: [] } satisfies BackupUse);
+});
 afterEach(cleanup);
 
 describe("BackupModels", () => {
@@ -75,6 +79,22 @@ describe("BackupModels", () => {
     expect(save()).toBeDisabled();
     fireEvent.click(button("Add plan-b"));
     expect(save()).toBeEnabled();
+  });
+
+  it("says how often each model answered, that none did, or that the counts did not load", async () => {
+    request.mockResolvedValue(saved);
+    countRequest.mockResolvedValue({ names: [{ name: "existing", answers: 1203, steps: [{ model: "local-a", answers: 1200 }, { model: "gone", answers: 3 }] }] } satisfies BackupUse);
+    mount();
+    expect(await screen.findByText("Last 7 days: 1,200 answers from local-a, 3 from gone")).toBeVisible();
+    cleanup();
+    countRequest.mockResolvedValue({ names: [] } satisfies BackupUse);
+    mount();
+    expect(await screen.findByText("No answers in the last 7 days.")).toBeVisible();
+    cleanup();
+    countRequest.mockRejectedValue(new Error("down"));
+    mount();
+    expect(await screen.findByText("Could not load how often each model answered.")).toBeVisible();
+    expect(button("Make a list")).toBeEnabled();
   });
 
   it("shows only eligible choices and saves a plain model plus a plan model object", async () => {

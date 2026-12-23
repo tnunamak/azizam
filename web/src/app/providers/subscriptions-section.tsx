@@ -228,11 +228,13 @@ export function SubscriptionDetails({
   showRouteEditor?: boolean;
 }) {
   const [now, setNow] = useState(Date.now);
+  const [showAllModels, setShowAllModels] = useState(false);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 30_000);
     return () => clearInterval(timer);
   }, []);
   const levelId = useId();
+  const modelsId = useId();
   const topEffortIndex = EFFORTS.indexOf(sub.top_effort ?? "");
   const unknownTopEffort = !!sub.top_effort && topEffortIndex < 0;
   const levels = EFFORTS.filter((effort) => effort === sub.top_effort || sub.model_details?.some(
@@ -246,6 +248,16 @@ export function SubscriptionDetails({
   const pins = new Map((sub.routes ?? []).map((route) => [route.logical_model, route.id]));
   const chains = new Map((sub.model_chains ?? []).map((chain) => [chain.slug, chain]));
   const slugs = subscriptionModelNames(sub) ?? [];
+  const hasLevelWarning = (slug: string) => topEffortIndex >= 0 &&
+    !!knownEfforts.get(slug)?.length &&
+    !knownEfforts.get(slug)!.some((effort) => EFFORTS.indexOf(effort) <= topEffortIndex);
+  // A model with a warning is never behind the button.
+  const firstModels = new Set(slugs.filter(hasLevelWarning));
+  for (const slug of slugs) {
+    if (firstModels.size >= 5) break;
+    firstModels.add(slug);
+  }
+  const canCollapse = showRouteEditor && firstModels.size < slugs.length;
   const shown = slugs.map((slug) => chains.get(slug)).filter((chain) => chain !== undefined);
   // One list for all models when every model walks the same steps; otherwise one list under each model.
   const shared =
@@ -316,16 +328,14 @@ export function SubscriptionDetails({
         </div>
       )}
       {slugs.length > 0 && (
-        <ul className="space-y-2" aria-label={`Models of ${subscriptionLabel(sub)}`}>
+        <ul id={modelsId} className="space-y-2" aria-label={`Models of ${subscriptionLabel(sub)}`}>
           {slugs.map((slug) => (
-            <li key={slug} className="space-y-1">
+            <li key={slug} hidden={canCollapse && !showAllModels && !firstModels.has(slug)} className="space-y-1">
               <p>
                 <span className="text-foreground">{slug}</span>
                 {efforts.get(slug)?.length ? ` · ${efforts.get(slug)!.join(" · ")}` : ""}
               </p>
-              {topEffortIndex >= 0 && knownEfforts.get(slug)?.length && !knownEfforts.get(slug)!.some(
-                (effort) => EFFORTS.indexOf(effort) <= topEffortIndex,
-              ) ? (
+              {hasLevelWarning(slug) ? (
                 <p className="text-muted-foreground">
                   Uses {knownEfforts.get(slug)![0]}: this model has no level at or below {sub.top_effort}.
                 </p>
@@ -345,6 +355,11 @@ export function SubscriptionDetails({
             </li>
           ))}
         </ul>
+      )}
+      {canCollapse && (
+        <Button size="sm" variant="outline" aria-expanded={showAllModels} aria-controls={modelsId} onClick={() => setShowAllModels((open) => !open)}>
+          {showAllModels ? "Show fewer" : `Show all ${slugs.length} models`}
+        </Button>
       )}
       {shared && (
         <div className="space-y-1">

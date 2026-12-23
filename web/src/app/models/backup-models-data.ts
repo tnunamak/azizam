@@ -9,6 +9,8 @@ type ModelValue = string | { model: string; reasoning_effort?: string; max_plan_
 /** A model names its own efforts, so a saved word the page does not offer is kept. */
 export type Step = { model: string; effort: string; percent: string };
 export type BackupList = { name: string; steps: Step[]; removable: boolean };
+export type BackupUse = { names: { name: string; answers: number; steps: { model: string; answers: number }[] }[] };
+export const usePath = "/admin/api/activity/backup-models";
 export type Section = { revision: string; effective: unknown; entries?: unknown };
 
 function object(value: unknown): Record<string, unknown> {

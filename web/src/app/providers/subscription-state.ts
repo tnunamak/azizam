@@ -25,7 +25,8 @@ export function subscriptionLabel(sub: Pick<ConnectionStatus, "kind" | "display_
 export function subscriptionModelNames(sub: Pick<ConnectionStatus, "models" | "routes">): string[] | undefined {
   const pinned = (sub.routes ?? []).map((route) => route.logical_model);
   if (sub.models == null && pinned.length === 0) return undefined;
-  return [...new Set([...(sub.models ?? []), ...pinned])].sort((a, b) => a.localeCompare(b));
+  // The provider's own order: it lists its newest models first.
+  return [...new Set([...(sub.models ?? []), ...pinned])];
 }
 
 /**

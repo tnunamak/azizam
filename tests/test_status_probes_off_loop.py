@@ -140,14 +140,18 @@ def test_a_row_past_its_deadline_leaves_the_shared_systemd_batch_running_for_the
     """Every systemd row waits for the one batch. A row that hits its deadline is cancelled, and that must not
     cancel the batch too: the rows still waiting would then lose their answers."""
     batch_outcome: list[str] = []
+    release = asyncio.Event()
+    settled = asyncio.Event()
 
     async def batch(targets, backends):
         try:
-            await asyncio.sleep(0.3)
+            await release.wait()
         except asyncio.CancelledError:
             batch_outcome.append("cancelled")
+            settled.set()
             raise
         batch_outcome.append("finished")
+        settled.set()
         return {}
 
     async def never_answers(target, backends, state=None):
@@ -158,10 +162,11 @@ def test_a_row_past_its_deadline_leaves_the_shared_systemd_batch_running_for_the
 
     async def scenario():
         rows = await status_endpoint._backend_grid(_systemd_config(["a.service", "b.service"]), deadline_s=0.05)
-        await asyncio.sleep(0.5)  # the batch is still running after the grid has answered
+        release.set()  # the batch may finish only after the grid has answered
+        await asyncio.wait_for(settled.wait(), timeout=10)
         return rows
 
-    rows = asyncio.run(scenario())
+    rows = asyncio.run(asyncio.wait_for(scenario(), timeout=30))
 
     assert [row["last_error"] for row in rows] == ["status check did not finish", "status check did not finish"]
     assert batch_outcome == ["finished"]

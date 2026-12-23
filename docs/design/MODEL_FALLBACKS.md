@@ -113,7 +113,8 @@ says nothing uses its normal time limit; the list does not shorten it, so an app
   model from a plan states no size there, so a request that fills the window can still be too long for that step; the
   refusal is then the answer. It says which models are behind it.
 - **Models → Backup models** (owner): make a name, pick models from the list, order them, set effort and the plan limit,
-  and check each step with a small tool-call request before an app depends on it.
+  and check each step with a small tool-call request before an app depends on it. Under each list: how many answers each
+  model gave in the last 7 days, counted from the receipts (`GET /admin/api/activity/backup-models`, owner only).
 
 An app that has its own retry or fallback list should use one of the two layers, not both. Point the app at the name and
 leave its own list empty; otherwise each app retry walks the whole list again.

@@ -8,6 +8,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
+import re
 import sqlite3
 import sys
 import time
@@ -540,6 +542,34 @@ def test_the_session_book_deletes_a_file_when_a_session_is_dropped_replaced_or_p
     assert not (folder / f"{ids[4]}.jsonl").exists() and (folder / f"{ids[3]}.jsonl").exists()
     book.clear()
     assert not (folder / f"{ids[3]}.jsonl").exists()
+
+
+def test_the_first_run_after_a_restart_clears_only_old_files_of_the_gateway_s_own_folder(env, monkeypatch):
+    connect(env)
+    monkeypatch.setattr(claude_code_runner.RUNNER, "_swept", set())
+    ttl = float(KIND.row["runner"]["session_ttl_seconds"])
+    workdir = cli_sign_in.runner_handle(KIND, env.store.state_dir()).workdir
+    own = env.home / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(workdir))
+    other = env.home / "projects" / "-home-someone-code"
+    own.mkdir(parents=True)
+    other.mkdir()
+
+    def file(folder: Path, name: str, age: float) -> Path:
+        path = folder / name
+        path.write_text("x")
+        os.utime(path, (time.time() - age,) * 2)
+        return path
+
+    stale = file(own, f"{uuid.uuid4()}.jsonl", 2 * ttl + 60)
+    kept = [file(own, f"{uuid.uuid4()}.jsonl", ttl + 60), file(own, "notes.jsonl", 9 * ttl),
+            file(other, f"{uuid.uuid4()}.jsonl", 9 * ttl)]
+    run(dispatch(env, {"model": MODEL, "messages": [{"role": "user", "content": "hi"}]}))
+    assert not stale.exists() and all(path.exists() for path in kept)
+
+    linked = env.home / "projects" / "-linked"
+    linked.symlink_to(other)
+    claude_code_runner._delete_stale_session_files(env.home, Path("/linked"), ttl)
+    assert kept[-1].exists()  # a folder that is a link is left alone
 
 
 def test_a_session_id_that_is_not_a_uuid_deletes_nothing(tmp_path):

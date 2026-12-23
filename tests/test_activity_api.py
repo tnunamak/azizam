@@ -1,5 +1,6 @@
 """Owner activity privacy, pagination, and receipt projection contracts."""
 import json
+import time
 
 import pytest
 from fastapi import FastAPI
@@ -109,3 +110,22 @@ def test_owner_activity_labels_and_filters_sources(activity):
     assert [row['receipt']['request_id'] for row in local['records']] == ['local']
     service_rows = client.get('/admin/api/activity/requests', params={'source': f"app:{service['id']}"}).json()
     assert [row['receipt']['request_id'] for row in service_rows['records']] == ['service']
+
+
+def test_the_owner_reads_how_often_each_backup_model_answered(activity):
+    client, path, _, apps, _ = activity
+    now = int(time.time())
+    steps = [('one', 'local', 'failed', now), ('two', 'plan', 'succeeded', now), ('three', 'plan', 'succeeded', now),
+             ('four', 'local', 'succeeded', now), ('old', 'local', 'succeeded', now - 8 * 86400)]
+    for id, model, status, at in steps:
+        receipt_store.record({'request_id': id, 'intent': 'chat', 'status': status, 'app_id': apps[0]['id'],
+                              'requested_model': 'helper', 'metadata': {'model_step': {'number': 1, 'of': 2, 'model': model}}},
+                             created_at=at, path=path)
+    seed(path, apps[0], 'plain')
+    assert client.get('/admin/api/activity/backup-models').json() == {'names': [{'name': 'helper', 'answers': 3, 'steps': [
+        {'model': 'plan', 'answers': 2}, {'model': 'local', 'answers': 1}]}]}
+
+
+@pytest.mark.parametrize(('role', 'status'), [('member', 403), ('admin', 403), ('anonymous', 401)])
+def test_only_the_owner_reads_the_backup_model_counts(activity, role, status):
+    assert activity[0].get('/admin/api/activity/backup-models', headers={'test-role': role}).status_code == status

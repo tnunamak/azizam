@@ -47,3 +47,52 @@ it("ages the displayed allowance after reset without a reload", async () => {
   expect(screen.queryByText(/42% used/)).not.toBeInTheDocument();
   vi.useRealTimers();
 });
+
+it.each([5, 6])("shows a truthful disclosure for %s models", async (count) => {
+  const { SubscriptionDetails } = await import("./subscriptions-section");
+  const models = Array.from({ length: count }, (_, index) => `model-${index + 1}`);
+  render(<SubscriptionDetails sub={{ kind: "fixture", status: "connected", models }} subscriptions={[]} showRouteEditor />);
+  expect(screen.getByText("model-5")).toBeVisible();
+  if (count === 5) {
+    expect(screen.queryByRole("button", { name: /Show all .* models/ })).toBeNull();
+    return;
+  }
+  const disclosure = screen.getByRole("button", { name: "Show all 6 models" });
+  expect(disclosure).toHaveAttribute("aria-expanded", "false");
+  expect(document.getElementById(disclosure.getAttribute("aria-controls")!)).not.toBeNull();
+  expect(screen.getByText("model-6")).not.toBeVisible();
+  disclosure.focus();
+  fireEvent.click(disclosure);
+  expect(screen.getByText("model-6")).toBeVisible();
+  expect(disclosure).toHaveAttribute("aria-expanded", "true");
+  expect(disclosure).toHaveFocus();
+  expect(disclosure).toHaveTextContent("Show fewer");
+  fireEvent.click(disclosure);
+  expect(screen.getByText("model-6")).not.toBeVisible();
+  expect(disclosure).toHaveFocus();
+});
+
+it("keeps a model with a reasoning-level warning visible beyond the first five", async () => {
+  const { SubscriptionDetails } = await import("./subscriptions-section");
+  const models = Array.from({ length: 7 }, (_, index) => `model-${index + 1}`);
+  render(<SubscriptionDetails sub={{
+    kind: "fixture", status: "connected", models, top_effort: "low",
+    model_details: [{ slug: "model-7", efforts: ["high"] }],
+  }} subscriptions={[]} showRouteEditor />);
+  expect(screen.getByText("model-7")).toBeVisible();
+  expect(screen.getByText(/this model has no level at or below low/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Show all 7 models" })).toHaveAttribute("aria-expanded", "false");
+});
+
+it("puts models beyond the first five behind the button when every model has a route, as real plans do", async () => {
+  const { SubscriptionDetails } = await import("./subscriptions-section");
+  const models = Array.from({ length: 7 }, (_, index) => `model-${index + 1}`);
+  render(<SubscriptionDetails sub={{
+    kind: "fixture", status: "connected", models,
+    routes: models.map((id) => ({ id: `fixture/${id}`, logical_model: id, service_id: "fixture", model_id: id })),
+  }} subscriptions={[]} showRouteEditor />);
+  expect(screen.getByRole("button", { name: "Route order for model-5" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Route order for model-7" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Show all 7 models" }));
+  expect(screen.getByRole("button", { name: "Route order for model-7" })).toBeVisible();
+});

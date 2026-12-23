@@ -240,7 +240,7 @@ test.each(["owner", "member"] as const)("Usage shows full-period failures in the
   expect(strip.lastElementChild).toBe(stat);
   expect(within(strip as HTMLElement).getByText("150")).toBeVisible();
   expect(within(strip as HTMLElement).getByText("0")).toBeVisible();
-  expect(within(strip as HTMLElement).getByText("Spend this month (USD)")).toBeVisible();
+  expect(within(strip as HTMLElement).getByText("Spend (USD)")).toBeVisible();
   expect(within(strip as HTMLElement).getByText("Images, videos and audio this month")).toBeVisible();
   expect(within(stat).getByText("2% of requests this month")).toBeVisible();
   expect(screen.queryByRole("button", { name: /Receipt details for/ })).not.toBeInTheDocument();
@@ -291,7 +291,7 @@ test.each([0, 4])(
       spend_measured_requests: 0,
       spend_total_requests: 4,
     });
-    expect(await screen.findByText("Spend this month (USD)")).toBeVisible();
+    expect(await screen.findByText("Spend (USD)")).toBeVisible();
     expect(screen.getByText("Cost not reported by the provider")).toBeVisible();
     expect(screen.getByText(/Total excludes 4 requests without a reported cost/)).toBeVisible();
   },
@@ -300,13 +300,13 @@ test.each([
   {
     unknown: 2,
     measured: 2,
-    label: "Spend this month (USD)",
+    label: "Spend (USD)",
     detail: /Total excludes 2 requests without a reported cost/,
   },
   {
     unknown: 0,
     measured: 4,
-    label: "Spend this month (USD)",
+    label: "Spend (USD)",
     detail: null,
   },
 ])(
@@ -328,7 +328,7 @@ test.each([
 test("USAGE-01 does not claim complete coverage without measurement counts", async () => {
   renderUsage({ paid_requests: 4, remote_spend: 0 });
   expect(
-    await screen.findByText("Spend this month (USD)"),
+    await screen.findByText("Spend (USD)"),
   ).toBeVisible();
   expect(screen.getByText("$0.00")).toBeVisible();
   expect(screen.getByText(/We don't know how many request costs were recorded./)).toBeVisible();
@@ -487,7 +487,7 @@ test("A17 names a local request, a remote one without a reported cost, and a tot
   });
   const user = userEvent.setup();
   // The total is a sum of reported costs, so it says what it leaves out.
-  const spend = (await screen.findByText("Spend this month (USD)", { selector: "dt" })).closest<HTMLElement>('[data-slot="stat"]')!;
+  const spend = (await screen.findByText("Spend (USD)", { selector: "dt" })).closest<HTMLElement>('[data-slot="stat"]')!;
   expect(within(spend).getByText("$0.50")).toBeVisible();
   expect(within(spend).getByText(/Total excludes 1 request without a reported cost/)).toBeVisible();
   const unreportedRow = screen.getByRole("row", { name: /unreported/i });
@@ -518,7 +518,7 @@ test("A month served entirely here says Local · no charge, not No paid requests
     spend_total_requests: 12,
     by_model: [{ model: "local-chat", capability: "chat", requests: 12, remote_spend: 0, paid_requests: 0, unknown_paid_requests: 0, local_requests: 12 }],
   });
-  const spend = (await screen.findByText("Spend this month (USD)", { selector: "dt" })).closest<HTMLElement>('[data-slot="stat"]')!;
+  const spend = (await screen.findByText("Spend (USD)", { selector: "dt" })).closest<HTMLElement>('[data-slot="stat"]')!;
   expect(within(spend).getByText("Local · no charge")).toBeVisible();
   expect(within(spend).queryByText("No paid requests")).not.toBeInTheDocument();
   expect(within(modelRow("Local Chat")).getByText("Local · no charge")).toBeVisible();
@@ -538,7 +538,7 @@ test("Local requests sit beside a paid total, in the total and in their own rows
       { model: "local-chat", capability: "chat", requests: 3, remote_spend: null, paid_requests: 0, unknown_paid_requests: 0, local_requests: 3 },
     ],
   });
-  const spend = (await screen.findByText("Spend this month (USD)", { selector: "dt" })).closest<HTMLElement>('[data-slot="stat"]')!;
+  const spend = (await screen.findByText("Spend (USD)", { selector: "dt" })).closest<HTMLElement>('[data-slot="stat"]')!;
   expect(within(spend).getByText("$0.50")).toBeVisible();
   expect(within(spend).getByText("3 local · no charge")).toBeVisible();
   expect(within(modelRow("Local Chat")).getByText("Local · no charge")).toBeVisible();
@@ -560,7 +560,7 @@ test("A month on a subscription plan and this machine says the plan, with the lo
       { model: "local-chat", capability: "chat", requests: 2, remote_spend: 0, paid_requests: 0, unknown_paid_requests: 0, local_requests: 2, plan_requests: 0 },
     ],
   });
-  const spend = (await screen.findByText("Spend this month (USD)", { selector: "dt" })).closest<HTMLElement>('[data-slot="stat"]')!;
+  const spend = (await screen.findByText("Spend (USD)", { selector: "dt" })).closest<HTMLElement>('[data-slot="stat"]')!;
   expect(within(spend).getByText("Subscription plan · no API charge")).toBeVisible();
   expect(within(spend).getByText("2 local · no charge")).toBeVisible();
   expect(within(spend).queryByText("No paid requests")).not.toBeInTheDocument();
@@ -583,7 +583,7 @@ test("Plan requests sit beside a paid total as their own count, never as free pa
       { model: "plan-chat", capability: "chat", requests: 3, remote_spend: null, paid_requests: 0, unknown_paid_requests: 0, local_requests: 0, plan_requests: 3 },
     ],
   });
-  const spend = (await screen.findByText("Spend this month (USD)", { selector: "dt" })).closest<HTMLElement>('[data-slot="stat"]')!;
+  const spend = (await screen.findByText("Spend (USD)", { selector: "dt" })).closest<HTMLElement>('[data-slot="stat"]')!;
   expect(within(spend).getByText("$0.50")).toBeVisible();
   expect(within(spend).getByText("3 on a subscription plan · no API charge")).toBeVisible();
   expect(within(modelRow("Plan Chat")).getByText("Subscription plan · no API charge")).toBeVisible();
@@ -599,7 +599,7 @@ test("A month with no paid request still counts its local ones beside No paid re
     spend_measured_requests: 5,
     spend_total_requests: 5,
   });
-  const spend = (await screen.findByText("Spend this month (USD)", { selector: "dt" })).closest<HTMLElement>('[data-slot="stat"]')!;
+  const spend = (await screen.findByText("Spend (USD)", { selector: "dt" })).closest<HTMLElement>('[data-slot="stat"]')!;
   expect(within(spend).getByText("No paid requests")).toBeVisible();
   expect(within(spend).getByText("2 local · no charge")).toBeVisible();
 });
@@ -1346,7 +1346,7 @@ test("Usage labels unavailable remote spend as Cost not recorded, never $0", asy
     spend_total_requests: 4,
   });
   const spend = within(await screen.findByLabelText("This month"))
-    .getByText("Spend this month (USD)", { exact: true })
+    .getByText("Spend (USD)", { exact: true })
     .closest<HTMLElement>('[data-slot="stat"]')!;
   expect(spend).toHaveTextContent("Cost not recorded");
   expect(spend).not.toHaveTextContent("$0");
@@ -1533,7 +1533,7 @@ test("HONEST-3 Usage amounts add up without rounding tiny costs to zero", async 
   });
   const month = await screen.findByLabelText("This month");
   expect(within(month).getByText("$0.028")).toBeVisible();
-  expect(within(month).getByText("Spend this month (USD)")).toBeVisible();
+  expect(within(month).getByText("Spend (USD)")).toBeVisible();
   for (const name of ["By task", "Models"]) {
     const table = screen.getByRole("table", { name });
     expect(within(table).getByRole("columnheader", { name: "Spend (USD)" })).toBeVisible();
@@ -1743,7 +1743,7 @@ test("NUMBERS USD spend preserves sub-cent precision in summary and model rows",
     ],
   });
   const month = await screen.findByLabelText("This month");
-  expect(within(month).getByText("Spend this month (USD)")).toBeVisible();
+  expect(within(month).getByText("Spend (USD)")).toBeVisible();
   expect(within(month).getByText("$0.0042")).toBeVisible();
   const models = screen.getByRole("table", { name: "Models" });
   expect(within(models).getByRole("columnheader", { name: "Spend (USD)" })).toBeVisible();

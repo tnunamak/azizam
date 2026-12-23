@@ -156,7 +156,7 @@ it("says a local sign-in stays on the computer running Azizam instead of promisi
   expect(within(dialog).queryByText(/We also tell Claude to end this sign-in/)).not.toBeInTheDocument();
 });
 
-it("lists the models sorted, with their efforts and pinned names, when the row is opened", async () => {
+it("lists the models in the provider's order, with their efforts and pinned names, when the row is opened", async () => {
   list = [{
     ...connected,
     models: ["gpt-z", "gpt-a"],
@@ -172,10 +172,10 @@ it("lists the models sorted, with their efforts and pinned names, when the row i
   const models = await screen.findByRole("list", { name: "Models of ChatGPT subscription" });
   const items = within(models).getAllByRole("listitem");
   expect(items).toHaveLength(2);
-  expect(items[0].textContent).toContain("gpt-a · low · high");
-  expect(items[1].textContent).toContain("gpt-z");
-  expect(within(items[0]).getByDisplayValue("sub/gpt-a")).toBeInTheDocument();
-  expect(within(items[1]).queryByRole("button", { name: /pinned name/ })).not.toBeInTheDocument();
+  expect(items[0].textContent).toContain("gpt-z");
+  expect(items[1].textContent).toContain("gpt-a · low · high");
+  expect(within(items[1]).getByDisplayValue("sub/gpt-a")).toBeInTheDocument();
+  expect(within(items[0]).queryByRole("button", { name: /pinned name/ })).not.toBeInTheDocument();
   expect(screen.getByText("Use the pinned name to send requests only through this subscription, never through another connection or paid key.")).toBeInTheDocument();
 });
 
@@ -216,20 +216,20 @@ it.each([
     expected: [{ text: "gpt-a · low", pin: "sub/gpt-a" }],
   },
   {
-    name: "many models, unsorted, with a pin-only model and a repeated name",
+    name: "many models, with a pin-only model and a repeated name",
     models: ["gpt-z", "gpt-a", "gpt-m", "gpt-a"],
     routes: [
       { id: "sub/gpt-a", logical_model: "gpt-a", service_id: "sub", model_id: "gpt-a" },
       { id: "sub/group-b", logical_model: "group-b", service_id: "sub", model_id: "group-b" },
     ],
     expected: [
+      { text: "gpt-z · high · xhigh", pin: null },
       { text: "gpt-a · low", pin: "sub/gpt-a" },
       { text: "gpt-m", pin: null },
-      { text: "gpt-z · high · xhigh", pin: null },
       { text: "group-b", pin: "sub/group-b" },
     ],
   },
-])("lists $name in the opened row: unique sorted names, each model's efforts, the copyable pinned name", async ({ models, routes, expected }) => {
+])("lists $name in the opened row: unique names in the provider's order, each model's efforts, the copyable pinned name", async ({ models, routes, expected }) => {
   await openModels({
     ...connected,
     models,
