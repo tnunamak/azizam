@@ -78,6 +78,10 @@ These are all the calls a setup key can make. Each works only on what this key m
 | `POST /admin/api/apps/{app_id}/keys`; `GET /admin/api/credentials`; `DELETE /admin/api/credentials/{credential_id}` | The keys of its apps. To rotate a key, make a new one, then delete the old one |
 | `GET`, `POST /admin/api/apps/{app_id}/trusted-addresses`; `DELETE .../trusted-addresses/{entry_id}` | Devices that use its apps without a key |
 
+While an app is still in the key's hands, the setup key manages all of its keys and trusted addresses, also those
+that the owner added by hand: it can see them, and revoke or remove them. It never sees the secret of a key that it
+did not make. Adding a key or an address by hand does not take the app from the setup key; the changes below do.
+
 What a refusal means:
 
 | Answer | Why, and what to do |

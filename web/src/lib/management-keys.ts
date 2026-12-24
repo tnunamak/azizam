@@ -9,7 +9,7 @@ type AccessChoice = {
   /** Only the owner can make this kind. */
   ownerOnly?: boolean;
   /** What the person should know before they make it, when one line does not say it. */
-  details?: { can: string[]; cannot: string[] };
+  details?: { can: string[]; cannot: string[]; note: string };
 };
 
 /** The words for a management key's access level. */
@@ -40,6 +40,9 @@ export const ACCESS_CHOICES: readonly AccessChoice[] = [
         "Add keys or addresses to an app after you change that app or its access plan",
         "Make another management key",
       ],
+      note:
+        "Keys and trusted addresses the agent already made keep working, and get whatever the app’s access plan " +
+        "allows. Before you give that app more access, revoke those keys and remove those addresses.",
     },
   },
 ];

@@ -170,9 +170,9 @@ def _concrete(path: str) -> str:
     return re.sub(r"\{[^}]+\}", "probe-id", re.sub(r"\{(?:reservation_id|event_id)\}", "1", path))
 
 
-def _walk(world, monkeypatch, routes) -> list[tuple]:
-    """Call each route with the setup key. A route that is not on the key's list must never get a person from it, and
-    must refuse it, or answer as it answers a caller who sent no key or one that does not exist. Answers what went wrong."""
+def _walk(world, monkeypatch, routes, key: str, *, like: tuple[dict, ...]) -> list[tuple]:
+    """Call each route with the key. It must never get a person from it, and must refuse it as a setup key, or answer
+    as it answers a caller who sends one of the headers in ``like``. Answers what went wrong."""
     let_through = []
     real = management_keys.authorize
 
@@ -187,17 +187,14 @@ def _walk(world, monkeypatch, routes) -> list[tuple]:
     problems = []
     try:
         for method, path in routes:
-            if (method, path) in management_keys.SETUP_KEY_ROUTES:
-                continue
             let_through.clear()
             send = lambda headers: client.request(  # noqa: E731
                 method, _concrete(path), json=None if method == "GET" else {}, headers=headers, follow_redirects=False)
-            answer = send(_bearer(world.key))
+            answer = send(_bearer(key))
             client.cookies.clear()
             status, code = _refusal(answer)
             refused = status in (401, 403) and code in {"setup_key_only", "key_cannot_make_keys"}
-            as_nobody = refused or (status, code) in (_refusal(send({})), _refusal(send(_bearer("opk_no_such_key"))))
-            if let_through or status >= 500 or not as_nobody:
+            if let_through or status >= 500 or not (refused or (status, code) in [_refusal(send(other)) for other in like]):
                 problems.append((method, path, status, code, "acted as its person" if let_through else ""))
             client.cookies.clear()
     finally:
@@ -213,7 +210,8 @@ def test_every_route_of_the_gateway_refuses_a_setup_key_unless_it_is_listed(worl
     assert len(routes) > 250, "the route walk found too few routes"
     assert management_keys.SETUP_KEY_ROUTES <= set(routes), "the list names a route that does not exist"
     before = world.state()
-    problems = _walk(world, monkeypatch, routes)
+    unlisted = [route for route in routes if route not in management_keys.SETUP_KEY_ROUTES]
+    problems = _walk(world, monkeypatch, unlisted, world.key, like=({}, _bearer("opk_no_such_key")))
     assert not problems, "\n".join(map(str, problems))
     sockets = [path for method, path in registered if method == "WEBSOCKET"]
     assert sockets
@@ -313,11 +311,48 @@ def test_a_setup_key_makes_no_other_management_key(world):
     claimed = world.client.post("/setup/claim", data={"admin_key": world.key}, follow_redirects=False)
     assert claimed.status_code == 403 and "set-cookie" not in claimed.headers
     assert world.state() == before
-    # Scopes asked for on an App key do not turn it into a management key.
+
+
+def test_scopes_asked_for_on_an_app_key_give_no_management_access(world, monkeypatch):
     app_id = world.make_app(world.make_plan())
-    sneaky = world.ok("POST", f"/admin/api/apps/{app_id}/keys", {"label": "x", "scopes": ["manage"]})["credential"]["api_key"]
-    for path in ("/admin/api/apps", "/me/api/management-keys"):
-        assert world.call("GET", path, key=sneaky).status_code in (401, 403)
+
+    def app_key(*scopes):
+        body = {"label": "x", "scopes": list(scopes)}
+        return world.ok("POST", f"/admin/api/apps/{app_id}/keys", body)["credential"]["api_key"]
+
+    levels = management_keys.ACCESS_LEVELS
+    plain, everything = world.make_key(app_id)["api_key"], app_key(*levels, "owner", "admin")
+    each = {level: app_key(level) for level in levels}
+    before = world.state()
+    for level, key in each.items():
+        for method, path, body in (("GET", "/admin/api/apps", None), ("GET", "/admin/api/credentials", None),
+                                   ("GET", "/me/api/management-keys", None), ("POST", "/admin/api/access-plans", _plan("Mine")),
+                                   ("POST", f"/admin/api/apps/{app_id}/keys", {}), ("POST", "/admin/api/admin-keys", {"name": "x"}),
+                                   ("POST", "/me/api/management-keys", {"name": "x", "access": "manage"})):
+            assert world.call(method, path, body, key=key).status_code in (401, 403), (level, method, path)
+    # On every route of both planes it is answered as a key of the same App that asked for no scopes.
+    planes = [(method, path) for method, path, _handler in _registered_routes(world.g.proxy.app.routes)
+              if path.startswith(("/admin/api", "/me/api")) and method not in {"HEAD", "OPTIONS"}]
+    assert management_keys.SETUP_KEY_ROUTES <= set(planes)
+    problems = _walk(world, monkeypatch, planes, everything, like=(_bearer(plain),))
+    assert not problems, "\n".join(map(str, problems))
+    assert world.state() == before
+
+
+def test_a_setup_key_manages_every_key_and_address_of_an_app_in_its_reach(world):
+    """Also those the owner added by hand, as the guide says; adding one does not take the App from the key."""
+    app_id = world.make_app(world.make_plan())
+    by_hand = admin_store.create_credential_hash(
+        subject_kind="app", subject_id=app_id, app_id=app_id, hash=hash_api_key("opk_by_hand"), prefix="opk_by_hand",
+        created_by=world.owner["id"], path=world.path)["id"]
+    entry = admin_store.add_trusted_address(
+        app_id, "198.51.100.7", created_by=world.owner["id"], max_entries=5, path=world.path)["id"]
+    assert [row["id"] for row in world.ok("GET", "/admin/api/credentials")["credentials"]] == [by_hand]
+    world.ok("DELETE", f"/admin/api/credentials/{by_hand}")
+    world.ok("DELETE", f"/admin/api/apps/{app_id}/trusted-addresses/{entry}")
+    assert admin_store.get_credential(by_hand, path=world.path)["revoked_at"] is not None
+    assert admin_store.list_trusted_addresses(app_id, path=world.path) == []
+    world.make_key(app_id)
 
 
 def test_a_setup_key_is_no_model_key(world):

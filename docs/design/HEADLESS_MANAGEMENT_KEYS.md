@@ -99,6 +99,10 @@ manage only what it made. The calls and refusals are in `docs/ops/HEADLESS_ACCES
   the same transaction. An App is in reach only while its plan is too. So after a person moves or changes the App, or
   widens its plan, the key adds no App key and no trusted address there: those give what the plan gives. A plan that
   a person, an invitation, a setting or another App uses cannot be changed by the key.
+- **An App in reach, with all its keys.** The key can revoke any App key and remove any trusted address of an App in
+  its reach, also one that the owner added by hand. The record names Apps, not their keys.
+- **Scopes in the request give nothing.** An App key made with `scopes` such as `manage` stays an App key: both
+  planes accept a management key only when it belongs to a person (`subject_kind`), before they read its scopes.
 - **The owner only.** Making an access plan is the owner's, so for anyone else this key could do nothing.
 - **No exception for automation keys.** They belong to no person, so they still add no App key.
 

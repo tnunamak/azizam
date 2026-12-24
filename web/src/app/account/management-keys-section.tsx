@@ -296,6 +296,7 @@ function MakeKeyDialog({
                 <div className="text-meta grid gap-3 rounded-lg border p-3 sm:grid-cols-2">
                   <PowerList title="This key can" items={details.can} />
                   <PowerList title="This key can’t" items={details.cannot} />
+                  <p className="text-muted-foreground sm:col-span-2">{details.note}</p>
                 </div>
               ) : null}
             </fieldset>
