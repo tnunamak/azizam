@@ -82,6 +82,7 @@ class CardHost:
 
 async def _lists_are_empty(url: str, lists: Sequence[str]) -> bool:
     async with engine_egress.async_client(follow_redirects=False, trust_env=False, timeout=5.0) as client:
-        response = await client.get(url)
+        # Marked as a probe: this look is not work, so it never stands in the way of emptying the engine.
+        response = await client.get(url, extensions=engine_egress.probe())
     answer = response.json() if response.status_code == 200 else None
     return isinstance(answer, Mapping) and all(answer.get(name) == [] for name in lists)

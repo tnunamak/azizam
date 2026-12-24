@@ -70,6 +70,7 @@ def test_only_a_queue_that_reads_empty_ends_the_work(monkeypatch: pytest.MonkeyP
 
     async def queue(request):
         asked.append((request.method, request.url.path))
+        assert engine_egress.in_flight("pictures") == 0  # the look itself is not work
         return httpx.Response(200, json=answer)
 
     monkeypatch.setattr(engine_egress, "async_client", lambda **kwargs: real(transport=HandlerTransport(queue), **kwargs))
