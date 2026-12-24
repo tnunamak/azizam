@@ -82,9 +82,11 @@ The server must listen on 127.0.0.1, answer `GET /health` with
   second try on the processor.
 - `--request-timeout-s` (15) is the longest time for one request.
 
-A picture job can ask an idle engine for its memory. For that, the service record
-names the card in `resources.gpu.devices` and an operation in `residency.unload`;
-the operation is `POST /unload`. A front that is answering refuses with a 409.
+A 3D job that needs room, or a picture that ran out of card memory, can ask an
+idle engine for its memory. For that, the service record names the card in
+`resources.gpu.devices` and an operation in `residency.unload`; the operation is
+`POST /unload`. The picture engine's own record must name its card in
+`resources.gpu.devices` too. A front that is answering refuses with a 409.
 
 ## Receipts and limits
 
