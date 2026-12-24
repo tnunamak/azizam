@@ -1,4 +1,5 @@
-# The engine's copy of a song goes as soon as the Library has it; a picture's goes after the sweep's grace.
+# The engine's copy of a result goes as soon as the Library has it, for every workflow. What is left of the results
+# below (a failed run's file, a picture stored in another format) goes after the sweep's grace.
 # Only these reviewed bindings and uncompiled graph templates may put an
 # output in the gateway's disposable scratch namespace. The definition digest
 # also binds the workflow ID; an edited template or binding needs new review.

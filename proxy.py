@@ -9238,9 +9238,11 @@ async def _request_is_disconnected(request: Request | None) -> bool:
 
 
 class _SelectedImages(list):
-    """The image bytes of one round, with the name of the result they came from (the contract's output)."""
+    """The image bytes of one round, with the name of the result they came from (the contract's output) and what is known
+    of the engine's own files."""
 
     result_name: str | None = None
+    engine_copies: Sequence[generated_media_retention.EngineCopy] = ()
 
 
 def _graph_result_source(manifest: Mapping[str, Any] | None, capability: str) -> dict[str, Any]:
@@ -9324,6 +9326,7 @@ async def _graph_run_round(
     contract_outputs: Mapping[str, Any] | None = None,
     intent: str | None = None,
     spill_output: str | None = None,
+    own_folder: bool = False,
     capability: str,
 ) -> tuple[Optional[Response], list[bytes]]:
     """Submit a single prompt to the graph engine selected for family *capability* and harvest the resulting image bytes.
@@ -9333,6 +9336,9 @@ async def _graph_run_round(
 
     Returns (error_response, image_bytes_list). On success error_response is None.
     Caller is responsible for any retry / batch-splitting strategy.
+
+    ``own_folder``: the engine writes this round's files to a folder of the round, and the images carry ``engine_copies``,
+    so the caller can have the engine's copy removed once the Library has the image.
 
     If ``vram_probe`` is provided, it is started before the prompt is
     submitted and stopped after the round completes (including on error).
@@ -9352,6 +9358,7 @@ async def _graph_run_round(
 
     lease = None
     spill: generated_media_retention.OutputSpill | None = None
+    root: Path | None = None
     succeeded = False
 
     def completed() -> None:
@@ -9361,10 +9368,12 @@ async def _graph_run_round(
     try:
         adapter = _graph_adapter(capability)
         graph = _graph(client, capability)
-        if spill_output is not None:
+        if spill_output is not None or own_folder:
             root = _managed_spill_root(adapter, endpoint=_graph_service(capability).host, capability=capability)
-            if root is not None:
-                workflow, spill = generated_media_retention.tag_spill(root, workflow, binding or {}, output=spill_output)
+        if root is not None and spill_output is not None:
+            workflow, spill = generated_media_retention.tag_spill(root, workflow, binding or {}, output=spill_output)
+        elif root is not None:
+            workflow = dict(generated_media_retention.private_outputs(root, workflow, binding or {}))
         submit_payload = _build_graph_submit_payload(workflow, capability)
         # A synchronous caller waits a bounded time for the host's memory, then gets the retryable busy answer.
         admit = getattr(adapter, "admit_prompt", None)
@@ -9387,14 +9396,26 @@ async def _graph_run_round(
         return _round_failure_response(failed, adapter, graph), []
     finally:
         if spill is not None:
-            spill.close()  # The sweep removes the engine's copy after its grace, counted from now.
+            spill.close()  # The sweep removes what is left of the engine's files after its grace, counted from now.
         if lease is not None:
             lease.finish(succeeded)
         await _finalize_probe()
     # The files are the ones the binding's selectors name (D5), fetched inside the fetch gate and within the D6 limits.
     images = _SelectedImages(raw for files in result.files.values() for raw in files)
     images.result_name = next(iter(result.files)) if len(result.files) == 1 else None
+    if root is not None:
+        images.engine_copies = [generated_media_retention.EngineCopy(root, entry, raw) for entry, raw in zip(result.entries, images)]
     return None, images
+
+
+def _release_engine_copies(copies: Sequence[generated_media_retention.EngineCopy], asset_ids: Sequence[str]) -> None:
+    """Remove the engine's own copy of each result that the Library now holds whole. A copy that stays never fails the run."""
+    try:
+        stored = {parsed[1]: path for asset_id in asset_ids
+                  if (parsed := _parse_asset_id(asset_id)) is not None and (path := asset_cache_path(asset_id)) is not None}
+        generated_media_retention.release_copies(copies, stored, lock=prompt_metadata_migration.CACHE_MUTATION_LOCK)
+    except Exception as error:
+        print(f"[proxy] engine output copies kept: {type(error).__name__}", flush=True)
 
 
 def _round_failure_response(failed: "graph_round.RoundFailure", adapter: Any, graph: Any) -> Response:
@@ -9445,11 +9466,13 @@ def _build_image_response_payload(
     size: Optional[str] = None,
     workflow_name: str | None = None,
     made_from: tuple[asset_types.OutputInput, ...] = (),
+    engine_copies: Sequence[generated_media_retention.EngineCopy] = (),
 ) -> Response:
     """Shape `data[]` for either b64_json or url, honoring the client's choice.
 
     ``workflow_name`` and ``made_from`` (the files the caller gave the workflow) are kept with each stored image, so the
-    Library can say what made it and what it was made from.
+    Library can say what made it and what it was made from. ``engine_copies`` are the engine's own files of these images:
+    each goes once the Library holds the same picture.
 
     `output_format`/`output_compression` drive a real Pillow re-encode (not
     just an echoed label): every image in `images` is ComfyUI's native PNG
@@ -9496,6 +9519,8 @@ def _build_image_response_payload(
     if delivery is not None and delivery.receipt is not None:
         from gateway import media_ingestion
         media_ingestion.index_receipt_assets(delivery.receipt, data)
+    if engine_copies:
+        _release_engine_copies(engine_copies, [item["asset_id"] for item in data])
     headers = {"content-type": "application/json"}
     headers.update(warning_headers)
     payload: dict[str, Any] = {
@@ -9763,6 +9788,7 @@ async def _generate_images_with_adaptive_batching(
         return _image_count_over_limit_refusal(n_requested, per_prompt)
 
     images_collected: list[bytes] = []
+    engine_copies: list[generated_media_retention.EngineCopy] = []
     # The contract's output the images came from; the job's bundle names its result by it.
     result_name: str | None = None
     images_remaining = images_total
@@ -9855,6 +9881,7 @@ async def _generate_images_with_adaptive_batching(
             request=request,
             capability=_GRAPH_CAPABILITY,
             spill_output=_picture_spill_output(manifest, _GRAPH_CAPABILITY),
+            own_folder=True,
             **_graph_result_source(manifest, _GRAPH_CAPABILITY),
         )
         if err is not None and not made_room and _image_free_vram_on_exhaustion():
@@ -9883,6 +9910,7 @@ async def _generate_images_with_adaptive_batching(
                         request=request,
                         capability=_GRAPH_CAPABILITY,
                         spill_output=_picture_spill_output(manifest, _GRAPH_CAPABILITY),
+                        own_folder=True,
                         **_graph_result_source(manifest, _GRAPH_CAPABILITY),
                     )
         if models_freed:
@@ -9962,6 +9990,7 @@ async def _generate_images_with_adaptive_batching(
             continue
 
         images_collected.extend(round_images)
+        engine_copies.extend(getattr(round_images, "engine_copies", ()))
         images_remaining -= len(round_images)
         result_name = getattr(round_images, "result_name", None) or result_name
 
@@ -10028,6 +10057,7 @@ async def _generate_images_with_adaptive_batching(
         size=output_size,
         workflow_name=_workflow_display_name(manifest),
         made_from=made_from,
+        engine_copies=engine_copies,
     )
     # A job that runs this route names its bundle result by the output the selector read.
     delivered.selected_result = result_name
@@ -30363,6 +30393,7 @@ def _graph_runner_host() -> node_graph_runner.GraphHost:
         headers=lambda ctx: configured_downstream_headers(ctx.caller, ctx.pin.envelope.service_id) if ctx.caller is not None else {},
         batching=_graph_runner_batching, stages=_RESULT_STAGES, variant=lambda ctx: _graph_variant(ctx), say=lambda text: print(f"[proxy] {text}", flush=True),
         sources=run_sources, submitted=submitted, observed=observed,
+        output_root=lambda adapter_, conn: _local_engine_output(adapter_, conn.address), release_copies=_release_engine_copies,
         stage_media=lambda ctx, adapter_, connect: _WORKFLOW_RUN_PORT._stage_media(ctx, adapter_, connect),
         wire_id=lambda job_id: _job_wire_id(job_id))
 
@@ -33812,14 +33843,19 @@ async def status_dashboard_raw(request: Request):
 # server with no first-party hosted-tool surface.
 # =============================================================================
 
-def _managed_spill_root(adapter: Any, *, endpoint: str, capability: str = _AUDIO_GRAPH_CAPABILITY) -> Path | None:
+def _local_engine_output(adapter: Any, endpoint: str) -> Path | None:
+    """The folder the operator named for a graph engine on this machine, else None."""
     configured = output_spill_policy.configured_output_root()
     if not configured or not node_graph.owns_shipped_output_layout(adapter):
         return None
+    return generated_media_retention.local_output_root(configured, endpoint)
+
+
+def _managed_spill_root(adapter: Any, *, endpoint: str, capability: str = _AUDIO_GRAPH_CAPABILITY) -> Path | None:
     service = _graph_service(capability)
     if not service.enabled or endpoint != service.host:
         return None
-    return generated_media_retention.local_output_root(configured, endpoint)
+    return _local_engine_output(adapter, endpoint)
 
 
 _OUTPUT_SPILL_SWEEP = generated_media_retention.OutputSpillSweep()

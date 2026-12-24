@@ -1,8 +1,9 @@
 """Retention for gateway-owned media scratch, never for Library assets."""
 from __future__ import annotations
 
-from collections.abc import Mapping
-from contextlib import contextmanager
+from collections import Counter
+from collections.abc import Mapping, Sequence
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 import fcntl
 import hashlib
@@ -14,16 +15,17 @@ import re
 import stat
 from threading import Lock
 import time
-from typing import Any, Iterator
+from typing import Any, ContextManager, Iterator
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-from gateway import private_io
+from gateway import media_metadata, private_io
 from gateway.compat import positive_int_env
 
 _ENGINE_DIR = "azizam-transient"
 _NONCE = re.compile(r"[0-9a-f]{32}\Z")
 _SPILL_MARKER = ".azizam-owner"
+_PREFIX_NAME = re.compile(r"[^.\x00-\x1f][^\x00-\x1f]{0,99}\Z")
 _SPILL_NAME = re.compile(r"output_[0-9]+_?\.(?:wav|flac|opus|ogg|mp3|m4a|png|jpe?g|webp)\Z")
 # A private_io temporary beside a hash-addressed Library asset or metadata sidecar.
 _MEDIA_STAGE_NAME = re.compile(r"\.[0-9a-f]{64}\.(?:meta\.json|[a-z0-9]{1,16})\.[a-z0-9_]{8}\.tmp\Z")
@@ -131,7 +133,7 @@ def local_output_root(configured: str | None, endpoint: str) -> Path | None:
 
 
 def _declared_sink(workflow: Mapping[str, Any], binding: Mapping[str, Any], output: str | None) -> str | None:
-    """The node that writes this output. The release reviewed the exact graph (output_spill_policy), node types too."""
+    """The node that writes this output to the engine's folder under a name the graph spells out, else None."""
     from gateway.engine_protocol.node_graph import node_type
 
     selectors = binding.get("selectors")
@@ -222,6 +224,31 @@ def tag_spill(
     return result, OutputSpill(root, nonce, marker)
 
 
+def private_outputs(root: Path, workflow: Mapping[str, Any], binding: Mapping[str, Any]) -> Mapping[str, Any]:
+    """The graph with each declared output written to a folder of this one round, so no other run or program names its files.
+
+    The folder has no marker, so the sweep never removes a file from it: only ``release_copies`` does, after its proof. The
+    file keeps the name the workflow gave it, which a download shows."""
+    selectors = binding.get("selectors")
+    sinks = {key for name in selectors if (key := _declared_sink(workflow, binding, name)) is not None} if isinstance(selectors, Mapping) else set()
+    if not sinks:
+        return workflow
+    nonce = uuid4().hex
+    try:
+        with _spill_namespace(root, create=True) as ns:
+            os.mkdir(nonce, 0o700, dir_fd=ns)
+    except OSError as error:
+        _report_unusable_root(root, error)
+        return workflow
+    result = dict(workflow)
+    for key in sinks:
+        node = workflow[key]
+        name = re.split(r"[/\\]", node["inputs"]["filename_prefix"])[-1]
+        name = name if _PREFIX_NAME.fullmatch(name) else "output"
+        result[key] = {**node, "inputs": {**node["inputs"], "filename_prefix": f"{_ENGINE_DIR}/{nonce}/{name}"}}
+    return result
+
+
 def _owned_file(entry: os.stat_result) -> bool:
     return stat.S_ISREG(entry.st_mode) and entry.st_uid == os.geteuid() and entry.st_nlink == 1
 
@@ -309,6 +336,10 @@ class OutputSpillSweep:
                                         os.rmdir(entry.name, dir_fd=ns)
                                     except OSError:
                                         pass
+                        except FileNotFoundError:  # no marker: a round's own folder, which goes only when it is empty
+                            with suppress(OSError):
+                                if os.stat(entry.name, dir_fd=ns, follow_symlinks=False).st_mtime < cutoff:
+                                    os.rmdir(entry.name, dir_fd=ns)
                         except OSError:
                             continue
             except OSError:
@@ -339,6 +370,40 @@ def _read_exact(fd: int, expected_len: int | None, expected_digest: str, *, owne
     return after
 
 
+@dataclass(frozen=True)
+class EngineCopy:
+    """One file the engine reported for a round (its history ``entry``) and the bytes the gateway fetched for it."""
+
+    root: Path
+    entry: Mapping[str, Any]
+    content: bytes
+
+
+def release_copies(copies: Sequence[EngineCopy], stored: Mapping[str, Path], *, lock: ContextManager[Any]) -> int:
+    """Remove the engine's copy of each file that the Library holds whole. ``stored``: the run's Library files by digest.
+
+    The Library stores a file without its embedded prompt, so the proof is that this clean form of the fetched bytes is a
+    stored file. A result that was converted, cut out, joined or silenced has no such file, and its original stays. So does
+    a file that more than one output names."""
+    named = Counter((copy.entry.get("subfolder"), copy.entry.get("filename")) for copy in copies)
+    removed = 0
+    for copy in copies:
+        folder, name = copy.entry.get("subfolder"), copy.entry.get("filename")
+        if not isinstance(folder, str) or not _name(name) or named[folder, name] != 1:
+            continue
+        try:
+            clean = media_metadata.strip_metadata(copy.content, Path(name).suffix)
+        except media_metadata.MediaMetadataError:
+            continue
+        digest = hashlib.sha256(clean).hexdigest()
+        if digest in stored:
+            with lock:
+                removed += remove_copied_output(
+                    copy.root, folder.rpartition("/")[2], copy.entry, stored[digest], durable_digest=digest,
+                    raw_digest=hashlib.sha256(copy.content).hexdigest(), raw_size=len(copy.content))
+    return removed
+
+
 def remove_copied_output(
     root: Path, nonce: str, descriptor: Mapping[str, Any], durable: Path,
     *, raw_digest: str, raw_size: int, durable_digest: str,
@@ -352,7 +417,7 @@ def remove_copied_output(
     name = descriptor.get("filename")
     if (not _NONCE.fullmatch(nonce) or descriptor.get("type") != "output"
             or descriptor.get("subfolder") != f"{_ENGINE_DIR}/{nonce}"
-            or not _name(name) or not name.startswith("output_") or raw_size <= 0):
+            or not _name(name) or raw_size <= 0):
         return False
     try:
         with _dir(durable.parent) as dest_dir, _spill_namespace(root) as namespace:

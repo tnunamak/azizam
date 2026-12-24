@@ -73,25 +73,37 @@ If ComfyUI runs on the same machine under the gateway's user, the operator may
 set `AZIZAM_COMFY_SPILL_OUTPUT_ROOT` to its absolute output directory. That
 directory must belong to the gateway's user and must not be writable by its
 group or others (`chmod go-w`); otherwise the gateway keeps both copies and
-logs one warning. Only the workflows in `registry/output_spill_policy.yml`,
-with exactly the reviewed binding and graph template, use locked gateway
-scratch directories. Files made in ComfyUI by hand never do.
+logs one warning. ComfyUI then writes the results of songs, of picture
+requests and of workflow runs (videos and workflows the owner added too) to
+`azizam-transient/<id>/`, a new folder for each round. Files made in ComfyUI
+by hand never go there, and the gateway never removes a file outside it.
 
-A song's engine copy is removed as soon as the Library has the song, when two
-things are proven: the Library file holds the bytes its asset ID names, and the
-engine's file holds exactly the bytes the gateway fetched. The two files are
-not compared with each other: they usually differ, because the gateway takes
-the engine's embedded prompt and workflow out before it stores a file. A prompt
-the person keeps is in `asset_prompts`.
+The engine's copy of a result is removed as soon as the Library has the
+result, when these things are proven: the Library file holds the bytes its
+asset ID names, the engine's file holds exactly the bytes the gateway fetched,
+and, except for songs, the fetched file without its embedded prompt and
+workflow is that Library file. The two files are not compared directly: they usually differ,
+because the gateway takes the engine's embedded prompt and workflow out before
+it stores a file. A prompt the person keeps is in `asset_prompts`.
 
-A picture's engine copy, a failed job's file and a changed copy are kept
-until both the gateway's marker and the scratch file are older than seven
-days (override with `AZIZAM_MEDIA_SPILL_DAYS`). Startup and hourly maintenance
-only sweep this private namespace, never a live job's lock, a symlink, a
-shared directory, unmarked output, or an asset the gateway serves directly.
-Each pass visits at most 1,024 job directories and removes at most 256 output
-files, resuming the scan on the next pass. Disable the mapping to stop the
-sweep and leave future backend outputs in their original locations.
+In every other case the engine's file stays: the run or the store failed, the
+gateway stopped between the steps, the file changed, several outputs name it,
+or the Library holds another form of it (another picture format, a cut-out, a
+video without its sound). So do files the run did not return, such as previews.
+A workflow whose result includes a value (not only files), or whose output name
+is not written out in its graph, runs in the engine's usual folder and keeps
+both copies.
+
+Only for the workflows in `registry/output_spill_policy.yml`, with exactly the
+reviewed binding and graph template, the folder also gets the gateway's marker.
+What is left in a marked folder is removed when both the marker and the file
+are older than seven days (override with `AZIZAM_MEDIA_SPILL_DAYS`). Startup
+and hourly maintenance only sweep this private namespace, never a live job's
+lock, a symlink, a shared directory, a file in an unmarked folder, or an asset
+the gateway serves directly; an unmarked folder goes only when it is empty and
+as old. Each pass visits at most 1,024 job directories and removes at most 256
+output files, resuming the scan on the next pass. Disable the mapping to stop
+all of this and leave future backend outputs in their original locations.
 
 Raw and minute metrics still expire only after the documented coverage.
 New databases use incremental vacuum; daily maintenance after pruning

@@ -344,7 +344,8 @@ def test_fresh_household_fence_read_does_not_request_a_second_write_lock(tmp_pat
     ({"scene": {"type": "string", "required": True}, "sampler": {"type": "string"}}, "a red barn"),
     ({"scene": {"type": "string", "required": True}, "mood": {"type": "string", "required": True}}, "a red barn\n\ncalm"),
     ({"scene": {"type": "string"}, "sampler": {"type": "string", "enum": ["euler"]}}, "a red barn"),
-    ({"scene": {"type": "string"}, "sampler": {"type": "string"}}, None),
+    ({"scene": {"type": "string"}, "mood": {"type": "string"}}, "a red barn\n\ncalm"),
+    ({"scene": {"type": "string"}, "left_empty": {"type": "string"}}, "a red barn"),
     ({"sampler": {"type": "string", "choices_from": {"node_type": "K", "input": "s"}}, "steps": {"type": "integer"}}, None),
     (None, None)])
 def test_the_words_of_a_workflow_come_from_its_own_text_boxes(declared, kept):
