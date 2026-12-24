@@ -17,7 +17,7 @@ Features:
 
 from gateway.capability_ids import INNER_HOP_ADMISSION, INNER_HOP_ENDPOINTS, INTENT_CAPABILITIES, inner_hop_endpoints_for
 from gateway.service_priority import service_priority
-from gateway import job_retry_hint, job_wake, gpu_admission, engine_egress, engine_inventory, engine_record_defaults, status_words, workflow_prompts, memory_failure_words
+from gateway import card_host, job_retry_hint, job_wake, gpu_admission, engine_egress, engine_inventory, engine_record_defaults, status_words, workflow_prompts, memory_failure_words
 from gateway.image_size import SIZE_REFUSAL, read_size
 
 _GRAPH_WORDS = status_words.words("images")
@@ -1827,6 +1827,7 @@ def _publish_runtime_config(new_cfg: dict[str, Any], *, registry_problem: Mappin
     _g["_IMAGE_GRAPH_ROLES"] = image_roles
     GATEWAY_REGISTRY_PROVIDER.swap(next_registry_snapshot)
     _g["CONFIG_PROBLEMS"] = dict(snapshot.problems.get("config") or {})
+    _adopt_card_plan()
 
     print(
         f"[proxy] runtime config reloaded — "
@@ -2444,7 +2445,17 @@ async def _ensure_target(
     take_lease: bool,
     offering_id: Optional[str] = None,
 ) -> tuple[bool, Optional[ServingLease]]:
-    """ensure_target; with `take_lease`, also lease the backend once it is ready.
+    """ensure_target; with `take_lease`, also lease the backend once it is ready. A start or a swap takes memory, so it
+    passes the card check first, as a request does."""
+    async with CARDS.rules.hold(backend):
+        return await _make_target_ready(backend, model, aux, profile, take_lease=take_lease, offering_id=offering_id)
+
+
+async def _make_target_ready(
+    backend: str, model: Optional[str], aux: Optional[str], profile: Optional[str], *,
+    take_lease: bool, offering_id: Optional[str],
+) -> tuple[bool, Optional[ServingLease]]:
+    """The start, switch or swap of ``_ensure_target``.
 
     The lease is granted in the same hold of the swap lock that made the
     target ready, so no other swap can land between the two.
@@ -15431,9 +15442,13 @@ async def _serve(app: FastAPI):
         (path.parent for path in (ADMIN_STORE.path, media_jobs.DB_PATH, receipt_store.DB_PATH, responses_store.DB_PATH,
                                   metrics_store.DB_PATH)), PROBLEM_REPORTS))
 
+    card_rules_task = asyncio.create_task(CARDS.rules.run(), name="card-rules")
     async with _media_staging_maintenance(IMAGE_CACHE_DIR):
         yield
 
+    card_rules_task.cancel()
+    await asyncio.gather(card_rules_task, return_exceptions=True)
+    await CARDS.rules.flush()
     damage_alert_task.cancel()
     await asyncio.gather(damage_alert_task, return_exceptions=True)
     await SUBSCRIPTIONS.close()
@@ -18244,6 +18259,31 @@ async def _make_room_after_memory_failure(client: httpx.AsyncClient, capability:
         _declared_engine_releases(sorted(idle_release.declared_devices(_graph_service(capability).record))))
     return own or others is True
 
+
+async def _release_graph_family(capability: str) -> bool:
+    """Empty the engine of one graph family when its queue has no work."""
+    async with MESH_DEPS.client_factory() as client:
+        return await _free_graph_models_if_idle(client, capability)
+
+
+# The check before work starts on a graphics card (gateway/card_rules.py). It records what it would decide and changes nothing.
+CARDS = card_host.CardHost(
+    owners=lambda: status_endpoint._service_pids(config),
+    release_declared=lambda service_id: idle_release.release_engine(
+        service_id, begin_unload=_begin_engine_unload, end_unload=engine_egress.end_unload, unload=_unload_declared_engine),
+    release_graph=_release_graph_family, begin_unload=_begin_engine_unload,
+    stored=lambda: MESH_DEPS.services() or {},
+)
+engine_egress.use_card_rules(CARDS.rules)
+
+
+def _adopt_card_plan() -> None:
+    """Follow the records of the published snapshot."""
+    CARDS.adopt(config.get("backends") or {}, {service.service_id: capability for capability in reversed(_GRAPH_FAMILIES)
+                                               if (service := _graph_service(capability)).service_id})
+
+
+_adopt_card_plan()
 
 # Disabled until every managed dispatch family passes the common-resource coverage gate.
 _GPU_ADMISSION_SCHEDULER: gpu_admission.AdmissionScheduler | None = None
@@ -23229,14 +23269,15 @@ async def _handle_realtime(websocket: WebSocket) -> None:
     except TransitionUnavailable as refused:
         return await _fail_open_realtime(websocket, "The Realtime service is not admitting sessions.", _transition_error_code(refused))
     url = realtime_proxy.upstream_url(str(service["host"]), int(service["port"]), dict(websocket.query_params))
-    try:
-        upstream = await ws_connect(
-            url, max_size=realtime_proxy.MAX_FRAME_BYTES, compression=None, open_timeout=10, ping_interval=20, ping_timeout=60,
-        )
-    except (OSError, TimeoutError, WebSocketException) as exc:
-        print(f"[proxy] Realtime service refused the session: {type(exc).__name__}", flush=True)
-        return await _fail_open_realtime(websocket, "The Realtime service did not accept the session.", "realtime_unavailable")
-    await realtime_proxy.relay(websocket, upstream)
+    async with CARDS.rules.hold(service_id, quiet=False):  # a websocket passes no request hook, so the card check is here
+        try:
+            upstream = await ws_connect(
+                url, max_size=realtime_proxy.MAX_FRAME_BYTES, compression=None, open_timeout=10, ping_interval=20, ping_timeout=60,
+            )
+        except (OSError, TimeoutError, WebSocketException) as exc:
+            print(f"[proxy] Realtime service refused the session: {type(exc).__name__}", flush=True)
+            return await _fail_open_realtime(websocket, "The Realtime service did not accept the session.", "realtime_unavailable")
+        await realtime_proxy.relay(websocket, upstream)
 
 
 # ---------------------------------------------------------------------------
