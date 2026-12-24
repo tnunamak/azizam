@@ -1311,7 +1311,7 @@ class ExecutionDataTests(unittest.TestCase):
              ["count", "size_body"]),
             ("image.edit", {}, ["count", "size_form"]),
             ("audio.generate", {}, []),
-            ("mesh.generate", {}, ["size_body"]),
+            ("mesh.generate", {}, []),
             ("video.generate", {}, ["duration", "size_body"]),
             # The route takes the clip length in seconds whether or not the manifest has a frame-count `length`.
             ("video.generate", {"length": {}}, ["duration", "size_body"]),

@@ -390,7 +390,7 @@ def offered_model_kinds(words: Iterable[str]) -> list[str]:
 def load_ui_presentation(path: Path = CAPABILITY_WORDS_PATH) -> dict[str, Any]:
     """Publish inert catalog presentation facts, using Backstage's annotation shape."""
     data = yaml.safe_load(path.read_text(encoding="utf-8"))["presentation"]
-    if (not isinstance(data, dict) or set(data) - {"query_tabs"} != {"tabs", "category_choices", "text_image_intents", "text_image_task"}
+    if (not isinstance(data, dict) or set(data) - {"query_tabs", "kind_capabilities"} != {"tabs", "category_choices", "text_image_intents", "text_image_task"}
             or not isinstance(data["tabs"], dict)
             or any(not isinstance(k, str) or not isinstance(v, str) or not k or not v for k, v in data["tabs"].items())
             or not isinstance(data["category_choices"], list)
@@ -403,4 +403,9 @@ def load_ui_presentation(path: Path = CAPABILITY_WORDS_PATH) -> dict[str, Any]:
     if "query_tabs" in data and (not isinstance(data["query_tabs"], dict)
             or any(not isinstance(k, str) or not isinstance(v, str) for k, v in data["query_tabs"].items())):
         raise ValueError("invalid capability query tabs")
+    kinds = data.get("kind_capabilities", {})
+    if not isinstance(kinds, dict) or any(
+            not isinstance(word, str) or not isinstance(ids, list) or not ids or any(not isinstance(i, str) or not i for i in ids)
+            for word, ids in kinds.items()):
+        raise ValueError("invalid capability kinds")
     return data

@@ -27,21 +27,18 @@ import {
   meshDownloadName,
   meshElapsed,
   meshFailureMessage,
-  meshForm,
   meshJobFrom,
-  meshSeedProblem,
   meshUnreachableAfterMs,
   readStoredMeshJob,
   writeStoredMeshJob,
-  type MeshBackground,
-  type MeshDetail,
   type StoredMeshJob,
 } from "./mesh-mode";
+import { meshFieldProblem, meshForm, type MeshField, type MeshFormSpec } from "./mesh-fields";
 import { MeshViewer } from "./mesh-viewer";
 
 export type MeshModeProps = {
-  /** The manifest's detail choices and the one selected first. */
-  detail: { choices: MeshDetail[]; defaultValue: number | null };
+  /** The form, as the workflow the catalog lists describes it. */
+  spec: MeshFormSpec;
   /** The Try key's secret, prepared on first use. Null when Try could not prepare one. */
   getSecret: () => Promise<string | null>;
   /** The GPU is busy or starting: the form stays, but a new picture cannot be sent yet. */
@@ -162,13 +159,10 @@ async function fetchModel(
  * "Reconnecting…" and goes on, and the job's id waits in sessionStorage so a reload, or a phone coming back from
  * another app, finds the job again.
  */
-export function MeshMode({ detail, getSecret, busy, active, initialFile = null }: MeshModeProps) {
+export function MeshMode({ spec, getSecret, busy, active, initialFile = null }: MeshModeProps) {
   const [file, setFile] = useState<File | null>(null);
-  const [resolution, setResolution] = useState<number | null>(
-    detail.defaultValue,
-  );
-  const [seed, setSeed] = useState("");
-  const [background, setBackground] = useState<MeshBackground>("");
+  // What the person set, by input name. A setting they did not touch keeps the workflow's default.
+  const [values, setValues] = useState<Record<string, string>>({});
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [phase, setPhase] = useState<Phase>("idle");
   const [result, setResult] = useState<Result | null>(null);
@@ -367,8 +361,8 @@ export function MeshMode({ detail, getSecret, busy, active, initialFile = null }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // A picture from Home starts the model once the panel can run: its tab is showing, the GPU is free, and the
-  // detail choice is known. It starts once; after that the person drives the form.
+  // A picture from Home starts the model once the panel can run: its tab is showing and the GPU is free. It starts once;
+  // after that the person drives the form.
   const startOnFile = useRef(false);
   useEffect(() => {
     if (!initialFile) return;
@@ -376,15 +370,12 @@ export function MeshMode({ detail, getSecret, busy, active, initialFile = null }
     startOnFile.current = true;
   }, [initialFile]);
   useEffect(() => {
-    if (resolution === null && detail.defaultValue !== null) setResolution(detail.defaultValue);
-  }, [detail.defaultValue, resolution]);
-  useEffect(() => {
-    if (!startOnFile.current || !file || !active || busy || resolution === null || phase !== "idle") return;
+    if (!startOnFile.current || !file || !active || busy || phase !== "idle") return;
     startOnFile.current = false;
     void generate();
     // generate reads the state this effect's dependencies name.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [file, active, busy, resolution, phase]);
+  }, [file, active, busy, phase]);
 
   async function generate(event?: FormEvent) {
     event?.preventDefault();
@@ -392,12 +383,14 @@ export function MeshMode({ detail, getSecret, busy, active, initialFile = null }
       setFieldError("Choose a picture first.");
       return;
     }
-    const problem = meshSeedProblem(seed);
-    if (problem) {
-      setFieldError(problem);
+    const wrong = spec.fields.find((field) => meshFieldProblem(field, values[field.name] ?? field.initial));
+    if (wrong) {
+      const problem = meshFieldProblem(wrong, values[wrong.name] ?? wrong.initial);
+      // One number box needs no name; with more of them the message says which one.
+      const boxes = spec.fields.filter((field) => field.whole && !field.choices).length;
+      setFieldError(boxes > 1 ? `${wrong.label}: ${problem}` : problem);
       return;
     }
-    if (resolution === null) return;
     setFieldError(null);
     setMessage(null);
     setRetry(null);
@@ -417,7 +410,7 @@ export function MeshMode({ detail, getSecret, busy, active, initialFile = null }
       const response = await networkFetch(MESH_PATH, {
         method: "POST",
         headers: { ...bearer(secret), prefer: "respond-async" },
-        body: meshForm({ image: file, seed, resolution, background }),
+        body: meshForm(spec, file, values),
         signal: run.signal,
       });
       if (!response.ok) {
@@ -461,6 +454,15 @@ export function MeshMode({ detail, getSecret, busy, active, initialFile = null }
     }
   }
 
+  const folded = spec.fields.filter((field) => !field.initial);
+  const control = (field: MeshField) => (
+    <MeshFieldControl
+      key={field.name}
+      field={field}
+      value={values[field.name] ?? field.initial}
+      onChange={(value) => setValues((current) => ({ ...current, [field.name]: value }))}
+    />
+  );
   return (
     <div className="grid gap-5 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
       <form
@@ -486,58 +488,15 @@ export function MeshMode({ detail, getSecret, busy, active, initialFile = null }
             onFileChange={setFile}
           />
         </div>
-        {detail.choices.length > 0 && (
-          <label className="block space-y-2">
-            <span className="text-sm font-medium">Detail</span>
-            <select
-              className={selectClass}
-              value={resolution ?? ""}
-              onChange={(event) => setResolution(Number(event.target.value))}
-            >
-              {detail.choices.map((choice) => (
-                <option key={choice.value} value={choice.value}>
-                  {choice.label}
-                </option>
-              ))}
-            </select>
-            <span className="text-muted-foreground block text-xs">
-              Higher detail is slower.
-            </span>
-          </label>
+        {spec.fields.filter((field) => field.initial).map(control)}
+        {folded.length > 0 && (
+          <details className="border-t pt-3">
+            <summary className="min-h-11 cursor-pointer py-3 text-sm font-medium">
+              More options
+            </summary>
+            <div className="grid gap-3 pb-3">{folded.map(control)}</div>
+          </details>
         )}
-        <details className="border-t pt-3">
-          <summary className="min-h-11 cursor-pointer py-3 text-sm font-medium">
-            More options
-          </summary>
-          <div className="grid gap-3 pb-3">
-            <label className="block space-y-2">
-              <span className="text-sm font-medium">Variation number</span>
-              <Input
-                inputMode="numeric"
-                value={seed}
-                onChange={(event) => setSeed(event.target.value)}
-                placeholder="Leave empty to let the service choose"
-              />
-              <span className="text-muted-foreground block text-xs">
-                Reuse this number and the same picture for a similar model.
-              </span>
-            </label>
-            <label className="block space-y-2">
-              <span className="text-sm font-medium">Background removal</span>
-              <select
-                className={selectClass}
-                value={background}
-                onChange={(event) =>
-                  setBackground(event.target.value as MeshBackground)
-                }
-              >
-                <option value="">Let the service choose</option>
-                <option value="threshold">threshold</option>
-                <option value="birefnet">birefnet</option>
-              </select>
-            </label>
-          </div>
-        </details>
         {fieldError && (
           <p role="alert" className="text-destructive text-sm">
             {fieldError}
@@ -633,5 +592,41 @@ export function MeshMode({ detail, getSecret, busy, active, initialFile = null }
         )}
       </section>
     </div>
+  );
+}
+
+/** One setting: a pick-list of the values on offer, or a box to type in. */
+function MeshFieldControl({
+  field,
+  value,
+  onChange,
+}: {
+  field: MeshField;
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <label className="block space-y-2">
+      <span className="text-sm font-medium">{field.label}</span>
+      {field.choices ? (
+        <select className={selectClass} value={value} onChange={(event) => onChange(event.target.value)}>
+          {!field.initial && <option value="">Let the service choose</option>}
+          {field.choices.map((choice) => (
+            <option key={choice.value} value={choice.value}>
+              {choice.label}
+            </option>
+          ))}
+        </select>
+      ) : (
+        <Input
+          // A phone's number pad has no minus sign, so a box that takes negative numbers gets the full keyboard.
+          inputMode={field.whole && (field.minimum ?? -1) >= 0 ? "numeric" : undefined}
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          placeholder="Leave empty to let the service choose"
+        />
+      )}
+      {field.hint && <span className="text-muted-foreground block text-xs">{field.hint}</span>}
+    </label>
   );
 }

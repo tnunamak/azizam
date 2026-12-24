@@ -387,7 +387,7 @@ execution:
       native_alternate: null
     mesh.generate:
       model_prefix: ""
-      route_inputs: [size_body]
+      route_inputs: []
       sync: binary_model
       async: prefer_binary_model_job
       native_alternate: null

@@ -1274,7 +1274,8 @@ function choiceName(input: WorkflowInput, option: unknown): string | undefined {
   return typeof name === "string" && name ? name : undefined;
 }
 
-function enumDisplayNames(input: WorkflowInput, options: readonly unknown[]): string[] {
+/** The name each choice shows: the manifest's own, else the value; two alike also show their values. */
+export function enumDisplayNames(input: WorkflowInput, options: readonly unknown[]): string[] {
   const names = options.map(option => choiceName(input, option) ?? String(option));
   const counts = new Map<string, number>();
   for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1);
