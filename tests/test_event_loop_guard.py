@@ -9,6 +9,7 @@ import asyncio
 from tests.support.app_keys import accountable_person
 import builtins
 import contextlib
+import gc
 from collections import Counter
 from hashlib import sha256
 import os
@@ -126,7 +127,7 @@ def gateway(tmp_path, monkeypatch):
             "bearer": {"Authorization": "Bearer guard-key"}}
 
 
-def test_handler_does_not_block_the_event_loop(gateway, tmp_path, monkeypatch):
+def test_handler_does_not_block_the_event_loop(gateway, connections, tmp_path, monkeypatch):
     """Each endpoint answers 200 with its own credential, and does no blocking work on the loop to do it.
 
     One gateway serves every endpoint; each starts cold (``_go_cold``), as the first request of a fresh process would."""
@@ -142,7 +143,7 @@ def test_handler_does_not_block_the_event_loop(gateway, tmp_path, monkeypatch):
             async with httpx.AsyncClient(transport=transport, base_url="http://t", cookies=cookies) as client:
                 return (await client.get(path, headers=headers)).status_code
 
-        with _loop_thread_work(loop_calls):
+        with _loop_thread_work(loop_calls, connections):
             status = asyncio.run(call())
         if status != 200:
             unanswered[path] = status
@@ -190,8 +191,29 @@ def test_route_table_is_covered():
         "the route parts must cover every route exactly once")
 
 
+class _Connections:
+    """The SQLite connections open in this process, found by looking through all its objects.
+
+    That is most of a second in a process this large, so one case with many probes shares one of these: each look sets
+    aside what it has seen (``gc.freeze``), and the next goes through the objects made since then."""
+
+    def __init__(self) -> None:
+        self.found: list[sqlite3.Connection] = []
+
+    def look(self) -> list[sqlite3.Connection]:
+        self.found += [obj for obj in gc.get_objects() if isinstance(obj, sqlite3.Connection)]
+        gc.freeze()
+        return self.found
+
+
+@pytest.fixture
+def connections():
+    yield _Connections()
+    gc.unfreeze()
+
+
 @contextlib.contextmanager
-def _loop_thread_work(loop_calls: list[str]):
+def _loop_thread_work(loop_calls: list[str], connections: _Connections | None = None):
     """Record SQLite, subprocess, sleep and file work done on the loop thread.
 
     SQLite statements are traced with the connection's own trace hook, which
@@ -200,7 +222,6 @@ def _loop_thread_work(loop_calls: list[str]):
     one) and on every connection opened while the probe is active, so test
     order cannot hide work.
     """
-    import gc
     import subprocess
     loop_thread = threading.get_ident()
 
@@ -246,9 +267,9 @@ def _loop_thread_work(loop_calls: list[str]):
             note("time.sleep")
         return real_sleep(seconds)
 
-    for obj in gc.get_objects():
-        if isinstance(obj, sqlite3.Connection):
-            trace(obj)
+    already_open = connections.look() if connections else [obj for obj in gc.get_objects() if isinstance(obj, sqlite3.Connection)]
+    for conn in already_open:
+        trace(conn)
     try:
         with patch.object(sqlite3, "connect", connect), patch.object(subprocess, "Popen", Popen), \
                 patch.object(time, "sleep", sleep), patch.object(builtins, "open", traced_open):
@@ -262,7 +283,7 @@ def _loop_thread_work(loop_calls: list[str]):
 
 
 @pytest.mark.parametrize("part", range(ROUTE_PART_COUNT))
-def test_every_get_route_leaves_the_loop_free(part, gateway, engine_lists_no_adapter_files, tmp_path, monkeypatch):
+def test_every_get_route_leaves_the_loop_free(part, gateway, engine_lists_no_adapter_files, connections, tmp_path, monkeypatch):
     """Every route belongs to one independent case; each still starts cold.
 
     Each case has its own gateway fixture, and ``_go_cold`` still runs before each route."""
@@ -278,7 +299,7 @@ def test_every_get_route_leaves_the_loop_free(part, gateway, engine_lists_no_ada
                 return (await client.get(_concrete(route).replace("/v1/videos/x", f"/v1/videos/{_OWNED_VIDEO_ID}"),
                                          headers=gateway["bearer"])).status_code
 
-        with _loop_thread_work(loop_calls):
+        with _loop_thread_work(loop_calls, connections):
             asyncio.run(call())
         if loop_calls:
             blocked[route] = sorted(set(loop_calls))
@@ -288,6 +309,21 @@ def test_every_get_route_leaves_the_loop_free(part, gateway, engine_lists_no_ada
 def _assert_loop_free(blocked: dict[str, list[str]]) -> None:
     assert not blocked, "these routes ran blocking work on the event loop:\n" + "\n".join(
         f"{route}:\n  " + "\n  ".join(calls) for route, calls in blocked.items())
+
+
+def test_a_probe_sees_connections_opened_before_and_between_the_probes_of_a_case(connections, tmp_path):
+    """A store keeps its connection open; whenever it was opened, a statement on the loop thread is noticed."""
+    first = sqlite3.connect(tmp_path / "first.db", check_same_thread=False)
+    with _loop_thread_work([], connections):
+        pass
+    second = sqlite3.connect(tmp_path / "second.db", check_same_thread=False)
+    for conn in (first, second, first):
+        loop_calls: list[str] = []
+        with _loop_thread_work(loop_calls, connections):
+            conn.execute("select 1")
+        assert [call.split(" ", 2)[1] for call in loop_calls] == ["'select"], loop_calls
+    first.close()
+    second.close()
 
 
 def test_route_guard_rejects_a_blocking_handler():
