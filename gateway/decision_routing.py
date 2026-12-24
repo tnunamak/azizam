@@ -211,7 +211,7 @@ class DecisionRuntime:
         fallbacks = attempts.fallbacks
         fallbacks.extend(f"{name}:not_deployed" for name in resolved.skipped_engines)
         section = self.config().get("model_aliases", {}).get("decisions", {}).get("engines", {})
-        for engine_id, service_id in candidates:
+        for position, (engine_id, service_id) in enumerate(candidates):
             if time.monotonic() >= deadline:
                 break
             attempts.backend = service_id
@@ -233,7 +233,10 @@ class DecisionRuntime:
                 if not getattr(_profile, "can_load_models", False):
                     readiness = None  # Authorization probed it; never activate a cold service for this plan.
                 else:
-                    readiness = await asyncio.wait_for(self.ensure_ready(service_id), max(0.001, deadline - time.monotonic()))
+                    # An engine that does not start leaves an equal share of the time to each engine after it. Only the
+                    # wait for a start is shared out: an engine that is answering keeps all the time that is left.
+                    share = (deadline - time.monotonic()) / (len(candidates) - position)
+                    readiness = await asyncio.wait_for(self.ensure_ready(service_id), max(0.001, share))
             except TimeoutError:
                 readiness = False
             if readiness is not None:

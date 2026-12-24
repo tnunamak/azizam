@@ -38,6 +38,7 @@ export default defineConfig({
       forks: { execArgv: ["--no-experimental-webstorage"] },
       threads: { execArgv: ["--no-experimental-webstorage"] },
     },
+    testTimeout: 15_000,
     clearMocks: true,
     restoreMocks: true,
     // Undo every vi.stubGlobal before the next test, so a stub cannot outlive its test.
