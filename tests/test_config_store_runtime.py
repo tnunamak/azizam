@@ -426,7 +426,7 @@ def test_the_release_ships_the_folded_owner_sections_the_model_aliases_and_the_c
     # Each slice that adds a section adds its name here (CONFIG_HOMES 10).
     shipped = {"instance", "resource_admission", "service_availability", "model_aliases",
                "llm", "model_routing", "reasoning", "roles", "model_compatibility", "identity", "images", "voices",
-               "videos", "audio", "workflow_execution", "models", "metrics", "client_programs"}
+               "videos", "audio", "workflow_execution", "models", "metrics", "client_programs", "engine_modes"}
     assert set(config_runtime.load_sections()) == shipped
     assert set(proxy.CONFIG_HOME.sections) == shipped
 
