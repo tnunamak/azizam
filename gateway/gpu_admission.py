@@ -335,9 +335,14 @@ class AdmissionScope:
         finally:
             _CURRENT_SCOPE.reset(self._token)
 
-    async def prepare_send(self) -> None:
+    async def prepare(self) -> None:
+        """Get the grant now and send later: whatever else a job waits for before its submit comes after its grant, so that two
+        jobs never wait for each other."""
         if self.lease is None:
             self.lease = await self._stack.enter_async_context(self._plan.grant())
+
+    async def prepare_send(self) -> None:
+        await self.prepare()
         if not await self.lease.commit_send():
             phase = (await _database(self.lease.store.ticket, self.lease.ticket.request_id)).phase
             if phase == "expired":

@@ -448,7 +448,8 @@ class MultipartRunner:
                 if self._cancel_asked(ctx.job_id):
                     raise media_jobs.CancellationPending("Cancel requested while the job waited for the GPU")
                 await ready()
-        prepared = _MultipartRun(self, ctx, client, url, file_field, file, fields, timeout, resources.aclose, lease)
+        prepared = _MultipartRun(self, ctx, client, url, file_field, file, fields, timeout, resources.aclose, lease,
+                                 str(_body(ctx.pin.binding).get(self._fields["service"]) or "") or None)
         await declared_operation_job.run(prepared, str(ctx.pin.contract["intent"]),
                                          {**ctx.generated, **ctx.inputs}, job_id=ctx.job_id, caller=ctx.caller)
 
@@ -586,6 +587,7 @@ class _MultipartRun:
     timeout: float
     finish_send: Callable[[], Awaitable[None]]
     admission: AdmissionLease | None = None
+    service_id: str | None = None  # whose graphics card the job works on
     interface_version = ADAPTER_INTERFACE_VERSION_V2
 
     @property

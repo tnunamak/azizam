@@ -60,6 +60,7 @@ from gateway.resource_claims import (
 )
 from gateway.resource_decisions import CapacityFact
 from gateway.transforms import run_response_pipeline
+from gateway.transition_gate import TransitionUnavailable
 
 
 _T = TypeVar("_T")
@@ -1858,6 +1859,7 @@ async def _send_part(post_file: Callable[[Path, str], Awaitable[UpstreamResponse
     try:
         return await post_file(path, filename)
     except (
+        TransitionUnavailable,
         asyncio.CancelledError,
         SttCancelled,
         SttDeadlineExceeded,

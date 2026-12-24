@@ -92,6 +92,8 @@ tables:
     admin_failed: The administration service could not be reached.
     sign_in_failed: The identity provider refused the request.
     host_memory_busy: The host's memory is busy with other work. Try again soon.
+    graphics_card_busy: The graphics card is busy with other work. Try again soon.
+    graphics_card_too_small: This work needs more memory than the graphics card has.
   client_status_reasons:
     400: The engine rejected the request.
     401: The engine did not accept the credentials the gateway holds for it.

@@ -239,7 +239,8 @@ def _legacy_target(section: str, path: Path) -> dict[str, Any]:
     """What the section's effective value was before this slice, as one document."""
     stored = _stored_document(path, section)
     if section == ADMISSION:
-        return {"media_jobs": {k: v for k, v in stored.items() if k in MEDIA_FIELDS}}
+        return {**copy.deepcopy(dict(home().sections[section].defaults)),
+                "media_jobs": {k: v for k, v in stored.items() if k in MEDIA_FIELDS}}
     return stored
 
 

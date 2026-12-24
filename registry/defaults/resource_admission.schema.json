@@ -5,7 +5,7 @@
   "description": "Caps and throttles for media jobs. Each key is its own entry, and a missing key means 'no limit of that kind'. A list or a per-app map replaces the whole entry; there is no merge.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["media_jobs"],
+  "required": ["media_jobs", "card_rules"],
   "properties": {
     "media_jobs": {
       "type": "object",
@@ -24,6 +24,17 @@
         "retry_after_seconds": {"type": ["integer", "null"], "minimum": 0},
         "queue_retry_after_seconds": {"type": ["integer", "null"], "minimum": 0},
         "scan_limit": {"type": ["integer", "null"], "minimum": 0}
+      }
+    },
+    "card_rules": {
+      "description": "The check before work starts on a graphics card. Off, it only records what it would do.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "wait_s", "job_wait_s"],
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "wait_s": {"type": "integer", "minimum": 1, "maximum": 3600},
+        "job_wait_s": {"type": "integer", "minimum": 1, "maximum": 86400}
       }
     }
   }

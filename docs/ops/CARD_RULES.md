@@ -3,7 +3,8 @@
 One check decides whether an engine may start work on a graphics card, whichever way the work comes in. The code is
 `gateway/card_rules.py`; its plan comes from the service records (`gateway/card_plan.py`).
 
-Today it **only watches**: it works out what it would decide, records it, and changes nothing.
+The owner's setting `resource_admission` → `card_rules.enabled` gives it authority. It is **off** by default: then the check only
+watches. It works out what it would decide, records it, and changes nothing.
 
 ## The rule
 
@@ -15,7 +16,40 @@ Today it **only watches**: it works out what it would decide, records it, and ch
    work, such as a decision with a backup model, gets that answer at once and unloads nothing.
 
 An engine is held from its first request until its last answer ends. An engine that answers before its work ends (its protocol
-file names a queue in `card_use`) is held until that queue is empty.
+file names a queue in `card_use`) is held until that queue is empty. While an engine is held, nothing in the gateway unloads it.
+
+A job is held from before its submit until its end, so a job that is refused has sent nothing. A whole recording is held as one
+piece of work, although it is sent in parts. A long spoken answer that is sent in several requests is held request by request.
+
+## Switching it on and off
+
+| `card_rules` | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | `false` | the check decides; off, it only watches |
+| `wait_s` | `120` | the longest time that a request waits; an unload that has begun may add up to 30 seconds |
+| `job_wait_s` | `1800` | the longest time that a job waits |
+
+1. Read the record first (below). Every engine on the card needs a card and an amount, or it stays unknown.
+2. `GET /admin/api/config/sections/resource_admission` shows the section and its revision.
+3. `PATCH /admin/api/config/changes` with an owner key switches it on. `?dry_run=1` shows the change and saves nothing.
+
+```json
+{"items": [{"section": "resource_admission", "pointer": "/card_rules/enabled", "op": "set", "value": true}],
+ "if_match": {"resource_admission": "<revision>"}, "note": "The card check decides"}
+```
+
+To undo it, send the same with `false`, or `POST /admin/api/config/changes/{change_id}/revert` with the same `if_match`. Both need
+the revision of that moment, apply at once and need no restart. Requests that wait at that moment go on as if there was no check.
+
+## What a caller sees while it is on
+
+- **Room:** nothing changes.
+- **No room now:** the request waits. A job says that it waits for the graphics card. A caller that leaves, or a job that is
+  cancelled, gives up its place.
+- **No room in time:** `503`, code `resource_unavailable`, with `Retry-After`. Nothing was sent to the engine.
+- **More than the card has:** the same code at once, without `Retry-After`, as waiting does not help.
+- **A decision with a backup model** goes to the backup at once. It does not unload anything, so a decision model that a picture
+  put out stays out until the card has room for it.
 
 ## What a record must state
 
@@ -24,6 +58,10 @@ file names a queue in `card_use`) is held until that queue is empty.
 | `resources.gpu.devices` | the cards the engine uses, for example `[0]` |
 | `resources.vram_gb_estimate` | the most memory it holds, in GiB; a pool's `resource_capacity.max_claim_bytes` counts too |
 | `residency.unload` | how to free its memory, for an engine that may be asked to leave |
+
+Choose the amounts so that the engines which must stay loaded fit beside the largest one: for each card, the largest amount plus
+the amounts of the always-warm engines should stay below its memory. If they do not fit, every large job asks the warm engines
+to leave.
 
 A record that states no card is not checked. A record that states a card and no amount is *unknown*: its work passes as before,
 and other engines cannot prove that they have room beside it while it works. Nothing is guessed. The report lists both.
@@ -39,7 +77,8 @@ for 30 days. They hold engine names, amounts and times; nothing about a request 
 
 - `engines` shows each engine's stated need beside `peak_mb`, the most it was seen to hold. Use the peak to fill in a record.
 - `not_covered` lists services with the reason.
-- `decisions` counts outcomes by day. While it watches: `would_pass`, `would_ask` (idle engines in `asked` would be unloaded),
+- `decisions` counts outcomes by day. With authority: `passed`, `joined`, `made_room` (idle engines
+  in `asked` gave way), `waited`, `sent_elsewhere`, `refused`, `cancelled`. While it watches: `would_pass`, `would_ask`,
   `would_wait`, `would_send_elsewhere`, `would_refuse`. `why` says the reason, and `max_short_mb` how much was missing.
 
 ## Every way in
@@ -72,4 +111,9 @@ Not covered, and why:
 - **An engine that takes more than its record states.**
 - **A card that the driver library cannot read** (not NVIDIA, or per-process memory not reported). Work passes, as unknown.
 - **After a gateway restart**, an engine without its own queue that still works on a request from before. Its memory is seen, but
-  what it may still take is not.
+  what it may still take is not. A job that the gateway resumes is held again.
+- **A job whose end is not known**, for example when the connection to an engine without its own queue broke. The gateway lets go
+  of the engine, which may still work. Its memory is seen.
+- **An engine that gives its memory back by itself.** For up to 5 seconds the check may still count that memory as held.
+
+Work that is under way when the check is switched on is counted, as the check also counts while it watches.

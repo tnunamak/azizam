@@ -29,7 +29,7 @@ from __future__ import annotations
 
 from collections import deque
 from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import AbstractAsyncContextManager, asynccontextmanager, contextmanager, nullcontext
 from contextvars import ContextVar
 from types import MappingProxyType
 from typing import Any, Protocol
@@ -619,6 +619,8 @@ class _Cards(Protocol):
 
     def engine_for(self, address: str, method: str, path: str | None) -> Any: ...
     async def enter(self, engine: Any) -> Any: ...
+    def hold_for_job(self, service_id: str, *, cancelled: Callable[[], Any], on_wait: Callable[[float], None],
+                     resumed: bool = False) -> AbstractAsyncContextManager[None]: ...
     def begin_unload(self, service_id: str) -> bool: ...
     def end_unload(self, service_id: str) -> None: ...
 
@@ -636,6 +638,14 @@ async def _enter_card(key: str, method: str, path: str | None) -> Callable[[], N
     """Pass the card check for one request. Returns what ends the request's part in the card, which is safe to call twice."""
     engine = _cards.engine_for(key, method, path) if _cards is not None else None
     return (await _cards.enter(engine)).leave if _cards is not None and engine is not None else _nothing
+
+
+def hold_card(service_id: str | None, *, cancelled: Callable[[], Any], on_wait: Callable[[float], None],
+              resumed: bool = False) -> AbstractAsyncContextManager[None]:
+    """The card check for a whole job of one service (``CardRules.hold_for_job``). The requests inside it join the holding."""
+    if _cards is None or service_id is None:
+        return nullcontext()
+    return _cards.hold_for_job(service_id, cancelled=cancelled, on_wait=on_wait, resumed=resumed)
 
 
 def _nothing() -> None:

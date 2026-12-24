@@ -10,7 +10,7 @@ from typing import Any
 from gateway import card_plan, engine_egress, litellm_substrate, service_registry
 from gateway.arbitration.store import ArbitrationStore, default_path
 from gateway.card_memory import CardMemory
-from gateway.card_rules import DEFAULT_WAIT_S, CardRules
+from gateway.card_rules import DEFAULT_JOB_WAIT_S, DEFAULT_WAIT_S, CardRules
 from gateway.engine_contract_view import residency_config
 from gateway.engine_protocol import reviewed
 
@@ -28,13 +28,14 @@ class CardHost:
         release_graph: Callable[[str], Awaitable[Any]], begin_unload: Callable[[str], bool],
         stored: Callable[[], Mapping[str, Any]],
         enabled: Callable[[], bool] = lambda: False, wait_s: Callable[[], float] = lambda: DEFAULT_WAIT_S,
+        job_wait_s: Callable[[], float] = lambda: DEFAULT_JOB_WAIT_S,
     ) -> None:
         self._release_declared, self._release_graph, self._begin_unload = release_declared, release_graph, begin_unload
         self._stored = stored
         self._services: Mapping[str, Any] = {}
         self._graph: Mapping[str, str] = {}
         self.rules = CardRules(read=CardMemory(owners).read, release=self._release, queue_is_empty=self._queue_is_empty,
-                               record=self._keep, enabled=enabled, wait_s=wait_s, tidy=engine_egress.settle_dropped)
+                               record=self._keep, enabled=enabled, wait_s=wait_s, job_wait_s=job_wait_s, tidy=engine_egress.settle_dropped)
 
     def adopt(self, services: Mapping[str, Any], graph: Mapping[str, str]) -> None:
         """Follow these records. ``graph`` is the graph family that each graph service answers for. Records that cannot be
