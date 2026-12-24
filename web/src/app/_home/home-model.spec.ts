@@ -177,6 +177,10 @@ describe("H9 the owner's panel names operational facts only", () => {
       },
     ]);
     expect(gatewayNeeds(NO_FAULTS)).toEqual([]);
+    // A sign-in that ends soon still works: a warning, not a fault.
+    const plan = { ...NO_FAULTS, providerFault: "Claude plan needs a new sign-in soon." };
+    expect(gatewayNeeds({ ...plan, providerWorks: true })[0].tone).toBe("degraded");
+    expect(gatewayNeeds(plan)[0].tone).toBe("down");
   });
 
   it("sends a gateway with no engine to Engines", () => {

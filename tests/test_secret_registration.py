@@ -42,7 +42,7 @@ NO_REGISTRATION_NEEDED = {
 
     "gateway/admin_catalog.py::access_plan_editor_contract": "credential_source is a typed descriptor containing only source kind and a stable connection id; no credential material is read",
     "gateway/provider_connections.py::uses_connection": "reads only the credential_source kind to tell a sign-in from a stored key; never credential material",
-    "gateway/provider_connections.py::connection_status": "reads the stable connection id and returns the connection row's status word; tokens live in provider_secrets and are not read",
+    "gateway/provider_connections.py::connection_facts": "reads the stable connection id and returns the connection row's status word and the end date of its sign-in; tokens live in provider_secrets and are not read",
     "gateway/subscription_kinds.py::load_kinds": "reads a directory path of extra kind rows from the environment; not a credential",
     "gateway/provider_connections.py::configured_source": "reads the source kind and stable connection id to ask the mechanism for local readiness; never reads a credential value",
     "gateway/service_registry.py::validate_provider_secret_refs": "validates credential_source references and rejects mixed static-key and connection sources; the descriptor contains no credential material",

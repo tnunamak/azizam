@@ -38,6 +38,7 @@ import {
 import {
   useOptionalProviderStatus,
   type ProviderStatusView,
+  signInEnding,
 } from "@/lib/provider-status";
 import {
   engineDisplayName,
@@ -977,6 +978,8 @@ function ProviderRow({ provider }: { provider: ProviderStatusView }) {
     ? { word: "Needs a key", tone: "warn" as const }
     : provider.connectionStatus === "needs_reconnect" && provider.enabled !== false
       ? { word: "Needs sign-in", tone: "bad" as const }
+      : provider.signInEndsAt && provider.enabled !== false
+        ? { word: "Sign in soon", tone: "warn" as const }
       : stateWordFor(providerState(provider));
   const spent = money(provider.monthlySpend);
   const cap = provider.monthlyCap ?? null;
@@ -1237,6 +1240,21 @@ export function StatusClient() {
     providers.state === "ready"
       ? providers.providers.flatMap((provider) => {
           if (provider.enabled !== true) return [];
+          if (provider.signInEndsAt && provider.reachable !== false) {
+            return [
+              {
+                key: `provider:${provider.id}`,
+                severity: "attention",
+                tone: "warn",
+                title: `${provider.name} needs a new sign-in soon.`,
+                headline: `${provider.name} needs a new sign-in soon.`,
+                facts: [["Affects", "Requests that use this provider"]],
+                body: [signInEnding(provider.signInEndsAt, now * 1000), "Open Providers to sign in again."],
+                href: "/providers",
+                action: `Open ${provider.name}`,
+              } satisfies Problem,
+            ];
+          }
           if (provider.reachable !== false && provider.keyState !== "missing")
             return [];
           const service = engines.find(

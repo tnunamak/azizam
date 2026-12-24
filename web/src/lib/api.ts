@@ -376,6 +376,12 @@ export interface ConnectionStatus {
   status_changed_at?: number | null;
   last_error?: { code: string; at: number } | null;
   reconnect_reason?: string | null;
+  /** When the live sign-in ends (Unix seconds); absent when its provider names no end. */
+  sign_in_ends_at?: number | null;
+  /** True from a week before that end. */
+  sign_in_ends_soon?: boolean;
+  /** For a plan Azizam can ask for its numbers: being asked now, given, or not given the last time. */
+  usage_read?: "reading" | "read" | "no_answer";
   /** The provider's own page where the owner reads the plan's usage; absent when the kind names none. */
   usage_page_url?: string;
   /** The plan's own usage windows from its latest answer; absent until the plan reports one. */

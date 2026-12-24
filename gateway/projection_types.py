@@ -224,7 +224,7 @@ LITELLM_PREVIEW = register(Obj("LitellmPreview", {
 PROVIDER_KEY_STATUS = Obj("ProviderKeyStatus", {
     "state": SHORT, "source": SHORT, "api_key_env": ANY_SCALAR, "display": STR, "updated_at": ANY_SCALAR,
     "api_key_secret_id": CONFIGURED,
-    "connection_status": SHORT,
+    "connection_status": SHORT, "sign_in_ends_at": INT, "sign_in_ends_soon": BOOL,
 })
 PROVIDER_VIEW = register(Obj("ProviderView", {
     "id": STR, "name": STR, "enabled": BOOL, "reachable": ANY_SCALAR, "checked_at": ANY_SCALAR, "provider_type": SHORT,

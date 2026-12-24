@@ -80,8 +80,12 @@ def run(argv: list[str], plan: dict) -> int:
         lines.append(line)
         if line.get("type") == "control_request":
             record({"argv": argv, "stdin": [line], "cwd": os.getcwd(), "env": dict(os.environ), "pid": os.getpid()})
+            answer = {"models": MODELS, "account": {"email": EMAIL, "tokenSource": "claude.ai"}}
+            if line["request"]["subtype"] == "get_usage":
+                answer = {"session": {"total_cost_usd": 0}, "subscription_type": "max", "rate_limits_available": True,
+                          "rate_limits": plan.get("rate_limits")}
             emit({"type": "control_response", "response": {"subtype": "success", "request_id": line["request_id"],
-                  "response": {"models": MODELS, "account": {"email": EMAIL, "tokenSource": "claude.ai"}}}})
+                  "response": answer}})
             if plan.get("hang_after_initialize"):
                 time.sleep(600)
             lines.pop()

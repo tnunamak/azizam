@@ -3,6 +3,7 @@
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ApiError } from "@/lib/api";
+import { formatResetTime } from "@/lib/format";
 import { networkFetch } from "@/lib/network-error";
 
 export type ProviderTone = "ok" | "warn" | "bad" | "neutral";
@@ -18,6 +19,8 @@ export interface ProviderStatusView {
   keySuffix: string | null;
   /** The sign-in's own status when the credential is a connection (connected, needs_reconnect, ...); else null. */
   connectionStatus?: string | null;
+  /** When the sign-in ends (Unix seconds), from a week before; absent otherwise. */
+  signInEndsAt?: number;
   spendText: string;
   tone: ProviderTone;
   /** Recorded spend this month in USD; null when the gateway has no record. */
@@ -58,6 +61,13 @@ export type OptionalProviderStatus =
       message: string;
       refetch: () => void;
     };
+
+/** What the owner reads when a live sign-in is about to end, or is past the end its provider named and still works. */
+export function signInEnding(endsAt: number, nowMs: number, timeZone?: string): string {
+  return endsAt * 1000 > nowMs
+    ? `This sign-in ends ${formatResetTime(endsAt, nowMs, timeZone)}. Sign in again before then, or requests to its models will fail.`
+    : "This sign-in can end at any moment. Sign in again now, or requests to its models will fail.";
+}
 
 function bool(value: unknown): boolean | null {
   return typeof value === "boolean" ? value : null;
@@ -184,7 +194,12 @@ export function providerViews(raw: unknown): ProviderStatusView[] {
       keyState,
       keySuffix,
       ...(keyState === "connection"
-        ? { connectionStatus: stringValue(keyStatus?.connection_status) }
+        ? {
+            connectionStatus: stringValue(keyStatus?.connection_status),
+            ...(keyStatus?.sign_in_ends_soon === true && typeof keyStatus.sign_in_ends_at === "number"
+              ? { signInEndsAt: keyStatus.sign_in_ends_at }
+              : {}),
+          }
         : {}),
       spendText: normalizedSpend(obj),
       tone,

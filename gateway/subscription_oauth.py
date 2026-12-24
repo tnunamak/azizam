@@ -16,7 +16,7 @@ import httpx
 
 from gateway import engine_egress, model_routes, subscription_store
 from gateway.alias_policy import AliasPolicyResolutionError, enters_route_dispatch, resolve_public_target
-from gateway.provider_connections import CONNECT_MECHANISMS, ConnectionContext, Credential, SubscriptionError
+from gateway.provider_connections import CONNECT_MECHANISMS, ConnectionContext, Credential, SubscriptionError, sign_in_end
 from gateway.provider_protocols import REQUEST_PROTOCOLS
 from gateway.session_guard import BrowserSession
 from gateway.subscription_kinds import SubscriptionKind
@@ -31,6 +31,8 @@ HEALTH_WRITE_WAIT_SECONDS = 0.25  # the longest a request waits for its health n
 TOKEN_TOTALS_REUSE_SECONDS = 60  # an owner page shows token totals up to this old instead of scanning receipts again
 USAGE_REWRITE_SECONDS = 60  # an unchanged usage reading is written again only after this long
 CONNECTION_TIMEOUT_SECONDS = 30
+# A plan's program that is just writing its sign-in file says "signed out" for a moment; it is asked again after this.
+SIGNED_OUT_RECHECK_SECONDS = 5
 
 
 def _default_http(timeout: httpx.Timeout | float = CONNECTION_TIMEOUT_SECONDS) -> httpx.AsyncClient:
@@ -148,6 +150,11 @@ class SubscriptionService:
         self._locks: dict[str, asyncio.Lock] = {}
         self._runtime: dict[str, dict[str, Any]] = {}
         self._refreshing: dict[str, asyncio.Task] = {}  # one background model refresh at a time per kind
+        # Per kind: the one background look at the plan (is the sign-in still there, what are its numbers), when the
+        # last one with numbers started, and whether its plan gave none.
+        self._looking: dict[str, asyncio.Task] = {}
+        self._looked: dict[str, tuple[int, float]] = {}
+        self._no_numbers: dict[str, int] = {}  # kind -> generation whose last look brought no numbers
         self._health_writes: set[asyncio.Future] = set()  # health notes still writing after their request moved on
         # Per connection: (read at, totals). The totals scan a week of receipts, so an owner page reuses a recent read.
         self._totals_read: dict[str, tuple[float, dict[str, Any]]] = {}
@@ -187,6 +194,16 @@ class SubscriptionService:
             return False
         ctx = self.context(connection_id)
         return self.mechanisms[ctx.kind.mechanism].configured(ctx, row)
+
+    @staticmethod
+    def _sign_in_ended(kind: SubscriptionKind) -> SubscriptionError:
+        return SubscriptionError(503, "plan_connection_invalid", f"The gateway's {kind.display_name} sign-in ended. The owner needs to sign in again.")
+
+    def ended_sign_in(self, connection_id: str) -> SubscriptionError | None:
+        """What to tell a request that needs this connection, when its sign-in has ended; None otherwise."""
+        row = self.store.connection(connection_id)
+        kind = self.kinds.get(row["kind"]) if row is not None and row["status"] == subscription_store.NEEDS_RECONNECT else None
+        return self._sign_in_ended(kind) if kind is not None else None
 
     async def validate_lease(self, credential: Credential) -> None:
         if credential.connection_id is not None:
@@ -286,7 +303,7 @@ class SubscriptionService:
         if row is None or row["status"] == subscription_store.DISCONNECTED:
             raise SubscriptionError(503, "plan_not_connected", f"No {ctx.kind.display_name} plan is connected to this gateway. The owner can connect one.")
         if row["status"] == subscription_store.NEEDS_RECONNECT:
-            raise SubscriptionError(503, "plan_connection_invalid", f"The gateway's {ctx.kind.display_name} connection ended. The owner needs to connect again.")
+            raise self._sign_in_ended(ctx.kind)
         credential = await self.mechanisms[ctx.kind.mechanism].acquire(ctx, row)
         await asyncio.to_thread(self.store.require_generation, row["connection_id"], row["generation"])
         return replace(credential, connection_id=row["connection_id"], generation=row["generation"])
@@ -319,6 +336,10 @@ class SubscriptionService:
         if status in CLIENT_FAULT_STATUSES:
             return
         await self._note(self.store.record_error, kind_id, code)
+        if code == "plan_connection_invalid":
+            row = await asyncio.to_thread(self.store.connection, kind_id)
+            if row is not None and row["status"] == subscription_store.CONNECTED:
+                self._look_in_background(row, usage=False)
 
     async def note_ok(self, kind_id: str) -> None:
         """Remember a good use (and clear the last error). Same promise as note_error."""
@@ -478,8 +499,14 @@ class SubscriptionService:
         view["last_ok_at"] = row["last_ok_at"]
         if row["last_error_code"]:
             view["last_error"] = {"code": row["last_error_code"], "at": row["last_error_at"]}
+        if row["status"] == subscription_store.CONNECTED:
+            view.update(sign_in_end(row["sign_in_ends_at"], now=self._clock()))
         if row["usage"]:
             view["usage_limits"] = usage_limits_view(row["usage"])
+        if row["status"] == subscription_store.CONNECTED and self._usage_read_seconds(ctx.kind) is not None:
+            looking = self._looking.get(ctx.kind.id)
+            view["usage_read"] = ("reading" if looking is not None and not looking.done()
+                                  else "no_answer" if self._no_numbers.get(ctx.kind.id) == row["generation"] else "read")
         if self.token_totals is not None:
             try:
                 view["token_totals"] = await self._token_totals(row)
@@ -512,6 +539,11 @@ class SubscriptionService:
                     row["models_at"] is None or self._clock() - row["models_at"] > MODELS_TTL_SECONDS) and (
                     row["last_error_at"] is None or self._clock() - row["last_error_at"] >= REFRESH_BACKOFF_SECONDS):
                 self._refresh_in_background(kind.id)
+            if row is not None and row["status"] == subscription_store.CONNECTED:
+                every = self._usage_read_seconds(kind)
+                looked = self._looked.get(kind.id)
+                if every is not None and (looked is None or looked[0] != row["generation"] or self._clock() - looked[1] >= every):
+                    self._look_in_background(row, usage=True)
             views.append(await self.status_one(kind.id))
         return views
 
@@ -530,6 +562,67 @@ class SubscriptionService:
                 _LOG.warning("model refresh failed for %s", kind_id)
 
         self._refreshing[kind_id] = asyncio.get_running_loop().create_task(renew())
+
+    def _usage_read_seconds(self, kind: SubscriptionKind) -> int | None:
+        """How often this kind's program may be asked for the plan's numbers; None when it cannot be asked."""
+        ask = getattr(REQUEST_PROTOCOLS[kind.protocol], "usage_read_seconds", None)
+        return ask(kind) if ask is not None else None
+
+    def _look_in_background(self, row: Mapping[str, Any], *, usage: bool) -> None:
+        """Ask the plan's own program whether its sign-in is still there and, with ``usage``, for the plan's numbers of
+        now. One look at a time per kind, beside the request or page that caused it. A program that cannot say changes
+        nothing."""
+        kind_id = row["kind"]
+        running = self._looking.get(kind_id)
+        if kind_id not in self.kinds or (running is not None and not running.done()):
+            return
+        if usage:
+            self._looked[kind_id] = (row["generation"], self._clock())
+
+        async def look() -> None:
+            answered = False
+            try:
+                if await self._check_sign_in(row) and usage:
+                    answered = await self._read_usage(row)
+            except SubscriptionError:
+                pass
+            except Exception:  # noqa: BLE001 - nobody awaits this task
+                _LOG.warning("plan not checked for %s", kind_id)
+            if answered:
+                self._no_numbers.pop(kind_id, None)
+            elif usage:
+                self._no_numbers[kind_id] = row["generation"]
+
+        self._looking[kind_id] = asyncio.get_running_loop().create_task(look())
+
+    async def _check_sign_in(self, row: Mapping[str, Any]) -> bool:
+        """False when the sign-in of ``row`` is over; the connection then needs its owner and no request tries it."""
+        ctx = await asyncio.to_thread(self.context, row["kind"])
+        check = getattr(self.mechanisms[ctx.kind.mechanism], "check", None)
+        if check is None:
+            return True
+        found = await check(ctx)
+        if not found["signed_in"]:
+            await asyncio.sleep(SIGNED_OUT_RECHECK_SECONDS)
+            found = await check(ctx)
+        if found["signed_in"]:
+            if found["ends_at"] != row["sign_in_ends_at"]:
+                await asyncio.to_thread(self.store.set_sign_in_ends_at, row["kind"], found["ends_at"], generation=row["generation"])
+            return True
+        async with ctx.lock:  # a sign-in the owner is finishing right now is a newer generation, and stays
+            ended = await asyncio.to_thread(self.store.invalidate, row["kind"], expected_generation=row["generation"],
+                                            status=subscription_store.NEEDS_RECONNECT, reason=subscription_store.REFRESH_REFUSED)
+        if ended is not None and self.changed is not None:
+            await asyncio.to_thread(self.changed)
+        return False
+
+    async def _read_usage(self, row: Mapping[str, Any]) -> bool:
+        """Store the plan's numbers of now; False when its program gave none."""
+        kind = self.kinds[row["kind"]]
+        credential = await self.acquire(kind.id)
+        reading = await REQUEST_PROTOCOLS[kind.protocol].read_usage(kind, credential, now=int(self._clock()))
+        await self.note_usage_snapshot(kind.id, reading, generation=credential.generation)
+        return reading is not None
 
     async def disconnect(self, kind_id: str, *, session: BrowserSession | None) -> dict[str, Any]:
         ctx = await asyncio.to_thread(self.context, kind_id, session=session)
@@ -550,7 +643,9 @@ class SubscriptionService:
         """End downloads and pending sign-in processes before the event loop closes."""
         for task in self._runner_installs.values():
             task.cancel()
-        await asyncio.gather(*self._runner_installs.values(), return_exceptions=True)
+        for task in self._looking.values():
+            task.cancel()
+        await asyncio.gather(*self._runner_installs.values(), *self._looking.values(), return_exceptions=True)
         for kind_id in self.kinds:
             ctx = await asyncio.to_thread(self.context, kind_id)
             close = getattr(self.mechanisms[ctx.kind.mechanism], "close", None)
