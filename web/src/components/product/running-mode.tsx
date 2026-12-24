@@ -22,13 +22,17 @@ export function modeEngineWords(engine: ModeEngine): {
       };
     case "stopping":
       return { tone: "busy", word: "Stopping" };
+    case "releasing_memory":
+      return { tone: "busy", word: "Giving memory back" };
     case "off":
       return { tone: "off", word: `Off${since}` };
     case "not_managed":
       return {
         tone: "off",
         word: "Gets no new work",
-        note: "Azizam cannot stop this engine, so it may still use memory. Stop it yourself if you need the space.",
+        note: engine.memory === "given_back"
+          ? "Azizam cannot stop this engine. It gave its memory back."
+          : "Azizam cannot stop this engine, so it may still use memory. Stop it yourself if you need the space.",
       };
     case "still_running":
       return {

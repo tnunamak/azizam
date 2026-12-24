@@ -130,6 +130,24 @@ def test_the_engine_takes_no_new_work_finishes_what_it_does_and_works_again_afte
         assert wait(public, key, after.json())["status"] == "succeeded"
 
 
+def test_an_engine_that_cannot_be_stopped_gives_its_memory_back_while_the_mode_keeps_it_off(rig):
+    client, gateway, engine, *_ = rig
+    registry = client.get("/admin/api/operator/service-registry")
+    document = registry.json()["service_registry"]
+    config = document["services"]["smell-box"]["config"]
+    config["resources"] = {"gpu": {"devices": [0]}}
+    config["protocol_operations"] = {"unload_all": {"method": "POST", "path": "/v1/unload"}}
+    document["services"]["smell-box"]["residency"] = {"unload": {"op": "unload_all", "args": {}, "verify": "none"}}
+    saved = client.put("/admin/api/operator/service-registry", json=document,
+                       headers={**csrf_for(client), "If-Match": registry.headers["etag"]})
+    assert saved.status_code == 200, saved.text
+    send(client, "POST", body=TRAINING, status=201)
+    with gateway.client():  # the mode is followed while the gateway runs
+        send(client, "POST", "/reserved-for-training/start")
+        _until(lambda: _engine(client)["state"] == "not_managed")
+    assert (_engine(client)["memory"], engine.unloads) == ("given_back", 1)
+
+
 def test_status_shows_the_same_sentence(rig):
     client, *_ = rig
     send(client, "POST", body=TRAINING, status=201)
