@@ -91,9 +91,16 @@ def route_picks(contract: Mapping[str, Any], row: Mapping[str, Any]) -> bool:
     return left_to_route or _switched_on(contract, row)
 
 
+def joins_segments(contract: Mapping[str, Any], row: Mapping[str, Any]) -> bool:
+    """True for a workflow that builds a long clip from segments. Its graph is built, not filled, and no step picks a person."""
+    section = contract.get(str(contract.get("capability")))
+    return bool(row.get("builder") or (isinstance(section, Mapping) and section.get("chain")))
+
+
 def pick_unserved(contract: Mapping[str, Any], row: Mapping[str, Any]) -> bool:
-    """True when the route has to pick the person and has no nodes to do it with."""
-    return route_picks(contract, row) and subject_roles(contract, row) is None
+    """True when a person input this workflow declares cannot do its work: the route has to pick and has no nodes to do it
+    with, or the clip is joined from segments."""
+    return joins_segments(contract, row) or (route_picks(contract, row) and subject_roles(contract, row) is None)
 
 
 def asked_pick(block: Mapping[str, Any]) -> str | None:
@@ -102,9 +109,17 @@ def asked_pick(block: Mapping[str, Any]) -> str | None:
 
 
 def refuse_unserved_pick(contract: Mapping[str, Any], row: Mapping[str, Any], block: Mapping[str, Any]) -> None:
-    """Refuse a request that picks a person in a workflow that cannot: its video would show the wrong person replaced."""
+    """Refuse a request that picks a person in a workflow that cannot: its video would show the wrong person replaced.
+    ``contract`` and ``row`` are those of the workflow that runs, after the switch to a variant for a picture or a long clip."""
     asked = asked_pick(block)
-    if asked and pick_unserved(contract, row):
+    if asked is None:
+        return
+    if joins_segments(contract, row):
+        raise SubjectError(
+            "This workflow cannot pick a person in a clip that is joined from segments, as a long clip or one with shots is. "
+            "Leave out subject_index, source_point_x and source_point_y, or ask for one short clip without shots.", asked)
+    takes_it = asked in (contract.get("inputs") or {}) or subject_roles(contract, row) is not None
+    if not takes_it or pick_unserved(contract, row):
         raise SubjectError(
             "This workflow cannot pick a person, because it does not say which nodes of its graph find and follow one. "
             "Leave out subject_index, source_point_x and source_point_y, or ask the owner to set subject_select and name "

@@ -189,6 +189,7 @@ class Port:
     def can_cancel(self, job, caller): return self.can_read(job, caller) and (caller.owner or True)
     def job_owner(self, caller): return "hash-1", caller.scope, "key-1"
     def target_refusal(self, e, caller): return self.target
+    def input_refusal(self, e, inputs): return None
     def dispatch_target_problem(self, e, caller): return self.dispatch_denied
     def result_limits(self): return ResultLimits()
     def resume_on_start(self): return self.resume

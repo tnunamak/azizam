@@ -28428,14 +28428,14 @@ def _video_media_job_step_auth(
     return auth_context
 
 
-def _video_person_pick_refusal(body: Mapping[str, Any], name: str, cfg: Mapping[str, Any]) -> Response | None:
-    """The create route's refusal of a person pick the workflow cannot carry out, given before a job exists."""
-    record = _video_record(name)
+def _video_person_pick_refusal(body: Mapping[str, Any], entry: Any, cfg: Mapping[str, Any]) -> Response | None:
+    """The refusal of a person pick that the workflow that runs (``entry``, after any switch to a variant) cannot carry out.
+    Both video routes ask it before an upload or a job."""
     try:
         video_subject.refuse_unserved_pick(
-            record.contract if record else {}, cfg, frontend_video_create._workflow_block(merge_workflow_inputs(body)))
+            entry.contract if entry else {}, cfg, frontend_video_create._workflow_block(merge_workflow_inputs(body)))
     except ExtensionError:
-        return None         # the inputs cannot be read at all: the job says so, as it does for every workflow
+        return None         # the inputs cannot be read at all: the later check says so, as it does for every workflow
     except video_subject.SubjectError as exc:
         return _video_person_pick_error(exc)
     return None
@@ -28481,7 +28481,8 @@ async def _submit_video_media_job(
     )
     if target_decision is not None and target_decision.denied:
         return _policy_denied_response(target_decision)
-    pick_refusal = _video_person_pick_refusal(body, selected_name, selected_config)
+    pick_refusal = _video_person_pick_refusal(
+        body, _video_record(actual_name), chain_config if chain_config is not None else selected_config)
     if pick_refusal is not None:
         return pick_refusal
 
@@ -29901,6 +29902,18 @@ class _WorkflowRunPort:
         reason = decision.reasons[0] if decision.reasons else "This isn't in your access plan."
         return RunRefused(403, decision.code or "policy_denied", reason)
 
+    def input_refusal(self, entry: Any, inputs: Mapping[str, Any]) -> RunRefused | None:
+        asked = video_subject.asked_pick(inputs)
+        if asked is None or asked not in (entry.contract.get("inputs") or {}):
+            return None         # an input the workflow does not declare is refused by the core
+        try:
+            video_subject.refuse_unserved_pick(
+                entry.contract, _video_workflow_row(entry, _video_workflow_table()) or {}, inputs)
+        except video_subject.SubjectError as exc:
+            return RunRefused(422, workflow_run.INVALID_INPUTS, str(exc),
+                              problems=(workflow_run.ContractError(("inputs", exc.param), "value_invalid", str(exc)),))
+        return None
+
     def dispatch_target_problem(self, entry: Any, caller: AuthContext) -> str | None:
         decision = _workflow_policy_denial(entry, caller)
         return None if decision is None else (decision.code or "policy_denied")
@@ -30817,6 +30830,9 @@ class _DeploymentVideoHooks(frontend_wire_shapes.VideoHooks):
             return target
         cfg = _video_workflow_table().get(frontend_video_create.short_name(chosen)) or {}
         return (video_grid.configured_input_targets(cfg, chosen.contract).get(domain_rows.IMAGE) or {}).get("input")
+
+    def refuse_person_pick(self, body, chosen):
+        return _video_person_pick_refusal(body, chosen, _video_workflow_row(chosen, _video_workflow_table()) or {})
 
     async def prepare_inputs(self, request, body, chosen):
         caller = request.state.caller

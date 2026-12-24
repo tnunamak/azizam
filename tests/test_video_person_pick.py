@@ -1,13 +1,15 @@
-"""A workflow that says it can pick a person, and names no nodes to do it with, refuses the pick on both video routes.
+"""A workflow that says it can pick a person, and names no nodes to do it with, refuses the pick on every route.
 
 The route finds and follows the person outside the workflow's own graph. Without the nodes it cannot, and a video with the
-wrong person replaced looks like an answer. A request that picks nobody runs the workflow's own graph.
+wrong person replaced looks like an answer. A request that picks nobody runs the workflow's own graph. The workflow that
+answers is the one that runs: a long clip can run on another one than the request names.
 """
 from __future__ import annotations
 
 import asyncio
 import base64
 import copy
+import json
 import subprocess
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -25,7 +27,7 @@ from tests.registry_test_helpers import deployment_config, seed_registry_from_ba
 from tests.support.config_snapshot import publish_section
 from tests.test_frontend_mount_reload import live  # noqa: F401 - the fixture ``client`` asks for
 from tests.test_s7_parity_video_create import await_status, submitted, terminal_job, world  # noqa: F401
-from tests.test_video_workflow_is_its_manifest import FACTS, PICTURE, ROUTES, _run_control, extension
+from tests.test_video_workflow_is_its_manifest import FACTS, PICTURE, ROUTES, _family, _run_control, extension
 from tests.test_workflow_override import client  # noqa: F401
 
 NAME = "paper-moon-swap"
@@ -143,12 +145,13 @@ def clip(tmp_path_factory) -> str:
     return "data:video/mp4;base64," + base64.b64encode(path.read_bytes()).decode()
 
 
-def save(live, client, document):  # noqa: F811
+def save(live, client, *documents):  # noqa: F811
     seed_registry_from_backends(live, deployment_config())
     proxy.reload_runtime_config()
-    answer = client.post("/admin/api/workflows", json={"contract": document, "facts": FACTS})
-    assert answer.status_code == 201, answer.text
-    _run_control(live, client, document["id"], "publish", {"published": True})
+    for document in documents:
+        answer = client.post("/admin/api/workflows", json={"contract": document, "facts": FACTS})
+        assert answer.status_code == 201, answer.text
+        _run_control(live, client, document["id"], "publish", {"published": True})
 
 
 @pytest.fixture
@@ -159,8 +162,8 @@ def unnamed(live, client, request):  # noqa: F811
     return made
 
 
-def name_the_nodes(world):  # noqa: F811
-    row = {"subject_select": True, "node_roles": {**NODES, "size_node": ["20", "21"]}}
+def name_the_nodes(world, **more):  # noqa: F811
+    row = {"subject_select": True, "node_roles": {**NODES, "size_node": ["20", "21"]}, **more}
     publish_section(world.rig.monkeypatch, "videos", {**(proxy.config.get("videos") or {}), "workflows": {NAME: row}})
 
 
@@ -263,3 +266,93 @@ def test_both_routes_pick_the_person_once_the_owner_names_the_nodes(unnamed, cli
     assert direct["40"]["inputs"]["source"] == ["108", 0]                     # the reference is fitted to the person
     assert direct["23"]["inputs"]["object_indices"] == pick.get("subject_index", "0")
     assert ("72" in direct) is ("source_point_x" in pick)
+
+
+# ------------------------------------------------------------------------------------------- the workflow that really runs
+
+
+def with_long(document) -> list[dict]:
+    """The workflow with a long variant, which joins segments, and that variant first: it is saved before the one that names it."""
+    long = _family()[-1]
+    document["video"]["variants"] = {"long": long["id"]}
+    return [long, document]
+
+
+@pytest.fixture
+def named_with_long(live, client, request):  # noqa: F811
+    """A workflow that can pick a person, and whose long clips run on one that cannot."""
+    save(live, client, *with_long(contract()))
+    made = request.getfixturevalue("world")
+    made.rig.set(proxy, "_WORKFLOW_JOB_SPOOL", None)
+    name_the_nodes(made, chain_workflow="paper-kite-long", max_seconds=4)
+    return made
+
+
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize("pick,param", [({"source_point_x": 0.4, "source_point_y": 0.6}, "source_point_x"),
+                                        ({"subject_index": "1"}, "subject_index")], ids=["point", "second"])
+@pytest.mark.parametrize("asked", [{"seconds": 12}, {"shots": [{"prompt": "a", "seconds": 4}, {"prompt": "b", "seconds": 4}]}],
+                         ids=["long", "shots"])
+def test_a_pick_is_refused_when_the_long_variant_that_runs_cannot_carry_it_out(named_with_long, clip, route, pick, param, asked):
+    world = named_with_long  # noqa: F811
+
+    async def drive():
+        before = len(world.engine.calls)
+        answer = await send(world, route, {**request_body(clip, **pick), **asked})
+        assert answer.status_code == 400, answer.text                      # on the job route too: no job was made
+        error = answer.json()["error"]
+        assert (error["code"], error["param"]) == ("invalid_workflow_extension", f"extensions.com.azizam.workflow.{param}")
+        assert error["message"].startswith("This workflow cannot pick a person in a clip that is joined from segments")
+        assert world.engine.calls[before:] == []
+        # The same pick in a short clip runs, so it is the variant that was asked.
+        assert "108" in await graph_of(world, route, request_body(clip, **pick))
+
+    asyncio.run(drive())
+
+
+# ------------------------------------------------------------------------------------------- the general run route
+
+
+async def run_by_id(world, clip, **pick):  # noqa: F811
+    def file(name, uri):
+        head, data = uri.split(",", 1)
+        return name, base64.b64decode(data), head.removeprefix("data:").removesuffix(";base64")
+
+    inputs = {"prompt": "a paper moon", "seed": 7, "width": 640, "height": 384, "length": 45, **pick}
+    return await world.rig.call(
+        "POST", f"/gateway/v1/workflows/{WORKFLOW_ID}/run", data={"inputs": json.dumps(inputs)}, unordered_json=True,
+        files={"reference_image": file("person.png", PICTURE), "source_video": file("clip.mp4", clip)})
+
+
+@pytest.mark.parametrize("pick,param", [({"subject_index": "1"}, "subject_index"),
+                                        ({"source_point_x": 0.4, "source_point_y": 0.6}, "source_point_x")], ids=["second", "point"])
+def test_the_general_run_route_refuses_the_pick_with_the_same_sentence(unnamed, clip, pick, param):
+    async def drive():
+        before = len(unnamed.engine.calls)
+        answer = await run_by_id(unnamed, clip, **pick)
+        assert answer.status_code == 422, answer.text                       # this route's status for an input it refuses
+        error = answer.json()["error"]
+        assert error["code"] == "invalid_inputs" and [row["path"] for row in error["problems"]] == [f"/inputs/{param}"]
+        assert unnamed.engine.calls[before:] == []
+        video = await send(unnamed, "/v1/videos", request_body(clip, **pick))
+        assert error["message"] == video.json()["error"]["message"]
+
+    asyncio.run(drive())
+
+
+@pytest.mark.parametrize("named,pick", [(False, {}), (False, {"subject_index": "0"}), (True, {"subject_index": "1"})],
+                         ids=["nobody", "the-default", "named"])
+def test_the_general_run_route_runs_every_other_request(unnamed, clip, named, pick):
+    if named:
+        name_the_nodes(unnamed)
+
+    async def drive():
+        before = len(unnamed.engine.prompts)
+        made = await run_by_id(unnamed, clip, **pick)
+        assert made.status_code == 202, made.text
+        done = await terminal_job(unnamed, made.json()["job_id"])
+        assert done["status"] == "succeeded", done
+        graph = list(unnamed.engine.prompts.values())[before]["prompt"]
+        assert graph["23"]["inputs"]["object_indices"] == pick.get("subject_index", "0")
+
+    asyncio.run(drive())
