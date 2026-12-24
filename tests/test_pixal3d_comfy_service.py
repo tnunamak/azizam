@@ -348,7 +348,7 @@ def test_cleanup_has_one_total_deadline_and_releases_busy(stall_request, caplog)
                 if cleanup_requests == stall_request:
                     await asyncio.Event().wait()
                 # The second request must share the first request's elapsed time.
-                await asyncio.sleep(0.15)
+                await asyncio.sleep(0.75)
                 return httpx.Response(200, json=IDLE)
             if path == "/queue":
                 return httpx.Response(200, json=IDLE)
@@ -365,12 +365,12 @@ def test_cleanup_has_one_total_deadline_and_releases_busy(stall_request, caplog)
 
         transport = HandlerTransport(upstream)
         service = svc.Pixal3DService("http://comfy.test", svc.load_prompt(),
-                                    lambda: httpx.AsyncClient(transport=transport), timeout=-1, cleanup_timeout=0.2)
+                                    lambda: httpx.AsyncClient(transport=transport), timeout=-1, cleanup_timeout=1.0)
         with pytest.raises(svc.Refusal) as failure:
             await service.generate(b"image", None, None)
         elapsed = asyncio.get_running_loop().time() - started
         assert failure.value.status == 504
-        assert 0.18 <= elapsed < 0.3
+        assert 0.98 <= elapsed < 1.7  # a deadline for each request would take 1.75 s
         assert not service._busy
         cleanup_requests = 0
         assert await service.generate(b"image", None, None) == GLB
