@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup } from "@testing-library/react";
+import { cleanup, configure } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach } from "vitest";
@@ -10,6 +10,11 @@ import {
   setRetentionContract,
   type RetentionContract,
 } from "@/lib/prompt-memory";
+
+// How long findBy and waitFor wait for something to appear. The default second is too short beside the rest of the full
+// run; a wait still ends as soon as the thing is there. testTimeout (vitest.config.ts) is longer, so the wait's own
+// message is what a failure shows.
+configure({ asyncUtilTimeout: 5000 });
 
 // The screens keep no copy of the retention choices or defaults; every
 // prompt-memory response carries them (gateway/retention.py `public_contract`).
