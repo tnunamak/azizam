@@ -17,6 +17,7 @@ import argparse
 import json
 import os
 import signal
+import socket
 import subprocess
 import sys
 import threading
@@ -172,6 +173,16 @@ def free_gpu_mib(index: str) -> int | None:
         return None
 
 
+def tell_service_manager(address: str | None, state: str) -> None:
+    """Tell systemd how far this process is, when it asked to know (``Type=notify``)."""
+    if not address:
+        return
+    if address.startswith("@"):
+        address = "\0" + address[1:]
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
+        sock.sendto(state.encode(), address)
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Run a local System One server on demand, with a queue in front.")
     parser.add_argument("--port", type=int, required=True)
@@ -214,6 +225,7 @@ def main(argv: list[str] | None = None) -> int:
 
     activity = Activity()
     server: base.DecisionThreadingHTTPServer | None = None
+    manager = os.environ.pop("NOTIFY_SOCKET", None)  # for this process, not for the model server
     # The order of nvidia-smi, so that the card that was checked is the card that is used.
     env = {**os.environ, "CUDA_DEVICE_ORDER": "PCI_BUS_ID", "CUDA_VISIBLE_DEVICES": index or ""}
     child: subprocess.Popen[Any] | None = None
@@ -223,6 +235,8 @@ def main(argv: list[str] | None = None) -> int:
         threading.Thread(target=server.shutdown, daemon=True).start()
 
     def on_signal(_signum: int, _frame: Any) -> None:
+        if activity.stopping:
+            return  # already ending: a second signal must not interrupt that
         activity.stop_now()
         if server is None:
             raise SystemExit(0)  # the finally below ends the child
@@ -260,10 +274,12 @@ def main(argv: list[str] | None = None) -> int:
         threading.Thread(target=watch_child, daemon=True).start()
         if args.idle_exit_s:
             threading.Thread(target=watch_idle, daemon=True).start()
+        tell_service_manager(manager, "READY=1")
         print(json.dumps({"event": "systemone-front-ready", "port": args.port, "model": args.model_id}), flush=True)
         server.serve_forever(poll_interval=0.1)
         return 0 if activity.stopping else _refuse("model_server_ended", exit_code=child.poll())
     finally:
+        activity.stop_now()
         if child is not None:
             end_child(child)
             # A request that ran on the server now fails at once. Its caller gets that answer before this process ends.

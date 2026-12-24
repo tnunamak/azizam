@@ -5,7 +5,9 @@ Description=Decision engine with its own System One server
 After=network.target
 
 [Service]
-Type=simple
+# The front says when it can answer. A start that fails is known at once, and the next engine is asked.
+Type=notify
+TimeoutStartSec=150
 WorkingDirectory=%h/models/MODEL_FOLDER
 ExecStart=%h/azizam/venv/bin/python %h/azizam/engines/systemone_front.py \
   --port 8027 --upstream-port 8028 --model-id MODEL_NAME \

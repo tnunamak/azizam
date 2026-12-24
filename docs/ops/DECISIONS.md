@@ -74,7 +74,9 @@ The server must listen on 127.0.0.1, answer `GET /health` with
 - One request runs at a time. `--max-concurrent` (5) is how many may run or
   wait; the next one gets a 529 and may try again.
 - `--min-free-gpu-mib` is the memory the card must have free. With less, the
-  front ends with an error and the next engine of the name answers.
+  front ends with an error and the next engine of the name answers. Keep
+  `Type=notify` in the unit: without it the gateway waits for a front that has
+  already ended, up to its share of the time.
 - `--idle-exit-s` (600) is how long it stays without a request.
 - `--placement` is `cpu` or `cuda:N`, counted as `nvidia-smi` does. There is no
   second try on the processor.

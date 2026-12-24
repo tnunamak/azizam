@@ -61,12 +61,14 @@ def _free_port() -> int:
 
 
 class Front:
-    def __init__(self, tmp_path, *options, path=None):
+    def __init__(self, tmp_path, *options, path=None, notify=None):
         self.port, upstream = _free_port(), _free_port()
         self.pid_file = tmp_path / "child.pid"
         script = tmp_path / "child.py"
         script.write_text(CHILD)
         env = {**os.environ, "PATH": f"{path}:{os.environ['PATH']}"} if path else dict(os.environ)
+        if notify:
+            env["NOTIFY_SOCKET"] = notify
         self.process = subprocess.Popen(
             [sys.executable, "-c", DRIVER, str(ROOT / "engines" / "systemone_front.py"), "--port", str(self.port), "--upstream-port", str(upstream),
              "--model-id", "model-a", *options, "--", sys.executable, str(script), str(upstream), str(self.pid_file)],
@@ -204,3 +206,18 @@ def test_no_request_starts_once_stopping_has_begun():
 def test_options_are_checked_before_anything_starts(bad):
     with pytest.raises(SystemExit):
         front.parse_args(["--port", "1", "--upstream-port", "2", "--model-id", "m", *bad, "--", "server"])
+
+
+def test_the_service_manager_hears_that_it_is_ready_and_nothing_after_a_failed_start(start, tmp_path):
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as manager:
+        # A name without a file: a path under tmp_path can be longer than a socket address may be.
+        name = f"systemone-front-test-{os.getpid()}-{time.monotonic_ns()}"
+        manager.bind("\0" + name)
+        manager.settimeout(10)
+        start(notify="@" + name).ready()
+        assert manager.recv(100) == b"READY=1"
+        failed = start("--startup-timeout-s", "0.01", notify="@" + name)
+        assert failed.process.wait(timeout=20) == 1
+        manager.setblocking(False)
+        with pytest.raises(BlockingIOError):
+            manager.recv(100)
