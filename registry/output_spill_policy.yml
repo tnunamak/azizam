@@ -15,15 +15,17 @@ workflows:
   audio.generate.yue2-song:
     definition: sha256:dae3db00f932cdb7a68f4f5501b8ac9792ea6202baab7dd4ea12b2620e20b0ad
     output: audio
+  # The four picture definitions moved when the bindings took their graph_roles (the cut-out step and the picture order).
+  # Without that field each binding gives the digest reviewed before; the graphs and the output selectors are unchanged.
   image.generate.ideogram-4.6:
-    definition: sha256:cb9a82e99e986ff7e2c6f059ecb3d29f15a77ae6e08ae71b6de43f4aca72d513
+    definition: sha256:97e0d6ebd05683d48f022ad85d36f0fcb636d88367899b834704e75410ffdb9a
     output: image
   image.generate.krea2-turbo:
-    definition: sha256:229ad9dbb4fb22ad505c69b6398fcc50461e8bbc8e437f260335bb564618fdfd
+    definition: sha256:df54cb92f66fe286fc362298039d6d9e549eb6e45443705ed86744d7bb105df7
     output: image
   image.edit.qwen-image-2.1-edit:
-    definition: sha256:f81cb93349fcfe77952e20641e9d2783e59af24f23df8f236f479c87dc4a208c
+    definition: sha256:d99fc557427fc96b7edb9319d8ba165f50fd0253942df572da8c07f700ed7f0a
     output: image
   image.edit.seedvr2-upscale:
-    definition: sha256:6137cdcce5d5fcd3b9f5985784438d459b68c03cc9b15910d56f3b630d6f85f8
+    definition: sha256:d19e58dedf990c75e630bb7403ba462747550d1fd6257da55252d80deda8d3da
     output: image
