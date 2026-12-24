@@ -5,6 +5,8 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { ViewerContext } from "@/components/shell/session";
 import UsagePage from "./page";
+// The page loads the chart on demand. Load it before the tests, so that no test waits for that on a busy computer.
+import "./usage-chart";
 import { Requests } from "../activity/requests";
 import WorkflowsPage from "../workflows/page";
 import { Money } from "@/components/product/money";
