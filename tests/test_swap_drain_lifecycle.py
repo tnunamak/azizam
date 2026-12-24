@@ -225,7 +225,7 @@ def test_the_lease_is_granted_in_the_same_lock_hold_as_the_swap_that_made_it_rea
     async def scenario() -> None:
         engine.restart_gate = asyncio.Event()
         a = asyncio.create_task(proxy._ensure_target_leased(BACKEND, _activation("p-b")))
-        await _settle()
+        await _until(lambda: proxy.swap_lock_for(BACKEND).locked())
         assert proxy.swap_lock_for(BACKEND).locked(), "A is inside its restart"
         b = asyncio.create_task(proxy._ensure_target_leased(BACKEND, _activation("p-a")))
         await _settle()
@@ -678,7 +678,7 @@ def test_current_waits_for_a_swap_in_progress_then_serves_the_new_model(engine, 
     async def scenario() -> Any:
         engine.restart_gate = asyncio.Event()
         b = asyncio.create_task(proxy.ensure_target(BACKEND, MODEL, None, profile="p-b"))
-        await _settle()
+        await _until(lambda: proxy.swap_lock_for(BACKEND).locked())
         assert proxy.swap_lock_for(BACKEND).locked()
         current = asyncio.create_task(proxy._forward_current_loaded_openai_request(
             _inner_request(body),

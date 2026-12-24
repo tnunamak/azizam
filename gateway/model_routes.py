@@ -284,13 +284,14 @@ def carries_route_state(body: Any) -> bool:
 async def dispatch_routes(*, snapshot, target, request, body, surface, identity,
                           fresh_identity, admission, prepare_body, subscriptions,
                           runtime, ledger_path, admin_db_path=None, local_executor=None,
-                          deadline=None, available=None, backup=False):
+                          deadline=None, available=None, kept_off=None, backup=False):
     """One request owner, one ordered pass, one deadline, no speculative sends.
 
     Callbacks supply the ingress's existing authentication, admission,
     transforms and local activation. None of those policies belong to a wire
     protocol. A callback denial is terminal; only explicit attempt facts allow
-    advancing to an already authorized edge.
+    advancing to an already authorized edge. ``kept_off(edge)`` is the answer of an
+    engine the owner keeps out of use, given when no later edge can serve.
     """
     import asyncio
     import copy
@@ -493,8 +494,11 @@ async def dispatch_routes(*, snapshot, target, request, body, surface, identity,
                         if service.get("enabled", True) is False or not configured or (available is not None and not available(edge)):
                             # A plan whose sign-in ended is skipped without a try; the caller hears why when no later route answers.
                             ended = None if configured else await subscription_execution.ended_sign_in(subscriptions, connection_id)
-                            unavailable = refusal(ended.code, ended.status, ended.message) if ended else refusal("route_unavailable", 503)
-                            result = AttemptResult(unavailable, advance=True, safe_error_code=ended.code if ended else "route_unavailable")
+                            skipped = refusal(ended.code, ended.status, ended.message) if ended else refusal("route_unavailable", 503)
+                            said = kept_off(edge) if kept_off is not None else None
+                            if said is not None:
+                                skipped = said
+                            result = AttemptResult(skipped, advance=True, safe_error_code=ended.code if ended else "route_unavailable")
                         else:
                             transformed = await prepare_body(edge, copy.deepcopy(dict(body)))
                             capabilities = service.get("capabilities") or ()

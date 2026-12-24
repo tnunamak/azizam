@@ -190,6 +190,7 @@ SECTIONS: dict[str, Section] = {
     "models": Section(refs=(Ref("model", (), keys=True), Ref("service", ("*", "backend")))),
     "roles": Section(refs=(Ref("service", ("*", "backend")), Ref("model", ("*", "model")))),
     "service_availability": Section(refs=(Ref("service", (), keys=True),)),
+    "engine_modes": Section(refs=(Ref("service", ("modes", "*", "engines")),)),
     "model_compatibility": Section(refs=(Ref("model", ("defaults", "*")),)),
     # per operation: a stable target names a workflow, model, service, stable name or engine; an engine holds a service
     # and a model; an openai pattern points at a stable name

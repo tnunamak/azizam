@@ -3,6 +3,7 @@ import { cleanup, render, screen, waitFor, within } from "@testing-library/react
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { api, ApiError, type ServiceRegistry, type StatusPayload } from "@/lib/api";
+import { modesApi } from "@/lib/engine-modes";
 import { enginesApi } from "@/lib/engines-api";
 import { definitions, engineView } from "./__fixtures__/test-utils";
 import Page from "./page";
@@ -129,6 +130,7 @@ function mount(
   const regSpy = vi.spyOn(api.services, "registry");
   if (reg instanceof Error) regSpy.mockRejectedValue(reg);
   else regSpy.mockResolvedValue(reg);
+  vi.spyOn(modesApi, "list").mockResolvedValue({ modes: [], running: null, revision: "r1" });
   const stSpy = vi.spyOn(api, "status");
   if (st instanceof Error) stSpy.mockRejectedValue(st);
   else stSpy.mockResolvedValue(st);
@@ -145,6 +147,13 @@ const gatewayError = (code: string, message: string) =>
 
 const engineRow = (name: string) =>
   screen.getAllByRole("row").find((r) => r.textContent?.includes(name))!;
+
+it("shows an engine that a mode keeps off as out of use, not as down", async () => {
+  const kept = structuredClone(status);
+  Object.assign(kept.current_health!.services[0], { observation: "kept_off", tone: "neutral" });
+  mount({ status: kept });
+  await waitFor(() => expect(engineRow("Local chat engine")).toHaveTextContent("Out of use"));
+});
 
 /** Open an engine through the row's name button. */
 async function openRow(user: ReturnType<typeof userEvent.setup>, name: string) {

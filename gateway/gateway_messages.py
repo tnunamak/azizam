@@ -18,7 +18,7 @@ _MESSAGE_FIELDS = frozenset({
     "routing_namespace_description",
     "long_video_not_supported", "video_extend_not_supported", "surface_existing_clients", "surface_new_setup",
     "current_loaded_model_description", "current_loaded_fast_model_description",
-    "transition_unsupported", "engine_transitioning", "chat_engine_off", "audio_translation_unsupported",
+    "transition_unsupported", "engine_transitioning", "chat_engine_off", "engine_kept_off", "audio_translation_unsupported",
     "video_extend_shots_unsupported", "video_extend_not_configured", "voice_design_not_configured",
     "measurement_backend_unavailable", "mcp_reconnect_required", "definition_unavailable",
     "asset_delete_not_found_description", "protocol_failure_default", "protocol_upstream_refused",
@@ -35,6 +35,7 @@ _FLAT_SLOTS: Mapping[str, frozenset[str]] = {
         "stt_chunking_defaults_note", "stt_chunking_all_saved_note")},
     "asset_delete_not_found_description": frozenset({"error_code"}),
     "chat_engine_off": frozenset({"since", "wait"}),
+    "engine_kept_off": frozenset({"since", "reason"}),
 }
 _TABLES_KEY = "tables"
 

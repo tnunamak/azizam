@@ -274,6 +274,13 @@ describe("the chooser offers only what the person can use", () => {
     expect(offeredRows(rows, views).map(kindOf)).toEqual(["chat", "video"]);
   });
 
+  it("keeps what the owner holds out of use for now, and gives it its own line for the owner", () => {
+    const held = { ...view("chat", "Chat", "off", "Off", "The owner has kept this out of use since 9:40 PM: Training."), held: true };
+    expect(offeredRows([row({ icon_key: "chat" })], [held]).map(kindOf)).toEqual(["chat"]);
+    expect(gatewayNeeds({ ...NO_FAULTS, capabilities: [held, view("image", "Images", "off", "Off")] }).map((need) => need.fact))
+      .toEqual(["Chat is off for now", "Images are off"]);
+  });
+
   it("offers a row no view knows yet", () => {
     expect(offeredRows([row({ icon_key: "chat" })], []).map(kindOf)).toEqual(["chat"]);
   });

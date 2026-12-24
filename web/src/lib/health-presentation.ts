@@ -44,6 +44,8 @@ export function engineHealthPresentation(
   if (observation === "standby_stopped")
     return { label: "Standby, stopped", tone: "neutral" };
   if (observation === "starting") return { label: "Starting", tone: "neutral" };
+  if (observation === "kept_off")
+    return { label: "Out of use", tone: "neutral" };
   if (observation === "disabled") return { label: "Disabled", tone: "neutral" };
   return { label: "", tone: "neutral" };
 }

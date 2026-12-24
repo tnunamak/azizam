@@ -404,9 +404,9 @@ export interface GatewayNeed {
   action: { label: string; href: string };
 }
 
-/** "Video is down", "Images are off": a capability's label with the verb its name takes, then the phrase. */
+/** "Video is down", "Images are off", "Chat and Voice are off": the label, the verb it takes, then the phrase. */
 export function capabilityIs(label: string, phrase: string): string {
-  return `${label} ${/s$/i.test(label) ? "are" : "is"} ${phrase}`;
+  return `${label} ${/s$| and /i.test(label) ? "are" : "is"} ${phrase}`;
 }
 
 /** "Chat", "Chat and Images", "Chat, Images and Voice". */
@@ -423,11 +423,15 @@ const NOT_OFFERED = new Set(["off", "blocked"]);
 /**
  * The chooser offers only what the person can use now or soon. Off (not set up, or turned off) and
  * Blocked (not in their access plan) never appear; the owner finds those in the gateway panel.
- * Down and Degraded stay, so a temporary fault is explained where it is chosen.
+ * Down and Degraded stay, so a temporary fault is explained where it is chosen; so does what the owner keeps out of
+ * use for a while.
  */
 export function offeredRows(rows: HomeCapability[], views: CapabilityView[]): HomeCapability[] {
-  const stateOf = new Map(views.map((view) => [view.key, view.state]));
-  return rows.filter((row) => !NOT_OFFERED.has(stateOf.get(kindOf(row)) ?? "ready"));
+  const viewOf = new Map(views.map((view) => [view.key, view]));
+  return rows.filter((row) => {
+    const view = viewOf.get(kindOf(row));
+    return !view || view.held || !NOT_OFFERED.has(view.state);
+  });
 }
 
 /**
@@ -468,7 +472,10 @@ export function gatewayNeeds(input: {
       action: engines,
     });
   }
-  const off = input.capabilities.filter((view) => view.state === "off").map((view) => view.label);
+  const held = input.capabilities.filter((view) => view.held).map((view) => view.label);
+  if (held.length)
+    needs.push({ key: "capability:held", tone: "off", fact: capabilityIs(joinNames(held), "off for now"), action: engines });
+  const off = input.capabilities.filter((view) => view.state === "off" && !view.held).map((view) => view.label);
   if (off.length && !input.noEngine)
     needs.push({ key: "capability:off", tone: "off", fact: capabilityIs(joinNames(off), "off"), action: engines });
   return needs;

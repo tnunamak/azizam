@@ -1900,6 +1900,18 @@ def active_count(*, app_id: str, intents: Iterable[str], path: Path = DB_PATH) -
         ).fetchone()[0]
 
 
+def running_on(service_id: str, *, path: Path = DB_PATH) -> int:
+    """Running jobs that use this engine. ``backend`` names the engine or the adapter that reaches it; a job with an
+    envelope names its engine there."""
+    with _conn(path) as conn:
+        named = "backend = :service"
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='job_envelope'").fetchone() is not None:
+            named = ("(backend = :service OR EXISTS (SELECT 1 FROM job_envelope AS envelope WHERE envelope.job_id = "
+                     "media_jobs.job_id AND json_extract(envelope.envelope_json, '$.upstream.service_id') = :service))")
+        return conn.execute(f"SELECT COUNT(*) FROM media_jobs WHERE status = :running AND {named}",
+                            {"service": service_id, "running": STATUS_RUNNING}).fetchone()[0]
+
+
 def unfinished(*, path: Path = DB_PATH) -> list[dict[str, Any]]:
     """Startup snapshot, without the history endpoint's page-size ceiling."""
     with _conn(path) as conn:

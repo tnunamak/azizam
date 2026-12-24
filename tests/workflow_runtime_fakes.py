@@ -258,6 +258,9 @@ class FakeAvailability:
     def binding_retry_after_s(self, binding: BindingDef) -> int | None:
         return self.retry_after.get(binding.adapter_id)
 
+    def held_message(self, binding: BindingDef) -> str | None:
+        return None
+
 
 class FakeRunCore:
     """Records submits. The key is bound to ``workflow_kernel.run_identity`` (the caller is the owner scope and maker):

@@ -3,6 +3,7 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { api, resetSessionCache, type OverviewPayload } from "@/lib/api";
+import type { EngineModes } from "@/lib/engine-modes";
 import { StatusClient } from "./status-client";
 
 vi.mock("next/navigation", () => ({
@@ -69,6 +70,7 @@ const partial: OverviewPayload = {
 // The overview and the reload go through the real transport, so the spec
 // sees the method, path and CSRF headers the browser would send.
 let overview: OverviewPayload | "fail";
+let modes: EngineModes;
 let reload: () => Response;
 let fetchMock: ReturnType<typeof vi.fn>;
 const calls = (path: string) =>
@@ -101,6 +103,7 @@ function mount() {
 beforeEach(() => {
   resetSessionCache();
   overview = healthy;
+  modes = { modes: [], running: null, revision: "r1" };
   reload = () => Response.json({ reloaded: true });
   fetchMock = vi.fn(async (url: string) => {
     if (url === "/admin/api/session")
@@ -112,6 +115,7 @@ beforeEach(() => {
         ? Response.json({ error: { code: "overview_failed", message: "no" } }, { status: 500 })
         : Response.json(overview);
     if (url === "/admin/api/config/reload") return reload();
+    if (url === "/admin/api/engine-modes") return Response.json(modes);
     return new Response(null, { status: 404 });
   });
   vi.stubGlobal("fetch", fetchMock);
@@ -121,6 +125,19 @@ afterEach(() => {
   resetSessionCache();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+it("tells the owner which mode is on and what each engine is doing", async () => {
+  modes.running = {
+    id: "training", name: "Reserved for training", started_at: 1_800_000_000, ends_at: null,
+    sentence: "The owner has kept this out of use since 9:40 PM: Training a voice.",
+    engines: [{ id: "voices", state: "stopping" }],
+  };
+  mount();
+  const panel = await screen.findByRole("region", { name: "Reserved for training is on" });
+  expect(panel).toHaveTextContent("voicesStopping");
+  expect(panel).toHaveTextContent("Training a voice.");
+  expect(screen.getByRole("link", { name: "Open Engines" })).toHaveAttribute("href", "/engines/");
 });
 
 it("names the registry problem and each left-out record", async () => {

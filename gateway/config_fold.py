@@ -34,7 +34,9 @@ from gateway import admin_store, config_layers as layers, config_runtime
 INSTANCE = "instance"
 ADMISSION = "resource_admission"
 AVAILABILITY = "service_availability"
-SECTIONS = (INSTANCE, ADMISSION, AVAILABILITY)
+MODES = "engine_modes"
+IMPORTED = (INSTANCE, ADMISSION, AVAILABILITY)  # these lived in operator_settings; the import below reads only them
+SECTIONS = (*IMPORTED, MODES)
 
 # The keys the three settings had in operator_settings. They name the old audit targets and the one-time import;
 # nothing reads them after the import.
@@ -68,7 +70,7 @@ _BUILT_MAX = 256
 
 
 def home() -> config_runtime.ConfigHome:
-    """The three sections of this slice, loaded from the release files. Private to this module: the gateway's own
+    """The sections of this module, loaded from the release files. Private to this module: the gateway's own
     ``ConfigHome`` (``proxy.CONFIG_HOME``) holds the same files and publishes the snapshot."""
     global _home
     with _home_lock:
@@ -150,10 +152,11 @@ def _items(section: str, rows: Mapping[str, Mapping[str, Any]], desired: Mapping
 
 def _apply(
     path: Path, section: str, plan: Any, actor: Any, *, expected_revision: str | None,
-    metadata: Callable[[Any], Mapping[str, Any]],
+    metadata: Callable[[Any], Mapping[str, Any]], action: str | None = None, target_id: str | None = None,
 ) -> tuple[Any, dict[str, Any]]:
     """Commit what ``plan(state)`` asks for. ``plan`` returns ``(desired, result)`` for the state it is given, and
-    ``metadata(result)`` is the audit row's metadata.
+    ``metadata(result)`` is the audit row's metadata. A section with several kinds of change names its own ``action``
+    and ``target_id``.
 
     With ``expected_revision`` the change is made against that revision only, and a section that moved raises
     ``admin_store.ConfigRevisionMismatch``. Without it the change is made against the revision read just before, and
@@ -170,8 +173,8 @@ def _apply(
                 kind="edit", origin="api", validate=home().write_validator(None),
                 updated_by=actor.subject, actor_kind=actor.actor_kind, actor_id=actor.audit_actor_id,
                 actor_label=actor.actor_label, sections=[section], always=True,
-                audit={"action": AUDIT_ACTIONS[section], "target_kind": "operator_setting",
-                       "target_id": LEGACY_KEYS[section], "metadata": dict(metadata(result))},
+                audit={"action": action or AUDIT_ACTIONS[section], "target_kind": "operator_setting",
+                       "target_id": target_id or LEGACY_KEYS[section], "metadata": dict(metadata(result))},
                 path=path,
             )
         except admin_store.ConfigRevisionMismatch:
@@ -223,6 +226,32 @@ def put_service_availability(
         path, AVAILABILITY, plan, actor, expected_revision=expected_revision,
         metadata=lambda result: {"override_count": len(result)})
     return merged
+
+
+def engine_modes(path: Path) -> SectionState:
+    return read(path, MODES)
+
+
+def change_engine_modes(
+    path: Path, change: Callable[[dict[str, Any]], dict[str, Any]], actor: Any, *, action: str, target_id: str,
+    expected_revision: str | None = None,
+) -> str:
+    """Save ``change(document)`` as the new modes document and answer the new revision.
+
+    A document is ``{"modes": {<id>: mode}, "active": running mode or None}``. ``change`` raises to refuse."""
+
+    def plan(state: SectionState) -> tuple[dict[str, Any], None]:
+        after = change(copy.deepcopy(state.effective))
+        desired: dict[str, Any] = {
+            layers.join_pointer(["modes", key]): after["modes"].get(key, layers.ABSENT)
+            for key in {*state.effective["modes"], *after["modes"]}
+        }
+        desired["/active"] = layers.ABSENT if after["active"] is None else after["active"]
+        return desired, None
+
+    _result, outcome = _apply(path, MODES, plan, actor, expected_revision=expected_revision,
+                              metadata=lambda _result: {}, action=action, target_id=target_id)
+    return outcome["revisions"][MODES]
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -285,7 +314,7 @@ def _fit(section: layers.Section, target: Mapping[str, Any]) -> tuple[list[layer
 
 def pending(path: Path) -> list[str]:
     """The sections whose old store was not imported yet."""
-    return [name for name in SECTIONS if not admin_store.migration_step_done(STEP_PREFIX + name, path=path)]
+    return [name for name in IMPORTED if not admin_store.migration_step_done(STEP_PREFIX + name, path=path)]
 
 
 def migrate(path: Path) -> list[dict[str, Any]]:
@@ -298,7 +327,7 @@ def migrate(path: Path) -> list[dict[str, Any]]:
     admin_store.init_db(path)
     report: list[dict[str, Any]] = []
     h = home()
-    for name in SECTIONS:
+    for name in IMPORTED:
         step = STEP_PREFIX + name
         if admin_store.migration_step_done(step, path=path):
             continue

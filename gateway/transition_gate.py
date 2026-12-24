@@ -202,6 +202,14 @@ class TransitionUnavailable(HTTPException):
                          headers={"Retry-After": str(self.retry_after_s)})
 
 
+class EngineKeptOff(TransitionUnavailable):
+    """The owner keeps this engine out of use, so it is not started. ``message`` is what the caller is told."""
+
+    def __init__(self, service: str, *, message: str, retry_after_s: int) -> None:
+        super().__init__(service, reason="kept_off", retry_after_s=retry_after_s, service=service)
+        self.message = message
+
+
 # The leases the current task minted. A tuple, replaced at each mint, so a task spawned later
 # inherits the leases its parent held when it was spawned and never one minted after.
 _EGRESS_LEASES: ContextVar[tuple[Any, ...]] = ContextVar("transition_egress_leases", default=())
