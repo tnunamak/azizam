@@ -713,6 +713,36 @@
     "gate": "AdminAuthenticator / _require_admin; owner role required",
     "owner_only": true
   },
+  "GET /admin/api/engine-modes": {
+    "tag": "engines and providers",
+    "gate": "AdminAuthenticator / _require_admin; owner/admin/superadmin",
+    "owner_only": false
+  },
+  "POST /admin/api/engine-modes": {
+    "tag": "engines and providers",
+    "gate": "AdminAuthenticator / _require_admin; owner role required",
+    "owner_only": true
+  },
+  "PUT /admin/api/engine-modes/{mode_id}": {
+    "tag": "engines and providers",
+    "gate": "AdminAuthenticator / _require_admin; owner role required",
+    "owner_only": true
+  },
+  "DELETE /admin/api/engine-modes/{mode_id}": {
+    "tag": "engines and providers",
+    "gate": "AdminAuthenticator / _require_admin; owner role required",
+    "owner_only": true
+  },
+  "POST /admin/api/engine-modes/{mode_id}/start": {
+    "tag": "engines and providers",
+    "gate": "AdminAuthenticator / _require_admin; owner role required",
+    "owner_only": true
+  },
+  "POST /admin/api/engine-modes/normal": {
+    "tag": "engines and providers",
+    "gate": "AdminAuthenticator / _require_admin; owner role required",
+    "owner_only": true
+  },
   "POST /admin/api/engines/domains/{domain}/transitions": {
     "tag": "engines and providers",
     "gate": "AdminAuthenticator / _require_admin; owner role required",

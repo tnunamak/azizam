@@ -69,7 +69,7 @@ def harness(tmp_path, monkeypatch):
     runtime = LiteLlmRuntimeConfig(enabled=True, base_url="http://127.0.0.1:18444", api_key="test-key", service_id="router")
     state = SimpleNamespace(service=service, upstream=upstream, services=graph(), receipts=receipts, begins=begins,
                             paid_calls=paid_calls, runtime=runtime, ledger=tmp_path / "spend.db", identity=None,
-                            disconnect=None, admission=None, fresh=None, deadline=None)
+                            disconnect=None, admission=None, fresh=None, deadline=None, off={})
     async def call(*, surface="responses", body=None, backup=False):
         body = body or {"model": "logical-test", **({"input": [{"role": "user", "content": "hi"}]} if surface == "responses" else {"messages": [{"role": "user", "content": "hi"}]})}
         snapshot = registry_snapshot.build({"services": state.services}, registry_snapshot.BundledRelease({}), generation=1)
@@ -86,7 +86,8 @@ def harness(tmp_path, monkeypatch):
             return original
         return await model_routes.dispatch_routes(snapshot=snapshot, target=target, request=request, body=body, surface=surface,
             identity=identity, fresh_identity=fresh, admission=admit, prepare_body=prepare, subscriptions=service,
-            runtime=runtime, ledger_path=state.ledger, deadline=state.deadline, backup=backup)
+            runtime=runtime, ledger_path=state.ledger, deadline=state.deadline, backup=backup,
+            available=lambda edge: edge.service_id not in state.off, kept_off=lambda edge: state.off.get(edge.service_id))
     reserve = providers.reserve_provider_spend
     state.reservations = []
     def reserve_once(*args, **kwargs):
@@ -782,3 +783,19 @@ async def test_two_plan_connections_each_keep_their_own_attempt_usage(harness, m
     assert receipt["metadata"]["connection_id"] == "second-owner"
     assert receipt["usage"] == {"input_tokens": 5, "output_tokens": 3}
     assert attempt_sum(receipt) == {"input_tokens": 14, "output_tokens": 3}
+
+
+@async_test
+async def test_an_engine_the_owner_keeps_off_is_skipped_and_its_words_are_the_answer_when_nothing_else_serves(harness):
+    from fastapi.responses import JSONResponse
+
+    def words():
+        return JSONResponse({"error": {"code": "route_unavailable", "message": "Kept off since 21:40: training."}}, status_code=503)
+    harness.off = {"plan-source": words()}
+    assert (await harness.call()).status_code == 200
+    assert len(harness.paid_calls) == 1
+    harness.off = {"plan-source": words(), "cloud": words()}
+    response = await harness.call()
+    assert response.status_code == 503
+    assert json.loads(response.body)["error"]["message"] == "Kept off since 21:40: training."
+    assert len(harness.paid_calls) == 1 and response.headers["x-azizam-request-id"]

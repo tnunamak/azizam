@@ -2811,7 +2811,11 @@ def _swap_state(proxy_module) -> dict:
     try:
         # Service ids whose swap lock is held now: one lock per backend (proxy.swap_lock_for).
         locks = getattr(proxy_module, "_service_swap_locks", None) or {}
-        out["swap_in_progress"] = sorted(sid for sid, lock in list(locks.items()) if lock.locked())
+        # A running mode holds an engine's lock while it stops the engine: that is no swap.
+        current = getattr(proxy_module, "CURRENT_MODE", None)
+        running = current.known() if current is not None else None
+        kept_off = running.engines if running is not None else ()
+        out["swap_in_progress"] = sorted(sid for sid, lock in list(locks.items()) if lock.locked() and sid not in kept_off)
     except Exception:
         out["swap_in_progress"] = None
     # Swap drain (llm.swap_drain): requests a swap would wait for, per backend.

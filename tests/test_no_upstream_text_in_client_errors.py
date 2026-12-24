@@ -205,6 +205,8 @@ ALLOWED_READS: dict[str, str] = {
     "gateway/mcp_server.py::dispatch": "the code of the gateway's own JSON-RPC reply",
     "gateway/resource_admission_http.py::admission_protocol_body": "the body is the gateway's own projected admission refusal",
     "gateway/workflow_call.py::error_from": "the reply is the gateway's own route answer, built by gateway.client_errors",
+    "gateway/engine_modes.py::tell": "writes the sentence of the owner's running mode into the gateway's own admission refusal; it reads no engine text",
+    "proxy.py::_kept_off_sentence": "reads the message of the gateway's own readiness refusal back, and only when its reason says the owner's mode or setting caused it; no engine is asked",
     "proxy.py::_readiness_refusal": "reads the code of the gateway's own readiness refusal (a gate or lifecycle answer) to pass it on; no engine text",
     "proxy.py::_speech_fallback_reason": "reads the code to decide a fallback; nothing is sent on",
     "proxy.py::_stt_not_ready_cause": "reads the code of the gateway's own readiness refusal (a gate or lifecycle answer) to pick the failure's cause word; nothing is sent on",

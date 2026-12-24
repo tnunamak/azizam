@@ -19,6 +19,9 @@ class BindingRunner(Protocol):
     binding_key: str
     adapter_id: str
 
+    def service_id(self, binding: Any) -> str | None:
+        """The engine record ``binding`` runs on, or None when this deployment has none for it."""
+
     def binding_problem(self, binding: Any) -> str | None:
         """Why this deployment cannot run ``binding`` (a ``BindingDef``) now, or None. Reads no job and calls no service."""
 

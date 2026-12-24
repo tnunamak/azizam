@@ -155,7 +155,7 @@ from gateway.decision_routing import DecisionRuntime
 from gateway import rerank as rerank_api
 from gateway import stable_aliases
 from gateway import model_metadata
-from gateway import engine_check, engine_lifecycle
+from gateway import engine_check, engine_lifecycle, engine_modes, engine_modes_api, engine_work
 from gateway.engine_connection import InferenceConnectionError, inference_connection
 from gateway import speech_stream
 from gateway.engine_protocol import inline_tts as tts_adapter
@@ -195,7 +195,7 @@ from gateway.transition_runtime import TransitionRuntime
 from gateway.transition_snapshot_steps import snapshot_steps
 from gateway.transition_snapshots import DEFAULT_SNAPSHOT_BUDGET, LazySnapshotStore, PrivateSnapshotDir, SqliteSnapshotStore
 from gateway.transition_gate import (
-    GateStore, TransitionPolicy, TransitionUnavailable, acquire_bounded, admit as _transition_admit, policy_for,
+    EngineKeptOff, GateStore, TransitionPolicy, TransitionUnavailable, acquire_bounded, admit as _transition_admit, policy_for,
     offering_effect, record_minted_lease, require_egress_lease, require_supported,
 )
 from gateway.alias_policy import (
@@ -280,7 +280,7 @@ from gateway.api import create_gateway_router, create_request_retention_router
 from gateway.request_source import job_maker, note_connection, note_maker, note_trusted_address
 from gateway import availability
 from gateway import availability_reasons, engine_absence
-from gateway.availability import availability_evidence_snapshot, evidence_with_current_receipts, missing_files_state, model_availability, project_capabilities, required_files_missing, unknown_state
+from gateway.availability import availability_evidence_snapshot, evidence_with_current_receipts, missing_files_state, model_availability, project_capabilities, required_files_missing, unknown_state, with_holds
 from gateway.availability import services_mapping as availability_services_mapping
 from gateway.model_presentation import health_base, join_health, service_health_endpoint
 from gateway.models_catalog import (
@@ -719,7 +719,7 @@ def _import_folded_settings() -> None:
         try:
             waiting = config_fold.pending(ADMIN_DB_PATH)
         except Exception:  # noqa: BLE001 - the store cannot be read either: say the worse of the two
-            waiting = list(config_fold.SECTIONS)
+            waiting = list(config_fold.IMPORTED)
         if waiting:
             print(f"[proxy] WARNING: the one-time import of the old owner settings failed ({cause}); "
                   f"{', '.join(waiting)} serve the release defaults until the next boot", flush=True)
@@ -1975,8 +1975,9 @@ def swap_lock_for(service_id: str) -> asyncio.Lock:
 
 
 def _strict_service_availability_overrides() -> dict[str, Any]:
-    """The manual availability overrides (that one setting only); raises when it cannot be read (no fail-open)."""
-    return ADMIN_STORE.service_availability_overrides()
+    """The manual availability overrides under the running mode (those two settings only); raises when one cannot be
+    read (no fail-open)."""
+    return engine_modes.overlay(ADMIN_STORE.service_availability_overrides(), CURRENT_MODE.read())
 
 
 # Longest the domain lock waits for one gate or override read (seconds).
@@ -2451,6 +2452,7 @@ async def _ensure_target(
     from gateway.lifecycle_drivers import driver_for_service, supports_swap, SwapContext
     from gateway.engine_contract_view import offerings_config, process_config, residency_config
 
+    await _require_in_use(backend)
     bcfg = (config.get("backends") or {}).get(backend) or {}
     transition = _transition_policy(backend)
     # Step T1.1 orders no gateway-run start, switch or swap in an enabled domain.
@@ -2588,6 +2590,21 @@ async def _ensure_target(
         return ready, (_swap_drain.lease(backend) if ready and take_lease else None)
 
 
+async def _require_in_use(service_id: str) -> None:
+    """Raise ``EngineKeptOff`` when the owner keeps this engine out of use. Work that was let through before goes on.
+
+    The checks at the front of each request refuse first, in that request's own error shape. This is the one check every
+    way to start an engine passes, so a caller without its own check cannot start one the owner took out of use."""
+    if engine_work.was_allowed(service_id):
+        return
+    mark = (await asyncio.to_thread(_operator_service_availability_overrides)).get(service_id)
+    if engine_modes.already_held(mark):
+        raise EngineKeptOff(
+            service_id, message=availability_reasons.public_sentence(mark) or availability_reasons.REASONS["service_maintenance"],
+            retry_after_s=availability_reasons.override_retry_after_s(mark))
+    engine_work.allowed(service_id)
+
+
 async def _ensure_target_leased(
     backend: str,
     activation: "LocalModelActivation",
@@ -2628,12 +2645,19 @@ _TRANSITION_UNSUPPORTED_REASONS = frozenset({"activation_not_supported", "path_n
 
 
 def _transition_error_code(refused: TransitionUnavailable) -> str:
+    if isinstance(refused, EngineKeptOff):
+        return "backend_unavailable"
     return "transition_unsupported" if refused.reason in _TRANSITION_UNSUPPORTED_REASONS else "engine_transitioning"
 
 
 def _transition_unavailable_response(refused: TransitionUnavailable) -> Response:
     """503 for a lease the transition gate refused. Nothing was dispatched."""
-    if refused.reason in _TRANSITION_UNSUPPORTED_REASONS:
+    if isinstance(refused, EngineKeptOff):
+        response = openai_error_response(
+            refused.message, status_code=503, error_type="service_unavailable", code="backend_unavailable",
+            reason="service_maintenance",
+        )
+    elif refused.reason in _TRANSITION_UNSUPPORTED_REASONS:
         response = openai_error_response(
             gateway_messages.GATEWAY_MESSAGES["transition_unsupported"],
             status_code=503,
@@ -2846,6 +2870,7 @@ host_commands.bind_admin_db(ADMIN_DB_PATH)
 ADMIN_STORE.on_service_registry_changed = reload_runtime_config
 # The same for the owner settings that live in the config layer (media admission, service availability).
 ADMIN_STORE.on_config_changed = reload_runtime_config
+CURRENT_MODE = engine_modes.CurrentMode(lambda: ADMIN_STORE.path)
 ADMIN_STORE.oidc_config_validator = lambda candidate: _validate_admin_oidc_db_candidate(candidate)
 ADMIN_AUTH = AdminAuthenticator(
     ADMIN_STORE,
@@ -3869,6 +3894,7 @@ def openai_error_response(
     param: str | None = None,
     code: str | None = None,
     off_since: int | None = None,
+    reason: str | None = None,
 ) -> Response:
     # OpenAI error objects always carry all four keys; param and code are null when not applicable.
     error: dict[str, Any] = {
@@ -3877,6 +3903,7 @@ def openai_error_response(
         "param": param,
         "code": code,
         **({"off_since": off_since} if off_since is not None else {}),
+        **({"reason": reason} if reason is not None else {}),
     }
     return Response(
         content=json.dumps({"error": availability_reasons.stamp(error)}),
@@ -4366,7 +4393,15 @@ async def current_llm_model_for_backend(backend: str) -> str:
 
 
 def _chat_off_response(*engine_ids: str, code: str, message: str, headers: Mapping[str, str] | None = None) -> Response:
-    """503 for chat engines that do not answer: since when, and how long to wait. ``message`` when they did answer last."""
+    """503 for chat engines that do not answer: since when, and how long to wait. ``message`` when they did answer last.
+    An engine the running mode keeps out of use is answered with the mode's own sentence."""
+    marks = _operator_service_availability_overrides()
+    mark = next((marks[engine_id] for engine_id in engine_ids if availability_reasons.public_sentence(marks.get(engine_id))), None)
+    if mark is not None:
+        response = openai_error_response(mark["reason"], status_code=503, error_type="service_unavailable", code=code,
+                                         reason="service_maintenance")
+        response.headers.update({**(headers or {}), "Retry-After": str(availability_reasons.override_retry_after_s(mark))})
+        return response
     off = engine_absence.chat_off(*engine_ids) or engine_absence.Off(message, availability_reasons.DEFAULT_RETRY_AFTER_S)
     response = openai_error_response(off.message, status_code=503, error_type="service_unavailable", code=code,
                                      off_since=off.since)
@@ -4919,6 +4954,8 @@ async def _probe_voice_quality(reference: Path) -> dict[str, Any] | None:
             code = _readiness_refusal(not_ready)[0]
             if code in {"transition_unsupported", "engine_transitioning"}:
                 return {"error": code}  # a gate refusal keeps its code; waiting does not change it
+            if _kept_off_sentence(not_ready):
+                return {"error": "engine_out_of_use"}
             reason = "engine_would_not_start"
         else:
             try:
@@ -4959,7 +4996,8 @@ async def _design_voice(instruct: str, script: str, seed: int) -> bytes:
     not_ready = await _ensure_speech_service_ready(service_id, label="Voice design engine")
     if not_ready is not None:
         code, retry_after = _readiness_refusal(not_ready)
-        raise custom_voices.VoiceError(503, code, "The voice design engine could not be started.", retry_after=retry_after)
+        raise custom_voices.VoiceError(
+            503, code, _kept_off_sentence(not_ready) or "The voice design engine could not be started.", retry_after=retry_after)
     try:
         resp = await _tts_adapter(service_id).invoke(
             _tts_connection(base_url, 180, service_id=service_id), "speech.design",
@@ -4985,6 +5023,10 @@ async def _reference_transcript(
     stt_service_id, stt = selected if selected is not None else ("", {})
     if not stt.get("host") or not bool_from_config(stt.get("enabled"), True):
         raise custom_voices.VoiceError(503, "backend_unavailable", "Transcribing the voice sample needs a transcription service.")
+    try:
+        await _require_in_use(stt_service_id)
+    except EngineKeptOff as kept_off:
+        raise custom_voices.VoiceError(503, "backend_unavailable", kept_off.message, retry_after=kept_off.retry_after_s) from None
     if receipt is not None:
         receipt.metadata.setdefault("stt", {"field_count": 1, "file_count": 1, "attempts_started": 0})
 
@@ -5155,6 +5197,15 @@ def _readiness_refusal(response: Response) -> tuple[str, int]:
     return code or "backend_unavailable", retry_after
 
 
+def _kept_off_sentence(response: Response) -> str | None:
+    """The sentence of a readiness refusal the owner's choice caused, for a caller with its own error shape."""
+    try:
+        error = json.loads(bytes(response.body))["error"]
+        return str(error["message"]) if error.get("reason") == "service_maintenance" else None
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
 async def _ensure_speech_service_ready(service_id: str, *, label: str) -> Response | None:
     """Start an on-demand speech service through its lifecycle driver.
 
@@ -5167,6 +5218,10 @@ async def _ensure_speech_service_ready(service_id: str, *, label: str) -> Respon
     """
     from gateway.remote_engine import refuse_unbound
     refuse_unbound((config.get("backends") or {}).get(service_id) or {}, bound_adapter_ok=True)
+    try:
+        await _require_in_use(service_id)
+    except EngineKeptOff as kept_off:
+        return _transition_unavailable_response(kept_off)
     refusal = _unleased_path_refusal(service_id)
     if refusal is not None:
         return refusal
@@ -15293,6 +15348,7 @@ async def _serve(app: FastAPI):
     # cache (status=error, reason=...) instead of crashing.
     drift_stop = asyncio.Event()
     drift_task = asyncio.create_task(_workflow_drift_loop(drift_stop))
+    mode_task = asyncio.create_task(MODE_KEEPER.run())
     print("[proxy] Workflow drift periodic task started (every 6h)", flush=True)
 
     # Metrics persistence: SQLite-backed time-series for the status page.
@@ -15434,6 +15490,8 @@ async def _serve(app: FastAPI):
     except Exception:
         pass
     drift_stop.set()
+    mode_task.cancel()
+    await asyncio.gather(mode_task, return_exceptions=True)
     drift_task.cancel()
     try:
         await drift_task
@@ -15688,11 +15746,20 @@ def _target_activation(auth_context: AuthContext) -> str:
     return "may_activate" if _access_for_auth_context(auth_context).can_load_models else "existing_only"
 
 
+def _mode_keeps_off(service_id: str | None) -> bool:
+    """Whether the running mode keeps this engine out of use. A plan that may only use running engines is not the reason
+    such an engine cannot answer, so the plan's check lets the request go on to the refusal that says why."""
+    return bool(service_id) and availability_reasons.public_sentence(
+        _operator_service_availability_overrides().get(service_id)) is not None
+
+
 def _graph_target_available(capability: str) -> bool:
     """Whether the service selected for family *capability* is on and not held out by the operator."""
     service = _graph_service(capability)
     if not service.enabled:
         return False
+    if _mode_keeps_off(service.service_id):
+        return True
     override = _operator_service_availability_overrides().get(service.service_id, {})
     state = str((override or {}).get("state") or "available").strip().lower()
     return state not in {"disabled", "maintenance", "draining"}
@@ -16466,13 +16533,19 @@ def _runtime_availability_evidence(
     health_evidence: Mapping[str, Mapping[str, Any]] | None = None,
     live_evidence: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> dict[str, dict[str, Any]]:
-    return availability_evidence_snapshot(
+    return with_holds(availability_evidence_snapshot(
         service_records=service_records,
         status_payload=status_payload if status_payload is not None else _cached_status_payload_for_availability(),
         health_evidence=health_evidence,
         live_evidence=live_evidence,
         receipt_store_path=receipt_store.DB_PATH,
-    )
+    ), _mode_holds())
+
+
+def _mode_holds() -> dict[str, dict[str, Any]]:
+    """The marks of the engines the running mode keeps out of use, for Status, Home and the catalogs."""
+    return {service_id: mark for service_id, mark in _operator_service_availability_overrides().items()
+            if availability_reasons.public_sentence(mark)}
 
 
 async def _status_payload_with_protocol_issues(payload: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -16506,16 +16579,23 @@ async def _status_payload_with_availability() -> Mapping[str, Any]:
     """The admin status and Home read the snapshot. Nothing here probes, and no request waits for a build."""
     payload = await status_endpoint.get_cached_status(config)
     cached = payload.get("_availability_evidence") if isinstance(payload, Mapping) else None
-    if not isinstance(cached, Mapping):
-        return payload
+    if not isinstance(cached, Mapping):  # nothing is measured yet, but what the owner keeps out of use is a setting
+        return await asyncio.to_thread(_with_mode_holds, payload)
     # The snapshot is rebuilt on a timer; requests finished since then are merged in, as the capability list does.
     try:
-        current = await asyncio.to_thread(
-            evidence_with_current_receipts, cached, receipt_store_path=receipt_store.DB_PATH)
+        current = await asyncio.to_thread(lambda: with_holds(
+            evidence_with_current_receipts(cached, receipt_store_path=receipt_store.DB_PATH), _mode_holds()))
     except Exception as exc:  # noqa: BLE001
         print(f"[proxy] status receipt overlay skipped: {type(exc).__name__}", flush=True)
         return payload
     return {**payload, "_availability_evidence": current}
+
+
+def _with_mode_holds(payload: Mapping[str, Any]) -> Mapping[str, Any]:
+    if not _mode_holds():
+        return payload
+    return {**payload, "_availability_evidence": _runtime_availability_evidence(ADMIN_STORE.get_service_registry(),
+                                                                                status_payload=payload)}
 
 
 async def _with_availability(payload: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -17795,7 +17875,7 @@ def _decision_authorized(auth: AuthContext, model: str, service: str | None) -> 
         return allowed
     if not allowed:
         return False
-    if not service or DECISION_RUNTIME.observed_engine(service, fresh=True) is None:
+    if not service or (DECISION_RUNTIME.observed_engine(service, fresh=True) is None and not _mode_keeps_off(service)):
         return False
     return _decision_catalog_authorized(auth, model, service)
 
@@ -19198,11 +19278,16 @@ async def _model_route_response(request: Request, auth_context: AuthContext, bod
         override = _operator_service_availability_overrides().get(edge.service_id, {})
         return str(override.get("state") or "").lower() not in {"disabled", "maintenance", "draining"}
 
+    def kept_off(edge):
+        if not _mode_keeps_off(edge.service_id):
+            return None
+        return _chat_off_response(edge.service_id, code="route_unavailable", message="This model is not available now.")
+
     return await model_routes.dispatch_routes(snapshot=snapshot, target=target, request=request, body=body, surface=surface,
         identity=auth_context.identity, fresh_identity=fresh_identity, admission=admit, prepare_body=prepare,
         subscriptions=SUBSCRIPTIONS, runtime=await asyncio.to_thread(_litellm_runtime_config),
         ledger_path=ADMIN_DB_PATH.parent / "provider_spend.db", admin_db_path=ADMIN_DB_PATH, local_executor=local,
-        deadline=asyncio.get_running_loop().time() + upstream_read_timeout(), available=available,
+        deadline=asyncio.get_running_loop().time() + upstream_read_timeout(), available=available, kept_off=kept_off,
         backup=model_fallbacks.is_backup())
 
 
@@ -19348,8 +19433,40 @@ def _workflow_owner_entry_problems(entry) -> list[dict[str, Any]]:
 
 # The owner's start, stop and restart of an engine. It reads the live backends and the serving leases per request.
 ADMIN_ENGINE_LIFECYCLE = engine_lifecycle.EngineLifecycle(
-    backends=lambda: config.get("backends") or {}, in_flight=lambda service_id: _swap_drain.in_flight(service_id),
-    lock_for=swap_lock_for)
+    backends=lambda: config.get("backends") or {}, in_flight=lambda service_id: _requests_on(service_id),
+    lock_for=swap_lock_for, kept_off=lambda service_id: _mode_keeping_off(service_id))
+
+
+def _requests_on(service_id: str) -> int:
+    """Requests an engine is answering now. A lease, a request to its address and the caller's own open request are three
+    views of the same work, and not every kind of request has all three, so the largest is the count."""
+    return max(_swap_drain.in_flight(service_id), engine_egress.in_flight(service_id), engine_work.open_requests(service_id))
+
+
+def _work_on(service_id: str) -> int:
+    """The same with background jobs, which can be between two requests to their engine."""
+    return max(_requests_on(service_id), media_jobs.running_on(service_id, path=media_jobs.DB_PATH))
+
+
+def _mode_keeping_off(service_id: str) -> str | None:
+    running = CURRENT_MODE.get()
+    return running.name if running is not None and service_id in running.engines else None
+
+
+def _registry_engines() -> dict[str, bool]:
+    """Every engine record this gateway has, and whether it is switched on."""
+    return {service_id: record.get("enabled", True) is not False
+            for service_id, record in (ADMIN_STORE.get_service_registry().get("services") or {}).items()
+            if isinstance(record, Mapping)}
+
+
+MODE_KEEPER = engine_modes.ModeKeeper(
+    current=CURRENT_MODE, path=lambda: ADMIN_STORE.path, engines=_registry_engines, work=_work_on,
+    base_marks=lambda: ADMIN_STORE.service_availability_overrides(),
+    stop=lambda service_id: ADMIN_ENGINE_LIFECYCLE.apply(service_id, "stop"), observe=ADMIN_ENGINE_LIFECYCLE.observe)
+app.include_router(engine_modes_api.create_engine_modes_router(
+    auth=ADMIN_AUTH, admin_path=lambda: ADMIN_STORE.path, engines=_registry_engines, keeper=MODE_KEEPER,
+    changed=lambda: reload_runtime_config()))
 
 
 app.include_router(
@@ -20758,18 +20875,19 @@ def _operator_override_docs() -> dict[str, Any]:
     held = _OPERATOR_OVERRIDE_SNAPSHOT.get()
     if held is not None:
         return held
+    running = CURRENT_MODE.get()
     try:
         overrides = ADMIN_STORE.operator_overrides()
     except Exception as exc:  # noqa: BLE001
         print(f"[proxy] admin operator override read failed: {exc}", flush=True)
-        return {"service_availability": {}, "media_job_admission": {}}
+        return {"service_availability": engine_modes.overlay({}, running), "media_job_admission": {}}
     if not isinstance(overrides, Mapping):
-        return {"service_availability": {}, "media_job_admission": {}}
+        return {"service_availability": engine_modes.overlay({}, running), "media_job_admission": {}}
     return {
-        "service_availability": (
+        "service_availability": engine_modes.overlay(
             overrides.get("service_availability")
             if isinstance(overrides.get("service_availability"), Mapping)
-            else {}
+            else {}, running
         ),
         "media_job_admission": (
             overrides.get("media_job_admission")
@@ -22959,7 +23077,7 @@ async def _handle_rerank(request: Request, path: str) -> Response:
     if not_ready is not None:
         code, retry_after = _readiness_refusal(not_ready)
         return _rerank_error(
-            503, "The rerank engine could not be started.", code=code,
+            503, _kept_off_sentence(not_ready) or "The rerank engine could not be started.", code=code,
             tei=tei, kind="api_error", headers={"Retry-After": str(retry_after)},
         )
     try:
@@ -23104,7 +23222,8 @@ async def _handle_realtime(websocket: WebSocket) -> None:
     not_ready = await _ensure_speech_service_ready(service_id, label="Realtime service")
     if not_ready is not None:
         return await _fail_open_realtime(
-            websocket, "The Realtime service could not be started.", _readiness_refusal(not_ready)[0])
+            websocket, _kept_off_sentence(not_ready) or "The Realtime service could not be started.",
+            _readiness_refusal(not_ready)[0])
     try:
         _require_egress_lease(service_id)
     except TransitionUnavailable as refused:
@@ -23217,7 +23336,9 @@ async def _handle_realtime_transcription(websocket: WebSocket, offered: list[str
             f"{domain_rows.AUDIO}.transcriptions", auth_context=auth_context, resource_class=domain_rows.AUDIO,
             service_id=service_id, service_available=True)
         if admission is not None:
-            raise unavailable
+            mark = _operator_service_availability_overrides().get(service_id)
+            sentence = availability_reasons.public_sentence(mark)
+            raise failure("engine_unavailable", sentence) if sentence else unavailable
         try:
             if await asyncio.to_thread(_service_availability_response, service_id, service_label=service_id) is not None:
                 raise unavailable
@@ -23245,6 +23366,8 @@ async def _handle_realtime_transcription(websocket: WebSocket, offered: list[str
             max_request_seconds=max_seconds)
 
     def record_turn(record: realtime_transcription.TurnRecord) -> None:
+        if record.backend:
+            engine_work.release(record.backend)  # a session that listens between turns does not hold its engine
         turn_owner = ReceiptLifecycleOwner(_turn_receipt(session_receipt, auth_context, record))
         turn_owner.report(status=record.status, reason=record.error_code or ("cancelled" if record.status == "cancelled" else "completed"))
         turn_writes.append(asyncio.ensure_future(turn_owner.settle()))
@@ -26918,6 +27041,8 @@ def _dispatch_admission_response(
         evidence["service_id"] = service_id
     if receipt is not None and enforce:
         receipt.resource_decision = evidence
+    if service_id:
+        (engine_work.allowed if decision.allowed else engine_work.release)(service_id)
     if decision.allowed:
         return None
     advised = resource_admission_http.admission_http_response(
@@ -26928,6 +27053,7 @@ def _dispatch_admission_response(
         registry_off = service_id is not None and ((config.get("backends") or {}).get(service_id) or {}).get("enabled", True) is False
         availability_reasons.name_reason(
             advised.body, availability_reasons.override_reason(override) or ("service_disabled" if registry_off else None))
+        engine_modes.tell(advised.body, override)
     return _gateway_refusal(Response(content=json.dumps(advised.body), status_code=advised.status_code,
                                      media_type="application/json", headers=dict(advised.headers)), "capacity")
 
@@ -27054,6 +27180,8 @@ def _media_job_admission_response(
         except Exception as exc:  # Receipts are observational.
             print(f"[proxy] admission receipt failed: {type(exc).__name__}", flush=True)
     advised = resource_admission_http.admission_http_response(decision, wait_deadline=evidence["wait_deadline"])
+    if service_blocked:
+        engine_modes.tell(advised.body, service_override)
     response = Response(content=json.dumps(advised.body), status_code=advised.status_code,
                         media_type="application/json", headers=dict(advised.headers))
     # Trusted in-process handoff for session submission's owned receipt.
@@ -29527,8 +29655,25 @@ def _workflow_binding_problem(binding: Any) -> str | None:
     """Whether this deployment can run ``binding`` (I3): its adapter is registered for a configured service."""
     runner = workflow_adapters.for_binding(binding.adapter_id)
     if runner is not None:
-        return runner.binding_problem(binding)
-    return None if _workflow_engine(binding.adapter_id) is not None else workflow_run.BINDING_UNAVAILABLE
+        problem = runner.binding_problem(binding)
+    else:
+        problem = None if _workflow_engine(binding.adapter_id) is not None else workflow_run.BINDING_UNAVAILABLE
+    return problem or _HELD_BINDING_PROBLEMS.get(str(_binding_mark(binding).get("state") or "").strip().lower())
+
+
+_HELD_BINDING_PROBLEMS = {
+    "disabled": SERVICE_DISABLED, "maintenance": SERVICE_NOT_ADMITTING, "draining": SERVICE_NOT_ADMITTING}
+
+
+def _binding_mark(binding: Any) -> Mapping[str, Any]:
+    """The owner's availability mark on the engine that would run ``binding``, whichever adapter runs it; empty without one."""
+    runner = workflow_adapters.for_binding(binding.adapter_id)
+    if runner is not None:
+        service_id = runner.service_id(binding)
+    else:
+        found = _workflow_engine(binding.adapter_id)
+        service_id = found[0] if found is not None else None
+    return _operator_service_availability_overrides().get(service_id, {}) if service_id else {}
 
 
 def _refused_from_response(response: Response) -> RunRefused:
@@ -29565,7 +29710,8 @@ def _workflow_policy_denial(entry: Any, auth_context: AuthContext) -> PolicyDeci
     decision = evaluate_and_apply(auth_context.identity, policy_request)
     if decision.denied:
         return decision
-    runnable = any(_workflow_binding_problem(b) is None for b in entry.bindings.values())
+    runnable = any(_workflow_binding_problem(b) is None or availability_reasons.public_sentence(_binding_mark(b))
+                   for b in entry.bindings.values())
     return _target_activation_policy_decision(
         auth_context, requested_target=entry.id, available_ids=(entry.id,) if runnable else (),
         available_label="available workflow ids", empty_label="no available workflow was reported")
@@ -29584,7 +29730,9 @@ class _WorkflowRunPort:
     """``workflow_run.RunPort`` over this module's helpers."""
 
     def __init__(self) -> None:
-        self.available = workflow_run.BindingAvailability(_workflow_binding_problem)
+        self.available = workflow_run.BindingAvailability(
+            _workflow_binding_problem, held=lambda binding: availability_reasons.public_sentence(_binding_mark(binding)),
+            retry_after=lambda binding: (_binding_mark(binding) or {}).get("retry_after_seconds"))
 
     # who is asking
     def owner_scope(self, caller: AuthContext) -> str:
@@ -29945,17 +30093,12 @@ def _graph_runner_batching(ctx: workflow_run.RunContext, adapter: Any):
 
 
 def _graph_binding_problem(binding: Any) -> str | None:
-    """Why the graph service behind ``binding`` cannot take a run: not configured, switched off, or held out by the operator."""
+    """Why the graph service behind ``binding`` cannot take a run: not configured or switched off. The owner's
+    availability mark is checked for every adapter in ``_workflow_binding_problem``."""
     found = _workflow_engine(binding.adapter_id)
     if found is None:
         return workflow_run.BINDING_UNAVAILABLE
-    service_id, record, _, _ = found
-    held = str(_operator_service_availability_overrides().get(service_id, {}).get("state") or "").strip().lower()
-    if record.get("enabled", True) is False or held == "disabled":
-        return SERVICE_DISABLED
-    if held in {"maintenance", "draining"}:
-        return SERVICE_NOT_ADMITTING
-    return None
+    return SERVICE_DISABLED if found[1].get("enabled", True) is False else None
 
 
 def _binding_ui_twin(binding: Mapping[str, Any]) -> dict | None:
@@ -32905,11 +33048,11 @@ def _model_entry_availability(
     def judge(service_ids: list[str], *, require_all: bool = False) -> dict[str, Any] | None:
         if not service_ids:
             return None
-        if not snapshot_fresh:
-            return unknown_state()
-        return model_availability(service_ids, service_records=service_records, evidence=evidence,
-                                  require_all=require_all, services=services, projected=projected,
-                                  overrides=overrides)
+        state = model_availability(service_ids, service_records=service_records, evidence=evidence,
+                                   require_all=require_all, services=services, projected=projected,
+                                   overrides=overrides)
+        # Without a fresh snapshot nothing is known but what a running mode keeps out of use.
+        return state if snapshot_fresh or (state or {}).get("message") else unknown_state()
 
     registry_services = service_records.get("services") if isinstance(service_records.get("services"), Mapping) else {}
 
@@ -33956,7 +34099,16 @@ def _upstream_reply_message(payload: Any, status_code: int) -> str:
     """
     error = payload.get("error") if isinstance(payload, Mapping) else None
     off = engine_absence.off_in_reply(error, status_code)
-    return off.message if off else client_errors.error_fields(error, status_code)["message"]
+    return (off.message if off else _mode_sentence_for(error, status_code)
+            or client_errors.error_fields(error, status_code)["message"])
+
+
+def _mode_sentence_for(error: Any, status_code: int) -> str | None:
+    """The running mode's own sentence for a reply that names it as the reason. The reply's words are not read."""
+    if status_code != 503 or not isinstance(error, Mapping) or error.get("reason") != "service_maintenance":
+        return None
+    running = CURRENT_MODE.known()
+    return running.sentence if running is not None else None
 
 
 class UpstreamStreamError(Exception):
@@ -36792,7 +36944,8 @@ async def _forward_litellm_proxy_request(
         except AliasPolicyResolutionError:
             attribution_target = None
 
-    if _target_activation(auth_context) == "existing_only":
+    if _target_activation(auth_context) == "existing_only" and not await asyncio.to_thread(
+            _mode_keeps_off, attribution_target.logical_service_id if attribution_target is not None else None):
         current_loaded_decision = await _current_loaded_model_policy_decision(
             auth_context,
             requested_model=model_name,
