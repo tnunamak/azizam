@@ -125,13 +125,17 @@ class Engines:
         self.answers = dict.fromkeys(names, ("done", ""))
         self.seen = dict.fromkeys(names, "stopped")
         self.stops: list[str] = []
+        self.before_stop = lambda: None
         self.current = CurrentMode(lambda: store)
 
     def keeper(self) -> ModeKeeper:
         return ModeKeeper(current=self.current, path=lambda: self.store, base_marks=lambda: self.marks,
                           engines=lambda: self.names, work=self.work.__getitem__, stop=self.stop, observe=self.observe)
 
-    async def stop(self, engine):
+    async def stop(self, engine, wanted):
+        self.before_stop()
+        if not wanted():
+            return SimpleNamespace(result="busy", why="")
         self.stops.append(engine)
         result, why = self.answers[engine]
         if result == "raises":
@@ -242,6 +246,14 @@ def test_starting_the_mode_again_later_stops_the_engines_again(engines, store):
     assert engines.stops.count("one") == 2
 
 
+@pytest.mark.parametrize("now", [None, active("run-2")])
+def test_a_stop_that_waited_is_dropped_when_the_owner_went_back_to_normal(engines, store, now):
+    keeper = engines.keeper()
+    engines.before_stop = lambda: save(store, active=now)
+    look(keeper, 2)
+    assert engines.stops == []
+
+
 def test_an_engine_that_is_already_out_of_use_or_gone_is_left_alone(engines):
     engines.marks["one"] = {"state": "disabled"}
     del engines.names["two"]
@@ -326,6 +338,32 @@ def test_an_engine_a_mode_keeps_out_of_use_is_not_started_by_hand(monkeypatch):
         answer = asyncio.run(lifecycle.apply("one", action))
         assert answer.result == "refused" and "Training" in answer.why
     assert started == []
+
+
+def test_a_stop_asks_again_after_it_waited_for_the_engine(monkeypatch):
+    stopped = []
+
+    class Driver:
+        owns_process = True
+
+        async def stop_async(self, _svc):
+            stopped.append("one")
+
+        async def status(self, _svc):
+            return lifecycle_drivers.ProcessState.RUNNING
+    monkeypatch.setattr("gateway.engine_lifecycle.driver_for_service", lambda *_a, **_kw: Driver())
+
+    async def stop_while(wanted_after_the_wait):
+        lock, wanted = asyncio.Lock(), [True]
+        lifecycle = EngineLifecycle(backends=lambda: {"one": {}}, in_flight=lambda _id: 0, lock_for=lambda _id: lock)
+        async with lock:
+            stop = asyncio.create_task(lifecycle.apply("one", "stop", wanted=lambda: wanted[0]))
+            await asyncio.sleep(0.01)
+            wanted[0] = wanted_after_the_wait
+        return await stop
+    assert asyncio.run(stop_while(False)).result == "busy" and stopped == []
+    asyncio.run(stop_while(True))
+    assert stopped == ["one"]
 
 
 def test_a_held_binding_is_a_service_reason():

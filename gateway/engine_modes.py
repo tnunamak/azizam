@@ -150,12 +150,13 @@ def _set(row: dict[str, Any], state: str, **facts: Any) -> None:
 class ModeKeeper:
     """Stops the engines of the running mode, each once, when each has finished its work.
 
-    ``stop`` and ``observe`` are the lifecycle layer's (``EngineLifecycle.stop`` answers one of its results). ``work``
+    ``stop`` and ``observe`` are the lifecycle layer's; ``stop`` is given a last check, so an engine is not
+    stopped after the owner went back to normal. ``work``
     counts what an engine is still doing. ``base_marks`` are the owner's own marks, without the mode."""
 
     def __init__(self, *, current: CurrentMode, path: Callable[[], Path], base_marks: Callable[[], Mapping[str, Any]],
                  engines: Callable[[], Mapping[str, Any]], work: Callable[[str], int],
-                 stop: Callable[[str], Awaitable[Any]], observe: Callable[[str], Awaitable[str]]) -> None:
+                 stop: Callable[[str, Callable[[], bool]], Awaitable[Any]], observe: Callable[[str], Awaitable[str]]) -> None:
         self._current, self._path, self._base_marks, self._engines = current, path, base_marks, engines
         self._work, self._stop, self._observe = work, stop, observe
         self._run_id: str | None = None
@@ -237,7 +238,7 @@ class ModeKeeper:
             return
         _set(row, STOPPING)
         try:
-            answer = await self._stop(engine)
+            answer = await self._stop(engine, lambda: self._still_kept_off(engine))
             result, why = answer.result, answer.why
         except Exception as error:  # noqa: BLE001 - a driver that raises is an engine that did not stop
             print(f"[engine_modes] WARNING: stopping engine {engine!r} failed ({type(error).__name__})", flush=True)
@@ -253,6 +254,10 @@ class ModeKeeper:
             self._tries[engine] = self._tries.get(engine, 0) + 1
             if self._tries[engine] >= STOP_TRIES:
                 _set(row, STILL_RUNNING, why=why)
+
+    def _still_kept_off(self, engine: str) -> bool:
+        running = self._current.get()
+        return running is not None and running.run_id == self._run_id and engine in running.engines
 
     async def _watch(self, engine: str, row: dict[str, Any]) -> None:
         if row["state"] == NOT_MANAGED:

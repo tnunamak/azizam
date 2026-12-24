@@ -85,12 +85,13 @@ class EngineLifecycle:
         self._kept_off = kept_off or (lambda _service_id: None)
         self._locks: dict[str, asyncio.Lock] = {}
 
-    async def apply(self, service_id: str, action: str) -> LifecycleAnswer:
+    async def apply(self, service_id: str, action: str, *, wanted: Callable[[], bool] | None = None) -> LifecycleAnswer:
+        """``wanted`` is asked last, with the lock held: a stop that is no longer wanted by then does nothing."""
         if action not in ACTIONS:
             raise ValueError(f"unknown lifecycle action {action!r}")
         # One owner action at a time per engine: a start never interleaves with a stop.
         async with self._locks.setdefault(service_id, asyncio.Lock()):
-            return await self._apply(service_id, action)
+            return await self._apply(service_id, action, wanted)
 
     async def observe(self, service_id: str) -> str:
         """The engine's state as its driver sees it now. It changes nothing."""
@@ -103,7 +104,7 @@ class EngineLifecycle:
 
     # -- the decision ---------------------------------------------------------------------------
 
-    async def _apply(self, service_id: str, action: str) -> LifecycleAnswer:
+    async def _apply(self, service_id: str, action: str, wanted: Callable[[], bool] | None) -> LifecycleAnswer:
         def answer(result: str, state: str, why: str) -> LifecycleAnswer:
             return LifecycleAnswer(service_id, action, result, state, why)
 
@@ -140,6 +141,8 @@ class EngineLifecycle:
                     return answer("busy", await self._state(driver, svc),
                                   "This engine is busy making a model ready; stop it when that finishes.")
             try:
+                if wanted is not None and not await asyncio.to_thread(wanted):
+                    return answer("busy", await self._state(driver, svc), "This stop is no longer wanted.")
                 running = self.in_flight(service_id)
                 if running > 0:
                     return answer("busy", await self._state(driver, svc),
