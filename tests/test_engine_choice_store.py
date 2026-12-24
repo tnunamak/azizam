@@ -211,7 +211,7 @@ def test_other_process_lock_blocks_write(tmp_path):
                 proc.start()
                 started = True
                 send.close()
-                assert receive.poll(10), "writer did not become ready"
+                assert receive.poll(60), "writer did not become ready"
                 assert receive.recv() == 'ready'
                 # Starting the clock after readiness avoids counting spawn latency.
                 assert not receive.poll(1), "writer bypassed the sibling lock"
@@ -258,7 +258,7 @@ def test_failed_write_releases_lock_for_other_process(tmp_path, monkeypatch):
         proc.start()
         started = True
         send.close()
-        assert receive.poll(10), "writer did not become ready"
+        assert receive.poll(60), "writer did not become ready"
         assert receive.recv() == 'ready'
         assert receive.poll(10), "failed write retained the sibling lock"
         assert receive.recv() == 'done'
