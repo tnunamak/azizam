@@ -1472,6 +1472,12 @@ def _video_workflow_table() -> Mapping[str, Any]:
     return video_grid.workflow_table(_video_records(), runtime().config)
 
 
+def _video_workflow_row(entry: Any) -> Mapping[str, Any] | None:
+    """A registry entry's row in that table. A saved workflow has no file, so its row has the public name alone."""
+    table = _video_workflow_table()
+    return table.get(frontend_video_create.short_name(entry)) or table.get(compatibility_name(entry.contract))
+
+
 def _video_remix_workflow() -> str | None:
     """Workflow id that POST /v1/videos/{id}/remix and POST /v1/videos/edits run.
     Unset means both routes return a clear 501 (video_remix_not_configured). The
@@ -12964,6 +12970,11 @@ async def proxy_graph_video_create(
     ))
 
 
+def _video_person_pick_error(exc: video_subject.SubjectError) -> Response:
+    return _gateway_input_error(str(exc), param=f"extensions.{WORKFLOW_EXTENSION_NAMESPACE}.{exc.param}",
+                                code="invalid_workflow_extension")
+
+
 async def _prepare_video_workflow_inputs(request, body, manifest, cfg, caller, *, holder=None, has_extensions=None):
     """Validate workflow inputs and probe duration-bearing assets before any upload."""
     assets, probe, accepted = {}, None, {}
@@ -12995,15 +13006,16 @@ async def _prepare_video_workflow_inputs(request, body, manifest, cfg, caller, *
             accepted = validation.accepted
             if cfg.get("requires_extensions") and cfg.get("source_video_input"):
                 assets, probe = await _resolve_video_workflow_assets(body, manifest, cfg, caller, request=request, holder=holder)
-        if video_subject.subject_roles(manifest) is not None:
-            video_subject.validate_selection(frontend_video_create._workflow_block(body))
+        picked = frontend_video_create._workflow_block(body)
+        video_subject.refuse_unserved_pick(manifest or {}, picked)
+        if video_subject.route_picks(manifest or {}):
+            video_subject.validate_selection(picked)
     except ExtensionError as exc:
         return _json_error(400, str(exc), code="invalid_workflow_extension")
     except _VideoAssetError as exc:
         return _video_asset_error_response(exc)
     except video_subject.SubjectError as exc:
-        return _gateway_input_error(str(exc), param=f"extensions.{WORKFLOW_EXTENSION_NAMESPACE}.{exc.param}",
-                                    code="invalid_workflow_extension")
+        return _video_person_pick_error(exc)
     return {"body": body, "probe": probe, "assets": assets, "config": cfg, "accepted": accepted}
 
 
@@ -28190,6 +28202,19 @@ def _video_media_job_step_auth(
     return auth_context
 
 
+def _video_person_pick_refusal(body: Mapping[str, Any], name: str) -> Response | None:
+    """The create route's refusal of a person pick the workflow cannot carry out, given before a job exists."""
+    record = _video_record(name)
+    try:
+        video_subject.refuse_unserved_pick(
+            record.contract if record else {}, frontend_video_create._workflow_block(merge_workflow_inputs(body)))
+    except ExtensionError:
+        return None         # the inputs cannot be read at all: the job says so, as it does for every workflow
+    except video_subject.SubjectError as exc:
+        return _video_person_pick_error(exc)
+    return None
+
+
 async def _submit_video_media_job(
     *,
     request: Request,
@@ -28230,6 +28255,9 @@ async def _submit_video_media_job(
     )
     if target_decision is not None and target_decision.denied:
         return _policy_denied_response(target_decision)
+    pick_refusal = _video_person_pick_refusal(body, selected_name)
+    if pick_refusal is not None:
+        return pick_refusal
 
     request_id = f"vidjob_{uuid.uuid4().hex}"
     job = video_media_job_http.job_from_openai_video_request(
@@ -30539,10 +30567,11 @@ class _DeploymentVideoHooks(frontend_wire_shapes.VideoHooks):
     async def prepare_inputs(self, request, body, chosen):
         caller = request.state.caller
         manifest = workflow_run.plain(chosen.contract)
-        cfg = _video_workflow_table().get(frontend_video_create.short_name(chosen))
+        cfg = _video_workflow_row(chosen)
         manifest_facts = self.facts(chosen)
         extended = video_grid.video_facts(chosen) is None or frontend_video_create.needs_resolution(
-            chosen, body, manifest_facts, frontend_video_create._reference_input(chosen))
+            chosen, body, manifest_facts, frontend_video_create._reference_input(chosen)) or bool(
+            video_subject.asked_pick(frontend_video_create._workflow_block(body)) and video_subject.route_picks(manifest))
         if not extended:
             return {"body": body, "probe": None, "assets": {}, "config": cfg or {}}
         if cfg is None and body.get("inputs"):

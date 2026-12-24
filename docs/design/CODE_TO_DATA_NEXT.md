@@ -46,7 +46,8 @@ A new video workflow now needs its manifest and its graph. No Python, no setting
    seconds read of a source clip). A link that only a picture turns on, and a strength used when none is sent, are said by the
    picture **variant**, which has a graph of its own. A stored row with `node_roles` or `subject_select` is dropped with a
    sentence that says where the facts go; the other rows and the workflow itself keep working. A saved manifest may still
-   say `video.select_subject`: it loads, but it picks nobody until its binding has `graph_roles.subject`. Still open: an
+   say `video.select_subject`: it loads and runs, but a request that picks a person gets a 400, and the page does not offer
+   the pick, until its binding has `graph_roles.subject`. Still open: an
    owner's row holds only limits now, and the manifest's own `video` section wins over them, so the table itself can go next.
 4. **Rank 4**: move the four roles into the manifests' `graph_roles`, review the four digests again.
 5. **Rank 7**, one route at a time: submit first (validate and store a run of the core), then the runner, then delete the

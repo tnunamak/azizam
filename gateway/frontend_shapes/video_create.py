@@ -406,8 +406,9 @@ async def _to_run_request(shape: OpenAIVideoCreate, request: Request, row: Front
     if prepared.get("preserve_names"):
         options["input_filenames"] = {name: refs[0].filename for name, refs in media.items() if refs[0].filename}
         options["input_order"] = list(prepared["assets"])
-    if manifest.select_subject:
-        options["subject_plan"] = {"block": {key: value for key, value in block.items() if not _is_asset(chosen, key)}, "roles": video_subject.subject_roles(chosen.contract),
+    subject_roles = video_subject.subject_roles(chosen.contract)
+    if subject_roles is not None:            # without the nodes a request that picks nobody runs the workflow's own graph
+        options["subject_plan"] = {"block": {key: value for key, value in block.items() if not _is_asset(chosen, key)}, "roles": subject_roles,
                                    "width": width, "height": height}
     if audio_off:
         options[video_controls.AUDIO_CONTROL] = False

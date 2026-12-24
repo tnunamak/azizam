@@ -6,133 +6,40 @@ main's frozen handler built when the same facts were a ``videos.workflows`` row 
 from __future__ import annotations
 
 import asyncio
-import base64
-import copy
 import json
-import subprocess
 
 import pytest
 import yaml
 
 import proxy
-from gateway import video_grid
+from gateway import video_grid, video_subject
 from gateway.manifests import ContractErrors, enforce_contract
-from tests.registry_test_helpers import deployment_config, seed_registry_from_backends
 from tests.support import video_main_oracle as main_video
 from tests.support.access import access_context, everything
 from tests.test_frontend_mount_reload import live  # noqa: F401 - the fixture ``client`` asks for
 from tests.test_frontend_shapes import json_request
 from tests.test_s7_parity_video_create import await_status, submitted, terminal_job, world  # noqa: F401
-from tests.test_video_workflow_is_its_manifest import FACTS, PICTURE, ROUTES, _run_control, extension
+from tests.test_video_person_pick import GRAPH, NAME, PERSON, clip, page_inputs, save  # noqa: F401
+from tests.test_video_person_pick import contract as unnamed_contract
+from tests.test_video_workflow_is_its_manifest import PICTURE, ROUTES, extension
 from tests.test_workflow_override import client  # noqa: F401
 
-NAME = "paper-moon-swap"
-
-GRAPH = {
-    "1": {"class_type": "LoadVideo", "inputs": {"file": "clip.mp4"}},
-    "2": {"class_type": "LoadImage", "inputs": {"image": "person.png"}},
-    "4": {"class_type": "Video Slice", "inputs": {"video": ["1", 0], "start_time": 0.0, "duration": 1.0, "strict_duration": False}},
-    "3": {"class_type": "GetVideoComponents", "inputs": {"video": ["4", 0]}},
-    "20": {"class_type": "PrimitiveInt", "inputs": {"value": 64}},
-    "21": {"class_type": "PrimitiveInt", "inputs": {"value": 64}},
-    "22": {"class_type": "PrimitiveInt", "inputs": {"value": 5}},
-    "30": {"class_type": "PrimitiveInt", "inputs": {"value": 1}},
-    "5": {"class_type": "ImageScale", "inputs": {"image": ["3", 0], "upscale_method": "area", "width": ["20", 0], "height": ["21", 0], "crop": "center"}},
-    "6": {"class_type": "ImageScale", "inputs": {"image": ["2", 0], "upscale_method": "area", "width": ["20", 0], "height": ["21", 0], "crop": "center"}},
-    "10": {"class_type": "PrimitiveStringMultiline", "inputs": {"value": "placeholder"}},
-    "15": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": "paper-moon.safetensors"}},
-    "11": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["15", 1], "text": ["10", 0]}},
-    "16": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["15", 1], "text": "person"}},
-    "17": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["15", 1], "text": "person"}},
-    "18": {"class_type": "SAM3_VideoTrack", "inputs": {"images": ["5", 0], "model": ["15", 0], "detection_threshold": 0.5,
-                                                       "max_objects": 4, "detect_interval": 1, "conditioning": ["16", 0]}},
-    "19": {"class_type": "SAM3_Detect", "inputs": {"model": ["15", 0], "image": ["6", 0], "threshold": 0.5, "refine_iterations": 2,
-                                                   "individual_masks": False, "conditioning": ["17", 0]}},
-    "23": {"class_type": "SCAIL2ColoredMask", "inputs": {"driving_track_data": ["18", 0], "object_indices": "0", "sort_by": "area",
-                                                         "replacement_mode": True, "ref_track_data": ["19", 0]}},
-    "41": {"class_type": "ImageToMask", "inputs": {"image": ["23", 0], "channel": "red"}},
-    "40": {"class_type": "ImageCompositeMasked", "inputs": {"destination": ["5", 0], "source": ["6", 0], "x": 0, "y": 0,
-                                                            "resize_source": False, "mask": ["41", 0]}},
-    "42": {"class_type": "VAEEncode", "inputs": {"pixels": ["40", 0], "vae": ["15", 2]}},
-    "32": {"class_type": "KSampler", "inputs": {"model": ["15", 0], "seed": ["30", 0], "steps": 4, "cfg": 1.0, "sampler_name": "euler",
-                                                "scheduler": "simple", "positive": ["11", 0], "negative": ["11", 0],
-                                                "latent_image": ["42", 0], "denoise": 0.8}},
-    "50": {"class_type": "VAEDecode", "inputs": {"samples": ["32", 0], "vae": ["15", 2]}},
-    "58": {"class_type": "CreateVideo", "inputs": {"images": ["50", 0], "fps": ["3", 2]}},
-    "60": {"class_type": "SaveVideo", "inputs": {"video": ["58", 0], "filename_prefix": "video/paper-moon", "format": "mp4", "codec": "auto"}},
-    "70": {"class_type": "ImageFromBatch", "inputs": {"image": ["5", 0], "batch_index": 0, "length": 1}},
-    "71": {"class_type": "PreviewAny", "inputs": {"source": ["18", 0]}},
+NODES = {
+    "first_frame_node": "70", "track_node": "18", "color_mask_node": "23", "probe_node": "71", "point_detect_node": "72",
+    "sam_model_node": "15", "reference_raw_node": "2", "reference_text_node": "17", "reference_detect_node": "19",
+    "reference_cropped_node": "6", "fit_canvas_node": "108",
 }
-
-MANIFEST = """
-schema_version: 2
-min_gateway_version: '0.1'
-version: 0.1.0
-id: video.generate.paper-moon-swap
-intent: video.generate
-capability: video
-display_name: Paper Moon swap
-purpose: Put another person into a clip
-description: Replace a person in a clip with the person of a picture.
-video:
-  roles: {width: width, height: height, length: length, source: source_video, source_duration: clip_seconds}
-  size: {default: 640x384, max: 768x448, multiple: 64}
-  length: {min_seconds: 1, max_seconds: 4, default_seconds: 4}
-  grid: {fps: 24, step: 4, offset: 1, max_frames: 81}
-  requires: [extensions, source]
-inputs:
-  reference_image: {type: asset, accepts: [image/*], required: true}
-  source_video: {type: asset, accepts: [video/*], required: true}
-  source_subject: {type: string, default: person}
-  reference_subject: {type: string, default: person}
-  subject_index: {type: string, default: "0"}
-  reference_fit: {type: boolean, default: true}
-  source_point_x: {type: number, minimum: 0, maximum: 1}
-  source_point_y: {type: number, minimum: 0, maximum: 1}
-  prompt: {type: string, required: true}
-  width: {type: integer, minimum: 64, maximum: 768}
-  height: {type: integer, minimum: 64, maximum: 448}
-  length: {type: integer, minimum: 5, maximum: 81}
-  clip_seconds: {type: number, minimum: 0, maximum: 10}
-  seed: {type: integer, minimum: 0, generate: {generator: random_integer, minimum: 0, maximum: 4294967295}}
-outputs:
-  video: {media_type: video/mp4}
-bindings:
-  comfyui:
-    selectors:
-      video: {node: '60', key: images, from: output_dir, decode: none, take: first}
-    edge_only_inputs: [reference_fit, source_point_x, source_point_y]
-    graph_roles:
-      subject:
-        first_frame_node: '70'
-        track_node: '18'
-        color_mask_node: '23'
-        probe_node: '71'
-        point_detect_node: '72'
-        sam_model_node: '15'
-        reference_raw_node: '2'
-        reference_text_node: '17'
-        reference_detect_node: '19'
-        reference_cropped_node: '6'
-        fit_canvas_node: '108'
-    map:
-      reference_image: [{node: '2', input: image}]
-      source_video: [{node: '1', input: file}]
-      source_subject: [{node: '16', input: text}]
-      reference_subject: [{node: '17', input: text}]
-      subject_index: [{node: '23', input: object_indices}]
-      prompt: [{node: '10', input: value}]
-      width: [{node: '20', input: value}]
-      height: [{node: '21', input: value}]
-      length: [{node: '22', input: value}]
-      clip_seconds: [{node: '4', input: duration}]
-      seed: [{node: '30', input: value}]
-"""
 
 
 def contract() -> dict:
-    document = yaml.safe_load(MANIFEST)
-    document["bindings"]["comfyui"]["workflow"] = {"inline": copy.deepcopy(GRAPH)}
+    """The workflow of the refusal tests with its nodes named, without the older switch, and with a bound clip length."""
+    document = unnamed_contract()
+    del document["video"]["select_subject"]
+    document["video"]["roles"]["source_duration"] = "clip_seconds"
+    document["inputs"]["clip_seconds"] = {"type": "number", "minimum": 0, "maximum": 10}
+    binding = document["bindings"]["comfyui"]
+    binding["map"]["clip_seconds"] = [{"node": "4", "input": "duration"}]
+    binding["graph_roles"] = {"subject": dict(NODES)}
     return document
 
 
@@ -154,22 +61,9 @@ def old_row(folder) -> dict:
     }
 
 
-@pytest.fixture(scope="module")
-def clip(tmp_path_factory) -> str:
-    """Two seconds at 24 frames a second."""
-    path = tmp_path_factory.mktemp("clip") / "source.mp4"
-    subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=black:s=64x64:d=2:r=24",
-                    "-c:v", "libx264", "-threads", "1", str(path)], check=True)
-    return "data:video/mp4;base64," + base64.b64encode(path.read_bytes()).decode()
-
-
 @pytest.fixture
 def saved(live, client, request):  # noqa: F811
-    seed_registry_from_backends(live, deployment_config())
-    proxy.reload_runtime_config()
-    answer = client.post("/admin/api/workflows", json={"contract": contract(), "facts": FACTS})
-    assert answer.status_code == 201, answer.text
-    _run_control(live, client, f"video.generate.{NAME}", "publish", {"published": True})
+    save(live, client, contract())
     return request.getfixturevalue("world")          # the engine rig goes on top of the settings the save published
 
 
@@ -239,10 +133,22 @@ def test_a_manifest_that_cannot_pick_a_person_is_refused_when_it_is_saved(break_
     assert any(error.code == "graph_roles_invalid" and told in error.message for error in refused.value.errors), refused.value.errors
 
 
-def test_a_workflow_saved_with_the_old_switch_still_loads_and_picks_nobody():
-    """The switch alone names no nodes, so it picks nobody; a release must not lose the workflow over it."""
-    document = contract()
-    document["video"]["select_subject"] = True
-    del document["bindings"]["comfyui"]["graph_roles"]
+def test_the_page_offers_the_pick_when_the_manifest_names_the_nodes(saved, monkeypatch):
+    rows = page_inputs(monkeypatch)
+    assert {name: rows[name]["accepted"] for name in PERSON} == dict.fromkeys(PERSON, True)
+
+
+def test_a_workflow_saved_with_the_old_switch_alone_still_loads():
+    """A release must not lose the workflow over it. What it answers to a pick is in ``test_video_person_pick.py``."""
+    document = unnamed_contract()
     enforce_contract(document)
     assert video_grid.video_facts(document).select_subject is False
+
+
+def test_a_workflow_whose_graph_takes_its_own_subject_index_is_not_the_routes_to_refuse():
+    document = unnamed_contract()
+    del document["video"]["select_subject"]
+    assert video_subject.pick_unserved(document)                     # its points are still left to the route
+    document["bindings"]["comfyui"]["edge_only_inputs"] = ["reference_fit"]
+    assert not video_subject.route_picks(document)
+    video_subject.refuse_unserved_pick(document, {"subject_index": "2"})

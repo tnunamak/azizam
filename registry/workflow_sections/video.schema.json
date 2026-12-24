@@ -167,7 +167,7 @@
       }
     },
     "select_subject": {
-      "description": "Read by nothing any more: `graph_roles.subject` of a binding names the nodes that pick a person, and that is the switch. Still accepted, so that a workflow saved with it keeps loading.",
+      "description": "The older switch for picking a person. `graph_roles.subject` of a binding names the nodes that pick one, and that is enough. A workflow saved with this switch alone keeps loading, and a request that picks a person in it is refused.",
       "type": "boolean"
     },
     "chain": {

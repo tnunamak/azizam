@@ -33,6 +33,10 @@ ROLE_KEYS = (
     "reference_raw_node", "reference_text_node", "reference_detect_node", "reference_cropped_node", "fit_canvas_node",
 )
 
+# The request inputs that pick a person. The fit is an input of the same step, so a page shows the four together or not at all.
+PICK_INPUTS = ("source_point_x", "source_point_y", "subject_index")
+PERSON_INPUTS = (*PICK_INPUTS, "reference_fit")
+
 # The ids `add_reference_fit` gives its own nodes, besides the fit canvas (a role). A role or a graph node must not use them.
 _FRAGMENTS = json.loads(
     (Path(__file__).resolve().parent.parent / "registry/graph_fragments/video_reference_fit.json").read_text(encoding="utf-8")
@@ -87,6 +91,36 @@ def subject_roles(contract: Mapping[str, Any]) -> dict[str, Any] | None:
     """The subject selection nodes of a manifest: what both video routes edit its graph with. None: it selects nobody."""
     found = (binding_roles(contract, binding) for binding in _object(contract.get("bindings")).values())
     return next((roles for roles in found if roles is not None), None)
+
+
+def route_picks(contract: Mapping[str, Any]) -> bool:
+    """True when picking the person is the route's work: the manifest names the nodes, keeps a pick input out of its graph,
+    or has the older switch ``select_subject``, which says so without the nodes. A workflow whose graph takes an input of
+    the same name, and has none of these, does its own pick."""
+    bindings = [_object(binding) for binding in _object(contract.get("bindings")).values()]
+    left_to_route = any(name in PICK_INPUTS for binding in bindings for name in binding.get("edge_only_inputs") or ())
+    switched = _object(contract.get(contract.get("capability"))).get("select_subject")
+    return bool(left_to_route or switched) or subject_roles(contract) is not None
+
+
+def pick_unserved(contract: Mapping[str, Any]) -> bool:
+    """True when the route has to pick the person and has no nodes to do it with."""
+    return route_picks(contract) and subject_roles(contract) is None
+
+
+def asked_pick(block: Mapping[str, Any]) -> str | None:
+    """The input with which this request picks a person, or None. ``subject_index`` 0 is the default, not a pick."""
+    return next((name for name in PICK_INPUTS if name in block and (name != "subject_index" or explicit_selection(block))), None)
+
+
+def refuse_unserved_pick(contract: Mapping[str, Any], block: Mapping[str, Any]) -> None:
+    """Refuse a request that picks a person in a workflow that cannot: its video would show the wrong person replaced."""
+    asked = asked_pick(block)
+    if asked and pick_unserved(contract):
+        raise SubjectError(
+            "This workflow cannot pick a person, because it does not say which nodes of its graph find and follow one. "
+            "Leave out subject_index, source_point_x and source_point_y, or ask the owner to name those nodes in "
+            "graph_roles.subject, in the binding of this workflow.", asked)
 
 
 def check_binding(contract: Mapping[str, Any], binding: Mapping[str, Any], graph: Mapping[str, Any] | None) -> None:
