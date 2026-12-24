@@ -117,6 +117,9 @@ MAX_WAIT_SECONDS = 120
 AFTER_A_FAILED_JOB = ("The server could not make this, so other settings usually fail too. Try at most one more time "
                       "in total, counting other workflows. Then stop, tell the person it failed and ask what they want "
                       "to do. Never use a written description in place of a picture they gave.")
+# The kinds of failure that advice is for: the work itself broke, or nobody said why. A refusal (access, inputs, safety,
+# no room) carries its own reason, and one more try is wrong or needs another wait.
+WORK_BROKE = (None, "upstream", "timeout", "internal")
 SYNC_TIMEOUT_SECONDS = 300.0
 MAX_ASSET_BYTES = 512 * 1024 * 1024
 MCP_PREVIEW_SOURCE_MAX_BYTES = 32 * 1024 * 1024
@@ -1340,7 +1343,7 @@ class Tools:
             out["error"] = state["error"] or state["status"]
             # Who refused: the gateway (an access plan, inputs, capacity) or the upstream work.
             out.update({name: state["raw"][name] for name in (*ERROR_FIELDS, "last_healthy_at") if state["raw"].get(name) is not None})
-            if state["status"] == "failed":
+            if state["status"] == "failed" and out.get("error_category") in WORK_BROKE:
                 out["next"] = AFTER_A_FAILED_JOB
         else:
             out["next"] = "Call `job` with this job_id to keep waiting (set wait_seconds)."
