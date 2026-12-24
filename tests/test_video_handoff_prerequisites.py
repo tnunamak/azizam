@@ -569,7 +569,7 @@ def test_missing_config_row_is_not_a_present_row_with_optional_facts_omitted(wor
         del videos["workflows"]["video-ltx-2.5-t2v"]
     else:
         cfg = videos["workflows"]["video-ltx-2.5-t2v"]
-        videos["workflows"]["video-ltx-2.5-t2v"] = {key: cfg[key] for key in ("file", "node_roles")}
+        videos["workflows"]["video-ltx-2.5-t2v"] = {"file": cfg["file"]}
     publish_section(world.rig.monkeypatch, "videos", videos)
     body = {"model": "video-ltx-2.5-t2v", "prompt": "same facts source", "seed": 7}
     async def drive():

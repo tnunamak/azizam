@@ -23,8 +23,8 @@ const manifestPath = path.resolve(
   `test-results/household-manifest-${port}.json`,
 );
 
-// A picture-to-video workflow beside the household's engines, so a Library
-// picture picked for it reaches a gateway route that takes a starting picture
+// The shipped video workflows run beside the household's engines, so a Library
+// picture picked for one reaches a gateway route that takes a starting picture
 // (library-pick.household.ts). The fake engine answers its ComfyUI calls.
 const extraConfig = path.resolve(
   __dirname,
@@ -35,26 +35,6 @@ writeFileSync(
   extraConfig,
   JSON.stringify({
     backends: { comfyui: { enabled: true } },
-    videos: {
-      workflows: {
-        "video-ltx-2.5-i2v": {
-          file: path.resolve(__dirname, "../workflows/videos/video-ltx-2.5-i2v.json"),
-          // An owner's own row for a shipped workflow names the graph's nodes itself.
-          node_roles: {
-            prompt_node: "5", negative_prompt_node: "6", size_node: ["20", "21"], length_nodes: ["22"],
-            frame_rate_nodes: ["23"], seed_nodes: ["30", "31"], save_node: "60", image_node: "70",
-            image_strength_node: "79", image_strength_default: 0.7,
-          },
-          requires_input_reference: true,
-          min_seconds: 1,
-          max_seconds: 10,
-          max_size: "1280x704",
-          default_size: "960x512",
-          size_multiple: 64,
-          frame_rate: 24,
-        },
-      },
-    },
   }),
 );
 

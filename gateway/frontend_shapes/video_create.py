@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any
 from starlette.requests import Request
 from starlette.responses import Response
 
-from gateway import provenance, video_controls, video_grid, video_form, media_delivery
+from gateway import provenance, video_controls, video_grid, video_form, video_subject, media_delivery
 from gateway.frontend_shapes import _wire
 from gateway.frontend_shapes._base import coerce
 from gateway.image_extensions import WORKFLOW_EXTENSION_NAMESPACE, detect_unknown_top_level_fields
@@ -336,9 +336,11 @@ async def _to_run_request(shape: OpenAIVideoCreate, request: Request, row: Front
     put("height", height)
     put("length", length)
     put("frame_rate", int(frame_rate) if frame_rate.is_integer() else frame_rate)
+    put("source_duration", round((length + 0.5) / frame_rate, 4))      # what is read of a source clip: half a frame of slack
     edge_only = {name for binding in chosen.contract.get("bindings", {}).values() for name in binding.get("edge_only_inputs", ())}
     for key, value in block.items():
-        if _wire.declared(chosen, key) and key not in edge_only and not _is_asset(chosen, key) and key not in (roles.get("length"), roles.get("width"), roles.get("height"), rate_key):
+        if _wire.declared(chosen, key) and key not in edge_only and not _is_asset(chosen, key) and key not in (
+                roles.get("length"), roles.get("width"), roles.get("height"), roles.get("source_duration"), rate_key):
             inputs[key] = coerce(chosen, key, value)
     # This wire writes number nodes as floats. Keep that choice out of the
     # generic compiler and the other frontend shapes, including JSON integers.
@@ -405,7 +407,7 @@ async def _to_run_request(shape: OpenAIVideoCreate, request: Request, row: Front
         options["input_filenames"] = {name: refs[0].filename for name, refs in media.items() if refs[0].filename}
         options["input_order"] = list(prepared["assets"])
     if manifest.select_subject:
-        options["subject_plan"] = {"block": {key: value for key, value in block.items() if not _is_asset(chosen, key)}, "roles": prepared["config"].get("node_roles") or {},
+        options["subject_plan"] = {"block": {key: value for key, value in block.items() if not _is_asset(chosen, key)}, "roles": video_subject.subject_roles(chosen.contract),
                                    "width": width, "height": height}
     if audio_off:
         options[video_controls.AUDIO_CONTROL] = False

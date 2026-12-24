@@ -24,7 +24,7 @@ def test_direct_size_uses_release_multiple(monkeypatch):
         patch.setitem(sys.modules, name, grid)
         spec.loader.exec_module(grid)
         assert grid.SizeSpec('128x128', '256x256').multiple == 16
-        assert grid.configured_facts({}, {}).size.multiple == 16
+        assert grid.configured_facts({}).size.multiple == 16
         assert grid.video_facts({'capability': 'sample', 'sample': {
             'size': {'default': '128x128', 'max': '256x256'}}}).size.multiple == 16
     assert live_grid.VideoManifest is original_type

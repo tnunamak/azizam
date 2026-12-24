@@ -1206,34 +1206,22 @@ if __name__ == "__main__":
     unittest.main()
 
 
-# A role is a node id, and the graph is keyed by strings: a number there would be accepted and then never match a node.
-def _videos_schema_errors(change) -> list[str]:
-    import jsonschema
+@pytest.mark.parametrize("key, value", [("node_roles", {"prompt_node": "9"}), ("subject_select", True)])
+def test_an_owner_row_that_names_graph_nodes_is_refused_and_told_where_they_belong(key, value):
+    from gateway import config_layers, config_rules
 
-    from tests.support import video_main_oracle as main_video
-
-    schema = json.loads((ROOT / "registry/defaults/videos.schema.json").read_text())
-    document = {"workflows": main_video.release_rows()}
-    change(document["workflows"]["video-ltx-2.5-i2v"]["node_roles"])
-    return [e.message for e in jsonschema.Draft202012Validator(schema).iter_errors(document)]
-
-
-def test_an_owner_rows_node_roles_satisfy_the_schema_including_a_numeric_option_default():
-    assert _videos_schema_errors(lambda roles: None) == []
-    assert _videos_schema_errors(lambda roles: roles.update(image_strength_default=0.5)) == []
-
-
-@pytest.mark.parametrize("key, value", [
-    ("negative_prompt_node", 18), ("prompt_node", True), ("image_node", None), ("size_node", ["20", 21]),
-    ("length_nodes", [22]), ("seed_nodes", "30"), ("frame_rate_nodes", ["23", 1.5]), ("save_node", ["60"]),
-])
-def test_a_node_role_that_is_not_a_node_id_or_a_list_of_ids_is_refused_by_the_schema(key, value):
-    assert _videos_schema_errors(lambda roles: roles.update({key: value}))
+    home = config_rules.config_home()
+    row = {"file": "owner-clip.json", "max_seconds": 4}
+    assert config_layers.validate_section(home.sections["videos"], {"workflows": {"owner-clip": row}}) == []
+    problems = config_layers.validate_section(home.sections["videos"], {"workflows": {"owner-clip": {**row, key: value}}})
+    told = [problem for problem in problems if problem.code == "belongs_in_manifest"]
+    assert [problem.pointer for problem in told] == ["/workflows/owner-clip"]
+    assert key in told[0].message and "manifest" in told[0].message
 
 
 def test_no_video_graph_file_carries_its_own_node_roles():
-    """A video graph is the engine's graph and nothing else: the node roles live in its videos entry (``node_roles``),
-    and the name and description live in its manifest. A top-level ``_meta`` block is a second home for them."""
+    """A video graph is the engine's graph and nothing else: which node takes which input, its name and
+    its description live in its manifest. A top-level ``_meta`` block is a second home for them."""
     carrying = sorted(path.name for path in (ROOT / "workflows/videos").glob("*.json")
                       if "_meta" in json.loads(path.read_text()))
     assert carrying == []

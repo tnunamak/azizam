@@ -2,9 +2,9 @@
 
 A video manifest carries one optional section named after its capability: the role each size, length and picture input
 plays, the size and length limits, the frame grid, which workflow takes over for a picture or a long clip, what a request
-must supply, and two switches. This module reads that section into frozen types and applies the two numeric rules that
-used to live in ``proxy.py``: the frame grid (``seconds_to_length``) and the size clamp (``resolve_size``). It names no
-model, engine or workflow; the manifest is the only place those numbers live.
+must supply, and how a long clip is joined. This module reads that section into frozen types and applies the two numeric
+rules that used to live in ``proxy.py``: the frame grid (``seconds_to_length``) and the size clamp (``resolve_size``). It
+names no model, engine or workflow; the manifest is the only place those numbers live.
 
 ``proxy._seconds_to_length`` and ``proxy._parse_size_clamped`` are the old copies. They stay until the old create path
 goes (V5c), and the tests hold the two to the same answers over a sweep, so there is one rule with two readers, not two
@@ -24,7 +24,7 @@ import json
 import jsonschema
 import yaml
 
-from gateway import domain_rows
+from gateway import config_layers as layers, domain_rows, video_subject
 from gateway.workflow_identity import compatibility_name
 
 
@@ -55,12 +55,6 @@ def _checked_fact_rules(document: Mapping[str, Any]) -> Mapping[str, Any]:
     step = facts["grid"]["step"]["default"]
     if type(step) is not int or step <= 0:
         raise ValueError("workflow_fact_source.facts.grid.step.default must be a positive integer")
-    for name, rule in (source.get("roles") or {}).items():
-        for key in ("keys", "fields"):
-            if not isinstance(rule.get(key), list) or not rule[key]:
-                raise ValueError(f"workflow_fact_source.roles.{name}.{key}: missing selector")
-        if "index" in rule and (type(rule["index"]) is not int or rule["index"] < 0):
-            raise ValueError(f"workflow_fact_source.roles.{name}.index must be an exact nonnegative integer")
     return facts
 
 def _load_document(path: Path) -> dict[str, Any]:
@@ -192,7 +186,7 @@ def video_facts(entry: Any) -> VideoManifest | None:
             min_frames=grid.get("min_frames"), max_frames=grid.get("max_frames")) if grid else None,
         variants=MappingProxyType(dict(raw.get("variants") or {})),
         requires=frozenset(raw.get("requires") or ()),
-        select_subject=bool(raw.get("select_subject", False)),
+        select_subject=video_subject.subject_roles(contract) is not None,
         chain=ChainFacts(template=chain["template"], segment_seconds=chain.get("segment_seconds")) if chain else None,
     )
 
@@ -293,15 +287,26 @@ def resolve_size(requested: str | None, size: SizeSpec) -> tuple[int, int]:
     return max(MINIMUM_SIDE, (width // multiple) * multiple), max(MINIMUM_SIDE, (height // multiple) * multiple)
 
 
-def role_fields(role: str) -> tuple[str, ...]:
-    """The names a graph node may give this role's field, in the order they are tried."""
-    return tuple(_DOCUMENT["workflow_fact_source"]["roles"][role]["fields"])
-
-
 def workflow_config(config: Mapping[str, Any]) -> Mapping[str, Any]:
     """The rows an owner wrote for workflows of their own; a release ships none."""
     source = _DOCUMENT["workflow_fact_source"]
     return (config.get(source["section"]) or {}).get(source["table"]) or {}
+
+
+# What a row could say about the graph before a manifest could: refused now, because the manifest is its one home.
+_MANIFEST_ONLY = ("node_roles", "subject_select")
+
+
+def row_problems(section: Mapping[str, Any], _context: Mapping[str, Any]) -> list[layers.Problem]:
+    """The section's rule: a row holds limits, never the nodes of a graph."""
+    table = _DOCUMENT["workflow_fact_source"]["table"]
+    rows = section.get(table)
+    return [layers.Problem(layers.join_pointer([table, name]), "belongs_in_manifest", layers.INVALID, (
+                f"{key} is no longer read here. Say it in the workflow's own manifest: bind each input to its nodes in "
+                "`bindings.<engine>.map`, name the size, length and picture inputs in `video.roles`, and name the nodes "
+                "that pick a person in `graph_roles.subject`."))
+            for name, row in (rows.items() if isinstance(rows, Mapping) else ()) if isinstance(row, Mapping)
+            for key in _MANIFEST_ONLY if key in row]
 
 
 def workflow_row(contract: Mapping[str, Any]) -> dict[str, Any]:
@@ -356,31 +361,9 @@ def workflow_table(records: Iterable[Any], config: Mapping[str, Any]) -> dict[st
     return {**workflow_rows(records), **workflow_config(config)}
 
 
-def configured_facts(config: Mapping[str, Any], contract: Mapping[str, Any]) -> VideoManifest:
-    """Project the same configuration values and node-role bindings both create paths use."""
-    rules = _checked_fact_rules(_DOCUMENT)
+def configured_facts(config: Mapping[str, Any]) -> VideoManifest:
+    """The limits of a row, with the shipped default for each one it leaves out."""
     raw = {group: {name: config.get(rule["key"], rule["default"]) for name, rule in fields.items()}
-           for group, fields in rules.items()}
-    roles = {role: item["input"] for role, item in configured_input_targets(config, contract).items()}
-    raw["roles"] = roles
+           for group, fields in _checked_fact_rules(_DOCUMENT).items()}
     # video_facts reads the facts block named by an entry's capability; this projection has no entry, so it names its own block.
     return video_facts({"capability": "configured", "configured": raw})
-
-
-def configured_input_targets(config: Mapping[str, Any], contract: Mapping[str, Any]) -> dict[str, Any]:
-    """The precise binding destinations named by the configuration's node roles."""
-    _checked_fact_rules(_DOCUMENT)
-    meta = config.get("node_roles") or {}
-    roles = {}
-    for role, rule in _DOCUMENT["workflow_fact_source"]["roles"].items():
-        selected = next((key for key in rule["keys"] if meta.get(key)), None)
-        nodes = meta.get(selected, [])
-        if isinstance(nodes, (list, tuple)) and selected == rule.get("indexed_key") and "index" in rule:
-            nodes = nodes[rule["index"]:rule["index"] + 1]
-        nodes = nodes if isinstance(nodes, (list, tuple)) else [nodes]
-        for binding in (contract.get("bindings") or {}).values():
-            for name, targets in (binding.get("map") or {}).items():
-                if any(target.get("node") in nodes and target.get("input") in rule["fields"] for target in targets):
-                    roles[role] = {"input": name, "targets": [target for target in targets
-                        if target.get("node") in nodes and target.get("input") in rule["fields"]]}
-    return roles

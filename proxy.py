@@ -11951,61 +11951,6 @@ def _resolve_video_workflow(model: str) -> tuple[Optional[str], Optional[dict]]:
     return None, None
 
 
-def _load_video_workflow_file(workflow_cfg: dict) -> Optional[dict]:
-    """Load the JSON for a configured video workflow.
-
-    Attaches the UI-format twin under `__ui_workflow__` so the submit site can
-    embed it via `extra_data.extra_pnginfo.workflow` for mp4 PNGInfo metadata.
-    """
-    file_path = workflow_cfg.get("file")
-    if not file_path:
-        return None
-    p = Path(file_path)
-    if not p.is_absolute():
-        # Resolve relative paths against the proxy's directory.
-        p = Path(__file__).parent / p
-    if not p.exists():
-        return None
-    with open(p) as f:
-        workflow = json.load(f)
-    errors = validate_workflow_graph(workflow)
-    if errors:
-        print(
-            f"[proxy] invalid video {_graph_adapter(_VIDEO_GRAPH_CAPABILITY).label} workflow {p}: {'; '.join(errors)}",
-            flush=True,
-        )
-        return None
-    # A role that names no node of the file is a template problem, found here and not when a request fills the graph.
-    roles = workflow_cfg.get("node_roles") or {}
-    dangling = sorted(
-        str(key) for key, value in roles.items()
-        if key.endswith(("_node", "_nodes"))
-        and any(str(node) not in workflow for node in (value if isinstance(value, list) else [value]))
-        and not (workflow_cfg.get("subject_select") and key in ("point_detect_node", "fit_canvas_node"))
-    )
-    if not roles or dangling:
-        print(f"[proxy] invalid video workflow {p}: node roles {dangling or 'missing'}", flush=True)
-        return None
-    # A text role's node must also hold the field the request writes. The engine ignores an input a node does not
-    # have, so a prompt written there would be dropped and the video made from the graph's placeholder text.
-    text_roles = ((roles.get("prompt_node"), roles.get("prompt_field", "text")), (roles.get("negative_prompt_node"), "text"))
-    absent = sorted(f"{node}.{field}" for node, field in text_roles
-                    if node and field not in ((workflow.get(str(node)) or {}).get("inputs") or {}))
-    if absent:
-        print(f"[proxy] invalid video workflow {p}: role fields {absent} are not inputs of their nodes", flush=True)
-        return None
-    if workflow_cfg.get("subject_select"):
-        try:
-            video_subject.check_roles(roles, workflow)
-        except video_subject.SubjectRoleError as exc:
-            print(f"[proxy] invalid video workflow {p}: {exc}", flush=True)
-            return None
-    ui = _load_ui_workflow(p)
-    if ui is not None:
-        workflow["__ui_workflow__"] = ui
-    return workflow
-
-
 def _find_video_manifest(workflow_name: str, workflow_cfg: dict) -> Optional[dict]:
     record = _video_record(workflow_name)
     if record is not None:
@@ -13050,7 +12995,7 @@ async def _prepare_video_workflow_inputs(request, body, manifest, cfg, caller, *
             accepted = validation.accepted
             if cfg.get("requires_extensions") and cfg.get("source_video_input"):
                 assets, probe = await _resolve_video_workflow_assets(body, manifest, cfg, caller, request=request, holder=holder)
-        if cfg.get("subject_select"):
+        if video_subject.subject_roles(manifest) is not None:
             video_subject.validate_selection(frontend_video_create._workflow_block(body))
     except ExtensionError as exc:
         return _json_error(400, str(exc), code="invalid_workflow_extension")
@@ -13251,27 +13196,27 @@ async def _proxy_graph_video_create(
         return _policy_denied_response(target_decision)
 
     live_record = _video_record(workflow_name)
-    live_binding = live_record.contract["bindings"][DERIVED._GRAPH_BINDING] if live_record else {}
-    live_ref = _graph_template_ref(live_binding) if live_binding else None
-    manifest_graph = live_ref is not None and (
-        live_ref.inline is not None or not workflow_cfg.get("node_roles")
-    )
-    if manifest_graph:
+    workflow_template = None
+    if live_record is not None:
         try:
-            workflow_template = json.loads(_workflow_template_bytes(live_ref, live_record))
+            workflow_template = json.loads(_workflow_template_bytes(
+                _graph_template_ref(live_record.contract["bindings"][DERIVED._GRAPH_BINDING]), live_record) or b"null")
         except (OSError, ValueError):
+            pass
+        errors = validate_workflow_graph(workflow_template) if workflow_template is not None else []
+        if errors:
+            print(f"[proxy] invalid video workflow {live_record.id}: {'; '.join(errors)}", flush=True)
             workflow_template = None
-        if workflow_template is not None and validate_workflow_graph(workflow_template):
-            workflow_template = None
-        workflow_cfg = {**workflow_cfg, **video_grid.workflow_row(live_record.contract), "node_roles": {}}
-    else:
-        workflow_template = _load_video_workflow_file(workflow_cfg)
     if workflow_template is None:
         return Response(
             content=json.dumps({"error": {"message": f"Workflow file missing for {workflow_name}", "type": "api_error"}}),
             status_code=500,
             media_type="application/json"
         )
+    # The manifest says which input takes what and which nodes that input fills. A row an owner wrote for it holds limits.
+    video_manifest = copy.deepcopy(live_record.contract)
+    graph_map = video_manifest["bindings"][DERIVED._GRAPH_BINDING]["map"]
+    workflow_cfg = {**workflow_cfg, **video_grid.workflow_row(video_manifest)}
 
     receipt.backend = _graph_service_id(_VIDEO_GRAPH_CAPABILITY)
     _capture_retention_facts(receipt)
@@ -13279,7 +13224,6 @@ async def _proxy_graph_video_create(
     # Video-conditioned workflows (remix, character replace) take a source video
     # as an extension input. Resolve and probe it now: its frame rate and length
     # decide the frame count below. Upload happens later, after validation.
-    video_manifest = copy.deepcopy(live_record.contract) if manifest_graph else None
     _workflow_block = (
         (body.get("extensions") or {}).get(WORKFLOW_EXTENSION_NAMESPACE)
         if isinstance(body.get("extensions"), Mapping)
@@ -13293,25 +13237,6 @@ async def _proxy_graph_video_create(
     has_workflow_extensions = (
         bool(workflow_cfg.get("requires_extensions")) or bool(body.get("inputs")) or bool(_workflow_block)
     )
-    if has_workflow_extensions:
-        try:
-            video_manifest = video_manifest or _find_video_manifest(str(workflow_name), workflow_cfg)
-        except ManifestError as e:
-            return Response(
-                content=json.dumps({"error": {"message": str(e), "type": "api_error"}}),
-                status_code=500,
-                media_type="application/json",
-            )
-        if video_manifest is None:
-            return Response(
-                content=json.dumps({"error": {
-                    "message": f"Workflow {workflow_name} does not have a video workflow manifest",
-                    "type": "api_error",
-                    "code": "workflow_manifest_missing",
-                }}),
-                status_code=500,
-                media_type="application/json",
-            )
     prepared = await _prepare_video_workflow_inputs(
         request, body, video_manifest, workflow_cfg, auth_context,
         holder=media_holder, has_extensions=has_workflow_extensions)
@@ -13320,10 +13245,10 @@ async def _proxy_graph_video_create(
     body, staged_assets, source_probe = prepared["body"], prepared["assets"], prepared["probe"]
     supplied_frames = prepared["accepted"].get("frames")
     requested_frames = (int(supplied_frames) if supplied_frames is not None
-                        and "frames" in ((video_manifest or {}).get("inputs") or {}) else None)
+                        and "frames" in (video_manifest.get("inputs") or {}) else None)
 
     # Validate / clamp request inputs.
-    configured = video_grid.configured_facts(workflow_cfg, {})
+    configured = video_grid.configured_facts(workflow_cfg)
     max_seconds = float(configured.length.max_seconds)
     min_seconds = float(configured.length.min_seconds)
     source_fps = source_probe.fps if source_probe is not None else None
@@ -13406,130 +13331,24 @@ async def _proxy_graph_video_create(
         except _VideoAssetError as exc:
             return _video_asset_error_response(exc)
 
-    # Inject parameters into a deep copy of the workflow.
-    workflow = copy.deepcopy(workflow_template)
-    # The node roles are the workflow's binding (`node_roles` in its videos entry), checked against the graph when the
-    # file loads (`_load_video_workflow_file`); the graph file carries no roles of its own.
-    meta = workflow_cfg.get("node_roles") or {}
-    # A workflow whose manifest names its inputs has no node roles: the manifest's own binding fills the graph below.
-    facts = video_grid.video_facts(video_manifest) if manifest_graph else None
+    # The input that plays each part; a manifest without a section calls it by the part's own name.
+    facts = video_grid.video_facts(video_manifest)
 
-    prompt_node = meta.get("prompt_node")
-    neg_node = meta.get("negative_prompt_node")
-    size_node = meta.get("size_node")
-    # length_node must be explicit. Falling back to size_node is unsafe because
-    # source-of-truth Primitive width/height nodes use the same `value` key as a
-    # PrimitiveInt length node, so the size value would be overwritten by length.
-    # Workflows that don't drive length per-request (e.g. long-form chunked loops
-    # that compute it from chunk_seconds) should leave length_node unset.
-    length_node = meta.get("length_node")
-    seed_node = meta.get("seed_node")
-    fr_node = meta.get("frame_rate_node")
+    def input_of(role: str) -> str | None:
+        name = facts.roles.get(role) if facts else role
+        return name if name in graph_map else None
 
-    if prompt_node and prompt_node in workflow:
-        # `prompt_field` names the text input when it is not CLIPTextEncode's `text`
-        # (MiniMax H3's conditioning node takes `prompt`).
-        workflow[prompt_node]["inputs"][meta.get("prompt_field", "text")] = prompt
-
-    # negative prompt left at template default unless body overrides
-    negative_prompt = body.get("negative_prompt")
-    if negative_prompt and neg_node and neg_node in workflow:
-        workflow[neg_node]["inputs"]["text"] = negative_prompt
-
-    # Helpers to accept either a single node id or a list of node ids in the node roles.
-    # Some workflows have a single source-of-truth Primitive node feeding many
-    # consumers; others spread the field across consumer nodes directly. Accept
-    # both so workflow JSONs can stay close to ComfyUI's native format.
-    def _as_list(v):
-        if v is None:
-            return []
-        return list(v) if isinstance(v, (list, tuple)) else [v]
-
-    def _set_field(node_id, candidate_keys, value):
-        if not node_id or node_id not in workflow:
-            return False
-        inputs = workflow[node_id].get("inputs", {})
-        for k in candidate_keys:
-            if k in inputs:
-                inputs[k] = value
-                return True
-        return False
-
-    # size_node forms supported:
-    #   "7"                   -> single node with both width/height keys (e.g. EmptyLatentImage)
-    #   ["W_NID", "H_NID"]    -> two separate INTConstant/PrimitiveInt source nodes; index 0 is
-    #                            width, index 1 is height. Each takes a single `value` key.
-    #   width_node/height_node in the node roles override the list/single behavior.
-    width_node = meta.get("width_node")
-    height_node = meta.get("height_node")
-    size_list = _as_list(size_node)
-    if width_node is None and isinstance(size_node, (list, tuple)) and len(size_list) >= 2:
-        width_node = size_list[0]
-        height_node = size_list[1]
-    if width_node is not None or height_node is not None:
-        if width_node:
-            _set_field(width_node, video_grid.role_fields("width"), width)
-        if height_node:
-            _set_field(height_node, video_grid.role_fields("height"), height)
-    else:
-        for nid in size_list:
-            _set_field(nid, ["width"], width)
-            _set_field(nid, ["height"], height)
-
-    # The names each node may give the field are rows of registry/video_grid.yml. length_nodes (plural)
-    # in the node roles is honored too for fan-out when multiple consumers need the same
-    # length without a Primitive node.
-    length_targets = _as_list(meta.get("length_nodes")) or _as_list(length_node)
-    for nid in length_targets:
-        _set_field(nid, video_grid.role_fields("length"), length)
-    drives_length = length_targets or (facts is not None and facts.roles.get("length") in live_binding["map"])
-    if drives_length and abs(actual_seconds - seconds_val) > 0.05:
+    if input_of("length") and abs(actual_seconds - seconds_val) > 0.05:
         duration_adjustment_reason = video_grid.stride_reason(length_step)
-
-    # Remix workflows slice the source clip; keep half a frame of slack past `length`.
-    for nid in _as_list(meta.get("duration_node")):
-        _set_field(nid, ["duration"], round((length + 0.5) / frame_rate, 4))
-
-    fr_targets = _as_list(meta.get("frame_rate_nodes")) or _as_list(fr_node)
-    for nid in fr_targets:
-        _set_field(nid, video_grid.role_fields("frame_rate"), frame_rate)
 
     try:
         seed_val = int(seed) if seed is not None else random.randint(0, 2**32 - 1)
     except (TypeError, ValueError):
         seed_val = random.randint(0, 2**32 - 1)
-    seed_targets = _as_list(meta.get("seed_nodes")) or _as_list(seed_node)
-    for nid in seed_targets:
-        # `value` covers INTConstant nodes used as a shared seed source that
-        # downstream RandomNoise/Math nodes derive from. Without `value` the seed silently
-        # never reaches the graph and ComfyUI's full-graph cache returns
-        # byte-identical mp4s for repeat prompts.
-        _set_field(nid, video_grid.SEED_FIELDS, seed_val)
-
-    # I2V: when input_reference is supplied, resolve to bytes, upload to ComfyUI,
-    # and wire it into the workflow via the workflow's node roles.
-    #
-    # Workflow contract (uniform across aliases — Option A: one workflow per alias
-    # handles both T2V and I2V):
-    #   * `image_node`: LoadImage node id whose `image` field gets set to the
-    #     uploaded filename. Fields: ["image"].
-    #   * `image_strength_node` (LTX): PrimitiveFloat node id whose `value`
-    #     field gates conditioning strength. 0.0 = pure T2V passthrough,
-    #     1.0 = first frame pinned to the image. Fields: ["value"].
-    #   * `image_target_node` + `image_target_field` (Wan): conditional wiring
-    #     mode. The proxy sets `inputs[<field>] = [image_node, 0]` to enable
-    #     I2V; absent for T2V (lets the I2V latent node fall through its
-    #     start_image=None T2V branch). No strength knob on Wan.
-    #
-    # T2V path: leave image_strength_node at 0.0 (LTX) / leave start_image
-    # unwired (Wan). The placeholder image stays in the LoadImage field —
-    # harmless because the LTX inplace node operates at strength=0 (mask=1.0,
-    # full noise) and the Wan LoadImage is orphaned (executor skips it).
+    # Image to video: resolve input_reference to bytes, upload it to the engine, and give its name to the picture input.
     uploaded_filename = None
     if input_reference:
-        # image_node alone is enough: first-frame-only workflows (MiniMax H3) wire the
-        # LoadImage output in the graph and have no strength knob.
-        if not (facts.roles.get(domain_rows.IMAGE) if facts else meta.get("image_node")):
+        if not input_of(domain_rows.IMAGE):
             return Response(
                 content=json.dumps({
                     "error": {
@@ -13584,75 +13403,35 @@ async def _proxy_graph_video_create(
             )
         print(f"[proxy] Video I2V uploaded image: {uploaded_filename}", flush=True)
 
-        # Wire the uploaded filename into the LoadImage node.
-        image_node = meta.get("image_node")
-        if not manifest_graph and not _set_field(image_node, [_NODE_IMAGE_INPUT], uploaded_filename):
-            return Response(
-                content=json.dumps({
-                    "error": {
-                        "message": f"Workflow {workflow_name} image_node {image_node} missing or has no `image` input",
-                        "type": "api_error",
-                    }
-                }),
-                status_code=500,
-                media_type="application/json"
-            )
-
-        # Strength: clamp to [0,1]. Default 1.0 when an image is provided.
-        try:
-            strength_val = float(
-                image_strength if image_strength is not None else meta.get("image_strength_default", 1.0)
-            )
-        except (TypeError, ValueError):
-            strength_val = 1.0
-        strength_val = max(0.0, min(1.0, strength_val))
+        # Without a strength in the request the graph keeps the one it was written with.
         if image_strength is not None:
-            image_strength = strength_val
+            try:
+                image_strength = max(0.0, min(1.0, float(image_strength)))
+            except (TypeError, ValueError):
+                image_strength = 1.0
 
-        strength_node = meta.get("image_strength_node")
-        if strength_node:
-            # LTX: set the PrimitiveFloat that feeds LTXVImgToVideoInplaceKJ.strength_*.
-            _set_field(strength_node, ["value"], strength_val)
-
-        target_node = meta.get("image_target_node")
-        target_field = meta.get("image_target_field")
-        if target_node and target_field:
-            # Wan: connect start_image link from image_node into the I2V latent node.
-            if target_node in workflow:
-                workflow[target_node].setdefault("inputs", {})[target_field] = [image_node, 0]
-
-    if manifest_graph:
-        roles = facts.roles if facts else {}
-        values = {"prompt": prompt, "seed": seed_val, "negative_prompt": negative_prompt or None}
-        values.update({roles[role]: value for role, value in (
-            ("width", width), ("height", height), ("length", length), ("frame_rate", frame_rate),
-            (domain_rows.IMAGE, uploaded_filename), ("image_strength", image_strength),
-        ) if role in roles})
-        bound = {name: value for name, value in values.items() if value is not None and name in live_binding["map"]}
-        try:
-            workflow = bind_backend_request(video_manifest, DERIVED._GRAPH_BINDING, workflow, bound).request
-        except ManifestError as exc:
-            return _gateway_input_error(str(exc))
+    # An empty negative prompt keeps the text the graph was written with.
+    values = {"prompt": prompt, "seed": seed_val, "negative_prompt": body.get("negative_prompt") or None}
+    values.update({input_of(role): value for role, value in (
+        ("width", width), ("height", height), ("length", length), ("frame_rate", frame_rate),
+        # What is read of a source clip: half a frame of slack past `length`.
+        ("source_duration", round((length + 0.5) / frame_rate, 4)),
+        (domain_rows.IMAGE, uploaded_filename), ("image_strength", image_strength if uploaded_filename else None),
+    )})
+    bound = {name: value for name, value in values.items() if value is not None and name in graph_map}
+    try:
+        workflow = bind_backend_request(video_manifest, DERIVED._GRAPH_BINDING, workflow_template, bound).request
+    except ManifestError as exc:
+        return _gateway_input_error(str(exc))
     if staged_assets:
         body, upload_error = await _upload_video_workflow_assets(body, staged_assets, auth_context)
         if upload_error is not None:
             return upload_error
     if has_workflow_extensions:
         try:
-            manifest = video_manifest or _find_video_manifest(str(workflow_name), workflow_cfg)
-            if manifest is None:
-                return Response(
-                    content=json.dumps({"error": {
-                        "message": f"Workflow {workflow_name} does not have a video workflow manifest",
-                        "type": "invalid_request_error",
-                        "code": "workflow_manifest_missing",
-                    }}),
-                    status_code=400,
-                    media_type="application/json",
-                )
             extension_binding = bind_video_workflow_extensions(
                 body,
-                manifest,
+                video_manifest,
                 workflow,
                 backend=DERIVED._GRAPH_BINDING,
             )
@@ -13683,20 +13462,21 @@ async def _proxy_graph_video_create(
         workflow = extension_binding.request
 
     subject_record: dict[str, Any] | None = None
-    if workflow_cfg.get("subject_select"):
+    subject_nodes = video_subject.subject_roles(video_manifest)
+    if subject_nodes is not None:
         # Character replace: pick which person is replaced, and remember how to
         # read how many were tracked once the job is done. The selection itself
         # was validated before the uploads; this rewires the bound graph.
         block = ((body.get("extensions") or {}).get(WORKFLOW_EXTENSION_NAMESPACE) or {})
         try:
-            video_subject.apply_point(workflow, block, width, height, meta)
+            video_subject.apply_point(workflow, block, width, height, subject_nodes)
             if block.get("reference_fit", True) not in (False, "false", "False", 0):
-                video_subject.add_reference_fit(workflow, meta)
+                video_subject.add_reference_fit(workflow, subject_nodes)
         except video_subject.SubjectError as exc:
             return _json_error(400, str(exc), param=f"extensions.{WORKFLOW_EXTENSION_NAMESPACE}.{exc.param}",
                                code="invalid_workflow_extension")
         subject_record = {
-            "probe_node": meta["probe_node"],
+            "probe_node": subject_nodes["probe_node"],
             "explicit": video_subject.explicit_selection(block),
             "subject": str(block.get("source_subject") or "person"),
         }
@@ -30420,7 +30200,7 @@ _RESULT_STAGES["post_composite_mask"] = _stage_post_composite_mask
 
 
 async def _graph_variant(ctx: workflow_run.RunContext) -> node_graph_runner.Variant | None:
-    """Apply the accepted composition, binding destinations or subject plan.
+    """Apply the accepted composition, exact numbers or subject plan.
 
     Picture workflows without such a plan retain their background decision.
     """
@@ -30440,18 +30220,10 @@ async def _graph_variant(ctx: workflow_run.RunContext) -> node_graph_runner.Vari
             graph.update(copy.deepcopy(built.graph))
 
         return node_graph_runner.Variant(composed, {})
-    targets = options.get("input_targets")
     subject = options.get("subject_plan")
     numbers = options.get("number_bindings")
-    if targets is not None or subject is not None or numbers is not None:
+    if subject is not None or numbers is not None:
         def selected(graph):
-            if targets is not None:
-                template = ctx.pin.graph()
-                for name, accepted in targets.items():
-                    for target in (ctx.pin.binding.get("map") or {}).get(name, ()):
-                        if dict(target) not in accepted:
-                            node, field = target["node"], target["input"]
-                            graph[node]["inputs"][field] = copy.deepcopy(template[node]["inputs"][field])
             for target in numbers or ():
                 graph[target["node"]]["inputs"][target["input"]] = target["value"]
             if subject is not None:
@@ -30754,35 +30526,15 @@ class _DeploymentVideoHooks(frontend_wire_shapes.VideoHooks):
     controls of the body, and the prompt memory."""
 
     def run_options(self, chosen, frame_rate=None, prepared=None):
-        cfg = _video_workflow_table().get(frontend_video_create.short_name(chosen))
-        targets = video_grid.configured_input_targets(cfg or {}, chosen.contract)
-        facts = video_grid.video_facts(chosen)
-        selected = ({item["input"]: item["targets"] for item in targets.values()} if facts is None else {})
-        options = {}
         manifest = self.facts(chosen)
-        if manifest is None:
-            return options
+        if manifest is None or frame_rate is None or not (prepared or {}).get("wire_frame_rate"):
+            return {}
         rate_input = manifest.roles.get("frame_rate", "frame_rate")
-        if frame_rate is not None and rate_input in chosen.contract["inputs"] and (prepared or {}).get("wire_frame_rate"):
-            if facts is not None:
-                graph_map = chosen.contract["bindings"][DERIVED._GRAPH_BINDING]["map"]
-                destinations = [target for target in graph_map.get(rate_input, ()) if "node" in target and "input" in target]
-            else:
-                destinations = (targets.get("frame_rate") or {}).get("targets", [])
-            if destinations:
-                selected[rate_input] = destinations
-                # The wire keeps the source rate as a float; the portable input is checked first.
-                options["number_bindings"] = [{**dict(target), "value": float(frame_rate)} for target in destinations]
-        if selected:
-            options["input_targets"] = workflow_run.plain(selected)
-        return options
-
-    def reference_input(self, chosen):
-        target = frontend_video_create._reference_input(chosen)
-        if target is not None:
-            return target
-        cfg = _video_workflow_table().get(frontend_video_create.short_name(chosen)) or {}
-        return (video_grid.configured_input_targets(cfg, chosen.contract).get(domain_rows.IMAGE) or {}).get("input")
+        graph_map = chosen.contract["bindings"][DERIVED._GRAPH_BINDING]["map"]
+        # The wire keeps the source rate as a float; the portable input is checked first.
+        numbers = [{**dict(target), "value": float(frame_rate)} for target in graph_map.get(rate_input, ())
+                   if "node" in target and "input" in target]
+        return {"number_bindings": numbers} if numbers and rate_input in chosen.contract["inputs"] else {}
 
     async def prepare_inputs(self, request, body, chosen):
         caller = request.state.caller
@@ -30850,7 +30602,7 @@ class _DeploymentVideoHooks(frontend_wire_shapes.VideoHooks):
         cfg = _video_workflow_table().get(frontend_video_create.short_name(chosen))
         if cfg is None:
             return None
-        found = video_grid.configured_facts(cfg, chosen.contract)
+        found = video_grid.configured_facts(cfg)
         variants = {role: _video_workflow_id(cfg[key]) for role, key in
                     ((domain_rows.IMAGE, "i2v_workflow"), ("long", "chain_workflow")) if cfg.get(key)}
         requires = {domain_rows.IMAGE} if cfg.get("requires_input_reference") else set()
@@ -30859,7 +30611,7 @@ class _DeploymentVideoHooks(frontend_wire_shapes.VideoHooks):
         if cfg.get("source_video_input"):
             requires.add("source")
         return replace(found, variants=variants, requires=frozenset(requires),
-                       select_subject=bool(cfg.get("subject_select")),
+                       select_subject=video_subject.subject_roles(chosen.contract) is not None,
                        chain=video_grid.ChainFacts(cfg["builder"], cfg.get("chain_segment_seconds")) if cfg.get("builder") else None)
 
     async def chain_request(self, request, body, row, chosen, public_model, snapshot):

@@ -23,8 +23,12 @@ def release_rows():
 
 
 def owner_videos():
-    """Video settings of an owner who keeps every one of main's rows as a row of their own."""
-    return {**proxy.config["videos"], "workflows": release_rows()}
+    """Video settings of an owner who keeps every one of main's rows as a row of their own.
+
+    A row names no graph node today: the manifest's binding does. The frozen handler gets main's roles in ``namespace``."""
+    rows = {name: {key: value for key, value in row.items() if key not in ("node_roles", "subject_select")}
+            for name, row in release_rows().items()}
+    return {**proxy.config["videos"], "workflows": rows}
 
 
 @lru_cache(maxsize=1)
@@ -51,7 +55,7 @@ def checked_source():
     return source
 
 
-def namespace(*, absent=()):
+def namespace(*, absent=(), rows=None):
     # Bind unchanged proxy functions to this namespace too: their calls to
     # _video_workflow_table must reach main's reader, never the branch reader.
     values = dict(vars(proxy))
@@ -65,13 +69,22 @@ def namespace(*, absent=()):
     values["_seconds_to_length"] = video_grid_fd30cbfca.seconds_to_length
     exec(compile(checked_source(), str(SOURCE), "exec"), values)
     configured = values["_video_workflow_table"]
-    values["_video_workflow_table"] = lambda: {
-        name: row for name, row in {**release_rows(), **configured()}.items() if name not in absent}
+
+    def table():
+        released = release_rows()
+        merged = {**released, **configured(), **(rows or {})}
+        for name, row in released.items():
+            if "node_roles" in row and "node_roles" not in merged[name]:
+                merged[name] = {**merged[name], "node_roles": row["node_roles"]}
+        return {name: row for name, row in merged.items() if name not in absent}
+
+    values["_video_workflow_table"] = table
     return values
 
 
-async def create(request, caller, *, body_override, absent=()):
-    return await namespace(absent=absent)["proxy_graph_video_create"](request, caller, body_override=body_override)
+async def create(request, caller, *, body_override, absent=(), rows=None):
+    """``rows``: settings rows only main's handler reads, as an owner could store them then."""
+    return await namespace(absent=absent, rows=rows)["proxy_graph_video_create"](request, caller, body_override=body_override)
 
 
 async def chain_route(request, caller, body):

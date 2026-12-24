@@ -112,7 +112,8 @@ text>, param=..., code=...)`. V5d's text table (section 5.3) is the oracle; V5c 
 
 ### 2.1 What the old code reads from `videos.workflows`
 
-(The release ships no row in that table any more: the manifests are the one home. CODE_TO_DATA_NEXT.md says what is left.)
+(The release ships no row in that table any more, and a row that names graph nodes is refused: the manifests are the one home.
+CODE_TO_DATA_NEXT.md says what is left.)
 
 `registry/defaults/videos.yml` and `proxy.py:10810` to `:10945`. Per workflow: `file`, `node_roles` (`prompt_node`,
 `negative_prompt_node`, `size_node` (pair or single), `width_node`/`height_node`, `length_nodes`/`length_node`, `frame_rate_nodes`,
@@ -138,6 +139,7 @@ video:                                  # object, optional; absent on a non-vide
     image: input_reference              #   media input (image/*) receiving the first frame (optional role)
     image_strength: image_strength      #   number input, 0..1 (optional role)
     source: source_video                #   media input (video/*) receiving a source clip (optional role)
+    source_duration: clip_seconds       #   number input receiving the seconds read of that clip (optional role)
     last_image: ...                     #   optional; keyframes variants
   size:
     default: 960x512                    # WxH string; used when the request has no size
@@ -157,7 +159,6 @@ video:                                  # object, optional; absent on a non-vide
     image: video.generate.ltx-2.5-i2v
     long:  video.generate.ltx-2.5-long
   requires: []                          # subset of [image, source, extensions]; what a request must supply, section 2.4
-  select_subject: false                 # true: the subject-select pre-pass runs (video-09, video-116 to video-120)
   chain:                                # present: this manifest is a chain workflow (handoff, 2.4)
     template: ltx25_chain               # a file of workflows/videos/chains, by its id
     segment_seconds: 10                 # optional; else videos.chain_segment_seconds
@@ -212,7 +213,7 @@ if the target `builder` is a chain engine, it is the chain. The new rule, in the
    old text.
 5. `video.requires: [source]`: `extensions.source_video` or an upload must be present; otherwise the old
    `requires_extensions` refusal text (video-53 family).
-6. `video.select_subject: true` runs `gateway/video_subject.py` (`validate_selection`, `apply_point`, `warnings_for`) as a
+6. A binding with `graph_roles.subject` (the nodes that pick a person) runs `gateway/video_subject.py` (`validate_selection`, `apply_point`, `warnings_for`) as a
    pre-engine stage; code stays code (it is node-graph geometry, M9's "stays code" list), but the *switch* is manifest data
    instead of `workflow_cfg.get("subject_select")` (`proxy.py:12179`, `:12542`).
 

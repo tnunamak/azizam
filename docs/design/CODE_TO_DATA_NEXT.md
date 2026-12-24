@@ -14,7 +14,7 @@ alive. The largest one was the video workflow table (rank 1), now gone.
 | # | Piece | Lines | Knowledge? | Cost today | Risk | How equality is proven |
 |---|---|---|---|---|---|---|
 | 1 | Video workflow facts: `videos.yml` `workflows` beside each manifest's `video` section | 188 data, ~70 code | yes | a second row of about 20 lines per workflow. Without it a new workflow could not switch to its picture variant on the job route, and could not make long clips on any route | middle: four routes read it | the frozen old handler with the frozen old rows against the new code, same engine bytes. **Done** |
-| 2 | Owner video rows with `node_roles`: the graph filling in `_proxy_graph_video_create`, `_load_video_workflow_file`, `configured_facts`, `configured_input_targets`, `workflow_fact_source` | ~350 | yes, but only owners' rows use it now | nothing for a new workflow; two ways to fill one graph | middle: needs a migration of an owner's stored rows into manifests | the same oracle, over rows an owner could have stored |
+| 2 | Owner video rows with `node_roles`: the graph filling in `_proxy_graph_video_create`, `_load_video_workflow_file`, `configured_facts`, `configured_input_targets`, `workflow_fact_source` | ~350 | yes, but only owners' rows use it now | nothing for a new workflow; two ways to fill one graph | middle: a stored row must be refused with a sentence, not half read | the same oracle, and a new workflow that uses every fact only a row could say. **Done** |
 | 3 | Audio workflow facts: `audio.yml` `workflows` beside the manifests | 16 data, ~40 code | yes | a second row per workflow | low: 3 rows, one route | record the prompt of each row on both audio routes, then compare |
 | 4 | Image graph roles: `images.yml` `graph_roles` beside `bindings.*.graph_roles` of a manifest | 14 data, ~100 code | yes | a second row for a workflow with a cut-out step or an ordered reference | low to middle: it moves digests that `output_spill_policy.yml` pins after a review | the prompt of each image workflow, before and after |
 | 5 | `compatibility.yml` `limit_key_aliases`: 10 video names to workflow ids | 10 data, ~15 code | yes, and it can be computed from the manifest | none since rank 1, before it a long clip of a new workflow answered 404 | low | the computed map equals the table. **Done** |
@@ -40,10 +40,14 @@ A new video workflow now needs its manifest and its graph. No Python, no setting
 1. **Rank 5**, done: the name map is computed from the release's manifests. An owner's workflow that answers to a shipped name
    does not take that name in an access check, so the map does not read the live registry.
 2. **Rank 3**: give audio manifests the length and default facts, read them as video does, delete the three rows.
-3. **Rank 2**: let a manifest say the four things only `node_roles` can say today: the nodes of the subject selection, the
-   length in seconds of a source clip (`duration_node`), the link that turns the picture on (`image_target_node`), and the
-   picture strength used when none is sent. Then refuse a row with `node_roles` when it is saved, with a sentence that says
-   where the facts go, and delete the filling by node roles. No release ships such a row.
+3. **Rank 2**, done: a graph is filled from its manifest's binding only. A manifest needed two new things to say all a row
+   could: `graph_roles.subject` (the nodes that pick a person; the two size nodes come from the map, first target of the width
+   and height inputs, so bind those first to the node whose first output is the number) and the role `source_duration` (the
+   seconds read of a source clip). A link that only a picture turns on, and a strength used when none is sent, are said by the
+   picture **variant**, which has a graph of its own. A stored row with `node_roles` or `subject_select` is dropped with a
+   sentence that says where the facts go; the other rows and the workflow itself keep working. A saved manifest may still
+   say `video.select_subject`: it loads, but it picks nobody until its binding has `graph_roles.subject`. Still open: an
+   owner's row holds only limits now, and the manifest's own `video` section wins over them, so the table itself can go next.
 4. **Rank 4**: move the four roles into the manifests' `graph_roles`, review the four digests again.
 5. **Rank 7**, one route at a time: submit first (validate and store a run of the core), then the runner, then delete the
    old create. Rank 8 gets smaller with each family that uses the core.

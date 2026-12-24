@@ -353,7 +353,7 @@ def test_the_section_holds_the_values_videos_yml_holds(path: Path) -> None:
     assert video["grid"]["offset"] == old.get("length_offset", 1)
     assert video["grid"].get("max_frames") == old.get("max_length")
     assert video["grid"].get("min_frames") is None, "the old code has no floor beyond one step"
-    assert bool(video.get("select_subject")) == bool(old.get("subject_select"))
+    assert video_facts(manifest).select_subject == bool(old.get("subject_select"))
     assert video.get("chain", {}).get("template") == old.get("builder")
     assert video.get("chain", {}).get("segment_seconds") == old.get("chain_segment_seconds")
     requires = set(video.get("requires", ()))
@@ -549,11 +549,12 @@ def test_video_facts_is_none_for_a_manifest_without_the_section() -> None:
 
 def test_video_facts_reads_the_requires_and_flags() -> None:
     subject = section()
-    subject["select_subject"] = True
     subject["requires"] = ["extensions", "source"]
     subject["grid"]["max_frames"] = 81
     subject["length"]["default_seconds"] = 4
-    facts = video_facts(entry_of(doc_with(subject)))
+    doc = doc_with(subject)
+    doc["bindings"]["comfyui"]["graph_roles"] = {"subject": {"track_node": "18"}}
+    facts = video_facts(entry_of(doc))
     assert facts.select_subject is True
     assert {"extensions", "source"} <= set(facts.requires)
     assert facts.grid.max_frames == 81 and facts.length.default_seconds == 4

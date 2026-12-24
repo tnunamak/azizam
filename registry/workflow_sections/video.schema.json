@@ -44,6 +44,11 @@
           "type": "string",
           "pattern": "^[a-z][a-z0-9_]{0,63}$"
         },
+        "source_duration": {
+          "type": "string",
+          "description": "The number input that takes how many seconds of the source clip the run reads: the run's own length and half a frame of slack.",
+          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+        },
         "last_image": {
           "type": "string",
           "pattern": "^[a-z][a-z0-9_]{0,63}$"
@@ -162,6 +167,7 @@
       }
     },
     "select_subject": {
+      "description": "Read by nothing any more: `graph_roles.subject` of a binding names the nodes that pick a person, and that is the switch. Still accepted, so that a workflow saved with it keeps loading.",
       "type": "boolean"
     },
     "chain": {
