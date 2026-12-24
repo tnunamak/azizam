@@ -2,12 +2,16 @@
 import asyncio
 import json
 import logging
+import time
 
 import pytest
 
+from gateway import accounts
 from gateway.connections import cli_sign_in
 from gateway.provider_connections import SubscriptionError
+from gateway.session_guard import SessionEnded
 from tests.test_claude_plan_runner import env, calls, alive, run  # noqa: F401
+from tests.test_credential_writers_check_the_session import world  # noqa: F401
 
 URL = "https://claude.ai/oauth/authorize?opaque=fake"
 
@@ -48,6 +52,39 @@ def test_pasted_code_connects_without_logging_it(env, caplog, code):
         finally:
             await env.service.close()
     run(check())
+
+
+@pytest.mark.parametrize("already_signed_in", [False, True])
+def test_the_owner_connects_again_from_the_browser(env, world, already_signed_in):
+    """The dashboard's own way: every step carries the owner's browser session, and an older connection has ended.
+
+    A CLI that is already signed in connects with no code (the retry after a sign-in whose save failed).
+    """
+    env.store._secrets_path = lambda: world.db
+    session = world.sign_in("dashboard")
+    owner = session.user_id
+    async def check():
+        await env.service.start(owner, "claude", session=None)
+        env.store.invalidate("claude", status="needs_reconnect")
+        env.scenario(**({} if already_signed_in else {"auth": {"loggedIn": False}}))
+        try:
+            started = await env.service.start(owner, "claude", session=session)
+            if not already_signed_in:
+                started = await env.service.finish(owner, started["attempt_id"], "good", session=session)
+            assert started["status"] == "connected"
+            assert env.store.connection("claude")["status"] == "connected"
+        finally:
+            await env.service.close()
+    run(check())
+
+
+def test_a_browser_session_that_ended_connects_nothing(env, world):
+    env.store._secrets_path = lambda: world.db
+    session = world.sign_in("signed-out")
+    accounts.revoke_session(session.session_id, int(time.time()) + 1000, path=world.db)
+    with pytest.raises(SessionEnded):
+        run(env.service.start(session.user_id, "claude", session=session))
+    assert env.store.connection("claude") is None
 
 
 def test_bad_code_is_plain_named_refusal(env):

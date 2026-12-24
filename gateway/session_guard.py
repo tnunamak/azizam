@@ -69,12 +69,17 @@ def require_live(conn: sqlite3.Connection, session: BrowserSession | None, *, no
     # accounts imports admin_store, which imports this module: bind it at call time.
     from gateway import accounts
 
+    # The check reads its rows by column name. A caller's connection may return plain tuples, so the check sets
+    # what it needs and gives the connection back as it was.
+    caller_rows, conn.row_factory = conn.row_factory, sqlite3.Row
     try:
         accounts.require_live_session_in(
             conn, session.user_id, session.session_id, session.family_id,
             expires_at=session.expires_at, absolute_expires_at=session.absolute_expires_at, now=now)
     except accounts.AccountError:
         raise SessionEnded() from None
+    finally:
+        conn.row_factory = caller_rows
 
 
 def begin_write(conn: sqlite3.Connection, session: BrowserSession | None, *, now: float | None = None) -> None:
