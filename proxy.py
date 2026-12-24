@@ -23465,7 +23465,10 @@ async def _handle_realtime_transcription(websocket: WebSocket, offered: list[str
     try:
         await session.start()
         while not gone.is_set():
-            message = await websocket.receive()
+            message = await session.next_frame(websocket.receive)
+            if message is None:
+                reason, client_gone = session.ended, gone.is_set()
+                break
             if message["type"] == "websocket.disconnect":
                 client_gone, code = True, message.get("code") or 1000
                 break
@@ -23496,7 +23499,7 @@ async def _handle_realtime_transcription(websocket: WebSocket, offered: list[str
         await owner.settle()
         if websocket.application_state == WebSocketState.CONNECTED:
             with contextlib.suppress(Exception):
-                await websocket.close(code=code if 1000 <= code < 5000 else 1000)
+                await websocket.close(code=code if 1000 <= code < 5000 else 1000, reason=reason)
 
 
 async def realtime_v1(websocket: WebSocket):

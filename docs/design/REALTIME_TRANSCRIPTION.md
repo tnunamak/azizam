@@ -198,8 +198,8 @@ prefix 500 ms`, and waits at most 3 s after its final commit for every pending i
 | Engine fails mid-item | `failed` for that item (message names no engine, host or path). If no delta was sent yet and the tier has a next engine, replay the item's buffered audio once to it (`segmented-batch`), record the fallback; only then fail. Session stays open. |
 | Engine busy (single-stream engine already holding a live request) | New item goes to the tier's next engine via `segmented-batch`, fallback reason `live_capacity`. |
 | Model has no service now (disabled, unbound remote, readiness failed) | `error` on `session.update` (`code: model_unavailable`) or `failed` on the item. |
-| Session reaches 60 min (OpenAI's cap) | `error` `code: session_expired`, then close 1000 after the open item settles (bounded 5 s). OpenWhispr reconnects on this code. |
-| No client frame for 15 min (pings count as frames) | Close 1000. Longer than OpenWhispr's 5-minute warm-socket window. |
+| Session reaches 60 min (OpenAI's cap) | The open item is committed and settles (bounded 5 s, then `failed` with `engine_timeout`), then `error` `code: session_expired`, then close 1000. The error comes last because OpenWhispr reconnects on this code, and would lose text sent after it. |
+| No client event for 15 min | As above without the error: the open item settles or fails, then close 1000, reason `idle`. Longer than OpenWhispr's 5-minute warm-socket window. Pings do not count: uvicorn answers them itself and the application never sees one. |
 | Gateway shutdown or drain | `error` `code: server_shutting_down`, close 1001. |
 | Internal error | `error` `server_error`, close 1011 (the relay's rule). |
 
@@ -600,7 +600,7 @@ Red tests first:
 
 *Slice 1 as built (2026-12-15).* Rows 1-15, 17 and 18 of the state machine, plus the 20 s
 idle rotation of 1.7, are built; row 16 (replay through `segmented-batch`) waits for slice 4
-and row 20 (60 min, 15 min idle, shutdown) for slice 7. Differences from the text above:
+and the shutdown part of row 20 for slice 7 (its 60 min and 15 min limits are built: `SessionDeps.session_seconds` and `idle_close_s`). Differences from the text above:
 the model alias row's `realtime_turn_detection: none` is read from the engine row of
 `model_aliases.transcriptions.engines` (that is what the alias resolution carries), so
 `gpt-live-transcribe` in slice 2 is an engine row naming the Nemotron service; a model whose
@@ -667,7 +667,7 @@ session (owner step, an OpenAI key, a few cents) into a replay fixture and settl
 `conversation.item.added/done` question. Red tests: replay of the recorded session;
 remote refusal without a binding.
 
-**Slice 7: hardening and docs.** Session expiry, idle close, shutdown drain, per-key
+**Slice 7: hardening and docs.** Shutdown drain, per-key
 caps, `LOCAL_CLIENT_RECIPES.md` (OpenWhispr Custom endpoint with PR #3347, RikkaHub),
 public discovery entry. Red tests for each limit.
 
