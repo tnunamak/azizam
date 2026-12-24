@@ -229,7 +229,8 @@ test.describe("phone target primitives", () => {
           const showBox = await showNotInUse.boundingBox();
           if (!showBox)
             throw new Error("Show not in use switch did not render");
-          await page.mouse.click(showBox.x + 4, showBox.y + showBox.height / 2);
+          // At its left edge, and once it has stopped moving: the page may still be filling in.
+          await showNotInUse.click({ position: { x: 4, y: showBox.height / 2 } });
           await expect(page.getByText("Local image engine")).toBeVisible();
           await showNotInUse.focus();
           await page.keyboard.press("Space");

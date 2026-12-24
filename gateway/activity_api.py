@@ -18,8 +18,9 @@ from gateway.receipts import sanitize_route_metadata
 
 def create_activity_router(
     *, auth: AdminAuth, admin_path: Path = admin_store.DB_PATH,
-    receipts_path: Path = receipt_store.DB_PATH,
+    receipts_path: Path | None = None,
 ) -> APIRouter:
+    """``receipts_path`` defaults to the store's own path, read on each request."""
     router = APIRouter(prefix="/admin/api/activity", tags=["Activity"])
 
     def authorize(request: Request):
@@ -39,6 +40,7 @@ def create_activity_router(
         caller = authorize(request)
         if isinstance(caller, JSONResponse):
             return caller
+        receipts = receipts_path or receipt_store.DB_PATH
         # OWNER_VISIBILITY_STEP3: the owner request log must serve a closed operational projection, not admin receipts.
         users = admin_store.list_users(path=admin_path)
         people = [{"id": row["id"], "label": person_label(row)} for row in users]
@@ -72,9 +74,9 @@ def create_activity_router(
                     "code": "invalid_cursor", "message": "Request cursor is invalid."}})
             clauses.append("(created_at < ? OR (created_at = ? AND request_id < ?))")
             params.extend([timestamp, timestamp, id])
-        if not receipts_path.exists():
+        if not receipts.exists():
             return {"records": [], "next_cursor": None, "people": people, "sources": sources}
-        with sqlite_startup.connect_readonly(receipts_path) as conn:
+        with sqlite_startup.connect_readonly(receipts) as conn:
             rows = conn.execute(
                 "SELECT request_id, created_at FROM receipts WHERE " + " AND ".join(clauses)
                 + " ORDER BY created_at DESC, request_id DESC LIMIT ?", [*params, limit + 1]).fetchall()
@@ -83,12 +85,12 @@ def create_activity_router(
             row = receipt_store.get(
                 id, audience="admin",
                 viewer_person_id=caller.actor_id if caller.actor_kind == "user" else None,
-                path=receipts_path,
+                path=receipts,
             )
             if row is None:
                 continue
             if row.get("route_id"):
-                internal = receipt_store.get(id, audience="internal", path=receipts_path)
+                internal = receipt_store.get(id, audience="internal", path=receipts)
                 if internal is not None:
                     row.update(sanitize_route_metadata(internal.get("metadata"), owner=True))
             records.append({"receipt": row, **receipt_context(
@@ -104,11 +106,12 @@ def create_activity_router(
         caller = authorize(request)
         if isinstance(caller, JSONResponse):
             return caller
+        receipts = receipts_path or receipt_store.DB_PATH
         until = int(time.time()) + 1  # the end is not counted, and an answer of this second should be
         since = until - WINDOW_SECONDS
-        if not receipts_path.exists():
+        if not receipts.exists():
             return {"names": []}
-        with sqlite_startup.connect_readonly(receipts_path) as conn:
+        with sqlite_startup.connect_readonly(receipts) as conn:
             return {"names": backup_model_use(conn, since=since, until=until)}
 
     return router

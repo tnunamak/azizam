@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
@@ -10,7 +11,7 @@ from typing import Any
 from gateway import card_plan, engine_egress, litellm_substrate, service_registry
 from gateway.arbitration.store import ArbitrationStore, default_path
 from gateway.card_memory import CardMemory
-from gateway.card_rules import DEFAULT_JOB_WAIT_S, DEFAULT_WAIT_S, CardRules
+from gateway.card_rules import DEFAULT_JOB_WAIT_S, DEFAULT_WAIT_S, RELEASE_TIMEOUT_S, CardRules
 from gateway.engine_contract_view import residency_config
 from gateway.engine_protocol import reviewed
 
@@ -49,6 +50,15 @@ class CardHost:
             return
         self._services, self._graph = services, graph
         self.rules.install(plan)
+
+    async def release_service(self, service_id: str) -> bool:
+        """Ask the engine of a service for its card memory. False when it stands on no known card or cannot give it back."""
+        plan = self.rules.plan
+        engine_id = plan.by_service.get(service_id)
+        if engine_id is None or not plan.engines[engine_id].can_unload:
+            return False
+        async with asyncio.timeout(RELEASE_TIMEOUT_S):
+            return await self._release(engine_id)
 
     async def _release(self, engine_id: str) -> bool:
         for service_id in self.rules.plan.engines[engine_id].services:
