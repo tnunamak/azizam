@@ -36,10 +36,15 @@ class Activity:
     """Whether a request is running. Stopping is decided under the same lock, so no request starts on a stopping server."""
 
     def __init__(self) -> None:
-        self._lock = threading.Lock()
+        self._lock = threading.Condition()
         self._active = 0
         self._last = time.monotonic()
         self.stopping = False
+
+    def ready(self) -> None:
+        """The idle time counts from here, not from the start of a server that may take a while to load."""
+        with self._lock:
+            self._last = time.monotonic()
 
     def begin(self) -> bool:
         with self._lock:
@@ -52,6 +57,7 @@ class Activity:
         with self._lock:
             self._active -= 1
             self._last = time.monotonic()
+            self._lock.notify_all()
 
     def stop_if_free(self, idle_s: float = 0.0) -> bool:
         """Begin to stop when no request runs and none has for ``idle_s``. True only for the caller that began it."""
@@ -60,6 +66,10 @@ class Activity:
                 return False
             self.stopping = True
             return True
+
+    def wait_until_free(self, timeout_s: float) -> bool:
+        with self._lock:
+            return self._lock.wait_for(lambda: not self._active, timeout_s)
 
     def stop_now(self) -> None:
         with self._lock:
@@ -233,6 +243,8 @@ def main(argv: list[str] | None = None) -> int:
         FrontHandler.llama_process = child
         server = base.DecisionThreadingHTTPServer(("127.0.0.1", args.port), FrontHandler)
 
+        activity.ready()
+
         def watch_child() -> None:
             child.wait()
             if not activity.stopping:  # whoever began to stop also ends the front, after its answer
@@ -254,6 +266,8 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         if child is not None:
             end_child(child)
+            # A request that ran on the server now fails at once. Its caller gets that answer before this process ends.
+            activity.wait_until_free(5)
 
 
 if __name__ == "__main__":

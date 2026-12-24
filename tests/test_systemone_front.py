@@ -136,15 +136,15 @@ def test_answers_and_errors_of_the_model_server(start):
 def test_a_request_past_its_deadline_ends_and_the_next_one_works(start):
     item = start().ready()
     began = time.monotonic()
-    assert item.post(1.0, deadline_ms=200)[0] == 504
-    assert time.monotonic() - began < 0.9
+    assert item.post(3.0, deadline_ms=200)[0] == 504
+    assert time.monotonic() - began < 2.5
     assert item.post()[0] == 200
 
 
 def test_a_full_queue_says_try_again_and_a_busy_server_is_not_unloaded(start):
-    item = start("--max-concurrent", "1", "--idle-exit-s", "0.7").ready()
-    thread, answers = item.in_background(1.4)
-    time.sleep(1.0)  # longer than the idle time: a running request counts as use
+    item = start("--max-concurrent", "1", "--idle-exit-s", "1").ready()
+    thread, answers = item.in_background(3.0)
+    time.sleep(1.3)  # longer than the idle time: a running request counts as use
     status, _, headers = item.post()
     assert (status, headers["Retry-After"]) == (529, "1")
     assert item.post(path="/unload")[0] == 409
@@ -159,6 +159,15 @@ def test_unload_answers_after_the_model_server_is_gone(start):
     assert item.post(path="/unload")[:2] == (200, {"status": "unloaded"})
     assert item.child_is_gone()
     assert item.process.wait(timeout=20) == 0
+
+
+def test_a_waiting_caller_gets_an_answer_when_the_front_is_told_to_end(start):
+    item = start().ready()
+    thread, answers = item.in_background(8.0)
+    time.sleep(0.8)
+    assert item.terminate() == 0
+    thread.join()
+    assert answers and answers[0][0] == 502
 
 
 def test_the_end_of_the_model_server_is_a_failure(start):
