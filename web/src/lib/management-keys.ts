@@ -1,7 +1,19 @@
 import { ApiError } from "@/lib/api";
 
+export type KeyAccess = "manage" | "read" | "apps";
+
+type AccessChoice = {
+  value: KeyAccess;
+  label: string;
+  line: string;
+  /** Only the owner can make this kind. */
+  ownerOnly?: boolean;
+  /** What the person should know before they make it, when one line does not say it. */
+  details?: { can: string[]; cannot: string[] };
+};
+
 /** The words for a management key's access level. */
-export const ACCESS_CHOICES = [
+export const ACCESS_CHOICES: readonly AccessChoice[] = [
   {
     value: "manage",
     label: "Manage",
@@ -12,7 +24,36 @@ export const ACCESS_CHOICES = [
     label: "Read only",
     line: "Can look at things, but can’t change anything.",
   },
-] as const;
+  {
+    value: "apps",
+    label: "Set up new apps",
+    line: "Can make service apps, and manage only the ones it made.",
+    ownerOnly: true,
+    details: {
+      can: [
+        "Make service apps, within your own access plan",
+        "Manage the keys, access plan and trusted addresses of those apps",
+      ],
+      cannot: [
+        "See your Library, chats, people, settings or other apps",
+        "Change an app or access plan it didn’t make",
+        "Make another management key",
+      ],
+    },
+  },
+];
+
+/** The access in a key's scopes; null when it is not a management key. */
+export function accessOf(scopes: readonly string[]): KeyAccess | null {
+  return ACCESS_CHOICES.find((choice) => scopes.includes(choice.value))?.value ?? null;
+}
+
+/** What revoking a key does to other things: the apps a key made have keys of their own. */
+export function revokeEffect(access: string | null): string {
+  return access === "apps"
+    ? "The key stops working right away. The apps it made keep working."
+    : "Anything using this key stops working right away.";
+}
 
 export function accessLabel(access: string | null): string {
   return ACCESS_CHOICES.find((choice) => choice.value === access)?.label ?? "Unknown access";

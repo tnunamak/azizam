@@ -3,6 +3,7 @@ import { cleanup, render, screen, waitFor, within } from "@testing-library/react
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ManagementKeysSection } from "./management-keys-section";
+import { ViewerContext } from "@/components/shell/session";
 import { requestReauth } from "@/lib/reauth";
 import { toast } from "@/lib/toast";
 
@@ -21,7 +22,7 @@ type Key = {
   id: string;
   display_name: string;
   prefix: string;
-  access: "manage" | "read";
+  access: "manage" | "read" | "apps";
   created_at: number;
   expires_at: number | null;
   revoked_at: number | null;
@@ -89,11 +90,13 @@ afterEach(() => {
 });
 
 let lastClient: QueryClient;
-function renderSection() {
+function renderSection(role = "owner") {
   const client = lastClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <ManagementKeysSection />
+      <ViewerContext.Provider value={{ authenticated: true, name: "Ada", email: null, role, admin: role !== "member" }}>
+        <ManagementKeysSection />
+      </ViewerContext.Provider>
     </QueryClientProvider>,
   );
 }
@@ -186,6 +189,38 @@ describe("Management keys on your settings", () => {
     await screen.findByRole("dialog", { name: "Your new key" });
     expect(mintCalls()[0].body).toEqual({ name: "Watcher", access: "read", expires_in_days: 366 });
     expect(screen.getByRole("dialog", { name: "Your new key" })).toHaveTextContent("Read only");
+  });
+
+  it("says what a key for new apps can and can’t do before the owner makes one", async () => {
+    const user = userEvent.setup();
+    mintReplies = [mintedReply({ access: "apps" })];
+    renderSection();
+    const form = await makeKey(user, "Setup agent");
+    expect(within(form).queryByRole("list")).toBeNull();
+    await user.click(within(form).getByRole("radio", { name: /Set up new apps/ }));
+    expect(within(form).getByRole("list", { name: "This key can" })).toHaveTextContent("Make service apps");
+    const cannot = within(form).getByRole("list", { name: "This key can’t" });
+    expect(cannot).toHaveTextContent("See your Library, chats, people, settings or other apps");
+    expect(cannot).toHaveTextContent("Make another management key");
+    await user.click(within(form).getByRole("button", { name: "Make key" }));
+    expect(await screen.findByRole("dialog", { name: "Your new key" })).toHaveTextContent("Set up new apps");
+    expect(mintCalls()[0].body).toEqual({ name: "Setup agent", access: "apps", expires_in_days: 90 });
+  });
+
+  it("offers a key for new apps to the owner only", async () => {
+    const user = userEvent.setup();
+    renderSection("member");
+    const form = await makeKey(user, "Setup agent");
+    expect(within(form).getAllByRole("radio")).toHaveLength(2);
+    expect(within(form).queryByRole("radio", { name: /Set up new apps/ })).toBeNull();
+  });
+
+  it("says that the apps keep working when a key that made them is revoked", async () => {
+    keys = [{ ...buildAgent, access: "apps" }];
+    const user = userEvent.setup();
+    renderSection();
+    await user.click(await screen.findByRole("button", { name: "Revoke Build agent" }));
+    expect(await screen.findByRole("dialog")).toHaveTextContent("The apps it made keep working.");
   });
 
   it("asks the person to confirm it is them when the sign-in is old, then makes the key", async () => {

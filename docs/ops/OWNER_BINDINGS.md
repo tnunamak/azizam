@@ -25,6 +25,8 @@ on and off.
   with `POST /me/api/apps/{app_id}/trusted-addresses`.
 - The admin routes `POST /admin/api/apps/{app_id}/keys` and
   `POST /admin/api/apps/{app_id}/trusted-addresses` accept the same person.
+- A management key acts as its person, so it does the same. A setup key adds a key or an
+  address only to an App that it made (`docs/ops/HEADLESS_ACCESS.md`).
 - Any other caller gets `403 not_your_app` on an admin route. On a `/me` route, an
   App that is not the person's gets `404 app_not_found`, the same answer as for
   minting a key. A key or address on such an App gets the same `404` as one that does

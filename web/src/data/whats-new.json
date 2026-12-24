@@ -2,6 +2,11 @@
   "entries": [
     {
       "date": "2026-12-24",
+      "title": "Let an agent set up a new app, and nothing more",
+      "detail": "The owner can now make a management key that only sets up new apps: choose Set up new apps under Management keys on the Account page. An agent with that key makes an app, its access plan and its key, without anyone clicking. It can’t see your Library, chats, people or settings, or change anything it didn’t make. Revoke the key at any time: the apps it made keep working."
+    },
+    {
+      "date": "2026-12-24",
       "title": "Clearer words while a video is made in chat",
       "detail": "When you ask a chat app to turn a photo into a video, the assistant is now asked to say that it is being made before you have to wait. If making the video goes wrong, it is asked to stop soon, tell you, and not swap your photo for a written description."
     },
