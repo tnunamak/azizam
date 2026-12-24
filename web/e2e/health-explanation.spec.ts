@@ -75,6 +75,11 @@ test("health popover explains a measured outage and links to Status", async ({
     explanation.getByRole("link", { name: "See why" }),
   ).toHaveAttribute("href", "/status/");
   await page.keyboard.press("Escape");
+  // The closing popover gives focus back to its button; wait for that, or it takes focus from the link below.
+  await expect(explanation).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Gateway status: Needs attention" }),
+  ).toBeFocused();
   // Off-page owner alerts hand keyboard focus to the affected section. The
   // target page already shows those diagnostics and must not repeat the banner.
   const banner = page.getByRole("status").filter({
