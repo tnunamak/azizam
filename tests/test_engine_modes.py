@@ -254,6 +254,21 @@ def test_a_stop_that_waited_is_dropped_when_the_owner_went_back_to_normal(engine
     assert engines.stops == []
 
 
+def test_nothing_is_stopped_while_the_mode_cannot_be_read(engines, monkeypatch):
+    keeper = engines.keeper()
+    real = config_fold.engine_modes
+
+    def broken(_path):
+        raise OSError("busy")
+    engines.before_stop = lambda: monkeypatch.setattr(config_fold, "engine_modes", broken)
+    look(keeper, 2)
+    assert engines.stops == []
+    monkeypatch.setattr(config_fold, "engine_modes", real)
+    engines.before_stop = lambda: None
+    look(keeper, 2)
+    assert sorted(engines.stops) == ["one", "two"]
+
+
 def test_an_engine_that_is_already_out_of_use_or_gone_is_left_alone(engines):
     engines.marks["one"] = {"state": "disabled"}
     del engines.names["two"]

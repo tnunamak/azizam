@@ -203,11 +203,12 @@ class TransitionUnavailable(HTTPException):
 
 
 class EngineKeptOff(TransitionUnavailable):
-    """The owner keeps this engine out of use, so it is not started. ``message`` is what the caller is told."""
+    """The owner keeps this engine out of use, so it is not started. ``message`` is what the caller is told, and
+    ``code`` the reason code of the owner's mark (for now, or for good)."""
 
-    def __init__(self, service: str, *, message: str, retry_after_s: int) -> None:
+    def __init__(self, service: str, *, message: str, retry_after_s: int, code: str) -> None:
         super().__init__(service, reason="kept_off", retry_after_s=retry_after_s, service=service)
-        self.message = message
+        self.message, self.code = message, code
 
 
 # The leases the current task minted. A tuple, replaced at each mint, so a task spawned later

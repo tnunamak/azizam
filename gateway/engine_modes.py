@@ -256,7 +256,11 @@ class ModeKeeper:
                 _set(row, STILL_RUNNING, why=why)
 
     def _still_kept_off(self, engine: str) -> bool:
-        running = self._current.get()
+        """Read anew: a refusal may rest on what was read last, a stop may not. Unreadable is no; the next look asks again."""
+        try:
+            running = self._current.read()
+        except Exception:  # noqa: BLE001 - not known to be wanted
+            return False
         return running is not None and running.run_id == self._run_id and engine in running.engines
 
     async def _watch(self, engine: str, row: dict[str, Any]) -> None:

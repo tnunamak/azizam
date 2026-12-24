@@ -148,6 +148,33 @@ def test_every_start_of_an_on_demand_engine_is_refused(voice_engine, all_off):
     assert all_off == []
 
 
+@pytest.mark.parametrize("state,code", [("disabled", "service_disabled"), ("draining", "service_maintenance")])
+def test_an_owners_own_mark_is_refused_with_its_own_reason_and_no_private_note(voice_engine, all_off, monkeypatch, state, code):
+    monkeypatch.setattr(proxy, "CURRENT_MODE", SimpleNamespace(read=lambda: None, get=lambda: None))
+    monkeypatch.setattr(proxy.ADMIN_STORE, "operator_overrides", lambda: {
+        "service_availability": {"voice-box": {"state": state, "reason": "a private note"}}})
+    refused = asyncio.run(proxy._ensure_speech_service_ready("voice-box", label="Speech"))
+    error = json.loads(bytes(refused.body))["error"]
+    assert (error["reason"], error["message"]) == (code, proxy.availability_reasons.REASONS[code])
+    assert proxy._kept_off_sentence(refused) == error["message"] and all_off == []
+
+
+def test_status_drops_a_mode_that_ended_even_when_the_receipts_cannot_be_read(monkeypatch):
+    held = {"voice-box": {"operator_hold": {"state": "maintenance"}, "up": True}}
+
+    async def cached_status(_config):
+        return {"_availability_evidence": held}
+
+    def unreadable(*_a, **_kw):
+        raise OSError("busy")
+    monkeypatch.setattr(proxy.status_endpoint, "get_cached_status", cached_status)
+    monkeypatch.setattr(proxy, "evidence_with_current_receipts", unreadable)
+    monkeypatch.setattr(proxy, "CURRENT_MODE", SimpleNamespace(read=lambda: None, get=lambda: None))
+    monkeypatch.setattr(proxy.ADMIN_STORE, "operator_overrides", lambda: {})
+    payload = asyncio.run(proxy._status_payload_with_availability())
+    assert payload["_availability_evidence"] == {"voice-box": {"up": True}}
+
+
 def test_no_path_can_start_an_engine_that_is_out_of_use(monkeypatch):
     from gateway import lifecycle_drivers
     monkeypatch.setitem(proxy.config, "backends", {**proxy.config["backends"], "voice-box": {

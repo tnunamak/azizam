@@ -2598,10 +2598,11 @@ async def _require_in_use(service_id: str) -> None:
     if engine_work.was_allowed(service_id):
         return
     mark = (await asyncio.to_thread(_operator_service_availability_overrides)).get(service_id)
-    if engine_modes.already_held(mark):
+    code = availability_reasons.override_reason(mark)
+    if code is not None:
         raise EngineKeptOff(
-            service_id, message=availability_reasons.public_sentence(mark) or availability_reasons.REASONS["service_maintenance"],
-            retry_after_s=availability_reasons.override_retry_after_s(mark))
+            service_id, message=availability_reasons.public_sentence(mark) or availability_reasons.REASONS[code],
+            retry_after_s=availability_reasons.override_retry_after_s(mark), code=code)
     engine_work.allowed(service_id)
 
 
@@ -2655,7 +2656,7 @@ def _transition_unavailable_response(refused: TransitionUnavailable) -> Response
     if isinstance(refused, EngineKeptOff):
         response = openai_error_response(
             refused.message, status_code=503, error_type="service_unavailable", code="backend_unavailable",
-            reason="service_maintenance",
+            reason=refused.code,
         )
     elif refused.reason in _TRANSITION_UNSUPPORTED_REASONS:
         response = openai_error_response(
@@ -5201,7 +5202,7 @@ def _kept_off_sentence(response: Response) -> str | None:
     """The sentence of a readiness refusal the owner's choice caused, for a caller with its own error shape."""
     try:
         error = json.loads(bytes(response.body))["error"]
-        return str(error["message"]) if error.get("reason") == "service_maintenance" else None
+        return str(error["message"]) if error.get("reason") in availability_reasons.OVERRIDE_REASONS.values() else None
     except (ValueError, KeyError, TypeError):
         return None
 
@@ -16583,12 +16584,11 @@ async def _status_payload_with_availability() -> Mapping[str, Any]:
         return await asyncio.to_thread(_with_mode_holds, payload)
     # The snapshot is rebuilt on a timer; requests finished since then are merged in, as the capability list does.
     try:
-        current = await asyncio.to_thread(lambda: with_holds(
-            evidence_with_current_receipts(cached, receipt_store_path=receipt_store.DB_PATH), _mode_holds()))
+        current = await asyncio.to_thread(evidence_with_current_receipts, cached, receipt_store_path=receipt_store.DB_PATH)
     except Exception as exc:  # noqa: BLE001
         print(f"[proxy] status receipt overlay skipped: {type(exc).__name__}", flush=True)
-        return payload
-    return {**payload, "_availability_evidence": current}
+        current = cached
+    return {**payload, "_availability_evidence": await asyncio.to_thread(lambda: with_holds(current, _mode_holds()))}
 
 
 def _with_mode_holds(payload: Mapping[str, Any]) -> Mapping[str, Any]:
