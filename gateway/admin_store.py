@@ -219,7 +219,8 @@ CREATE TABLE IF NOT EXISTS credentials (
 CREATE INDEX IF NOT EXISTS credentials_subject ON credentials(subject_kind, subject_id);
 CREATE INDEX IF NOT EXISTS credentials_app ON credentials(app_id);
 CREATE INDEX IF NOT EXISTS credentials_active ON credentials(revoked_at);
--- The Apps and access plans a setup key made, and so may manage (gateway/management_keys.py).
+-- The Apps and access plans a setup key made, and so may manage (gateway/management_keys.py). Any change to one
+-- drops its row (the setup_key_* triggers below), and only the key's own change writes the row again.
 CREATE TABLE IF NOT EXISTS setup_key_objects (
   object_id TEXT PRIMARY KEY,
   credential_id TEXT NOT NULL,
@@ -501,6 +502,21 @@ BEFORE DELETE ON access_plans
 WHEN EXISTS (SELECT 1 FROM apps WHERE access_plan = OLD.id)
 BEGIN
   SELECT RAISE(ABORT, 'access plan is assigned');
+END;
+CREATE TRIGGER IF NOT EXISTS setup_key_app_changed
+AFTER UPDATE ON apps
+BEGIN
+  DELETE FROM setup_key_objects WHERE object_id = OLD.id;
+END;
+CREATE TRIGGER IF NOT EXISTS setup_key_plan_changed
+AFTER UPDATE ON access_plans
+BEGIN
+  DELETE FROM setup_key_objects WHERE object_id = OLD.id;
+END;
+CREATE TRIGGER IF NOT EXISTS setup_key_plan_deleted
+AFTER DELETE ON access_plans
+BEGIN
+  DELETE FROM setup_key_objects WHERE object_id = OLD.id;
 END;
 """
 
@@ -1933,14 +1949,13 @@ def update_access_plan(
             management_keys.require_plan(conn, key, plan_id)
             management_keys.require_plan_held_only_by_own_apps(conn, key, plan_id)
             management_keys.require_within_person(conn, key, plan)
-            if key is None:
-                management_keys.release(conn, plan_id)
             cur = conn.execute(
                 "UPDATE access_plans SET name = ?, plan_json = ?, updated_at = ? WHERE id = ?",
                 (name, payload, ts, plan_id),
             )
             if cur.rowcount == 0:
                 return None
+            management_keys.record_made(conn, key, plan_id)
             conn.commit()
             row = conn.execute("SELECT * FROM access_plans WHERE id = ?", (plan_id,)).fetchone()
     except sqlite3.IntegrityError as exc:
@@ -2018,7 +2033,6 @@ def delete_access_plan(plan_id: str, *, path: Path = DB_PATH) -> dict[str, Any] 
         )
         conn.execute("UPDATE apps SET access_plan = NULL WHERE access_plan = ?", (plan_id,))
         conn.execute("DELETE FROM signin_rule_plans WHERE plan_id = ?", (plan_id,))
-        management_keys.release(conn, plan_id)
         conn.execute("DELETE FROM access_plans WHERE id = ?", (plan_id,))
         conn.commit()
     return _plan_row_to_dict(row)
@@ -2567,14 +2581,13 @@ def update_app(
         if name is not None:
             _check_new_app_name(conn, current, name)
         if access_plan is not None:
-            # From a plan it made, too: a person who put the App on another plan has the last word.
-            management_keys.require_plan(conn, key, str(current["access_plan"]))
             management_keys.require_plan(conn, key, access_plan)
             _check_app_assignment(conn, access_plan)
         conn.execute(
             f"UPDATE apps SET {', '.join(assignments)} WHERE id = ?",
             params,
         )
+        management_keys.record_made(conn, key, app_id)
         if audit is not None:
             _audit_in_write(conn, audit, target_kind="app", target_id=app_id, metadata={
                 **({"name": name, "previous_name": current["name"]} if name is not None else {}),

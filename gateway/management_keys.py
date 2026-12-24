@@ -12,6 +12,9 @@ so a key's access level is applied before any handler runs.
 A setup key's reach is a record, not a guess: ``setup_key_objects`` names the key that made each App and plan. A
 listed route that names an App, a plan or a key is answered as "not found" for anything outside that reach. Every
 write checks the same again inside its own transaction (``require_*``), like ``session_guard`` for a sign-in.
+
+The database drops the record on any change to the App or plan (the ``setup_key_*`` triggers in ``admin_store``), and
+only the key's own change writes it again. So whatever a person changes, by any path, leaves the key's reach for good.
 """
 from __future__ import annotations
 
@@ -120,23 +123,18 @@ def require_live(conn: sqlite3.Connection, key: SetupKey | None, *, now: float |
 
 
 def made_by(conn: sqlite3.Connection, key: SetupKey) -> frozenset[str]:
-    """The ids of the Apps and access plans in the key's reach. An App that a person turned off, or handed to
-    someone else, has left it."""
+    """The ids of the Apps and access plans in the key's reach. An App counts only while its plan does too: a key or
+    an address added to an App gives what its plan gives, and that must be something this key gave it."""
     return frozenset(str(row[0]) for row in conn.execute(
         "SELECT o.object_id FROM setup_key_objects o LEFT JOIN apps a ON a.id = o.object_id "
-        "LEFT JOIN access_plans p ON p.id = o.object_id WHERE o.credential_id = ? AND (p.id IS NOT NULL "
-        "OR (a.kind = 'service' AND a.owner_user_id = ? AND a.disabled_at IS NULL))",
-        (key.credential_id, key.person_id)))
+        "WHERE o.credential_id = :key AND (a.id IS NULL OR a.access_plan IN "
+        "(SELECT object_id FROM setup_key_objects WHERE credential_id = :key))", {"key": key.credential_id}))
 
 
 def record_made(conn: sqlite3.Connection, key: SetupKey | None, object_id: str) -> None:
+    """Call this after the key made the App or plan, and after each change it makes: the change dropped the record."""
     if key is not None:
         conn.execute("INSERT INTO setup_key_objects(object_id, credential_id) VALUES (?, ?)", (object_id, key.credential_id))
-
-
-def release(conn: sqlite3.Connection, object_id: str) -> None:
-    """A person took this plan over (changed or deleted it): no setup key may change it from here on."""
-    conn.execute("DELETE FROM setup_key_objects WHERE object_id = ?", (object_id,))
 
 
 def require_app(conn: sqlite3.Connection, key: SetupKey | None, app_id: str) -> None:
@@ -175,9 +173,9 @@ def require_plan_held_only_by_own_apps(conn: sqlite3.Connection, key: SetupKey |
         "SELECT 1 FROM account_access WHERE plan_id = :plan UNION ALL SELECT 1 FROM account_links WHERE plan_id = :plan "
         "UNION ALL SELECT 1 FROM signin_rule_plans WHERE plan_id = :plan "
         "UNION ALL SELECT 1 FROM operator_settings WHERE instr(value_json, :plan) > 0 "
-        "UNION ALL SELECT 1 FROM apps WHERE access_plan = :plan AND (owner_user_id IS NOT :person OR id NOT IN "
-        "(SELECT object_id FROM setup_key_objects WHERE credential_id = :key)) LIMIT 1",
-        {"plan": plan_id, "key": key.credential_id, "person": key.person_id}).fetchone()
+        "UNION ALL SELECT 1 FROM apps WHERE access_plan = :plan AND id NOT IN "
+        "(SELECT object_id FROM setup_key_objects WHERE credential_id = :key) LIMIT 1",
+        {"plan": plan_id, "key": key.credential_id}).fetchone()
     if held is not None:
         raise KeyRefused("access_plan_shared", "Something other than this key's own apps uses this access plan now, so this "
                                                "key cannot change it. Make a new plan instead.", status_code=409)

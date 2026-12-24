@@ -37,6 +37,7 @@ export const ACCESS_CHOICES: readonly AccessChoice[] = [
       cannot: [
         "See your Library, chats, people, settings or other apps",
         "Change an app or access plan it didn’t make",
+        "Add keys or addresses to an app after you change that app or its access plan",
         "Make another management key",
       ],
     },

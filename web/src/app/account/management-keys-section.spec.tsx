@@ -201,6 +201,7 @@ describe("Management keys on your settings", () => {
     expect(within(form).getByRole("list", { name: "This key can" })).toHaveTextContent("Make service apps");
     const cannot = within(form).getByRole("list", { name: "This key can’t" });
     expect(cannot).toHaveTextContent("See your Library, chats, people, settings or other apps");
+    expect(cannot).toHaveTextContent("Add keys or addresses to an app after you change that app or its access plan");
     expect(cannot).toHaveTextContent("Make another management key");
     await user.click(within(form).getByRole("button", { name: "Make key" }));
     expect(await screen.findByRole("dialog", { name: "Your new key" })).toHaveTextContent("Set up new apps");

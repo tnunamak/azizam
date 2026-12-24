@@ -94,15 +94,19 @@ manage only what it made. The calls and refusals are in `docs/ops/HEADLESS_ACCES
 - **Never wider than its person.** A plan is refused if it allows anything the person's own plan does not. A
   request is held to both plans anyway (`policy.EffectiveAccess`); refusing the plan also stops it from starting
   to work on the day the person's plan grows. Direct engine access is always refused.
-- **A person has the last word.** A plan that a person edits leaves the key's record. A plan that a person, an
-  invitation, a setting or another App uses cannot be changed by the key. An App that is turned off or handed over
-  is out of reach.
+- **A person has the last word.** Any change to an App or plan drops its row in `setup_key_objects`. Database
+  triggers do that (`setup_key_*`), so it holds for every writer; only the key's own change writes the row again, in
+  the same transaction. An App is in reach only while its plan is too. So after a person moves or changes the App, or
+  widens its plan, the key adds no App key and no trusted address there: those give what the plan gives. A plan that
+  a person, an invitation, a setting or another App uses cannot be changed by the key.
 - **The owner only.** Making an access plan is the owner's, so for anyone else this key could do nothing.
 - **No exception for automation keys.** They belong to no person, so they still add no App key.
 
-Known limits. A new setup key does not take over the Apps of an old one. If a person moves an App to a plan of
-their own, the key can still add keys to that App, and those keys have that plan. The key learns that an address
-or a plan name is taken, and which fields of its person's plan are narrower than what it asked for.
+Known limits. A new setup key does not take over the Apps of an old one. An App key belongs to its App, so App keys
+and trusted addresses that the App already has follow a plan that a person widens, also those the setup key made. A
+key cannot revoke App keys of an App that left it; the owner does. The key learns that an address or a plan name is
+taken, and which fields of its person's plan are narrower than what it asked for. It can make any number of Apps; the
+person's spending limits cover them all together. It must be told the model's name.
 
 ## Slices
 

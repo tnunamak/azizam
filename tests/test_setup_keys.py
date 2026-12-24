@@ -425,20 +425,79 @@ def test_a_plan_that_something_else_uses_now_cannot_be_changed(world, holder):
     assert world.state() == before
 
 
-def test_a_plan_or_app_that_a_person_changed_stays_as_they_left_it(world):
-    manage = _management_key(world.path, world.owner)
-    plan_id = world.make_plan()
+def _move_app(world, app_id):
+    admin_store.update_app(app_id, access_plan=world.own_plan["id"], path=world.path)
+
+
+def _move_app_and_back(world, app_id):
+    plan_id = admin_store.get_app(app_id, path=world.path)["access_plan"]
+    _move_app(world, app_id)
+    admin_store.update_app(app_id, access_plan=plan_id, path=world.path)
+
+
+def _rename_app(world, app_id):
+    admin_store.update_app(app_id, name="Renamed by hand", path=world.path)
+
+
+def _turn_app_off_and_on(world, app_id):
+    admin_store.disable_app(app_id, path=world.path)
+    admin_store.enable_app(app_id, path=world.path)
+
+
+def _widen_plan(world, app_id):
+    plan_id = admin_store.get_app(app_id, path=world.path)["access_plan"]
+    admin_store.update_access_plan(plan_id, _plan("Widened by hand", usd_per_day="4"), path=world.path)
+
+
+def _widen_plan_past_the_store(world, app_id):
+    """A writer that knows nothing of setup keys, as adding a connection to a person's plan is one."""
+    with accounts.connection(world.path) as conn:
+        conn.execute("UPDATE access_plans SET plan_json = json_set(plan_json, '$.connections', json('[\"conn-x\"]')) "
+                     "WHERE id = (SELECT access_plan FROM apps WHERE id = ?)", (app_id,))
+        conn.commit()
+
+
+def _hand_over(world, app_id):
+    with accounts.connection(world.path) as conn:
+        member = conn.execute("SELECT id FROM users WHERE id != ?", (world.owner["id"],)).fetchone()[0]
+    admin_store.reassign_service_app(app_id, member, path=world.path)
+
+
+APP_CHANGES = [_move_app, _move_app_and_back, _rename_app, _turn_app_off_and_on, _hand_over]
+PLAN_CHANGES = [_widen_plan, _widen_plan_past_the_store]
+
+
+@pytest.mark.parametrize("change", APP_CHANGES + PLAN_CHANGES)
+def test_an_app_leaves_the_key_when_a_person_changes_it_or_its_plan(world, change):
+    """A new key or address gives what the App's plan gives, so the key may add none once a person chose that."""
+    _person(world.path, "sam@example.test", role=None)
+    plan_id, fresh = world.make_plan(), world.make_plan("Fresh")
     app_id = world.make_app(plan_id)
-    # The owner narrows the plan: it leaves the key's hands, and so does the choice of plan for the App on it.
-    assert world.call("PUT", f"/admin/api/access-plans/{plan_id}", _plan(usd_per_day="0.1"), key=manage).status_code == 200
-    assert _refusal(world.call("PUT", f"/admin/api/access-plans/{plan_id}", _plan())) == (404, "access_plan_not_found")
-    fresh = world.make_plan("Fresh")
-    assert _refusal(world.call("PATCH", f"/admin/api/apps/{app_id}", {"access_plan": fresh})) == (404, "access_plan_not_found")
-    # The owner turns an App off, then on: off is out of reach.
-    assert world.call("DELETE", f"/admin/api/apps/{app_id}", key=manage).status_code == 200
-    assert _refusal(world.call("POST", f"/admin/api/apps/{app_id}/keys", {})) == (404, "app_not_found")
-    assert world.call("POST", f"/admin/api/apps/{app_id}/enable", key=manage).status_code == 200
-    world.make_key(app_id)
+    app = f"/admin/api/apps/{app_id}"
+    # What the key changes itself stays its own.
+    world.ok("PUT", f"/admin/api/access-plans/{plan_id}", _plan(usd_per_day="0.5"))
+    world.ok("PATCH", app, {"access_plan": fresh})
+    world.ok("PATCH", app, {"access_plan": plan_id})
+    credential_id = world.make_key(app_id)["id"]
+    entry = world.ok("POST", f"{app}/trusted-addresses", {"address": "198.51.100.7"})["trusted_address"]["id"]
+
+    change(world, app_id)
+    before = world.state()
+    for method, path, body in (("POST", f"{app}/keys", {"label": "late"}),
+                               ("POST", f"{app}/trusted-addresses", {"address": "198.51.100.8"}),
+                               ("GET", f"{app}/trusted-addresses", None),
+                               ("DELETE", f"{app}/trusted-addresses/{entry}", None),
+                               ("PATCH", app, {"access_plan": fresh})):
+        assert _refusal(world.call(method, path, body)) == (404, "app_not_found"), (method, path)
+    assert _refusal(world.call("DELETE", f"/admin/api/credentials/{credential_id}")) == (404, "credential_not_found")
+    assert world.ok("GET", "/admin/api/apps") == {"apps": []}
+    assert world.ok("GET", "/admin/api/credentials") == {"credentials": []}
+    if change in PLAN_CHANGES:
+        assert _refusal(world.call("PUT", f"/admin/api/access-plans/{plan_id}", _plan())) == (404, "access_plan_not_found")
+        # Nor does a new App get what the person put in the plan.
+        late = {"name": "Late", "kind": "service", "access_plan": plan_id}
+        assert _refusal(world.call("POST", "/admin/api/apps", late)) == (404, "access_plan_not_found")
+    assert world.state() == before
 
 
 # -- between the check and the write ----------------------------------------------------------------
@@ -464,12 +523,6 @@ def _demote_person(world, app_id):
         admin_store.revoke_admin_role(row["id"], path=world.path)
 
 
-def _hand_over(world, app_id):
-    with accounts.connection(world.path) as conn:
-        member = conn.execute("SELECT id FROM users WHERE id != ?", (world.owner["id"],)).fetchone()[0]
-    admin_store.reassign_service_app(app_id, member, path=world.path)
-
-
 @contextmanager
 def _restored(world):
     """Put the database back afterwards, so that each case starts from the same one."""
@@ -479,9 +532,12 @@ def _restored(world):
         copy.backup(live)
 
 
-@pytest.mark.parametrize("change", [_end_key, _expire_key, _disable_person, _demote_person, _hand_over])
+KEY_CHANGES = [_end_key, _expire_key, _disable_person, _demote_person]
+
+
+@pytest.mark.parametrize("change", KEY_CHANGES + APP_CHANGES + PLAN_CHANGES)
 def test_a_write_checks_the_key_again_in_its_own_transaction(world, monkeypatch, change):
-    """The request passed every check, and then the key, its person or the App changed before the write."""
+    """The request passed every check, and then the key, its person, the App or its plan changed before the write."""
     _person(world.path, "sam@example.test", role=None)
     plan_id = world.make_plan()
     second = world.make_plan("Second plan")
@@ -513,12 +569,16 @@ def test_a_write_checks_the_key_again_in_its_own_transaction(world, monkeypatch,
         return answer
 
     monkeypatch.setattr(management_keys, "authorize", then_changed)
-    cases = on_the_app if change is _hand_over else {**on_the_app, **anywhere}
+    cases = on_the_app if change in APP_CHANGES else {**on_the_app, **anywhere}
+    if change in PLAN_CHANGES:  # a plan of its own that nobody changed is still the key's to make
+        del cases[("POST", "/admin/api/access-plans")]
     for route, (path, body) in cases.items():
         with _restored(world):
             answer = world.call(route[0], path, body)
             if change is _hand_over:  # an App key and an address are also the accountable person's alone (not_your_app)
                 assert answer.status_code in (403, 404), (route, answer.text)
+            elif change not in KEY_CHANGES:
+                assert answer.status_code == 404, (route, answer.text)
             else:
                 assert _refusal(answer) == (401, "management_key_ended"), (route, answer.text)
             assert world.state() == after["state"], route

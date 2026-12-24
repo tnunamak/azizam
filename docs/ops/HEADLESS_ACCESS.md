@@ -84,11 +84,19 @@ What a refusal means:
 | --- | --- |
 | `403 setup_key_only` | A setup key cannot make this call, or sent a field it may not change |
 | `403 wider_than_your_plan` | The plan allows more than the owner's own plan, or allows direct engine access. The message names the fields to narrow |
-| `404 app_not_found`, `access_plan_not_found`, `credential_not_found` | It does not exist, or this key did not make it. A plan that a person has edited, and an app that is turned off or handed to someone else, count as not made by this key |
+| `404 app_not_found`, `access_plan_not_found`, `credential_not_found` | It does not exist, this key did not make it, or someone else has changed it since (below) |
 | `409 access_plan_shared` | A person, an invitation, a sign-in rule or another app uses this plan now. Make a new plan |
 | `409 address_in_use` | Another app already trusts this address |
 | `403 cannot_start_model`, on the app's own request | The model is not running, and the plan has `"can_load_models": false`. Set it to `true` in the plan, if the owner's own plan allows that, or wait until the model runs |
 | `401 management_key_ended` | The key was revoked or expired, or its person stopped being the owner |
+
+When anyone else changes an app, the app leaves the key for good: a new name, another plan
+(even if it is moved back), other request history settings, another person, or turned off. When
+anyone else changes a plan that the key made, the plan and every app on it leave the key too.
+The key can then add no app key or trusted address to that app, change nothing on it, and no longer
+sees it or revokes its keys. The owner does that under Apps & keys, or with a management key.
+The app keeps working. App keys and trusted addresses that the app already has get whatever its plan
+now allows, also those the setup key made. If the agent must not have that, revoke them first.
 
 Only the owner can make a setup key, because only the owner makes access plans. It lasts 1 to 366 days, like
 any management key. Revoking it ends its power at once; the apps it made, and their keys, keep working. A new
