@@ -1125,12 +1125,20 @@ test("A click on Remove on the very spot of the tile click, at once, is the tail
   const tile = page.getByRole("dialog").getByRole("button", { name: "A short spoken note", exact: true });
   const box = (await tile.boundingBox())!;
   const spot = { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) };
-  // The second click of a double-click: a mouse click (detail 2) at the tile's spot, delivered the instant the Remove
-  // control exists, which is inside the window however slow the machine.
+  // The second click of a double-click: a mouse click (detail 2) at the tile's spot, once the Remove control exists. The
+  // page's clock says 100 ms after the tile click while it is handled, however long this machine took to show the control.
   const stray = page.evaluate(async ({ x, y }) => {
+    let tileClickedAt = 0;
+    document.addEventListener("click", () => { tileClickedAt = performance.now(); }, { capture: true, once: true });
     const find = () => document.querySelector<HTMLElement>('button[aria-label="Remove A short spoken note"]');
     while (!find()) await new Promise((resolve) => requestAnimationFrame(resolve));
-    find()!.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 2, clientX: x, clientY: y }));
+    const now = performance.now;
+    performance.now = () => tileClickedAt + 100;
+    try {
+      find()!.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 2, clientX: x, clientY: y }));
+    } finally {
+      performance.now = now;
+    }
     return true;
   }, spot);
   await page.mouse.click(spot.x, spot.y);

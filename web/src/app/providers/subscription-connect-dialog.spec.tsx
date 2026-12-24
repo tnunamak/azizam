@@ -283,7 +283,7 @@ it("moves focus to the code field on the paste step", async () => {
   renderDialog({ kind: claude });
   fireEvent.click(screen.getByRole("button", { name: /Open Claude sign-in/ }));
   const field = await screen.findByLabelText(/Code from Claude/);
-  expect(field).toHaveFocus();
+  await waitFor(() => expect(field).toHaveFocus());
 });
 
 const failedRunner: ConnectionStatus["runner"] = {
