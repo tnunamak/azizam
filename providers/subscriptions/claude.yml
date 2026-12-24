@@ -72,6 +72,9 @@ runner:
   # request experimental. While the answer has no numbers, the last reading stays.
   usage_read:
     request: {subtype: get_usage, skip_behaviors: true}
+    # Added to runner.env for this one question. The binary counts reading the plan's numbers as nonessential traffic and
+    # then answers without them (seen with 2.1.358), so the switch is off here; what else it covered stays off by name.
+    env: {CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "", DISABLE_TELEMETRY: "1", DISABLE_ERROR_REPORTING: "1"}
     # Asked only while the owner looks at the plan, and never sooner than this after the last time.
     every_seconds: 300
     at: [rate_limits]
