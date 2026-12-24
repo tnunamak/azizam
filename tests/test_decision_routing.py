@@ -505,7 +505,7 @@ def test_configured_decision_timeout_still_bounds_startup(monkeypatch, timeout):
     # deadline can fire before it starts, and then there is nothing to cancel).
     assert finished == [], "the startup call ran to its end: nothing bounded it"
     assert result.status_code == 529
-    assert result.fallback_reasons == ("large:deadline_exceeded",)
+    assert result.fallback_reasons[-1].endswith(":deadline_exceeded")
     assert elapsed < 10, "dispatch waited for the 30 s startup call instead of the deadline"
     assert cancelled == started, "a startup call that began was cancelled by the deadline"
 
@@ -525,8 +525,30 @@ def test_explicit_timeout_bounds_lifecycle_and_fallback_budget(monkeypatch):
     rt = runtime(cfg=cfg, ensure=ensure)
     result = asyncio.run(rt.dispatch(None, LOCAL, {**BODY, "model": "decide-quality"}, "r"))
     assert result.status_code == 529
-    assert result.fallback_reasons == ("large:deadline_exceeded",)
-    ensure.assert_awaited_once_with("large")
+    assert result.fallback_reasons[-1].endswith(":deadline_exceeded")
+    assert ensure.await_args_list[0].args == ("large",)
+
+
+def test_an_engine_that_does_not_start_leaves_time_for_its_backup():
+    cfg = config()
+    cfg["backends"]["large"]["timeout"] = 2
+    cancelled = []
+
+    async def ensure(service):
+        if service == "large":
+            try:
+                await asyncio.sleep(30)  # it never starts in time
+            except asyncio.CancelledError:
+                cancelled.append(service)
+                raise
+
+    real = httpx.AsyncClient
+    answer = {"model": "small-v1", "answers": {"q": {"type": "noul", "noul": .9}}, "usage": {"input_tokens": 1, "output_tokens": 0}}
+    with patch("gateway.decision_routing.httpx.AsyncClient", lambda **kw: real(transport=httpx.MockTransport(lambda req: httpx.Response(200, json=answer)))):
+        result = asyncio.run(runtime(cfg=cfg, ensure=ensure).dispatch(None, LOCAL, {**BODY, "model": "decide-quality"}, "r"))
+    assert (result.status_code, result.backend) == (200, "small")
+    assert result.fallback_reasons == ("large:unavailable",)
+    assert cancelled == ["large"]
 
 
 def test_engine_deadline_response_is_retryable_and_preserves_reason():

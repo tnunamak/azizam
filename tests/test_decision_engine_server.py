@@ -10,6 +10,7 @@ import time
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from http.server import ThreadingHTTPServer
 from types import ModuleType, SimpleNamespace
 
@@ -412,6 +413,7 @@ def test_handler_reports_scoring_failure_and_reuses_both_slots(monkeypatch, fail
         placement="synthetic",
         residency="synthetic",
     )
+    handler._answer = partial(server.Handler._answer, handler)
 
     server.Handler.do_POST(handler)
 
