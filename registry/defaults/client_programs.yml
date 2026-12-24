@@ -1,5 +1,7 @@
 # Release defaults of the client programs section: the programs a receipt can name. A request is named after the
 # first row whose text its User-Agent contains; the User-Agent itself is never kept. An owner adds a row of their own.
+# `turn_header` is the header in which a chat program names the answer it is writing. With it, the gateway ends an
+# assistant's repeats of a tool call that keeps failing inside that one answer; a new message always runs.
 programs:
   sillytavern:
     label: SillyTavern
@@ -7,3 +9,4 @@ programs:
   open_webui:
     label: Open WebUI
     user_agent: [open-webui, open webui, openwebui]
+    turn_header: X-OpenWebUI-Message-Id

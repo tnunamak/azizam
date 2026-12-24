@@ -17,7 +17,7 @@ Features:
 
 from gateway.capability_ids import INNER_HOP_ADMISSION, INNER_HOP_ENDPOINTS, INTENT_CAPABILITIES, inner_hop_endpoints_for
 from gateway.service_priority import service_priority
-from gateway import caller_watch, card_host, card_jobs, card_rules, job_retry_hint, job_wake, gpu_admission, engine_egress, engine_inventory, engine_record_defaults, status_words, workflow_prompts, memory_failure_words
+from gateway import caller_watch, card_host, card_jobs, card_rules, job_retry_hint, job_wake, gpu_admission, engine_egress, engine_inventory, engine_record_defaults, engine_unavailable, status_words, workflow_prompts, memory_failure_words
 from gateway.image_size import SIZE_REFUSAL, read_size
 
 _GRAPH_WORDS = status_words.words("images")
@@ -9221,7 +9221,8 @@ def _graph_failure_response(error: Exception, capability: str) -> Response | Non
         )
     if kind == "unreachable" or isinstance(error, httpx.ConnectError):
         return Response(
-            content=json.dumps({"error": {"message": adapter.unavailable_message(_graph_connection(capability=capability, probe=True)), "type": "api_error"}}),
+            content=json.dumps({"error": {"message": adapter.unavailable_message(_graph_connection(capability=capability, probe=True)),
+                                          "type": "api_error", "code": engine_unavailable.CODE}}),
             status_code=502,
             media_type="application/json",
         )
@@ -10835,10 +10836,7 @@ async def proxy_graph_image_edit_request(
             print(f"[proxy] Uploaded image: {uploaded_filename}", flush=True)
 
             try:
-                from PIL import Image
-                import io
-                img = Image.open(io.BytesIO(image_content))
-                img_width, img_height = img.size
+                img_width, img_height = media_metadata.seen_size(image_content)
                 print(f"[proxy] Detected image size: {img_width}x{img_height}", flush=True)
             except Exception as e:
                 print(f"[proxy] Could not detect image size: {log_scrub.describe_error(e)}, using default 1024x1024", flush=True)
@@ -17658,7 +17656,9 @@ def _mcp_catalog() -> list[dict[str, Any]]:
     records = SnapshotRegistry(GATEWAY_REGISTRY_PROVIDER.current(), published_only=True).records()
     by_id = {record.id: record for record in records}
     entries = workflow_catalog(records, _gateway_aliases_provider())
-    return [{**entry, "inputs": advertised_inputs_schema(by_id[entry["id"]])} for entry in entries]
+    # ``engines`` is for the adapter alone (which work shares an engine); no tool shows it.
+    return [{**entry, "inputs": advertised_inputs_schema(by_id[entry["id"]]), "engines": by_id[entry["id"]].supported_backends}
+            for entry in entries]
 
 
 async def _mcp_availability(request: Request, workflow_ids: list[str]) -> dict[str, dict[str, Any]]:
@@ -17840,6 +17840,12 @@ def _mcp_problem_caller(auth: Any) -> problem_reports.Caller:
         person_id=getattr(identity, "person_id", None) or getattr(identity, "accountable_person_id", None))
 
 
+def _mcp_turn(request: Request, auth: Any) -> str | None:
+    """One answer of one caller's chat, when the client names it (``gateway/failed_turns.py``)."""
+    turn = request_source.turn_id(request.headers)
+    return f"{_mcp_problem_caller(auth).key}\n{turn}" if turn else None
+
+
 async def _mcp_problem_report(request: Request, auth: Any, args: Mapping[str, Any]) -> dict[str, Any]:
     from gateway.workflow_call import CallError
     try:
@@ -17889,6 +17895,7 @@ def _mount_mcp(app: FastAPI) -> None:
             retention_visible=lambda _request, auth: isinstance(auth, AuthContext) and _retention_ledger_allowed(auth),
             problem_report=_mcp_problem_report,
             note_failure=lambda _request, auth, info: PROBLEM_REPORTS.note_failure(_mcp_problem_caller(auth), info),
+            turn=_mcp_turn,
         ),
         path=MCP_PATH,
     )
@@ -23783,6 +23790,11 @@ def _prepare_image_edit_mask_context(
     )
     if source_error is not None:
         return None, source_error
+    if media_metadata.is_turned(source_image):
+        # The engine turns a phone's photo upright, and the mask is drawn on the upright picture: compare and paste that one.
+        from PIL import ImageOps
+        source_image = ImageOps.exif_transpose(source_image)
+        source_image_content = _image_to_png_bytes(source_image)
 
     mask_image, mask_error = _open_image_for_route(mask_content, param="mask")
     if mask_error is not None:
@@ -30497,9 +30509,7 @@ async def _graph_variant(ctx: workflow_run.RunContext) -> node_graph_runner.Vari
 
 def _picture_size(data: bytes) -> tuple[int, int] | None:
     try:
-        from PIL import Image
-        with Image.open(io.BytesIO(data)) as picture:
-            return picture.size
+        return media_metadata.seen_size(data)
     except Exception:  # noqa: BLE001 - a file that is no picture has no size; the upload check refuses it
         return None
 

@@ -42,7 +42,8 @@ the core cannot do returns an explicit tool error.
 """
 from __future__ import annotations
 
-from gateway import capability_ids, media_fetch, off_loop_spawn, run_tag
+from gateway import capability_ids, engine_unavailable, media_fetch, off_loop_spawn, run_tag
+from gateway.failed_turns import FailedTurns, Failure, Work
 from gateway.media_jobs import ERROR_FIELDS, PHASE_FIELDS, is_terminal
 
 import asyncio
@@ -58,7 +59,7 @@ import subprocess
 import tempfile
 import time
 import warnings
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 
@@ -117,9 +118,18 @@ MAX_WAIT_SECONDS = 120
 AFTER_A_FAILED_JOB = ("The server could not make this, so other settings usually fail too. Try at most one more time "
                       "in total, counting other workflows. Then stop, tell the person it failed and ask what they want "
                       "to do. Never use a written description in place of a picture they gave.")
+AFTER_AN_UNREACHABLE_ENGINE = ("What makes this can't be reached at the moment, so other settings and other workflows of "
+                               "its kind fail too. Do not try again in this answer. Tell the person once that it does "
+                               "not work right now and that they can ask again later.")
+# After the second failure in one answer, and in the answer to a try the gateway did not start.
+STOP_TRYING = ("Do not try this again in this answer, with any settings or workflow: the server will not start it. Tell the "
+               "person once, in plain words, that it failed. A new message from them starts it again.")
+NOT_STARTED = "Not started, because the same thing just failed. The failure was: "
 # The kinds of failure that advice is for: the work itself broke, or nobody said why. A refusal (access, inputs, safety,
 # no room) carries its own reason, and one more try is wrong or needs another wait.
 WORK_BROKE = (None, "upstream", "timeout", "internal")
+# The same for a route that answers at once: it failed at the work, or the engine behind it did not answer.
+WORK_BROKE_STATUSES = (500, 502, 504)
 SYNC_TIMEOUT_SECONDS = 300.0
 MAX_ASSET_BYTES = 512 * 1024 * 1024
 MCP_PREVIEW_SOURCE_MAX_BYTES = 32 * 1024 * 1024
@@ -422,6 +432,10 @@ class McpDeps:
     # (request, auth) -> the job operations enabled engine descriptions declare, for this caller:
     # [{"target": operation, "models": [id], "files": {name: {"accepts": [type], "required": bool}}}]
     declared_jobs: Callable[[Request, Any], list[dict[str, Any]]] | None = None
+    # (request, auth) -> an opaque name for the one answer this call belongs to, or ``None`` when the client names none.
+    # With it, ``run`` ends the repeats of work that keeps failing (gateway/failed_turns.py).
+    turn: Callable[[Request, Any], str | None] = lambda _request, _auth: None
+    failed_turns: FailedTurns = field(default_factory=FailedTurns)
 
 
 # ------------------------------------------------------------------ JSON-RPC
@@ -967,6 +981,44 @@ class Tools:
         self._tag: str | None = None
         self.registry = load_mcp_registry()
         self._job_profiles: dict[str, str] = {}
+        self._turn = deps.turn(request, auth)
+
+    # -- repeats of failing work ------------------------------------------
+
+    @staticmethod
+    def _work(entry: Mapping[str, Any]) -> Work | None:
+        """Which engine would do it; ``None`` when that is not certain, and then no failure is held against it.
+
+        A workflow names the kind of engine it runs on, and the gateway picks the service for each family of work (image,
+        video, ...), so the two together stand for one engine: a dead one for video must not stop a picture."""
+        engines = entry.get("engines") or ()
+        return Work(f"{entry['intent'].partition('.')[0]}:{engines[0]}", entry["intent"]) if len(engines) == 1 else None
+
+    def _refuse_a_repeat(self, work: Work | None) -> None:
+        if self._turn is None or work is None:
+            return
+        failure = self.deps.failed_turns.repeated(self._turn, work)
+        if failure is not None:
+            self.deps.failed_turns.answered(self._turn, work)
+            # No ``http_status``: nothing new failed, so nothing is noted for a report.
+            raise CallError(NOT_STARTED + failure.error,
+                            **{**failure.facts, "started": False, "retryable": False, "next": STOP_TRYING})
+
+    def _after_a_failure(self, work: Work | None, error: str, facts: Mapping[str, Any], code: Any) -> str:
+        """Hold a failure of the work against its engine, and say what the assistant should do next."""
+        unreachable = code == engine_unavailable.CODE
+        if self._turn is not None and work is not None:
+            self.deps.failed_turns.failed(self._turn, work, Failure(error, dict(facts), unreachable))
+            if not unreachable and self.deps.failed_turns.repeated(self._turn, work) is not None:
+                return STOP_TRYING
+        return AFTER_AN_UNREACHABLE_ENGINE if unreachable else AFTER_A_FAILED_JOB
+
+    def _failed_call(self, work: Work | None, resp: Any) -> CallError:
+        error = error_from(resp)
+        code = error.details.get("code")
+        if resp.status_code in WORK_BROKE_STATUSES or code == engine_unavailable.CODE:
+            error.details["next"] = self._after_a_failure(work, str(error), {"code": code}, code)
+        return error
 
     # -- resolution -----------------------------------------------------
 
@@ -1182,6 +1234,8 @@ class Tools:
         if kind == "declared":
             return await self._run_declared(entry, inputs, mode, wait)
         assert entry is not None
+        work = self._work(entry)
+        self._refuse_a_repeat(work)
         validate_inputs(effective_schema(entry), inputs)
         chosen = self._mode_for(entry, mode)
         execution = entry["execution"]
@@ -1192,11 +1246,13 @@ class Tools:
                                         fetch_url=self.deps.fetch_url)
             resp = await self._send(built, SYNC_TIMEOUT_SECONDS)
             if resp.status_code >= 400:
-                raise error_from(resp)
+                raise self._failed_call(work, resp)
             assets, result = await _assets_from_response(self.deps, self.request, self.auth, resp, stem)
             job_id = result.get("job_id") if isinstance(result, Mapping) and not assets else None
             if isinstance(job_id, str) and job_id:  # the route answered with a job, not the output: wait as an async run does
                 return await self._await(job_id, wait, entry)
+            if self._turn is not None and work is not None:
+                self.deps.failed_turns.succeeded(self._turn, work)
             return self._done(entry, assets, result)
         route = execution["async"]
         profile = _job_profile(route["kind"])
@@ -1206,7 +1262,7 @@ class Tools:
                                     fetch_url=self.deps.fetch_url)
         resp = await self._send(built, 60.0)
         if resp.status_code >= 400:
-            raise error_from(resp)
+            raise self._failed_call(work, resp)
         payload = resp.json()
         job_id = payload.get("job_id") or payload.get("id")
         if not job_id:
@@ -1315,6 +1371,8 @@ class Tools:
     async def _await(self, job_id: str, wait: int, entry: Mapping[str, Any] | None,
                      family: str | None = None) -> dict[str, Any]:
         deadline = time.monotonic() + wait
+        if self._turn is not None and entry and (work := self._work(entry)) is not None:
+            self.deps.failed_turns.started(self._turn, job_id, work)
         state = await self._poll(job_id, family)
         while not is_terminal(state["status"]) and time.monotonic() < deadline:
             await asyncio.sleep(min(self.deps.poll_interval, max(0.0, deadline - time.monotonic())))
@@ -1328,7 +1386,12 @@ class Tools:
             out["target"] = str(state["raw"]["workflow"]).split(".")[-1]
         if state["progress"] is not None:
             out["progress"] = state["progress"]
+        ended = None
+        if self._turn is not None and is_terminal(state["status"]):
+            ended = self.deps.failed_turns.ended(self._turn, job_id)
         if state["status"] == "succeeded":
+            if ended is not None:
+                self.deps.failed_turns.succeeded(self._turn, ended)
             try:
                 out["assets"] = await self._job_assets(job_id, out.get("target") or "result")
             except CallError as exc:
@@ -1344,7 +1407,8 @@ class Tools:
             # Who refused: the gateway (an access plan, inputs, capacity) or the upstream work.
             out.update({name: state["raw"][name] for name in (*ERROR_FIELDS, "last_healthy_at") if state["raw"].get(name) is not None})
             if state["status"] == "failed" and out.get("error_category") in WORK_BROKE:
-                out["next"] = AFTER_A_FAILED_JOB
+                facts = {name: out[name] for name in ERROR_FIELDS if name in out}
+                out["next"] = self._after_a_failure(ended, out["error"], facts, out.get("error_code"))
         else:
             out["next"] = "Call `job` with this job_id to keep waiting (set wait_seconds)."
             out["next_arguments"] = {"job_id": job_id, "job_profile": self._job_profiles[job_id]}

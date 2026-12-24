@@ -6,11 +6,15 @@ reset at the ASGI boundary so concurrent clients cannot share attribution.
 """
 from contextvars import ContextVar
 from contextlib import contextmanager
+from typing import Mapping
 from urllib.parse import urlsplit
 
 from fastapi.responses import JSONResponse
 
 from gateway import run_tag
+
+# Longer than any id a chat program sends; a longer value is not one.
+TURN_ID_MAX = 200
 
 _client_hint: ContextVar[str | None] = ContextVar("receipt_client_hint", default=None)
 _gateway_ui: ContextVar[bool] = ContextVar("receipt_gateway_ui", default=False)
@@ -119,6 +123,17 @@ def client_programs() -> dict:
 def _program_hint(agent: str) -> str | None:
     rows = (client_programs().get("programs") or {}).values()
     return next((row["label"] for row in rows if any(needle in agent for needle in row["user_agent"])), None)
+
+
+def turn_id(headers: Mapping[str, str]) -> str | None:
+    """The answer a chat program says it is writing, from the first declared ``turn_header`` this request carries.
+
+    Unsigned, so it only ever groups the caller's own requests. ``headers`` ignores letter case, as a request's do."""
+    for row in (client_programs().get("programs") or {}).values():
+        value = headers.get(row["turn_header"]) if row.get("turn_header") else None
+        if value and len(value) <= TURN_ID_MAX:
+            return value
+    return None
 
 
 def current_client_hint() -> str | None:

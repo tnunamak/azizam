@@ -205,7 +205,7 @@ def encoder_revision() -> str:
     if executable:
         stat = Path(executable).stat()
         remuxer = f"{stat.st_mtime_ns}:{stat.st_size}"
-    return f"pillow={PILLOW_VERSION}:jpeg={features.version('jpg')}:webp={features.version('webp')}:remuxer={remuxer}"
+    return f"strip={media_metadata.STRIP_REVISION}:pillow={PILLOW_VERSION}:jpeg={features.version('jpg')}:webp={features.version('webp')}:remuxer={remuxer}"
 
 
 def ranged_delivery_response(
