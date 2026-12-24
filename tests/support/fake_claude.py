@@ -107,6 +107,10 @@ def run(argv: list[str], plan: dict) -> int:
             result(session, text="", error=True, subtype="error_during_execution", num_turns=0)
             return 1
         history = json.loads((store / f"{resumed}.jsonl").read_text())
+        cut = flag(argv, "--resume-session-at")
+        if cut and f"result {cut}" not in history:
+            result(session, text="", error=True, subtype="error_during_execution", num_turns=0)
+            return 1
     mode = plan.get("mode", "ok")
     mcp = flag(argv, "--mcp-config")
     config = json.loads(Path(mcp).read_text())["mcpServers"]["caller"] if mcp else None
@@ -167,6 +171,7 @@ def run(argv: list[str], plan: dict) -> int:
         if plan.get("park_child"):
             child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
             (HOME / "park-child.json").write_text(json.dumps({"pid": child.pid}))
+        held: list[str] = []
         for round_index in range(plan.get("tool_rounds", 1)):
             stream({"type": "message_start", "message": {"model": flag(argv, "--model"), **call_start(round_index)}})
             count = plan.get("tool_count", 1)
@@ -177,6 +182,8 @@ def run(argv: list[str], plan: dict) -> int:
                 stream({"type": "content_block_delta", "index": i, "delta": {"type": "input_json_delta", "partial_json": str(i) + '}'}})
                 stream({"type": "content_block_stop", "index": i})
             stream({"type": "message_delta", "delta": {"stop_reason": "tool_use"}, "usage": {"output_tokens": call_output(round_index, 5), **({"output_tokens_details": {"thinking_tokens": 1}} if calls else {})}})
+            # Like the real binary, the session file holds the conversation so far while the calls wait.
+            (store / f"{session}.jsonl").write_text(json.dumps([*history, *(b["text"] for b in lines[-1]["message"]["content"]), *held]))
             stream({"type": "message_stop"})
             if plan.get("exit_parked"):
                 return 0
@@ -184,6 +191,10 @@ def run(argv: list[str], plan: dict) -> int:
                 futures = [pool.submit(rpc, "tools/call", {"name": catalog[0]["name"], "arguments": {"x": i},
                            "_meta": {"claudecode/toolUseId": f"toolu_{round_index}_{i}" if round_index else f"toolu_{i}"}}) for i in range(count)]
                 tool_reply = "|".join("".join(p.get("text", "[image]") for p in f.result()["content"]) for f in futures)
+            for _ in range(count):
+                held.append(f"result {uuid.uuid4()}")
+                emit({"type": "user", "uuid": held[-1].split()[1], "parent_tool_use_id": None, "session_id": session,
+                      "message": {"role": "user", "content": [{"type": "tool_result"}]}})
     blocks = lines[-1]["message"]["content"]
     texts = [block["text"] for block in blocks]
     reply = tool_reply or plan.get("reply") or f"echo: {texts[-1].split(chr(10))[-1]}"

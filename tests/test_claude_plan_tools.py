@@ -458,3 +458,36 @@ def test_the_message_after_a_tool_turn_resumes_the_session(env):
             await runner.RUNNER.close_parks()
             await mcp_park.close()
     run(check())
+
+
+@pytest.mark.parametrize("loss", ["run_ended", "changed_answer"])
+def test_a_lost_tool_run_reads_only_its_last_step_again(env, monkeypatch, loss):
+    """A long tool turn whose waiting run ended goes on in its session. Before, the plan read the whole chat again."""
+    from tests.test_claude_plan_runner import spy_receipts
+    connect(env)
+    env.scenario(tool_rounds=3)
+    seen = spy_receipts(monkeypatch)
+    async def check():
+        try:
+            request = body()
+            for i in range(2):
+                answer = body_of(await dispatch(env, request))["choices"][0]["message"]
+                if i and loss == "run_ended":
+                    await runner.RUNNER.close_parks()  # as at the end of its waiting time
+                elif i:
+                    answer = {**answer, "content": "the app changed this text"}
+                request["messages"] += [answer, {"role": "tool", "tool_call_id": answer["tool_calls"][0]["id"],
+                                                 "content": f"round {i}"}]
+            assert (await dispatch(env, request)).status_code == 200
+            one, two = runs(env)
+            assert two["argv"][two["argv"].index("--resume") + 1] == one["argv"][one["argv"].index("--session-id") + 1]
+            assert "--resume-session-at" in two["argv"]  # after the last results, before the open call
+            assert len(two["stdin"][0]["message"]["content"]) == 1
+            sent = json.dumps(two["stdin"])
+            assert "round 1" in sent and "toolu_1_0" in sent and "Go on from the last result." in sent
+            assert "round 0" not in sent and "look it up" not in sent
+            assert [r.metadata["plan_turn_start"] for r in seen] == ["new", "continued", "resumed"]
+        finally:
+            await runner.RUNNER.close_parks()
+            await mcp_park.close()
+    run(check())

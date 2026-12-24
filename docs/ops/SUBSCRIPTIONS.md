@@ -191,10 +191,12 @@ the same run, so the prompt cache stays warm.
 - A waiting run ends after `runner.park_ttl_seconds` (30 minutes by default), after a gateway restart, or when its
   caller has more than `runner.park_limit_per_principal` (4) waiting runs, or its connection more than
   `runner.park_limit_per_connection` (8). A run also ends when the next request changes the history, the tools, the
-  model or the effort. The next request then starts a new run from the last finished answer it still has a session for,
-  with the turns after it as a transcript, tool calls and results included as text. With no session, the transcript
-  holds the whole conversation, and the plan reads all of it again. The gateway never runs the caller's tools itself. A
-  Responses answer shows how the turn started in `metadata.plan_turn_start` (`new`, `continued`, `resumed` or `rebuilt`).
+  model or the effort. The next request then starts a new run from the longest part of the conversation that a session
+  still holds, and sends only the turns after it as a transcript, tool calls and results included as text. The session
+  of the ended run counts too, up to the last tool results it read. With no session (after a gateway restart, or with
+  other tools or another model), the transcript holds the whole conversation, and the plan reads all of it again. The
+  gateway never runs the caller's tools itself. A Responses answer and the receipt metadata show how the turn started in
+  `plan_turn_start` (`new`, `continued`, `resumed` or `rebuilt`).
 - Send the same `prompt_cache_key` on every request of one conversation. It keeps that conversation's runs and
   cache apart from the caller's other conversations.
 - A waiting run does not count toward `runner.max_concurrent`; `runner.timeout_seconds` bounds each request, not the
@@ -208,16 +210,16 @@ The Claude plan runs the local `claude` program, which keeps each conversation a
 home (`projects/<folder>/<session>.jsonl`). The gateway resumes that file on the conversation's next turn so the plan's
 prompt cache is read. Conversation transcripts therefore stay on the gateway computer until the session expires
 (`runner.session_ttl_seconds` in the kind row, one hour by default). The gateway then deletes the file, and also deletes
-the file of a run that failed or was cancelled. After a gateway restart it forgets the sessions it holds, so files from
-before the restart stay until they are removed by hand.
+the file of a run that failed or was cancelled. After a gateway restart it forgets the sessions it holds; the first
+request to the plan after the restart deletes the files that are older than two such lifetimes.
 
 ## Known limit
 
-Cache reads on this route are partial. Before the cache-affinity headers, the
-upstream reported almost no cached input. With them, 19 of 24 follow-on turns
-hit in one measurement (2026-11-23); the other turns reported zero. The effect of
-turn state on those misses is not yet measured: run
-`scripts/plan_parity_check.py --tool-loop 5` before and after a change.
+A ChatGPT plan keeps a conversation in its cache for about 30 minutes. In nine days of use (2026-12-15 to 12-24) every
+longer pause made it read the whole conversation again; of 383 shorter steps (under 20 minutes) one did. On a warm
+conversation everything but the newest turn comes from the cache, because `request.instructions_as_message` sends the
+app's system text as the first message. Before that, 6,000 to 13,000 tokens were read again on every request. Run
+`scripts/plan_parity_check.py --tool-loop 5` before and after a change here.
 
 ## Known gaps
 
