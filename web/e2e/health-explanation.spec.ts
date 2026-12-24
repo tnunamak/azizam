@@ -55,9 +55,9 @@ test("health popover explains a measured outage and links to Status", async ({
   });
   await page.goto("/models/");
   // The owner alert reports the engine fault, while the capability has no
-  // measured route evidence: the health line says it is not checked yet.
+  // measured route evidence: the known fault outranks "Not checked yet".
   await page
-    .getByRole("button", { name: "Gateway status: Not checked yet" })
+    .getByRole("button", { name: "Gateway status: Needs attention" })
     .click();
   const explanation = page.getByLabel("Gateway health");
   await expect(explanation).toContainText(
