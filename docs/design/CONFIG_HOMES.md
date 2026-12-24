@@ -467,6 +467,13 @@ snapshot, or the latest one outside a request. Work that outlives a request (med
 snapshot generation at submit. CODE_TO_DATA S2 makes this the execution envelope (`docs/design/CODE_TO_DATA.md`, S2).
 Background loops read the latest snapshot once per iteration.
 
+**A request can start in the context of an earlier one.** On a kept-open connection the web server starts a request from
+inside the previous one when it arrives before the server has closed the previous response, and the plain asyncio loop
+keeps the context of a request that resumed a large upload for all later requests on that connection. A binding found
+there is old: the middleware drops it and binds the published snapshot. Until 2026-12-24 it kept the old one, so a model
+the owner had just added could be refused as not running. `settings-snapshot-tla/` models this. Any other per-request
+context variable has the same exposure: set it at the start of every request, never only of some.
+
 **The holder is the only source.** `runtime()` returns the bound snapshot or the holder's latest one. It never builds a
 view of the module's `config` name. A reload publishes the snapshot first, then assigns `config` and the derived names
 from it, so a request that starts mid-reload binds a published snapshot whole. A snapshot carries the registry
