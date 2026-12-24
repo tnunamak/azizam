@@ -30359,7 +30359,7 @@ def _graph_runner_host() -> node_graph_runner.GraphHost:
         adapter=adapter, connection=connection, limits=lambda: result_bundle.limits_from_config(runtime().config),
         control_timeout=lambda: HEALTH_CHECK_TIMEOUT,
         headers=lambda ctx: configured_downstream_headers(ctx.caller, ctx.pin.envelope.service_id) if ctx.caller is not None else {},
-        batching=_graph_runner_batching, stages=_RESULT_STAGES, variant=lambda ctx: _graph_variant(ctx), say=lambda text: print(f"[proxy] {text}", flush=True),
+        batching=_graph_runner_batching, stages=_RESULT_STAGES, level=_level_result_audio, variant=lambda ctx: _graph_variant(ctx), say=lambda text: print(f"[proxy] {text}", flush=True),
         sources=run_sources, submitted=submitted, observed=observed,
         stage_media=lambda ctx, adapter_, connect: _WORKFLOW_RUN_PORT._stage_media(ctx, adapter_, connect),
         wire_id=lambda job_id: _job_wire_id(job_id))
@@ -30422,14 +30422,12 @@ async def _stage_post_composite_mask(ctx: workflow_run.RunContext, files: list[b
 _RESULT_STAGES["post_composite_mask"] = _stage_post_composite_mask
 
 
-async def _stage_output_peak(ctx: workflow_run.RunContext, files: list[bytes]) -> list[bytes]:
-    """Each audio file at the peak level its workflow declares, as the audio routes deliver it."""
+async def _level_result_audio(files: list[bytes], levels: list[float | None]) -> list[bytes]:
+    """Each audio file at the peak level its output declares (None: as it is), as the audio routes deliver it."""
     from gateway.engine_protocol.assets import served_media_type
-    peak = next(float(spec["peak_db"]) for spec in ctx.pin.contract["outputs"].values() if "peak_db" in spec)
-    return [await private_tmp.run_worker(_peak_normalize_audio, raw, served_media_type(None, raw[:16]) or "", peak) for raw in files]
-
-
-_RESULT_STAGES[node_graph_runner.PEAK_STAGE] = _stage_output_peak
+    return [raw if level is None else
+            await private_tmp.run_worker(_peak_normalize_audio, raw, served_media_type(None, raw[:16]) or "", float(level))
+            for raw, level in zip(files, levels, strict=True)]
 
 
 async def _graph_variant(ctx: workflow_run.RunContext) -> node_graph_runner.Variant | None:

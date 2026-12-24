@@ -591,7 +591,7 @@ def test_repeated_empty_rounds_name_the_declared_output(monkeypatch, media_type,
         yield None
 
     async def empty(*args, **kwargs):
-        return None, []
+        return [], []
 
     host = SimpleNamespace(batching=lambda *args: Batching(), headers=lambda ctx: {}, limits=lambda: None)
     graph = NodeGraphRunner("binding", "adapter", host)
@@ -612,7 +612,7 @@ def test_declared_image_must_be_readable_before_cutout_fallback(monkeypatch):
         return Variant(edit=None, facts={}, cutout_required=True)
 
     async def collected(*_args):
-        return [b"ordinary non-image output"], "result", 1, False, Plan(1, 1)
+        return [b"ordinary non-image output"], ["result"], 1, False, Plan(1, 1)
 
     async def unexpected_stage(*_args, **_kwargs):
         pytest.fail("unreadable image reached cutout fallback")

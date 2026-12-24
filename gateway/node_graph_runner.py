@@ -45,8 +45,6 @@ LOG = logging.getLogger("azizam.node_graph_runner")
 
 # The result stage that cuts a picture out when the engine's own cutout did not (``Variant.cutout_required``).
 CUTOUT_STAGE = "background_fallback"
-# The stage that brings an audio file to its output's ``peak_db``. The output asks for it; a binding does not name it.
-PEAK_STAGE = "output_peak"
 
 
 def _has_alpha(raw: bytes) -> bool:
@@ -197,6 +195,8 @@ class GraphHost:
     # Which graph the run submits when the workflow has a second one for a second answer to the same request (a cutout of the
     # picture): ``ctx -> Variant | None``. None: the graph as compiled.
     variant: Callable[[RunContext], Awaitable["Variant | None"]] | None = None
+    # Each audio file at the peak level its output declares (``peak_db``): ``(files, the level of each or None) -> files``.
+    level: Callable[[list[bytes], list[float | None]], Awaitable[list[bytes]]] | None = None
     submitted: Callable[[RunContext, str, Mapping[str, Any]], None] = lambda ctx, prompt_id, graph: None
     observed: Callable[[RunContext, Any, Mapping[str, Any]], Any] = lambda ctx, status, graph: status
 
@@ -363,13 +363,16 @@ class NodeGraphRunner:
             # The second graph failed: the same request is made again once, with the cutout turned off in the graph explicitly.
             facts = variant.fallback_facts
             made = await self._collect(ctx, adapter, runtime, op, staged, variant.fallback_edit, None)
-        collected, result_name, rounds, models_freed, plan = made
+        collected, names, rounds, models_freed, plan = made
         # From here the engine holds the files under the prompt id the job saved: a restart collects them again (``resume``) and
         # goes through the same stages and commit below.
-        needs_cutout = bool(variant is not None and variant.cutout_required and _cutout_needed(collected, outputs, result_name))
-        output_name = result_name or next(iter(outputs))
-        processed = await self._stages(ctx, collected, needs_cutout=needs_cutout, levelled="peak_db" in outputs[output_name])
-        bundle = await self._store(ctx, adapter, processed, output_name, host.limits())
+        needs_cutout = bool(variant is not None and variant.cutout_required and _cutout_needed(
+            collected, outputs, names[0] if len(set(names)) == 1 else None))
+        levels = [(outputs.get(name) or {}).get("peak_db") for name in names]
+        if any(level is not None for level in levels):
+            collected = await host.level(collected, levels)
+        processed = await self._stages(ctx, collected, needs_cutout=needs_cutout)
+        bundle = await self._store(ctx, adapter, processed, names, host.limits())
         freed = models_freed or bool(getattr(plan.state, "models_freed", False))
         ctx.record_result_metadata({"rounds": rounds, "returned": len(processed), "warnings": list(plan.warnings),
                                     **dict(facts), **({"models_freed": True} if freed else {})})
@@ -385,8 +388,8 @@ class NodeGraphRunner:
 
     async def _collect(self, ctx: RunContext, adapter: Any, runtime: Any, op: str, staged: Mapping[str, str],
                        edit: Callable[[dict[str, Any]], None] | None,
-                       resume: str | None = None) -> tuple[list[bytes], str | None, int, bool, Plan]:
-        """The files of all rounds of one graph, the name the engine gave them, the rounds run, and the plan. With ``resume``
+                       resume: str | None = None) -> tuple[list[bytes], list[str], int, bool, Plan]:
+        """The files of all rounds of one graph, the output each belongs to, the rounds run, and the plan. With ``resume``
         the one round is the saved prompt, waited for and harvested; nothing is submitted."""
         host = self.host
         outputs = ctx.pin.contract.get("outputs") or {result_bundle.DEFAULT_NAME: {}}
@@ -401,7 +404,7 @@ class NodeGraphRunner:
         limits = host.limits()
         failure_binding = ctx.pin.envelope.binding_key
         collected: list[bytes] = []
-        result_name: str | None = None
+        names: list[str] = []
         rounds = 0
         models_freed = False
         async with adapter.open(conn) as session:
@@ -428,8 +431,7 @@ class NodeGraphRunner:
                         ctx, adapter, session, runtime, op, template_request, manifest_inputs, offset, batching, plan, 1,
                         None, headers, binding, outputs, limits, poll, f"round {rounds}/{plan.max_rounds} after model unload",
                         failure_binding, conn, retry_freed=lambda: True, staged=staged, edit=edit)
-                names, round_files = files
-                result_name = names or result_name
+                round_names, round_files = files
                 offset += max(1, len(round_files))
                 if not round_files:
                     plan.warnings.append(f"round {rounds} produced 0 files")
@@ -437,6 +439,7 @@ class NodeGraphRunner:
                         raise RunFailed("upstream_empty", "upstream", f"{adapter.label} returned no {output_noun(outputs)}", upstream_status=502)
                     continue
                 collected.extend(round_files)
+                names.extend(round_names)
                 remaining -= len(round_files)
                 if rounds == 1 and batching is not None:
                     await batching.measured(plan, session, rounds, target, probe)
@@ -447,7 +450,9 @@ class NodeGraphRunner:
             raise RunFailed("result_count_short", "upstream",
                             f"Asked for {plan.total} {output_noun(outputs)}, but {adapter.label} made {len(collected)} "
                             f"after {rounds} round(s). Nothing was returned.", upstream_status=502)
-        return collected[:plan.total], result_name, rounds, models_freed, plan
+        # The count asked for is a count of one output's files. A run with several outputs (the stems of a song) gives each.
+        kept = plan.total if len(outputs) == 1 else len(collected)
+        return collected[:kept], names[:kept], rounds, models_freed, plan
 
     async def _one_round(self, ctx, adapter, session, runtime, op, template_request, manifest_inputs, offset, batching, plan, target,
                          probe, headers, binding, outputs, limits, poll, label, failure_binding, conn, *, retry_freed, staged, edit=None, resume=None):
@@ -561,10 +566,10 @@ class NodeGraphRunner:
         media_jobs.update_status(ctx.job_id, media_jobs.STATUS_RUNNING, metadata_patch={"protocol_job": result.prompt_id,
                                  "protocol_submitting": False}, path=media_jobs.DB_PATH)
         files = [raw for group in result.files.values() for raw in group]
+        names = [name for name, group in result.files.items() for _ in group]
         if result.names and result.names[0]:        # the first file's name: what a content route names its download by
             ctx.record_result_metadata({"filename": result.names[0]})
-        name = next(iter(result.files)) if len(result.files) == 1 else None
-        return name, files
+        return names, files
 
     async def _wait_for_host_memory(self, ctx: RunContext, adapter: Any, payload: Mapping[str, Any], cancelled=None):
         """A job waits for the host's memory as long as it takes (up to the policy's ceiling) and says so to its caller: the
@@ -610,17 +615,14 @@ class NodeGraphRunner:
             record = with_wire_id(record, self.host.wire_id(ctx.job_id))
         return [await asyncio.to_thread(media_delivery.attach_provenance, raw, _media_type_of(raw), record) for raw in files]
 
-    async def _stages(self, ctx: RunContext, files: list[bytes], *, needs_cutout: bool = False, levelled: bool = False) -> list[bytes]:
+    async def _stages(self, ctx: RunContext, files: list[bytes], *, needs_cutout: bool = False) -> list[bytes]:
         """The binding's stages in order. ``background_fallback`` runs only when the cutout is needed and the engine's graph did
-        not make it; then it runs first, and its files must carry transparency, or the run fails. ``levelled``: the output
-        declares a peak level."""
+        not make it; then it runs first, and its files must carry transparency, or the run fails."""
         builtin = {"strip_audio": self._strip_audio, "attach_provenance": self._attach_provenance}
         names = [name for name in (ctx.pin.binding.get("result_processing") or ()) if name != CUTOUT_STAGE]
         if (((ctx.payload.get("body") or {}).get("options") or {}).get(AUDIO_FACT) is False
                 and "strip_audio" not in names):
             names.insert(0, "strip_audio")
-        if levelled:
-            names.insert(0, PEAK_STAGE)
         if needs_cutout:
             names.insert(0, CUTOUT_STAGE)
         for stage in names:
@@ -634,19 +636,20 @@ class NodeGraphRunner:
                 raise RunFailed("cutout_unavailable", "internal", "The background of this picture could not be removed.")
         return files
 
-    async def _store(self, ctx: RunContext, adapter: Any, files: list[bytes], name: str, limits: Any) -> ResultBundle:
+    async def _store(self, ctx: RunContext, adapter: Any, files: list[bytes], names: list[str], limits: Any) -> ResultBundle:
         from gateway.engine_protocol.assets import served_media_type
         # A job whose cancel was asked for while its files were being fetched stores nothing: it ends canceled here.
         job = media_jobs.get(ctx.job_id, audience="internal", path=media_jobs.DB_PATH) or {}
         if (job.get("metadata") or {}).get("cancel_requested_at"):
             raise media_jobs.CancellationPending()
         store = result_bundle.LimitedAssetStore(adapter._assets, limits)
-        saved = []
-        for raw in files:
+        saved: dict[str, list[Any]] = {}
+        for name, raw in zip(names, files, strict=True):
             content_type = served_media_type(None, raw[:16]) or "application/octet-stream"
 
             async def chunks(data: bytes = raw) -> AsyncIterator[bytes]:
                 yield data
 
-            saved.append(await store.save(chunks(), content_type=content_type, max_bytes=limits.max_asset_bytes, name=None))
-        return ResultBundle({name: AssetsResult(tuple(saved))})
+            saved.setdefault(name, []).append(
+                await store.save(chunks(), content_type=content_type, max_bytes=limits.max_asset_bytes, name=None))
+        return ResultBundle({name: AssetsResult(tuple(assets)) for name, assets in saved.items()})

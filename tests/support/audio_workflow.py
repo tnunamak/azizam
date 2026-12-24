@@ -12,7 +12,7 @@ from typing import Any, Mapping, Sequence
 
 from gateway.manifests import validate_manifest
 
-# The specs a test may declare. The bounds are wide so a test's deployment limits (``audio.workflows.<name>``) only narrow.
+# The specs a test may declare.
 INPUT_SPECS: dict[str, dict[str, Any]] = {
     "prompt": {"type": "string"},
     "tags": {"type": "string"},

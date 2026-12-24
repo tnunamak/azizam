@@ -13,6 +13,7 @@ import json
 import tempfile
 from pathlib import Path
 
+import httpx
 import pytest
 import yaml
 
@@ -22,6 +23,7 @@ from tests.registry_test_helpers import write_service_registry_for_test
 from tests.support.adapter_differential_rig import GatewayRig, comfy_exchanges, history_done
 from tests.support.config_snapshot import publish_section
 from tests.support.graph_service import GRAPH_SERVICE_ID
+from tests.support.stems_engine import stem_wav
 from tests.test_adapter_differential import GRAPH_HOST, _comfy, _wav
 from tests.test_frontend_mount_reload import live  # noqa: F401 - the fixture ``client`` asks for
 from tests.test_workflow_override import _generation, client  # noqa: F401
@@ -156,6 +158,57 @@ def test_a_new_workflow_of_any_sound_kind_runs_on_the_run_route(world, intent): 
     assert (answer.status_code, answer.json().get("status")) == (200, "succeeded"), answer.text
     graph, = [prompt["prompt"] for prompt in engine.prompts]
     assert (graph["5"]["inputs"]["seconds"], graph["3"]["inputs"]["text"], levels) == (4, "a paper kite", [-3.0])
+
+
+SPLIT = {
+    "1": {"class_type": "LoadAudio", "inputs": {"audio": "input.wav"}},
+    "2": {"class_type": "SplitSong", "inputs": {"audio": ["1", 0]}},
+    "3": {"class_type": "SaveAudio", "inputs": {"audio": ["2", 0], "filename_prefix": "vocals"}},
+    "4": {"class_type": "SaveAudio", "inputs": {"audio": ["2", 1], "filename_prefix": "accompaniment"}},
+}
+STEMS = {"vocals": ("3", stem_wav(0)), "accompaniment": ("4", stem_wav(1))}
+
+
+class SplittingEngine(FakeGraphEngine):
+    """Gives each save node its own file, and keeps what was uploaded."""
+
+    def __init__(self, contract: dict) -> None:
+        super().__init__(contract, b"", "audio/wav", "")
+        self.uploads: list[bytes] = []
+        self._outputs = {node: {"audio": [{"filename": f"{name}.wav", "subfolder": "", "type": "output"}]}
+                         for name, (node, _) in STEMS.items()}
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/upload/image":
+            self.uploads.append(request.content)
+        if request.url.path == "/view":
+            self._media = STEMS[request.url.params["filename"].removesuffix(".wav")][1]
+        return super().__call__(request)
+
+
+def test_a_new_stem_workflow_takes_a_song_and_gives_each_stem_by_name(world):  # noqa: F811
+    contract = _paper_kite("audio.separate")
+    contract.update(
+        capability="music", inputs={"song": {"type": "asset", "accepts": ["audio/*"], "required": True, "label": "Song"}},
+        outputs={"vocals": {"media_type": "audio/wav", "peak_db": -2}, "accompaniment": {"media_type": "audio/wav"}},
+        bindings={"comfyui": {
+            "workflow": {"inline": SPLIT}, "map": {"song": [{"node": "1", "input": "audio"}]},
+            "selectors": {name: {"node": node, "key": "audio", "from": "output_dir", "decode": "none", "take": "first"}
+                          for name, (node, _) in STEMS.items()}}})
+    publish(world.db, {contract["id"]: {"manifest": contract, "policy": {**FACTS, "resource_class": "audio"}, "published": True}})
+    levels: list[tuple[bytes, float]] = []
+    world.monkeypatch.setattr(proxy, "_peak_normalize_audio", lambda data, _type, target: levels.append((data, target)) or data)
+    engine = serve_engine(world, SplittingEngine(contract))
+    answer = call("post", f"/gateway/v1/workflows/{contract['id']}/run", data={"inputs": "{}"},
+                  files={"song": ("song.wav", _wav(), "audio/wav")}, headers={"Prefer": "wait=20"})
+    assert (answer.status_code, answer.json().get("status")) == (200, "succeeded"), answer.text
+    upload, = engine.uploads
+    assert _wav() in upload
+    graph, = [prompt["prompt"] for prompt in engine.prompts]
+    assert graph["1"]["inputs"]["audio"] == "staged-input.png"      # the name the stand-in engine gave the upload
+    assert {row["output"]: row["size"] for row in answer.json()["results"]} == {
+        name: len(data) for name, (_, data) in STEMS.items()}
+    assert levels == [(STEMS["vocals"][1], -2.0)]                   # only the stem that declares a level
 
 
 # ------------------------------------------------------------------------------------------------- an owner's own row
