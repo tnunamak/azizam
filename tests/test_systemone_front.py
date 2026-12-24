@@ -29,10 +29,12 @@ class H(BaseHTTPRequestHandler):
         except OSError: pass
     def do_GET(self): self.send(200, {"status": "ok", "model": "model-a"})
     def do_POST(self):
+        if len(self.headers.get_all("Host")) != 1: return self.send(400, {"detail": "invalid HTTP request"})
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         state = body["state"]
         if state == "die": os._exit(3)
         if state == "refuse": return self.send(400, {"detail": "too many options"})
+        if state == "refuse as a list": return self.send(422, {"detail": [{"loc": ["body"], "msg": "field required"}]})
         if state == "broken": return self.send(500, {"detail": "secret trace"})
         if isinstance(state, (int, float)): time.sleep(state)
         self.send(200, {"model": "model-b" if state == "other" else "model-a", "answers": {"q": {"type": "noul", "noul": 0.5}},
@@ -122,6 +124,8 @@ def test_answers_and_errors_of_the_model_server(start):
     assert (status, body["answers"]["q"]["noul"], headers["x-decision-engine"], body["card"]) == (200, 0.5, "cpu", "")
     status, body, _ = item.post("refuse")
     assert (status, body["error"]["message"]) == (422, "too many options")
+    status, body, _ = item.post("refuse as a list")
+    assert (status, body["error"]["message"]) == (422, "field required")
     status, body, _ = item.post("broken")
     assert status == 502 and "secret trace" not in json.dumps(body)
     assert item.post("other")[0] == 502  # another model answered

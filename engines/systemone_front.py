@@ -135,8 +135,10 @@ def _message(body: bytes) -> str:
         value = None
     if isinstance(value, dict):
         value = value.get("detail") or value.get("error") or value.get("message")
+    if isinstance(value, list):
+        value = value[0] if value else None
     if isinstance(value, dict):
-        value = value.get("message")
+        value = value.get("message") or value.get("msg")
     return value[:MESSAGE_LIMIT] if isinstance(value, str) and value else "The model server refused the request."
 
 

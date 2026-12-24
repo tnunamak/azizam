@@ -289,7 +289,7 @@ def _post_json_cancellable(
         conn.connect()
         owned_socket["sock"] = conn.sock
         _raise_if_stopped(effective_deadline, cancel_check)
-        conn.putrequest("POST", path)
+        conn.putrequest("POST", path, skip_host=True)  # Host is written below; strict servers refuse two
         conn.putheader("Host", f"{parsed.hostname}:{parsed.port}")
         conn.putheader("Content-Type", "application/json")
         payload = json.dumps(body).encode("utf-8")
