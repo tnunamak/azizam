@@ -20,6 +20,7 @@ Nothing here names an engine, an intent or a workflow. The reason the core may r
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import copy
 import io
 import logging
@@ -28,7 +29,7 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any, AsyncIterator, Awaitable, Callable, Mapping, Protocol
 
-from gateway import asset_types, generated_defaults, host_memory_admission, media_delivery, media_jobs, media_metadata, memory_failure_words, pinned_runtime, result_bundle
+from gateway import asset_types, card_jobs, generated_defaults, host_memory_admission, media_delivery, media_jobs, media_metadata, memory_failure_words, pinned_runtime, result_bundle
 from gateway.gpu_admission import AdmissionScope, AdmissionPlan, AdmissionExpired, AdmissionWithdrawn, pin_plan
 from gateway.frontend_shapes.media_job import GPU_BUSY_COPY
 from gateway.engine_protocol import graph_round
@@ -36,6 +37,7 @@ from gateway.engine_protocol import jobs as protocol_jobs
 from gateway.engine_protocol.errors import ProtocolError
 from gateway.engine_protocol.node_validation import input_refusals
 from gateway.engine_protocol.types import AssetsResult, CanonicalRequest, ResultBundle, ResultContext
+from gateway.transition_gate import TransitionUnavailable
 from gateway.workflow_run import admission_remaining, retry_policy, REQUEST_FACTS_KEY, AdapterIdentity, RunContext, requested_file_count, with_wire_id
 from gateway.workflow_runtime_types import AUDIO_FACT, RESULT_REFUSED_MESSAGE
 
@@ -328,7 +330,7 @@ class NodeGraphRunner:
         runtime = pinned_runtime.PinnedRuntime(
             job_id=ctx.job_id, adapter=adapter, protocol=protocol, connection=connection,
             timing=(2.0, float(connection().timeouts.total_s)), jobs_path=media_jobs.DB_PATH,
-            context=ResultContext(self.host.limits()))
+            context=ResultContext(self.host.limits()), service_id=service_id)
         op = str(ctx.pin.contract["intent"])
         body = {**dict(ctx.inputs), **dict(ctx.generated)}
         staged: dict[str, str] = {}
@@ -479,14 +481,19 @@ class NodeGraphRunner:
             return bool((job.get("metadata") or {}).get("cancel_requested_at"))
 
         lease = None
+        # Held until the engine has the prompt: from then on its own queue says how long it works.
+        card = contextlib.AsyncExitStack()
         if resume is None:
             try:
                 lease = await self._wait_for_host_memory(ctx, adapter, payload, cancelled)
                 if lease is not None and await cancelled():
                     raise host_memory_admission.HostMemoryCancelled()
+                await card.enter_async_context(card_jobs.hold(
+                    getattr(runtime, "service_id", None), ctx.job_id, cancelled=cancelled, path=media_jobs.DB_PATH))
                 media_jobs.update_status(ctx.job_id, media_jobs.STATUS_RUNNING, metadata_patch={"protocol_submitting": True},
                                          path=media_jobs.DB_PATH)
             except BaseException:
+                await card.aclose()
                 if lease is not None:
                     lease.finish(False)
                 raise
@@ -519,7 +526,12 @@ class NodeGraphRunner:
                 on_submitted=lambda prompt_id: keep_prompt(prompt_id), on_completed=completed,
                 observe=lambda status: host.observed(ctx, status, graph))
             succeeded = True
+        except TransitionUnavailable:       # refused before a byte left
+            media_jobs.update_status(ctx.job_id, media_jobs.STATUS_RUNNING, metadata_patch={"protocol_submitting": False},
+                                     path=media_jobs.DB_PATH)
+            raise
         except graph_round.RoundFailure as failed:
+            await card.aclose()     # the engine may be asked below to free its models, which it does not do for a held engine
             # The submit marker only means "a submit may be in flight": a round that ended in failure leaves none.
             if resume is None:
                 media_jobs.update_status(ctx.job_id, media_jobs.STATUS_RUNNING, metadata_patch={"protocol_submitting": False},
@@ -535,6 +547,7 @@ class NodeGraphRunner:
                 ctx.record_result_metadata({"queue_position": failed.queue_position})
             raise failure from failed
         finally:
+            await card.aclose()
             if lease is not None:
                 lease.finish(succeeded)
             if probe is not None:

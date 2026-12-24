@@ -188,6 +188,14 @@
   [
    "host_memory_busy",
    "The host's memory is busy with other work. Try again soon."
+  ],
+  [
+   "graphics_card_busy",
+   "The graphics card is busy with other work. Try again soon."
+  ],
+  [
+   "graphics_card_too_small",
+   "This work needs more memory than the graphics card has."
   ]
  ],
  "status_reasons": [

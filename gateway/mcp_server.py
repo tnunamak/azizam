@@ -112,6 +112,14 @@ INSTRUCTIONS = (
 
 DEFAULT_WAIT_SECONDS = 30
 MAX_WAIT_SECONDS = 120
+# `next` on a failed job. Left to itself, an assistant runs a failing render many times over, and drops the person's
+# picture to try the same thing from words.
+AFTER_A_FAILED_JOB = ("The server could not make this, so other settings usually fail too. Try at most one more time "
+                      "in total, counting other workflows. Then stop, tell the person it failed and ask what they want "
+                      "to do. Never use a written description in place of a picture they gave.")
+# The kinds of failure that advice is for: the work itself broke, or nobody said why. A refusal (access, inputs, safety,
+# no room) carries its own reason, and one more try is wrong or needs another wait.
+WORK_BROKE = (None, "upstream", "timeout", "internal")
 SYNC_TIMEOUT_SECONDS = 300.0
 MAX_ASSET_BYTES = 512 * 1024 * 1024
 MCP_PREVIEW_SOURCE_MAX_BYTES = 32 * 1024 * 1024
@@ -464,7 +472,8 @@ TOOLS: list[dict[str, Any]] = [
             "properties": {
                 "target": {"type": "string", "description": "Workflow id, short id, alias, or an operation target. Returns its typed inputs."},
                 "query": {"type": "string", "description": "Words to look for in id, alias, intent and description, in any order."},
-                "intent": {"type": "string", "description": "Filter by intent, e.g. image.generate, video.generate, audio.generate."},
+                "intent": {"type": "string", "description": "Filter by intent: image.generate (a picture from words), image.edit "
+                                                            "(change a picture the person gave), video.generate, audio.generate."},
             },
             "additionalProperties": False,
         },
@@ -476,7 +485,9 @@ TOOLS: list[dict[str, Any]] = [
         "description": (
             "Run a workflow, stable alias or operation. `inputs` follow the schema from `capabilities` "
             "with `target`. Fast work returns the result. Slow work (video, long music) returns a "
-            "`job_id` after `wait_seconds`; call `job` to continue. Media comes back as signed URLs; "
+            "`job_id` after `wait_seconds`; call `job` to continue. The person may see nothing while you wait: "
+            "before you start slow work, first write them one sentence that it is being made and can take a few "
+            "minutes. Media comes back as signed URLs; "
             "available image assets also have reduced image previews. "
             "Image and video inputs take a data URI, an asset id from an earlier result, or a public https URL."
         ),
@@ -1332,6 +1343,8 @@ class Tools:
             out["error"] = state["error"] or state["status"]
             # Who refused: the gateway (an access plan, inputs, capacity) or the upstream work.
             out.update({name: state["raw"][name] for name in (*ERROR_FIELDS, "last_healthy_at") if state["raw"].get(name) is not None})
+            if state["status"] == "failed" and out.get("error_category") in WORK_BROKE:
+                out["next"] = AFTER_A_FAILED_JOB
         else:
             out["next"] = "Call `job` with this job_id to keep waiting (set wait_seconds)."
             out["next_arguments"] = {"job_id": job_id, "job_profile": self._job_profiles[job_id]}

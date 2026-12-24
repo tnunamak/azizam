@@ -56,7 +56,7 @@ class PinnedRuntime:
     def __init__(
         self, *, job_id: str, adapter: Any, protocol: ProtocolDescription, connection: Callable[[], Connection],
         timing: tuple[float, float], jobs_path: Path | None = None, context: ResultContext | None = None,
-        files: Mapping[str, AssetRef] | None = None,
+        files: Mapping[str, AssetRef] | None = None, service_id: str | None = None,
     ) -> None:
         # The adapter must be the one built from this very description: an adapter built from another revision of the same
         # protocol would run that revision's request shape under this job's pin. One that cannot say what it was built
@@ -65,6 +65,7 @@ class PinnedRuntime:
         if origin != AdapterOrigin.of(protocol):
             raise DefinitionUnavailable(f"job {job_id}: the adapter was not built from the protocol description given")
         self.job_id = job_id
+        self.service_id = service_id  # whose graphics card the job works on
         self.adapter = adapter
         self._protocol = protocol
         self._origin = origin

@@ -17,7 +17,7 @@ Features:
 
 from gateway.capability_ids import INNER_HOP_ADMISSION, INNER_HOP_ENDPOINTS, INTENT_CAPABILITIES, inner_hop_endpoints_for
 from gateway.service_priority import service_priority
-from gateway import card_host, job_retry_hint, job_wake, gpu_admission, engine_egress, engine_inventory, engine_record_defaults, status_words, workflow_prompts, memory_failure_words
+from gateway import caller_watch, card_host, card_jobs, card_rules, job_retry_hint, job_wake, gpu_admission, engine_egress, engine_inventory, engine_record_defaults, status_words, workflow_prompts, memory_failure_words
 from gateway.image_size import SIZE_REFUSAL, read_size
 
 _GRAPH_WORDS = status_words.words("images")
@@ -2446,7 +2446,8 @@ async def _ensure_target(
     offering_id: Optional[str] = None,
 ) -> tuple[bool, Optional[ServingLease]]:
     """ensure_target; with `take_lease`, also lease the backend once it is ready. A start or a swap takes memory, so it
-    passes the card check first, as a request does."""
+    passes the card check first, as a request does. An engine the owner keeps off is refused before any wait for a card."""
+    await _require_in_use(backend)
     async with CARDS.rules.hold(backend):
         return await _make_target_ready(backend, model, aux, profile, take_lease=take_lease, offering_id=offering_id)
 
@@ -2463,7 +2464,6 @@ async def _make_target_ready(
     from gateway.lifecycle_drivers import driver_for_service, supports_swap, SwapContext
     from gateway.engine_contract_view import offerings_config, process_config, residency_config
 
-    await _require_in_use(backend)
     bcfg = (config.get("backends") or {}).get(backend) or {}
     transition = _transition_policy(backend)
     # Step T1.1 orders no gateway-run start, switch or swap in an enabled domain.
@@ -2659,11 +2659,16 @@ _TRANSITION_UNSUPPORTED_REASONS = frozenset({"activation_not_supported", "path_n
 def _transition_error_code(refused: TransitionUnavailable) -> str:
     if isinstance(refused, EngineKeptOff):
         return "backend_unavailable"
+    if isinstance(refused, card_rules.CardBusy):
+        return refused.code
     return "transition_unsupported" if refused.reason in _TRANSITION_UNSUPPORTED_REASONS else "engine_transitioning"
 
 
 def _transition_unavailable_response(refused: TransitionUnavailable) -> Response:
-    """503 for a lease the transition gate refused. Nothing was dispatched."""
+    """503 for a lease the transition gate refused, an engine the owner keeps off, or a graphics card with no room. Nothing
+    was dispatched."""
+    if isinstance(refused, card_rules.CardBusy):
+        return card_rules.busy_response(refused)
     if isinstance(refused, EngineKeptOff):
         response = openai_error_response(
             refused.message, status_code=503, error_type="service_unavailable", code="backend_unavailable",
@@ -6626,6 +6631,8 @@ def _stt_edge_answer(
     One row per kind of error, the most specific first. Whatever else was raised is a bug: it answers ``stt_proxy_error``
     and ``classify`` names it ``internal_error`` (its class and place, never its text).
     """
+    if isinstance(error, TransitionUnavailable):  # refused before a byte left
+        return _transition_unavailable_response(error), "rejected", "resource_admission_denied", "capacity_busy"
     if isinstance(error, stt_chunking.SttDeadlineExceeded):
         return _stt_error("STT request deadline exceeded.", status_code=504, code="stt_request_deadline"), "timed_out", "idle_timeout", None
     if isinstance(error, stt_chunking.SttResourceLimitExceeded):
@@ -6937,30 +6944,37 @@ async def _stt_attempt(
 
             # The engine call starts here. Recording the start now lets Usage count a success of this route as served.
             owner.mark_phase("started_at_ms")
-            reply = await _stt_adapter(execution.backend_config).invoke(
-                _stt_connection(execution),
-                "stt.translate" if operation == "translations" else "stt.transcribe",
-                chunked_stt.SttRun(
-                    op="stt.translate" if operation == "translations" else "stt.transcribe",
-                    headers=headers,
-                    execution=execution,
-                    resource_lease=lease,
-                    fields=fields,
-                    multipart_fields=multipart_fields,
-                    uploads=uploads,
-                    workspace=workspace,
-                    cleanup=cleanup,
-                    cancellation_waiters=waiters,
-                    deadline_at=deadline_at,
-                    on_cancel=signal_cancellation,
-                    on_attempt_started=lambda count: receipt.metadata["stt"].update({"attempts_started": count, "chunk_attempts": count}),
-                    on_outcome=record_outcome,
-                    on_whole_file_attempt=lambda: receipt.metadata["stt"].update({"attempts_started": 1}),
-                    wav16k_input=wav16k_input,
-                    stream=streams,
-                    site=site,
-                ),
-            )
+            # Held for all parts of the recording: other work must not take the card between two of them.
+            try:
+                async with CARDS.rules.hold(
+                        execution.service_id, quiet=False, wait_s=max(0.0, min(CARDS.rules.wait_s(), deadline_at - time.monotonic())),
+                        cancelled=lambda: watcher.disconnected or cancellation.token.cancelled):
+                    reply = await _stt_adapter(execution.backend_config).invoke(
+                        _stt_connection(execution),
+                        "stt.translate" if operation == "translations" else "stt.transcribe",
+                        chunked_stt.SttRun(
+                            op="stt.translate" if operation == "translations" else "stt.transcribe",
+                            headers=headers,
+                            execution=execution,
+                            resource_lease=lease,
+                            fields=fields,
+                            multipart_fields=multipart_fields,
+                            uploads=uploads,
+                            workspace=workspace,
+                            cleanup=cleanup,
+                            cancellation_waiters=waiters,
+                            deadline_at=deadline_at,
+                            on_cancel=signal_cancellation,
+                            on_attempt_started=lambda count: receipt.metadata["stt"].update({"attempts_started": count, "chunk_attempts": count}),
+                            on_outcome=record_outcome,
+                            on_whole_file_attempt=lambda: receipt.metadata["stt"].update({"attempts_started": 1}),
+                            wav16k_input=wav16k_input,
+                            stream=streams,
+                            site=site,
+                        ),
+                    )
+            except card_rules.CardWaitCancelled as left:
+                raise stt_chunking.SttCancelled("STT request cancelled while it waited for the graphics card") from left
             if isinstance(reply, ProtocolStreamReply):
                 # Relay the engine's event stream while it is being produced. The adapter reads each
                 # chunk under the run's cancellation, deadline and byte budget; the cleanup owner
@@ -9195,6 +9209,8 @@ def _graph_failure_response(error: Exception, capability: str) -> Response | Non
     The adapter raises ``TransportFailure``; other calls in an image handler's ``try`` (not to the engine) still raise
     httpx errors, which have always read the same to the caller.
     """
+    if isinstance(error, TransitionUnavailable):  # refused before a byte left
+        return _transition_unavailable_response(error)
     kind = error.kind if isinstance(error, TransportFailure) else None
     adapter = _graph_adapter(capability)
     if kind == "timeout" or isinstance(error, httpx.TimeoutException):
@@ -14220,10 +14236,11 @@ async def proxy_graph_video_extend(
         return _json_error(400, gateway_messages.GATEWAY_MESSAGES["video_extend_not_supported"].format(model=repr(requested)),
                            param="model", code="video_extend_not_supported")
     public_model = str(body.get("model") or source_model or "video-long")
-    return await _with_request_media_inputs(lambda holder: _submit_video_chain(
-        request, auth_context, body=body, workflow_name=workflow_name,
-        requested_model=requested, public_model=public_model,
-        source=video, source_video_id=source_id, media_holder=holder, admission_intent=intents.require_admission()))
+    async with CARDS.rules.hold(_graph_service_id(_VIDEO_GRAPH_CAPABILITY), quiet=False):  # before the submit, which has its own error answers
+        return await _with_request_media_inputs(lambda holder: _submit_video_chain(
+            request, auth_context, body=body, workflow_name=workflow_name,
+            requested_model=requested, public_model=public_model,
+            source=video, source_video_id=source_id, media_holder=holder, admission_intent=intents.require_admission()))
 
 
 
@@ -14945,12 +14962,13 @@ async def _submit_video_remix(
         "source_video": source,
     }
     create_body["extensions"] = extensions
-    return await proxy_graph_video_create(
-        request,
-        auth_context,
-        body_override=create_body,
-        remixed_from_video_id=remixed_from_video_id,
-    )
+    async with CARDS.rules.hold(_graph_service_id(_VIDEO_GRAPH_CAPABILITY), quiet=False):  # before the submit, which has its own error answers
+        return await proxy_graph_video_create(
+            request,
+            auth_context,
+            body_override=create_body,
+            remixed_from_video_id=remixed_from_video_id,
+        )
 
 
 @_acts_for("identity", "videos.remix")
@@ -15652,6 +15670,9 @@ def _boot_registry_snapshot() -> registry_snapshot.Snapshot:
 
 
 GATEWAY_REGISTRY_PROVIDER = registry_snapshot.Provider(_boot_registry_snapshot())
+
+# Added first, so it stands inside every layer below, in the task that runs the handler (gateway/caller_watch.py).
+app.add_middleware(caller_watch.CallerWatchMiddleware, enabled=lambda: _card_setting("enabled"))
 
 
 @app.middleware("http")
@@ -18266,13 +18287,25 @@ async def _release_graph_family(capability: str) -> bool:
         return await _free_graph_models_if_idle(client, capability)
 
 
-# The check before work starts on a graphics card (gateway/card_rules.py). It records what it would decide and changes nothing.
+def _card_setting(name: str) -> Any:
+    """One value of the owner's ``card_rules`` as published last. Not the request's own snapshot: every request, and every
+    one that waits already, follows the same switch. A configuration without the block has the rule off."""
+    block = (CONFIG_HOME.holder.current().config.get("resource_admission") or {}).get("card_rules") or {}
+    return block.get(name, _CARD_SETTINGS_WHEN_ABSENT[name])
+
+
+_CARD_SETTINGS_WHEN_ABSENT = {"enabled": False, "wait_s": card_rules.DEFAULT_WAIT_S, "job_wait_s": card_rules.DEFAULT_JOB_WAIT_S}
+
+
+# The check before work starts on a graphics card (gateway/card_rules.py). While the owner's setting is off it records what it
+# would decide and changes nothing.
 CARDS = card_host.CardHost(
     owners=lambda: status_endpoint._service_pids(config),
     release_declared=lambda service_id: idle_release.release_engine(
         service_id, begin_unload=_begin_engine_unload, end_unload=engine_egress.end_unload, unload=_unload_declared_engine),
     release_graph=_release_graph_family, begin_unload=_begin_engine_unload,
     stored=lambda: MESH_DEPS.services() or {},
+    enabled=lambda: _card_setting("enabled"), wait_s=lambda: _card_setting("wait_s"), job_wait_s=lambda: _card_setting("job_wait_s"),
 )
 engine_egress.use_card_rules(CARDS.rules)
 
@@ -28007,6 +28040,11 @@ def _video_filename_from_response(response: Response, *, default: str) -> str:
     return f"{default}{suffix}"
 
 
+def _media_job_cancel_asked(job_id: str) -> bool:
+    job = media_jobs.get(job_id, audience="internal", path=media_jobs.DB_PATH) or {}
+    return bool((job.get("metadata") or {}).get("cancel_requested_at"))
+
+
 @_settle_native_job
 async def _run_video_media_job(job_id: str) -> None:
     async with _video_media_job_semaphore:
@@ -28062,15 +28100,22 @@ async def _run_video_media_job(job_id: str) -> None:
                         request_id=str(job["request_id"]), job_id=job_id, route_path="/gateway/v1/media/jobs",
                     )
                     try:
-                        submit_response = await proxy_graph_video_create(request_shim, auth_context, receipt=receipt)
+                        async with card_jobs.hold(
+                            _graph_service_id(_VIDEO_GRAPH_CAPABILITY), job_id, path=media_jobs.DB_PATH,
+                            cancelled=lambda: _media_job_cancel_asked(job_id)):
+                            submit_response = await proxy_graph_video_create(request_shim, auth_context, receipt=receipt)
                     except BaseException as error:
                         await run_receipt_write(media_ingestion.finish_receipt, receipt, status_code=499 if isinstance(error, asyncio.CancelledError) else 500)
                         raise
                     await run_receipt_write(media_ingestion.finish_response, receipt, submit_response)
                 finally:
                     _ADMISSION_WORKER.reset(worker_token)
-            except asyncio.CancelledError:
+            except (asyncio.CancelledError, media_jobs.CancellationPending):
                 raise
+            except TransitionUnavailable as refused:  # refused before a byte left
+                message, error_info = _media_job_failure(_transition_unavailable_response(refused))
+                _mark_video_media_job_failed(job_id, message, http_status=503, error_info=error_info)
+                return
             except Exception as exc:  # noqa: BLE001
                 _mark_video_media_job_failed(
                     job_id,
@@ -29921,7 +29966,7 @@ class _WorkflowRunPort:
         runtime_ = pinned_runtime.PinnedRuntime(
             job_id=ctx.job_id, adapter=adapter, protocol=protocol, connection=connection,
             timing=(2.0, connection().timeouts.total_s), jobs_path=media_jobs.DB_PATH,
-            context=ResultContext(self.result_limits()), files=files)
+            context=ResultContext(self.result_limits()), files=files, service_id=service_id)
         await protocol_jobs.run(runtime_, op, body, job_id=ctx.job_id, caller=ctx.caller)
 
     @staticmethod
@@ -31614,6 +31659,10 @@ class _PreparedAudioGeneration:
     def adapter(self):
         return self
 
+    @property
+    def service_id(self):
+        return _graph_service_id(_AUDIO_GRAPH_CAPABILITY)
+
     async def run(self, body):
         self.body = body
         self.owns_job = not (self.receipt is not None and self.receipt.job_id)
@@ -32054,6 +32103,8 @@ async def proxy_audio_generate(
                         status_code=502, media_type="application/json")
     except media_jobs.CancellationPending:
         raise
+    except TransitionUnavailable as refused:  # refused before a byte left
+        return _transition_unavailable_response(refused)
     except _AudioEmptyResult:
         if store_full:
             raise
@@ -35688,6 +35739,8 @@ async def create_response(request: Request):
                 media_type="application/json",
                 headers=omission_headers,
             )
+    except TransitionUnavailable:  # refused before a byte left: the app's handler answers it
+        raise
     except Exception as error:  # noqa: BLE001
         print(f"[proxy] /v1/responses internal error: {log_scrub.describe_error(error)}", flush=True)
         return _responses_error("Internal error.", code="internal_error", status=500)
@@ -39160,6 +39213,10 @@ async def _forward_provider_native(
                     error_type="service_unavailable",
                     code="provider_unavailable",
                 )
+            except TransitionUnavailable as refused:  # refused before a byte left
+                await client.aclose()
+                owner.report(status="rejected", reason="resource_admission_denied")
+                return _transition_unavailable_response(refused)
             except Exception as error:  # noqa: BLE001
                 await client.aclose()
                 owner.report(status="failed", reason="internal_error")
