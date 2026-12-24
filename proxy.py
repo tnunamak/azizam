@@ -15993,7 +15993,7 @@ async def _current_loaded_model_policy_decision(
 # configuration keys rather than workflow ids. Keyed by the route rows' intents.
 def _configured_workflow_keys() -> dict[str, tuple[Callable[[str], tuple], Callable[[str], str | None]]]:
     return {
-        domain_rows.VIDEO_GENERATE: (_resolve_video_workflow, workflow_id_for_video_key),
+        domain_rows.VIDEO_GENERATE: (_resolve_video_workflow, _video_workflow_id),
         domain_rows.AUDIO_GENERATE: (_resolve_audio_workflow, _audio_workflow_id),
     }
 

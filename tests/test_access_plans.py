@@ -7,6 +7,7 @@ import re
 import sys
 from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -343,12 +344,12 @@ def test_video_record_id_is_the_access_plan_identity(key, workflow_id, intent, m
     ("video.edit.my-own", False),
 ])
 def test_owner_video_entry_uses_its_generate_record_id(monkeypatch, listed_id, allowed):
-    from gateway.video_limits import workflow_id_for_video_key
+    import proxy
 
-    # Owner entries need a declared identity, just like shipped entries. Unknown keys are never guessed.
-    from gateway import video_limits
-    monkeypatch.setattr(video_limits, "_KEY_TO_WORKFLOW_ID", {"my-own": "video.generate.my-own"})
-    resolved = workflow_id_for_video_key("my-own")
+    contract = {"id": "video.generate.my-own", "intent": "video.generate", "bindings": {"comfyui": {"workflow": {"inline": {}}}}}
+    monkeypatch.setattr(proxy, "GATEWAY_WORKFLOW_REGISTRY", SimpleNamespace(records=lambda: [
+        SimpleNamespace(id=contract["id"], intent=contract["intent"], contract=contract)]))
+    resolved = proxy._video_workflow_id("my-own")
     assert resolved == "video.generate.my-own"
     listed = plan(can_use={"video": CapabilityGrant(workflows=frozenset({listed_id}))})
     decision = evaluate(access(listed), PolicyRequest(intent="video.generate", workflow=resolved))

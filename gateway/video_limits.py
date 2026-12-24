@@ -6,10 +6,11 @@ The gateway enforces these in ``proxy.py``; this module only reports them so cli
 
 from __future__ import annotations
 
+from functools import cache
 from typing import Any, Iterable, Mapping
 
 from gateway import video_grid
-from gateway.compatibility import COMPATIBILITY
+from gateway.discovery import bundled_workflow_manifests
 from gateway.workflow_identity import compatibility_name
 
 DEFAULT_MAX_TOTAL_SECONDS = 40.0
@@ -85,7 +86,7 @@ def workflow_video_limits(
     cfg = videos_cfg or {}
     published = video_limits({**cfg, "workflows": {**video_grid.workflow_rows(records), **(cfg.get("workflows") or {})}})
     for record in records:
-        limits = limits_for_workflow(published, record.id) or published.get(compatibility_name(record.contract))
+        limits = published.get(record.id) or published.get(compatibility_name(record.contract))
         if limits and video_grid.video_facts(record) is not None:
             published[record.id] = dict(limits)
     return published
@@ -94,26 +95,22 @@ def workflow_video_limits(
 def limits_for_workflow(
     published: Mapping[str, Mapping[str, Any]], workflow: str | None
 ) -> Mapping[str, Any]:
-    """Limits for a workflow named by its config key (``video-ltx-2.5-long``) or its registry id
-    (``video.generate.ltx-2.5-long``); empty when it has none."""
-    if not workflow:
-        return {}
-    if workflow in published:
-        return published[workflow]
-    alias = COMPATIBILITY.limit_key_aliases.get(workflow)
-    return published.get(alias, {}) if alias else {}
+    """Limits for a workflow by its public name or its registry id; empty when it has none."""
+    return published.get(workflow, {}) if workflow else {}
 
 
-_KEY_TO_WORKFLOW_ID = {key: workflow_id for workflow_id, key in COMPATIBILITY.limit_key_aliases.items()}
+@cache
+def _release_names() -> Mapping[str, str]:
+    """The registry id of every video workflow the release ships, by its public name."""
+    return {compatibility_name(contract): workflow_id for workflow_id, contract in bundled_workflow_manifests().items()
+            if video_grid.video_facts(contract) is not None}
 
 
 def workflow_id_for_video_key(key: str) -> str | None:
-    """Registry workflow id for a shipped video workflow's public name.
+    """Registry workflow id for a shipped video workflow's public name, or for that id itself.
 
-    The names are file stems (``video-ltx-2.5-t2v``); the id is the manifest id
-    (``video.generate.ltx-2.5-t2v``). A key an owner added under its own name has no
-    entry and has no known registry identity; it is not a workflow id guessed from its name.
+    Only the release's own manifests count: an owner's workflow that answers to a shipped name does not take that name
+    in an access check. Any other name is None; it is not a workflow id guessed from its name.
     """
-    if key in COMPATIBILITY.limit_key_aliases:
-        return key  # already an explicitly registered identity
-    return _KEY_TO_WORKFLOW_ID.get(key)
+    names = _release_names()
+    return key if key in names.values() else names.get(key)

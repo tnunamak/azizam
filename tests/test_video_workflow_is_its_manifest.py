@@ -224,6 +224,12 @@ def test_a_plan_answers_for_a_new_workflow_as_for_a_shipped_one(family, route, l
     asyncio.run(drive())
 
 
+@pytest.mark.parametrize("listed,visible", [("paper-kite-text", True), ("paper-kite-long", False)])
+def test_a_plan_lists_a_new_workflow_when_it_may_run_it(family, listed, visible):
+    caller = access_context(plan_for(caps=("video",), workflows=[f"video.generate.{listed}"]))
+    assert proxy._category_entry_visible(caller, {"id": "paper-kite-text", "operation": "videos"}) is visible
+
+
 def test_every_workflow_that_shares_a_graph_file_is_checked_for_turned_off(monkeypatch):
     """The first of two such records runs, but the caller's name does not say which was meant: one turned off refuses."""
     contract = {"intent": "video.generate", "capability": "video", "video": {}, "bindings": {"comfyui": {"workflow": "workflows/videos/paper-kite.json"}}}

@@ -17,7 +17,7 @@ alive. The largest one was the video workflow table (rank 1), now gone.
 | 2 | Owner video rows with `node_roles`: the graph filling in `_proxy_graph_video_create`, `_load_video_workflow_file`, `configured_facts`, `configured_input_targets`, `workflow_fact_source` | ~350 | yes, but only owners' rows use it now | nothing for a new workflow; two ways to fill one graph | middle: needs a migration of an owner's stored rows into manifests | the same oracle, over rows an owner could have stored |
 | 3 | Audio workflow facts: `audio.yml` `workflows` beside the manifests | 16 data, ~40 code | yes | a second row per workflow | low: 3 rows, one route | record the prompt of each row on both audio routes, then compare |
 | 4 | Image graph roles: `images.yml` `graph_roles` beside `bindings.*.graph_roles` of a manifest | 14 data, ~100 code | yes | a second row for a workflow with a cut-out step or an ordered reference | low to middle: it moves digests that `output_spill_policy.yml` pins after a review | the prompt of each image workflow, before and after |
-| 5 | `compatibility.yml` `limit_key_aliases`: 10 video names to workflow ids | 10 data, ~15 code | yes, and it can be computed from the manifest | none since rank 1, before it a long clip of a new workflow answered 404 | low | the computed map equals the table |
+| 5 | `compatibility.yml` `limit_key_aliases`: 10 video names to workflow ids | 10 data, ~15 code | yes, and it can be computed from the manifest | none since rank 1, before it a long clip of a new workflow answered 404 | low | the computed map equals the table. **Done** |
 | 6 | The `-edit` and `-inpaint` name rules beside `edit_of` and `inpaint_of` | ~40 | yes | none if the manifest declares it; the name rule can pick by accident | low | the pick of every shipped pair |
 | 7 | The video job route: `_submit_video_media_job`, `_run_video_media_job`, `_proxy_graph_video_create` beside the general run core | ~1,000 | no: mechanism, twice | nothing per workflow; a fix must be made in two places | high: jobs in the queue, polling, cancel, receipts | the job rows, events and prompts of both paths |
 | 8 | One submit, run, fail and resume function per media family | ~900 | no: mechanism, repeated | nothing per workflow; a new *family* needs a new set | high | as 7, for each family |
@@ -37,10 +37,13 @@ A new video workflow now needs its manifest and its graph. No Python, no setting
 
 ## Next steps, in this order
 
-1. **Rank 5**, small: compute the name map from the manifests and delete the table.
+1. **Rank 5**, done: the name map is computed from the release's manifests. An owner's workflow that answers to a shipped name
+   does not take that name in an access check, so the map does not read the live registry.
 2. **Rank 3**: give audio manifests the length and default facts, read them as video does, delete the three rows.
-3. **Rank 2**: import each owner row with `node_roles` as an owner workflow (an `admin.db` step, with a report of the rows that
-   cannot be imported), then delete the filling by node roles. First the subject-select nodes need names in a manifest binding.
+3. **Rank 2**: let a manifest say the four things only `node_roles` can say today: the nodes of the subject selection, the
+   length in seconds of a source clip (`duration_node`), the link that turns the picture on (`image_target_node`), and the
+   picture strength used when none is sent. Then refuse a row with `node_roles` when it is saved, with a sentence that says
+   where the facts go, and delete the filling by node roles. No release ships such a row.
 4. **Rank 4**: move the four roles into the manifests' `graph_roles`, review the four digests again.
 5. **Rank 7**, one route at a time: submit first (validate and store a run of the core), then the runner, then delete the
    old create. Rank 8 gets smaller with each family that uses the core.

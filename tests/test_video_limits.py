@@ -53,11 +53,9 @@ class VideoLimitsTests(unittest.TestCase):
         self.assertEqual(video_limits({"max_total_seconds": 25.5, "workflows": {"w": {"builder": "x"}}})["w"]["max_total_seconds"], 25.5)
         self.assertEqual(video_limits(None), {})
 
-    def test_lookup_accepts_config_keys_and_registry_ids(self) -> None:
+    def test_lookup_is_by_the_published_name(self) -> None:
         published = video_limits(VIDEOS)
-        published["video-ltx-2.5-long"] = published["video-a-long"]
         self.assertIs(limits_for_workflow(published, "video-a-long"), published["video-a-long"])
-        self.assertIs(limits_for_workflow(published, "video.generate.ltx-2.5-long"), published["video-a-long"])
         self.assertEqual(limits_for_workflow(published, "image.generate.x"), {})
         self.assertEqual(limits_for_workflow(published, None), {})
 
@@ -125,40 +123,19 @@ class VideoLimitsDiscoveryTests(unittest.TestCase):
 
 
 class WorkflowIdForVideoKeyTests(unittest.TestCase):
-    def test_every_shipped_key_maps_to_a_manifest_workflow_id(self) -> None:
+    def test_the_release_names_are_the_ones_the_table_of_cc607f3d5_held(self) -> None:
+        from gateway.video_limits import _release_names, workflow_id_for_video_key
+        names = ("ltx-2.5-t2v", "ltx-2.5-i2v", "ltx-2.5-keyframes", "ltx-2.5-keyframes-mid", "ltx-2.5-long", "minimax-h3-t2v",
+                 "minimax-h3-i2v", "minimax-h3-keyframes", "minimax-h3-keyframes-mid", "minimax-h3-long")
+        table = {f"video-{name}": f"video.generate.{name}" for name in names}
+        self.assertEqual(_release_names(), table)
+        for key, workflow_id in table.items():
+            self.assertEqual((workflow_id_for_video_key(key), workflow_id_for_video_key(workflow_id)), (workflow_id, workflow_id))
+
+    def test_a_name_the_release_does_not_ship_is_not_guessed(self) -> None:
         from gateway.video_limits import workflow_id_for_video_key
-        records = proxy.GATEWAY_WORKFLOW_REGISTRY.records()
-        shipped = video_grid.workflow_rows(records)
-        ids = {record.id for record in records}
-        self.assertTrue(shipped)
-        for key in shipped:
-            self.assertIn(workflow_id_for_video_key(key), ids, key)
-
-    def test_an_owner_added_key_has_no_invented_registry_identity(self) -> None:
-        from gateway.video_limits import workflow_id_for_video_key
-        self.assertIsNone(workflow_id_for_video_key("my-own"))
-
-
-
-
-
-class ExplicitWorkflowIdentityTests(unittest.TestCase):
-    def test_identity_comes_from_the_explicit_registry_mapping(self):
-        from types import SimpleNamespace
-        from gateway import video_limits as limits_module
-        declared = {"opaque.registry.identity": "owner-key"}
-        with patch.object(limits_module, "COMPATIBILITY", SimpleNamespace(limit_key_aliases=declared)), \
-             patch.object(limits_module, "_KEY_TO_WORKFLOW_ID", {"owner-key": "opaque.registry.identity"}):
-            self.assertEqual(limits_module.workflow_id_for_video_key("owner-key"), "opaque.registry.identity")
-            self.assertEqual(limits_module.workflow_id_for_video_key("opaque.registry.identity"), "opaque.registry.identity")
-
-    def test_unknown_names_are_not_synthesized_into_workflow_ids(self):
-        from types import SimpleNamespace
-        from gateway import video_limits as limits_module
-        with patch.object(limits_module, "COMPATIBILITY", SimpleNamespace(limit_key_aliases={})), \
-             patch.object(limits_module, "_KEY_TO_WORKFLOW_ID", {}):
-            for name in ("custom", "video.generate.custom", "", "owner/arbitrary"):
-                self.assertIsNone(limits_module.workflow_id_for_video_key(name))
+        for name in ("my-own", "video.generate.custom", "", "owner/arbitrary"):
+            self.assertIsNone(workflow_id_for_video_key(name))
 
 
 if __name__ == "__main__":
