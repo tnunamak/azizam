@@ -62,6 +62,28 @@ models. Placement metadata must agree with the unit's configuration; runtime
 `engine` is learned from health and response headers, never inferred from a
 requested placement. Cold services report placement as unknown until observed.
 
+## Any System One server
+
+A model that comes with its own System One server can be a decision engine too.
+`engines/systemone_front.py` starts that server when it is needed and stands in
+front of it. `docs/ops/systemone-front.service` is an example unit.
+
+The server must listen on 127.0.0.1, answer `GET /health` with
+`{"status": "ok", "model": NAME}`, and answer `POST /v1/systemone`.
+
+- One request runs at a time. `--max-concurrent` (5) is how many may run or
+  wait; the next one gets a 529 and may try again.
+- `--min-free-gpu-mib` is the memory the card must have free. With less, the
+  front ends with an error and the next engine of the name answers.
+- `--idle-exit-s` (600) is how long it stays without a request.
+- `--placement` is `cpu` or `cuda:N`, counted as `nvidia-smi` does. There is no
+  second try on the processor.
+- `--request-timeout-s` (15) is the longest time for one request.
+
+A picture job can ask an idle engine for its memory. For that, the service record
+names the card in `resources.gpu.devices` and an operation in `residency.unload`;
+the operation is `POST /unload`. A front that is answering refuses with a 409.
+
 ## Receipts and limits
 
 Response headers include `x-azizam-request-id`, `x-azizam-backend`,

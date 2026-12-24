@@ -1,0 +1,15 @@
+# An example. Replace the paths, the ports and the model name, then copy it to ~/.config/systemd/user/.
+# Do NOT enable it: the gateway starts it when an app asks.
+[Unit]
+Description=Decision engine with its own System One server
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/models/MODEL_FOLDER
+ExecStart=%h/azizam/venv/bin/python %h/azizam/engines/systemone_front.py \
+  --port 8027 --upstream-port 8028 --model-id MODEL_NAME \
+  --placement cuda:0 --min-free-gpu-mib 6000 --idle-exit-s 600 \
+  -- %h/models/venv/bin/uvicorn serving.server:app --host 127.0.0.1 --port 8028
+Restart=no
+LimitCORE=0

@@ -300,7 +300,7 @@ def _post_json_cancellable(
         data = response.read()
         _raise_if_stopped(effective_deadline, cancel_check)
         if response.status < 200 or response.status >= 300:
-            raise RuntimeError(f"llama-server returned HTTP {response.status}")
+            raise UpstreamStatusError(response.status, data)
         return json.loads(data)
     except (DecisionDeadlineExceeded, DecisionCancelled):
         close_owned_socket()
@@ -463,17 +463,7 @@ class Handler(BaseHTTPRequestHandler):
             if not _acquire_until(self.request_lock, deadline, self._client_disconnected):
                 raise DecisionDeadlineExceeded("decision deadline exceeded")
             try:
-                out = decision_engine.build_systemone_response(
-                    req,
-                    self.scorer,
-                    model=self.model_id,
-                    engine=self.engine,
-                    placement=self.placement,
-                    residency=self.residency,
-                    start_time=started,
-                    deadline=deadline,
-                    cancel_check=self._client_disconnected,
-                )
+                out = self._answer(req, body, started, deadline)
             finally:
                 self.request_lock.release()
             self._json(200, out)
@@ -495,6 +485,20 @@ class Handler(BaseHTTPRequestHandler):
             self._json(502, decision_engine.error_body(str(exc), code="decision_engine_error", kind="server_error"))
         finally:
             self.admission.release()
+
+    def _answer(self, req: Any, body: Mapping[str, Any], started: float, deadline: float) -> Mapping[str, Any]:
+        """The answer to one validated request. Runs while this request alone holds the engine."""
+        return decision_engine.build_systemone_response(
+            req,
+            self.scorer,
+            model=self.model_id,
+            engine=self.engine,
+            placement=self.placement,
+            residency=self.residency,
+            start_time=started,
+            deadline=deadline,
+            cancel_check=self._client_disconnected,
+        )
 
     def _read_request_body(self, deadline: float, length: int) -> bytes:
         """Read exactly ``length`` validated body bytes before ``deadline``."""
@@ -550,6 +554,15 @@ class DecisionDeadlineExceeded(TimeoutError):
 
 class DecisionCancelled(RuntimeError):
     pass
+
+
+class UpstreamStatusError(RuntimeError):
+    """The server behind this one answered with an error status."""
+
+    def __init__(self, status: int, body: bytes) -> None:
+        super().__init__(f"llama-server returned HTTP {status}")
+        self.status = status
+        self.body = body
 
 
 def _request_deadline(header_value: str | None) -> float:
