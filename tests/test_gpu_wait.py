@@ -670,35 +670,40 @@ def test_the_end_of_the_wait_is_written_again_once_when_the_first_write_fails(
     assert len(caplog.records) == fail
 
 
-@pytest.mark.xfail(strict=True, reason="Whole-card admission is not enabled: protocol egress has no GPU holding check")
-@pytest.mark.parametrize("path,body", [
-    ("/prompt", {"prompt": {}}),
-    ("/v1/chat/completions", {"model": "fixture", "messages": [], "stream": True}),
-    ("/v1/audio/transcriptions", {}),
+@pytest.mark.parametrize("address,path,body", [
+    ("127.0.0.1:9201", "/prompt", {"prompt": {}}),
+    ("127.0.0.1:9203", "/v1/chat/completions", {"model": "fixture", "messages": [], "stream": True}),
+    ("127.0.0.1:9203", "/v1/audio/transcriptions", {}),
+    ("127.0.0.1:9202", "/v1/systemone", {"state": {}}),
 ])
-def test_protocol_egress_cannot_bypass_a_conflicting_pool(path, body):
-    """Coverage activation gate: a fake transport must not see conflicting work.
-
-    This probes the common HTTP boundary, rather than claiming route integration.
-    It is deliberately red until graph/chat/speech share physical admission.
-    """
+def test_protocol_egress_cannot_bypass_a_conflicting_pool(address, path, body):
+    """A 3D job works on the card and other programs hold the rest: no graph, chat, speech or decision request reaches its
+    engine before that job has ended, and each one is sent then."""
     import httpx
     from gateway import engine_egress
+    from tests.support.graphics_cards import DECISIONS, MESH, PICTURES, SPEECH, Cards, run, settled, through_egress
+
+    cards = Cards(PICTURES, DECISIONS, SPEECH, MESH)
+    cards.outside = 13800  # with the 10000 of the 3D job, 200 are left
+    sent = []
+
+    async def transport(request):
+        sent.append(request.url.path)
+        return httpx.Response(200, json={})
 
     async def scenario():
-        leases = ExclusivePoolLeaseManager()
-        sent = []
+        async with engine_egress.async_client(transport=HandlerTransport(transport)) as client:
+            async with cards.rules.hold("mesh"):
+                asked = asyncio.create_task(client.post(f"http://{address}{path}", json=body))
+                await settled(cards.rules, 1)
+                await settle_loop()
+                assert sent == [], "protocol egress bypasses the occupied GPU admission boundary"
+            cards.outside = 0
+            assert (await asked).status_code == 200
+        assert sent == [path]
 
-        async def transport(request):
-            sent.append(request.url.path)
-            return httpx.Response(200, json={})
-
-        async with leases.lease(spec("physical-card"), request_id="multipart", observe=roomy):
-            async with engine_egress.async_client(transport=HandlerTransport(transport)) as client:
-                await client.post("http://fixture.invalid" + path, json=body)
-            assert sent == [], "protocol egress bypasses the occupied GPU admission boundary"
-
-    asyncio.run(scenario())
+    with through_egress(cards):
+        run(scenario())
 
 
 def test_multipart_admission_deadline_survives_shortage_retry_and_recovery(monkeypatch):

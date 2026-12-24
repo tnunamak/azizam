@@ -182,9 +182,12 @@ def test_no_path_can_start_an_engine_that_is_out_of_use(monkeypatch):
     _run_a_mode(monkeypatch)
     driver = SimpleNamespace(ensure_ready=AsyncMock(return_value=True), owns_process=True, request_started=lambda _svc: None)
     monkeypatch.setattr(lifecycle_drivers, "driver_for_service", lambda *_a, **_kw: driver)
+    waits: list[str] = []
+    monkeypatch.setattr(proxy.CARDS.rules, "hold", waits.append)
     with pytest.raises(proxy.EngineKeptOff):
         asyncio.run(proxy.ensure_target("voice-box", None))
     driver.ensure_ready.assert_not_called()
+    assert waits == []  # refused at once, not after a wait for room on the card
 
 
 def _bindings():

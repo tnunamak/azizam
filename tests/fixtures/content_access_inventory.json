@@ -96,7 +96,7 @@
     {
       "path": "proxy.py",
       "function": "_run_video_media_job",
-      "source_sha256": "b64451c61104357398383c7bd74ba24f876b99cf020f9b2922b05e74fb93e577",
+      "source_sha256": "dde3046d7f7b7edb3a7f75b14b99227d2c6c4f58b8b8999694cccc6a11b7a82c",
       "call": "append_event",
       "event": "'completed'",
       "access": "content:job:read"
@@ -136,7 +136,7 @@
     {
       "path": "proxy.py",
       "function": "_run_video_media_job",
-      "source_sha256": "b64451c61104357398383c7bd74ba24f876b99cf020f9b2922b05e74fb93e577",
+      "source_sha256": "dde3046d7f7b7edb3a7f75b14b99227d2c6c4f58b8b8999694cccc6a11b7a82c",
       "call": "append_event",
       "event": "'progress'",
       "access": "content:job:read"
@@ -160,7 +160,7 @@
     {
       "path": "proxy.py",
       "function": "_submit_audio_media_job",
-      "source_sha256": "fd5cf0bcb8cd1a46ff95ea83bbc983325fcd3fb6ab539ea3bea359c1ec90ec3a",
+      "source_sha256": "02f0ea82836950bff547e03c0575eb8cc71b5b0542e23c8c00435f5eadf62c41",
       "call": "append_event",
       "event": "'queued'",
       "access": "content:job:read"
@@ -240,7 +240,7 @@
     {
       "path": "proxy.py",
       "function": "_run_video_media_job",
-      "source_sha256": "b64451c61104357398383c7bd74ba24f876b99cf020f9b2922b05e74fb93e577",
+      "source_sha256": "dde3046d7f7b7edb3a7f75b14b99227d2c6c4f58b8b8999694cccc6a11b7a82c",
       "call": "append_event",
       "event": "'started'",
       "access": "content:job:read"
@@ -248,7 +248,7 @@
     {
       "path": "proxy.py",
       "function": "_run_video_media_job",
-      "source_sha256": "b64451c61104357398383c7bd74ba24f876b99cf020f9b2922b05e74fb93e577",
+      "source_sha256": "dde3046d7f7b7edb3a7f75b14b99227d2c6c4f58b8b8999694cccc6a11b7a82c",
       "call": "append_event",
       "event": "'submitted'",
       "access": "content:job:read"
@@ -280,7 +280,7 @@
     {
       "path": "proxy.py",
       "function": "_run_identity_job",
-      "source_sha256": "5f3e4f68507864a23e09f9059f2aa5c26c5bbdd198b138713466790bfada83a9",
+      "source_sha256": "742a698c611794a8128a9833478ea7d8103ce2ab7f7cf52a1ffc8e3d9d2b1125",
       "call": "append_event",
       "event": "'succeeded'",
       "access": "content:job:read"
@@ -349,7 +349,7 @@
     {
       "path": "gateway/engine_protocol/jobs.py",
       "function": "_run",
-      "source_sha256": "b40c82c0b430733162351fa84b90254b455d2613b90d555c3f2b6311a48735b6",
+      "source_sha256": "45039f21af6b0725a1d5a1a4de3fd255882110fd2ed9c88f8b0e097bf66c496e",
       "call": "append_event",
       "event": "'attempt'",
       "access": "content:job:read"
@@ -393,6 +393,18 @@
       "call": "append_event",
       "event": "'waiting_for_gpu'",
       "access": "content:job:read"
+    },
+    {
+      "path": "gateway/card_jobs.py",
+      "function": "_event",
+      "source_sha256": "f7240884dc552b128bcf4a6fde80024529054631baff5c33ca42360f6a41e179",
+      "call": "append_event",
+      "event": "kind",
+      "access": "content:job:read",
+      "resolved_types": [
+        "waiting_for_gpu",
+        "gpu_ready"
+      ]
     }
   ],
   "mcp_fields": {
@@ -4017,18 +4029,18 @@
     "waiting_for_gpu": "content:job:read"
   },
   "mcp_dispatch": {
-    "<module>": "0d15659604225de97f376449abd373ab9506b976ccea4d589c61481f3019c9d4",
+    "<module>": "162a5e6643bc55d5bb7fdbc5694bc72e6bfeab014649b58f5e385c7bb970a4d2",
     "ImagePreview": "8f44951015df28c66372989c4069505718b02231b49826bf7a57cd16b7e67350",
     "McpDeps": "0f8ebb9a91ad7a3a5d88bff7ec8319a73ab633f6adc13de51ccc0e4bf65964be",
     "McpJobProfile": "f472c2045b00112bb38d5489834312870b93f7bedfc064ca5361de0b5241e0f8",
     "McpRegistry": "11408d732b0e6dfc48065755bd363e67ea95a1236a6c83f0c2e53f3ea68148fb",
     "McpTarget": "42afb40adfc28ae672f14ffe3925163e2d23e686e00e32b0ff16202b9e649cb4",
-    "Tools": "09fc7c840d3ec97329b1edbddefb47570ea5e91ccad3daeee463809e0091a6aa",
+    "Tools": "ca5b528890a7e7460ab4b9f5e81a319a1558f85e5ccdc89811b7e8ebdc4817ef",
     "__init__": "0a016fe90dfe9a244de7100c3cfb558d5f48d8ecc692a80bca3d35ed2eff2479",
     "_asset": "bdeb44dadbbd2f2bb8186cf7a2112a938431337c60f64edb4569e44c46e49f7e",
     "_assets_from_response": "947c45c29f525cf19c33d3b53a2a633c97944bb5bdd39c510f0b72be8da4913e",
     "_availability": "cc2379ce25cd50a24606d5363d3e5492f47cfd7dea7da0aaddb133cb3502b246",
-    "_await": "ac295b20abb13a30a95738b2b5cc098912182e0af6360d7d6b2bf1678b8acf40",
+    "_await": "a7f9db922a7753059675a6b0864e66639582b2338018fc19dcbfb365feaae108",
     "_bad_request": "a294e7977da5864ff89dd16e015edfcec2fa1d8e301de8da7bdd95120665f97a",
     "_catalog": "71ae813200fdc060939f2dba7acb9faa48c8f13abab0d60ece0dbeb2b2ad5dfe",
     "_closest": "8cdf2d4bb502addc7737792fef209a57ee43e47c5e1558391be5386251678a78",

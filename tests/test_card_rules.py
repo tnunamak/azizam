@@ -8,79 +8,17 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import time
+from dataclasses import replace
 
 import httpx
 import pytest
 
 from gateway import card_rules, engine_egress
-from gateway.card_memory import CardReading
-from gateway.card_rules import CardBusy, CardRules, CardWaitCancelled, Engine, Plan
+from gateway.card_rules import CardBusy, CardWaitCancelled, Engine
 from tests.support.fake_upstream import HandlerTransport
-
-PICTURES = Engine("pictures", frozenset({0}), 20000, frozenset({"127.0.0.1:9201"}), frozenset({"/prompt"}), own_queue=True, can_unload=True,
-                  services=("pictures",))
-DECISIONS = Engine("decisions", frozenset({0}), 6000, frozenset({"127.0.0.1:9202"}), freeing_paths=frozenset({"/unload"}), can_unload=True,
-                   services=("decisions",))
-SPEECH = Engine("speech", frozenset({0}), 700, frozenset({"127.0.0.1:9203"}), can_unload=True, services=("speech",))
-MESH = Engine("mesh", frozenset({0}), 10000, frozenset({"127.0.0.1:9204"}), services=("mesh",))
-UNSAID = Engine("unsaid", frozenset({0}), None, frozenset({"127.0.0.1:9205"}), services=("unsaid",))
-CHAT = Engine("chat", frozenset({1}), 20000, frozenset({"127.0.0.1:9206"}), services=("chat",))
-
-
-def plan_of(*engines: Engine) -> Plan:
-    return Plan({engine.id: engine for engine in engines},
-                {address: engine.id for engine in engines for address in engine.addresses},
-                {service: engine.id for engine in engines for service in engine.services})
-
-
-class Cards:
-    """Two cards of 24000 MiB, and the rule over them."""
-
-    def __init__(self, *engines: Engine, enabled: bool = True, wait_s: float = 5.0) -> None:
-        self.held: dict[str, dict[int, int]] = {}
-        self.outside = 0
-        self.queue: list[str] = []
-        self.asked: list[str] = []
-        self.keeps: set[str] = set()
-        self.readable = True
-        self.enabled = enabled
-        self.kept: list[dict] = []
-        self.rules = CardRules(read=self.read, release=self.release, queue_is_empty=self.queue_is_empty, record=self.kept.append,
-                               enabled=lambda: self.enabled, wait_s=lambda: wait_s)
-        self.rules.install(plan_of(*engines))
-
-    def read(self) -> CardReading:
-        if not self.readable:
-            raise RuntimeError("no driver")
-        used = {card: sum(cards.get(card, 0) for cards in self.held.values()) for card in (0, 1)}
-        used[0] += self.outside
-        return CardReading({engine: dict(cards) for engine, cards in self.held.items()},
-                           {card: 24000 - amount for card, amount in used.items()}, {0: 24000, 1: 24000})
-
-    async def release(self, engine_id: str) -> bool:
-        self.asked.append(engine_id)
-        await asyncio.sleep(0)
-        if engine_id in self.keeps:
-            return False
-        self.held.pop(engine_id, None)
-        return True
-
-    async def queue_is_empty(self, _engine_id: str) -> bool:
-        return not self.queue
-
-    def outcomes(self) -> list[tuple[str, str]]:
-        return [(row["engine"], row["outcome"]) for row in self.rules.take_record()["decisions"]]
-
-
-def run(coroutine):
-    return asyncio.run(asyncio.wait_for(coroutine, 20))
-
-
-async def settled(rules: CardRules, waiting: int) -> None:
-    """Until that many requests wait."""
-    while len(rules.state()["waiting"]) != waiting:
-        await asyncio.sleep(0.001)
-
+from tests.support.graphics_cards import (
+    CHAT, DECISIONS, MESH, PICTURES, SPEECH, UNSAID, Cards, plan_of, run, settled, through_egress,
+)
 
 # ---- who passes ----------------------------------------------------------------------------------------------------------
 
@@ -253,8 +191,12 @@ def test_a_request_whose_client_is_gone_gives_up_its_place() -> None:
     async def go():
         nonlocal gone
         await cards.rules.enter(MESH)
-        with card_rules.cancelled_by(is_gone):
-            waiting = asyncio.create_task(cards.rules.enter(PICTURES))
+
+        async def ask():
+            with card_rules.cancelled_by(is_gone):
+                await cards.rules.enter(PICTURES)
+
+        waiting = asyncio.create_task(ask())
         await settled(cards.rules, 1)
         gone = True
         with pytest.raises(CardWaitCancelled):
@@ -337,11 +279,19 @@ def test_two_unloads_of_one_engine_both_have_to_end() -> None:
 
 
 def test_an_engine_that_keeps_its_memory_is_asked_once_and_the_wait_is_bounded() -> None:
-    cards = Cards(PICTURES, DECISIONS, wait_s=0.05)
+    cards = Cards(PICTURES, DECISIONS, wait_s=0.5)
     cards.held, cards.keeps = {"decisions": {0: 5800}}, {"decisions"}
     with pytest.raises(CardBusy):
         run(cards.rules.enter(PICTURES))
     assert cards.asked == ["decisions"]
+
+
+def test_no_unload_begins_for_a_request_whose_time_is_up() -> None:
+    cards = Cards(PICTURES, DECISIONS)
+    cards.held = {"decisions": {0: 5800}}
+    with pytest.raises(CardBusy):
+        run(cards.rules.enter(PICTURES, wait_s=0.0))
+    assert cards.asked == []
 
 
 # ---- switching it on and off ---------------------------------------------------------------------------------------------
@@ -437,20 +387,6 @@ def test_a_fault_in_the_shadow_never_reaches_a_request(monkeypatch: pytest.Monke
 
 
 # ---- the way in ----------------------------------------------------------------------------------------------------------
-
-
-@contextlib.contextmanager
-def through_egress(cards: Cards):
-    """Every request of the gateway's client passes these cards, as it does in the gateway."""
-    services = {name: {"enabled": True, "base_url": f"http://{address}"}
-                for name, engine in cards.rules.plan.engines.items() for address in engine.addresses}
-    engine_egress.install(engine_egress.project(services))
-    before = engine_egress._cards
-    engine_egress.use_card_rules(cards.rules)
-    try:
-        yield
-    finally:
-        engine_egress.use_card_rules(before)
 
 
 class Open(httpx.AsyncByteStream):
@@ -603,6 +539,8 @@ def test_the_record_is_kept_counted_and_read_back(tmp_path) -> None:
     report = card_report.build_report(path)
     assert report["totals"] == {"passed": 4}
     assert report["decides"] is True
+    cards.enabled = False  # with no request since: the record still says what is set now
+    assert cards.rules.take_record()["plan"]["decides"] is False
     assert report["engines"]["speech"]["peak_mb"] == {"0": 640}
     assert {row["engine"]: row["count"] for row in report["decisions"]} == {"speech": 2, "unsaid": 2}
 
@@ -625,3 +563,84 @@ def test_the_report_of_a_ledger_without_a_record_is_a_plain_error(tmp_path, caps
 
     assert card_report.main(["--db", str(tmp_path / "none.db")]) == 1
     assert "no ledger" in capsys.readouterr().err
+
+
+# ---- what an unload may leave behind ---------------------------------------------------------------------------------------
+
+
+def evicting() -> Cards:
+    """A picture has room only after the idle decision engine gives its memory back."""
+    cards = Cards(PICTURES, DECISIONS)
+    cards.held["decisions"] = {0: 6000}
+    return cards
+
+
+def test_a_request_cancelled_before_its_unload_began_leaves_no_engine_marked_as_unloading() -> None:
+    cards = evicting()
+    choose = cards.rules._choose
+
+    async def go():
+        def choose_and_cancel(*args):
+            chosen = choose(*args)
+            if chosen:  # queued before the first step of the unload's own task
+                asyncio.get_running_loop().call_soon(asking.cancel)
+            return chosen
+
+        cards.rules._choose = choose_and_cancel
+        asking = asyncio.create_task(cards.rules.enter(PICTURES))
+        with pytest.raises(asyncio.CancelledError):
+            await asking
+        assert cards.asked == [], "the case of this test: the unload never ran"
+        assert cards.rules.state() == {"held": {}, "waiting": [], "unloading": []}
+
+    run(go())
+
+
+def test_a_caller_that_leaves_during_the_unload_is_not_served() -> None:
+    cards = evicting()
+
+    async def go():
+        with pytest.raises(CardWaitCancelled):
+            await cards.rules.enter(PICTURES, cancelled=lambda: bool(cards.asked))
+        assert cards.rules.state() == {"held": {}, "waiting": [], "unloading": []}
+
+    run(go())
+    assert cards.outcomes() == [("pictures", "cancelled")]
+
+
+def test_an_unload_ends_for_the_engine_it_claimed_when_the_records_change_meanwhile() -> None:
+    cards = Cards(DECISIONS)
+    assert cards.rules.begin_unload("decisions")
+    cards.rules.install(plan_of(replace(DECISIONS, id="renamed")))
+    cards.rules.end_unload("decisions")
+    assert cards.rules.state()["unloading"] == []
+
+
+def test_an_unload_follows_the_switch_as_it_is_now() -> None:
+    cards = Cards(DECISIONS)
+
+    async def go():
+        await cards.rules.enter(DECISIONS)
+        assert not cards.rules.begin_unload("decisions")
+        cards.enabled = False  # no request has come since
+        assert cards.rules.begin_unload("decisions")
+
+    run(go())
+
+
+def test_a_decision_goes_elsewhere_soon_when_the_other_engine_does_not_answer_about_its_queue() -> None:
+    cards = Cards(PICTURES, DECISIONS)
+
+    async def silent(_engine_id):
+        await asyncio.Event().wait()
+
+    cards.rules._queue_is_empty = silent
+
+    async def go():
+        (await cards.rules.enter(PICTURES)).leave()  # it answered, and its queue is not known to be empty
+        started = time.monotonic()
+        with card_rules.no_wait(), pytest.raises(CardBusy):
+            await cards.rules.enter(DECISIONS)
+        assert time.monotonic() - started < 2
+
+    run(go())

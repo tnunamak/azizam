@@ -328,8 +328,10 @@ describe("owner alert banner", () => {
   });
 
   it("repeats the engine alert in the owner's health popover", async () => {
-    install({ user: owner, rows: [], status: ownerStatus("down") });
-    const { popover } = await openPill(/^Gateway status:/);
+    // The person's own AI works, so only the alert keeps the pill from saying "All working".
+    install({ user: owner, rows: [capability("chat", "Chat", "ready")], status: ownerStatus("down") });
+    const { pill, popover } = await openPill("Gateway status: Needs attention");
+    expect(dotOf(pill)).toHaveClass("bg-warning-fill");
     expect(popover).toHaveTextContent(`Engines${ENGINE_ALERT}`);
     expect(popover).toHaveTextContent("GatewayReachable");
   });

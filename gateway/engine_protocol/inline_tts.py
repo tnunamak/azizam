@@ -44,6 +44,7 @@ from gateway.engine_protocol.types import (
     AssetRef, CanonicalRequest, Connection, Health, Inventory, JobEvent, JobRef, JobStatus, Reply, StreamReply,
 )
 from gateway.service_registry import join_base_path
+from gateway.transition_gate import TransitionUnavailable
 
 SPEECH_PATH = "/v1/audio/speech"
 VOICE_CHECK_PATH = "/v1/audio/voice-check"
@@ -98,6 +99,8 @@ class InlineTtsAdapter:
         try:
             async with bound_wire.client(conn, timeout=timeout) as client:
                 resp = await client.post(url, headers=headers, content=body)
+        except TransitionUnavailable:  # refused before a byte left; the edge answers it
+            raise
         except Exception as error:  # noqa: BLE001 - every failure surfaces typed, with the original text
             raise _failure(error) from error
         return Reply(resp.status_code, _lower(resp.headers), raw=resp.content)
@@ -133,6 +136,9 @@ class InlineTtsAdapter:
 
             handed_over = True
             return StreamReply(upstream.status_code, _lower(upstream.headers), chunks(), close)
+        except TransitionUnavailable:
+            primary_error = True
+            raise
         except Exception as error:  # noqa: BLE001 - every failure surfaces typed, with the original text
             primary_error = True
             raise _failure(error) from error

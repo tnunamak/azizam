@@ -107,6 +107,11 @@ def resolve(
 class Runtime:
     _remote_capability = None
 
+    @property
+    def service_id(self) -> str:
+        """Whose graphics card the job works on."""
+        return self.target.engine_id
+
     def __init__(self, target: Target, *, assets: AssetStore | None = None, transport=None, egress=None,
                  remote_factory=None, remote_capability=None, files: Mapping[str, AssetRef] | None = None):
         self.target = target

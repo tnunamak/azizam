@@ -1,3 +1,9 @@
 # Release defaults of resource admission. The release sets no cap, no reserved token and no disabled intent: an owner
 # who wants one adds it as an override (docs/design/CONFIG_HOMES.md, section 3.3).
 media_jobs: {}
+# The check before work starts on a graphics card (docs/ops/CARD_RULES.md). Off, it only records what it would do. The waits are
+# the longest time that one request, and one media job, waits for the card before it is told that the card is busy.
+card_rules:
+  enabled: false
+  wait_s: 120
+  job_wait_s: 1800

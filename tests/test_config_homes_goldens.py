@@ -89,11 +89,12 @@ ENTRIES_CHANGED_ON_PURPOSE = {
     # engine takes a custom voice's reference transcript is data, not an engine name in code; set on live 2026-11-13).
     # client_programs (2026-12-21): a new release section, the client programs a receipt can name.
     # reasoning (2026-12-21): the release section gained client_thinking, the efforts for thinking a client names its own way.
+    # resource_admission (2026-12-23): the release section gained card_rules, the switch of the shared card check (off).
     # engine_modes (2026-12-23): a new section, the owner's modes; the release default has none.
     # audio (2026-12-11): ACE Music V1 Flash is the music default; the moves are in _golden_after_2026_12_11.
-    "tracked": {"models", "routing", "admin", "workflow_execution", "videos", "images", "backends", "model_aliases", "identity", "audio", "metrics", "reasoning", "client_programs", "engine_modes"},
-    "live_like": {"models", "routing", "admin", "workflow_execution", "videos", "images", "backends", "model_aliases", "identity", "audio", "metrics", "reasoning", "client_programs", "engine_modes"},
-    "first_run": {"models", "workflow_execution", "videos", "images", "backends", "identity", "audio", "metrics", "reasoning", "client_programs", "engine_modes"},
+    "tracked": {"models", "routing", "admin", "workflow_execution", "videos", "images", "backends", "model_aliases", "identity", "audio", "metrics", "reasoning", "client_programs", "resource_admission", "engine_modes"},
+    "live_like": {"models", "routing", "admin", "workflow_execution", "videos", "images", "backends", "model_aliases", "identity", "audio", "metrics", "reasoning", "client_programs", "resource_admission", "engine_modes"},
+    "first_run": {"models", "workflow_execution", "videos", "images", "backends", "identity", "audio", "metrics", "reasoning", "client_programs", "resource_admission", "engine_modes"},
 }
 
 

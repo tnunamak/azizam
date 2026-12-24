@@ -151,7 +151,7 @@ sites:
     category: wire_enum
     reason: The 200 response description in _OPENAI_COMPAT_JSON_BODY_OPENAPI, published in /openapi.json for the OpenAI-compatible JSON routes; it selects no workflow, model, engine or intent.
   - file: gateway/mcp_server.py
-    literal: "Filter by intent, e.g. image.generate, video.generate, audio.generate."
+    literal: "Filter by intent: image.generate (a picture from words), image.edit (change a picture the person gave), video.generate, audio.generate."
     count: 1
     category: wire_enum
     reason: "Example text in the MCP tool inputSchema description of the intent property (published discovery contract); it is documentation, not an allowlist or dispatch."

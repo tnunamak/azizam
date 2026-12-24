@@ -405,8 +405,11 @@ function useGatewayHealth() {
         ? { label: "Gateway reachable", tone: "ok" as const }
         : !currentCapabilities
           ? { label: statusError ? "Status unknown" : "Checking", tone: "unknown" as const }
-            : pill
-              ? pill
+          : pill && (sorted.faults.length || !ownerAlert)
+            ? pill
+            // The banner names an engine or provider at fault, so the pill never says "All working" beside it.
+            : ownerAlert
+              ? { label: "Needs attention", tone: "warn" as const }
               : busy
                 ? { label: "Busy", tone: "busy" as const }
                 : model.verdict.tone === "off"
