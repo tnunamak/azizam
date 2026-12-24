@@ -53,6 +53,17 @@ def test_each_engine_is_emptied_the_way_its_record_says() -> None:
     assert {name: engine.can_unload for name, engine in host.rules.plan.engines.items()} == {"pictures": True, "voice": True, "mesh": False}
 
 
+def test_release_service_uses_the_card_plan_and_rejects_unknown_or_unloadable_services() -> None:
+    calls = Calls()
+    host = calls.host()
+
+    async def go():
+        return [await host.release_service(service) for service in ("unknown", "mesh", "voice", "pictures")]
+
+    assert asyncio.run(go()) == [False, False, True, True]
+    assert calls.seen == [("declared", "voice"), ("graph", "images")]
+
+
 def test_a_graph_engine_that_serves_is_left_alone() -> None:
     calls = Calls(begins=False)
     host = calls.host()

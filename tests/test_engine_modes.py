@@ -125,12 +125,15 @@ class Engines:
         self.answers = dict.fromkeys(names, ("done", ""))
         self.seen = dict.fromkeys(names, "stopped")
         self.stops: list[str] = []
+        self.releases: list[str] = []
+        self.release_answers = dict.fromkeys(names, True)
+        self.after_stop = lambda: None
         self.before_stop = lambda: None
         self.current = CurrentMode(lambda: store)
 
     def keeper(self) -> ModeKeeper:
         return ModeKeeper(current=self.current, path=lambda: self.store, base_marks=lambda: self.marks,
-                          engines=lambda: self.names, work=self.work.__getitem__, stop=self.stop, observe=self.observe)
+                          engines=lambda: self.names, work=self.work.__getitem__, stop=self.stop, observe=self.observe, release=self.release)
 
     async def stop(self, engine, wanted):
         self.before_stop()
@@ -140,7 +143,16 @@ class Engines:
         result, why = self.answers[engine]
         if result == "raises":
             raise RuntimeError("the driver broke")
+        self.after_stop()
         return SimpleNamespace(result=result, why=why)
+
+    async def release(self, engine):
+        assert not self.work[engine]
+        self.releases.append(engine)
+        answer = self.release_answers[engine]
+        if answer == "raises":
+            raise RuntimeError("the release failed")
+        return answer
 
     async def observe(self, engine):
         return self.seen[engine]
@@ -210,8 +222,73 @@ def test_an_engine_that_will_not_stop_is_tried_three_times_and_said_so(engines, 
 def test_an_engine_azizam_cannot_stop_is_asked_once(engines):
     engines.answers["one"] = ("not_managed", "")
     keeper = engines.keeper()
+    engines.work["one"] = 1
+    look(keeper, 4)
+    assert engines.releases == []
+    engines.work["one"] = 0
     look(keeper, 6)
     assert engines.stops.count("one") == 1 and engines.states(keeper)["one"] == "not_managed"
+    assert engines.releases == ["one"]
+    assert keeper.engines_view(engines.current.read())[0]["memory"] == "given_back"
+
+
+def test_memory_refusal_is_retried_only_three_times(engines):
+    engines.answers["one"] = ("not_managed", "")
+    engines.release_answers["one"] = False
+    keeper = engines.keeper()
+    look(keeper, 2)
+    assert engines.states(keeper)["one"] == "releasing_memory"
+    look(keeper, 8)
+    assert engines.stops.count("one") == 1
+    assert engines.releases == ["one"] * engine_modes.STOP_TRIES
+    assert keeper.engines_view(engines.current.read())[0]["memory"] == "kept"
+
+
+def test_memory_release_exception_does_not_end_other_engines(engines):
+    engines.answers["one"] = ("not_managed", "")
+    engines.release_answers["one"] = "raises"
+    keeper = engines.keeper()
+    look(keeper, 8)
+    assert engines.states(keeper) == {"one": "not_managed", "two": "off"}
+    assert engines.releases == ["one"] * engine_modes.STOP_TRIES
+
+
+def test_memory_release_is_not_asked_for_a_managed_stop(engines):
+    keeper = engines.keeper()
+    look(keeper, 5)
+    assert engines.states(keeper) == {"one": "off", "two": "off"}
+    assert not engines.releases
+
+
+def test_memory_release_is_not_asked_after_going_back_to_normal(engines, store):
+    engines.answers["one"] = ("not_managed", "")
+    engines.after_stop = lambda: save(store, active=None)
+    keeper = engines.keeper()
+    look(keeper, 3)
+    assert not engines.releases
+
+
+def test_memory_release_results_survive_restart_in_the_same_mode(engines):
+    engines.answers["one"] = ("not_managed", "")
+    keeper = engines.keeper()
+    look(keeper, 4)
+    after = engines.keeper()
+    look(after, 4)
+    assert engines.releases == ["one"]
+    assert after.engines_view(engines.current.read())[0]["memory"] == "given_back"
+
+
+def test_memory_retry_count_survives_restart(engines):
+    engines.answers["one"] = ("not_managed", "")
+    engines.release_answers["one"] = False
+    keeper = engines.keeper()
+    look(keeper, 2)
+    assert engines.releases == ["one"]
+    after = engines.keeper()
+    look(after, 8)
+    assert engines.releases == ["one"] * engine_modes.STOP_TRIES
+    assert engines.stops.count("one") == 1
+    assert after.engines_view(engines.current.read())[0]["memory"] == "kept"
 
 
 def test_work_that_arrives_at_the_last_moment_is_waited_for(engines):

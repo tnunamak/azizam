@@ -46,6 +46,7 @@ class StemsEngine(SmellEngine):
         self.refuse: int | None = None  # submit answers this status, with words only the engine knows
         self.media: dict[str, bytes] = {}  # stem name -> FLAC bytes to serve in place of the WAV
         self.models: list[str] = []
+        self.unloads = 0
 
     def files(self) -> dict[str, bytes]:
         return {name: stem_wav(index) for index, name in enumerate(self.stems)}
@@ -96,6 +97,10 @@ class StemsEngine(SmellEngine):
             if name in files:
                 await self._reply(send, 200, files[name], "audio/wav")
                 return
+        if method == "POST" and path == "/v1/unload":
+            self.unloads += 1
+            await self._reply(send, 200, b"{}", "application/json")
+            return
         if method == "DELETE" and path == "/v1/jobs/sep-1":
             self.cancels.append(path)
             await self._reply(send, 200, b"{}", "application/json")
