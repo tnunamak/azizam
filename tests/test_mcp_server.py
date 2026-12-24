@@ -1122,6 +1122,16 @@ def test_run_slow_job_returns_a_job_id_after_wait(env):
     assert env.core.calls[0][2]["json"] == {"model": "video-ltx", "prompt": "waves"}
 
 
+def test_a_failed_job_says_not_to_retry_from_words(env):
+    env.core.routes[("POST", "/v1/videos")] = httpx.Response(200, json={"id": "video_9", "status": "queued"})
+    env.core.polls["/v1/videos/video_9"] = [{"id": "video_9", "status": "in_progress"},
+                                            {"id": "video_9", "status": "failed", "error": {"message": "no"}}]
+    started = call(env, "run", {"target": "video", "inputs": {"prompt": "waves"}, "wait_seconds": 0})["structuredContent"]
+    assert started["next"] == "Call `job` with this job_id to keep waiting (set wait_seconds)."
+    failed = call(env, "job", {"job_id": "video_9"})["structuredContent"]
+    assert failed["status"] == "failed" and failed["next"] == mcp_server.AFTER_A_FAILED_JOB
+
+
 def test_run_slow_job_waits_until_positive_deadline(monkeypatch):
     async def scenario():
         core = Core()

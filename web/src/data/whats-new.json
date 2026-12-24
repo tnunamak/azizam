@@ -1,6 +1,11 @@
 {
   "entries": [
     {
+      "date": "2026-12-24",
+      "title": "Your assistant says when a video is being made",
+      "detail": "When you ask a chat app to turn a photo into a video, the assistant now says it is being made before you have to wait. If the video cannot be made, it stops sooner, tells you, and does not swap your photo for a written description."
+    },
+    {
       "date": "2026-12-23",
       "title": "See which app your requests come from",
       "detail": "Usage now lists each app and connection with its requests this month and how many of them failed. Requests that were only told to try again, because a service was busy, are counted apart. The download button is now next to the recent requests it exports."
