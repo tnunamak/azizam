@@ -1,6 +1,11 @@
 {
   "entries": [
     {
+      "date": "2026-12-24",
+      "title": "Your assistant says when a video is being made",
+      "detail": "When you ask a chat app to turn a photo into a video, the assistant now says it is being made before you have to wait. If the video cannot be made, it stops sooner, tells you, and does not swap your photo for a written description."
+    },
+    {
       "date": "2026-12-23",
       "title": "Read why something is off for now",
       "detail": "The owner can now take part of Azizam out of use for a while, for example chat during a long job. It stays in your lists as off for now, and the app you use shows the owner's reason and since when, instead of a general error."
