@@ -279,11 +279,19 @@ def test_two_unloads_of_one_engine_both_have_to_end() -> None:
 
 
 def test_an_engine_that_keeps_its_memory_is_asked_once_and_the_wait_is_bounded() -> None:
-    cards = Cards(PICTURES, DECISIONS, wait_s=0.05)
+    cards = Cards(PICTURES, DECISIONS, wait_s=0.5)
     cards.held, cards.keeps = {"decisions": {0: 5800}}, {"decisions"}
     with pytest.raises(CardBusy):
         run(cards.rules.enter(PICTURES))
     assert cards.asked == ["decisions"]
+
+
+def test_no_unload_begins_for_a_request_whose_time_is_up() -> None:
+    cards = Cards(PICTURES, DECISIONS)
+    cards.held = {"decisions": {0: 5800}}
+    with pytest.raises(CardBusy):
+        run(cards.rules.enter(PICTURES, wait_s=0.0))
+    assert cards.asked == []
 
 
 # ---- switching it on and off ---------------------------------------------------------------------------------------------
@@ -531,6 +539,8 @@ def test_the_record_is_kept_counted_and_read_back(tmp_path) -> None:
     report = card_report.build_report(path)
     assert report["totals"] == {"passed": 4}
     assert report["decides"] is True
+    cards.enabled = False  # with no request since: the record still says what is set now
+    assert cards.rules.take_record()["plan"]["decides"] is False
     assert report["engines"]["speech"]["peak_mb"] == {"0": 640}
     assert {row["engine"]: row["count"] for row in report["decisions"]} == {"speech": 2, "unsaid": 2}
 

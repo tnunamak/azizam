@@ -389,7 +389,9 @@ class CardRules:
                         elif verdict.kind == UNKNOWN or (verdict.kind == FITS and (first or self._growth(engine, reading) == 0)):
                             self._note(engine, verdict, "waited" if waited else "made_room" if asked else "passed", started, asked)
                             return self._grant(engine)
-                        chosen = self._choose(engine, verdict, reading, ticket.asked) if patient else []
+                        # No unload begins after the time is up, so at most one that has begun makes the wait longer.
+                        in_time = patient and time.monotonic() < started + wait_s
+                        chosen = self._choose(engine, verdict, reading, ticket.asked) if in_time else []
                         for engine_id in chosen:
                             self._mark(engine_id, 1)
                     if verdict.kind == IMPOSSIBLE:
@@ -662,7 +664,7 @@ class CardRules:
             "decisions": [{**dict(zip(names, key, strict=True)), **row} for key, row in rows.items()],
             "peaks": [{"day": day, "engine": engine, "card": card, "max_mb": amount} for (day, engine, card), amount in peaks.items()],
             "plan": {
-                "decides": self._was_enabled,
+                "decides": bool(self._enabled()),
                 "engines": {engine.id: {"services": list(engine.services), "cards": sorted(engine.cards), "need_mb": engine.need_mb,
                                         "can_unload": engine.can_unload, "own_queue": engine.own_queue}
                             for engine in plan.engines.values()},
