@@ -9,13 +9,14 @@ import TryPage from "./page";
 vi.mock("@google/model-viewer", () => ({}));
 const mocks = vi.hoisted(() => ({ params: new URLSearchParams() }));
 vi.mock("next/navigation", () => ({ useSearchParams: () => mocks.params }));
+// Plain functions: the test setup restores every mock before a test, and that would drop a mocked answer.
 vi.mock("@/lib/account-api", () => ({
   accountApi: {
-    session: vi.fn().mockResolvedValue({ authenticated: true, apps: [{ id: "app", name: "Try" }] }),
-    tryKey: vi.fn().mockResolvedValue({ id: "key", api_key: "test-secret", reused: false, app_name: "Try" }),
-    revokeKey: vi.fn(),
-    promptMemory: vi.fn().mockResolvedValue({ prompt_memory: null }),
-    requestHistory: vi.fn().mockResolvedValue({
+    session: async () => ({ authenticated: true, apps: [{ id: "app", name: "Try" }] }),
+    tryKey: async () => ({ id: "key", api_key: "test-secret", reused: false, app_name: "Try" }),
+    revokeKey: async () => undefined,
+    promptMemory: async () => ({ prompt_memory: null }),
+    requestHistory: async () => ({
       keep: true, retention: "7_days", parts: ["accepted"], choices: ["7_days"], allowed_parts: ["accepted"], notice_due: false,
     }),
   },
@@ -182,6 +183,7 @@ test("a link that names the second 3D workflow runs that one; no name runs the f
   const linked = render(<TryPage />);
   expect(await make(await photoForm(linked.container))).toEqual([["image", "mug.png"], ["resolution", "1024"], ["model", "mesh.generate.demo-two"]]);
   linked.unmount();
+  sessionStorage.clear();
 
   serve([firstChoice, secondChoice]);
   mocks.params = new URLSearchParams();
@@ -202,7 +204,7 @@ test("the first choice shows the same form without the setting it does not take"
   serve([firstChoice, secondChoice]);
   const { container } = render(<TryPage />);
   const form = await photoForm(container);
-  const other = render(<div />).container;
+  const other = document.createElement("div");
   other.innerHTML = form.innerHTML;
   expect(within(form).queryByText("Background removal")).toBeNull();
   cleanup();
