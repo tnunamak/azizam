@@ -1,0 +1,151 @@
+------------------------------ MODULE CardRules ------------------------------
+(* One graphics card, the engines that share it, and the rule in gateway/card_rules.py.
+
+   An engine is HELD from the first request that starts work on it until its work ends. A request joins a holding that
+   was GRANTED (its room was checked). A holding carried over a restart only keeps others out.
+   Any other request needs room: what its engine must still take, beside what every engine that worked since the
+   reading began may still take, must fit in the free memory of that reading.
+   A reading has two parts that are not one step: the memory of each engine, then the free memory. *)
+EXTENDS Naturals, Sequences, FiniteSets
+
+CONSTANTS Cap,            \* memory of the card
+          Reqs,           \* which of the requests in On take part
+          ResidentFirst,  \* TRUE: a reading takes the engines' memory first, then the free memory
+          CountEnded,     \* TRUE: an engine that worked since the reading began counts, also when its work ended
+          BootHolds,      \* TRUE: after a restart an engine with its own queue is held until its queue reads empty
+          CarriedJoins,   \* TRUE (wrong): a request joins a holding carried over a restart, unchecked
+          HeldNotAsked,   \* TRUE: an engine that is held is never asked to unload
+          UnloadSeen,     \* TRUE: when an engine was unloaded, the readings no longer say it has memory
+          Deadline        \* TRUE: a wait may end at its deadline
+
+Engines == {"graph", "decide", "speech"}
+Queued  == {"graph"}                       \* answers before its work ends
+Need    == [graph |-> 3, decide |-> 2, speech |-> 1]
+On      == [g1 |-> "graph", g2 |-> "graph", d1 |-> "decide", d2 |-> "decide", s1 |-> "speech"]
+
+VARIABLES res,        \* memory each engine has
+          held, granted,
+          queue,      \* work inside an engine that answers before its work ends
+          seq, seen,  \* requests sent to an engine, and that count when its queue last read empty (99: never)
+          unloading, st, line,
+          half, rd,   \* the reading in progress and the last whole one
+          selfs, oom, boots
+vars == <<res, held, granted, queue, seq, seen, unloading, st, line, half, rd, selfs, oom, boots>>
+card == <<res, unloading, half, selfs, oom, boots>>
+
+Zero == [e \in Engines |-> 0]
+None == [on |-> FALSE, res |-> Zero, free |-> 0, since |-> {}]
+
+RECURSIVE Sum(_, _)
+Sum(f, S) == IF S = {} THEN 0 ELSE LET x == CHOOSE x \in S : TRUE IN f[x] + Sum(f, S \ {x})
+Free       == Cap - Sum(res, Engines)
+Minus(a, b) == IF a > b THEN a - b ELSE 0
+Count(e)   == Cardinality({r \in Reqs : On[r] = e /\ st[r] = "sent"})
+Working(e) == Count(e) > 0 \/ queue[e] > 0
+Holding    == {e \in Engines : held[e]}
+
+Growth(x)  == Minus(Need[x], rd.res[x])
+Others(e)  == (Holding \cup (IF CountEnded THEN rd.since ELSE {})) \ {e}
+Fits(e)    == /\ rd.on /\ ~unloading[e]
+              /\ Growth(e) + Sum([x \in Engines |-> Growth(x)], Others(e)) <= rd.free
+
+Init == /\ res = [graph |-> 0, decide |-> 2, speech |-> 1]
+        /\ held = [e \in Engines |-> FALSE] /\ granted = held /\ queue = Zero /\ seq = Zero
+        /\ seen = [e \in Engines |-> 99] /\ unloading = held
+        /\ st = [r \in Reqs |-> "new"] /\ line = <<>>
+        /\ half = None /\ rd = None /\ selfs = 0 /\ oom = FALSE /\ boots = 0
+
+Send(r) == LET e == On[r] IN
+  /\ st' = [st EXCEPT ![r] = "sent"]
+  /\ held' = [held EXCEPT ![e] = TRUE] /\ granted' = [granted EXCEPT ![e] = TRUE]
+  /\ seq' = [seq EXCEPT ![e] = @ + 1]
+  /\ queue' = IF e \in Queued THEN [queue EXCEPT ![e] = @ + 1] ELSE queue
+  /\ rd' = [rd EXCEPT !.since = @ \cup {e}] /\ half' = [half EXCEPT !.since = @ \cup {e}]
+
+\* A request that needs no more memory passes a line; one that needs more joins its end.
+Arrive(r) == LET e == On[r] IN
+  /\ st[r] = "new"
+  /\ IF granted[e] \/ (Fits(e) /\ (line = <<>> \/ Growth(e) = 0))
+       THEN Send(r) /\ UNCHANGED line
+       ELSE /\ st' = [st EXCEPT ![r] = "waiting"] /\ line' = Append(line, r)
+            /\ UNCHANGED <<held, granted, seq, queue, rd, half>>
+  /\ UNCHANGED <<res, seen, unloading, selfs, oom, boots>>
+
+ReadBegin == /\ ~half.on
+             /\ half' = [on |-> TRUE, res |-> IF ResidentFirst THEN res ELSE Zero,
+                         free |-> IF ResidentFirst THEN 0 ELSE Free, since |-> Holding]
+             /\ UNCHANGED <<res, held, granted, queue, seq, seen, unloading, st, line, rd, selfs, oom, boots>>
+ReadEnd == /\ half.on
+           /\ rd' = [half EXCEPT !.res = IF ResidentFirst THEN @ ELSE res,
+                                 !.free = IF ResidentFirst THEN Free ELSE @]
+           /\ half' = None
+           /\ UNCHANGED <<res, held, granted, queue, seq, seen, unloading, st, line, selfs, oom, boots>>
+
+Idle(e) == {x \in Engines \ {e} : (HeldNotAsked => ~held[x]) /\ ~unloading[x] /\ rd.res[x] > 0 /\ res[x] > 0}
+Decide == LET r == Head(line) e == On[Head(line)] IN
+  /\ line # <<>> /\ rd.on
+  /\ IF granted[e] \/ Fits(e)
+       THEN Send(r) /\ line' = Tail(line) /\ UNCHANGED unloading
+       ELSE /\ \E x \in Idle(e) : unloading' = [unloading EXCEPT ![x] = TRUE]
+            /\ UNCHANGED <<st, held, granted, seq, queue, line, rd, half>>
+  /\ UNCHANGED <<res, seen, selfs, oom, boots>>
+
+Unloaded(e) == /\ unloading[e] /\ unloading' = [unloading EXCEPT ![e] = FALSE] /\ res' = [res EXCEPT ![e] = 0]
+               /\ rd' = [rd EXCEPT !.res[e] = IF UnloadSeen THEN 0 ELSE @]
+               /\ half' = [half EXCEPT !.res[e] = IF UnloadSeen THEN 0 ELSE @]
+               /\ UNCHANGED <<held, granted, queue, seq, seen, st, line, selfs, oom, boots>>
+\* An idle engine empties itself on its own timer, and the gateway is not told. (Not inside a reading: see README.)
+SelfUnload(e) == /\ selfs = 0 /\ selfs' = 1 /\ ~half.on /\ ~Working(e) /\ ~unloading[e] /\ res[e] > 0
+                 /\ res' = [res EXCEPT ![e] = 0]
+                 /\ UNCHANGED <<held, granted, queue, seq, seen, unloading, st, line, half, rd, oom, boots>>
+
+Grow(e) == /\ Working(e) /\ res[e] < Need[e]
+           /\ IF Free > 0 THEN res' = [res EXCEPT ![e] = @ + 1] /\ UNCHANGED oom ELSE oom' = TRUE /\ UNCHANGED res
+           /\ UNCHANGED <<held, granted, queue, seq, seen, unloading, st, line, half, rd, selfs, boots>>
+Finish(r) == LET e == On[r] IN
+  /\ st[r] = "sent" /\ (e \in Queued \/ res[e] = Need[e])
+  /\ st' = [st EXCEPT ![r] = "done"]
+  /\ held' = [held EXCEPT ![e] = e \in Queued \/ Count(e) > 1]
+  /\ granted' = [granted EXCEPT ![e] = @ /\ held'[e]]
+  /\ UNCHANGED <<queue, seq, seen, line, rd, card>>
+QueueStep(e) == /\ queue[e] > 0 /\ res[e] = Need[e] /\ queue' = [queue EXCEPT ![e] = @ - 1]
+                /\ UNCHANGED <<held, granted, seq, seen, st, line, rd, card>>
+\* The queue is read empty; then the holding ends, unless a request came in between.
+ReadQueue(e) == /\ e \in Queued /\ held[e] /\ Count(e) = 0 /\ queue[e] = 0 /\ seen[e] # seq[e]
+                /\ seen' = [seen EXCEPT ![e] = seq[e]]
+                /\ UNCHANGED <<held, granted, queue, seq, st, line, rd, card>>
+Settle(e) == /\ e \in Queued /\ held[e] /\ Count(e) = 0 /\ seen[e] = seq[e]
+             /\ held' = [held EXCEPT ![e] = FALSE] /\ granted' = [granted EXCEPT ![e] = FALSE]
+             /\ UNCHANGED <<queue, seq, seen, st, line, rd, card>>
+
+\* The client goes away, or the wait reaches its deadline.
+Leave(r, how) == /\ st[r] = "waiting" /\ st' = [st EXCEPT ![r] = how]
+                 /\ line' = SelectSeq(line, LAMBDA x : x # r)
+                 /\ UNCHANGED <<held, granted, queue, seq, seen, rd, card>>
+
+\* The gateway stops and starts: its holdings, waits and readings are gone; the engines go on.
+Restart == /\ boots = 0 /\ boots' = 1
+           /\ st' = [r \in Reqs |-> IF st[r] \in {"waiting", "sent"} THEN "gone" ELSE st[r]]
+           /\ held' = [e \in Engines |-> BootHolds /\ e \in Queued]
+           /\ granted' = [e \in Engines |-> CarriedJoins /\ held'[e]]
+           /\ line' = <<>> /\ half' = None /\ rd' = None
+           /\ unloading' = [e \in Engines |-> FALSE] /\ seen' = [e \in Engines |-> 99]
+           /\ UNCHANGED <<res, queue, seq, selfs, oom>>
+
+Next == \/ \E r \in Reqs : Arrive(r) \/ Finish(r) \/ Leave(r, "gone") \/ (Deadline /\ Leave(r, "refused"))
+        \/ ReadBegin \/ ReadEnd \/ Decide \/ Restart
+        \/ \E e \in Engines : Unloaded(e) \/ SelfUnload(e) \/ Grow(e) \/ QueueStep(e) \/ ReadQueue(e) \/ Settle(e)
+
+Fair == /\ WF_vars(ReadBegin) /\ WF_vars(ReadEnd) /\ SF_vars(Decide)
+        /\ \A r \in Reqs : WF_vars(Finish(r))
+        /\ \A e \in Engines : WF_vars(Unloaded(e)) /\ WF_vars(Grow(e)) /\ WF_vars(QueueStep(e))
+                              /\ WF_vars(ReadQueue(e)) /\ WF_vars(Settle(e))
+Spec == Init /\ [][Next]_vars /\ Fair
+
+NoShortage == ~oom
+NoGhost == /\ \A i \in 1..Len(line) : st[line[i]] = "waiting"
+           /\ \A r \in Reqs : st[r] = "waiting" => \E i \in 1..Len(line) : line[i] = r
+WorkIsHeld == \A e \in Engines : Working(e) => held[e]
+NeverUnloadedAtWork == \A e \in Engines : unloading[e] => ~Working(e)
+WaitEnds == \A r \in Reqs : (st[r] = "waiting") ~> (st[r] # "waiting")
+=============================================================================

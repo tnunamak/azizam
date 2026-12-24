@@ -4,6 +4,7 @@ from __future__ import annotations
 import time
 import json
 import asyncio
+import contextlib
 import math
 from collections.abc import Callable, Mapping
 from typing import Any
@@ -11,7 +12,7 @@ from dataclasses import dataclass, field
 
 import httpx
 
-from gateway import availability_reasons, client_errors, runtime_secrets
+from gateway import availability_reasons, card_rules, client_errors, runtime_secrets
 from gateway.capabilities import Capability
 from gateway.decisions_api import DecisionDispatchResult, DecisionModel, DecisionsError
 from gateway.stable_aliases import AliasResolution, AliasUnavailableError, pattern_names, resolve_alias
@@ -27,6 +28,11 @@ def _positive_float(value: Any) -> float:
     except (TypeError, ValueError):
         return 0.0
     return number if math.isfinite(number) and number > 0 else 0.0
+
+
+def _card_patience(*, another: bool) -> contextlib.AbstractContextManager[None]:
+    """With another engine to ask, a decision never waits for a graphics card and never empties one: it goes on at once."""
+    return card_rules.no_wait() if another else contextlib.nullcontext()
 
 
 @dataclass
@@ -236,7 +242,11 @@ class DecisionRuntime:
                     # An engine that does not start leaves an equal share of the time to each engine after it. Only the
                     # wait for a start is shared out: an engine that is answering keeps all the time that is left.
                     share = (deadline - time.monotonic()) / (len(candidates) - position)
-                    readiness = await asyncio.wait_for(self.ensure_ready(service_id), max(0.001, share))
+                    with _card_patience(another=position + 1 < len(candidates)):
+                        readiness = await asyncio.wait_for(self.ensure_ready(service_id), max(0.001, share))
+            except card_rules.CardBusy:
+                fallbacks.append(f"{service_id}:card_busy")
+                continue
             except TimeoutError:
                 readiness = False
             if readiness is not None:
@@ -261,10 +271,14 @@ class DecisionRuntime:
             try:
                 async with engine_egress.async_client(timeout=max(0.001, min(float(service.get("timeout") or 15), deadline - time.monotonic())), trust_env=False) as client:
                     remaining_ms = max(0, (deadline - time.monotonic()) * 1000)
-                    response = await client.post(
-                        f"http://{service['host']}:{service['port']}/v1/systemone", json=forwarded,
-                        headers={"x-decision-deadline-ms": str(remaining_ms)},
-                    )
+                    with _card_patience(another=position + 1 < len(candidates)):
+                        response = await client.post(
+                            f"http://{service['host']}:{service['port']}/v1/systemone", json=forwarded,
+                            headers={"x-decision-deadline-ms": str(remaining_ms)},
+                        )
+            except card_rules.CardBusy:
+                fallbacks.append(f"{service_id}:card_busy")
+                continue
             except httpx.HTTPError:
                 fallbacks.append(f"{service_id}:unavailable")
                 continue
