@@ -152,3 +152,69 @@ def test_the_graph_engine_busy_and_a_speech_engine_freed_counts_as_freed(monkeyp
     unloaded = _hook_rig(monkeypatch, graph="busy")
     assert asyncio.run(proxy._release_idle_engines(_pool([0]))) is True
     assert sorted(unloaded) == ["speech-a", "speech-b"]
+
+
+def _picture_engine(monkeypatch, devices, *, own_models=True):
+    import types
+
+    import proxy
+
+    asked: list[str] = []
+
+    async def own(client, capability):
+        asked.append("own models")
+        return own_models
+
+    record = {"resources": {"gpu": {"devices": devices}}} if devices is not None else {}
+    monkeypatch.setattr(proxy, "_free_graph_models_if_idle", own)
+    monkeypatch.setattr(proxy, "_graph_service", lambda capability: types.SimpleNamespace(record=record))
+    return asked
+
+
+@pytest.mark.parametrize(("devices", "own_models", "models_freed", "unloaded_ids", "answer"), [
+    ([0], True, False, ["speech-a", "speech-b"], True),
+    ([0], False, True, ["speech-a", "speech-b"], True),   # its own models went before the round: the others can still help
+    ([2], False, False, [], False),                       # nobody else on that card
+    (None, True, False, [], True),                        # the record names no card: only its own models, as before
+    (None, True, True, [], False),
+])
+def test_a_picture_that_ran_out_of_memory_asks_the_idle_engines_on_its_card(
+        monkeypatch, devices, own_models, models_freed, unloaded_ids, answer) -> None:
+    import asyncio
+
+    import proxy
+
+    unloaded = _hook_rig(monkeypatch)
+    asked = _picture_engine(monkeypatch, devices, own_models=own_models)
+    made = asyncio.run(proxy._make_room_after_memory_failure(None, proxy._GRAPH_CAPABILITY, models_freed=models_freed))
+    assert (made, sorted(unloaded)) == (answer, unloaded_ids)
+    assert asked == ([] if models_freed else ["own models"])
+
+
+def test_a_picture_leaves_an_engine_that_is_answering_alone(monkeypatch) -> None:
+    import asyncio
+
+    import proxy
+
+    unloaded = _hook_rig(monkeypatch, busy={"speech-a", "speech-b"})
+    _picture_engine(monkeypatch, [0], own_models=False)
+    assert asyncio.run(proxy._make_room_after_memory_failure(None, proxy._GRAPH_CAPABILITY, models_freed=False)) is False
+    assert unloaded == []
+
+
+def test_a_run_asks_for_room_once_also_when_its_own_models_were_freed_before(monkeypatch) -> None:
+    import asyncio
+    import types
+
+    import proxy
+
+    unloaded = _hook_rig(monkeypatch)
+    _picture_engine(monkeypatch, [0])
+    monkeypatch.setattr(proxy, "_image_free_vram_on_exhaustion", lambda: True)
+    batching = proxy._AdaptiveBatching()
+    plan = types.SimpleNamespace(state=batching._State(key=("w", 1, 1), estimate=None, free_before=None, batch_limit=None, models_freed=True))
+    session = types.SimpleNamespace(client=None)
+    assert asyncio.run(batching.free_after_refusal(plan, session)) is True
+    assert sorted(unloaded) == ["speech-a", "speech-b"]
+    assert asyncio.run(batching.free_after_refusal(plan, session)) is False
+    assert len(unloaded) == 2

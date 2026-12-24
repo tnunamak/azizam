@@ -172,6 +172,22 @@ class ImageHandlerGapTests(IsolatedAsyncioTestCase):
         self.assertEqual(response.headers["X-ComfyUI-Models-Freed"], "true")
         self.assertEqual(response.headers["X-Image-Returned"], "2")
 
+    async def test_a_picture_is_made_again_when_another_engine_gave_the_card_back(self):
+        """Its own models were freed before the round, which still ran out of memory."""
+        oom = proxy.Response(json.dumps({"error": {"message": "CUDA out of memory"}}), status_code=502, media_type="application/json")
+        run = AsyncMock(side_effect=[(oom, []), (None, [b"a"])])
+        room = AsyncMock(return_value=True)
+        with patch.object(proxy, "_graph_run_round", run), patch.object(
+            proxy, "_free_graph_models_if_idle", AsyncMock(return_value=True)
+        ), patch.object(proxy, "get_vram_estimate", return_value=1), patch.object(
+            proxy, "compute_max_batch", return_value=0
+        ), patch.object(proxy, "_make_room_after_memory_failure", room):
+            response = await self.batch(n_requested=1)
+        self.assertEqual(response.status_code, 200, response.body)
+        self.assertEqual(run.await_count, 2)
+        room.assert_awaited_once()
+        self.assertTrue(room.await_args.kwargs["models_freed"])
+
     async def test_repeated_oom_or_busy_queue_does_not_loop(self):
         for can_free, expected_rounds in ((True, 2), (False, 1)):
             with self.subTest(can_free=can_free):
