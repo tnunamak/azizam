@@ -24,6 +24,9 @@ import json
 import jsonschema
 import yaml
 
+from gateway import domain_rows
+from gateway.workflow_identity import compatibility_name
+
 
 _REGISTRY_DIR = Path(__file__).resolve().parent.parent / "registry"
 BUNDLED_PATH = _REGISTRY_DIR / "video_grid.yml"
@@ -149,6 +152,14 @@ class GridSpec:
 
 
 @dataclass(frozen=True)
+class ChainFacts:
+    """A workflow that joins segments: the graph template that builds the chain, and the longest segment it takes."""
+
+    template: str
+    segment_seconds: float | None = None
+
+
+@dataclass(frozen=True)
 class VideoManifest:
     roles: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
     size: SizeSpec | None = None
@@ -157,7 +168,7 @@ class VideoManifest:
     variants: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
     requires: frozenset[str] = frozenset()
     select_subject: bool = False
-    chain: bool = False
+    chain: ChainFacts | None = None
 
 
 def video_facts(entry: Any) -> VideoManifest | None:
@@ -169,7 +180,7 @@ def video_facts(entry: Any) -> VideoManifest | None:
     raw = contract.get(contract.get("capability"))
     if not isinstance(raw, Mapping):
         return None
-    size, length, grid = raw.get("size"), raw.get("length"), raw.get("grid")
+    size, length, grid, chain = raw.get("size"), raw.get("length"), raw.get("grid"), raw.get("chain")
     return VideoManifest(
         roles=MappingProxyType(dict(raw.get("roles") or {})),
         size=SizeSpec(default=size["default"], max=size["max"], multiple=int(size.get("multiple", DEFAULT_SIZE_MULTIPLE))) if size else None,
@@ -182,7 +193,7 @@ def video_facts(entry: Any) -> VideoManifest | None:
         variants=MappingProxyType(dict(raw.get("variants") or {})),
         requires=frozenset(raw.get("requires") or ()),
         select_subject=bool(raw.get("select_subject", False)),
-        chain=bool(raw.get("chain", False)),
+        chain=ChainFacts(template=chain["template"], segment_seconds=chain.get("segment_seconds")) if chain else None,
     )
 
 
@@ -288,9 +299,61 @@ def role_fields(role: str) -> tuple[str, ...]:
 
 
 def workflow_config(config: Mapping[str, Any]) -> Mapping[str, Any]:
-    """The configuration table declared as the source of legacy workflow facts."""
+    """The rows an owner wrote for workflows of their own; a release ships none."""
     source = _DOCUMENT["workflow_fact_source"]
     return (config.get(source["section"]) or {}).get(source["table"]) or {}
+
+
+def workflow_row(contract: Mapping[str, Any]) -> dict[str, Any]:
+    """One manifest's facts under the names a configured row gives them; empty without a section."""
+    facts = video_facts(contract)
+    if facts is None:
+        return {}
+    bindings = (binding for binding in (contract.get("bindings") or {}).values() if isinstance(binding, Mapping))
+    row: dict[str, Any] = {"file": next((binding["workflow"] for binding in bindings if binding.get("workflow")), None)}
+    if facts.size:
+        row.update(default_size=facts.size.default, max_size=facts.size.max, size_multiple=facts.size.multiple)
+    if facts.length:
+        row.update(min_seconds=facts.length.min_seconds, max_seconds=facts.length.max_seconds)
+        if facts.length.default_seconds is not None:
+            row["default_seconds"] = facts.length.default_seconds
+    if facts.grid:
+        row.update(frame_rate=facts.grid.fps, length_step=facts.grid.step, length_offset=facts.grid.offset)
+        if facts.grid.max_frames is not None:
+            row["max_length"] = facts.grid.max_frames
+    if domain_rows.IMAGE in facts.requires:
+        row["requires_input_reference"] = True
+    if "extensions" in facts.requires or "source" in facts.requires:
+        row["requires_extensions"] = True
+    if "source" in facts.requires:
+        row["source_video_input"] = facts.roles.get("source")
+    if facts.chain:
+        row["builder"] = facts.chain.template
+        if facts.chain.segment_seconds is not None:
+            row["chain_segment_seconds"] = facts.chain.segment_seconds
+    return row
+
+
+def workflow_rows(records: Iterable[Any]) -> dict[str, dict[str, Any]]:
+    """The row of every workflow whose manifest has a section, by its public name. The first record of a name keeps it,
+    as the name lookup does. A variant is named the same way, so a manifest is all a new workflow needs."""
+    contracts = {record.id: record.contract for record in records}
+    rows: dict[str, dict[str, Any]] = {}
+    for contract in contracts.values():
+        facts = video_facts(contract)
+        name = compatibility_name(contract)
+        if facts is None or name in rows:
+            continue
+        rows[name] = workflow_row(contract)
+        for role, key in ((domain_rows.IMAGE, "i2v_workflow"), ("long", "chain_workflow")):
+            if facts.variants.get(role) in contracts:
+                rows[name][key] = compatibility_name(contracts[facts.variants[role]])
+    return rows
+
+
+def workflow_table(records: Iterable[Any], config: Mapping[str, Any]) -> dict[str, Any]:
+    """Every video workflow by name: the manifests' rows, with an owner's own row in place of one of the same name."""
+    return {**workflow_rows(records), **workflow_config(config)}
 
 
 def configured_facts(config: Mapping[str, Any], contract: Mapping[str, Any]) -> VideoManifest:

@@ -11,7 +11,8 @@ from fastapi.testclient import TestClient
 import proxy
 from tests.support.access import authenticated
 from tests.support.mesh_pool import fake_mesh_pool  # noqa: E402
-from gateway.video_limits import limits_for_workflow, video_limits
+from gateway import video_grid
+from gateway.video_limits import limits_for_workflow, video_limits, workflow_video_limits
 from gateway.workflow_openapi import ROOT_EXTENSION
 
 VIDEOS = {
@@ -61,7 +62,8 @@ class VideoLimitsTests(unittest.TestCase):
         self.assertEqual(limits_for_workflow(published, None), {})
 
     def test_the_published_cap_is_the_enforced_cap(self) -> None:
-        self.assertEqual(video_limits(proxy.config["videos"])["video-ltx-2.5-long"]["max_total_seconds"], proxy._video_max_total_seconds())
+        published = workflow_video_limits(proxy.GATEWAY_WORKFLOW_REGISTRY.records(), proxy.config["videos"])
+        self.assertEqual(published["video-ltx-2.5-long"]["max_total_seconds"], proxy._video_max_total_seconds())
 
 
 class VideoLimitsDiscoveryTests(unittest.TestCase):
@@ -124,12 +126,10 @@ class VideoLimitsDiscoveryTests(unittest.TestCase):
 
 class WorkflowIdForVideoKeyTests(unittest.TestCase):
     def test_every_shipped_key_maps_to_a_manifest_workflow_id(self) -> None:
-        from pathlib import Path
-        import yaml
         from gateway.video_limits import workflow_id_for_video_key
-        root = Path(__file__).resolve().parent.parent
-        shipped = yaml.safe_load((root / "registry" / "defaults" / "videos.yml").read_text(encoding="utf-8"))["workflows"]
-        ids = {yaml.safe_load(path.read_text(encoding="utf-8"))["id"] for path in (root / "manifests" / "workflows").glob("*.yml")}
+        records = proxy.GATEWAY_WORKFLOW_REGISTRY.records()
+        shipped = video_grid.workflow_rows(records)
+        ids = {record.id for record in records}
         self.assertTrue(shipped)
         for key in shipped:
             self.assertIn(workflow_id_for_video_key(key), ids, key)

@@ -1,8 +1,8 @@
 """V5a: the facts a video request needs are manifest data (docs/design/CODE_TO_DATA_S7_VIDEO_MOVE.md, section 2).
 
 Four groups: the schema accepts the optional ``video`` section and refuses what is not in it; the contract check refuses
-a section that cannot work; every shipped video manifest carries the numbers ``registry/defaults/videos.yml`` holds today,
-value for value; and ``gateway/video_grid.py`` computes the frame grid and the size exactly as the old create code does.
+a section that cannot work; every shipped video manifest carries the numbers ``registry/defaults/videos.yml`` held before
+the manifests became their one home, value for value; and ``gateway/video_grid.py`` computes the frame grid and the size exactly as the old create code does.
 """
 
 from __future__ import annotations
@@ -16,15 +16,16 @@ import pytest
 import yaml
 
 from gateway.video_grid import (
-    GridSpec, SizeSpec, VideoManifest, check_video_variants, frame_count, parse_size, resolve_size, seconds_to_length, video_facts)
+    ChainFacts, GridSpec, SizeSpec, VideoManifest, check_video_variants, frame_count, parse_size, resolve_size, seconds_to_length,
+    video_facts, workflow_rows)
 from gateway.workflow_contract import check_contract
 
 ROOT = Path(__file__).resolve().parent.parent
 # Only the generate manifests: an edit manifest (video-mux puts a sound on a video) has no frame grid, no size and no
-# videos.yml entry, so it holds no ``video`` section.
+# frozen row, so it holds no ``video`` section.
 MANIFESTS = sorted(path for path in (ROOT / "manifests" / "workflows").glob("video-*.yml")
                    if yaml.safe_load(path.read_text(encoding="utf-8"))["intent"] == "video.generate")
-OLD = yaml.safe_load((ROOT / "registry" / "defaults" / "videos.yml").read_text(encoding="utf-8"))["workflows"]
+OLD = yaml.safe_load((ROOT / "tests" / "fixtures" / "video_rows_cc607f3d5.yml").read_text(encoding="utf-8"))["workflows"]
 T2V = ROOT / "manifests" / "workflows" / "video-ltx-2.5-t2v.yml"
 
 
@@ -126,7 +127,7 @@ def test_a_size_and_a_length_need_their_roles(role: str) -> None:
 def test_a_chain_manifest_needs_no_length_role() -> None:
     video = section()
     del video["roles"]["length"]
-    video["chain"] = True
+    video["chain"] = {"template": "any_chain"}
     assert check_contract(doc_with(video)).ok
 
 
@@ -318,7 +319,17 @@ def test_shipped_registry_has_unambiguous_reference_variants() -> None:
     check_video_variants(records)
 
 
-# ---------------------------------------------------------------- the shipped manifests equal videos.yml, value for value
+# ------------------------------------------------- the shipped manifests equal the old videos.yml rows, value for value
+
+
+def test_the_rows_the_manifests_give_are_the_old_rows() -> None:
+    """Nothing the old table said is lost, and nothing it left to a default reads differently."""
+    from gateway.discovery import WorkflowRegistry
+
+    records = WorkflowRegistry.from_directory(ROOT / "manifests" / "workflows").records()
+    defaults = {"size_multiple": 32, "length_step": 8, "length_offset": 1}
+    old = {name: {**defaults, **{key: value for key, value in row.items() if key != "node_roles"}} for name, row in OLD.items()}
+    assert workflow_rows(records) == old
 
 
 @pytest.mark.parametrize("path", MANIFESTS, ids=lambda p: p.stem)
@@ -343,7 +354,8 @@ def test_the_section_holds_the_values_videos_yml_holds(path: Path) -> None:
     assert video["grid"].get("max_frames") == old.get("max_length")
     assert video["grid"].get("min_frames") is None, "the old code has no floor beyond one step"
     assert bool(video.get("select_subject")) == bool(old.get("subject_select"))
-    assert bool(video.get("chain")) == bool(old.get("builder"))
+    assert video.get("chain", {}).get("template") == old.get("builder")
+    assert video.get("chain", {}).get("segment_seconds") == old.get("chain_segment_seconds")
     requires = set(video.get("requires", ()))
     assert ("image" in requires) == bool(old.get("requires_input_reference"))
     assert ("extensions" in requires) == bool(old.get("requires_extensions"))
@@ -373,7 +385,8 @@ def graph_nodes(manifest: dict) -> dict:
 def test_each_role_input_drives_the_node_videos_yml_names(path: Path) -> None:
     """A role input is bound to the very nodes the old code wrote the value into."""
     manifest = load(path)
-    old = OLD[old_key(manifest)]
+    row = OLD[old_key(manifest)]
+    old = row.get("node_roles", {})
     roles = manifest["video"].get("roles", {})
     mapped = {name: {entry["node"] for entry in entries} for name, entries in manifest["bindings"]["comfyui"]["map"].items()}
     roles_to_old = {
@@ -384,16 +397,17 @@ def test_each_role_input_drives_the_node_videos_yml_names(path: Path) -> None:
     if sizes:
         roles_to_old["width"], roles_to_old["height"] = {sizes[0]}, {sizes[1]}
     for role, nodes in roles_to_old.items():
-        if not nodes or old.get("builder"):
+        if not nodes or row.get("builder"):
             continue
         assert role in roles, f"{role} role missing"
-        assert mapped[roles[role]] == nodes, f"{role}: {mapped[roles[role]]} != {nodes}"
+        # A manifest may also fill the graph's copy of a value in another type (the whole and the decimal frame rate).
+        assert mapped[roles[role]] >= nodes, f"{role}: {mapped[roles[role]]} lacks {nodes}"
     if old.get("image_node"):
         assert mapped[roles["image"]] == {str(old["image_node"])}
     if old.get("image_strength_node"):
         assert mapped[roles["image_strength"]] == {str(old["image_strength_node"])}
-    if old.get("source_video_input"):
-        assert roles["source"] == old["source_video_input"]
+    if row.get("source_video_input"):
+        assert roles["source"] == row["source_video_input"]
 
 
 @pytest.mark.parametrize("path", MANIFESTS, ids=lambda p: p.stem)
@@ -520,7 +534,7 @@ def test_video_facts_reads_the_typed_section() -> None:
     assert manifest.grid == GridSpec(fps=24, step=8, offset=1)
     assert manifest.length.min_seconds == 1 and manifest.length.max_seconds == 10
     assert manifest.roles["width"] and manifest.variants["image"] == "video.generate.ltx-2.5-i2v"
-    assert manifest.chain is False and manifest.select_subject is False
+    assert manifest.chain is None and manifest.select_subject is False
 
 
 def test_video_facts_reads_a_plain_mapping_too() -> None:
@@ -544,7 +558,7 @@ def test_video_facts_reads_the_requires_and_flags() -> None:
     assert {"extensions", "source"} <= set(facts.requires)
     assert facts.grid.max_frames == 81 and facts.length.default_seconds == 4
     long = video_facts(entry_of(load(ROOT / "manifests" / "workflows" / "video-ltx-2.5-long.yml")))
-    assert long.chain is True
+    assert long.chain == ChainFacts(template="ltx25_chain", segment_seconds=None)
 
 
 def test_video_facts_does_not_alias_the_contract() -> None:

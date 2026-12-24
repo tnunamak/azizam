@@ -136,6 +136,7 @@ def test_starter_migration_uses_declared_media_capability(monkeypatch):
 
 
 def test_recommendation_copy_reaches_both_video_routes(tmp_path, monkeypatch):
+    from tests.support import video_main_oracle as main_video
     from tests.support import video_rig
     from tests.support.config_snapshot import publish_section
     from tests.support.video_rig import MODEL
@@ -145,10 +146,10 @@ def test_recommendation_copy_reaches_both_video_routes(tmp_path, monkeypatch):
     monkeypatch.setattr(gateway_messages, "GATEWAY_MESSAGES", messages)
 
     async def exercise(world):
-        workflows = copy.deepcopy(proxy.config["videos"]["workflows"])
-        for entry in workflows.values():
+        videos = main_video.owner_videos()
+        for entry in videos["workflows"].values():
             entry.pop("chain_workflow", None)
-        publish_section(world.rig.monkeypatch, "videos", {**proxy.config["videos"], "workflows": workflows})
+        publish_section(world.rig.monkeypatch, "videos", videos)
         response = await world.call("POST", "/v1/videos", json_body={
             "model": MODEL, "prompt": "waves", "shots": [{"prompt": "waves", "seconds": 5}]})
         assert response.status_code == 400, response.text

@@ -397,7 +397,7 @@ def test_the_release_defaults_are_neutral():
 def test_every_workflow_file_the_release_names_ships_in_the_repository():
     # The neutrality check above reads ids, not files: a household graph path would pass it while its id is shipped.
     documents = release_documents()
-    declared = {entry["file"] for section in ("audio", "videos") for entry in documents[f"{section}.yml"]["workflows"].values()}
+    declared = {entry["file"] for entry in documents["audio.yml"]["workflows"].values()}
     declared |= set(documents["images.yml"]["graph_roles"])
     bundled = {path.relative_to(ROOT).as_posix() for path in (ROOT / "workflows").rglob("*.json") if not path.name.endswith(".ui.json")}
     assert declared and declared <= bundled, sorted(declared - bundled)

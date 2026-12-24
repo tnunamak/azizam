@@ -135,8 +135,8 @@ class KeyframeDataTests(unittest.TestCase):
                 self.assertEqual(ours[key], theirs[key], (model, key))
             self.assertEqual(ours["bindings"]["comfyui"]["requires"], theirs["bindings"]["comfyui"]["requires"], model)
 
-    def test_config_entries_point_at_the_graphs_and_need_both_inputs(self) -> None:
-        workflows = proxy.config["videos"]["workflows"]
+    def test_workflow_rows_point_at_the_graphs_and_need_both_inputs(self) -> None:
+        workflows = proxy._video_workflow_table()
         for model, (parent, _pictures) in KEYFRAME_MODELS.items():
             cfg = workflows[model]
             self.assertEqual(cfg["file"], f"workflows/videos/{model}.json")
@@ -145,8 +145,6 @@ class KeyframeDataTests(unittest.TestCase):
             self.assertNotIn("chain_workflow", cfg)
             for key in ("max_seconds", "max_size", "frame_rate", "length_step", "length_offset", "size_multiple"):
                 self.assertEqual(cfg.get(key), workflows[parent].get(key), (model, key))
-            roles = cfg["node_roles"]
-            self.assertIn("inputs", _graph(model)[roles["image_node"]])
 
     def test_short_names_resolve(self) -> None:
         for alias, model in (
@@ -169,9 +167,11 @@ class KeyframeDataTests(unittest.TestCase):
             self.assertTrue(added, model)
             # nothing the parent graph had is gone, and the sampling settings are untouched
             self.assertTrue(set(theirs) <= set(ours), model)
-            workflows = proxy.config["videos"]["workflows"]
-            for key, value in workflows[parent]["node_roles"].items():
-                self.assertEqual(workflows[model]["node_roles"].get(key), value, (model, key))
+            (our_map, our_roles), (their_map, their_roles) = (
+                (manifest["bindings"]["comfyui"]["map"], manifest["video"]["roles"])
+                for manifest in (_manifest(model), _manifest(parent)))
+            for role, name in their_roles.items():
+                self.assertEqual(our_map[our_roles[role]], their_map[name], (model, role))
 
     def test_h3_last_picture_is_cropped_like_the_first_and_fed_to_last_frame(self) -> None:
         for model in ("video-minimax-h3-keyframes", "video-minimax-h3-keyframes-mid"):
@@ -231,7 +231,8 @@ class KeyframeDataTests(unittest.TestCase):
         self.assertEqual(g["109"]["inputs"]["latent"], ["46", 0])
         self.assertEqual(g["47"]["inputs"]["samples"], ["109", 2])
         # the first-frame strength of stage 2 is still the one the route's image_strength sets
-        self.assertEqual(proxy.config["videos"]["workflows"]["video-ltx-2.5-keyframes-mid"]["node_roles"]["image_strength_node"], "79")
+        self.assertEqual(_manifest("video-ltx-2.5-keyframes-mid")["bindings"]["comfyui"]["map"]["image_strength"],
+                         [{"node": "79", "input": "value"}])
         self.assertEqual(g["76"]["inputs"]["strength"], ["79", 0])
         self.assertEqual(g["79"]["inputs"]["value"], 0.7)
 
@@ -1207,18 +1208,17 @@ if __name__ == "__main__":
 
 # A role is a node id, and the graph is keyed by strings: a number there would be accepted and then never match a node.
 def _videos_schema_errors(change) -> list[str]:
-    import copy
-
     import jsonschema
-    import yaml
+
+    from tests.support import video_main_oracle as main_video
 
     schema = json.loads((ROOT / "registry/defaults/videos.schema.json").read_text())
-    document = copy.deepcopy(yaml.safe_load((ROOT / "registry/defaults/videos.yml").read_text()))
+    document = {"workflows": main_video.release_rows()}
     change(document["workflows"]["video-ltx-2.5-i2v"]["node_roles"])
     return [e.message for e in jsonschema.Draft202012Validator(schema).iter_errors(document)]
 
 
-def test_the_shipped_node_roles_satisfy_the_schema_including_a_numeric_option_default():
+def test_an_owner_rows_node_roles_satisfy_the_schema_including_a_numeric_option_default():
     assert _videos_schema_errors(lambda roles: None) == []
     assert _videos_schema_errors(lambda roles: roles.update(image_strength_default=0.5)) == []
 

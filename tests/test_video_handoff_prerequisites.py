@@ -302,7 +302,7 @@ def test_missing_video_section_reads_the_same_configured_facts_as_the_old_handle
 
     world.rig.set(proxy, "WORKFLOW_SNAPSHOTS", Provider())
     world.rig.set(proxy, "_WORKFLOW_JOB_SPOOL", None)
-    videos = copy.deepcopy(proxy.config["videos"])
+    videos = main_video.owner_videos()
     videos["workflows"]["video-ltx-2.5-t2v"].update(default_size="640x384", frame_rate=12)
     publish_section(world.rig.monkeypatch, "videos", videos)
     body = {"model": "ltx-2.5-t2v", "prompt": "same configured facts", "seed": 7}
@@ -326,6 +326,7 @@ def test_missing_video_section_reads_the_same_configured_facts_as_the_old_handle
 @pytest.mark.parametrize("case", ["named-image", "named-image-object", "mapped-reference", "variant-no-facts", "url-image", "vision-object", "secondary-image"])
 def test_complex_inputs_submit_the_old_handlers_graph_on_the_declared_path(world, case):
     import httpx
+    from tests.support.config_snapshot import publish_section
     from tests.support.fake_upstream import HandlerTransport
 
     world.rig.set(proxy, "_WORKFLOW_JOB_SPOOL", None)
@@ -351,6 +352,7 @@ def test_complex_inputs_submit_the_old_handlers_graph_on_the_declared_path(world
             contract["video"]["roles"]["image"] = "first_frame"
         else:
             del contract["video"]
+            publish_section(world.rig.monkeypatch, "videos", main_video.owner_videos())
         enforce_contract(contract)
         changed = replace(chosen, contract=contract,
                           bindings={key: replace(binding, binding=contract["bindings"][key])
@@ -404,7 +406,7 @@ def test_queued_chain_uses_accepted_template_and_options(world):
     from gateway import video_extend
     body = {"model": "ltx-2.5-t2v", "prompt": "accepted plan", "seconds": 16, "seed": 7,
             "extensions": {"com.azizam.workflow": {"state_ledger": "same scene", "context_seconds": 1.0}}}
-    videos = copy.deepcopy(proxy.config["videos"])
+    videos = main_video.owner_videos()
     # Select a different registered chain from operator data, rather than the
     # short manifest's default variant. Both paths must honor that selection.
     videos["workflows"]["video-ltx-2.5-t2v"]["chain_workflow"] = "video-minimax-h3-long"
@@ -474,7 +476,7 @@ def test_queued_chain_keeps_accepted_grid_size_and_segments(world):
         assert {key: accepted[key] for key in fields} == {key: old_post[key] for key in fields}
         assert accepted["segments"] == expected_segments
 
-        videos = copy.deepcopy(proxy.config["videos"])
+        videos = main_video.owner_videos()
         changed = videos["workflows"][name]
         changed.update(frame_rate=12, default_size="320x192", chain_segment_seconds=4)
         assert float(original.get("frame_rate", 24)) != changed["frame_rate"]
@@ -558,7 +560,11 @@ def test_missing_config_row_is_not_a_present_row_with_optional_facts_omitted(wor
     class Provider:
         def current(self): return Snapshot()
     world.rig.set(proxy, "WORKFLOW_SNAPSHOTS", Provider())
-    videos = copy.deepcopy(proxy.config["videos"])
+    registry = proxy.GATEWAY_WORKFLOW_REGISTRY
+    records = [replace(record, manifest=contract) if record.id == workflow_id else record for record in registry.records()]
+    world.rig.set(registry, "records", lambda: records)
+    videos = main_video.owner_videos()
+    absent = ("video-ltx-2.5-t2v",) if missing else ()
     if missing:
         del videos["workflows"]["video-ltx-2.5-t2v"]
     else:
@@ -567,7 +573,7 @@ def test_missing_config_row_is_not_a_present_row_with_optional_facts_omitted(wor
     publish_section(world.rig.monkeypatch, "videos", videos)
     body = {"model": "video-ltx-2.5-t2v", "prompt": "same facts source", "seed": 7}
     async def drive():
-        old = await main_video.create(json_request(body), access_context(), body_override=body)
+        old = await main_video.create(json_request(body), access_context(), body_override=body, absent=absent)
         new = await world.rig.call("POST", "/v1/videos", json_body=body)
         assert new.status_code == old.status_code, (new.text, old.body)
         if missing:
@@ -694,12 +700,9 @@ def test_main_video_oracle_function_bytes_are_pinned():
 
 
 @pytest.mark.parametrize("case", ["row-plain", "row-resolution"])
-def test_missing_workflow_row_matches_the_main_public_route(world, case):
-    from tests.support.config_snapshot import publish_section
+def test_a_workflow_without_an_owner_row_matches_the_main_public_route(world, case):
     expected = json.loads((ROOT / "tests/fixtures/video_public_rows_fd30cbfca.json").read_text())[case]
-    videos = copy.deepcopy(proxy.config["videos"])
-    del videos["workflows"]["video-ltx-2.5-t2v"]
-    publish_section(world.rig.monkeypatch, "videos", videos)
+    assert "workflows" not in proxy.config["videos"]
     world.rig.set(proxy, "_WORKFLOW_JOB_SPOOL", None)
     async def drive():
         response = await world.rig.call("POST", "/v1/videos", json_body=expected["request"])
@@ -788,7 +791,7 @@ def test_queued_chain_freezes_operator_facts_through_execution_and_polling(world
             "extensions": {"com.azizam.workflow": {"state_ledger": "same scene", "context_seconds": 1.0}}}
     auth = access_context(everything(media_metadata="none", receipt_detail="full"))
     name = "video-ltx-2.5-long"
-    plan_a = copy.deepcopy(proxy.config["videos"])
+    plan_a = main_video.owner_videos()
     plan_a["workflows"][name].update(frame_rate=24, default_size="960x512", chain_segment_seconds=8)
     builder_a = plan_a["workflows"][name]["builder"]
     builder_b = plan_a["workflows"]["video-minimax-h3-long"]["builder"]

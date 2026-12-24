@@ -1,4 +1,4 @@
-"""Published video limits: what a client may ask for, read from ``videos`` config.
+"""Published video limits: what a client may ask for, read from the workflows' manifests and the ``videos`` config.
 
 The gateway enforces these in ``proxy.py``; this module only reports them so clients
 (``/gateway/v1/capabilities``, ``x-azizam-workflows``) need not hard-code them.
@@ -80,35 +80,14 @@ def video_limits(videos_cfg: Mapping[str, Any] | None) -> dict[str, dict[str, An
 def workflow_video_limits(
     records: Iterable[Any], videos_cfg: Mapping[str, Any] | None
 ) -> dict[str, dict[str, Any]]:
-    """Publish the facts on the serving workflow, including deployments with legacy chain caps."""
-    published = video_limits(videos_cfg)
-    records = {record.id: record for record in records}
-    for record in records.values():
-        facts = video_grid.video_facts(record)
-        if facts is None:
-            continue
-        old = limits_for_workflow(published, record.id) or published.get(compatibility_name(record.contract), {})
-        if old:
-            published[record.id] = dict(old)
-            continue
-        limits = {}
-        if facts.length and not facts.chain:
-            limits.update(min_seconds=_number(facts.length.min_seconds), max_seconds=_number(facts.length.max_seconds))
-        if facts.size:
-            limits.update(default_size=facts.size.default, max_size=facts.size.max)
-        if facts.grid:
-            limits["frame_rate"] = _number(facts.grid.fps)
-        chain = record if facts.chain else records.get(facts.variants.get("long"))
-        chain_facts = video_grid.video_facts(chain)
-        if chain_facts is not None and chain_facts.chain:
-            if chain_facts.length:
-                limits.setdefault("max_total_seconds", _number(chain_facts.length.max_seconds))
-            if chain is not record and facts.length:
-                limits.setdefault("segment_seconds", _number(facts.length.max_seconds))
-            if chain is not record:
-                limits.setdefault("chain_workflow", compatibility_name(chain.contract))
-        if limits:
-            published[record.id] = limits
+    """The limits of every video workflow, by its public name and by its registry id."""
+    records = list(records)
+    cfg = videos_cfg or {}
+    published = video_limits({**cfg, "workflows": {**video_grid.workflow_rows(records), **(cfg.get("workflows") or {})}})
+    for record in records:
+        limits = limits_for_workflow(published, record.id) or published.get(compatibility_name(record.contract))
+        if limits and video_grid.video_facts(record) is not None:
+            published[record.id] = dict(limits)
     return published
 
 
@@ -129,9 +108,9 @@ _KEY_TO_WORKFLOW_ID = {key: workflow_id for workflow_id, key in COMPATIBILITY.li
 
 
 def workflow_id_for_video_key(key: str) -> str | None:
-    """Registry workflow id for a ``videos.workflows`` config key.
+    """Registry workflow id for a shipped video workflow's public name.
 
-    Shipped keys are file stems (``video-ltx-2.5-t2v``); the id is the manifest id
+    The names are file stems (``video-ltx-2.5-t2v``); the id is the manifest id
     (``video.generate.ltx-2.5-t2v``). A key an owner added under its own name has no
     entry and has no known registry identity; it is not a workflow id guessed from its name.
     """

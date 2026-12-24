@@ -17,6 +17,7 @@ from gateway.manifests import manifest_identity
 from gateway.workflow_openapi import ROOT_EXTENSION
 from gateway.workflow_projections import SnapshotRegistry
 from gateway.workflow_registry_store import facts_record
+from tests.support import video_main_oracle as main_video
 from tests.support.adapter_differential_rig import GatewayRig, comfy_exchanges, history_done
 from tests.support.config_snapshot import publish_section
 from tests.test_s7_parity_video_create import await_status
@@ -159,7 +160,7 @@ def test_composed_owner_template_can_be_inline(monkeypatch):
 def test_bundled_video_catalog_does_not_change():
     from gateway.video_limits import workflow_video_limits
     records = shipped_registry().records()
-    old = video_limits(proxy.config.get("videos"))
+    old = video_limits(main_video.owner_videos())
     new = workflow_video_limits(records, proxy.config.get("videos"))
     assert workflow_catalog(records, limits=old) == workflow_catalog(records, limits=new)
 

@@ -13,7 +13,7 @@ stride_reasons:
 # The names a graph node may give its seed input, in the order they are tried.
 seed_fields: [noise_seed, seed, value]
 
-# Both create paths read these fields from the same current configuration rows.
+# How a create reads a row an owner wrote with `node_roles`; a workflow whose manifest has a video section needs none.
 workflow_fact_source:
   section: videos
   table: workflows

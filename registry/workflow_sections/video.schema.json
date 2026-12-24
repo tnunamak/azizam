@@ -165,18 +165,29 @@
       "type": "boolean"
     },
     "chain": {
-      "type": "boolean"
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "template"
+      ],
+      "description": "This workflow joins segments into one long clip: the chain template (a file of workflows/videos/chains, by its id) that builds the graph, and the longest segment it takes when that is not the deployment's `videos.chain_segment_seconds`.",
+      "properties": {
+        "template": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+        },
+        "segment_seconds": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 86400
+        }
+      }
     }
   },
   "allOf": [
     {
       "if": {
         "not": {
-          "properties": {
-            "chain": {
-              "const": true
-            }
-          },
           "required": [
             "chain"
           ]
@@ -199,11 +210,6 @@
     },
     {
       "if": {
-        "properties": {
-          "chain": {
-            "const": true
-          }
-        },
         "required": [
           "chain"
         ]

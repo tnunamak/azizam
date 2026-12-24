@@ -1,0 +1,46 @@
+# From code to data: what is left
+
+State at main `cc607f3d5`, before the change this file came with. The test for each candidate is the one of AGENTS.md:
+"could an operator have configured this through the same interface?" Yes: knowledge, a row to move. No: mechanism, it stays code.
+
+**Result.** No model name and no workflow id is left in the Python code. The large functions of `proxy.py` are mechanism.
+What was left is knowledge that is already data but is written **twice**, and the older read paths that keep the second copy
+alive. The largest one was the video workflow table (rank 1), now gone.
+
+## Ranked
+
+"Cost today" is what a new model or workflow must touch because of the row. Rank: work saved per new workflow, then lines.
+
+| # | Piece | Lines | Knowledge? | Cost today | Risk | How equality is proven |
+|---|---|---|---|---|---|---|
+| 1 | Video workflow facts: `videos.yml` `workflows` beside each manifest's `video` section | 188 data, ~70 code | yes | a second row of about 20 lines per workflow. Without it a new workflow could not switch to its picture variant on the job route, and could not make long clips on any route | middle: four routes read it | the frozen old handler with the frozen old rows against the new code, same engine bytes. **Done** |
+| 2 | Owner video rows with `node_roles`: the graph filling in `_proxy_graph_video_create`, `_load_video_workflow_file`, `configured_facts`, `configured_input_targets`, `workflow_fact_source` | ~350 | yes, but only owners' rows use it now | nothing for a new workflow; two ways to fill one graph | middle: needs a migration of an owner's stored rows into manifests | the same oracle, over rows an owner could have stored |
+| 3 | Audio workflow facts: `audio.yml` `workflows` beside the manifests | 16 data, ~40 code | yes | a second row per workflow | low: 3 rows, one route | record the prompt of each row on both audio routes, then compare |
+| 4 | Image graph roles: `images.yml` `graph_roles` beside `bindings.*.graph_roles` of a manifest | 14 data, ~100 code | yes | a second row for a workflow with a cut-out step or an ordered reference | low to middle: it moves digests that `output_spill_policy.yml` pins after a review | the prompt of each image workflow, before and after |
+| 5 | `compatibility.yml` `limit_key_aliases`: 10 video names to workflow ids | 10 data, ~15 code | yes, and it can be computed from the manifest | none since rank 1, before it a long clip of a new workflow answered 404 | low | the computed map equals the table |
+| 6 | The `-edit` and `-inpaint` name rules beside `edit_of` and `inpaint_of` | ~40 | yes | none if the manifest declares it; the name rule can pick by accident | low | the pick of every shipped pair |
+| 7 | The video job route: `_submit_video_media_job`, `_run_video_media_job`, `_proxy_graph_video_create` beside the general run core | ~1,000 | no: mechanism, twice | nothing per workflow; a fix must be made in two places | high: jobs in the queue, polling, cancel, receipts | the job rows, events and prompts of both paths |
+| 8 | One submit, run, fail and resume function per media family | ~900 | no: mechanism, repeated | nothing per workflow; a new *family* needs a new set | high | as 7, for each family |
+
+Looked at and left as code: the chain planner, segment and scene identity, subject selection (algorithms); the tables that
+translate one wire format to another (protocol); `workflow_policy.yml` and `output_spill_policy.yml` (kept apart from the
+manifests by decision, so a manifest cannot give itself trust). In the web app the capability words are generated from the
+registry and no model name is written; `try/page.tsx` still names media families in many places and was not read line by line.
+
+## Step 1, done: a video workflow is its manifest
+
+`video.chain` in a manifest names its chain template and, if needed, its own segment length. `gateway/video_grid.py`
+`workflow_rows` gives the routes one row per manifest, so the picture variant, the long variant and the published limits follow
+from `video.variants`. The release ships no `videos.workflows` row. An owner's own row still wins, as before.
+
+A new video workflow now needs its manifest and its graph. No Python, no settings row.
+
+## Next steps, in this order
+
+1. **Rank 5**, small: compute the name map from the manifests and delete the table.
+2. **Rank 3**: give audio manifests the length and default facts, read them as video does, delete the three rows.
+3. **Rank 2**: import each owner row with `node_roles` as an owner workflow (an `admin.db` step, with a report of the rows that
+   cannot be imported), then delete the filling by node roles. First the subject-select nodes need names in a manifest binding.
+4. **Rank 4**: move the four roles into the manifests' `graph_roles`, review the four digests again.
+5. **Rank 7**, one route at a time: submit first (validate and store a run of the core), then the runner, then delete the
+   old create. Rank 8 gets smaller with each family that uses the core.

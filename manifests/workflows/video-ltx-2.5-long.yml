@@ -23,7 +23,7 @@ video:
   size: {default: 960x512, max: 1280x720, multiple: 32}
   length: {min_seconds: 1, max_seconds: 40}
   grid: {fps: 24, step: 8, offset: 1}
-  chain: true
+  chain: {template: ltx25_chain}
 inputs:
   prompt:
     label: What to make

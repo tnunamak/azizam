@@ -311,11 +311,13 @@ _VIDEO_WORKFLOW_IDS = [
 
 
 def test_video_workflow_id_oracle_covers_every_shipped_key():
-    shipped = yaml.safe_load(
-        (ROOT / "registry" / "defaults" / "videos.yml").read_text(encoding="utf-8")
-    )["workflows"]
+    from gateway import discovery, video_grid
+    from gateway.workflow_identity import compatibility_name
+
+    shipped = {(compatibility_name(contract), workflow_id, contract["intent"])
+               for workflow_id, contract in discovery.bundled_workflow_manifests().items() if video_grid.video_facts(contract)}
     assert len(_VIDEO_WORKFLOW_IDS) == len({row[0] for row in _VIDEO_WORKFLOW_IDS}) == 10
-    assert {row[0] for row in _VIDEO_WORKFLOW_IDS} == set(shipped)
+    assert set(_VIDEO_WORKFLOW_IDS) == shipped
 
 
 @pytest.mark.parametrize("key,workflow_id,intent", _VIDEO_WORKFLOW_IDS)
