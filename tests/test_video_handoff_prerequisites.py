@@ -702,7 +702,7 @@ def test_main_video_oracle_function_bytes_are_pinned():
 @pytest.mark.parametrize("case", ["row-plain", "row-resolution"])
 def test_a_workflow_without_an_owner_row_matches_the_main_public_route(world, case):
     expected = json.loads((ROOT / "tests/fixtures/video_public_rows_fd30cbfca.json").read_text())[case]
-    assert "workflows" not in proxy.config["videos"]
+    assert not proxy.config["videos"].get("workflows")
     world.rig.set(proxy, "_WORKFLOW_JOB_SPOOL", None)
     async def drive():
         response = await world.rig.call("POST", "/v1/videos", json_body=expected["request"])

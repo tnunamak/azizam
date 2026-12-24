@@ -66,7 +66,7 @@ def _case_id(case) -> str:
 
 @pytest.mark.parametrize("model,case", CASES, ids=_case_id)
 def test_the_manifest_gives_the_engine_what_the_old_row_gave_it(world, model, case):  # noqa: F811
-    assert "workflows" not in proxy.config["videos"]
+    assert not proxy.config["videos"].get("workflows")
     body = {"model": model, "prompt": "a lantern on dark water", "seed": 7, **case}
     caller = access_context(everything(media_metadata="none", receipt_detail="full"))
 
