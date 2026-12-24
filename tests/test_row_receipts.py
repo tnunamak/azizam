@@ -186,11 +186,11 @@ def test_an_async_engine_failure_closes_its_receipt_failed_at_the_job_end(rig):
     assert (receipt["status"], reason(receipt)) == ("failed", "upstream_error")
 
 
-def test_a_busy_pool_answers_503_and_closes_one_receipt_failed(rig, monkeypatch):
+def test_a_busy_pool_answers_503_and_closes_one_receipt_failed(rig):
     # A job for a held pool waits its turn; the answer is the busy 503 when its wait budget (here 0.1 s) ends.
-    monkeypatch.setattr(workflow_run, "GPU_WAIT_S", 0.1)
     rig.run_slots(4)
     gate = Gate(rig)
+    rig.wait_budget(0.1)
 
     async def go(c):
         first = await c.post(SYNC, headers=ASYNC, **form())
