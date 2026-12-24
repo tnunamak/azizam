@@ -42,8 +42,6 @@ NOT_MEASURABLE = {
     "/admin/api/operator/model-routes": "400: names its model in the query (service_id and model_id)",
     "/me/api/profile/avatar/picture": "404: the fixture's person has no sign-in picture, and the route fetches it from the provider",
     "/me/api/prompt-memory": "500: needs the prompt-memory store's own database and a person row",
-    "/admin/api/activity/requests": "grows with its page, not with the data: it reads each receipt of the page (at most 100) on "
-                                    "its own (scripts/perf/api_bench.py measures it on real data)",
 }
 # Routes with a path parameter that the walk can still answer, because the fixture
 # makes the thing the parameter names (see ``_seed``).
