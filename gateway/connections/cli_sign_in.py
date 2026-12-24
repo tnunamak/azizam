@@ -119,8 +119,11 @@ async def read_status(kind: SubscriptionKind, handle: RunnerHandle) -> dict[str,
     if not isinstance(answer, Mapping):
         raise unavailable
     names = runner["status_fields"]
+    signed_in = answer.get(str(names["signed_in"]))
+    if not isinstance(signed_in, bool):  # an answer that does not say is not "signed out"
+        raise unavailable
     method, plan = answer.get(str(names["method"])), answer.get(str(names["plan"]))
-    return {"signed_in": answer.get(str(names["signed_in"])) is True,
+    return {"signed_in": signed_in,
             "method": method if isinstance(method, str) else None,
             "plan": plan if isinstance(plan, str) and plan.replace("_", "").replace("-", "").isalnum() else None,
             "ends_at": epoch_of(answer.get(str(names.get("ends_at"))))}

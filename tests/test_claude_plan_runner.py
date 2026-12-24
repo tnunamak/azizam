@@ -1021,6 +1021,29 @@ def test_a_plan_that_gives_no_numbers_keeps_the_last_ones_and_says_so(env):
     env.service._looked.clear()
     _, view = look(env)
     assert view["usage_limits"] == before["usage_limits"] and view["usage_read"] == "no_answer"
+    # A new sign-in starts without the old one's silence.
+    env.scenario(rate_limits=limits(five_hour=(5, in_an_hour())))
+    connect(env)
+    first, view = look(env)
+    assert (first["usage_read"], view["usage_read"]) == ("reading", "read")
+
+
+def test_an_old_sign_in_s_silence_is_not_said_of_a_new_one(env):
+    connect(env)
+    env.scenario(rate_limits=None)
+    assert look(env)[1]["usage_read"] == "no_answer"
+    connect(env)
+    assert run(env.service.status_one("claude"))["usage_read"] == "read"
+
+
+@pytest.mark.parametrize("broken", ["_check_sign_in", "_read_usage"])
+def test_a_look_that_breaks_does_not_leave_the_page_asking(env, monkeypatch, broken):
+    async def breaks(_row):
+        raise RuntimeError("broken")
+    connect(env)
+    monkeypatch.setattr(env.service, broken, breaks)
+    _, view = look(env)
+    assert (view["status"], view["usage_read"]) == ("connected", "no_answer")
 
 
 def test_an_answer_that_names_one_limit_keeps_the_others_with_their_own_time(env, monkeypatch):
@@ -1076,6 +1099,13 @@ def test_opening_the_page_finds_a_sign_in_that_ended(env):
     # Signing in again brings it back.
     env.scenario()
     assert connect(env)["status"] == "connected"
+
+
+@pytest.mark.parametrize("says", [None, "no", 0])
+def test_an_answer_that_does_not_say_signed_out_ends_nothing(env, says):
+    connect(env)
+    env.scenario(auth={"loggedIn": says})
+    assert look(env)[1]["status"] == "connected"
 
 
 def test_a_program_that_cannot_be_asked_ends_nothing(env, monkeypatch):

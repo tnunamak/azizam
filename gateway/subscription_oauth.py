@@ -152,7 +152,7 @@ class SubscriptionService:
         # last one with numbers started, and whether its plan gave none.
         self._looking: dict[str, asyncio.Task] = {}
         self._looked: dict[str, tuple[int, float]] = {}
-        self._no_numbers: set[str] = set()
+        self._no_numbers: dict[str, int] = {}  # kind -> generation whose last look brought no numbers
         self._health_writes: set[asyncio.Future] = set()  # health notes still writing after their request moved on
         # Per connection: (read at, totals). The totals scan a week of receipts, so an owner page reuses a recent read.
         self._totals_read: dict[str, tuple[float, dict[str, Any]]] = {}
@@ -504,7 +504,7 @@ class SubscriptionService:
         if row["status"] == subscription_store.CONNECTED and self._usage_read_seconds(ctx.kind) is not None:
             looking = self._looking.get(ctx.kind.id)
             view["usage_read"] = ("reading" if looking is not None and not looking.done()
-                                  else "no_answer" if ctx.kind.id in self._no_numbers else "read")
+                                  else "no_answer" if self._no_numbers.get(ctx.kind.id) == row["generation"] else "read")
         if self.token_totals is not None:
             try:
                 view["token_totals"] = await self._token_totals(row)
@@ -578,13 +578,18 @@ class SubscriptionService:
             self._looked[kind_id] = (row["generation"], self._clock())
 
         async def look() -> None:
+            answered = False
             try:
                 if await self._check_sign_in(row) and usage:
-                    await self._read_usage(row)
+                    answered = await self._read_usage(row)
             except SubscriptionError:
                 pass
             except Exception:  # noqa: BLE001 - nobody awaits this task
                 _LOG.warning("plan not checked for %s", kind_id)
+            if answered:
+                self._no_numbers.pop(kind_id, None)
+            elif usage:
+                self._no_numbers[kind_id] = row["generation"]
 
         self._looking[kind_id] = asyncio.get_running_loop().create_task(look())
 
@@ -606,12 +611,13 @@ class SubscriptionService:
             await asyncio.to_thread(self.changed)
         return False
 
-    async def _read_usage(self, row: Mapping[str, Any]) -> None:
+    async def _read_usage(self, row: Mapping[str, Any]) -> bool:
+        """Store the plan's numbers of now; False when its program gave none."""
         kind = self.kinds[row["kind"]]
         credential = await self.acquire(kind.id)
         reading = await REQUEST_PROTOCOLS[kind.protocol].read_usage(kind, credential, now=int(self._clock()))
-        (self._no_numbers.add if reading is None else self._no_numbers.discard)(kind.id)
         await self.note_usage_snapshot(kind.id, reading, generation=credential.generation)
+        return reading is not None
 
     async def disconnect(self, kind_id: str, *, session: BrowserSession | None) -> dict[str, Any]:
         ctx = await asyncio.to_thread(self.context, kind_id, session=session)
