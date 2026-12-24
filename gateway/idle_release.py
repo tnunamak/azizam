@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 Answer = bool | str
 
 
-def _declared_devices(service: Mapping[str, Any]) -> frozenset[int]:
+def declared_devices(service: Mapping[str, Any]) -> frozenset[int]:
     """``resources.gpu.devices`` of the record, or nothing when it is absent or malformed."""
     resources = service.get("resources")
     if not isinstance(resources, Mapping):
@@ -45,7 +45,7 @@ def declared_unloaders(services: Mapping[str, Any], devices: Sequence[int]) -> l
         unload = residency_config(service).get("unload")
         if not isinstance(unload, Mapping) or not unload.get("op"):
             continue
-        if wanted & _declared_devices(service):
+        if wanted & declared_devices(service):
             found.append(str(service_id))
     return sorted(found)
 

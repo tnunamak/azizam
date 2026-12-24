@@ -9669,6 +9669,7 @@ async def _generate_images_with_adaptive_batching(
     warnings: list[str] = []
     response_headers: dict[str, str] = {}
     models_freed = False
+    made_room = False  # after a run that failed for memory; at most once in a request
 
     # `n` counts prompts and a workflow's batch_size counts the pictures one
     # prompt makes, so the request wants n * batch_size images. Read the bound
@@ -9773,15 +9774,16 @@ async def _generate_images_with_adaptive_batching(
             spill_output=_picture_spill_output(manifest, _GRAPH_CAPABILITY),
             **_graph_result_source(manifest, _GRAPH_CAPABILITY),
         )
-        if err is not None and not models_freed and _image_free_vram_on_exhaustion():
+        if err is not None and not made_room and _image_free_vram_on_exhaustion():
             try:
                 body = json.loads(err.body.decode("utf-8")) if getattr(err, "body", None) else {}
                 error_text = str(((body.get("error") or {}).get("message") or "")).lower()
             except Exception:
                 error_text = ""
             if getattr(err, "out_of_memory", False) or _says_out_of_memory(error_text):
-                models_freed = await _free_graph_models_if_idle(client, _GRAPH_CAPABILITY)
-                if models_freed:
+                made_room = await _make_room_after_memory_failure(client, _GRAPH_CAPABILITY, models_freed=models_freed)
+                if made_room:
+                    models_freed = True
                     round_workflow = copy.deepcopy(base_workflow)
                     if manifest is None:
                         round_workflow, _ = _reseed_image_workflow(
@@ -18141,15 +18143,26 @@ async def _release_idle_engines(spec: exclusive_pool.ExclusivePoolSpec) -> bool 
     It frees the graph engine's idle models and, for a pool that lists ``devices``, every service whose declared
     ``resources.gpu.devices`` overlap them and that declares ``residency.unload``. An engine that is serving is not
     unloaded; it answers ``ENGINE_BUSY``. A pool without devices asks the graph engine alone."""
-    declared = idle_release.declared_unloaders(MESH_DEPS.services() or {}, spec.devices)
-    if not declared:
-        return await _release_idle_graph_models()
-    members = [_release_idle_graph_models, *(
-        functools.partial(idle_release.release_engine, service_id,
-                          begin_unload=_begin_engine_unload, end_unload=engine_egress.end_unload,
-                          unload=_unload_declared_engine)
-        for service_id in declared)]
-    return await idle_release.release_together(members)
+    return await idle_release.release_together([_release_idle_graph_models, *_declared_engine_releases(spec.devices)])
+
+
+def _declared_engine_releases(devices: Sequence[int]) -> list[Callable[[], Awaitable[bool | str]]]:
+    """One release for each engine that stands on ``devices`` and declares how to free its memory."""
+    return [functools.partial(idle_release.release_engine, service_id,
+                              begin_unload=_begin_engine_unload, end_unload=engine_egress.end_unload,
+                              unload=_unload_declared_engine)
+            for service_id in idle_release.declared_unloaders(MESH_DEPS.services() or {}, devices)]
+
+
+async def _make_room_after_memory_failure(client: httpx.AsyncClient, capability: str, *, models_freed: bool) -> bool:
+    """A run of the graph engine ran out of card memory: free what is idle on its card. True when anything was freed.
+
+    Its own models first, unless they were freed for this request already. Then every idle engine that stands on a card
+    the graph engine's record names in ``resources.gpu.devices``; a record that names none asks no other engine."""
+    own = not models_freed and await _free_graph_models_if_idle(client, capability)
+    others = await idle_release.release_together(
+        _declared_engine_releases(sorted(idle_release.declared_devices(_graph_service(capability).record))))
+    return own or others is True
 
 
 # Disabled until every managed dispatch family passes the common-resource coverage gate.
@@ -29856,7 +29869,8 @@ class _AdaptiveBatching:
         free_before: Optional[int]
         batch_limit: Any
         counts: bool = True            # the workflow takes a batch size: a round can ask for several pictures at once
-        models_freed: bool = False
+        models_freed: bool = False     # its own idle models, before a round that looked too large
+        made_room: bool = False        # after a round that failed for memory; at most once in a run
 
     async def plan(self, session, ctx, inputs, options):
         contract = ctx.pin.contract
@@ -29907,10 +29921,11 @@ class _AdaptiveBatching:
 
     async def free_after_refusal(self, plan, session):
         state = plan.state
-        if state.models_freed or not _image_free_vram_on_exhaustion():
+        if state.made_room or not _image_free_vram_on_exhaustion():
             return False
-        state.models_freed = await _free_graph_models_if_idle(session.client, _GRAPH_CAPABILITY)
-        return state.models_freed
+        state.made_room = await _make_room_after_memory_failure(
+            session.client, _GRAPH_CAPABILITY, models_freed=state.models_freed)
+        return state.made_room
 
     async def measured(self, plan, session, round_no, target, probe):
         state = plan.state
