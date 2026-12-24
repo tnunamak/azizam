@@ -251,6 +251,9 @@ async def _to_run_request(shape: OpenAIVideoCreate, request: Request, row: Front
     if isinstance(picked, Response):
         return picked
     chosen, manifest, name, public_model = picked
+    refused = hooks.refuse_person_pick(body, chosen)         # ``chosen`` is the picture or the long variant when one runs
+    if refused is not None:
+        return refused
     if manifest.chain:
         return await hooks.chain_request(request, body, row, chosen, public_model, snapshot)
     prepared = await hooks.prepare_inputs(request, body, chosen)

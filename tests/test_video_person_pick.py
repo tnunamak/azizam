@@ -1,13 +1,15 @@
-"""A workflow that says it can pick a person, and names no nodes to do it with, refuses the pick on both video routes.
+"""A workflow that says it can pick a person, and names no nodes to do it with, refuses the pick on every route.
 
 The route finds and follows the person outside the workflow's own graph. Without the nodes it cannot, and a video with the
-wrong person replaced looks like an answer. A request that picks nobody runs the workflow's own graph.
+wrong person replaced looks like an answer. A request that picks nobody runs the workflow's own graph. The workflow that
+answers is the one that runs: a long clip can run on another one than the request names.
 """
 from __future__ import annotations
 
 import asyncio
 import base64
 import copy
+import json
 import subprocess
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -134,12 +136,13 @@ def clip(tmp_path_factory) -> str:
     return "data:video/mp4;base64," + base64.b64encode(path.read_bytes()).decode()
 
 
-def save(live, client, document):  # noqa: F811
+def save(live, client, *documents):  # noqa: F811
     seed_registry_from_backends(live, deployment_config())
     proxy.reload_runtime_config()
-    answer = client.post("/admin/api/workflows", json={"contract": document, "facts": FACTS})
-    assert answer.status_code == 201, answer.text
-    _run_control(live, client, document["id"], "publish", {"published": True})
+    for document in documents:
+        answer = client.post("/admin/api/workflows", json={"contract": document, "facts": FACTS})
+        assert answer.status_code == 201, answer.text
+        _run_control(live, client, document["id"], "publish", {"published": True})
 
 
 @pytest.fixture
@@ -231,3 +234,48 @@ def test_the_page_does_not_offer_a_pick_the_workflow_cannot_carry_out(unnamed, m
     rows = page_inputs(monkeypatch)
     assert {name: rows[name]["accepted"] for name in PERSON} == dict.fromkeys(PERSON, False)
     assert rows["reference_image"]["accepted"] and rows["source_subject"]["accepted"]
+
+
+# ------------------------------------------------------------------------------------------- the general run route
+
+
+async def run_by_id(world, clip, **pick):  # noqa: F811
+    def file(name, uri):
+        head, data = uri.split(",", 1)
+        return name, base64.b64decode(data), head.removeprefix("data:").removesuffix(";base64")
+
+    inputs = {"prompt": "a paper moon", "seed": 7, "width": 640, "height": 384, "length": 45, **pick}
+    return await world.rig.call(
+        "POST", f"/gateway/v1/workflows/{WORKFLOW_ID}/run", data={"inputs": json.dumps(inputs)}, unordered_json=True,
+        files={"reference_image": file("person.png", PICTURE), "source_video": file("clip.mp4", clip)})
+
+
+@pytest.mark.parametrize("pick,param", [({"subject_index": "1"}, "subject_index"),
+                                        ({"source_point_x": 0.4, "source_point_y": 0.6}, "source_point_x")], ids=["second", "point"])
+def test_the_general_run_route_refuses_the_pick_with_the_same_sentence(unnamed, clip, pick, param):
+    async def drive():
+        before = len(unnamed.engine.calls)
+        answer = await run_by_id(unnamed, clip, **pick)
+        assert answer.status_code == 422, answer.text                       # this route's status for an input it refuses
+        error = answer.json()["error"]
+        assert error["code"] == "invalid_inputs" and [row["path"] for row in error["problems"]] == [f"/inputs/{param}"]
+        assert unnamed.engine.calls[before:] == []
+        video = await send(unnamed, "/v1/videos", request_body(clip, **pick))
+        assert error["message"] == video.json()["error"]["message"]
+
+    asyncio.run(drive())
+
+
+async def object_index_of(world, clip, **pick) -> str:  # noqa: F811
+    """Run the workflow by its id, and read the person number in the graph the engine got."""
+    before = len(world.engine.prompts)
+    made = await run_by_id(world, clip, **pick)
+    assert made.status_code == 202, made.text
+    done = await terminal_job(world, made.json()["job_id"])
+    assert done["status"] == "succeeded", done
+    return list(world.engine.prompts.values())[before]["prompt"]["23"]["inputs"]["object_indices"]
+
+
+@pytest.mark.parametrize("pick", [{}, {"subject_index": "0"}], ids=["nobody", "the-default"])
+def test_the_general_run_route_runs_a_request_that_picks_nobody(unnamed, clip, pick):
+    assert asyncio.run(object_index_of(unnamed, clip, **pick)) == "0"

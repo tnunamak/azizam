@@ -168,7 +168,7 @@
     {
       "path": "proxy.py",
       "function": "_submit_video_media_job",
-      "source_sha256": "74f9f5214da0b3ba5297d2e1f89025c0ca6042f0c506902786cd7d942ceed880",
+      "source_sha256": "ad7d185f16f1db3d0fd698d882326b9cd7298add63adc034963c86384403fd2c",
       "call": "append_event",
       "event": "'queued'",
       "access": "content:job:read"

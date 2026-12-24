@@ -19,9 +19,11 @@ from tests.support.access import access_context, everything
 from tests.test_frontend_mount_reload import live  # noqa: F401 - the fixture ``client`` asks for
 from tests.test_frontend_shapes import json_request
 from tests.test_s7_parity_video_create import await_status, submitted, terminal_job, world  # noqa: F401
-from tests.test_video_person_pick import GRAPH, NAME, PERSON, clip, page_inputs, save  # noqa: F401
+from tests.test_video_person_pick import (  # noqa: F401
+    GRAPH, NAME, PERSON, clip, graph_of, object_index_of, page_inputs, request_body, save, send,
+)
 from tests.test_video_person_pick import contract as unnamed_contract
-from tests.test_video_workflow_is_its_manifest import PICTURE, ROUTES, extension
+from tests.test_video_workflow_is_its_manifest import PICTURE, ROUTES, _family, extension
 from tests.test_workflow_override import client  # noqa: F401
 
 NODES = {
@@ -152,3 +154,49 @@ def test_a_workflow_whose_graph_takes_its_own_subject_index_is_not_the_routes_to
     document["bindings"]["comfyui"]["edge_only_inputs"] = ["reference_fit"]
     assert not video_subject.route_picks(document)
     video_subject.refuse_unserved_pick(document, {"subject_index": "2"})
+
+
+# ------------------------------------------------------------------------------------------- the workflow that really runs
+
+
+def with_long(document) -> list[dict]:
+    """The workflow with a long variant, which joins segments, and that variant first: it is saved before the one that names it."""
+    long = _family()[-1]
+    document["video"]["variants"] = {"long": long["id"]}
+    return [long, document]
+
+
+@pytest.fixture
+def named_with_long(live, client, request):  # noqa: F811
+    """A workflow that can pick a person, and whose long clips run on one that cannot."""
+    save(live, client, *with_long(contract()))
+    made = request.getfixturevalue("world")
+    made.rig.set(proxy, "_WORKFLOW_JOB_SPOOL", None)
+    return made
+
+
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize("pick,param", [({"source_point_x": 0.4, "source_point_y": 0.6}, "source_point_x"),
+                                        ({"subject_index": "1"}, "subject_index")], ids=["point", "second"])
+@pytest.mark.parametrize("asked", [{"seconds": 12}, {"shots": [{"prompt": "a", "seconds": 4}, {"prompt": "b", "seconds": 4}]}],
+                         ids=["long", "shots"])
+def test_a_pick_is_refused_when_the_long_variant_that_runs_cannot_carry_it_out(named_with_long, clip, route, pick, param, asked):
+    world = named_with_long  # noqa: F811
+
+    async def drive():
+        before = len(world.engine.calls)
+        answer = await send(world, route, {**request_body(clip, **pick), **asked})
+        assert answer.status_code == 400, answer.text                      # on the job route too: no job was made
+        error = answer.json()["error"]
+        assert (error["code"], error["param"]) == ("invalid_workflow_extension", f"extensions.com.azizam.workflow.{param}")
+        assert error["message"].startswith("This workflow cannot pick a person in a clip that is joined from segments")
+        assert world.engine.calls[before:] == []
+        # The same pick in a short clip runs, so it is the variant that was asked.
+        assert "108" in await graph_of(world, route, request_body(clip, **pick))
+
+    asyncio.run(drive())
+
+
+def test_the_general_run_route_runs_the_pick_when_the_manifest_names_the_nodes(saved, clip):
+    saved.rig.set(proxy, "_WORKFLOW_JOB_SPOOL", None)
+    assert asyncio.run(object_index_of(saved, clip, subject_index="1")) == "1"
