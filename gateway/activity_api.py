@@ -80,17 +80,20 @@ def create_activity_router(
             rows = conn.execute(
                 "SELECT request_id, created_at FROM receipts WHERE " + " AND ".join(clauses)
                 + " ORDER BY created_at DESC, request_id DESC LIMIT ?", [*params, limit + 1]).fetchall()
+        shown = receipt_store.get_many(
+            [id for id, _ in rows[:limit]], audience="admin",
+            viewer_person_id=caller.actor_id if caller.actor_kind == "user" else None,
+            path=receipts,
+        )
+        routed = receipt_store.get_many(
+            [id for id, row in shown.items() if row.get("route_id")], audience="internal", path=receipts)
         records = []
         for id, timestamp in rows[:limit]:
-            row = receipt_store.get(
-                id, audience="admin",
-                viewer_person_id=caller.actor_id if caller.actor_kind == "user" else None,
-                path=receipts,
-            )
+            row = shown.get(id)
             if row is None:
                 continue
             if row.get("route_id"):
-                internal = receipt_store.get(id, audience="internal", path=receipts)
+                internal = routed.get(id)
                 if internal is not None:
                     row.update(sanitize_route_metadata(internal.get("metadata"), owner=True))
             records.append({"receipt": row, **receipt_context(

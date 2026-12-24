@@ -112,7 +112,8 @@ def rig(monkeypatch, tmp_path):
     monkeypatch.setattr(proxy, "IMAGE_CACHE_DIR", cache)
     harness = Harness()
     # Preserve wire goldens while bounding permanent observer/shortage fixtures.
-    monkeypatch.setattr(workflow_run, "GPU_WAIT_S", 0.5)
+    harness.wait_budget = lambda seconds: monkeypatch.setattr(workflow_run, "GPU_WAIT_S", seconds)
+    harness.wait_budget(0.5)
     install_owner_mesh(monkeypatch)
     monkeypatch.setattr(proxy, "_workflow_core_cache", None)
     harness.retry_delays = []
@@ -259,6 +260,7 @@ class Gate:
     """Holds the engine's ``/generate`` call until released, and says when it started."""
 
     def __init__(self, harness: Harness) -> None:
+        harness.wait_budget(60.0)  # a job behind this gate gets its turn, however slow the computer is
         self.started = asyncio.Event()
         self.release = asyncio.Event()
 
@@ -684,12 +686,12 @@ def test_jobs_on_a_held_pool_wait_their_turn_and_run_in_order(rig):
     assert not got["claims_left"]
 
 
-def test_a_wait_that_outlasts_its_budget_fails_the_job_as_busy(rig, monkeypatch):
+def test_a_wait_that_outlasts_its_budget_fails_the_job_as_busy(rig):
     """The budget (``retry.gpu_wait_s``, here 0.1 s) ends while the pool is still held: the job fails with the busy copy,
     retryable by its caller, and does not wait again through the retry rule."""
-    monkeypatch.setattr(workflow_run, "GPU_WAIT_S", 0.1)
     rig.run_slots(4)
     gate = Gate(rig)
+    rig.wait_budget(0.1)
 
     async def go(c):
         first = await c.post(SYNC, headers=ASYNC, **form())

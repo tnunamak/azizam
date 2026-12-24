@@ -377,3 +377,39 @@ class ReceiptTests(RealtimeTranscriptionCase):
         blob = json.dumps([session.to_dict(), turn.to_dict()], default=str)
         for canary in ("CANARYPROMPT", "word0", audio, "sk-"):
             self.assertNotIn(canary, blob)
+
+
+class LimitTests(RealtimeTranscriptionCase):
+    def limited(self, **limits):
+        real = proxy.realtime_transcription.SessionDeps
+        return patch.object(proxy.realtime_transcription, "SessionDeps", lambda **fields: real(**{**fields, **limits}))
+
+    def ends(self, sock: Socket) -> None:
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and not (sock.closed and self.receipts("realtime.session")):
+            time.sleep(0.01)
+        self.assertTrue(sock.closed, "the gateway left the socket open")
+
+    def test_a_forgotten_dictation_ends_by_itself_with_its_text_and_the_next_one_works(self) -> None:
+        with self.limited(session_seconds=1.5):
+            sock = self.connect()
+            sock.send({"type": "session.update", "session": {"type": "transcription", "audio": {"input": {
+                "transcription": {"model": "gpt-live-transcribe"}, "turn_detection": None}}}})
+            for _ in range(3):
+                sock.send({"type": "input_audio_buffer.append", "audio": b64(200, speech=True)})
+            self.ends(sock)
+        self.assertEqual(sock.types()[-2:], [COMPLETED, "error"])
+        self.assertEqual(sock.events[-1]["error"]["code"], "session_expired")
+        (receipt,) = self.receipts("realtime.session")
+        self.assertEqual((receipt.status, receipt.metadata["realtime"]["close_reason"]), ("succeeded", "session_expired"))
+        self.assertTrue(all(request.terminated for request in self.engine.requests))
+        again = self.connect()
+        self.replay("A", again)
+        self.assertTrue(again.of(COMPLETED))
+
+    def test_a_silent_socket_is_closed(self) -> None:
+        with self.limited(idle_close_s=0.2):
+            sock = self.connect()
+            self.ends(sock)
+        self.assertEqual(sock.types(), ["session.created"])
+        self.assertEqual(self.receipts("realtime.session")[0].metadata["realtime"]["close_reason"], "idle")

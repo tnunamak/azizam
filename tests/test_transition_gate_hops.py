@@ -325,7 +325,7 @@ def test_admission_is_bounded_and_another_domain_still_progresses(gate, monkeypa
     refused, elapsed, other_response = _run(scenario())
     assert other_response.status_code == 200, "an independent domain is not blocked"
     assert _error(refused) == (503, "engine_transitioning", "1")
-    assert 0.18 <= elapsed < 1.5, elapsed
+    assert 0.18 <= elapsed < 10, elapsed  # the lock is never given back before it
     assert sends == [0], "only the other domain's request was sent; it leased its own domain, not this one"
     assert proxy._swap_drain.in_flight(DOMAIN) == 0
 
@@ -420,19 +420,21 @@ def test_a_slow_override_read_is_bounded_and_refuses_with_a_retry_delay(gate, mo
 
     def stuck() -> dict[str, Any]:
         started.set()
-        release.wait(3)
+        release.wait(30)
         return {}
 
     monkeypatch.setattr(proxy, "_strict_service_availability_overrides", stuck)
     async def scenario() -> tuple[Any, float]:
         began = time.monotonic()
         response = await _stream_request(stream=False)
-        return response, time.monotonic() - began
+        elapsed = time.monotonic() - began
+        release.set()  # the end of the loop joins the thread that still reads
+        return response, elapsed
 
     try:
         response, elapsed = _run(scenario())
         assert _error(response) == (503, "engine_transitioning", "5")
-        assert started.is_set() and elapsed < 2, "the wait ended at the bound, not when the read did"
+        assert started.is_set() and elapsed < 10, "the wait ended at the bound, not when the read did"
         _no_hold_left()
     finally:
         release.set()

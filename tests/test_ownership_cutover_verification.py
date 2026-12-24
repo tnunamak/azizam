@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import select
+import shutil
 import signal
 import sqlite3
 import subprocess
@@ -95,16 +96,37 @@ def make_legacy(path):
     return path
 
 
-@pytest.fixture
-def legacy(tmp_path, monkeypatch):
-    monkeypatch.delenv("AZIZAM_PRIVATE_TMPDIR", raising=False)
-    return make_legacy(tmp_path / "admin.db")
+@pytest.fixture(scope="module")
+def legacy_image(tmp_path_factory):
+    """The starting folder (the database, and the backup its schema upgrade leaves beside it), built once for the file:
+    building it costs seconds, and no case is about building it. Every case works on its own copy."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.delenv("AZIZAM_PRIVATE_TMPDIR", raising=False)
+        path = make_legacy(tmp_path_factory.mktemp("legacy") / "admin.db")
+    with closing(sqlite3.connect(path)) as conn:  # everything into the one file, so that a plain copy is complete
+        assert conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0] == 0
+    return path
+
+
+def legacy_copy(image, folder):
+    for source in image.parent.iterdir():
+        if source.name.endswith(("-wal", "-shm")):
+            assert source.name.endswith("-shm") or not source.stat().st_size, "the image has a log that was not written back"
+            continue
+        shutil.copy2(source, folder / source.name)
+    return folder / image.name
 
 
 @pytest.fixture
-def disk_legacy(host_disk_dir, monkeypatch):
+def legacy(legacy_image, tmp_path, monkeypatch):
     monkeypatch.delenv("AZIZAM_PRIVATE_TMPDIR", raising=False)
-    return make_legacy(host_disk_dir / "admin.db")
+    return legacy_copy(legacy_image, tmp_path)
+
+
+@pytest.fixture
+def disk_legacy(legacy_image, host_disk_dir, monkeypatch):
+    monkeypatch.delenv("AZIZAM_PRIVATE_TMPDIR", raising=False)
+    return legacy_copy(legacy_image, host_disk_dir)
 
 
 def assert_applied(path, before):

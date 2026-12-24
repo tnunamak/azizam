@@ -9,6 +9,8 @@ import asyncio
 from tests.support.app_keys import accountable_person
 import builtins
 import contextlib
+from collections import Counter
+from hashlib import sha256
 import os
 import sqlite3
 import threading
@@ -169,10 +171,23 @@ def _concrete(path: str) -> str:
 # Content and download routes stream bytes from disk by design.
 _STREAMING = ("/content", "/download", "/sample")
 ROUTES = [route for route in _get_routes() if not route.endswith(_STREAMING)]
+ROUTE_PART_COUNT = 8
+
+
+def _route_part(route: str) -> int:
+    # Unlike Python's hash(), this stays the same in each parallel worker and
+    # adding a route never moves the existing ones.
+    return int.from_bytes(sha256(route.encode("utf-8")).digest()[:8], "big") % ROUTE_PART_COUNT
+
+
+ROUTE_PARTS = tuple(tuple(route for route in ROUTES if _route_part(route) == part)
+                    for part in range(ROUTE_PART_COUNT))
 
 
 def test_route_table_is_covered():
     assert len(ROUTES) > 60, "the route table walk found too few GET routes"
+    assert Counter(route for part in ROUTE_PARTS for route in part) == Counter(ROUTES), (
+        "the route parts must cover every route exactly once")
 
 
 @contextlib.contextmanager
@@ -246,11 +261,13 @@ def _loop_thread_work(loop_calls: list[str]):
                 pass  # closed since
 
 
-def test_every_get_route_leaves_the_loop_free(gateway, engine_lists_no_adapter_files, tmp_path, monkeypatch):
-    """Every GET route, each one cold. One gateway serves them all (the fixture is most of a route's cost); ``_go_cold``
-    empties every memo before each, so no route is spared the work an earlier one warmed."""
+@pytest.mark.parametrize("part", range(ROUTE_PART_COUNT))
+def test_every_get_route_leaves_the_loop_free(part, gateway, engine_lists_no_adapter_files, tmp_path, monkeypatch):
+    """Every route belongs to one independent case; each still starts cold.
+
+    Each case has its own gateway fixture, and ``_go_cold`` still runs before each route."""
     blocked: dict[str, list[str]] = {}
-    for route in ROUTES:
+    for route in ROUTE_PARTS[part]:
         _go_cold(tmp_path, monkeypatch)
         loop_calls: list[str] = []
 
@@ -265,8 +282,33 @@ def test_every_get_route_leaves_the_loop_free(gateway, engine_lists_no_adapter_f
             asyncio.run(call())
         if loop_calls:
             blocked[route] = sorted(set(loop_calls))
+    _assert_loop_free(blocked)
+
+
+def _assert_loop_free(blocked: dict[str, list[str]]) -> None:
     assert not blocked, "these routes ran blocking work on the event loop:\n" + "\n".join(
         f"{route}:\n  " + "\n  ".join(calls) for route, calls in blocked.items())
+
+
+def test_route_guard_rejects_a_blocking_handler():
+    """The same probe and assertion reject a deliberate fault in an isolated ASGI handler."""
+    loop_calls: list[str] = []
+
+    async def blocking_app(scope, receive, send):
+        time.sleep(0.02)
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b""})
+
+    async def call() -> int:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=blocking_app), base_url="http://t") as client:
+            return (await client.get("/guard-probe")).status_code
+
+    with _loop_thread_work(loop_calls):
+        status = asyncio.run(call())
+    assert status == 200
+    blocked = {"/guard-probe": sorted(set(loop_calls))} if loop_calls else {}
+    with pytest.raises(AssertionError, match="time.sleep"):
+        _assert_loop_free(blocked)
 
 
 def test_the_workflows_catalog_guard_exercises_the_handler_whatever_ran_before(gateway, engine_lists_no_adapter_files):

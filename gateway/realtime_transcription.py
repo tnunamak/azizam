@@ -155,6 +155,9 @@ class SessionDeps:
     final_wait_s: float = 25.0              # design 1.7: after commit, the engine's final is awaited this long
     max_request_seconds: float = 600.0      # design 1.7: one engine request carries at most this much audio
     idle_rotate_s: float = 20.0             # design 1.7: a manual item with no audio this long ends its engine request
+    session_seconds: float = SESSION_SECONDS  # design 1.7: a session ends at this age, whatever the client does
+    idle_close_s: float = 900.0             # design 1.7: a session whose client sends nothing this long ends
+    ending_wait_s: float = 5.0              # design 1.6: at either limit, speech already received has this long to finish
     clock: Callable[[], float] = time.monotonic
     wall_ms: Callable[[], int] = lambda: int(time.time() * 1000)
 
@@ -397,6 +400,7 @@ class TranscriptionSession:
         self._since_commit_ms = 0
         self._boundary_ms = 0
         self._closed = False
+        self.ended = ""                    # the limit that ended the session: "session_expired", "idle", or none
         self._tasks: set[asyncio.Task] = set()
         self._audio_bytes_in = 0
         self._items_committed = 0
@@ -422,7 +426,49 @@ class TranscriptionSession:
         await self._send({"type": "session.created", "session": self._session()})
 
     def _session(self) -> dict[str, Any]:
-        return session_object(self._id, self._config, self._created_at_s + SESSION_SECONDS)
+        return session_object(self._id, self._config, self._created_at_s + int(self._deps.session_seconds))
+
+    # -- the session's own limits (row 20) ---------------------------------------------------------------------------
+
+    async def next_frame(self, receive: Callable[[], Awaitable[Any]]) -> Any | None:
+        """The client's next frame, or ``None`` when the session reached a limit: ``ended`` then says which.
+
+        By then speech already received has its text or its failure, and an expired session has said so."""
+        left = self._started_at + self._deps.session_seconds - self._deps.clock()
+        expires_first = left <= self._deps.idle_close_s
+        if left > 0:
+            with contextlib.suppress(asyncio.TimeoutError):
+                return await asyncio.wait_for(receive(), min(left, self._deps.idle_close_s))
+        self.ended = "session_expired" if expires_first else "idle"
+        try:
+            await asyncio.wait_for(self._finish_speech(), self._deps.ending_wait_s)
+        except asyncio.TimeoutError:
+            # The client must hear that this speech has no text: say so for each item, as when a final is overdue.
+            if self._open is not None and self._open.audio_ms >= MIN_COMMIT_MS:  # so slow that even its commit did not get through
+                self._open.state, self._open = "committed", None
+                self._items_committed += 1
+            overdue = [item for item in self._items.values() if item.state == "committed"]
+            for item in overdue:
+                self._final_overdue(item)
+            if overdue and self._tasks:
+                await asyncio.wait(set(self._tasks), timeout=self._deps.ending_wait_s)
+        if expires_first:
+            # Last, because a client that reconnects on this code stops listening here.
+            with contextlib.suppress(asyncio.TimeoutError):  # a client that no longer reads must not hold the end
+                await asyncio.wait_for(self._error(SessionRefused(
+                    "session_expired", "The session reached its maximum duration. Open a new one to go on.")), self._deps.ending_wait_s)
+        return None
+
+    async def _finish_speech(self) -> None:
+        """Commit the open item, if it holds enough audio, and wait until every committed item's terminal event is out."""
+        if self._open is not None:
+            with contextlib.suppress(SessionRefused):
+                await self._commit()
+        # An item is "done" just before its terminal event is sent, so its task says when that event is out. The task can
+        # change while this waits (a final that is overdue is settled by a new one), so look again until none is left.
+        while settling := [item.task for item in self._items.values()
+                           if item.state in ("committed", "done") and item.task is not None and not item.task.done()]:
+            await asyncio.wait(settling)
 
     # -- events in --------------------------------------------------------------------------------------------------
 
@@ -790,7 +836,7 @@ class TranscriptionSession:
         item.failure = Failure("engine_timeout", "The transcription engine did not answer in time.")
         if item.task is not None:
             item.task.cancel()
-        self._spawn(self._settle_failed(item))
+        item.task = self._spawn(self._settle_failed(item))   # the end of the session waits for the item's task
 
     async def _settle_failed(self, item: Item) -> None:
         for opened in item.opened:

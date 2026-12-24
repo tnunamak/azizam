@@ -346,24 +346,26 @@ def test_a_listing_with_no_reader_passed_never_calls_the_engine(monkeypatch):
 
 
 def test_a_listing_that_outlasts_its_wait_returns_promptly_with_no_files_offered(monkeypatch):
+    import threading
     import time
 
     monkeypatch.setattr(ac, "LISTING_WAIT_S", 0.05)
-    release = []
+    release = threading.Event()
 
     def slow_list(*_):
-        time.sleep(0.4)
-        release.append(1)
+        release.wait(30)
         return ["a.safetensors"]
 
     async def timed():
         started = time.monotonic()
         found = await ac.offered([Record()], "graph", service_id="svc", origin="http://engine",
                                  list_files=slow_list, read_header=lambda *_: {})
-        return found, time.monotonic() - started
+        took = time.monotonic() - started
+        release.set()   # asyncio.run joins the thread that still lists
+        return found, took
 
-    found, took = asyncio.run(timed())   # (asyncio.run itself then joins the sleeping thread; the listing did not wait)
-    assert found == {} and took < 0.3
+    found, took = asyncio.run(timed())
+    assert found == {} and took < 10   # the listing itself would have taken 30 s
 
 
 def test_header_reads_that_finish_after_the_listing_wait_are_kept_so_the_next_listing_does_not_repeat_them(monkeypatch):

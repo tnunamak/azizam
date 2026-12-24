@@ -174,7 +174,7 @@ def test_a_decision_with_a_backup_neither_waits_nor_unloads_anything() -> None:
         started = time.monotonic()
         with card_rules.no_wait(), pytest.raises(CardBusy):
             await cards.rules.enter(DECISIONS)
-        assert time.monotonic() - started < 0.4
+        assert time.monotonic() - started < 10  # waiting its turn would take two minutes
 
     run(go())
     assert cards.asked == []
@@ -641,6 +641,6 @@ def test_a_decision_goes_elsewhere_soon_when_the_other_engine_does_not_answer_ab
         started = time.monotonic()
         with card_rules.no_wait(), pytest.raises(CardBusy):
             await cards.rules.enter(DECISIONS)
-        assert time.monotonic() - started < 2
+        assert time.monotonic() - started < 10  # the queue never answers
 
     run(go())

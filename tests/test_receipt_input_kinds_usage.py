@@ -281,9 +281,9 @@ def test_a_huge_event_is_scanned_once_not_once_per_wire_chunk() -> None:
 
     big = b"data: " + json.dumps({"choices": [{"index": 0, "delta": {"content": "x" * 8_000_000}}]}).encode() + b"\n\n"
     tap = receipt_telemetry.UsageTap(hide=True)
-    started = time.perf_counter()
+    started = time.thread_time()  # work done, not time passed
     out = b"".join(tap.feed(big[i:i + 4096]) for i in range(0, len(big), 4096)) + tap.flush()
-    assert out == big and time.perf_counter() - started < 1.0  # was 2.25 s per 16 MB with a rescan per chunk
+    assert out == big and time.thread_time() - started < 1.0  # was 2.25 s per 16 MB with a rescan per chunk
 
 
 def test_with_usage_requested_respects_the_client() -> None:

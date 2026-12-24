@@ -138,8 +138,8 @@ def test_answers_and_errors_of_the_model_server(start):
 def test_a_request_past_its_deadline_ends_and_the_next_one_works(start):
     item = start().ready()
     began = time.monotonic()
-    assert item.post(3.0, deadline_ms=200)[0] == 504
-    assert time.monotonic() - began < 2.5
+    assert item.post(5.0, deadline_ms=200)[0] == 504
+    assert time.monotonic() - began < 4.5
     assert item.post()[0] == 200
 
 

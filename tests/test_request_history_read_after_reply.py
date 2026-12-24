@@ -68,8 +68,8 @@ def test_a_history_read_begun_at_the_last_byte_sees_the_request_though_its_write
 def test_a_history_read_with_no_write_outstanding_does_not_wait(chat_gateway):
     _chat(proxy.app)
     started = time.monotonic()
-    request_history_capture.wait_for_ended_replies(timeout=5)
-    assert time.monotonic() - started < 0.5
+    request_history_capture.wait_for_ended_replies(timeout=60)
+    assert time.monotonic() - started < 10
 
 
 def test_the_history_reads_wait_for_ended_replies(chat_gateway, monkeypatch):
@@ -90,15 +90,18 @@ def test_the_history_reads_wait_for_ended_replies(chat_gateway, monkeypatch):
 
 def test_a_reply_that_is_never_settled_stops_delaying_reads_once_its_wait_has_passed():
     request_history_capture._reply_ended(1)  # a capture driven outside the middleware: no write ever settles it
-    time.sleep(0.3)
+    time.sleep(1.1)
     started = time.monotonic()
-    request_history_capture.wait_for_ended_replies(timeout=0.2)
-    assert time.monotonic() - started < 0.1
+    request_history_capture.wait_for_ended_replies(timeout=1.0)
+    assert time.monotonic() - started < 0.8
 
 
 def test_a_read_waits_no_longer_than_its_timeout_after_the_reply_ended():
+    ended = time.monotonic()
     request_history_capture._reply_ended(1)
-    time.sleep(0.2)
-    started = time.monotonic()
-    request_history_capture.wait_for_ended_replies(timeout=0.5)
-    assert 0.2 < time.monotonic() - started < 0.45
+    time.sleep(1.0)
+    asked = time.monotonic()
+    request_history_capture.wait_for_ended_replies(timeout=2.0)
+    done = time.monotonic()
+    assert done - ended >= 1.9 or asked - ended >= 2.0
+    assert done - asked < 1.8  # a wait counted from the read would take 2 s

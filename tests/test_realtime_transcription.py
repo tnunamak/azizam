@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 import unittest
 
 from gateway import realtime_transcription as rt
@@ -468,6 +469,122 @@ class FailureAndLimitTests(EngineCase):
         self.assertEqual(len(rig.of("input_audio_buffer.committed")), 1)
         self.assertEqual(len(rig.of(COMPLETED)), 1)
         self.assertEqual(rig.turn_records[0].engine_requests, 2)
+
+    @staticmethod
+    async def _silence():
+        await asyncio.Event().wait()
+
+    async def test_a_session_whose_client_sends_nothing_ends_and_says_idle(self) -> None:
+        rig = await self.rig(idle_close_s=0.05)
+        self.assertIsNone(await rig.session.next_frame(self._silence))
+        self.assertEqual(rig.session.ended, "idle")
+        self.assertEqual(rig.types(), ["session.created"])     # an idle end is a plain close, not an error
+
+    async def test_frames_put_off_the_idle_end_but_never_the_end_of_the_session(self) -> None:
+        now = [1000.0]
+        rig = await self.rig(clock=lambda: now[0], session_seconds=3600, idle_close_s=900)
+
+        async def frame():
+            return "frame"
+        for _ in range(4):                                     # a frame every 899 s: never idle
+            self.assertEqual(await rig.session.next_frame(frame), "frame")
+            now[0] += 899
+        self.assertEqual((rig.session.ended, rig.of("error")), ("", []))
+        now[0] += 4                                            # 3600 s old, and a frame is waiting
+        self.assertIsNone(await rig.session.next_frame(frame))
+        self.assertEqual(rig.session.ended, "session_expired")
+        self.assertEqual([e["error"]["code"] for e in rig.of("error")], ["session_expired"])
+
+    async def test_the_session_says_when_it_will_expire(self) -> None:
+        rig = await self.rig(session_seconds=120)
+        self.assertAlmostEqual(rig.events[0]["session"]["expires_at"], time.time() + 120, delta=5)
+
+    async def test_speech_in_progress_at_either_limit_gets_its_text_before_the_session_ends(self) -> None:
+        for limits, tail in (({"session_seconds": 0.5}, ["error"]), ({"idle_close_s": 0.1}, [])):
+            with self.subTest(limits):
+                rig = await self.rig(**limits)
+                await rig.send(UPDATE_MANUAL)
+                await rig.append(200, speech=True, count=2)    # never committed by the client
+                self.assertIsNone(await rig.session.next_frame(self._silence))
+                self.assertEqual(rig.types()[-1 - len(tail):], [COMPLETED, *tail])
+                self.assertTrue(rig.of(COMPLETED)[0]["transcript"])
+                await rig.session.close(reason=rig.session.ended)
+                self.assertEqual([r.status for r in rig.turn_records], ["succeeded"])
+                self.assertEqual((rig.session_records[0].status, rig.session_records[0].items_abandoned), ("succeeded", 0))
+                self.assertEqual(self.engine.open_requests, 0)
+
+    async def test_an_engine_that_hangs_at_the_limit_does_not_hold_the_session_and_the_client_hears_it(self) -> None:
+        self.engine.mode = "hang"
+        rig = await self.rig(idle_close_s=0.05, ending_wait_s=0.1)
+        await rig.send(UPDATE_MANUAL)
+        await rig.append(200, speech=True, count=2)
+        self.assertIsNone(await asyncio.wait_for(rig.session.next_frame(self._silence), 5))
+        self.assertEqual([e["error"]["code"] for e in rig.of(FAILED)], ["engine_timeout"])
+        self.assertEqual(rig.of(COMPLETED), [])
+        await rig.session.close(reason=rig.session.ended)
+        await rig.wait_for(lambda: self.engine.requests[0].client_closed)
+        self.assertEqual([r.status for r in rig.turn_records], ["failed"])
+
+    async def test_speech_whose_commit_does_not_get_through_at_the_limit_is_reported_failed(self) -> None:
+        rig = await self.rig(idle_close_s=0.05, ending_wait_s=0.1)
+        await rig.send(UPDATE_MANUAL)
+        await rig.append(200, speech=True, count=2)
+
+        async def stuck() -> None:
+            await asyncio.Event().wait()
+        rig.session._commit = stuck
+        self.assertIsNone(await asyncio.wait_for(rig.session.next_frame(self._silence), 5))
+        self.assertEqual([e["error"]["code"] for e in rig.of(FAILED)], ["engine_timeout"])
+        await rig.session.close(reason=rig.session.ended)
+        self.assertEqual([r.status for r in rig.turn_records], ["failed"])
+        self.assertEqual(rig.session_records[0].items_abandoned, 0)
+
+    async def test_a_last_event_that_is_being_sent_at_the_limit_still_goes_out(self) -> None:
+        for mode, kind, status in ((self.engine.mode, COMPLETED, "succeeded"), ("hang", FAILED, "failed")):
+            with self.subTest(kind):
+                self.engine.mode = mode
+                rig = await self.rig(idle_close_s=0.05, final_wait_s=5.0 if kind == COMPLETED else 0.05)
+                send, sending, go_on = rig.session._send_text, asyncio.Event(), asyncio.Event()
+
+                async def slow(text: str) -> None:
+                    if json.loads(text)["type"] == kind:
+                        sending.set()
+                        await go_on.wait()
+                    await send(text)
+                rig.session._send_text = slow
+                await rig.send(UPDATE_MANUAL)
+                await rig.append(200, speech=True, count=2)
+                await rig.send({"type": "input_audio_buffer.commit"})
+                await sending.wait()
+                asyncio.get_running_loop().call_later(0.3, go_on.set)
+                self.assertIsNone(await rig.session.next_frame(self._silence))
+                await rig.session.close(reason=rig.session.ended)
+                self.assertEqual(len(rig.of(kind)), 1)
+                self.assertEqual([r.status for r in rig.turn_records], [status])
+
+    async def test_a_final_that_becomes_overdue_during_the_ending_is_still_reported(self) -> None:
+        self.engine.mode = "hang"
+        rig = await self.rig(idle_close_s=0.05, final_wait_s=0.2)
+        send = rig.session._send_text
+
+        async def slow(text: str) -> None:
+            await asyncio.sleep(0.05)
+            await send(text)
+        rig.session._send_text = slow
+        await rig.send(UPDATE_MANUAL)
+        await rig.append(200, speech=True, count=2)             # the ending commits it; its final is overdue 0.2 s later
+        self.assertIsNone(await rig.session.next_frame(self._silence))
+        self.assertEqual([e["error"]["code"] for e in rig.of(FAILED)], ["engine_timeout"])
+        await rig.session.close(reason=rig.session.ended)
+        self.assertEqual([r.status for r in rig.turn_records], ["failed"])
+
+    async def test_a_client_that_no_longer_reads_does_not_hold_the_end(self) -> None:
+        now = [1000.0]
+        rig = await self.rig(clock=lambda: now[0], session_seconds=60, ending_wait_s=0.1)
+        rig.session._send_text = lambda text: asyncio.Event().wait()   # the connection's buffer is full
+        now[0] += 61
+        self.assertIsNone(await asyncio.wait_for(rig.session.next_frame(self._silence), 5))
+        self.assertEqual(rig.session.ended, "session_expired")
 
     async def test_clear_cuts_every_request_of_the_item_and_no_delta_follows_cleared(self) -> None:
         # An idle rotation leaves an earlier request still answering; clear must cut it too.

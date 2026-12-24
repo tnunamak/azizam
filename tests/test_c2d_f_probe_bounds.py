@@ -64,7 +64,7 @@ def test_a_health_answer_is_judged_by_its_status_without_reading_the_body() -> N
 
 def test_a_health_answer_that_trickles_is_cut_at_the_total_bound(monkeypatch) -> None:
     monkeypatch.setattr(multipart_adapter, "_HEALTH_TIMEOUT_S", 0.3)
-    transport = _Transport(200, [b"x"] * 100, gap=0.1)  # every read arrives inside the per-read timeout
+    transport = _Transport(200, [b"x"] * 300, gap=0.1)  # every read arrives inside the per-read timeout
 
     async def go():
         async with httpx.AsyncClient(transport=transport) as client:
@@ -72,7 +72,7 @@ def test_a_health_answer_that_trickles_is_cut_at_the_total_bound(monkeypatch) ->
 
     start = time.monotonic()
     _run(go())
-    assert time.monotonic() - start < 1.5
+    assert time.monotonic() - start < 10  # the whole answer takes 30 s
 
 
 def test_an_observer_answer_over_the_byte_cap_is_refused_without_reading_it_all() -> None:
@@ -100,7 +100,7 @@ def test_an_observer_error_body_is_not_buffered() -> None:
 
 
 def test_an_observer_that_trickles_is_cut_at_the_total_bound() -> None:
-    transport = _Transport(200, [b" "] * 100, gap=0.1)
+    transport = _Transport(200, [b" "] * 300, gap=0.1)
 
     async def go():
         async with httpx.AsyncClient(transport=transport) as client:
@@ -109,7 +109,7 @@ def test_an_observer_that_trickles_is_cut_at_the_total_bound() -> None:
     start = time.monotonic()
     with pytest.raises(PoolObserverError):
         _run(go())
-    assert time.monotonic() - start < 2.5
+    assert time.monotonic() - start < 10
 
 
 def test_a_good_observer_answer_still_reads() -> None:

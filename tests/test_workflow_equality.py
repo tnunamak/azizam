@@ -8,6 +8,7 @@ that another comparison must see (a template request, the multipart form, a poli
 from __future__ import annotations
 
 import copy
+import fcntl
 import hashlib
 import json
 import os
@@ -61,6 +62,26 @@ def trees(tmp_path_factory):
 REAL_DUMP = eq.dump_tree  # one Python process per dump: 3 to 5 s each on a loaded gate worker
 
 
+def _read_or_make_dump(entry: Path, make):
+    """One producer per content key, even when parallel workers miss together."""
+    try:
+        return json.loads(entry.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        pass
+    # Keep the lock file in place: all waiters must lock the same inode.
+    with entry.with_suffix(".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            return json.loads(entry.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            pass
+        made = make()
+        pending = entry.with_suffix(f".{os.getpid()}")
+        pending.write_text(json.dumps(made), encoding="utf-8")
+        os.replace(pending, entry)
+        return made
+
+
 @pytest.fixture(scope="module", autouse=True)
 def shared_dumps(tmp_path_factory):
     """A dump is a pure function of the tree's inputs, the corpus and the interpreter, and a dump costs a whole Python
@@ -68,7 +89,12 @@ def shared_dumps(tmp_path_factory):
     control) reads the stored answer instead. The store sits in the run's shared temporary folder, so the workers of one
     run share it, and it is keyed by content, so an edit to a tree makes a fresh dump. The repeatability case still calls
     ``REAL_DUMP`` twice."""
-    store = tmp_path_factory.getbasetemp().parent / "workflow-equality-dumps"
+    base = tmp_path_factory.getbasetemp()
+    # Parallel workers get child directories; a normal run's base is
+    # already run-specific. Never reuse a previous run's dump.
+    if os.environ.get("PYTEST_XDIST_WORKER"):
+        base = base.parent
+    store = base / "workflow-equality-dumps"
     store.mkdir(exist_ok=True)
 
     def dump(candidate, corpus_file, python=None):
@@ -76,15 +102,7 @@ def shared_dumps(tmp_path_factory):
         for part in (_inputs_fingerprint(candidate), corpus_file.read_bytes(), (python or sys.executable).encode()):
             digest.update(hashlib.sha256(part).digest())
         entry = store / digest.hexdigest()
-        try:
-            return json.loads(entry.read_text(encoding="utf-8"))
-        except FileNotFoundError:
-            pass
-        made = REAL_DUMP(candidate, corpus_file, python)
-        pending = entry.with_suffix(f".{os.getpid()}")
-        pending.write_text(json.dumps(made), encoding="utf-8")
-        os.replace(pending, entry)
-        return made
+        return _read_or_make_dump(entry, lambda: REAL_DUMP(candidate, corpus_file, python))
 
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(eq, "dump_tree", dump)
@@ -172,6 +190,19 @@ def test_the_reused_dump_is_made_again_after_the_root_changes(tmp_path, monkeypa
         workflow.write_text("id: two\n", encoding="utf-8")
         assert eq.dump_tree(root, corpus) == {"n": 2}
     assert made == ["id: one\n", "id: two\n"]
+
+    # The producer must hold the lock, and a published cache result must
+    # not be affected by changes to the first caller's returned object.
+    entry = tmp_path / "shared-dump"
+    def produce():
+        with entry.with_suffix(".lock").open("a") as contender:
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(contender, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return {"items": [1]}
+
+    first = _read_or_make_dump(entry, produce)
+    first["items"].append(2)
+    assert _read_or_make_dump(entry, lambda: pytest.fail("duplicate producer")) == {"items": [1]}
 
 
 def run(before: Path, after: Path, tmp_path: Path, checks=eq.CHECKS):

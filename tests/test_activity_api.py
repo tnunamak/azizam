@@ -9,7 +9,9 @@ from fastapi.testclient import TestClient
 from gateway import admin_store, receipt_store
 from gateway.activity_api import create_activity_router
 from gateway.admin_api import AdminAuthError, AdminContext
+from gateway.receipts import sanitize_route_metadata
 from tests.support.access import service_app
+from tests.support.work import count_work
 
 
 @pytest.fixture
@@ -110,6 +112,53 @@ def test_owner_activity_labels_and_filters_sources(activity):
     assert [row['receipt']['request_id'] for row in local['records']] == ['local']
     service_rows = client.get('/admin/api/activity/requests', params={'source': f"app:{service['id']}"}).json()
     assert [row['receipt']['request_id'] for row in service_rows['records']] == ['service']
+
+
+def test_a_page_shows_each_receipt_as_reading_it_alone_does_in_the_same_number_of_statements(activity):
+    """A page is read in one go. Each entry still shows what the store shows the owner for that one receipt, a
+    private note stays out, and a longer page runs no more statements than a short one."""
+    client, path, _, apps, _ = activity
+    for n in range(12):
+        receipt_store.record({
+            'request_id': f'r{n:02}', 'intent': 'chat', 'status': 'succeeded' if n % 3 else 'failed',
+            'app_id': apps[n % 2]['id'],
+            'metadata': {'private_note': 'never expose this', **({'route_id': 'route-1'} if n % 2 else {})},
+        }, created_at=1700000000 + n // 2, path=path)
+
+    def page(limit):
+        with count_work() as work:
+            answer = client.get('/admin/api/activity/requests', params={'limit': limit})
+        assert answer.status_code == 200
+        return answer.json()['records'], work.statements
+
+    page(2)  # fill the once-per-process caches
+    short, few = page(2)
+    records, many = page(12)
+    assert [r['receipt']['request_id'] for r in records] == [f'r{n:02}' for n in reversed(range(12))]
+    assert records[:2] == short
+    assert 0 < many <= few
+    assert 'never expose this' not in json.dumps(records)
+    routed = 0
+    for entry in records:
+        row = receipt_store.get(entry['receipt']['request_id'], audience='admin', path=path)
+        if row.get('route_id'):
+            routed += 1
+            internal = receipt_store.get(row['request_id'], audience='internal', path=path)
+            row.update(sanitize_route_metadata(internal['metadata'], owner=True))
+        assert entry['receipt'] == json.loads(json.dumps(row))
+    assert 0 < routed < len(records), 'both kinds of receipt are on the page'
+
+
+def test_a_receipt_deleted_while_the_page_is_read_is_left_out_and_the_next_page_goes_on(activity, monkeypatch):
+    client, path, _, apps, _ = activity
+    for id in ('a', 'b', 'c', 'd'):
+        seed(path, apps[0], id)
+    read = receipt_store.get_many
+    monkeypatch.setattr(receipt_store, 'get_many', lambda ids, **kw: read([i for i in ids if i != 'c'], **kw))
+    first = client.get('/admin/api/activity/requests?limit=2').json()
+    assert [r['receipt']['request_id'] for r in first['records']] == ['d']
+    second = client.get('/admin/api/activity/requests', params={'before': first['next_cursor'], 'limit': 2}).json()
+    assert [r['receipt']['request_id'] for r in second['records']] == ['b', 'a']
 
 
 def test_the_owner_reads_how_often_each_backup_model_answered(activity):

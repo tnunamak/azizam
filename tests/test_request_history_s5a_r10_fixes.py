@@ -39,7 +39,7 @@ def test_a_token_inside_encoded_brackets_is_removed():
 
 def test_a_long_run_of_digits_in_a_name_is_read_in_linear_time():
     import time
-    start = time.monotonic()
+    start = time.thread_time()  # work done, not time passed
     request_history.is_credential_name("1" * 200_000 + "a")
     request_history.is_credential_name("password" + "1" * 200_000)
-    assert time.monotonic() - start < 2.0
+    assert time.thread_time() - start < 2.0
