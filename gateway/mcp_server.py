@@ -112,6 +112,11 @@ INSTRUCTIONS = (
 
 DEFAULT_WAIT_SECONDS = 30
 MAX_WAIT_SECONDS = 120
+# `next` on a failed job. Left to itself, an assistant runs a failing render many times over, and drops the person's
+# picture to try the same thing from words.
+AFTER_A_FAILED_JOB = ("The server could not make this, so other settings usually fail too. Try at most one more time "
+                      "in total, counting other workflows. Then stop, tell the person it failed and ask what they want "
+                      "to do. Never use a written description in place of a picture they gave.")
 SYNC_TIMEOUT_SECONDS = 300.0
 MAX_ASSET_BYTES = 512 * 1024 * 1024
 MCP_PREVIEW_SOURCE_MAX_BYTES = 32 * 1024 * 1024
@@ -476,7 +481,9 @@ TOOLS: list[dict[str, Any]] = [
         "description": (
             "Run a workflow, stable alias or operation. `inputs` follow the schema from `capabilities` "
             "with `target`. Fast work returns the result. Slow work (video, long music) returns a "
-            "`job_id` after `wait_seconds`; call `job` to continue. Media comes back as signed URLs; "
+            "`job_id` after `wait_seconds`; call `job` to continue. The person may see nothing while you wait: "
+            "before you start slow work, first write them one sentence that it is being made and can take a few "
+            "minutes. Media comes back as signed URLs; "
             "available image assets also have reduced image previews. "
             "Image and video inputs take a data URI, an asset id from an earlier result, or a public https URL."
         ),
@@ -1332,6 +1339,8 @@ class Tools:
             out["error"] = state["error"] or state["status"]
             # Who refused: the gateway (an access plan, inputs, capacity) or the upstream work.
             out.update({name: state["raw"][name] for name in (*ERROR_FIELDS, "last_healthy_at") if state["raw"].get(name) is not None})
+            if state["status"] == "failed":
+                out["next"] = AFTER_A_FAILED_JOB
         else:
             out["next"] = "Call `job` with this job_id to keep waiting (set wait_seconds)."
             out["next_arguments"] = {"job_id": job_id, "job_profile": self._job_profiles[job_id]}
