@@ -59,6 +59,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv(cli_sign_in.HOMES_ENV, str(homes))
     monkeypatch.setenv(cli_sign_in.BIN_DIR_ENV, str(bin_dir))
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-api03-" + "Z" * 30)  # the gateway's own environment
+    monkeypatch.setattr(subscription_oauth, "SIGNED_OUT_RECHECK_SECONDS", 0)
     claude_code_runner.RUNNER.forget_sessions()
     claude_code_runner.RUNNER._running.clear()
     store = subscription_store.SubscriptionStore(lambda: tmp_path / "subscriptions.db")
@@ -1099,6 +1100,16 @@ def test_opening_the_page_finds_a_sign_in_that_ended(env):
     # Signing in again brings it back.
     env.scenario()
     assert connect(env)["status"] == "connected"
+
+
+def test_a_program_that_says_signed_out_for_a_moment_ends_nothing(env, monkeypatch):
+    connect(env)
+    answers = iter([False, True])  # its sign-in file was half written when it was first asked
+
+    async def check(_ctx):
+        return {"signed_in": next(answers), "ends_at": None}
+    monkeypatch.setattr(env.service.mechanisms[KIND.mechanism], "check", check)
+    assert look(env)[1]["status"] == "connected" and next(answers, None) is None
 
 
 @pytest.mark.parametrize("says", [None, "no", 0])

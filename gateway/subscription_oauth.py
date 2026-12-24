@@ -31,6 +31,8 @@ HEALTH_WRITE_WAIT_SECONDS = 0.25  # the longest a request waits for its health n
 TOKEN_TOTALS_REUSE_SECONDS = 60  # an owner page shows token totals up to this old instead of scanning receipts again
 USAGE_REWRITE_SECONDS = 60  # an unchanged usage reading is written again only after this long
 CONNECTION_TIMEOUT_SECONDS = 30
+# A plan's program that is just writing its sign-in file says "signed out" for a moment; it is asked again after this.
+SIGNED_OUT_RECHECK_SECONDS = 5
 
 
 def _default_http(timeout: httpx.Timeout | float = CONNECTION_TIMEOUT_SECONDS) -> httpx.AsyncClient:
@@ -600,6 +602,9 @@ class SubscriptionService:
         if check is None:
             return True
         found = await check(ctx)
+        if not found["signed_in"]:
+            await asyncio.sleep(SIGNED_OUT_RECHECK_SECONDS)
+            found = await check(ctx)
         if found["signed_in"]:
             if found["ends_at"] != row["sign_in_ends_at"]:
                 await asyncio.to_thread(self.store.set_sign_in_ends_at, row["kind"], found["ends_at"], generation=row["generation"])
