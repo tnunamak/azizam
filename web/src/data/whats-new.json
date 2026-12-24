@@ -3,7 +3,7 @@
     {
       "date": "2026-12-24",
       "title": "Clearer words while a video is made in chat",
-      "detail": "When you ask a chat app to turn a photo into a video, the assistant is now asked to say that it is being made before you have to wait. If the video cannot be made, it is asked to stop soon, tell you, and not swap your photo for a written description."
+      "detail": "When you ask a chat app to turn a photo into a video, the assistant is now asked to say that it is being made before you have to wait. If making the video goes wrong, it is asked to stop soon, tell you, and not swap your photo for a written description."
     },
     {
       "date": "2026-12-23",
