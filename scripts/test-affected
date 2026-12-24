@@ -3,7 +3,11 @@
 
 Usage: scripts/test-affected [--base REF] [--list] [--e2e] [-- PYTEST_ARGS...]
 
-Compares HEAD with its merge base on REF (default: origin/main) and picks:
+Python tests come from the recorded test map when there is one (AZIZAM_TEST_MAP,
+default ~/.cache/azizam/test-map.json): scripts/ci/testmap_select.py picks the
+test files that can break by what changed between the map's commit and HEAD.
+Without a map, or for the web tests, it compares HEAD with its merge base on REF
+(default: origin/main) and picks:
 - Python: every test module whose static import closure contains a changed
   .py file, every changed test module, and every test module that names a
   changed file by repository path (or a changed non-Python file by basename,
@@ -15,14 +19,15 @@ Compares HEAD with its merge base on REF (default: origin/main) and picks:
   built export: run `npm run build` in web/ first).
 
 This is a fast lane check, not the release gate: scripts/ci-local still runs
-everything.  Imports by string (importlib, subprocess of module names) that no
-test mentions by path are invisible here.
+everything.  Without a map, imports by string (importlib, subprocess of module
+names) that no test mentions by path are invisible here.
 """
 
 from __future__ import annotations
 
 import argparse
 import ast
+import json
 import os
 import subprocess
 import sys
@@ -33,6 +38,7 @@ if not os.environ.get("AZIZAM_PRIORITY_SET"):  # nice 19 + idle I/O, see scripts
     os.execv(_lp, [str(_lp), sys.executable, __file__, *sys.argv[1:]])
 
 ROOT = Path(__file__).resolve().parents[1]
+TEST_MAP = Path(os.environ.get("AZIZAM_TEST_MAP") or Path.home() / ".cache" / "azizam" / "test-map.json")
 SKIP_DIRS = {".git", "node_modules", "venv", ".venv", "web", "data", "cache", "__pycache__"}
 # Any change here can alter every test's outcome.
 WHOLE_SUITE = {
@@ -150,6 +156,18 @@ def affected_python_tests(changed: list[str]) -> list[str] | None:
     return selected
 
 
+def mapped_python_tests() -> list[str] | None:
+    """The same answer from the recorded test map."""
+    sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+    import testmap_select
+    try:
+        data = json.loads(TEST_MAP.read_text())
+        return list(testmap_select.select(data, ROOT, data["base"], "HEAD"))
+    except (testmap_select.SelectAll, OSError, ValueError, KeyError, subprocess.CalledProcessError) as exc:
+        print(f"python: {exc}; selecting the whole suite")
+        return None
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--base", default="origin/main")
@@ -161,10 +179,14 @@ def main() -> int:
 
     changed = changed_files(args.base)
     print(f"{len(changed)} changed file(s) since merge base with {args.base}")
-    selected = affected_python_tests(changed)
+    mapped = TEST_MAP.is_file()
+    print(f"python: {f'using the test map {TEST_MAP}' if mapped else 'no test map; using static imports'}")
+    selected = mapped_python_tests() if mapped else affected_python_tests(changed)
     web_changed = any(name.startswith("web/") for name in changed)
     if selected is None:
-        if removed_python_file(changed):
+        if mapped:
+            pass  # it said why
+        elif removed_python_file(changed):
             print("python: deleted or renamed-away Python file; selecting the whole suite")
         else:
             print("python: shared test harness changed; selecting the whole suite")

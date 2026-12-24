@@ -1,18 +1,17 @@
-"""scripts/ci/testmap_record.py: the per-test-file dependency recorder for the diff-selected gate.
+"""scripts/ci/testmap_record.py and testmap_hook.py: what each Python test file depends on.
 
-The recorder is a pytest plugin. With TEST_MAP_DIR set it records, for each test file, which repository
-functions ran while that file was collected and while its tests ran (sys.monitoring PY_START), which
-repository files it opened, which repository directories it listed, and whether it started a subprocess.
-Work outside any test file (session fixtures, plugin start-up) is recorded under "session". Each process
-writes one shard; `merge` joins the shards into one map that scripts/ci/testmap_select.py reads.
+A recorded run gives every test file a pytest process of its own. Every Python process of it loads the hook, which
+writes down the repository functions that ran, the files read as text and the directories listed; strace adds what
+other programs opened or looked for. `merge` joins the records into the map that scripts/ci/testmap_select.py reads.
 
-Each test here runs a real nested pytest on a throwaway project and reads the shard it wrote.
+`recorded` runs the real recorder on a throwaway project; the trace cases read hand-written strace lines.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import textwrap
@@ -21,10 +20,10 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-PLUGIN_DIR = ROOT / "scripts" / "ci"
-RECORDER = PLUGIN_DIR / "testmap_record.py"
-
-pytestmark = pytest.mark.skipif(sys.version_info < (3, 12), reason="sys.monitoring needs Python 3.12")
+TOOLS = ROOT / "scripts" / "ci"
+RECORDER = TOOLS / "testmap_record.py"
+sys.path.insert(0, str(TOOLS))
+import testmap_record  # noqa: E402
 
 PROJECT = {
     "pkg/__init__.py": "",
@@ -83,6 +82,10 @@ PROJECT = {
 
         def test_box():
             assert alpha.Box().size() == 4
+
+        def test_the_framework_looks_up_a_line_number():
+            from fastapi import routing
+            assert routing.line_number(alpha.used) == 3
     """,
     "tests/test_two.py": """
         from pkg import alpha, beta
@@ -101,43 +104,70 @@ PROJECT = {
             assert "start_up" in (root / "pkg" / "gamma.py").read_text()
             assert beta.read_rules(root) == "a: 1\\n"
             assert beta.list_rules(root) == ["a.yml", "b.yml"]
+
+        def test_source():
+            import inspect, linecache
+            from fastapi import routing
+            routing.line_number(alpha.used)  # Python keeps the text from here on
+            assert linecache.getline(alpha.__file__, 1)
+            assert "helper()" in inspect.getsource(alpha.used)
     """,
     "tests/test_three.py": """
         import subprocess, sys
 
         def test_child():
-            subprocess.run([sys.executable, "-c", "pass"], check=True)
+            code = "from pkg import alpha; alpha.outer(); open('rules/b.yml').read()"
+            subprocess.run([sys.executable, "-c", code], check=True)
+
+        def test_shell():
+            subprocess.run(["bash", "-c", "read -r line < rules/a.yml; test ! -e rules/none.yml"], check=True)
     """,
 }
 
 
-def write_project(root: Path) -> None:
+# Stands in for the real fastapi/routing.py, which does the same lookup for its error messages.
+FRAMEWORK = """
+import inspect
+
+def line_number(function):
+    return inspect.getsourcelines(function)[1]
+"""
+
+
+def can_trace() -> bool:
+    if shutil.which("strace") is None:
+        return False
+    return subprocess.run(["strace", "-qq", "-o", "/dev/null", "true"], capture_output=True).returncode == 0
+
+
+@pytest.fixture(scope="module")
+def recorded(tmp_path_factory):
+    if not can_trace():
+        pytest.skip("strace cannot run here (a recorded run traces this test itself)")
+    top = tmp_path_factory.mktemp("recorder")
+    project, site, records, state = (top / name for name in ("project", "site", "records", "state"))
     for name, body in PROJECT.items():
-        path = root / name
+        path = project / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(textwrap.dedent(body).lstrip("\n"))
-
-
-def run_recorded(project: Path, out: Path, *pytest_args: str) -> subprocess.CompletedProcess[str]:
+    for directory in (site, records, state / "tmp"):
+        directory.mkdir(parents=True)
+    (site / "sitecustomize.py").write_text(
+        f"ROOT, OUT = {str(project)!r}, {str(records)!r}\n" + (TOOLS / "testmap_hook.py").read_text())
+    (site / "fastapi").mkdir()
+    (site / "fastapi" / "__init__.py").write_text("")
+    (site / "fastapi" / "routing.py").write_text(FRAMEWORK)
     env = {key: value for key, value in os.environ.items() if not key.startswith(("PYTEST_", "TEST_MAP_"))}
-    env.update(PYTHONPATH=f"{PLUGIN_DIR}{os.pathsep}{project}", TEST_MAP_DIR=str(out), PYTHONDONTWRITEBYTECODE="1")
-    return subprocess.run(
-        [sys.executable, "-m", "pytest", "-q", "-p", "testmap_record", "-p", "no:cacheprovider",
-         "-p", "no:randomly", "--rootdir", str(project), str(project / "tests"), *pytest_args],
-        cwd=project, env=env, text=True, capture_output=True, timeout=120,
-    )
-
-
-@pytest.fixture
-def recorded(tmp_path):
-    project, out = tmp_path / "project", tmp_path / "shards"
-    write_project(project)
-    out.mkdir()
-    result = run_recorded(project, out)
-    assert result.returncode == 0, result.stdout + result.stderr
-    shards = sorted(out.glob("shard-*.json"))
-    assert len(shards) == 1, shards
-    return json.loads(shards[0].read_text())
+    env.update(PYTHONPATH=f"{site}{os.pathsep}{project}", PYTHONDONTWRITEBYTECODE="1", HERMETIC_STATE_DIR=str(state),
+               TEST_MAP_DIR=str(top / "shards"), TEST_MAP_RECORDS=str(records))
+    done = subprocess.run([sys.executable, str(RECORDER), "run", "-n", "4"], cwd=project, env=env, text=True,
+                          capture_output=True, timeout=120)
+    assert done.returncode == 0 and "0 failed" in done.stdout, done.stdout + done.stderr
+    out = top / "map.json"
+    subprocess.run([sys.executable, str(RECORDER), "merge", "--base", "a" * 40, "--out", str(out), str(top / "shards")], check=True)
+    data = json.loads(out.read_text())
+    assert (data["version"], data["base"]) == (2, "a" * 40)
+    return data["tests"]
 
 
 def functions(entry: dict, path: str) -> set[str]:
@@ -145,120 +175,85 @@ def functions(entry: dict, path: str) -> set[str]:
 
 
 def test_records_the_functions_each_test_file_ran(recorded):
-    one = recorded["tests"]["tests/test_one.py"]
-    assert {"used", "helper", "Box.size"} <= functions(one, "pkg/alpha.py")
-    assert not {"unused", "Box.other", "outer"} & functions(one, "pkg/alpha.py")
-    two = recorded["tests"]["tests/test_two.py"]
-    assert {"outer", "outer.<locals>.inner"} <= functions(two, "pkg/alpha.py")
-    assert {"read_rules", "list_rules"} <= functions(two, "pkg/beta.py")
-    assert "used" not in functions(two, "pkg/alpha.py")
+    assert set(recorded) == {"tests/test_one.py", "tests/test_two.py", "tests/test_three.py"}
+    one, two = recorded["tests/test_one.py"], recorded["tests/test_two.py"]
+    assert functions(one, "pkg/alpha.py") == {"<module>", "used", "helper", "Box", "Box.size"}
+    assert functions(two, "pkg/alpha.py") == {"<module>", "Box", "outer", "outer.<locals>.inner"}
+    assert functions(two, "pkg/beta.py") == {"<module>", "read_rules", "list_rules", "list_rules.<locals>.<genexpr>"}
 
 
-def test_a_function_two_files_run_is_recorded_for_both(tmp_path):
-    project, out = tmp_path / "project", tmp_path / "shards"
-    write_project(project)
-    (project / "tests/test_four.py").write_text("from pkg import alpha\n\ndef test_again():\n    assert alpha.used() == 4\n")
-    out.mkdir()
-    result = run_recorded(project, out)
-    assert result.returncode == 0, result.stdout + result.stderr
-    data = json.loads(next(out.glob("shard-*.json")).read_text())
-    for name in ("tests/test_one.py", "tests/test_four.py"):
-        assert "used" in functions(data["tests"][name], "pkg/alpha.py"), name
+def test_work_done_once_per_process_is_recorded_for_every_file(recorded):
+    # A session fixture and an import run once per process, whichever test comes first.
+    for name, entry in recorded.items():
+        assert functions(entry, "pkg/gamma.py") == {"<module>", "start_up"}, name
 
 
-def test_module_import_runs_count_for_the_file_that_was_being_collected(recorded):
-    # pkg/alpha.py is first imported while tests/test_one.py is collected.
-    assert "<module>" in functions(recorded["tests"]["tests/test_one.py"], "pkg/alpha.py")
-    # pkg/beta.py is first imported while tests/test_two.py is collected.
-    assert "<module>" in functions(recorded["tests"]["tests/test_two.py"], "pkg/beta.py")
-
-
-def test_work_outside_a_test_file_is_session(recorded):
-    session = recorded["session"]
-    assert "start_up" in functions(session, "pkg/gamma.py")
-    for entry in recorded["tests"].values():
-        assert "start_up" not in functions(entry, "pkg/gamma.py")
-
-
-def test_records_opened_files_listed_directories_and_subprocesses(recorded):
-    two = recorded["tests"]["tests/test_two.py"]
-    assert "rules/a.yml" in two["opened"]
+def test_records_files_read_as_text_and_listed_directories(recorded):
+    one, two = recorded["tests/test_one.py"], recorded["tests/test_two.py"]
+    assert {"rules/a.yml", "pkg/gamma.py"} <= set(two["opened"])
     assert "rules" in two["listed"]
-    # pytest's own collection lists the test directory; that listing is not a test file's or the session's.
-    assert "tests" not in recorded["session"]["listed"]
-    assert two["subprocess"] is False
-    assert recorded["tests"]["tests/test_three.py"]["subprocess"] is True
-    # Imports and pytest's own reads of test files are not dependencies: the function record covers them.
-    assert recorded["tests"]["tests/test_one.py"]["opened"] == []
-    # A test that reads a source file as text depends on its whole content.
-    assert "pkg/gamma.py" in recorded["tests"]["tests/test_two.py"]["opened"]
+    # An import is not a read of the file: the function record covers it. Nor is pytest's own look at the tests.
+    assert not {"pkg/alpha.py", "pkg/gamma.py", "rules/a.yml"} & set(one["opened"])
+    assert "rules" not in one["listed"]
 
 
-def test_paths_are_repo_relative_and_outside_files_are_dropped(recorded):
-    for entry in [*recorded["tests"].values(), recorded["session"]]:
-        for path in [*entry["functions"], *entry["opened"], *entry["listed"]]:
-            assert not path.startswith(("/", "..", "<")), path
-        assert not any("site-packages" in path for path in entry["functions"])
-    assert recorded["version"] == 1
-    assert set(recorded["tests"]) == {"tests/test_one.py", "tests/test_two.py", "tests/test_three.py"}
+def test_source_a_test_asks_for_is_a_read_even_when_python_already_had_the_text(recorded):
+    assert "pkg/alpha.py" in recorded["tests/test_two.py"]["opened"]
+    # The framework's own lookup, made for every handler a test calls, is not.
+    assert "pkg/alpha.py" not in recorded["tests/test_one.py"]["opened"]
 
 
-def test_without_the_env_variable_the_plugin_records_nothing(tmp_path):
-    project, out = tmp_path / "project", tmp_path / "shards"
-    write_project(project)
-    out.mkdir()
-    env = {key: value for key, value in os.environ.items() if not key.startswith(("PYTEST_", "TEST_MAP_"))}
-    env.update(PYTHONPATH=f"{PLUGIN_DIR}{os.pathsep}{project}", PYTHONDONTWRITEBYTECODE="1")
-    result = subprocess.run(
-        [sys.executable, "-m", "pytest", "-q", "-p", "testmap_record", "-p", "no:cacheprovider",
-         "--rootdir", str(project), str(project / "tests")],
-        cwd=project, env=env, text=True, capture_output=True, timeout=120,
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert list(out.iterdir()) == []
+def test_records_child_processes(recorded):
+    three = recorded["tests/test_three.py"]
+    assert "outer.<locals>.inner" in functions(three, "pkg/alpha.py")
+    assert {"rules/b.yml", "rules/a.yml"} <= set(three["opened"])  # read by a Python child, and by bash
+    assert "rules/none.yml" in three["looked"]
 
 
-def test_a_failing_test_is_still_recorded(tmp_path):
-    project, out = tmp_path / "project", tmp_path / "shards"
-    write_project(project)
-    (project / "tests/test_fail.py").write_text("from pkg import alpha\n\ndef test_bad():\n    assert alpha.unused() == 0\n")
-    out.mkdir()
-    result = run_recorded(project, out)
-    assert result.returncode == 1, result.stdout + result.stderr
-    data = json.loads(next(out.glob("shard-*.json")).read_text())
-    assert "unused" in functions(data["tests"]["tests/test_fail.py"], "pkg/alpha.py")
+def trace(*lines: str) -> testmap_record.Trace:
+    found = testmap_record.Trace("/repo", "/records", "/bytecode")
+    for line in lines:
+        found.line(line)
+    return found
 
 
-def test_merge_joins_shards_and_stamps_the_base(tmp_path):
-    shards = tmp_path / "shards"
-    shards.mkdir()
-    empty = {"functions": {}, "opened": [], "listed": [], "subprocess": False}
-    (shards / "shard-1.json").write_text(json.dumps({"version": 1, "session": empty, "tests": {
-        "tests/test_a.py": {"functions": {"m.py": ["f"]}, "opened": ["x.yml"], "listed": [], "subprocess": False}}}))
-    (shards / "shard-2.json").write_text(json.dumps({"version": 1, "session": {**empty, "functions": {"m.py": ["boot"]}},
-        "tests": {"tests/test_a.py": {"functions": {"m.py": ["g"]}, "opened": [], "listed": ["d"], "subprocess": True},
-                  "tests/test_b.py": {"functions": {"n.py": ["h"]}, "opened": [], "listed": [], "subprocess": False}}}))
-    out = tmp_path / "map.json"
-    result = subprocess.run([sys.executable, str(RECORDER), "merge", "--base", "a" * 40, "--out", str(out), str(shards)],
-                            text=True, capture_output=True, timeout=60)
-    assert result.returncode == 0, result.stderr
-    merged = json.loads(out.read_text())
-    assert merged["version"] == 1 and merged["base"] == "a" * 40
-    a = merged["tests"]["tests/test_a.py"]
-    assert a == {"functions": {"m.py": ["f", "g"]}, "opened": ["x.yml"], "listed": ["d"], "subprocess": True}
-    assert merged["tests"]["tests/test_b.py"]["functions"] == {"n.py": ["h"]}
-    assert merged["session"]["functions"] == {"m.py": ["boot"]}
+def test_a_program_without_the_hook_counts_every_file_as_a_whole():
+    found = trace('7 openat(AT_FDCWD</repo>, "gateway/a.py", O_RDONLY) = 3</repo/gateway/a.py>',
+                  '7 getdents64(4</repo/gateway>, 0x1 /* 3 entries */, 32768) = 80',
+                  '7 newfstatat(AT_FDCWD</repo/web>, "../none.yml", 0x1, 0) = -1 ENOENT (No such file or directory)',
+                  '7 openat(AT_FDCWD</repo>, "/bytecode/repo/gateway/b.cpython-312.pyc", O_RDONLY) = 3</bytecode/repo/gateway/b.cpython-312.pyc>')
+    assert (found.opened, found.listed, found.looked) == ({"gateway/a.py", "gateway/b.py"}, {"gateway"}, {"none.yml"})
 
 
-def test_merge_refuses_an_empty_shard_directory_or_shard(tmp_path):
-    shards = tmp_path / "shards"
-    shards.mkdir()
-    result = subprocess.run([sys.executable, str(RECORDER), "merge", "--base", "a" * 40, "--out",
-                             str(tmp_path / "map.json"), str(shards)], text=True, capture_output=True, timeout=60)
-    assert result.returncode != 0
+def test_a_process_with_the_hook_speaks_for_its_own_python_files():
+    hook = '7 openat(AT_FDCWD</repo>, "/records/7-1", O_WRONLY) = 3</records/7-1>'
+    read = 'openat(AT_FDCWD</repo>, "gateway/a.py", O_RDONLY) = 3</repo/gateway/a.py>'
+    assert trace(hook, "7 " + read).opened == set()
+    assert trace(hook, "7 clone(flags=SIGCHLD) = 8", "8 " + read).opened == set()
+    # The same process, or its child, after it became another program.
+    assert trace(hook, '7 execve("/bin/cat", ["cat"], 0x1 /* 9 vars */) = 0', "7 " + read).opened == {"gateway/a.py"}
+    # strace can print what a child does before the fork that made it returns.
+    assert trace(hook, '8 execve("/bin/cat", ["cat"], 0x1 /* 9 vars */) = 0', "7 clone(flags=SIGCHLD) = 8",
+                 "8 " + read).opened == {"gateway/a.py"}
+    # Data files count from both sources.
+    assert trace(hook, '7 openat(AT_FDCWD</repo>, "a.yml", O_RDONLY) = 3</repo/a.yml>').opened == {"a.yml"}
+
+
+def test_a_call_that_strace_prints_in_two_parts_is_joined():
+    assert trace('7 openat(AT_FDCWD</repo>, "a.yml", O_RDONLY <unfinished ...>', "8 close(3) = 0",
+                 "7 <... openat resumed>) = 3</repo/a.yml>").opened == {"a.yml"}
+
+
+@pytest.mark.parametrize("shards, message", [
+    ({}, "no shard"),
+    ({"shard-1.json": ""}, "not a version 2 record"),
+    ({"shard-1.json": '{"version": 1, "tests": {}}'}, "not a version 2 record"),
+    ({name: '{"version": 2, "test": "tests/test_a.py", "entry": {}}' for name in ("shard-1.json", "shard-2.json")}, "twice"),
+])
+def test_merge_refuses_an_incomplete_recording(tmp_path, shards, message):
+    for name, text in shards.items():
+        (tmp_path / name).write_text(text)
+    done = subprocess.run([sys.executable, str(RECORDER), "merge", "--base", "a" * 40, "--out", str(tmp_path / "map.json"),
+                           str(tmp_path)], text=True, capture_output=True, timeout=60)
+    assert done.returncode != 0 and message in done.stderr
     assert not (tmp_path / "map.json").exists()
-    # A process that died leaves its shard empty.
-    (shards / "shard-1.json").touch()
-    result = subprocess.run([sys.executable, str(RECORDER), "merge", "--base", "a" * 40, "--out",
-                             str(tmp_path / "map.json"), str(shards)], text=True, capture_output=True, timeout=60)
-    assert result.returncode != 0 and "died" in result.stderr
