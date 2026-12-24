@@ -3,8 +3,8 @@ import { expect, it } from "vitest";
 import { SubscriptionDetails } from "./subscriptions-section";
 import type { AccessPlan, App } from "@/lib/api";
 import { disconnectImpact, impactSentence } from "./subscription-access";
+import { formatResetTime } from "@/lib/format";
 import {
-  formatResetTime,
   planCounts,
   planUsage,
   routeChainLines,
@@ -30,14 +30,24 @@ it("words each status the same way on every surface", () => {
   expect(connected.detail).toBe("owner@example.com · 3 models · model list checked 4m ago");
 
   const down = subscriptionRowState({ ...chatgpt, status: "needs_reconnect", status_changed_at: sec(7200) }, NOW);
-  expect(down).toMatchObject({ word: "Down", tone: "bad", action: "reconnect" });
+  expect(down).toMatchObject({ word: "Needs sign-in", tone: "bad", action: "reconnect" });
   expect(down.detail).toContain("ChatGPT ended this sign-in 2h ago.");
   expect(down.detail).toContain("Requests to its models fail");
 });
 
+it("warns before a sign-in ends, with the date, and offers to sign in again", () => {
+  const live = { ...chatgpt, status: "connected", models: ["m"], sign_in_ends_at: sec(-7 * 86400) };
+  expect(subscriptionRowState(live, NOW)).toMatchObject({ word: "Ready", action: "open" });
+  const soon = subscriptionRowState({ ...live, sign_in_ends_soon: true }, NOW);
+  expect(soon).toMatchObject({ word: "Sign in soon", tone: "warn", action: "reconnect" });
+  expect(soon.detail).toBe(`This sign-in ends ${formatResetTime(sec(-7 * 86400), NOW)}. Sign in again before then, or requests to its models will fail.`);
+  // Past its named end it may still work for some hours: that is not "ended" yet.
+  expect(subscriptionRowState({ ...live, sign_in_ends_soon: true, sign_in_ends_at: sec(60) }, NOW).detail).toContain("can end at any moment");
+});
+
 it("works with the health fields absent, as the gateway sends today", () => {
   const down = subscriptionRowState({ ...chatgpt, status: "needs_reconnect" }, NOW);
-  expect(down.detail).toBe("ChatGPT ended this sign-in. Requests to its models fail until you connect again.");
+  expect(down.detail).toBe("ChatGPT ended this sign-in. Requests to its models fail until you sign in again.");
   const ready = subscriptionRowState({ ...chatgpt, status: "connected", account_email: "o@example.com", models: ["m"] }, NOW);
   expect(ready.detail).toBe("o@example.com · 1 model");
 });
@@ -89,7 +99,7 @@ it("names a usage limit in the last hour, and drops it once the hour is over", (
 
 it("says who ended the sign-in when the gateway knows", () => {
   const revoked = subscriptionRowState({ ...chatgpt, status: "needs_reconnect", reconnect_reason: "revoked" }, NOW);
-  expect(revoked.detail).toBe("This sign-in was ended. Requests to its models fail until you connect again.");
+  expect(revoked.detail).toBe("This sign-in was ended. Requests to its models fail until you sign in again.");
   expect(revoked.action).toBe("reconnect");
 });
 

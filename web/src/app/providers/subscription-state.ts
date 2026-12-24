@@ -1,6 +1,7 @@
 import type { ConnectionStatus, PlanModelChain, PlanTokenTotals, PlanUsageWindow, RouteChainStep } from "@/lib/api";
 import { STATE_WORDS, type CapabilityStateKey, type StateTone } from "@/lib/capability-state";
-import { formatNumber, formatRelativeTime } from "@/lib/format";
+import { formatNumber, formatRelativeTime, formatResetTime, validResetDate } from "@/lib/format";
+import { signInEnding } from "@/lib/provider-status";
 
 export type SubscriptionAction = "connect" | "reconnect" | "open" | "check";
 
@@ -35,9 +36,9 @@ export function subscriptionModelNames(sub: Pick<ConnectionStatus, "models" | "r
  */
 export function subscriptionRowState(sub: ConnectionStatus, nowMs: number = Date.now()): SubscriptionRowState {
   const name = sub.display_name || sub.kind;
-  const make = (state: CapabilityStateKey, detail: string, action: SubscriptionAction): SubscriptionRowState => ({
+  const make = (state: CapabilityStateKey, detail: string, action: SubscriptionAction, word?: string): SubscriptionRowState => ({
     state,
-    word: STATE_WORDS[state].word,
+    word: word ?? STATE_WORDS[state].word,
     tone: STATE_WORDS[state].tone,
     detail,
     action,
@@ -45,7 +46,7 @@ export function subscriptionRowState(sub: ConnectionStatus, nowMs: number = Date
   if (sub.status === "needs_reconnect") {
     const since = sub.status_changed_at ? ` ${formatRelativeTime(sub.status_changed_at, nowMs)}` : "";
     const why = sub.reconnect_reason === "revoked" ? `This sign-in was ended${since}` : `${name} ended this sign-in${since}`;
-    return make("down", `${why}. Requests to its models fail until you connect again.`, "reconnect");
+    return make("down", `${why}. Requests to its models fail until you sign in again.`, "reconnect", "Needs sign-in");
   }
   if (sub.status === "connected") {
     // No list yet is not an empty list: say nothing about models until the gateway has read them.
@@ -71,6 +72,9 @@ export function subscriptionRowState(sub: ConnectionStatus, nowMs: number = Date
         ? ` Showing the list from ${formatRelativeTime(sub.models_checked_at, nowMs)}.`
         : "";
       return make("degraded", `The last request to ${name} failed ${formatRelativeTime(error.at, nowMs)}.${shown}`, "check");
+    }
+    if (sub.sign_in_ends_soon && sub.sign_in_ends_at) {
+      return make("degraded", signInEnding(sub.sign_in_ends_at, nowMs), "reconnect", "Sign in soon");
     }
     return make("ready", parts.join(" · "), "open");
   }
@@ -104,25 +108,6 @@ function windowName(window: PlanUsageWindow, models = window.models?.trim() ?? "
   return name === "Usage limit" ? `${models} usage limit` : name.replace(/ limit$/, () => ` ${models} limit`);
 }
 
-function validResetDate(seconds: number | null): Date | undefined {
-  if (typeof seconds !== "number" || !Number.isFinite(seconds)) return undefined;
-  const date = new Date(seconds * 1000);
-  return Number.isNaN(date.getTime()) ? undefined : date;
-}
-
-/** When a window resets, in the reader's time: "3:10 PM" today, "Thu 3:10 PM" this week, else "Nov 30". */
-export function formatResetTime(resetsAt: number | null, nowMs: number, timeZone?: string): string {
-  const at = validResetDate(resetsAt);
-  if (!at) return "";
-  const day = (date: Date) => date.toLocaleDateString("en-CA", { timeZone });
-  const time = at.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone });
-  if (day(at) === day(new Date(nowMs))) return time;
-  if (at.getTime() - nowMs < 6 * 24 * 60 * 60 * 1000) {
-    return `${at.toLocaleDateString("en-US", { weekday: "short", timeZone })} ${time}`;
-  }
-  return at.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone });
-}
-
 export interface PlanUsageLine {
   window: PlanUsageWindow;
   /** True when the reading can no longer be right: its window reset, or it is older than the window. */
@@ -131,6 +116,8 @@ export interface PlanUsageLine {
   name: string;
   /** "42% used"; "Out of date" when stale. */
   value: string;
+  /** "Read 2m ago": when the plan gave this number. */
+  read: string;
   /** "Resets 3:10 PM", or null when the plan did not say. */
   resets: string | null;
   /** For the row: "5-hour limit 42% used". */
@@ -159,9 +146,10 @@ export function planUsage(sub: ConnectionStatus, nowMs: number = Date.now(), tim
     const resetAt = validResetDate(window.resets_at);
     const reset = resetAt !== undefined && nowMs >= resetAt.getTime();
     const minutes = knownWindowMinutes(window.window_minutes) ? window.window_minutes : UNKNOWN_WINDOW_MINUTES;
+    const read = `Read ${formatRelativeTime(observed, nowMs)}`;
     const stale = reset || ageMs > minutes * 60 * 1000;
     if (stale) {
-      return { window, stale, name, value: "Out of date", resets: null, short: `${lower} reading out of date` };
+      return { window, stale, name, value: "Out of date", read, resets: null, short: `${lower} reading out of date` };
     }
     // Never round a reading under the limit up to 100%: the limit is not reached yet.
     const percent = window.used_percent < 100 ? Math.min(Math.round(window.used_percent), 99) : Math.round(window.used_percent);
@@ -169,7 +157,7 @@ export function planUsage(sub: ConnectionStatus, nowMs: number = Date.now(), tim
       ? "reading unavailable"
       : window.used_percent > 100 ? "100% or more used" : `${percent}% used`;
     const resetTime = formatResetTime(window.resets_at, nowMs, timeZone);
-    return { window, stale, name, value: used, resets: resetTime ? `Resets ${resetTime}` : null, short: `${lower} ${used}` };
+    return { window, stale, name, value: used, read, resets: resetTime ? `Resets ${resetTime}` : null, short: `${lower} ${used}` };
   });
 }
 

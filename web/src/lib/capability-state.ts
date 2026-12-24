@@ -64,6 +64,8 @@ export interface CapabilityInput {
   reason_code?: string | null;
   available?: boolean | null;
   evidence?: EvidenceInput | null;
+  /** The owner's own sentence while a mode keeps this out of use. */
+  message?: string | null;
 }
 
 export interface EngineSignal {
@@ -72,7 +74,7 @@ export interface EngineSignal {
   /** Capability labels this engine serves, e.g. ["Music", "Sound effects"]. */
   labels: string[];
   enabled: boolean;
-  /** up | degraded | down | standby_stopped | disabled | unavailable | … */
+  /** up | degraded | down | standby_stopped | kept_off | disabled | unavailable | … */
   observation: string;
   /** The gateway's judgement: ok | warn | bad | neutral. */
   tone?: string | null;
@@ -109,6 +111,8 @@ export interface CapabilityView {
   usedAt: number | null;
   /** Engines failing for this capability (owners). */
   failing: EngineSignal[];
+  /** Off only for now: the owner keeps it out of use and will bring it back. */
+  held?: boolean;
 }
 
 const TERMINAL_FAILURE = new Set(["failed", "error", "timeout", "timed_out"]);
@@ -292,6 +296,8 @@ export function capabilityView(
   const status = String(input.status || "").toLowerCase();
   if (code === "unavailable_disabled")
     return make("off", "Turned off by the owner.");
+  if (code === "unavailable_held")
+    return make("off", input.message || "Out of use for now.", { held: true });
   if (code === "unavailable_unconfigured")
     return make("off", "Not set up yet.");
   if (code === "policy_denied")
@@ -331,6 +337,7 @@ export function capabilityView(
   const serving = (engines ?? []).filter(
     (engine) =>
       engine.enabled &&
+      engine.observation !== "kept_off" &&
       engine.labels.some((label) => names.has(label.toLowerCase())),
   );
   const failing = serving.filter(engineFailing);
@@ -462,6 +469,19 @@ export function verdictFor(views: CapabilityView[]): Verdict {
   const checkedAt = checks.length ? Math.min(...checks) : null;
   const counted = views.filter((view) => view.state !== "off");
   const unconfirmed = counted.filter((view) => view.state === "unknown").length;
+  const held = views.filter((view) => view.held);
+  // "Everything works" would be wrong while the owner keeps something out of use.
+  if (held.length && counted.every((view) => view.state === "ready"))
+    return {
+      tone: "off",
+      text:
+        held.length <= 2
+          ? `${capitalise(held.map((view) => view.label.toLowerCase()).join(" and "))} off for now`
+          : `${held.length} capabilities off for now`,
+      problems: [],
+      checkedAt,
+      unconfirmed,
+    };
   if (!counted.length)
     return {
       tone: "off",

@@ -908,6 +908,7 @@ def _availability(capabilities: list[Capability]) -> dict[str, Any]:
         result["reason_code"] = {
             ("unavailable", "disabled"): "unavailable_disabled",
             ("unavailable", "unconfigured"): "unavailable_unconfigured",
+            ("unavailable", "maintenance"): "unavailable_held",
         }.get((status, evidence.get("kind")), status)
         if evidence.get("source") == "dependencies":
             # A composed workflow carries its own code: an engine it needs

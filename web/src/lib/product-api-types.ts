@@ -33,6 +33,7 @@ export interface Availability {
   up: boolean | null;
   idle_startable: boolean;
   evidence: AvailabilityEvidence;
+  message?: string;
 }
 
 export interface CatalogAvailability {
@@ -46,6 +47,7 @@ export interface CatalogAvailability {
   up?: boolean | null;
   idle_startable?: boolean;
   evidence?: AvailabilityEvidence;
+  message?: string;
 }
 
 export interface CapabilitySummary {
@@ -248,6 +250,7 @@ export interface SetupEvidenceResponse {
 
 export interface MemberStatusAvailability {
   evidence: AvailabilityEvidence;
+  message?: string;
 }
 
 export interface MemberStatusCapability {

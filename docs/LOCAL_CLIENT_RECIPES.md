@@ -1477,6 +1477,32 @@ What maps and what does not:
 SillyTavern's generate call waits for the whole image, so a workflow with a long
 `typical_seconds` (see `capabilities`) makes it wait that long.
 
+## Recipe: keep engines out of use for a while (modes)
+
+A mode is a named set of engines the owner keeps out of use, with a reason people and apps read. Use it before a long
+job on the same computer, and go back to normal after it. Reading needs an admin key, and changing needs an owner key.
+
+```bash
+# The modes, and the one that is on ("running" is null when none is).
+curl -s "$AZIZAM_BASE/admin/api/engine-modes" -H "Authorization: Bearer $AZIZAM_ADMIN_KEY"
+
+# Make one. The answer lists every mode with its id.
+curl -s -X POST "$AZIZAM_BASE/admin/api/engine-modes" -H "Authorization: Bearer $AZIZAM_ADMIN_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"name": "Reserved for training", "engines": ["my-chat-engine"], "reason": "Training a new voice, back tonight"}'
+
+# Turn it on. "ends_at" (Unix seconds) is a reminder on the page only: nothing goes back by itself.
+curl -s -X POST "$AZIZAM_BASE/admin/api/engine-modes/reserved-for-training/start" -H "Authorization: Bearer $AZIZAM_ADMIN_KEY"
+
+# Back to normal. Engines start again when someone needs them.
+curl -s -X POST "$AZIZAM_BASE/admin/api/engine-modes/normal" -H "Authorization: Bearer $AZIZAM_ADMIN_KEY"
+```
+
+After a start, read the list until no engine under `running.engines` is `finishing` or `stopping`. `off` has stopped.
+`not_managed` gets no new work, but Azizam cannot stop it, so it may still use memory. `still_running` did not stop, and
+its `why` says what happened. `running_again` was started by something else. A refused request gets status 503, the reason
+in `message`, and `Retry-After`.
+
 ## Model aliases (stable names)
 
 Clients never need internal model names. Two layers, both defined in the

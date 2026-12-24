@@ -419,3 +419,29 @@ describe("busy and degraded are the gateway's own words since main 00f10bc (red 
     ).toBe("busy");
   });
 });
+
+describe("kept out of use by the owner for now", () => {
+  const sentence = "The owner has kept this out of use since 9:40 PM: Training a voice.";
+  const heldChat = { ...chat, status: "unavailable", available: false, reason_code: "unavailable_held", message: sentence, evidence: null };
+  const pictures = { key: "image", label: "Pictures", status: "ready", available: true, evidence: fresh };
+
+  it("is Off with the owner's sentence, and never Down", () => {
+    const view = capabilityView(heldChat, { now, engines: [engine({ observation: "kept_off", tone: "neutral" })] });
+    expect(view).toMatchObject({ state: "off", detail: sentence, held: true });
+  });
+  it("does not let the verdict say that everything works", () => {
+    const views = [capabilityView(heldChat, { now }), capabilityView(pictures, { now })];
+    expect(verdictFor(views)).toMatchObject({ tone: "off", text: "Chat off for now", problems: [] });
+  });
+  it("lets a real fault speak first", () => {
+    const views = [capabilityView(heldChat, { now }), capabilityView({ ...pictures, status: "unavailable" }, { now })];
+    expect(verdictFor(views).tone).toBe("bad");
+  });
+  it("does not count a kept-off engine as one of the others that work", () => {
+    const view = capabilityView({ ...chat, evidence: fresh }, { now, engines: [
+      engine({ observation: "kept_off", tone: "neutral" }),
+      engine({ serviceId: "second", observation: "down", tone: "bad" }),
+    ] });
+    expect(view.state).toBe("down");
+  });
+});

@@ -145,7 +145,7 @@ registry-only count or make a second all-clear calculation in the client.
         "enabled": true,
         "role": "required" | "optional" | "standby",
         "routable": true | null,
-        "observation": "up" | "degraded" | "down" | "standby_stopped" | "disabled" | "unavailable",
+        "observation": "up" | "degraded" | "down" | "standby_stopped" | "disabled" | "kept_off" | "unavailable",
         "tone": "ok" | "warn" | "bad" | "neutral",
         "last_error": null
       } ]
@@ -928,6 +928,27 @@ Same endpoint as Users surface. The Settings surface reads
 Request: any subset of `{ "disabled_intents": [], "disabled_resource_classes": [], "reserved_tokens": [], "max_queue_depth": null | int≥0, "retry_after_seconds": null | int≥0 }`.
 
 `200` → `{ "media_job_admission": { …same shape… } }`
+
+### /admin/api/engine-modes  (modes: engines kept out of use for a while)
+
+A mode is a name, the engines it keeps out of use, and the reason people and apps are told. It lies over the settings of
+each engine and never changes them. While it runs, its engines take no new work, finish what they do and are stopped once.
+Nothing ends a mode but the owner. An admin may read; only the owner may write. `If-Match` with `revision` is optional.
+
+| Call | Body | Does |
+|---|---|---|
+| `GET /admin/api/engine-modes` | | read the modes and the running one |
+| `POST /admin/api/engine-modes` | `{ "name", "engines": ["<service_id>"], "reason"? }` | make a mode (`201`) |
+| `PUT /admin/api/engine-modes/{mode_id}` | the same | change it; a running mode takes the change at once |
+| `DELETE /admin/api/engine-modes/{mode_id}` | | delete it (`409 mode_running` while it runs) |
+| `POST /admin/api/engine-modes/{mode_id}/start` | `{ "ends_at"?: Unix seconds }` | start it in place of the running one; `ends_at` is only a reminder |
+| `POST /admin/api/engine-modes/normal` | | go back to normal; engines start again when they are asked for |
+
+Every call answers `{ "modes": [{ "id", "name", "engines", "reason" }], "running": null | { "id", "name", "sentence",
+"started_at", "ends_at", "engines": [{ "id", "state", "at"?, "work"?, "why"? }] }, "revision" }`. `sentence` is what a refused
+request is told. An engine's `state` is `finishing`, `stopping`, `off`, `not_managed` (Azizam cannot stop it; it only gets no
+work), `still_running` (it did not stop; `why` says what is known), `running_again` (something else started it), `already_off`
+(it was out of use before) or `missing` (removed from the gateway).
 
 ### PUT /admin/api/operator/service-availability  (service status override)
 

@@ -499,6 +499,16 @@ def submitted(db, tmp_path, snap=None, **kw):
     return core, port, view, snap
 
 
+def test_a_job_that_waits_when_its_engine_goes_out_of_use_ends_with_the_owners_sentence(db, tmp_path):
+    core, port, view, _snap = submitted(db, tmp_path)
+    port.problem = "service_not_admitting"
+    port.available = BindingAvailability(lambda binding: port.problem, held=lambda binding: "Kept off since 21:40: training.")
+    run(core.execute_run(view.job_id))
+    done = WorkflowJobService(port=port, path=db).get(view.job_id, Caller())
+    assert (done.status, port.engine_calls) == ("failed", 0)
+    assert media_jobs.get(view.job_id, path=db)["error"] == "Kept off since 21:40: training."
+
+
 def test_a_queued_job_runs_from_its_pin_and_succeeds_with_references_only(db, tmp_path):
     core, port, view, snap = submitted(db, tmp_path)
     # The live workflow changes after accept: the run uses what the job pinned.

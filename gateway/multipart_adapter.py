@@ -289,6 +289,9 @@ class MultipartRunner:
 
     # -- before a job exists -----------------------------------------------------------------------------------
 
+    def service_id(self, binding: Any) -> str | None:
+        return str(_body(binding).get(self._fields["service"]) or "") or None
+
     def binding_problem(self, binding: Any) -> str | None:
         problem, _, _ = exclusive_pool_problem(self._host.services(), str(_body(binding).get(self._fields["service"]) or ""))
         return None if problem is None else BINDING_UNAVAILABLE

@@ -94,6 +94,8 @@ class Availability(TypedDict):
     up: bool | None
     idle_startable: bool
     evidence: AvailabilityEvidence
+    # The owner's sentence for everyone while a mode keeps it out of use: why, and since when.
+    message: NotRequired[str]
 
 
 class CatalogAvailability(TypedDict):
@@ -107,6 +109,7 @@ class CatalogAvailability(TypedDict):
     up: NotRequired[bool | None]
     idle_startable: NotRequired[bool]
     evidence: NotRequired[AvailabilityEvidence]
+    message: NotRequired[str]
 
 
 class CapabilitySummary(TypedDict):
@@ -302,6 +305,7 @@ class SetupEvidenceResponse(TypedDict):
 
 class MemberStatusAvailability(TypedDict):
     evidence: AvailabilityEvidence
+    message: NotRequired[str]
 
 
 class MemberStatusCapability(TypedDict):

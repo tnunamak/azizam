@@ -1,0 +1,153 @@
+"""Modes through the real gateway: the owner's API, and one engine's work before, during and after a mode."""
+from __future__ import annotations
+
+import json
+import time
+
+import pytest
+
+from gateway import engine_modes
+from tests.support.fake_upstream import fake_upstreams  # noqa: F401 - fixture
+from tests.support.stems_engine import app_and_key, headers, separate, song_in_library, start_engine, submit, wait
+from tests.test_owner_engine_chain_smell import owner, smell_engine  # noqa: F401 - fixtures
+from tests.test_signin_who_can_enter import csrf_for, gateway, owner_and_admin  # noqa: F401 - gateway is a fixture
+
+URL = "/admin/api/engine-modes"
+TRAINING = {"name": "Reserved for training", "engines": ["smell-box"], "reason": "The card is reserved for training"}
+
+
+@pytest.fixture
+def rig(owner, gateway, fake_upstreams, monkeypatch):  # noqa: F811 - fixtures
+    monkeypatch.setattr(engine_modes, "BUSY_S", 0.02)
+    client, _, owner_id, plan_id = owner
+    app_id, key = app_and_key(client, owner_id, plan_id)
+    return client, gateway, start_engine(client, fake_upstreams), app_id, key
+
+
+def send(client, method, path="", body=None, *, status=200, **extra):
+    response = client.request(method, URL + path, json=body, headers={**csrf_for(client), **extra})
+    assert response.status_code == status, response.text
+    return response.json()
+
+
+def error(client, method, path="", body=None, *, status, **extra):
+    return send(client, method, path, body, status=status, **extra)["error"]["code"]
+
+
+def test_the_owner_makes_changes_and_deletes_a_mode(rig):
+    client, *_ = rig
+    assert client.get(URL).json() | {"revision": ""} == {"modes": [], "running": None, "revision": ""}
+    made = send(client, "POST", body=TRAINING, status=201)
+    assert made["modes"] == [{"id": "reserved-for-training", **TRAINING}] and made["running"] is None
+    again = send(client, "POST", body=TRAINING, status=201)
+    assert [mode["id"] for mode in again["modes"]] == ["reserved-for-training", "reserved-for-training-2"]
+    changed = send(client, "PUT", "/reserved-for-training-2", {**TRAINING, "name": "Games night", "reason": ""})
+    assert {mode["id"]: mode["name"] for mode in changed["modes"]} == {
+        "reserved-for-training": "Reserved for training", "reserved-for-training-2": "Games night"}
+    left = send(client, "DELETE", "/reserved-for-training-2")
+    assert [mode["id"] for mode in left["modes"]] == ["reserved-for-training"]
+
+
+@pytest.mark.parametrize("body,code", [
+    ({**TRAINING, "name": " "}, "invalid_request"), ({**TRAINING, "engines": []}, "invalid_request"),
+    ({**TRAINING, "engines": ["nothing-here"]}, "unknown_engine"), ({**TRAINING, "reason": "x" * 201}, "invalid_request"),
+    ({**TRAINING, "until": 5}, "invalid_request"), ([], "invalid_request")])
+def test_a_mode_that_makes_no_sense_is_refused(rig, body, code):
+    assert error(rig[0], "POST", body=body, status=400) == code
+
+
+def test_a_change_made_from_an_old_view_is_refused(rig):
+    client, *_ = rig
+    old = client.get(URL).json()["revision"]
+    send(client, "POST", body=TRAINING, status=201, **{"If-Match": old})
+    assert error(client, "POST", body=TRAINING, status=412, **{"If-Match": old}) == "settings_conflict"
+
+
+def test_the_end_time_is_only_a_reminder(rig):
+    client, *_ = rig
+    send(client, "POST", body=TRAINING, status=201)
+    assert error(client, "POST", "/reserved-for-training/start", {"ends_at": 5}, status=400) == "invalid_request"
+    ends_at = int(time.time()) + 3600
+    on = send(client, "POST", "/reserved-for-training/start", {"ends_at": ends_at})["running"]
+    assert on["ends_at"] == ends_at
+    # Pressing it again changes the reminder and does not start the mode over.
+    same = send(client, "POST", "/reserved-for-training/start")["running"]
+    assert (same["started_at"], same["ends_at"]) == (on["started_at"], None)
+
+
+def test_only_the_owner_changes_modes(rig, gateway):  # noqa: F811 - fixture
+    client, *_ = rig
+    send(client, "POST", body=TRAINING, status=201)
+    with gateway.client() as stranger:
+        assert stranger.get(URL).status_code in (401, 403)
+        assert stranger.post(URL + "/normal", json={}).status_code in (401, 403)
+
+
+def test_a_mode_that_runs_cannot_be_deleted(rig):
+    client, *_ = rig
+    send(client, "POST", body=TRAINING, status=201)
+    send(client, "POST", "/reserved-for-training/start")
+    assert error(client, "DELETE", "/reserved-for-training", status=409) == "mode_running"
+    assert error(client, "POST", "/no-such-mode/start", status=404) == "mode_not_found"
+
+
+def _models(public, key):
+    return {row["id"]: row for row in public.get("/v1/models", headers=headers(key)).json()["data"]}
+
+
+def test_the_engine_takes_no_new_work_finishes_what_it_does_and_works_again_afterwards(rig):
+    client, gateway, engine, app_id, key = rig  # noqa: F811 - fixture
+    song = song_in_library(app_id)
+    send(client, "POST", body=TRAINING, status=201)
+    with gateway.client() as public:
+        engine.state = "working"
+        running = submit(public, key, separate(song))
+        assert running.status_code == 202, running.text
+        _until(lambda: engine.submits)
+
+        on = send(client, "POST", "/reserved-for-training/start")["running"]
+        assert on["sentence"].startswith("The owner has kept this out of use since ")
+        assert on["sentence"].endswith(": The card is reserved for training.")
+        assert [row["state"] for row in on["engines"]] == ["finishing"]
+
+        refused = submit(public, key, separate(song))
+        assert refused.status_code == 503, refused.text
+        assert refused.json()["error"]["message"] == on["sentence"]
+        assert int(refused.headers["retry-after"]) > 0
+        listed = _models(public, key)["stems-a"]["azizam_availability"]
+        assert (listed["state"], listed["message"]) == ("unavailable", on["sentence"])
+        _until(lambda: _engine(client).get("work") == 1)
+
+        engine.state = "ready"
+        assert wait(public, key, running.json())["status"] == "succeeded"
+        assert len(engine.submits) == 1
+        _until(lambda: _engine(client)["state"] == "not_managed")
+
+        assert send(client, "POST", "/normal")["running"] is None
+        assert "message" not in _models(public, key)["stems-a"].get("azizam_availability", {})
+        after = submit(public, key, separate(song))
+        assert after.status_code == 202, after.text
+        assert wait(public, key, after.json())["status"] == "succeeded"
+
+
+def test_status_shows_the_same_sentence(rig):
+    client, *_ = rig
+    send(client, "POST", body=TRAINING, status=201)
+    sentence = send(client, "POST", "/reserved-for-training/start")["running"]["sentence"]
+    shown = client.get("/admin/api/status")
+    assert shown.status_code == 200, shown.text
+    assert sentence in json.dumps(shown.json(), ensure_ascii=False)
+    send(client, "POST", "/normal")
+    assert sentence not in json.dumps(client.get("/admin/api/status").json(), ensure_ascii=False)
+
+
+def _engine(client):
+    return client.get(URL).json()["running"]["engines"][0]
+
+
+def _until(predicate):
+    for _ in range(200):
+        if predicate():
+            return
+        time.sleep(0.05)
+    raise AssertionError("it never happened")

@@ -1,0 +1,4 @@
+# Release defaults of the owner's modes: none, and none is running. A mode is a named set of engines the owner keeps out
+# of use for a while. It lies over the base settings (service_availability) and never changes them.
+modes: {}
+active: null

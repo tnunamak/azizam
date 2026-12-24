@@ -12,7 +12,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from gateway import models_catalog, provider_admin, provider_connections  # noqa: E402
+from gateway import models_catalog, projection, provider_admin, provider_connections  # noqa: E402
 from gateway.access_plans import plan_summary  # noqa: E402
 from gateway.subscription_store import NEEDS_RECONNECT, SubscriptionStore, store_path  # noqa: E402
 from tests.support.access import plan  # noqa: E402
@@ -33,9 +33,18 @@ def _connect(store: SubscriptionStore) -> None:
                           origin="https://example.test", scopes=[], email=None, subject=None, session=None)
 
 
-def _projected(tmp_path: Path) -> dict:
-    service = {"id": "chatgpt-plan", "name": "ChatGPT plan", "enabled": True, "config": CONFIG}
-    return provider_admin._project_provider("chatgpt", service, {}, {}, True, {}, tmp_path / "admin.db", {})
+def _projected(tmp_path: Path, name: str = "ChatGPT plan") -> dict:
+    """One provider as the pages get it: through the list of fields an answer may carry."""
+    service = {"id": "chatgpt-plan", "name": name, "enabled": True, "config": CONFIG}
+    view = provider_admin._project_provider("chatgpt", service, {}, {}, True, {}, tmp_path / "admin.db", {})
+    answer = projection.project("ProviderView", view)
+    assert not [path for path in answer.dropped if "key_status" in path]
+    return answer.tree
+
+
+@pytest.mark.parametrize("stored, shown", [("chatgpt-plan", "ChatGPT plan"), ("Our plan", "Our plan")])
+def test_a_plan_nobody_named_is_shown_by_its_own_name(tmp_path, stored, shown):
+    assert _projected(tmp_path, stored)["name"] == shown
 
 
 def test_connected_subscription_needs_no_key_and_is_reachable(tmp_path):
@@ -54,6 +63,20 @@ def test_needs_reconnect_subscription_is_down_not_keyless(tmp_path):
     assert view["key_status"]["state"] == "connection"
     assert view["key_status"]["connection_status"] == "needs_reconnect"
     assert view["reachable"] is False
+
+
+def test_the_status_page_knows_a_sign_in_that_ends_within_a_week(tmp_path):
+    store = _store(tmp_path)
+    _connect(store)
+    assert "sign_in_ends_at" not in _projected(tmp_path)["key_status"]
+    for days, soon in ((8, False), (6, True)):
+        ends_at = store.now() + days * 86400
+        store.set_sign_in_ends_at("chatgpt", ends_at, generation=1)
+        view = _projected(tmp_path)
+        assert (view["key_status"]["sign_in_ends_at"], view["key_status"]["sign_in_ends_soon"]) == (ends_at, soon)
+        assert view["reachable"] is True
+    store.invalidate("chatgpt", status=NEEDS_RECONNECT)
+    assert "sign_in_ends_at" not in _projected(tmp_path)["key_status"]
 
 
 def test_unconnected_subscription_is_off_not_keyless(tmp_path):

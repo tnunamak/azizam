@@ -69,3 +69,8 @@ def override_retry_after_s(override: Mapping[str, Any] | None) -> int:
     except (TypeError, ValueError, OverflowError):
         return DEFAULT_RETRY_AFTER_S
     return seconds if seconds > 0 else DEFAULT_RETRY_AFTER_S
+
+
+def public_sentence(mark: Mapping[str, Any] | None) -> str | None:
+    """The sentence of an availability mark that is meant for everyone, or None."""
+    return str(mark["reason"]) if mark and mark.get("public") is True and mark.get("reason") else None

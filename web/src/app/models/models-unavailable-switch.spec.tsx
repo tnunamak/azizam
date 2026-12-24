@@ -176,6 +176,20 @@ describe("Show unavailable", () => {
     expect(screen.getByText("1 of 2 model names.")).toBeVisible();
   });
 
+  it("keeps a model the owner took out of use in the list, with the owner's reason", async () => {
+    const message = "The owner has kept this out of use since 9:40 PM: Training a voice.";
+    renderModels(catalog([
+      unavailable("held", { availability: { ...row().availability, status: "unavailable", available: false, reason_code: "unavailable_held", message } }),
+      unavailable("down"), row({ id: "up" }),
+    ]));
+    await screen.findByRole("button", { name: "up" });
+    expect(ids()).toEqual(["up", "held"]);
+    fireEvent.click(screen.getByRole("button", { name: "held" }));
+    const sheet = await screen.findByRole("dialog");
+    expect(within(sheet).getByText("Off for now")).toBeVisible();
+    expect(within(sheet).getByText(message)).toBeVisible();
+  });
+
   it("shows unavailable models last and preserves rank order inside each partition", async () => {
     renderModels(catalog([
       unavailable("down", { recommended: true }),

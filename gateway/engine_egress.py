@@ -32,7 +32,7 @@ from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from types import MappingProxyType
-from typing import Any
+from typing import Any, Protocol
 from pathlib import Path
 import threading
 import asyncio
@@ -105,7 +105,7 @@ def _prefix_of_url(value: Any) -> str:
         return ""
 
 
-def _destination_prefixes(record: Mapping[str, Any]) -> dict[str, set[str]]:
+def destination_prefixes(record: Mapping[str, Any]) -> dict[str, set[str]]:
     """The ``host:port`` keys one service record is reached at, each with the URL path prefixes the record gives it."""
     from gateway.service_registry import environment_base_url  # service_registry imports this module
 
@@ -138,7 +138,7 @@ def _destination_prefixes(record: Mapping[str, Any]) -> dict[str, set[str]]:
 
 def destinations_of(record: Mapping[str, Any]) -> set[str]:
     """The ``host:port`` keys one service record is reached at: its host and port, and its URL fields."""
-    return set(_destination_prefixes(record))
+    return set(destination_prefixes(record))
 
 
 def _path_of(value: Any) -> str | None:
@@ -301,7 +301,7 @@ def project(services: Mapping[str, Any] | None, *, extra_probe_paths: Callable[[
         declared = declared | observer_paths.get(str(service_id), set())
         if extra_probe_paths is not None:
             declared.update(path for path in map(_path_of, extra_probe_paths(record)) if path)
-        for key, prefixes in _destination_prefixes(record).items():
+        for key, prefixes in destination_prefixes(record).items():
             if managed:
                 gpu.setdefault(key, set()).update(physical)
             if policy.enabled and policy.domain not in built.setdefault(key, []):
@@ -563,6 +563,8 @@ def begin_unload(service_id: str) -> bool:
         keys = frozenset(_live.service_destinations.get(service_id, ()))
         if any(_IN_FLIGHT.get(key, 0) > 0 or key in _UNLOADING for key in keys):
             return False
+        if _cards is not None and not _cards.begin_unload(service_id):
+            return False  # a request that passed the card check is on its way there
         lease = _UnloadLease(service_id, {key: asyncio.Event() for key in keys})
         _UNLOADING.update(lease.gates)
     _UNLOAD_OWNER.set(_UNLOAD_OWNER.get() + (lease,))
@@ -584,6 +586,8 @@ def end_unload(service_id: str) -> None:
                     del _UNLOADING[key]
     if mine:
         _UNLOAD_OWNER.set(tuple(lease for lease in held if lease not in mine))
+    if mine and _cards is not None:
+        _cards.end_unload(service_id)
     for lease in mine:
         for gate in lease.gates.values():
             gate.set()
@@ -607,6 +611,41 @@ def _enter(key: str) -> asyncio.Event | None:
             return gate
         _IN_FLIGHT[key] = _IN_FLIGHT.get(key, 0) + 1
         return None
+
+
+class _Cards(Protocol):
+    """The part of ``card_rules.CardRules`` this module calls. ``_IN_FLIGHT_LOCK`` may be held around the two unload calls
+    and ``Hold.leave``; the rule never calls back into this module while it holds its own lock."""
+
+    def engine_for(self, address: str, method: str, path: str | None) -> Any: ...
+    async def enter(self, engine: Any) -> Any: ...
+    def begin_unload(self, service_id: str) -> bool: ...
+    def end_unload(self, service_id: str) -> None: ...
+
+
+_cards: _Cards | None = None
+
+
+def use_card_rules(rules: _Cards | None) -> None:
+    """The check every request to an engine on a graphics card passes before it is sent (gateway/card_rules.py)."""
+    global _cards
+    _cards = rules
+
+
+async def _enter_card(key: str, method: str, path: str | None) -> Callable[[], None]:
+    """Pass the card check for one request. Returns what ends the request's part in the card, which is safe to call twice."""
+    engine = _cards.engine_for(key, method, path) if _cards is not None else None
+    return (await _cards.enter(engine)).leave if _cards is not None and engine is not None else _nothing
+
+
+def _nothing() -> None:
+    return None
+
+
+def settle_dropped() -> None:
+    """End the requests whose answer was dropped without a close. Any other use of the counts does the same."""
+    with _IN_FLIGHT_LOCK:
+        pass
 
 
 def in_flight(service_id: str) -> int:
@@ -645,8 +684,13 @@ def _counted(created: Any) -> Any:
         key = destination_key(request.url.host, request.url.port, request.url.scheme)
         if _owned(key):
             return await send(request, **kwargs)  # the unload's own request: it holds the gate and is not serving
-        while (gate := _enter(key)) is not None:
-            await gate.wait()
+        leave_card = await _enter_card(key, request.method, request.url.path)
+        try:
+            while (gate := _enter(key)) is not None:
+                await gate.wait()
+        except BaseException:
+            leave_card()
+            raise
         ended = False
 
         def end_locked() -> None:
@@ -654,6 +698,7 @@ def _counted(created: Any) -> Any:
             if not ended:
                 ended = True
                 _count_locked(key, -1)
+                leave_card()
 
         def end() -> None:
             with _IN_FLIGHT_LOCK:
@@ -687,12 +732,16 @@ async def count_request(host: str, port: int | None, scheme: str = "http") -> As
     if _owned(key):
         yield
         return
-    while (gate := _enter(key)) is not None:
-        await gate.wait()
+    leave_card = await _enter_card(key, "POST", None)
     try:
-        yield
+        while (gate := _enter(key)) is not None:
+            await gate.wait()
+        try:
+            yield
+        finally:
+            _count(key, -1)
     finally:
-        _count(key, -1)
+        leave_card()
 
 
 def async_client(*, _remote_bound=None, **kwargs: Any) -> httpx.AsyncClient:

@@ -177,6 +177,10 @@ describe("H9 the owner's panel names operational facts only", () => {
       },
     ]);
     expect(gatewayNeeds(NO_FAULTS)).toEqual([]);
+    // A sign-in that ends soon still works: a warning, not a fault.
+    const plan = { ...NO_FAULTS, providerFault: "Claude plan needs a new sign-in soon." };
+    expect(gatewayNeeds({ ...plan, providerWorks: true })[0].tone).toBe("degraded");
+    expect(gatewayNeeds(plan)[0].tone).toBe("down");
   });
 
   it("sends a gateway with no engine to Engines", () => {
@@ -268,6 +272,13 @@ describe("the chooser offers only what the person can use", () => {
       view("music", "Music", "blocked", "Blocked"),
     ];
     expect(offeredRows(rows, views).map(kindOf)).toEqual(["chat", "video"]);
+  });
+
+  it("keeps what the owner holds out of use for now, and gives it its own line for the owner", () => {
+    const held = { ...view("chat", "Chat", "off", "Off", "The owner has kept this out of use since 9:40 PM: Training."), held: true };
+    expect(offeredRows([row({ icon_key: "chat" })], [held]).map(kindOf)).toEqual(["chat"]);
+    expect(gatewayNeeds({ ...NO_FAULTS, capabilities: [held, view("image", "Images", "off", "Off")] }).map((need) => need.fact))
+      .toEqual(["Chat is off for now", "Images are off"]);
   });
 
   it("offers a row no view knows yet", () => {

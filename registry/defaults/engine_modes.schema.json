@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://azizam.local/schemas/defaults/engine_modes.schema.json",
+  "title": "Modes",
+  "description": "Named sets of engines the owner keeps out of use for a while, and the one that is running now. The release ships none.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["modes", "active"],
+  "properties": {
+    "modes": {
+      "description": "The owner's modes, keyed by id. A member is one entry and is replaced whole.",
+      "type": "object",
+      "x-azizam-entry": "collection",
+      "propertyNames": {"pattern": "^[a-z0-9][a-z0-9-]{0,63}$"},
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "engines", "reason"],
+        "properties": {
+          "name": {"type": "string", "minLength": 1, "maxLength": 60},
+          "engines": {"type": "array", "minItems": 1, "maxItems": 200, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+          "reason": {"type": "string", "maxLength": 200}
+        }
+      }
+    },
+    "active": {
+      "description": "The mode that is running, or null. ends_at (Unix seconds) is a reminder only; nothing happens at that time.",
+      "type": ["object", "null"],
+      "x-azizam-entry": "atomic",
+      "additionalProperties": false,
+      "required": ["mode", "run_id", "started_at"],
+      "properties": {
+        "mode": {"type": "string", "minLength": 1},
+        "run_id": {"type": "string", "minLength": 1, "maxLength": 64},
+        "started_at": {"type": "integer", "minimum": 0},
+        "ends_at": {"type": ["integer", "null"], "minimum": 0}
+      }
+    }
+  }
+}

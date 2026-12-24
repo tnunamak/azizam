@@ -49,12 +49,19 @@ def off_in_reply(error: Any, status: int) -> Off | None:
     return _off_since(since) if type(since) is int and 0 < since <= time.time() else None
 
 
+def clock(since: float) -> str:
+    """The time of day as a person says it, with the date when it was not today."""
+    at, today = time.localtime(since), time.localtime(time.time())
+    words = time.strftime("%-I:%M %p", at)
+    return words if at[:3] == today[:3] else f"{time.strftime('%B %-d', at)}, {words}"
+
+
+def wait_s(since: float) -> int:
+    """How long a caller is asked to wait: half the time the engine has been off, between the first and longest wait."""
+    return int(min(LONGEST_WAIT_SECONDS, max(FIRST_WAIT_SECONDS, (time.time() - since) / 2)))
+
+
 def _off_since(since: float) -> Off:
-    now = time.time()
-    wait = int(min(LONGEST_WAIT_SECONDS, max(FIRST_WAIT_SECONDS, (now - since) / 2)))
-    at, today = time.localtime(since), time.localtime(now)
-    clock = time.strftime("%-I:%M %p", at)
-    if at[:3] != today[:3]:
-        clock = f"{time.strftime('%B %-d', at)}, {clock}"
+    wait = wait_s(since)
     words = f"{wait} seconds" if wait < 90 else f"{round(wait / 60)} minutes"
-    return Off(gateway_messages.GATEWAY_MESSAGES["chat_engine_off"].format(since=clock, wait=words), wait, int(since))
+    return Off(gateway_messages.GATEWAY_MESSAGES["chat_engine_off"].format(since=clock(since), wait=words), wait, int(since))

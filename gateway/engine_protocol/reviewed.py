@@ -168,6 +168,21 @@ def speaks_serving_adapter(record: Mapping[str, Any], capability: str) -> bool:
     return False
 
 
+def card_use(record: Mapping[str, Any]) -> Mapping[str, Any]:
+    """The ``card_use`` block of the description ``record`` speaks; empty when it has none or speaks none."""
+    named = _named_protocol(record)
+    capabilities = record.get("capabilities")
+    asked = {str(item).strip().lower() for item in capabilities} if isinstance(capabilities, (list, tuple)) else set()
+    for directory in (None, description.REGISTRY_DIR):
+        documents = _documents(directory)
+        spoken = [documents[named]] if named in documents else [] if named else [
+            doc for doc in documents.values() if doc.adapter_id is not None and asked & set(doc.serves)]
+        found = next((doc.card_use for doc in spoken if doc.card_use), None)
+        if found is not None:
+            return found
+    return {}
+
+
 def protocol_for_backend(record: Mapping[str, Any], capability: str) -> description.ProtocolDescription:
     """The adapter protocol description that serves ``capability`` for ``record``.
 
