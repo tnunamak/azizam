@@ -1,0 +1,152 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { ApiError, type Service } from "@/lib/api";
+import { modesApi, type EngineModes, type RunningMode } from "@/lib/engine-modes";
+import { Modes } from "./modes";
+
+const viewer = vi.hoisted(() => ({ admin: true, role: "owner" }));
+vi.mock("@/components/shell/session", () => ({ useViewer: () => viewer }));
+const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
+vi.mock("@/lib/toast", () => ({ toast }));
+for (const method of ["hasPointerCapture", "setPointerCapture", "releasePointerCapture", "scrollIntoView"])
+  Object.defineProperty(HTMLElement.prototype, method, { configurable: true, value: () => false });
+
+const engine = (id: string, name: string, capabilities: string[], enabled = true) =>
+  ({ id, name, capabilities, enabled, config: {} }) as unknown as Service;
+const engines = [
+  engine("a", "Local chat", ["chat"]),
+  engine("b", "Voices", ["speech"]),
+  engine("c", "Old pictures", ["image"], false),
+];
+const names = new Map(engines.map((item) => [item.id, item.name]));
+const training = { id: "training", name: "Reserved for training", engines: ["a", "b"], reason: "Training a voice" };
+const started_at = Math.floor(Date.now() / 1000) - 600;
+const running = (over: Partial<RunningMode> = {}): RunningMode => ({
+  id: "training",
+  name: "Reserved for training",
+  sentence: "The owner has kept this out of use since 9:40 PM: Training a voice.",
+  started_at,
+  ends_at: null,
+  engines: [
+    { id: "a", state: "finishing", work: 2 },
+    { id: "b", state: "off", at: started_at },
+  ],
+  ...over,
+});
+const answer = (over: Partial<EngineModes> = {}): EngineModes => ({ modes: [training], running: null, revision: "r1", ...over });
+
+function mount(first: EngineModes | Error) {
+  const list = vi.spyOn(modesApi, "list");
+  if (first instanceof Error) list.mockRejectedValue(first);
+  else list.mockResolvedValue(first);
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })}>
+      <Modes engines={engines} engineName={(id) => names.get(id) ?? id} />
+    </QueryClientProvider>,
+  );
+  return list;
+}
+
+beforeEach(() => {
+  viewer.role = "owner";
+  // Radix Checkbox measures itself; jsdom has no ResizeObserver.
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+});
+afterEach(cleanup);
+
+it("turns a mode on with one press and then shows what each engine is doing", async () => {
+  const user = userEvent.setup();
+  mount(answer());
+  const start = vi.spyOn(modesApi, "start").mockResolvedValue(answer({ running: running() }));
+  await user.click(await screen.findByRole("button", { name: "Turn on Reserved for training" }));
+  expect(start).toHaveBeenCalledExactlyOnceWith("training");
+  const panel = await screen.findByRole("region", { name: "Reserved for training is on" });
+  const rows = within(within(panel).getByRole("list", { name: "Engines kept off" })).getAllByRole("listitem");
+  expect(rows[0]).toHaveTextContent("Local chatFinishing 2 requests");
+  expect(rows[1]).toHaveTextContent(/VoicesOff since \d+:\d\d (AM|PM)/);
+  expect(panel).toHaveTextContent("Training a voice.");
+  expect(screen.queryByRole("button", { name: "Turn on Reserved for training" })).toBeNull();
+});
+
+it("goes back to normal with one press", async () => {
+  const user = userEvent.setup();
+  mount(answer({ running: running() }));
+  const normal = vi.spyOn(modesApi, "normal").mockResolvedValue(answer());
+  await user.click(await screen.findByRole("button", { name: "Back to normal" }));
+  expect(normal).toHaveBeenCalledOnce();
+  await waitFor(() => expect(screen.queryByText("Reserved for training is on")).toBeNull());
+  expect(screen.getByRole("button", { name: "Turn on Reserved for training" })).toBeEnabled();
+});
+
+it("keeps the mode on the page and says so when going back fails", async () => {
+  const user = userEvent.setup();
+  mount(answer({ running: running() }));
+  vi.spyOn(modesApi, "normal").mockRejectedValue(new ApiError("unexpected_response", "POST /x failed (502)", 502));
+  await user.click(await screen.findByRole("button", { name: "Back to normal" }));
+  await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Could not go back to normal", { description: "The mode is still on. Try again." }));
+  expect(screen.getByText("Reserved for training is on")).toBeVisible();
+});
+
+it.each([
+  [{ id: "a", state: "not_managed" }, "Gets no new work", "Azizam cannot stop this engine"],
+  [{ id: "a", state: "still_running", why: "It did not answer." }, "Did not stop", "It did not answer."],
+  [{ id: "a", state: "running_again" }, "Running again", "Something outside Azizam started it."],
+  [{ id: "a", state: "already_off" }, "Was already off", ""],
+  [{ id: "gone", state: "missing" }, "No longer set up", ""],
+])("says plainly what the owner must know: %o", async (row, word, note) => {
+  mount(answer({ running: running({ engines: [row] }) }));
+  const item = within(await screen.findByRole("list", { name: "Engines kept off" })).getByRole("listitem");
+  expect(item).toHaveTextContent(word);
+  if (note) expect(item).toHaveTextContent(note);
+});
+
+it("reminds the owner after the planned end, and does not end the mode", async () => {
+  mount(answer({ running: running({ ends_at: started_at + 60 }) }));
+  expect(await screen.findByText(/You planned to end this at .* It stays on until you go back to normal\./)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Back to normal" })).toBeEnabled();
+});
+
+it("makes a mode from a list of engines, without typing an engine's name", async () => {
+  const user = userEvent.setup();
+  mount(answer({ modes: [] }));
+  const create = vi.spyOn(modesApi, "create").mockResolvedValue(answer());
+  await user.click(await screen.findByRole("button", { name: "Make a mode" }));
+  const dialog = await screen.findByRole("dialog");
+  const save = within(dialog).getByRole("button", { name: "Save mode" });
+  await user.type(within(dialog).getByLabelText("Name"), " Quiet night ");
+  expect(save).toBeDisabled();
+  expect(within(dialog).getByText("Images · Already off", { exact: false })).toBeVisible();
+  await user.click(within(dialog).getByRole("checkbox", { name: /Voices/ }));
+  await user.click(save);
+  expect(create).toHaveBeenCalledExactlyOnceWith({ name: "Quiet night", reason: "", engines: ["b"] });
+  expect(await screen.findByRole("button", { name: "Turn on Reserved for training" })).toBeVisible();
+});
+
+it("keeps the owner's changes when the settings changed meanwhile", async () => {
+  const user = userEvent.setup();
+  const list = mount(answer());
+  const update = vi.spyOn(modesApi, "update")
+    .mockRejectedValueOnce(new ApiError("settings_conflict", "Settings changed elsewhere", 412))
+    .mockResolvedValueOnce(answer({ revision: "r3" }));
+  await user.click(await screen.findByRole("button", { name: "Actions for Reserved for training" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Edit mode" }));
+  const dialog = await screen.findByRole("dialog");
+  await user.type(within(dialog).getByLabelText("Reason"), " tonight");
+  list.mockResolvedValue(answer({ revision: "r2" }));
+  await user.click(within(dialog).getByRole("button", { name: "Save mode" }));
+  expect(await within(dialog).findByRole("alert")).toHaveTextContent("Your changes are still here");
+  expect(within(dialog).getByLabelText("Reason")).toHaveValue("Training a voice tonight");
+  await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+  await user.click(within(dialog).getByRole("button", { name: "Save mode" }));
+  await waitFor(() => expect(update).toHaveBeenLastCalledWith("training", expect.objectContaining({ reason: "Training a voice tonight" }), "r2"));
+});
+
+it("shows an admin the running mode, without buttons that only the owner may use", async () => {
+  viewer.role = "admin";
+  mount(answer({ running: running() }));
+  expect(await screen.findByText("Reserved for training is on")).toBeVisible();
+  for (const name of ["Back to normal", "Make a mode", "Set an end time", "Actions for Reserved for training"])
+    expect(screen.queryByRole("button", { name })).toBeNull();
+});

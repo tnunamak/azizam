@@ -96,6 +96,7 @@ const remedyCases = [
   ["health_unknown", "error", "status could not be checked"],
   ["unavailable_disabled", "setup", "enable this capability"],
   ["unavailable_unconfigured", "setup", "finish setup"],
+  ["unavailable_held", "error", "when it will return"],
   ["configured", "setup", "Set up but not started"],
   ["policy_denied", "setup", "changing access"],
   ["model_not_deployed", "setup", "not installed"],

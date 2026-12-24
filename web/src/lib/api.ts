@@ -698,6 +698,7 @@ export interface CurrentHealthService {
     | "degraded"
     | "down"
     | "standby_stopped"
+    | "kept_off"
     | "disabled"
     | "unavailable"
     | string;

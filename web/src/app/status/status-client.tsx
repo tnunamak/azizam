@@ -54,6 +54,8 @@ import {
   StatusLine,
   type CalloutSeverity,
 } from "@/components/product/status-ui";
+import { RunningModePanel } from "@/components/product/running-mode";
+import { useEngineModes } from "@/lib/engine-modes";
 import {
   healthHistory,
   healthStory,
@@ -301,7 +303,7 @@ function engineStateKey(engine: EngineView): CapabilityStateKey {
   if (engine.state === "Busy" || engine.state === "Starting") return "busy";
   if (engine.state === "Degraded") return "degraded";
   if (engine.state === "Unavailable") return "down";
-  if (engine.state === "Disabled") return "off";
+  if (engine.state === "Disabled" || engine.state === "Out of use") return "off";
   return "unknown";
 }
 
@@ -341,6 +343,7 @@ function connectionFailure(engine: EngineView): "timeout" | "refused" | null {
 function engineStateWord(engine: EngineView): { word: string; tone: StateTone } {
   if (engineIsIdle(engine))
     return { word: "Idle, starts when needed", tone: "off" };
+  if (engine.state === "Out of use") return { word: "Out of use", tone: "off" };
   const state = stateWordFor(engineStateKey(engine));
   const failure = connectionFailure(engine);
   if (failure === "timeout") return { ...state, word: "Did not answer in time" };
@@ -1125,6 +1128,9 @@ export function StatusClient() {
     },
   });
   const providers = useOptionalProviderStatus();
+  // Extra, like the registry callout: a failed read shows nothing here.
+  const { data: modesData } = useEngineModes();
+  const runningMode = modesData?.running ?? null;
   const activity = useActivitySample(true);
   const model = useCapabilityViews(true);
   const records = activity.isPending || activity.isError ? [] : (activity.data ?? []);
@@ -1448,6 +1454,7 @@ export function StatusClient() {
       (engine) => !engineIsIdle(engine) && engineStateKey(engine) === key,
     ).length;
   const idleCount = others.filter(engineIsIdle).length;
+  const keptOffCount = others.filter((engine) => engine.state === "Out of use").length;
   const providerList = providers.state === "ready" ? providers.providers : [];
   const providersDown = providerList.filter(
     (provider) => providerState(provider) === "down",
@@ -1468,9 +1475,10 @@ export function StatusClient() {
         ["degraded", "degraded"],
         ["down", "down"],
         ["unknown", "not checked"],
-        ["off", "turned off"],
       ] as Array<[CapabilityStateKey, string]>
     ).map(([key, words]) => [count(key), words] as const),
+    [keptOffCount, "out of use"] as const,
+    [count("off") - keptOffCount, "turned off"] as const,
   ].filter(([n]) => n > 0);
   const summaryLines: Array<[string, string]> = [
     ...(engineParts.length
@@ -1615,6 +1623,19 @@ export function StatusClient() {
                 error={registryError}
                 onRetry={() => void refetchRegistry()}
                 retrying={registryIsFetching}
+              />
+            ) : null}
+            {runningMode ? (
+              <RunningModePanel
+                running={runningMode}
+                engineName={(id) =>
+                  engines.find((engine) => engine.service.id === id)?.name ?? id
+                }
+                actions={
+                  <Button size="sm" variant="outline" asChild>
+                    <Link prefetch={false} href="/engines/">Open Engines</Link>
+                  </Button>
+                }
               />
             ) : null}
             {problems.length ? (
