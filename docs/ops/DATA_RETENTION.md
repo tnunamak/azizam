@@ -96,8 +96,13 @@ both copies.
 
 Only for the workflows in `registry/output_spill_policy.yml`, with exactly the
 reviewed binding and graph template, the folder also gets the gateway's marker.
-What is left in a marked folder is removed when both the marker and the file
-are older than seven days (override with `AZIZAM_MEDIA_SPILL_DAYS`). Startup
+When both the marker and a file in a marked folder are older than seven days
+(override with `AZIZAM_MEDIA_SPILL_DAYS`), the clean-up asks the Library again
+and removes the file only with the proof above. A file without that proof
+stays, also when the Library cannot be read. It can still hold the prompt that
+the engine embedded, even after a "forget" request or after the result was
+deleted from the Library. When the number changes, the gateway log says how
+many files past their grace stay in this namespace, and their size. Startup
 and hourly maintenance only sweep this private namespace, never a live job's
 lock, a symlink, a shared directory, a file in an unmarked folder, or an asset
 the gateway serves directly; an unmarked folder goes only when it is empty and

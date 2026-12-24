@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Mapping, Sequence
-from contextlib import contextmanager, suppress
+from collections.abc import Callable, Mapping, Sequence
+from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import dataclass
 import fcntl
+from functools import partial
 import hashlib
 from itertools import islice
 import logging
@@ -253,7 +254,15 @@ def _owned_file(entry: os.stat_result) -> bool:
     return stat.S_ISREG(entry.st_mode) and entry.st_uid == os.geteuid() and entry.st_nlink == 1
 
 
-def _prune_spill(spill: int, *, cutoff: float, max_remove: int) -> tuple[int, bool]:
+def _old_files(folder: int, cutoff: float) -> tuple[int, int]:
+    """How many files past their grace lie in this folder, and their bytes."""
+    with os.scandir(folder) as entries:
+        found = [entry.stat(follow_symlinks=False) for entry in islice(entries, 64) if entry.name != _SPILL_MARKER]
+    sizes = [file.st_size for file in found if stat.S_ISREG(file.st_mode) and file.st_mtime < cutoff]
+    return len(sizes), sum(sizes)
+
+
+def _prune_spill(spill: int, *, cutoff: float, max_remove: int, release: Callable[[str, int, os.stat_result], bool]) -> tuple[int, bool]:
     _require_private(spill)
     marker = os.open(_SPILL_MARKER, _FILE_FLAGS, dir_fd=spill)
     removed = 0
@@ -276,8 +285,7 @@ def _prune_spill(spill: int, *, cutoff: float, max_remove: int) -> tuple[int, bo
                         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                         before = os.fstat(fd)
                         if _owned_file(before) and before.st_mtime < cutoff and _same_entry(spill, entry.name, before):
-                            os.unlink(entry.name, dir_fd=spill)
-                            removed += 1
+                            removed += release(entry.name, fd, before)
                     finally:
                         os.close(fd)
                 except OSError:
@@ -293,9 +301,17 @@ def _prune_spill(spill: int, *, cutoff: float, max_remove: int) -> tuple[int, bo
 
 
 class OutputSpillSweep:
-    """Resume a bounded namespace scan so recent or unsafe entries cannot starve later ones."""
+    """Resume a bounded namespace scan so recent or unsafe entries cannot starve later ones.
+
+    A file past its grace goes only with the proof of ``release_copies``: the Library holds it whole. ``kept`` is the number
+    and the bytes of the files past their grace that the last complete scan left in the engine's folder."""
 
     def __init__(self) -> None:
+        self.kept = (0, 0)
+        self._left = (0, 0)
+        # A file that stays is read once, not at every pass: its digest without the embedded prompt, by the file's identity.
+        self._digests: dict[tuple[int, ...], str | None] = {}
+        self._seen: dict[tuple[int, ...], str | None] = {}
         self._lock = Lock()
         self._identity: tuple[int, int] | None = None
         self._entries: Any = None
@@ -305,8 +321,30 @@ class OutputSpillSweep:
             self._entries.close()
         self._entries = None
         self._identity = None
+        self._left = (0, 0)
+        self._seen = {}
 
-    def prune(self, root: Path, *, now: float | None = None, max_remove: int = 256, max_scan: int = 1024) -> int:
+    def _count(self, folder: int, cutoff: float) -> None:
+        files, size = _old_files(folder, cutoff)
+        self._left = (self._left[0] + files, self._left[1] + size)
+
+    def _release(self, root: Path, nonce: str, library: Callable[[str], Path | None], lock: ContextManager[Any],
+                 name: str, fd: int, found: os.stat_result) -> bool:
+        """Remove this old file if the Library holds it. A Library that cannot be read proves nothing."""
+        def copy() -> EngineCopy:
+            with open(fd, "rb", closefd=False) as file:
+                file.seek(0)
+                return EngineCopy(root, {"filename": name, "subfolder": f"{_ENGINE_DIR}/{nonce}", "type": "output"}, file.read())
+
+        key = (found.st_dev, found.st_ino, found.st_size, found.st_mtime_ns, found.st_ctime_ns)
+        digest = self._digests[key] if key in self._digests else library_digest(copy())
+        self._seen[key] = digest
+        held = library(digest) if digest is not None else None
+        return held is not None and release_copies([copy()], {digest: held}, lock=lock) == 1
+
+    def prune(self, root: Path, *, library: Callable[[str], Path | None] = lambda digest: None,
+              lock: ContextManager[Any] = nullcontext(), now: float | None = None, max_remove: int = 256, max_scan: int = 1024) -> int:
+        """Remove old files that the Library holds; ``library`` gives the Library's file for a digest, else None."""
         cutoff = (time.time() if now is None else now) - positive_int_env("AZIZAM_MEDIA_SPILL_DAYS", 7) * 86400
         removed = 0
         with self._lock:
@@ -323,14 +361,17 @@ class OutputSpillSweep:
                             break
                         entry = next(self._entries, None)
                         if entry is None:
+                            self.kept, self._digests = self._left, self._seen
                             self._reset()
                             break
                         if not _NONCE.fullmatch(entry.name):
                             continue
                         try:
                             with _dir(entry.name, parent=ns) as spill:
-                                count, empty = _prune_spill(spill, cutoff=cutoff, max_remove=max_remove - removed)
+                                count, empty = _prune_spill(spill, cutoff=cutoff, max_remove=max_remove - removed,
+                                                            release=partial(self._release, root, entry.name, library, lock))
                                 removed += count
+                                self._count(spill, cutoff)
                                 if empty:
                                     try:
                                         os.rmdir(entry.name, dir_fd=ns)
@@ -338,6 +379,8 @@ class OutputSpillSweep:
                                         pass
                         except FileNotFoundError:  # no marker: a round's own folder, which goes only when it is empty
                             with suppress(OSError):
+                                with _dir(entry.name, parent=ns) as folder:
+                                    self._count(folder, cutoff)
                                 if os.stat(entry.name, dir_fd=ns, follow_symlinks=False).st_mtime < cutoff:
                                     os.rmdir(entry.name, dir_fd=ns)
                         except OSError:
@@ -379,6 +422,15 @@ class EngineCopy:
     content: bytes
 
 
+def library_digest(copy: EngineCopy) -> str | None:
+    """The digest the Library would store this file under: its bytes without the embedded prompt. None if it cannot be read."""
+    try:
+        clean = media_metadata.strip_metadata(copy.content, Path(copy.entry["filename"]).suffix)
+    except media_metadata.MediaMetadataError:
+        return None
+    return hashlib.sha256(clean).hexdigest()
+
+
 def release_copies(copies: Sequence[EngineCopy], stored: Mapping[str, Path], *, lock: ContextManager[Any]) -> int:
     """Remove the engine's copy of each file that the Library holds whole. ``stored``: the run's Library files by digest.
 
@@ -391,11 +443,7 @@ def release_copies(copies: Sequence[EngineCopy], stored: Mapping[str, Path], *, 
         folder, name = copy.entry.get("subfolder"), copy.entry.get("filename")
         if not isinstance(folder, str) or not _name(name) or named[folder, name] != 1:
             continue
-        try:
-            clean = media_metadata.strip_metadata(copy.content, Path(name).suffix)
-        except media_metadata.MediaMetadataError:
-            continue
-        digest = hashlib.sha256(clean).hexdigest()
+        digest = library_digest(copy)
         if digest in stored:
             with lock:
                 removed += remove_copied_output(

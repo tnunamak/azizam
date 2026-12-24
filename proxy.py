@@ -9396,7 +9396,7 @@ async def _graph_run_round(
         return _round_failure_response(failed, adapter, graph), []
     finally:
         if spill is not None:
-            spill.close()  # The sweep removes what is left of the engine's files after its grace, counted from now.
+            spill.close()  # The sweep's grace is counted from now; then it removes what the Library holds.
         if lease is not None:
             lease.finish(succeeded)
         await _finalize_probe()
@@ -31900,7 +31900,7 @@ class _PreparedAudioGeneration:
         descriptor, digest, size = self.spill_result
         with prompt_metadata_migration.CACHE_MUTATION_LOCK:
             # One result may be stored as several files. Which one holds the song is not recorded, so only a result
-            # stored as exactly one file releases the engine's copy; the sweep removes the others after its grace.
+            # stored as exactly one file releases the engine's copy; the sweep may prove the others later.
             stored = [parsed for asset in self.assets if (parsed := _parse_asset_id(str(asset.get("asset_id") or "")))]
             if len(self.assets) != 1 or len(stored) != 1:
                 return
@@ -33861,6 +33861,12 @@ def _managed_spill_root(adapter: Any, *, endpoint: str, capability: str = _AUDIO
 _OUTPUT_SPILL_SWEEP = generated_media_retention.OutputSpillSweep()
 
 
+def _library_file(digest: str) -> Path | None:
+    """The Library's file with this digest, whatever its kind, else None."""
+    path = asset_cache_path(f"ast_{digest}")
+    return path if path is not None and path.is_file() else None
+
+
 async def _prune_media_staging(cache_dir: Path) -> None:
     try:
         removed = await asyncio.to_thread(generated_media_retention.prune_staging, cache_dir)
@@ -33875,9 +33881,15 @@ async def _prune_media_staging(cache_dir: Path) -> None:
         roots = {_managed_spill_root(_graph_adapter(capability), endpoint=_graph_service(capability).host, capability=capability)
                  for capability in (_AUDIO_GRAPH_CAPABILITY, _GRAPH_CAPABILITY)}
         for root in roots - {None}:
-            spills = await asyncio.to_thread(_OUTPUT_SPILL_SWEEP.prune, root)
+            before = _OUTPUT_SPILL_SWEEP.kept
+            spills = await asyncio.to_thread(
+                _OUTPUT_SPILL_SWEEP.prune, root, library=_library_file, lock=prompt_metadata_migration.CACHE_MUTATION_LOCK)
             if spills:
-                print(f"[proxy] reclaimed {spills} engine output files past their grace", flush=True)
+                print(f"[proxy] reclaimed {spills} engine output files past their grace that the Library holds", flush=True)
+            files, size = _OUTPUT_SPILL_SWEEP.kept
+            if (files, size) != before:
+                print(f"[proxy] kept {files} engine output files past their grace ({size / 1e6:.1f} MB): "
+                      "not proven to be in the Library", flush=True)
     except Exception as error:
         print(f"[proxy] engine output cleanup skipped: {type(error).__name__}", flush=True)
 

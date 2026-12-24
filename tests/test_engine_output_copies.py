@@ -148,7 +148,7 @@ def test_the_sweep_never_removes_a_result_nobody_released(saved: Saved):
     """A run that stopped between its steps leaves the file; no later clean-up may take it for scratch."""
     os.utime(saved.file, (0, 0))
     os.utime(saved.file.parent, (0, 0))
-    assert retention.OutputSpillSweep().prune(saved.root, now=saved.library.stat().st_mtime + YEAR) == 0
+    assert retention.OutputSpillSweep().prune(saved.root, library=saved.stored.get, now=saved.library.stat().st_mtime + YEAR) == 0
     assert saved.file.read_bytes() == saved.raw
 
 
@@ -160,6 +160,82 @@ def test_the_sweep_takes_the_empty_folder_of_an_old_round(tmp_path: Path):
     assert folder.exists()
     retention.OutputSpillSweep().prune(tmp_path, now=made + 8 * 86400)
     assert not folder.exists()
+
+
+# ------------------------------------------------------------------------------------------------ the clean-up after seven days
+
+
+@pytest.fixture
+def left(tmp_path: Path) -> Saved:
+    """A result of a built-in workflow that is still in the engine's marked folder when its grace ends."""
+    saved = Saved(tmp_path)
+    saved.file.unlink()
+    saved.file.parent.rmdir()
+    graph, spill = retention.tag_spill(saved.root, GRAPH, BINDING, output="picture")
+    spill.close()
+    saved.file = saved.root / f"{graph['9']['inputs']['filename_prefix']}_00001_.png"
+    saved.file.write_bytes(saved.raw)
+    return saved
+
+
+def clean_up(saved: Saved, library, sweep=None) -> tuple[int, tuple[int, int]]:
+    sweep = sweep or retention.OutputSpillSweep()
+    removed = sweep.prune(saved.root, library=library, now=time.time() + 8 * 86400)
+    return removed, sweep.kept
+
+
+def test_the_clean_up_removes_an_old_file_that_the_library_holds(left: Saved):
+    assert clean_up(left, left.stored.get) == (1, (0, 0))
+    assert not left.file.parent.exists() and left.library.exists()
+
+
+def unreadable(digest):
+    raise PermissionError("the Library cannot be read")
+
+
+@pytest.mark.parametrize("break_it, library", [
+    (not_stored, None), (library_file_gone, None), (library_file_cut_short, None), (library_file_empty, None),
+    (library_file_other_bytes, None), (lambda saved: None, unreadable)],
+    ids=["not held", "file gone", "cut short", "empty", "other bytes", "unreadable"])
+def test_the_clean_up_keeps_and_counts_an_old_file_without_the_proof(left: Saved, break_it, library):
+    break_it(left)
+    assert clean_up(left, library or left.stored.get) == (0, (1, len(left.raw)))
+    assert left.file.read_bytes() == left.raw
+
+
+def test_the_clean_up_without_a_library_removes_nothing(left: Saved):
+    assert retention.OutputSpillSweep().prune(left.root, now=time.time() + 8 * 86400) == 0
+    assert left.file.exists()
+
+
+def test_a_file_that_stayed_goes_when_the_library_has_it_later(left: Saved):
+    sweep = retention.OutputSpillSweep()
+    assert clean_up(left, {}.get, sweep) == (0, (1, len(left.raw)))
+    assert clean_up(left, left.stored.get, sweep) == (1, (0, 0))
+
+
+def test_the_count_includes_old_files_of_the_other_rounds(saved: Saved):
+    assert clean_up(saved, saved.stored.get) == (0, (1, len(saved.raw)))
+
+
+@pytest.mark.parametrize("held", [True, False])
+def test_the_gateways_clean_up_asks_the_library_and_says_what_stays(left: Saved, monkeypatch, capsys, held):
+    cache = left.library.parent / "library"
+    cache.mkdir(mode=0o700)
+    if held:
+        left.library.rename(cache / left.library.name)
+    monkeypatch.setattr(proxy, "IMAGE_CACHE_DIR", cache)
+    monkeypatch.setattr(proxy, "_OUTPUT_SPILL_SWEEP", retention.OutputSpillSweep())
+    monkeypatch.setattr(proxy, "_managed_spill_root", lambda adapter, *, endpoint, capability: left.root)
+    monkeypatch.setenv("AZIZAM_COMFY_SPILL_OUTPUT_ROOT", str(left.root))
+    for path in (left.file, left.file.with_name(".azizam-owner")):
+        os.utime(path, (0, 0))
+    for _ in range(2):
+        asyncio.run(proxy._prune_media_staging(cache))
+    said = [line for line in capsys.readouterr().out.splitlines() if "engine output files" in line]
+    assert left.file.exists() is not held
+    assert len(said) == 1, "the same count is not said again at every pass"
+    assert said[0].startswith("[proxy] reclaimed 1 " if held else "[proxy] kept 1 ")
 
 
 # ------------------------------------------------------------------------------------------------ the folder of one round
