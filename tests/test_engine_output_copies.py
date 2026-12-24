@@ -6,9 +6,12 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import io
 import json
+import math
 import os
 import subprocess
+import sys
 import time
 from contextlib import nullcontext
 from functools import lru_cache
@@ -18,7 +21,7 @@ from types import SimpleNamespace
 import pytest
 
 import proxy
-from gateway import generated_media_retention as retention, media_metadata
+from gateway import admin_store, generated_media_retention as retention, me_media, media_jobs, media_metadata
 from gateway.engine_protocol import jobs as protocol_jobs
 from tests.support.video_rig import World, drive, run as run_video, settled
 from tests.test_adapter_differential import _png
@@ -145,7 +148,7 @@ def test_a_folder_that_is_not_there_removes_nothing(saved: Saved, tmp_path: Path
 
 
 def test_the_sweep_never_removes_a_result_nobody_released(saved: Saved):
-    """A run that stopped between its steps leaves the file; no later clean-up may take it for scratch."""
+    """While nobody says that the run finished, not even an old file that the Library holds is touched."""
     os.utime(saved.file, (0, 0))
     os.utime(saved.file.parent, (0, 0))
     assert retention.OutputSpillSweep().prune(saved.root, library=saved.stored.get, now=saved.library.stat().st_mtime + YEAR) == 0
@@ -178,14 +181,23 @@ def left(tmp_path: Path) -> Saved:
     return saved
 
 
-def clean_up(saved: Saved, library, sweep=None) -> tuple[int, tuple[int, int]]:
+def clean_up(saved: Saved, library, sweep=None, **facts) -> tuple[int, tuple[int, int, int]]:
+    """One pass eight days later: how many files went, and (files, bytes, files with text) that stayed."""
     sweep = sweep or retention.OutputSpillSweep()
-    removed = sweep.prune(saved.root, library=library, now=time.time() + 8 * 86400)
-    return removed, sweep.kept
+    removed = sweep.prune(saved.root, library=library, now=time.time() + 8 * 86400, **facts)
+    return removed, tuple(sweep.kept)
+
+
+def without_text(saved: Saved) -> bytes:
+    return media_metadata.strip_metadata(saved.raw, saved.file.suffix)
+
+
+def names(saved: Saved) -> list[str]:
+    return sorted(file.name for file in saved.file.parent.iterdir() if file.name != ".azizam-owner")
 
 
 def test_the_clean_up_removes_an_old_file_that_the_library_holds(left: Saved):
-    assert clean_up(left, left.stored.get) == (1, (0, 0))
+    assert clean_up(left, left.stored.get) == (1, (0, 0, 0))
     assert not left.file.parent.exists() and left.library.exists()
 
 
@@ -197,10 +209,11 @@ def unreadable(digest):
     (not_stored, None), (library_file_gone, None), (library_file_cut_short, None), (library_file_empty, None),
     (library_file_other_bytes, None), (lambda saved: None, unreadable)],
     ids=["not held", "file gone", "cut short", "empty", "other bytes", "unreadable"])
-def test_the_clean_up_keeps_and_counts_an_old_file_without_the_proof(left: Saved, break_it, library):
+def test_an_old_file_without_the_proof_stays_and_only_loses_its_text(left: Saved, break_it, library):
     break_it(left)
-    assert clean_up(left, library or left.stored.get) == (0, (1, len(left.raw)))
-    assert left.file.read_bytes() == left.raw
+    clean = without_text(left)
+    assert clean_up(left, library or left.stored.get) == (0, (1, len(clean), 0))
+    assert left.file.read_bytes() == clean and b"red barn" not in clean
 
 
 def test_the_clean_up_without_a_library_removes_nothing(left: Saved):
@@ -210,32 +223,224 @@ def test_the_clean_up_without_a_library_removes_nothing(left: Saved):
 
 def test_a_file_that_stayed_goes_when_the_library_has_it_later(left: Saved):
     sweep = retention.OutputSpillSweep()
-    assert clean_up(left, {}.get, sweep) == (0, (1, len(left.raw)))
-    assert clean_up(left, left.stored.get, sweep) == (1, (0, 0))
+    assert clean_up(left, {}.get, sweep) == (0, (1, len(without_text(left)), 0))
+    assert clean_up(left, left.stored.get, sweep) == (1, (0, 0, 0))
 
 
-def test_the_count_includes_old_files_of_the_other_rounds(saved: Saved):
-    assert clean_up(saved, saved.stored.get) == (0, (1, len(saved.raw)))
+# ---- a result the person deleted
+
+
+def test_a_result_that_the_person_deleted_leaves_the_engines_folder(left: Saved):
+    assert clean_up(left, {}.get, deleted={left.digest: left.file.stat().st_mtime + 1}) == (1, (0, 0, 0))
+
+
+@pytest.mark.parametrize("deleted", [
+    lambda saved: {saved.digest: saved.file.stat().st_mtime - 1}, lambda saved: {"0" * 64: math.inf}],
+    ids=["the same result was made again later", "another result"])
+def test_a_deletion_that_does_not_name_this_file_keeps_it(left: Saved, deleted):
+    assert clean_up(left, {}.get, deleted=deleted(left))[0] == 0
+    assert left.file.read_bytes() == without_text(left)
+
+
+def test_a_deletion_after_the_text_went_still_takes_the_file(left: Saved):
+    made = left.file.stat().st_mtime
+    sweep = retention.OutputSpillSweep()
+    assert clean_up(left, {}.get, sweep)[0] == 0
+    assert clean_up(left, {}.get, sweep, deleted={left.digest: made + 1})[0] == 1
+
+
+def test_only_a_deletion_that_removed_the_file_counts(tmp_path: Path):
+    path = tmp_path / "admin.db"
+    admin_store.init_db(path)
+    for digest, gone, when in (("a" * 64, True, 10), ("a" * 64, True, 20), ("b" * 64, False, 10)):
+        admin_store.record_audit("media.asset.delete", target_kind="media_asset", target_id=f"img_{digest}",
+                                 metadata={"physical_removed": gone}, now=when, path=path)
+    assert me_media.deleted_files(path) == {"a" * 64: 20.0}
+
+
+# ---- every other file: the picture stays, its text goes
+
+
+def picture_of(kind: str) -> bytes:
+    from PIL import Image
+
+    out, exif = io.BytesIO(), Image.Exif()
+    exif[0x010E] = "a red barn"
+    Image.radial_gradient("L").convert("RGB").save(out, format=kind, exif=exif)
+    return out.getvalue()
+
+
+def seen(content: bytes) -> bytes:
+    """What a person sees and hears: the decoded pixels, or every decoded frame and sample."""
+    from PIL import Image
+
+    if media_metadata.sniff_metadata_type(content) != "bmff":
+        return Image.open(io.BytesIO(content)).convert("RGB").tobytes()
+    return subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-i", "pipe:0", "-map", "0", "-f", "streamhash", "pipe:1"],
+                          input=content, capture_output=True, check=True).stdout
+
+
+def old_file(saved: Saved, raw: bytes, suffix: str) -> None:
+    """Put this file in the finished round's own folder, in the place of the picture."""
+    saved.file.unlink()
+    saved.raw, saved.file = raw, saved.file.with_suffix(suffix)
+    saved.file.write_bytes(raw)
+
+
+@pytest.mark.parametrize("make, suffix", [
+    (picture, ".png"), (lambda: picture_of("JPEG"), ".jpg"), (lambda: picture_of("WEBP"), ".webp"),
+    (lambda: clip_with_sound(), ".mp4")], ids=["png", "jpeg", "webp", "mp4"])
+def test_the_text_goes_and_the_picture_does_not_change(saved: Saved, make, suffix):
+    old_file(saved, make(), suffix)
+    made = saved.file.stat().st_mtime_ns
+    assert b"a red barn" in saved.raw
+    sweep = retention.OutputSpillSweep()
+    assert clean_up(saved, {}.get, sweep, finished_before=math.inf)[0] == 0
+    clean = saved.file.read_bytes()
+    assert b"red barn" not in clean and seen(clean) == seen(saved.raw)
+    assert (sweep.cleaned, sweep.kept) == (1, (1, len(clean), 0))
+    after = retention._identity(saved.file.stat())
+    assert saved.file.stat().st_mtime_ns == made and names(saved) == [saved.file.name]
+    for again in (sweep, retention.OutputSpillSweep()):     # the same gateway, and one that started again
+        assert clean_up(saved, {}.get, again, finished_before=math.inf) == (0, (1, len(clean), 0))
+        assert again.cleaned == 0 and retention._identity(saved.file.stat()) == after
+
+
+def test_a_file_of_a_run_that_may_not_have_finished_is_only_counted(saved: Saved):
+    made = saved.file.stat().st_mtime
+    for facts in ({}, {"finished_before": made - 1}):
+        assert clean_up(saved, saved.stored.get, **facts) == (0, (1, len(saved.raw), 1))
+        assert saved.file.read_bytes() == saved.raw
+    assert clean_up(saved, saved.stored.get, finished_before=made + 1) == (1, (0, 0, 0))
+
+
+def test_a_recent_file_is_not_touched(saved: Saved):
+    retention.OutputSpillSweep().prune(saved.root, library=saved.stored.get, finished_before=math.inf, now=time.time() + 6 * 86400)
+    assert saved.file.read_bytes() == saved.raw
+
+
+def no_strip(rig, saved):
+    def broken(*args, **kwargs):
+        raise media_metadata.MediaMetadataError("the text cannot be removed")
+    rig.setattr(media_metadata, "strip_metadata", broken)
+
+
+def another_picture(rig, saved):
+    other = media_metadata.strip_metadata(picture_of("PNG"), ".png")
+    rig.setattr(media_metadata, "strip_metadata", lambda *args, **kwargs: other)
+
+
+def cut_short(rig, saved):
+    whole = without_text(saved)
+    rig.setattr(media_metadata, "strip_metadata", lambda *args, **kwargs: whole[:-20])
+
+
+def full_disk(rig, saved): rig.setattr(retention.os, "fsync", refuse)
+def replace_refused(rig, saved): rig.setattr(retention.os, "replace", refuse)
+def unknown_kind(rig, saved): old_file(saved, b"notes about a red barn", ".txt")
+def unsupported_kind(rig, saved): old_file(saved, b"II*\x00 a red barn", ".tiff")
+def second_name(rig, saved): engine_file_has_a_second_name(saved)
+
+
+def changed_meanwhile(rig, saved):
+    """The file gets other bytes after it was read and before it would be replaced."""
+    measure = media_metadata.media_shape
+
+    def measure_and_write(content):
+        saved.raw = picture() + b"new"
+        saved.file.write_bytes(saved.raw)
+        return measure(content)
+    rig.setattr(media_metadata, "media_shape", measure_and_write)
+
+
+@pytest.mark.parametrize("break_it", [
+    no_strip, another_picture, cut_short, full_disk, replace_refused, unknown_kind, unsupported_kind, second_name, changed_meanwhile])
+def test_a_file_whose_text_cannot_be_removed_stays_as_it_is_and_is_counted_apart(saved: Saved, monkeypatch, break_it):
+    break_it(monkeypatch, saved)
+    sweep = retention.OutputSpillSweep()
+    assert clean_up(saved, {}.get, sweep, finished_before=math.inf) == (0, (1, len(saved.raw), 1))
+    assert saved.file.read_bytes() == saved.raw and names(saved) == [saved.file.name] and sweep.cleaned == 0
+
+
+def test_a_link_is_not_followed(saved: Saved, tmp_path: Path):
+    elsewhere = tmp_path / "elsewhere.png"
+    saved.file.rename(elsewhere)
+    saved.file.symlink_to(elsewhere)
+    assert clean_up(saved, {}.get, finished_before=math.inf) == (0, (0, 0, 0))
+    assert saved.file.is_symlink() and elsewhere.read_bytes() == saved.raw
+
+
+def test_a_crash_before_the_replace_leaves_the_original_and_the_next_pass_tidies_up(saved: Saved):
+    crash = ("import math, os, sys, time; from pathlib import Path; from gateway import generated_media_retention as retention\n"
+             "retention.os.replace = lambda *args, **kwargs: os._exit(9)\n"
+             "retention.OutputSpillSweep().prune(Path(sys.argv[1]), finished_before=math.inf, now=time.time() + 8 * 86400)")
+    ended = subprocess.run([sys.executable, "-c", crash, str(saved.root)], cwd=Path(__file__).parents[1], check=False)
+    assert ended.returncode == 9
+    assert saved.file.read_bytes() == saved.raw and len(names(saved)) == 2
+    clean = without_text(saved)
+    assert clean_up(saved, {}.get, finished_before=math.inf) == (0, (1, len(clean), 0))
+    assert names(saved) == [saved.file.name] and saved.file.read_bytes() == clean
+
+
+# ---- the gateway's own pass
+
+
+@pytest.fixture
+def pass_of_the_gateway(tmp_path: Path, monkeypatch):
+    """Run the gateway's pass on this result, with its real job and deletion records in empty databases."""
+    monkeypatch.setattr(proxy, "ADMIN_DB_PATH", tmp_path / "admin.db")
+    monkeypatch.setattr(media_jobs, "DB_PATH", tmp_path / "jobs.db")
+    admin_store.init_db(proxy.ADMIN_DB_PATH)
+    media_jobs.init_db(media_jobs.DB_PATH)
+    cache = tmp_path / "library"
+    cache.mkdir(mode=0o700)
+    monkeypatch.setattr(proxy, "IMAGE_CACHE_DIR", cache)
+    monkeypatch.setattr(proxy, "_OUTPUT_SPILL_SWEEP", retention.OutputSpillSweep())
+
+    def run(saved: Saved) -> None:
+        monkeypatch.setattr(proxy, "_managed_spill_root", lambda adapter, *, endpoint, capability: saved.root)
+        monkeypatch.setenv("AZIZAM_COMFY_SPILL_OUTPUT_ROOT", str(saved.root))
+        for path in saved.file.parent.iterdir():
+            os.utime(path, (1000, 1000))
+        for _ in range(2):
+            asyncio.run(proxy._prune_media_staging(cache))
+    return run
 
 
 @pytest.mark.parametrize("held", [True, False])
-def test_the_gateways_clean_up_asks_the_library_and_says_what_stays(left: Saved, monkeypatch, capsys, held):
-    cache = left.library.parent / "library"
-    cache.mkdir(mode=0o700)
+def test_the_gateways_clean_up_asks_the_library_and_says_what_stays(left: Saved, pass_of_the_gateway, capsys, held):
     if held:
-        left.library.rename(cache / left.library.name)
-    monkeypatch.setattr(proxy, "IMAGE_CACHE_DIR", cache)
-    monkeypatch.setattr(proxy, "_OUTPUT_SPILL_SWEEP", retention.OutputSpillSweep())
-    monkeypatch.setattr(proxy, "_managed_spill_root", lambda adapter, *, endpoint, capability: left.root)
-    monkeypatch.setenv("AZIZAM_COMFY_SPILL_OUTPUT_ROOT", str(left.root))
-    for path in (left.file, left.file.with_name(".azizam-owner")):
-        os.utime(path, (0, 0))
-    for _ in range(2):
-        asyncio.run(proxy._prune_media_staging(cache))
-    said = [line for line in capsys.readouterr().out.splitlines() if "engine output files" in line]
+        left.library.rename(proxy.IMAGE_CACHE_DIR / left.library.name)
+    pass_of_the_gateway(left)
+    said = [line for line in capsys.readouterr().out.splitlines() if "engine output" in line]
     assert left.file.exists() is not held
-    assert len(said) == 1, "the same count is not said again at every pass"
-    assert said[0].startswith("[proxy] reclaimed 1 " if held else "[proxy] kept 1 ")
+    starts = ["[proxy] reclaimed 1 "] if held else ["[proxy] took the embedded text out of 1 ", "[proxy] kept 1 "]
+    assert len(said) == len(starts), "the same count is not said again at every pass"
+    assert all(line.startswith(start) for line, start in zip(said, starts))
+    assert held or said[-1].endswith("0 of them can still hold embedded text")
+
+
+def test_the_gateways_clean_up_takes_a_result_the_person_deleted(left: Saved, pass_of_the_gateway):
+    admin_store.record_audit("media.asset.delete", target_kind="media_asset", target_id=f"img_{left.digest}",
+                             metadata={"physical_removed": True, "job_id": None}, path=proxy.ADMIN_DB_PATH)
+    pass_of_the_gateway(left)
+    assert not left.file.exists()
+
+
+@pytest.mark.parametrize("status, created, touched", [
+    ("running", 900, False), ("queued", 900, False), ("running", 1100, True), ("succeeded", 900, True), ("failed", 900, True)])
+def test_the_gateway_leaves_a_file_that_an_unfinished_job_may_still_need(saved: Saved, pass_of_the_gateway, status, created, touched):
+    media_jobs.create(media_jobs.MediaJob(job_id="job_1", intent="video.generate", status=status, created_at=created),
+                      path=media_jobs.DB_PATH)
+    pass_of_the_gateway(saved)
+    assert (saved.file.read_bytes() == without_text(saved)) is touched
+    assert touched or saved.file.read_bytes() == saved.raw
+
+
+def test_unreadable_job_records_stop_the_whole_pass(left: Saved, pass_of_the_gateway, monkeypatch, capsys):
+    monkeypatch.setattr(media_jobs, "unfinished", refuse)
+    pass_of_the_gateway(left)
+    assert left.file.read_bytes() == left.raw and "engine output cleanup skipped: OSError" in capsys.readouterr().out
 
 
 # ------------------------------------------------------------------------------------------------ the folder of one round

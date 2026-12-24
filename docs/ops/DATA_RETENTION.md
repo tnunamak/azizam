@@ -94,21 +94,46 @@ A workflow whose result includes a value (not only files), or whose output name
 is not written out in its graph, runs in the engine's usual folder and keeps
 both copies.
 
-Only for the workflows in `registry/output_spill_policy.yml`, with exactly the
-reviewed binding and graph template, the folder also gets the gateway's marker.
-When both the marker and a file in a marked folder are older than seven days
-(override with `AZIZAM_MEDIA_SPILL_DAYS`), the clean-up asks the Library again
-and removes the file only with the proof above. A file without that proof
-stays, also when the Library cannot be read. It can still hold the prompt that
-the engine embedded, even after a "forget" request or after the result was
-deleted from the Library. When the number changes, the gateway log says how
-many files past their grace stay in this namespace, and their size. Startup
-and hourly maintenance only sweep this private namespace, never a live job's
-lock, a symlink, a shared directory, a file in an unmarked folder, or an asset
-the gateway serves directly; an unmarked folder goes only when it is empty and
-as old. Each pass visits at most 1,024 job directories and removes at most 256
-output files, resuming the scan on the next pass. Disable the mapping to stop
-all of this and leave future backend outputs in their original locations.
+A file that stayed gets a second look when it is older than seven days
+(override with `AZIZAM_MEDIA_SPILL_DAYS`) and its run has finished. The
+hourly clean-up then does one of three things:
+
+1. The Library holds the result, with the proof above: the file goes.
+2. A person deleted this result from the Library after the file was made: the
+   file goes. The record is the audit row `media.asset.delete` with
+   `physical_removed`. Its asset ID is the checksum of the file without its
+   embedded text, so it names a file only when the Library stored the result
+   in the engine's own form. For a result that was converted, cut out or
+   silenced there is no such record, and rule 3 applies.
+3. Everything else: the picture, video or song stays, and the text the engine
+   embedded in it (prompt, workflow, tags) is taken out. The clean copy is
+   written beside the file, flushed, read back and compared (size in pixels
+   and frames, or streams and their number of packets), and then replaces the
+   file in one step. The file time does not change. A file that changed since
+   it was read, a link, a file with a second name, a kind of file whose text
+   cannot be removed and a failed removal all leave the file as it is. An
+   unfinished clean copy that a crash left goes at the next pass.
+
+How the clean-up knows that a run has finished:
+
+- The workflows in `registry/output_spill_policy.yml`, with exactly the
+  reviewed binding and graph template, get a folder with the gateway's marker.
+  The run holds a lock on the marker until it ends. The marker must also be
+  older than the grace. In these folders only the output names are touched.
+- Every other folder has no marker. A file in it counts as finished only when
+  it is older than every queued or running job: a job is recorded before its
+  engine starts, also across a restart. A request without a job cannot
+  outlive the gateway process, and it waits for hours at most, not days. One
+  job that never ends stops the clean-up for all later files in these folders.
+
+If the job or deletion records cannot be read, the pass does not run. When the
+numbers change, the gateway log says how many files past their grace stay,
+their size, and how many of them can still hold embedded text. The clean-up
+only enters this private namespace, never follows a link, and never touches a
+shared directory or an asset the gateway serves directly. A folder goes when
+it is empty. Each pass visits at most 1,024 job directories and changes at
+most 256 files, resuming the scan on the next pass. Disable the mapping to
+stop all of this and leave future backend outputs in their original locations.
 
 Raw and minute metrics still expire only after the documented coverage.
 New databases use incremental vacuum; daily maintenance after pruning

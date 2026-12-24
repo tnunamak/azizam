@@ -1,5 +1,6 @@
 # The engine's copy of a result goes as soon as the Library has it, for every workflow. The sweep looks again
-# at the results below after its grace; a file that the Library does not hold stays.
+# at the results below after its grace; a file that the Library does not hold stays,
+# without the text the engine embedded in it.
 # Only these reviewed bindings and uncompiled graph templates may put an
 # output in the gateway's disposable scratch namespace. The definition digest
 # also binds the workflow ID; an edited template or binding needs new review.

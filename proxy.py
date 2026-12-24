@@ -33867,6 +33867,14 @@ def _library_file(digest: str) -> Path | None:
     return path if path is not None and path.is_file() else None
 
 
+def _sweep_engine_outputs(root: Path) -> int:
+    """One pass over the engine's old result files. If the jobs or the deletions cannot be read, the pass does not run."""
+    unfinished = [job.get("created_at") or 0 for job in media_jobs.unfinished(path=media_jobs.DB_PATH)]
+    return _OUTPUT_SPILL_SWEEP.prune(
+        root, library=_library_file, deleted=me_media.deleted_files(ADMIN_DB_PATH),
+        finished_before=min(unfinished, default=math.inf), lock=prompt_metadata_migration.CACHE_MUTATION_LOCK)
+
+
 async def _prune_media_staging(cache_dir: Path) -> None:
     try:
         removed = await asyncio.to_thread(generated_media_retention.prune_staging, cache_dir)
@@ -33882,14 +33890,15 @@ async def _prune_media_staging(cache_dir: Path) -> None:
                  for capability in (_AUDIO_GRAPH_CAPABILITY, _GRAPH_CAPABILITY)}
         for root in roots - {None}:
             before = _OUTPUT_SPILL_SWEEP.kept
-            spills = await asyncio.to_thread(
-                _OUTPUT_SPILL_SWEEP.prune, root, library=_library_file, lock=prompt_metadata_migration.CACHE_MUTATION_LOCK)
+            spills = await asyncio.to_thread(_sweep_engine_outputs, root)
             if spills:
-                print(f"[proxy] reclaimed {spills} engine output files past their grace that the Library holds", flush=True)
-            files, size = _OUTPUT_SPILL_SWEEP.kept
-            if (files, size) != before:
-                print(f"[proxy] kept {files} engine output files past their grace ({size / 1e6:.1f} MB): "
-                      "not proven to be in the Library", flush=True)
+                print(f"[proxy] reclaimed {spills} engine output files past their grace that the Library holds or a person deleted", flush=True)
+            if _OUTPUT_SPILL_SWEEP.cleaned:
+                print(f"[proxy] took the embedded text out of {_OUTPUT_SPILL_SWEEP.cleaned} engine output files past their grace", flush=True)
+            kept = _OUTPUT_SPILL_SWEEP.kept
+            if kept != before:
+                print(f"[proxy] kept {kept.files} engine output files past their grace ({kept.size / 1e6:.1f} MB): not proven to be "
+                      f"in the Library; {kept.with_text} of them can still hold embedded text", flush=True)
     except Exception as error:
         print(f"[proxy] engine output cleanup skipped: {type(error).__name__}", flush=True)
 

@@ -52,6 +52,7 @@ __all__ = [
     "METADATA_REFUSED",
     "METADATA_NOTES",
     "strip_metadata",
+    "media_shape",
     "embed_png_text",
     "copy_png_text",
     "png_text_chunks",
@@ -953,6 +954,38 @@ def strip_metadata(content: bytes, suffix_or_mime: str, *, workdir: Path | None 
         # copy, so a second strip would change it: leave it out to keep strip idempotent.
         options += ["-write_btrt", "0"]
     return _ffmpeg_rewrite(content, suffix_or_mime, workdir, options)
+
+
+def media_shape(content: bytes) -> tuple:
+    """What must not change when only the metadata goes: a picture's size and frames, or each stream with its size and
+    number of packets (its length). Reads the whole file, so a file that is cut short or does not open raises."""
+    family = sniff_metadata_type(content)
+    if family in {"png", "jpeg", "webp", "gif"}:
+        from io import BytesIO
+        from PIL import Image
+        try:
+            with Image.open(BytesIO(content)) as image:
+                image.load()
+                return family, image.size, getattr(image, "n_frames", 1)
+        except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as exc:
+            raise MediaMetadataError("the picture does not open") from exc
+    if family is None or family == "glb" or family in _UNHANDLED_FAMILIES:
+        raise MediaMetadataError("this kind of media cannot be measured")
+    if shutil.which("ffprobe") is None:
+        raise MediaMetadataError("ffprobe not found")
+    with _media_buffers(content) as (src, _dst):
+        probe = _run(["ffprobe", "-v", "error", "-count_packets", "-show_entries",
+                      "stream=codec_type,codec_name,width,height,nb_read_packets", "-of", "json",
+                      f"/proc/self/fd/{src.fileno()}"], pass_fds=(src.fileno(),))
+    try:
+        streams = json.loads(probe.stdout)["streams"] if probe.returncode == 0 else []
+        shape = tuple((stream["codec_type"], stream["codec_name"], stream.get("width"), stream.get("height"),
+                       int(stream["nb_read_packets"])) for stream in streams)
+    except (ValueError, KeyError, TypeError) as exc:
+        raise MediaMetadataError("the recording cannot be measured") from exc
+    if not shape:
+        raise MediaMetadataError("the recording does not open")
+    return family, shape
 
 
 # -------------------------------------------------------------------- EXIF
