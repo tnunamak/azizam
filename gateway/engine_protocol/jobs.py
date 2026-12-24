@@ -22,10 +22,11 @@ import contextlib
 import time
 
 from gateway.gpu_admission import current_scope
-from gateway import host_memory_admission, media_jobs, result_bundle
+from gateway import card_jobs, host_memory_admission, media_jobs, result_bundle
 from gateway.engine_protocol.adapter import ADAPTER_INTERFACE_VERSION_V2
 from gateway.engine_protocol.errors import BudgetExceeded, ProtocolError, TransportFailure, UpstreamError, retryable_poll_failure
 from gateway.engine_protocol.types import Completed, JobRef, JobState, JsonResult, Pending, ResultBundle, ResultContext
+from gateway.transition_gate import TransitionUnavailable
 
 TERMINAL = frozenset({JobState.succeeded, JobState.failed, JobState.cancelled})
 _RANK = {JobState.pending: 0, JobState.running: 1}
@@ -230,6 +231,12 @@ async def _run(runtime, op, body, *, job_id, follow_events: bool = False, caller
     metadata = (current or {}).get('metadata') or {}
     lease = None
     succeeded = False
+    # The job holds its engine's graphics card from before its submit until it has ended (gateway/card_jobs.py).
+    card = contextlib.AsyncExitStack()
+
+    async def hold_card(*, resumed: bool = False) -> None:
+        await card.enter_async_context(card_jobs.hold(getattr(runtime, 'service_id', None), job_id, cancelled=cancelled,
+                                                      path=media_jobs.DB_PATH, resumed=resumed))
 
     def cancelled():
         job = media_jobs.get(job_id, audience='internal', path=media_jobs.DB_PATH) or {}
@@ -243,6 +250,7 @@ async def _run(runtime, op, body, *, job_id, follow_events: bool = False, caller
             if scope is not None:
                 await scope.prepare_resume()
             ref = JobRef(op, saved)
+            await hold_card(resumed=True)
         else:
             if metadata.get('protocol_submitting'):
                 # Submit is not automatically retryable after an ambiguous reply.
@@ -263,6 +271,7 @@ async def _run(runtime, op, body, *, job_id, follow_events: bool = False, caller
                     job_id, 'attempt', host_memory_admission.wait_event(state), path=media_jobs.DB_PATH)))
             if lease is not None and cancelled():
                 raise host_memory_admission.HostMemoryCancelled()
+            await hold_card()
             scope = current_scope()
             if scope is not None:
                 await scope.prepare_send()
@@ -271,6 +280,11 @@ async def _run(runtime, op, body, *, job_id, follow_events: bool = False, caller
                                          metadata_patch={'protocol_submitting':True}, path=media_jobs.DB_PATH)
             try:
                 outcome = await adapter.start(conn, op, request) if v2 else await adapter.submit(conn, op, request)
+            except TransitionUnavailable:
+                # Refused before a byte left: the engine has no job of ours.
+                media_jobs.update_status(job_id, media_jobs.STATUS_RUNNING,
+                                         metadata_patch={'protocol_submitting': False}, path=media_jobs.DB_PATH)
+                raise
             except TransportFailure as exc:
                 # The engine may have started the job and its reply was lost: the marker stays, and no later run resubmits.
                 raise ProtocolError('The engine did not answer the submission, so it may have started the job. Inspect the upstream before retrying.',
@@ -373,5 +387,6 @@ async def _run(runtime, op, body, *, job_id, follow_events: bool = False, caller
                         # this bounded join. Late events are fenced by follower_stopped.
                         follower.add_done_callback(_consume_cancel_result)
     finally:
+        await card.aclose()
         if lease is not None:
             lease.finish(succeeded)

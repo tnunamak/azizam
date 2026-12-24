@@ -43,6 +43,7 @@ from urllib.parse import quote, quote_plus, urljoin, urlsplit
 
 from gateway.engine_protocol import framing, pointer
 from gateway.service_registry import join_base_path
+from gateway.transition_gate import TransitionUnavailable
 from gateway.engine_protocol.assets import AssetStore, served_media_type
 from gateway.engine_protocol.budgets import Budgets
 from gateway.engine_protocol.description import (
@@ -490,7 +491,7 @@ class HttpV1Executor:
                 raise refused()
         try:
             return await self._transport.send(wire, conn.timeouts)
-        except ProtocolError:
+        except (ProtocolError, TransitionUnavailable):  # the second was refused before a byte left, and says so itself
             raise
         except Exception as exc:  # a transport bug or an unexpected client error: typed, and without the URL it may quote
             raise TransportFailure("aborted", _scrub(f"The request to the engine failed ({type(exc).__name__}).", secrets_)) from None

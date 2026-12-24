@@ -45,7 +45,8 @@ def test_the_release_ships_the_three_sections_and_they_load():
     home = config_runtime.ConfigHome()
     assert {"instance", "resource_admission", "service_availability"} <= set(home.sections)
     assert home.sections["instance"].defaults == {"name": "Azizam", "base_url": "", "theme_default": "system"}
-    assert home.sections["resource_admission"].defaults == {"media_jobs": {}}
+    assert home.sections["resource_admission"].defaults == {
+        "media_jobs": {}, "card_rules": {"enabled": False, "wait_s": 120, "job_wait_s": 1800}}
     assert home.sections["service_availability"].defaults == {}
 
 
@@ -56,10 +57,14 @@ def test_the_schemas_refuse_what_the_routes_refuse():
     assert layers.validate_section(instance, {"name": "", "base_url": "", "theme_default": "dark"})
     assert layers.validate_section(instance, {"name": "X", "base_url": "", "theme_default": "dark", "extra": 1})
     admission = home.sections["resource_admission"]
-    assert layers.validate_section(admission, {"media_jobs": {"max_queue_depth": -1}})
-    assert layers.validate_section(admission, {"media_jobs": {"max_app_concurrency": {"mine": -1}}})
-    assert layers.validate_section(admission, {"media_jobs": {"bogus": 1}})
-    assert not layers.validate_section(admission, {"media_jobs": {"max_app_concurrency": {"mine": 2}, "max_queue_depth": None}})
+    card = admission.defaults["card_rules"]
+    assert layers.validate_section(admission, {"media_jobs": {"max_queue_depth": -1}, "card_rules": card})
+    assert layers.validate_section(admission, {"media_jobs": {"max_app_concurrency": {"mine": -1}}, "card_rules": card})
+    assert layers.validate_section(admission, {"media_jobs": {"bogus": 1}, "card_rules": card})
+    assert not layers.validate_section(admission, {
+        "media_jobs": {"max_app_concurrency": {"mine": 2}, "max_queue_depth": None}, "card_rules": card})
+    for wrong in ({"enabled": "yes"}, {"wait_s": 0}, {"job_wait_s": -1}, {"bogus": 1}):
+        assert layers.validate_section(admission, {"media_jobs": {}, "card_rules": {**card, **wrong}})
     availability = home.sections["service_availability"]
     assert layers.validate_section(availability, {"engine": {"state": "bogus"}})
     assert layers.validate_section(availability, {"engine": {"state": "disabled", "extra": 1}})

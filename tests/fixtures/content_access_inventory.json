@@ -96,7 +96,7 @@
     {
       "path": "proxy.py",
       "function": "_run_video_media_job",
-      "source_sha256": "b64451c61104357398383c7bd74ba24f876b99cf020f9b2922b05e74fb93e577",
+      "source_sha256": "dde3046d7f7b7edb3a7f75b14b99227d2c6c4f58b8b8999694cccc6a11b7a82c",
       "call": "append_event",
       "event": "'completed'",
       "access": "content:job:read"
@@ -136,7 +136,7 @@
     {
       "path": "proxy.py",
       "function": "_run_video_media_job",
-      "source_sha256": "b64451c61104357398383c7bd74ba24f876b99cf020f9b2922b05e74fb93e577",
+      "source_sha256": "dde3046d7f7b7edb3a7f75b14b99227d2c6c4f58b8b8999694cccc6a11b7a82c",
       "call": "append_event",
       "event": "'progress'",
       "access": "content:job:read"
@@ -160,7 +160,7 @@
     {
       "path": "proxy.py",
       "function": "_submit_audio_media_job",
-      "source_sha256": "fd5cf0bcb8cd1a46ff95ea83bbc983325fcd3fb6ab539ea3bea359c1ec90ec3a",
+      "source_sha256": "02f0ea82836950bff547e03c0575eb8cc71b5b0542e23c8c00435f5eadf62c41",
       "call": "append_event",
       "event": "'queued'",
       "access": "content:job:read"
@@ -240,7 +240,7 @@
     {
       "path": "proxy.py",
       "function": "_run_video_media_job",
-      "source_sha256": "b64451c61104357398383c7bd74ba24f876b99cf020f9b2922b05e74fb93e577",
+      "source_sha256": "dde3046d7f7b7edb3a7f75b14b99227d2c6c4f58b8b8999694cccc6a11b7a82c",
       "call": "append_event",
       "event": "'started'",
       "access": "content:job:read"
@@ -248,7 +248,7 @@
     {
       "path": "proxy.py",
       "function": "_run_video_media_job",
-      "source_sha256": "b64451c61104357398383c7bd74ba24f876b99cf020f9b2922b05e74fb93e577",
+      "source_sha256": "dde3046d7f7b7edb3a7f75b14b99227d2c6c4f58b8b8999694cccc6a11b7a82c",
       "call": "append_event",
       "event": "'submitted'",
       "access": "content:job:read"
@@ -280,7 +280,7 @@
     {
       "path": "proxy.py",
       "function": "_run_identity_job",
-      "source_sha256": "5f3e4f68507864a23e09f9059f2aa5c26c5bbdd198b138713466790bfada83a9",
+      "source_sha256": "742a698c611794a8128a9833478ea7d8103ce2ab7f7cf52a1ffc8e3d9d2b1125",
       "call": "append_event",
       "event": "'succeeded'",
       "access": "content:job:read"
@@ -349,7 +349,7 @@
     {
       "path": "gateway/engine_protocol/jobs.py",
       "function": "_run",
-      "source_sha256": "b40c82c0b430733162351fa84b90254b455d2613b90d555c3f2b6311a48735b6",
+      "source_sha256": "45039f21af6b0725a1d5a1a4de3fd255882110fd2ed9c88f8b0e097bf66c496e",
       "call": "append_event",
       "event": "'attempt'",
       "access": "content:job:read"
@@ -393,6 +393,18 @@
       "call": "append_event",
       "event": "'waiting_for_gpu'",
       "access": "content:job:read"
+    },
+    {
+      "path": "gateway/card_jobs.py",
+      "function": "_event",
+      "source_sha256": "f7240884dc552b128bcf4a6fde80024529054631baff5c33ca42360f6a41e179",
+      "call": "append_event",
+      "event": "kind",
+      "access": "content:job:read",
+      "resolved_types": [
+        "waiting_for_gpu",
+        "gpu_ready"
+      ]
     }
   ],
   "mcp_fields": {
