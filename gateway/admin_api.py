@@ -523,14 +523,14 @@ def _admin_observation_from_projection(
     if status_value == "idle":
         return "standby_stopped" if role == "standby" else "idle"
     if status_value == "unavailable":
-        return "down"
+        return "kept_off" if (projection.get("evidence") or {}).get("kind") == "maintenance" else "down"
     return "unavailable"
 
 
 def _admin_tone_from_observation(observation: str, *, role: str) -> str:
     if observation == "up":
         return "ok"
-    if observation in {"standby_stopped", "idle", "disabled", "unavailable"}:
+    if observation in {"standby_stopped", "idle", "disabled", "kept_off", "unavailable"}:
         return "neutral"
     if observation in {"degraded", "busy", "starting"}:
         return "warn"
@@ -767,7 +767,7 @@ def derive_admin_health_projection(
 
     active_rows = [
         row for row in rows
-        if row["configured"] and row["enabled"] and row.get("in_use") is not False and row["observation"] not in {"standby_stopped", "idle"}
+        if row["configured"] and row["enabled"] and row.get("in_use") is not False and row["observation"] not in {"standby_stopped", "idle", "kept_off"}
     ]
     if not active_rows:
         return _with_source_signals({

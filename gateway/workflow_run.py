@@ -387,10 +387,12 @@ class BindingAvailability:
 
     def __init__(self, check: Callable[[BindingDef], str | None],
                  retry_after: Callable[[BindingDef], int | None] | None = None,
-                 unreachable: Callable[[BindingDef], str] | None = None) -> None:
+                 unreachable: Callable[[BindingDef], str] | None = None,
+                 held: Callable[[BindingDef], str | None] | None = None) -> None:
         self._check = check
         self._retry_after = retry_after
         self._unreachable = unreachable
+        self._held = held
 
     def binding_problem(self, binding: BindingDef) -> str | None:
         return self._check(binding)
@@ -400,6 +402,9 @@ class BindingAvailability:
 
     def unreachable_message(self, binding: BindingDef) -> str:
         return self._unreachable(binding) if self._unreachable is not None else "the service behind this workflow is unreachable"
+
+    def held_message(self, binding: BindingDef) -> str | None:
+        return self._held(binding) if self._held is not None else None
 
 
 # ---------------------------------------------------------------------------------------------------- helpers
@@ -748,7 +753,8 @@ class WorkflowRunCore:
         binding = entry.bindings.get(binding_key) if binding_key else next(iter(entry.bindings.values()), None)
         reason = port.available.binding_problem(binding) if binding is not None else None
         if reason in SERVICE_REASONS:
-            return RunRefused(503, str(reason), f"the service behind workflow {entry.id} cannot take a run now ({reason})",
+            return RunRefused(503, str(reason), port.available.held_message(binding)
+                              or f"the service behind workflow {entry.id} cannot take a run now ({reason})",
                               retry_after_s=port.available.binding_retry_after_s(binding))
         if reason == SERVICE_UNREACHABLE:        # a 502 that names the engine; no job exists (S7 video move 4.3)
             return RunRefused(502, SERVICE_UNREACHABLE, port.available.unreachable_message(binding))
@@ -1248,7 +1254,8 @@ class WorkflowRunCore:
         pinned = BindingDef(adapter_id=envelope.binding_key or "", binding=pin.binding, binding_digest=envelope.binding)
         problems = self._projections.binding_problems(pinned, port.available)         # 5. the PINNED binding
         if problems:
-            return problems[0], "capacity", "The binding this job pinned cannot run here now."
+            held = port.available.held_message(pinned) if problems[0] in SERVICE_REASONS else None
+            return problems[0], "capacity", held or "The binding this job pinned cannot run here now."
         resource_class = str((job.get("metadata") or {}).get("resource_class") or "")
         refused = port.admission_refusal(resource_class, caller, count_queue=False)    # 6. re-admission, no queue count
         if refused is not None:

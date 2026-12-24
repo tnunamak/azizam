@@ -100,6 +100,7 @@ _CONNECTION_COLUMNS = (
     "connection_id", "generation", "kind", "connected_by", "client_id", "host_id", "status", "scopes", "account_email", "account_subject",
     "access_expires_at", "earliest_refresh_at", "models_json", "models_at", "connected_at", "updated_at",
     "last_ok_at", "last_error_code", "last_error_at", "reconnect_reason", "usage_json", "top_effort",
+    "sign_in_ends_at",
 )
 # Why a connection needs the owner: its refresh was refused, or it was ended by something else (a replace, a revoke).
 REFRESH_REFUSED = "refresh_refused"
@@ -141,6 +142,18 @@ def _usage(encoded: str | None) -> dict[str, Any] | None:
     return usage
 
 
+def _with_unnamed_windows(snapshot: Mapping[str, Any], stored: Mapping[str, Any] | None) -> dict[str, Any]:
+    """``snapshot`` plus the ``stored`` limits of the same sign-in that it does not name and that have not reset since."""
+    out = dict(snapshot)
+    named = {window.get("id") for window in snapshot["windows"]}
+    if out.pop("complete", False) or None in named or stored is None or stored.get("generation") != snapshot.get("generation"):
+        return out
+    kept = [window for window in stored["windows"] if isinstance(window, dict) and window.get("id") and window["id"] not in named
+            and isinstance(window.get("captured_at"), int) and isinstance(window.get("resets_at"), int)
+            and window["resets_at"] > (snapshot.get("captured_at") or 0)]
+    return {**out, "windows": [*snapshot["windows"], *kept]}
+
+
 class SubscriptionStore:
     """All SQL for subscription connections. ``path`` is read on every call, like the other gateway stores."""
 
@@ -179,7 +192,8 @@ class SubscriptionStore:
                     if "connection_id" not in columns:
                         conn.execute("ALTER TABLE subscription_connections ADD COLUMN connection_id TEXT")
                     for column, kind in (("last_ok_at", "INTEGER"), ("last_error_code", "TEXT"), ("last_error_at", "INTEGER"),
-                                         ("reconnect_reason", "TEXT"), ("usage_json", "TEXT"), ("top_effort", "TEXT")):  # a file made before these columns existed
+                                         ("reconnect_reason", "TEXT"), ("usage_json", "TEXT"), ("top_effort", "TEXT"),
+                                         ("sign_in_ends_at", "INTEGER")):  # a file made before these columns existed
                         if column not in columns:
                             conn.execute(f"ALTER TABLE subscription_connections ADD COLUMN {column} {kind}")
                     if "generation" not in columns:
@@ -321,7 +335,7 @@ class SubscriptionStore:
     def save_connection(self, *, kind: str, connected_by: str, client_id: str, host_id: str, tokens: dict[str, Any] | None,
                         origin: str, scopes: list[str], email: str | None, subject: str | None,
                         session: session_guard.BrowserSession | None,
-                        models: Mapping[str, list[str]] | None = None) -> None:
+                        models: Mapping[str, list[str]] | None = None, sign_in_ends_at: int | None = None) -> None:
         """Invalidate the previous lease before publishing credentials, then connect a new generation."""
         previous = self.connection(kind)
         if previous is not None:
@@ -340,18 +354,18 @@ class SubscriptionStore:
             conn.execute(
                 "INSERT INTO subscription_connections(connection_id, generation, kind, connected_by, client_id, host_id, status, scopes, "
                 "account_email, account_subject, access_expires_at, earliest_refresh_at, models_json, models_at, "
-                "connected_at, updated_at, last_ok_at) VALUES (?, 1, ?, ?, ?, ?, 'connected', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "connected_at, updated_at, last_ok_at, sign_in_ends_at) VALUES (?, 1, ?, ?, ?, ?, 'connected', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
                 "ON CONFLICT(kind) DO UPDATE SET generation=subscription_connections.generation + 1, connected_by=excluded.connected_by, client_id=excluded.client_id, "
                 "host_id=excluded.host_id, status='connected', scopes=excluded.scopes, "
                 "account_email=excluded.account_email, account_subject=excluded.account_subject, "
                 "access_expires_at=excluded.access_expires_at, earliest_refresh_at=excluded.earliest_refresh_at, "
                 "models_json=excluded.models_json, models_at=excluded.models_at, connected_at=excluded.connected_at, "
                 "updated_at=excluded.updated_at, reconnect_reason=NULL, last_error_code=NULL, last_error_at=NULL, "
-                "last_ok_at=excluded.last_ok_at, usage_json=NULL",
+                "last_ok_at=excluded.last_ok_at, usage_json=NULL, sign_in_ends_at=excluded.sign_in_ends_at",
                 (self.connection_id(kind), kind, connected_by, client_id, host_id, " ".join(scopes), email, subject,
                  (tokens or {}).get("expires_at"), (tokens or {}).get("earliest_refresh_at"),
                  json.dumps(dict(models or {})), now if models is not None else None, now, now,
-                 now if models is not None else None))
+                 now if models is not None else None, sign_in_ends_at))
             conn.commit()
 
     def save_facts(self, kind: str, owner_id: str, facts, *, session: session_guard.BrowserSession | None,
@@ -361,7 +375,8 @@ class SubscriptionStore:
                              client_id=str(metadata.get("client_id") or ""), host_id=str(metadata.get("host_id") or ""),
                              tokens=dict(facts.secret_state) if facts.secret_state is not None else None,
                              origin=facts.origin, scopes=list(metadata.get("scopes") or []),
-                             email=metadata.get("email"), subject=metadata.get("subject"), session=session, models=models)
+                             email=metadata.get("email"), subject=metadata.get("subject"), session=session, models=models,
+                             sign_in_ends_at=metadata.get("sign_in_ends_at"))
 
     def connection_id(self, kind: str) -> str:
         row = self.connection(kind)
@@ -448,6 +463,13 @@ class SubscriptionStore:
                          (status, self.now(), kind))
             conn.commit()
 
+    def set_sign_in_ends_at(self, kind: str, ends_at: int | None, *, generation: int) -> None:
+        """Keep when the current sign-in ends, as its own program last said."""
+        with self._conn() as conn:
+            conn.execute("UPDATE subscription_connections SET sign_in_ends_at=? WHERE (kind=? OR connection_id=?) AND generation=?",
+                         (ends_at, kind, kind, generation))
+            conn.commit()
+
     def set_top_effort(self, kind: str, effort: str | None) -> None:
         if effort is not None and (not isinstance(effort, str) or effort not in EFFORTS):
             raise ValueError("Top effort must be a known reasoning effort or null.")
@@ -477,10 +499,16 @@ class SubscriptionStore:
 
         Writes finish in any order. A reading stamped with the sign-in ``generation`` it came from is kept only
         while that sign-in is current, and never replaces a reading observed later (``captured_at``). A stored
-        reading without a readable time, as older files keep, is replaced."""
+        reading without a readable time, as older files keep, is replaced.
+
+        A plan may name only some of its limits with an answer. A limit this reading does not name keeps its last
+        number and its own time, until it resets; a ``complete`` reading replaces them all."""
         generation = snapshot.get("generation")
         captured_at = snapshot.get("captured_at")
         with self._conn() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT usage_json FROM subscription_connections WHERE kind = ? OR connection_id = ?", (kind, kind)).fetchone()
+            snapshot = _with_unnamed_windows(snapshot, _usage(row["usage_json"]) if row else None)
             conn.execute(
                 "UPDATE subscription_connections SET usage_json = ? WHERE (kind = ? OR connection_id = ?) "
                 "AND (? IS NULL OR generation = ?) "

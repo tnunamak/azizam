@@ -42,20 +42,22 @@ def test_the_corpus_and_its_oracle_cover_the_same_cases():
     assert set(CASES) == set(FIRST_MESSAGES) == set(EXPECTED_ERRORS)
 
 
-@pytest.mark.parametrize("case", sorted(CASES))
-def test_the_first_message_and_the_class_are_what_they_were(case):
-    old_class, old_message = FIRST_MESSAGES[case]
-    error = raised(case)
-    assert str(error) == old_message
-    assert isinstance(error, RAISED_BEFORE[old_class])
+def test_the_first_message_and_the_class_are_what_they_were(subtests):
+    for case in sorted(CASES):
+        with subtests.test(case):
+            old_class, old_message = FIRST_MESSAGES[case]
+            error = raised(case)
+            assert str(error) == old_message
+            assert isinstance(error, RAISED_BEFORE[old_class])
 
 
-@pytest.mark.parametrize("case", sorted(CASES))
-def test_every_error_has_a_path_and_a_code_and_the_list_is_the_expected_one(case):
-    error = raised(case)
-    assert listed(error) == EXPECTED_ERRORS[case]
-    assert all(item.code and item.message for item in error.errors)
-    assert error.primary in error.errors and error.primary.message == str(error) and error.code == error.primary.code
+def test_every_error_has_a_path_and_a_code_and_the_list_is_the_expected_one(subtests):
+    for case in sorted(CASES):
+        with subtests.test(case):
+            error = raised(case)
+            assert listed(error) == EXPECTED_ERRORS[case]
+            assert all(item.code and item.message for item in error.errors)
+            assert error.primary in error.errors and error.primary.message == str(error) and error.code == error.primary.code
 
 
 def test_a_document_with_a_bad_input_and_a_bad_binding_keeps_the_inputs_message_first():

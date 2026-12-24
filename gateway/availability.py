@@ -60,6 +60,16 @@ class AvailabilityProjection:
     def available(self) -> bool:
         return self.status in {"ready", "idle"}
 
+    @property
+    def held(self) -> bool:
+        """The owner keeps it out of use for now: neither a fault nor switched off for good."""
+        return self.status == "unavailable" and (self.evidence.get("kind") == "maintenance" or "since" in self.evidence)
+
+    @property
+    def message(self) -> str | None:
+        """The sentence the owner's mode gives everyone: why, and since when. The other reasons are not for callers."""
+        return self.reason if self.status == "unavailable" and "since" in self.evidence else None
+
     def to_public_dict(self) -> dict[str, Any]:
         return {
             "available": self.available,
@@ -71,8 +81,10 @@ class AvailabilityProjection:
             "up": self.up,
             "idle_startable": self.idle_startable,
             "evidence": _public_evidence(self.evidence),
-            **({"engine": self.engine, "reason_code": composed_reason_code(self.status, self.enabled, self.configured)}
-               if self.engine else {}),
+            **({"message": self.message} if self.message else {}),
+            **({"engine": self.engine} if self.engine else {}),
+            **({"reason_code": composed_reason_code(self.status, self.enabled, self.configured, self.held)}
+               if self.engine or self.held else {}),
         }
 
 
@@ -156,6 +168,8 @@ def _project_required_dependencies(
     status = limiting.status
     composed_evidence: dict[str, Any] = {"source": "dependencies", "kind": "required",
                                          "services": list(dependencies)}
+    if "since" in limiting.evidence:
+        composed_evidence["since"] = limiting.evidence["since"]
     # The composed state is only as fresh as its oldest dependency check.
     for field in EVIDENCE_TIME_FIELDS:
         values = [item.evidence.get(field) for item in projected]
@@ -380,7 +394,8 @@ def unknown_state() -> dict[str, Any]:
 def not_usable(state: str, item: AvailabilityProjection) -> dict[str, Any]:
     """The listing value for a name whose limiting service is ``item``: the state, the reason code, a known delay."""
     reason, retry_after_s = reason_of(item)
-    return {"state": state, "reason": reason, **({"retry_after_s": retry_after_s} if retry_after_s else {})}
+    return {"state": state, "reason": reason, **({"retry_after_s": retry_after_s} if retry_after_s else {}),
+            **({"message": item.message} if item.message else {})}
 
 
 def reason_of(item: AvailabilityProjection) -> tuple[str, int | None]:
@@ -403,14 +418,23 @@ def services_mapping(service_records: Mapping[str, Any]) -> dict[str, Mapping[st
     return _services_mapping(service_records)
 
 
-def composed_reason_code(status: str, enabled: bool, configured: bool) -> str:
-    """Reason code for a composed workflow: an engine turned off or not set up is Off, not Down."""
+def with_holds(evidence: Mapping[str, Mapping[str, Any]], holds: Mapping[str, Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
+    """The evidence map with exactly these ``holds``: the marks of the engines a running mode keeps out of use. A hold a
+    cached map still carries from before is taken out, so going back to normal shows at once."""
+    out = {service_id: {key: value for key, value in row.items() if key != "operator_hold"} for service_id, row in evidence.items()}
+    for service_id, mark in holds.items():
+        out[service_id] = {**out.get(service_id, {}), "operator_hold": dict(mark)}
+    return {service_id: row for service_id, row in out.items() if row}
+
+
+def composed_reason_code(status: str, enabled: bool, configured: bool, held: bool = False) -> str:
+    """Reason code for a composed workflow: an engine turned off, not set up or kept out of use is Off, not Down."""
 
     if status == "unavailable" and not enabled:
         return "unavailable_disabled"
     if status == "unavailable" and not configured:
         return "unavailable_unconfigured"
-    return status
+    return "unavailable_held" if held else status
 
 
 def _dependency_reason(limiting: AvailabilityProjection, service: Mapping[str, Any]) -> str:
@@ -426,6 +450,8 @@ def _dependency_reason(limiting: AvailabilityProjection, service: Mapping[str, A
             return f"{name} is turned off."
         if kind == "unconfigured":
             return f"{name} is not set up."
+        if kind == "maintenance":
+            return limiting.reason
         return f"{name} is down."
     return {
         "idle": f"{name} starts when you make a request.",
@@ -456,7 +482,7 @@ def project_service(
     enabled = enabled and picked.get("enabled") is not False
     configured = configured and picked.get("configured") is not False
     # The operator's own setting: out of use for good (the same as turned off) or for now.
-    override = (overrides or {}).get(service_id)
+    override = (overrides or {}).get(service_id) or picked.pop("operator_hold", None)
     override_reason = availability_reasons.override_reason(override)
     enabled = enabled and override_reason != "service_disabled"
 
@@ -472,9 +498,11 @@ def project_service(
         )
     if override_reason == "service_maintenance":
         return AvailabilityProjection(
-            service_id, enabled, configured, False, "unavailable", "The service is out of use for now.", True,
+            service_id, enabled, configured, False, "unavailable",
+            availability_reasons.public_sentence(override) or "The service is out of use for now.", True,
             {"source": "operator", "kind": "maintenance",
-             "retry_after_s": availability_reasons.override_retry_after_s(override)},
+             "retry_after_s": availability_reasons.override_retry_after_s(override),
+             **({"since": override["since"]} if override.get("public") is True else {})},
         )
     if picked and not (idle_startable and _evidence_unknown(picked)):
         projected = _from_evidence(service_id, enabled, configured, idle_startable, picked)

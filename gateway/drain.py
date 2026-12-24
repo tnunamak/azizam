@@ -21,7 +21,7 @@ refusing work forever.
 from __future__ import annotations
 
 from gateway.compat import get_env
-from gateway import ui_routes
+from gateway import engine_work, ui_routes
 
 import json
 import os
@@ -295,7 +295,8 @@ class InflightMiddleware:
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope.get("type") != "http":
-            await self.app(scope, receive, send)
+            with engine_work.request():  # a socket holds its engine too; a drain does not wait for it
+                await self.app(scope, receive, send)
             return
         path = scope.get("path", "")
         if is_exempt(path):
@@ -324,7 +325,8 @@ class InflightMiddleware:
             await send(message)
 
         try:
-            await self.app(scope, receive, tracking_send)
+            with engine_work.request():
+                await self.app(scope, receive, tracking_send)
         finally:
             self.state.end(token)
 

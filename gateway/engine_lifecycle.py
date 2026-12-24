@@ -70,28 +70,41 @@ class EngineLifecycle:
     """Owner lifecycle actions. ``backends`` is the live ``config["backends"]``; ``in_flight`` counts the serving
     leases the request path holds on an engine (``SwapDrain.in_flight``); ``lock_for`` is the residency domain's swap
     lock (``proxy.swap_lock_for``). The request path mints its lease inside a hold of that lock, so a stop that holds
-    it from the busy check to the end of the stop cannot cut off a request that arrived after the check."""
+    it from the busy check to the end of the stop cannot cut off a request that arrived after the check. ``kept_off`` names
+    the running mode that keeps an engine out of use, or None: such an engine is not started."""
 
     def __init__(self, *, backends: Callable[[], Mapping[str, Any]], in_flight: Callable[[str], int],
                  lock_for: Callable[[str], asyncio.Lock] | None = None,
-                 commands_allowed: Callable[[], bool] | None = None, verify_s: float | None = None) -> None:
+                 commands_allowed: Callable[[], bool] | None = None, verify_s: float | None = None,
+                 kept_off: Callable[[str], str | None] | None = None) -> None:
         self._backends = backends
         self.in_flight = in_flight
         self._lock_for = lock_for
         self._commands_allowed = commands_allowed or host_commands.commands_allowed
         self._verify_s = verify_s
+        self._kept_off = kept_off or (lambda _service_id: None)
         self._locks: dict[str, asyncio.Lock] = {}
 
-    async def apply(self, service_id: str, action: str) -> LifecycleAnswer:
+    async def apply(self, service_id: str, action: str, *, wanted: Callable[[], bool] | None = None) -> LifecycleAnswer:
+        """``wanted`` is asked last, with the lock held: a stop that is no longer wanted by then does nothing."""
         if action not in ACTIONS:
             raise ValueError(f"unknown lifecycle action {action!r}")
         # One owner action at a time per engine: a start never interleaves with a stop.
         async with self._locks.setdefault(service_id, asyncio.Lock()):
-            return await self._apply(service_id, action)
+            return await self._apply(service_id, action, wanted)
+
+    async def observe(self, service_id: str) -> str:
+        """The engine's state as its driver sees it now. It changes nothing."""
+        backends = self._backends() or {}
+        try:
+            driver = driver_for_service(service_id, backends)
+        except ProtocolError:
+            return ProcessState.UNMANAGED
+        return await self._state(driver, {**(backends.get(service_id) or {}), "id": service_id})
 
     # -- the decision ---------------------------------------------------------------------------
 
-    async def _apply(self, service_id: str, action: str) -> LifecycleAnswer:
+    async def _apply(self, service_id: str, action: str, wanted: Callable[[], bool] | None) -> LifecycleAnswer:
         def answer(result: str, state: str, why: str) -> LifecycleAnswer:
             return LifecycleAnswer(service_id, action, result, state, why)
 
@@ -112,6 +125,10 @@ class EngineLifecycle:
         except TransitionUnavailable as exc:
             return answer("refused", ProcessState.UNKNOWN, f"This engine's residency domain is not admitting changes: {exc.reason}")
         starts = action in ("start", "restart")
+        mode = await asyncio.to_thread(self._kept_off, service_id) if starts else None
+        if mode is not None:
+            return answer("refused", await self._state(driver, svc),
+                          f"The mode “{mode}” keeps this engine out of use. Go back to normal first.")
         if starts and str(process_config(svc).get("driver") or "").strip().lower() in host_commands.LEGACY_DRIVERS and not self._commands_allowed():
             # Refuse a restart before it stops anything: an engine Azizam cannot start again is not left down.
             return answer("refused", await self._state(driver, svc), COMMANDS_OFF_WHY)
@@ -124,6 +141,8 @@ class EngineLifecycle:
                     return answer("busy", await self._state(driver, svc),
                                   "This engine is busy making a model ready; stop it when that finishes.")
             try:
+                if wanted is not None and not await asyncio.to_thread(wanted):
+                    return answer("busy", await self._state(driver, svc), "This stop is no longer wanted.")
                 running = self.in_flight(service_id)
                 if running > 0:
                     return answer("busy", await self._state(driver, svc),

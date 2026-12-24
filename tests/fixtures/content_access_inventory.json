@@ -1469,6 +1469,42 @@
       "access": "operational"
     },
     {
+      "handler": "gateway.engine_modes_api.create_engine_modes_router.<locals>.list_engine_modes",
+      "method": "GET",
+      "path": "/admin/api/engine-modes",
+      "access": "operational"
+    },
+    {
+      "handler": "gateway.engine_modes_api.create_engine_modes_router.<locals>.create_engine_mode",
+      "method": "POST",
+      "path": "/admin/api/engine-modes",
+      "access": "operational"
+    },
+    {
+      "handler": "gateway.engine_modes_api.create_engine_modes_router.<locals>.update_engine_mode",
+      "method": "PUT",
+      "path": "/admin/api/engine-modes/{mode_id}",
+      "access": "operational"
+    },
+    {
+      "handler": "gateway.engine_modes_api.create_engine_modes_router.<locals>.delete_engine_mode",
+      "method": "DELETE",
+      "path": "/admin/api/engine-modes/{mode_id}",
+      "access": "operational"
+    },
+    {
+      "handler": "gateway.engine_modes_api.create_engine_modes_router.<locals>.start_engine_mode",
+      "method": "POST",
+      "path": "/admin/api/engine-modes/{mode_id}/start",
+      "access": "operational"
+    },
+    {
+      "handler": "gateway.engine_modes_api.create_engine_modes_router.<locals>.end_engine_mode",
+      "method": "POST",
+      "path": "/admin/api/engine-modes/normal",
+      "access": "operational"
+    },
+    {
       "handler": "gateway.engine_admin.register_engine_routes.<locals>.get_engine",
       "method": "GET",
       "path": "/admin/api/engines/{service_id}",

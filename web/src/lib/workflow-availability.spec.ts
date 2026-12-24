@@ -247,4 +247,14 @@ describe("workflow availability wait status boundaries", () => {
       });
     }
   });
+
+  it.each([true, false])("gives everyone the owner's sentence while an engine is kept out of use (owner=%s)", (owner) => {
+    const message = "The owner has kept this out of use since 9:40 PM: Training a voice.";
+    expect(workflowAvailabilityView({
+      available: false, status: "unavailable", reason_code: "unavailable_held", message,
+    }, { owner })).toEqual({
+      readiness: "held", runnable: false, pickerNote: "Off for now", text: message,
+      fix: owner ? { href: "/engines", action: "Open Engines" } : null,
+    });
+  });
 });

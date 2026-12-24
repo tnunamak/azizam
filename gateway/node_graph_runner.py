@@ -290,6 +290,10 @@ class NodeGraphRunner:
 
     # -- what the core asks before a job exists ---------------------------------------------------------------------
 
+    def service_id(self, binding: Any) -> str | None:
+        found = self.host.engine(binding.adapter_id)
+        return found[0] if found is not None else None
+
     def binding_problem(self, binding: Any) -> str | None:
         return self.host.problem(binding)
 

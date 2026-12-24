@@ -35,6 +35,7 @@ _SECTION_ROUTES: Mapping[str, str] = {
     "instance": "PUT /admin/api/settings/instance",
     "resource_admission": "PUT /admin/api/operator/media-job-admission",
     "service_availability": "PUT /admin/api/operator/service-availability",
+    "engine_modes": "/admin/api/engine-modes",
 }
 
 

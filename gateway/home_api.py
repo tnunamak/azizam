@@ -78,6 +78,7 @@ def _availability(capability: Capability, evidence: Mapping[str, Mapping[str, An
     code = {
         ("unavailable", "disabled"): "unavailable_disabled",
         ("unavailable", "unconfigured"): "unavailable_unconfigured",
+        ("unavailable", "maintenance"): "unavailable_held",
     }.get((projection.status, evidence_kind), projection.status)
     return projection.status, code
 
@@ -496,7 +497,8 @@ def create_home_router(*, store, receipts_path: Callable[[], Path], require_sess
                          **({"observed_at_s": evidence["observed_at_s"]} if evidence.get("observed_at_s") is not None else {}),
                          # Home's evidence is already an allowlist (no request
                          # IDs, endpoints or error text); copy it unchanged.
-                         "availability": {"evidence": dict(evidence)}})
+                         "availability": {"evidence": dict(evidence),
+                                          **({"message": availability["message"]} if availability.get("message") else {})}})
         receipts = [{**{key: row.get(key) for key in ("request_id", "status", "intent")},
                      "created_at": row.get("created_at", row.get("_stored_at")),
                      # Why it failed, in the words the request page uses, when the gateway knows.

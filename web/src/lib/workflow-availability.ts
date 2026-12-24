@@ -18,6 +18,8 @@ export interface WorkflowAvailability {
   missing?: { kind: "model" | "node"; name: string }[];
   /** The engine that limits a composed workflow; used for the owner's link. */
   engine?: string;
+  /** The owner's own sentence, for everyone, while a mode keeps its engine out of use. */
+  message?: string;
   evidence?: { kind?: string; source?: string };
 }
 
@@ -25,6 +27,7 @@ export interface WorkflowAvailability {
  * - ready: runs now.
  * - ready_to_start: runs; an on-demand engine starts on the request.
  * - wait: starting, busy or degraded; it fixes itself.
+ * - held: the owner keeps an engine it needs out of use for now.
  * - down: an engine it needs is down or unchecked, and the gateway names it.
  * - setup: the owner has to set something up.
  */
@@ -32,6 +35,7 @@ export type WorkflowReadiness =
   | "ready"
   | "ready_to_start"
   | "wait"
+  | "held"
   | "down"
   | "setup";
 
@@ -165,6 +169,14 @@ function baseAvailabilityView(
       fix: null,
     };
   const code = availability.reason_code;
+  if (code === "unavailable_held")
+    return {
+      readiness: "held",
+      runnable: false,
+      pickerNote: "Off for now",
+      text: availability.message?.trim() || reason || "Out of use for now.",
+      fix: owner ? { href: "/engines", action: "Open Engines" } : null,
+    };
   if (code === "engine_transitioning")
     return {
       readiness: "wait",

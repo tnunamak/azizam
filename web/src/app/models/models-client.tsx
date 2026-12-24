@@ -253,6 +253,16 @@ function availabilityState(row: CatalogRow): AvailabilityState {
   return row.availability.available ? "ready" : "unavailable";
 }
 
+/** The owner keeps it out of use for a while: it stays in the list and says why. */
+function isHeld(row: CatalogRow): boolean {
+  return availabilityState(row) === "unavailable" && row.availability.reason_code === "unavailable_held";
+}
+
+/** Unavailable for a reason that is not the owner's own choice for now. */
+function isHidden(row: CatalogRow): boolean {
+  return availabilityState(row) === "unavailable" && !isHeld(row);
+}
+
 const quietStates: Record<
   AvailabilityState,
   { label: string; icon: typeof Check; tone: string }
@@ -271,6 +281,7 @@ const quietStates: Record<
 
 function statusWords(row: CatalogRow): { label: string; icon: typeof Check; tone: string } {
   const state = availabilityState(row);
+  if (isHeld(row)) return { label: "Off for now", icon: CircleSlash, tone: "text-muted-foreground" };
   if (state === "unknown" && row.availability.measured) {
     return { label: "Couldn't check", icon: CircleHelp, tone: "text-muted-foreground" };
   }
@@ -316,6 +327,16 @@ function availabilityAction(
 
 function Availability({ row }: { row: CatalogRow }) {
   const state = availabilityState(row);
+  if (isHeld(row)) {
+    return (
+      <div className="text-meta space-y-1">
+        <QuietStatus row={row} />
+        <p className="text-muted-foreground">
+          {row.availability.message ?? availabilityReason(state, row.availability.reason_code)}
+        </p>
+      </div>
+    );
+  }
   if (state === "unknown" || state === "not_measured") {
     return (
       <span className="text-muted-foreground text-meta">
@@ -997,7 +1018,7 @@ export default function ModelsClient() {
   const tasksPresent = taskOrder.filter((task) => allRows.some((row) => rowTask(row) === task));
   // Facet counts respect search and the other filter, not their own selection.
   const searched = allRows.filter((row) =>
-    itemMatches(row, query.trim()) && (showUnavailable || availabilityState(row) !== "unavailable"),
+    itemMatches(row, query.trim()) && (showUnavailable || !isHidden(row)),
   );
   const taskCandidates = searched.filter((row) => price === "all" || costKind(row) === price);
   const priceCandidates = searched.filter((row) => taskFilter === "all" || rowTask(row) === taskFilter);
@@ -1011,7 +1032,7 @@ export default function ModelsClient() {
       (price === "all" || costKind(row) === price) &&
       (taskFilter === "all" || rowTask(row) === taskFilter),
   );
-  const visible = matching.filter((row) => showUnavailable || availabilityState(row) !== "unavailable");
+  const visible = matching.filter((row) => showUnavailable || !isHidden(row));
   // Unavailable last; preserve recommended/alias/exact order within each partition.
   const rank = (row: CatalogRow) =>
     row.recommended ? 0 : row.alias && !row.secondary_profile ? 1 : row.alias ? 2 : 3;
@@ -1019,7 +1040,7 @@ export default function ModelsClient() {
     .map((task) => ({
       task,
       hiddenUnavailable: showUnavailable ? 0 : matching.filter((row) =>
-        rowTask(row) === task && availabilityState(row) === "unavailable",
+        rowTask(row) === task && isHidden(row),
       ).length,
       rows: visible
         .filter((row) => rowTask(row) === task)

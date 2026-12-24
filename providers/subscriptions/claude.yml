@@ -13,7 +13,8 @@ model_prefix: claude-plan
 grant_note: >-
   Claude's terms expect each person who uses a Claude plan to sign in and pay for their own plan. Giving this plan to
   anyone but yourself is at your own risk.
-# Print mode reports usage windows in rate_limit_event.rate_limit_info.unifiedWindows.
+# Print mode reports usage windows in rate_limit_event.rate_limit_info.unifiedWindows, and only some of them with an
+# answer. runner.usage_read asks for all of them while the owner looks.
 # The owner can also read plan usage in Settings > Usage.
 usage_page_url: https://claude.ai/settings/usage
 # Seconds a running answer may stay silent before the gateway gives up on it.
@@ -35,10 +36,10 @@ runner:
   # The config home is <AZIZAM_PLAN_RUNNER_HOMES>/<home_dir>/<home_slot>.
   home_dir: claude-code
   home_slot: owner
-  # The status check: the binary's own command. Only the three named fields are read; the rest (email, organization)
-  # is dropped unread.
+  # The status check: the binary's own command. Only the named fields are read; the rest (email, organization)
+  # is dropped unread. ends_at is when the sign-in stops being renewed (about 30 days after it was made).
   status_argv: [auth, status, --json]
-  status_fields: {signed_in: loggedIn, method: authMethod, plan: subscriptionType}
+  status_fields: {signed_in: loggedIn, method: authMethod, plan: subscriptionType, ends_at: loginExpiresAt}
   # A sign-in by any other method (an API key, a cloud provider) is refused: it would not be the plan.
   expected_method: claude.ai
   login_argv: [auth, login, --claudeai]
@@ -65,6 +66,24 @@ runner:
   park_limit_per_connection: 8
   # The system prompt when the caller sends none (the binary's own default prompt is a coding agent's).
   default_system_prompt: You are a helpful assistant.
+  # The plan's numbers of now, asked of the binary itself with a control request (its /usage screen shows the same).
+  # No message is sent and no session is made. The shape is the one Claude Code 2.1.354 answered on 2026-12-23: named
+  # limits, null when the plan has none of that name now, and a list of the limits for one model. Anthropic calls the
+  # request experimental. While the answer has no numbers, the last reading stays.
+  usage_read:
+    request: {subtype: get_usage, skip_behaviors: true}
+    # Asked only while the owner looks at the plan, and never sooner than this after the last time.
+    every_seconds: 300
+    at: [rate_limits]
+    used_field: utilization
+    reset_field: resets_at
+    windows:
+      - {key: five_hour, scope: Account, window_minutes: 300}
+      - {key: seven_day, scope: Account, window_minutes: 10080}
+      - {key: seven_day_opus, scope: Model, window_minutes: 10080, models: Opus}
+      - {key: seven_day_sonnet, scope: Model, window_minutes: 10080, models: Sonnet}
+    # Each row names its model; the name joins the id (seven_day_opus).
+    model_windows: {key: model_scoped, name_field: display_name, id: seven_day, scope: Model, window_minutes: 10080}
   usage_windows:
     - {key: five_hour, id: five_hour, scope: Account, window_minutes: 300, used_field: utilization, reset_field: resetsAt, scale: 100}
     - {key: seven_day, id: seven_day, scope: Account, window_minutes: 10080, used_field: utilization, reset_field: resetsAt, scale: 100}

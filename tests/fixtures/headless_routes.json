@@ -521,6 +521,54 @@
   },
   {
     "auth": "owner-bearer",
+    "gate": "AdminAuthenticator / _require_admin; owner/admin/superadmin",
+    "handler": "gateway.engine_modes_api.list_engine_modes",
+    "method": "GET",
+    "path": "/admin/api/engine-modes",
+    "schema": true
+  },
+  {
+    "auth": "owner-bearer",
+    "gate": "AdminAuthenticator / _require_admin; owner role required",
+    "handler": "gateway.engine_modes_api.create_engine_mode",
+    "method": "POST",
+    "path": "/admin/api/engine-modes",
+    "schema": true
+  },
+  {
+    "auth": "owner-bearer",
+    "gate": "AdminAuthenticator / _require_admin; owner role required",
+    "handler": "gateway.engine_modes_api.update_engine_mode",
+    "method": "PUT",
+    "path": "/admin/api/engine-modes/{mode_id}",
+    "schema": true
+  },
+  {
+    "auth": "owner-bearer",
+    "gate": "AdminAuthenticator / _require_admin; owner role required",
+    "handler": "gateway.engine_modes_api.delete_engine_mode",
+    "method": "DELETE",
+    "path": "/admin/api/engine-modes/{mode_id}",
+    "schema": true
+  },
+  {
+    "auth": "owner-bearer",
+    "gate": "AdminAuthenticator / _require_admin; owner role required",
+    "handler": "gateway.engine_modes_api.start_engine_mode",
+    "method": "POST",
+    "path": "/admin/api/engine-modes/{mode_id}/start",
+    "schema": true
+  },
+  {
+    "auth": "owner-bearer",
+    "gate": "AdminAuthenticator / _require_admin; owner role required",
+    "handler": "gateway.engine_modes_api.end_engine_mode",
+    "method": "POST",
+    "path": "/admin/api/engine-modes/normal",
+    "schema": true
+  },
+  {
+    "auth": "owner-bearer",
     "gate": "AdminAuthenticator / _require_admin; owner role required",
     "handler": "gateway.transition_admin.start_transition",
     "method": "POST",

@@ -27,6 +27,11 @@ check_targets: graph
 progress_phases:
   sampling: [sampler, ksampler]
   decoding: [vaedecode, savevideo, videocombine, save_video, save]
+# A run is accepted at once and works later, so only the queue says when the engine is done with a card. Any other request
+# starts no work on a card.
+card_use:
+  work_paths: [/prompt, /api/prompt]
+  queue: {path: /queue, lists: [queue_running, queue_pending]}
 inputs_via: map
 binding_fields:
   workflow: {kind: template, required: true}

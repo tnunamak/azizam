@@ -41,7 +41,9 @@ export function useSubscriptions(enabled: boolean, live = false) {
     },
     enabled,
     retry: false,
-    refetchInterval: live && 60_000, // an open plan page keeps its numbers current by itself
+    // An open plan page keeps its numbers current by itself; numbers being asked for now show as soon as they are in.
+    refetchInterval: (query) =>
+      query.state.data?.subscriptions.some((sub) => sub.usage_read === "reading") ? 2_000 : live && 60_000,
   });
 }
 
@@ -120,8 +122,11 @@ export function SubscriptionsSection({ enabled }: { enabled: boolean }) {
         {rows.filter((sub) => sub.kind === selected).map((sub) => <Fragment key={sub.kind}>
           <div className="flex flex-wrap gap-2">
             {sub.status === "connected"
-              ? <Button variant="outline" disabled={isChecking(sub)} onClick={() => requestCheck(sub)}>{isChecking(sub) ? "Checking…" : "Check now"}</Button>
-              : <Button onClick={() => run(sub, "connect")}>Connect</Button>}
+              ? <>
+                {sub.sign_in_ends_soon && <Button onClick={() => run(sub, "reconnect")}>Sign in again</Button>}
+                <Button variant="outline" disabled={isChecking(sub)} onClick={() => requestCheck(sub)}>{isChecking(sub) ? "Checking…" : "Check now"}</Button>
+              </>
+              : <Button onClick={() => run(sub, "connect")}>{sub.status === "needs_reconnect" ? "Sign in again" : "Connect"}</Button>}
             {sub.status !== "not_connected" && sub.status !== "disconnected" && <Button variant="outline" onClick={() => setDisconnecting(sub)}>Disconnect</Button>}
           </div>
           <SubscriptionDetails sub={sub} subscriptions={rows}

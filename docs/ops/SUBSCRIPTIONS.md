@@ -22,28 +22,33 @@ Kinds are data: `providers/subscriptions/*.yml`. A new provider is a new row, no
 ## Use your ChatGPT or Claude plan through Azizam
 
 1. In the owner web app, open "Providers". Find "Subscriptions". Choose
-   "Connect" in the ChatGPT or Claude row. If Azizam says the sign-in ended,
-   choose "Reconnect" instead.
+   "Connect" in the ChatGPT or Claude row. If Azizam says the sign-in ended
+   or ends soon, choose "Sign in again" instead.
 2. If Claude Code is missing, choose "Install Claude Code". Azizam downloads
    and verifies it. When the install finishes, continue in the same dialog.
    Choose "Open ChatGPT sign-in" or "Open Claude sign-in" and sign in using
    your browser. Follow the Azizam dialog to finish. For Claude, sign in with
    your Claude plan. Claude shows a code after you sign in. Paste it here,
    then choose "Connect". If the sign-in finishes by itself, Azizam continues
-   without a paste. An existing Claude sign-in connects at once.
+   without a paste. An existing Claude sign-in connects at once,
+   unless it ends within a week: then you sign in anew.
 3. Check the row. "Ready" means the plan is connected with no current error.
-   "Off" means it is not connected or was disconnected. "Down" means it needs a
-   new sign-in. "Degraded" means Azizam saw a recent limit or another failure;
+   "Off" means it is not connected or was disconnected. "Needs sign-in" means the
+   sign-in ended, and requests to its models fail until you sign in again.
+   "Sign in soon" means the sign-in still works but ends within a week; the
+   row gives the date. "Degraded" means Azizam saw a recent limit or another failure;
    read the line next to it. A healthy row can show usage, the model count
    and when Azizam checked the list, if those details are available. If the
    row offers "Check now", use it to check the model list again.
 4. Choose "Open" when the row offers it. The details show the models, their
    pinned names and the route order for the plain model name. A pinned name
-   uses only that subscription and never falls back. ChatGPT and Claude do
-   not send plan usage to Azizam today, so the connected row's "Plan usage"
-   details link to the provider's own Usage page. If a plan sends a reading,
-   the details show the percent used and reset time for each limit, and a
-   reading that is "out of date" has no current percentage. Azizam always
+   uses only that subscription and never falls back. For Claude, "Plan
+   usage" shows each limit the plan has now, with the percent used, the reset
+   time and when it was read. While the page is open, Azizam asks Claude Code
+   for these every 5 minutes; no message goes to the plan. If Claude Code
+   gives no numbers, the page keeps the last ones and says so. ChatGPT does
+   not send plan usage to Azizam today, so its details link to ChatGPT's own
+   Usage page. A reading that is "out of date" has no current percentage. Azizam always
    shows its own request and token counts for the plan.
 5. Open "People" and choose "Access plans". Choose "Edit plan" next to the
    plan you want to change. In the "Subscriptions" fieldset, select the
@@ -67,7 +72,7 @@ Kinds are data: `providers/subscriptions/*.yml`. A new provider is a new row, no
 
 | Call | What it does |
 |---|---|
-| `GET /` | Status of each kind. Never a token, and the read never waits on the network: the stored list answers, and a stale model list is renewed in the background (one task per kind; after a failed renewal, list reads do not try again for 5 minutes). Each connected row carries `models` (slugs), `model_details` (`[{slug, efforts}]`), `models_checked_at`, `status_changed_at`, `last_ok_at`, `last_error` (`{code, at}`, absent when none; the next success clears it; a refusal the client caused, such as a bad request, is not recorded) and, when `status` is `needs_reconnect`, `reconnect_reason` (`refresh_refused` or `revoked`). |
+| `GET /` | Status of each kind. Never a token, and the read never waits on the network: the stored list answers, and a stale model list is renewed in the background (one task per kind; after a failed renewal, list reads do not try again for 5 minutes). Each connected row carries `models` (slugs), `model_details` (`[{slug, efforts}]`), `models_checked_at`, `status_changed_at`, `last_ok_at`, `last_error` (`{code, at}`, absent when none; the next success clears it; a refusal the client caused, such as a bad request, is not recorded) and, when `status` is `needs_reconnect`, `reconnect_reason` (`refresh_refused` or `revoked`). A sign-in with a known end carries `sign_in_ends_at` and `sign_in_ends_soon` (true in the last 7 days). A kind with `runner.usage_read` carries `usage_limits` (each limit with its own `captured_at`) and `usage_read` (`reading`, `read`, `no_answer`). The read starts that look in the background, at most once per `every_seconds`, and the look also asks the program whether it is still signed in. |
 | `POST /{kind}/connect` | Start a sign-in; returns `authorize_url` and `attempt_id`. `{"listen": true}` also opens the optional loopback listener. |
 | `POST /{kind}/finish` | `{attempt_id, callback}`: the pasted callback address finishes the attempt (state-checked). This is the normal path. |
 | `POST /{kind}/import` | `{path, remove_source?}`: one-time import of an existing registration (see below). |
@@ -127,6 +132,9 @@ Usage is the upstream's own counts. Receipts record `input_tokens`, `cached_inpu
 - A non-streamed reply uses the items the stream finished when the final event carries an empty output.
 - An upstream 401 renews the token once and sends the request once more. Only a refresh the provider refuses for good
   ends the connection. A client never sees a 401 from the plan: it gets 503 `plan_connection_invalid`.
+- When the sign-in ended, the connection becomes `needs_reconnect` and requests are not sent to the plan. A model with
+  another allowed route uses that route. A request that only this plan could answer gets 503 `plan_connection_invalid`,
+  "The gateway's Claude sign-in ended. The owner needs to sign in again.", not `route_unavailable`.
 - An upstream 400 (or a failed response event with a request-fault code from `failed_codes`) is a named 400
   `plan_request_rejected` in the gateway's own words. A client never receives text an upstream wrote.
 - Pause or disable the execution service, for example `chatgpt-plan`, to make

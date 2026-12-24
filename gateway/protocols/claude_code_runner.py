@@ -40,7 +40,7 @@ from gateway.protocols import responses_plan, mcp_park
 from gateway.provider_protocols import REQUEST_PROTOCOLS, DiscoveryError, RequestError
 from gateway import transport_budgets
 from gateway.reasoning_efforts import capped_effort
-from gateway.subscription_kinds import Refusal, SubscriptionKind, usage_percent, usage_reset_at
+from gateway.subscription_kinds import Refusal, SubscriptionKind, epoch_of, usage_percent, usage_reset_at
 
 if TYPE_CHECKING:
     from gateway.provider_connections import Credential
@@ -74,6 +74,58 @@ def _usage_snapshot(raw: Any, *, now: int, mappings: list[dict]) -> dict[str, An
                             "id": spec["id"], "scope": spec["scope"], "source": "runner", "captured_at": now,
                             **({"models": spec["models"]} if spec.get("models") else {})})
     return {"captured_at": now, "windows": windows} if windows else None
+
+
+def _at(raw: Any, path: list[str]) -> Any:
+    for key in path:
+        raw = raw.get(key) if isinstance(raw, Mapping) else None
+    return raw
+
+
+def _usage_reading(answer: Any, *, now: int, spec: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The binary's answer to ``runner.usage_read`` in the shape a run's own usage event is kept in."""
+    limits = _at(answer, spec["at"])
+    if not isinstance(limits, Mapping):
+        return None
+    named = [(row["key"], row, row.get("models"), limits.get(row["key"])) for row in spec["windows"]]
+    per_model = spec["model_windows"]
+    rows = limits.get(per_model["key"])
+    for raw in rows if isinstance(rows, list) else []:
+        name = raw.get(per_model["name_field"]) if isinstance(raw, Mapping) else None
+        slug = re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_") if isinstance(name, str) else ""
+        if 0 < len(slug) <= 40:
+            named.append((f"{per_model['id']}_{slug}", per_model, name.strip(), raw))
+    windows: dict[str, dict[str, Any]] = {}
+    for identity, row, models, raw in named:
+        used = raw.get(spec["used_field"]) if isinstance(raw, Mapping) else None
+        used = usage_percent(used) if type(used) in (int, float) else None
+        if used is not None:
+            windows.setdefault(identity, {
+                "used_percent": used, "window_minutes": row["window_minutes"],
+                "resets_at": usage_reset_at(epoch_of(raw.get(spec["reset_field"])), now=now),
+                "id": identity, "scope": row["scope"], "source": "runner", "captured_at": now,
+                **({"models": models} if models else {})})
+    return {"captured_at": now, "complete": True, "windows": list(windows.values())} if windows else None
+
+
+def _check_usage_read(spec: Any, *, source: Any) -> None:
+    def words(*values: Any) -> bool:
+        return all(isinstance(value, str) and value for value in values)
+
+    def window(row: Any, names: set[str]) -> bool:
+        return (isinstance(row, Mapping) and set(row) - {"models"} == names | {"key", "scope", "window_minutes"}
+                and words(*(value for key, value in row.items() if key != "window_minutes"))
+                and type(row["window_minutes"]) is int and 1 <= row["window_minutes"] <= 527040)
+
+    fields = {"request", "every_seconds", "at", "used_field", "reset_field", "windows", "model_windows"}
+    if (not isinstance(spec, Mapping) or set(spec) != fields
+            or not isinstance(spec["request"], Mapping) or not words(spec["request"].get("subtype"))
+            or type(spec["every_seconds"]) is not int or spec["every_seconds"] < 60
+            or not isinstance(spec["at"], list) or not spec["at"] or not words(*spec["at"])
+            or not words(spec["used_field"], spec["reset_field"])
+            or not isinstance(spec["windows"], list) or not all(window(row, set()) for row in spec["windows"])
+            or not window(spec["model_windows"], {"id", "name_field"})):
+        raise ValueError(f"{source}: invalid runner.usage_read")
 
 
 # ------------------------------------------------------------------------------------------- request checks
@@ -860,6 +912,8 @@ class ClaudeCodeRunner:
             if spec["id"] in ids:
                 raise ValueError(f"{source}: duplicate runner usage window id")
             ids.add(spec["id"])
+        if "usage_read" in runner:
+            _check_usage_read(runner["usage_read"], source=source)
         transport_budgets.check_runner_budgets(runner, source=source)
 
     # -- request preparation (local only)
@@ -1096,30 +1150,28 @@ class ClaudeCodeRunner:
     def usage_facts(self, usage: Mapping[str, Any]) -> dict[str, int]:
         return responses_plan.usage_facts(usage)
 
-    async def discover_models(self, kind: SubscriptionKind, credential: "Credential", client_context) -> dict[str, list[str]]:
-        """The binary's own model list (its initialize answer): model id -> the efforts it takes. No inference is run."""
-        handle = credential.value
-        unavailable = DiscoveryError(502, "models_unavailable", "The model list could not be read. Try again shortly.")
-        request_id = "models-" + secrets.token_hex(6)
-        line = json.dumps({"type": "control_request", "request_id": request_id, "request": {"subtype": "initialize"}}) + "\n"
+    async def _ask(self, kind: SubscriptionKind, credential: "Credential", request: Mapping[str, Any]) -> Mapping[str, Any] | None:
+        """One control request to the binary and its answer; None when it gave none. No message is sent, so no inference
+        is run and no session is made. The binary is ended after its answer."""
+        handle, runner = credential.value, kind.row["runner"]
+        request_id = "ask-" + secrets.token_hex(6)
+        line = json.dumps({"type": "control_request", "request_id": request_id, "request": dict(request)}) + "\n"
         try:
             process = await asyncio.create_subprocess_exec(
                 *handle.command(*_PRINT_FLAGS, *_LOCKDOWN_FLAGS), cwd=str(handle.workdir), env=dict(handle.env),
                 stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
-                start_new_session=True,
-                limit=transport_budgets.runner_budget(kind.row["runner"], "line_limit_bytes"))
+                start_new_session=True, limit=transport_budgets.runner_budget(runner, "line_limit_bytes"))
         except Exception:  # noqa: BLE001 - not installed or not startable
-            raise unavailable from None
-        models: Any = None
+            return None
         try:
             process.stdin.write(line.encode("utf-8"))
             await process.stdin.drain()
             loop = asyncio.get_running_loop()
-            deadline = loop.time() + transport_budgets.runner_budget(kind.row["runner"], "discovery_timeout_seconds")
-            while models is None and loop.time() < deadline:
+            deadline = loop.time() + transport_budgets.runner_budget(runner, "discovery_timeout_seconds")
+            while loop.time() < deadline:
                 raw = await asyncio.wait_for(process.stdout.readline(), max(0.01, deadline - loop.time()))
                 if not raw:
-                    break
+                    return None
                 try:
                     event = json.loads(raw)
                 except (ValueError, UnicodeError):
@@ -1127,15 +1179,31 @@ class ClaudeCodeRunner:
                 answer = event.get("response") if isinstance(event, Mapping) and event.get("type") == "control_response" else None
                 if isinstance(answer, Mapping) and answer.get("request_id") == request_id:
                     inner = answer.get("response") if answer.get("subtype") == "success" else None
-                    # Only the model rows are read; the account part of the answer is never looked at.
-                    models = inner.get("models") if isinstance(inner, Mapping) else []
+                    return inner if isinstance(inner, Mapping) else None
+            return None
         except (asyncio.TimeoutError, BrokenPipeError, ConnectionResetError, ValueError):
-            models = None
+            return None
         finally:
             if process.returncode is None:
                 with contextlib.suppress(ProcessLookupError, PermissionError):
                     os.killpg(process.pid, signal.SIGKILL)
             await process.wait()
+
+    def usage_read_seconds(self, kind: SubscriptionKind) -> int | None:
+        """How long the plan's numbers may stand before they are asked for again; None when this kind cannot be asked."""
+        return (kind.row["runner"].get("usage_read") or {}).get("every_seconds")
+
+    async def read_usage(self, kind: SubscriptionKind, credential: "Credential", *, now: int) -> dict[str, Any] | None:
+        """Every limit of the plan as the binary itself reads it now; None when it has no numbers to give."""
+        spec = kind.row["runner"]["usage_read"]
+        return _usage_reading(await self._ask(kind, credential, spec["request"]), now=now, spec=spec)
+
+    async def discover_models(self, kind: SubscriptionKind, credential: "Credential", client_context) -> dict[str, list[str]]:
+        """The binary's own model list (its initialize answer): model id -> the efforts it takes. No inference is run."""
+        unavailable = DiscoveryError(502, "models_unavailable", "The model list could not be read. Try again shortly.")
+        inner = await self._ask(kind, credential, {"subtype": "initialize"})
+        # Only the model rows are read; the account part of the answer is never looked at.
+        models = inner.get("models") if inner is not None else None
         if not isinstance(models, list):
             raise unavailable
         out: dict[str, list[str]] = {}

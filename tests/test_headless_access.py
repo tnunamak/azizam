@@ -787,7 +787,7 @@ class OwnerOperationReached(Exception):
 
 
 HANDLER_ERRORS = {
-    "unknown_subscription_kind", "invalid_top_effort", "runner_install_unsupported",
+    "unknown_subscription_kind", "invalid_top_effort", "runner_install_unsupported", "mode_not_found",
     "invalid_json", "invalid_request", "invalid_expiry", "empty_update",
     "unknown_domain", "unknown_transition",
     "app_not_found", "trusted_address_not_found", "access_plan_not_found", "credential_not_found", "provider_not_found",

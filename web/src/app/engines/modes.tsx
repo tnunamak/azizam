@@ -1,0 +1,447 @@
+"use client";
+
+import { useRef, useState } from "react";
+import { useMutation } from "@tanstack/react-query";
+
+import type { Service } from "@/lib/api";
+import {
+  isConflict,
+  modeError,
+  modesApi,
+  useEngineModes,
+  useTakeModes,
+  type EngineMode,
+  type RunningMode,
+} from "@/lib/engine-modes";
+import { ListCard, ListRow } from "@/components/product/list-card";
+import { RunningModePanel } from "@/components/product/running-mode";
+import { useViewer } from "@/components/shell/session";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Field } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import {
+  OverflowMenu,
+  OverflowMenuItem,
+  OverflowMenuSeparator,
+} from "@/components/ui/overflow-menu";
+import { toast } from "@/lib/toast";
+import { humanCapabilities } from "./engine-groups";
+
+type Draft = { id: string | null; name: string; reason: string; engines: string[] };
+
+function joined(names: string[]): string {
+  if (names.length < 3) return names.join(" and ");
+  return `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+}
+
+/**
+ * Modes on the Engines page: one button keeps a set of engines out of use, one
+ * button goes back to normal. An admin sees them; only the owner changes them.
+ */
+export function Modes({
+  engines,
+  engineName,
+}: {
+  /** The engines a mode can keep off, as this page lists them. */
+  engines: Service[];
+  engineName: (id: string) => string;
+}) {
+  const viewer = useViewer();
+  const owner = viewer.role === "owner" || viewer.role === "superadmin";
+  const { data, isError, refetch } = useEngineModes();
+  const take = useTakeModes();
+  const makeButton = useRef<HTMLButtonElement | null>(null);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [reminder, setReminder] = useState<EngineMode | RunningMode | null>(null);
+  const [deleting, setDeleting] = useState<EngineMode | null>(null);
+
+  const start = useMutation({
+    mutationFn: (mode: EngineMode) => modesApi.start(mode.id),
+    onSuccess: take,
+    onError: (error) =>
+      toast.error("The mode could not be turned on", {
+        description: modeError(error, "Nothing was changed. Try again."),
+      }),
+  });
+  const normal = useMutation({
+    mutationFn: modesApi.normal,
+    onSuccess: (next) => {
+      take(next);
+      toast.success("Back to normal", { description: "Engines start again when someone needs them." });
+    },
+    onError: (error) =>
+      toast.error("Could not go back to normal", {
+        description: modeError(error, "The mode is still on. Try again."),
+      }),
+  });
+  const remove = useMutation({
+    mutationFn: (mode: EngineMode) => modesApi.remove(mode.id),
+    onSuccess: (next) => {
+      take(next);
+      toast.success("Mode deleted");
+    },
+    onError: (error) =>
+      toast.error("The mode could not be deleted", {
+        description: modeError(error, "Try again."),
+      }),
+  });
+  const busy = start.isPending || normal.isPending;
+
+  if (isError && !data)
+    return (
+      <section aria-label="Modes" className="rounded-panel flex flex-wrap items-center justify-between gap-3 border p-4">
+        <p role="alert" className="text-meta">Modes could not be loaded.</p>
+        <Button size="sm" variant="outline" onClick={() => void refetch()}>Try again</Button>
+      </section>
+    );
+  // Nothing an admin could do or read here.
+  if (!data || (!owner && !data.modes.length)) return null;
+
+  const { modes, running } = data;
+  const edit = (mode: EngineMode) =>
+    setDraft({ id: mode.id, name: mode.name, reason: mode.reason, engines: mode.engines });
+
+  return (
+    <div className="space-y-6">
+      {running ? (
+        <RunningModePanel
+          running={running}
+          engineName={engineName}
+          actions={
+            owner ? (
+              <>
+                <Button size="sm" variant="outline" disabled={busy} onClick={() => setReminder(running)}>
+                  {running.ends_at === null ? "Set an end time" : "Change end time"}
+                </Button>
+                <Button size="sm" disabled={busy} onClick={() => normal.mutate()}>
+                  Back to normal
+                </Button>
+              </>
+            ) : null
+          }
+        />
+      ) : null}
+      <section aria-labelledby="modes-heading">
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-3">
+          <div className={modes.length ? "min-w-0 flex-1" : "min-w-0 flex-1 basis-64"}>
+            <h2 id="modes-heading" className="text-body font-semibold">Modes</h2>
+            {modes.length === 0 ? (
+              <p className="text-meta text-muted-foreground">
+                Keep some engines out of use for a while, for example while this computer trains a model. People and apps read your reason.
+              </p>
+            ) : null}
+          </div>
+          {owner ? (
+            <Button
+              ref={makeButton}
+              size="sm"
+              variant="outline"
+              onClick={() => setDraft({ id: null, name: "", reason: "", engines: [] })}
+            >
+              Make a mode
+            </Button>
+          ) : null}
+        </div>
+        {modes.length ? (
+          <ListCard labelledBy="modes-heading">
+            {modes.map((mode) => {
+              const on = running?.id === mode.id;
+              const kept = `Keeps off ${joined(mode.engines.map(engineName))}`;
+              return (
+                <ListRow
+                  key={mode.id}
+                  lines={2}
+                  title={mode.name}
+                  meta={[kept, mode.reason || null]}
+                  metaTitle={[kept, mode.reason].filter(Boolean).join(" · ")}
+                  trailing={
+                    owner ? (
+                      <div className="flex items-center gap-1">
+                        {on ? (
+                          <span className="text-meta text-muted-foreground px-2">On now</span>
+                        ) : (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={busy}
+                            aria-label={`Turn on ${mode.name}`}
+                            onClick={() => start.mutate(mode)}
+                          >
+                            Turn on
+                          </Button>
+                        )}
+                        <OverflowMenu label={`Actions for ${mode.name}`}>
+                          {on ? null : (
+                            <OverflowMenuItem onSelect={() => setReminder(mode)}>
+                              Turn on with an end time
+                            </OverflowMenuItem>
+                          )}
+                          <OverflowMenuItem onSelect={() => edit(mode)}>Edit mode</OverflowMenuItem>
+                          {on ? null : (
+                            <>
+                              <OverflowMenuSeparator />
+                              <OverflowMenuItem danger onSelect={() => setDeleting(mode)}>
+                                Delete mode
+                              </OverflowMenuItem>
+                            </>
+                          )}
+                        </OverflowMenu>
+                      </div>
+                    ) : on ? (
+                      <span className="text-meta text-muted-foreground">On now</span>
+                    ) : null
+                  }
+                />
+              );
+            })}
+          </ListCard>
+        ) : null}
+      </section>
+      <ConfirmDialog
+        open={Boolean(deleting)}
+        title={`Delete ${deleting?.name ?? "mode"}?`}
+        description="The engines themselves are not changed."
+        confirmLabel="Delete mode"
+        fallbackFocus={() => [makeButton.current]}
+        onOpenChange={(open) => !open && setDeleting(null)}
+        onConfirm={() => (deleting ? remove.mutateAsync(deleting).then(() => undefined) : undefined)}
+      />
+      {draft ? (
+        <ModeDialog
+          start={draft}
+          engines={engines}
+          engineName={engineName}
+          revision={data.revision}
+          on={running !== null && running.id === draft.id}
+          reload={() => void refetch()}
+          onClose={() => setDraft(null)}
+        />
+      ) : null}
+      {reminder ? <ReminderDialog mode={reminder} onClose={() => setReminder(null)} /> : null}
+    </div>
+  );
+}
+
+function ModeDialog({
+  start,
+  engines,
+  engineName,
+  revision,
+  on,
+  reload,
+  onClose,
+}: {
+  start: Draft;
+  engines: Service[];
+  engineName: (id: string) => string;
+  revision: string;
+  on: boolean;
+  reload: () => void;
+  onClose: () => void;
+}) {
+  const take = useTakeModes();
+  const [draft, setDraft] = useState(start);
+  const [problem, setProblem] = useState<string | null>(null);
+  const save = useMutation({
+    mutationFn: () => {
+      const mode = { name: draft.name.trim(), reason: draft.reason.trim(), engines: draft.engines };
+      return draft.id === null ? modesApi.create(mode) : modesApi.update(draft.id, mode, revision);
+    },
+    onSuccess: (next) => {
+      take(next);
+      toast.success(draft.id === null ? "Mode saved" : "Mode changed");
+      onClose();
+    },
+    onError: (error) => {
+      if (isConflict(error)) {
+        reload();
+        setProblem("Settings changed somewhere else at the same time. Your changes are still here. Check them and save again.");
+      } else {
+        setProblem(modeError(error, "The mode could not be saved. Try again."));
+      }
+    },
+  });
+  // An engine that was removed since stays listed while the mode still names it.
+  const listed = [
+    ...engines
+      .map((engine) => ({
+        id: engine.id,
+        does: humanCapabilities(engine.capabilities).join(", "),
+        off: !engine.enabled,
+      }))
+      .sort((a, b) => Number(a.off) - Number(b.off) || engineName(a.id).localeCompare(engineName(b.id))),
+    ...start.engines
+      .filter((id) => !engines.some((engine) => engine.id === id))
+      .map((id) => ({ id, does: "No longer set up", off: false })),
+  ];
+  const toggle = (id: string, checked: boolean) =>
+    setDraft((current) => ({
+      ...current,
+      engines: checked ? [...current.engines, id] : current.engines.filter((engine) => engine !== id),
+    }));
+  const ready = draft.name.trim().length > 0 && draft.engines.length > 0;
+
+  return (
+    <Dialog open onOpenChange={(open) => !open && !save.isPending && onClose()}>
+      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg">
+        <DialogHeader className="text-left">
+          <DialogTitle>{draft.id === null ? "Make a mode" : `Edit ${start.name}`}</DialogTitle>
+          <DialogDescription>
+            {on
+              ? "This mode is on, so a change takes effect at once."
+              : "Nothing changes until you turn the mode on."}
+          </DialogDescription>
+        </DialogHeader>
+        <form
+          className="space-y-4"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!ready || save.isPending) return;
+            setProblem(null);
+            save.mutate();
+          }}
+        >
+          <Field label="Name">
+            <Input
+              value={draft.name}
+              maxLength={60}
+              placeholder="Reserved for training"
+              disabled={save.isPending}
+              onChange={(event) => setDraft({ ...draft, name: event.target.value })}
+            />
+          </Field>
+          <Field
+            label="Reason"
+            help="People and apps read this when they ask for an engine that is off. Left empty, they read the name."
+          >
+            <Input
+              value={draft.reason}
+              maxLength={200}
+              placeholder="Training a new voice, back tonight"
+              disabled={save.isPending}
+              onChange={(event) => setDraft({ ...draft, reason: event.target.value })}
+            />
+          </Field>
+          <fieldset disabled={save.isPending} className="min-w-0">
+            <legend className="mb-1.5 text-sm font-medium">Keep these engines off</legend>
+            <ul className="rounded-control max-h-64 divide-y overflow-y-auto border">
+              {listed.map(({ id, does, off }) => (
+                <li key={id}>
+                  <label className="hover:bg-muted/50 flex min-h-11 cursor-pointer items-center gap-3 px-3 py-1.5">
+                    <Checkbox
+                      checked={draft.engines.includes(id)}
+                      disabled={save.isPending}
+                      onCheckedChange={(checked) => toggle(id, checked === true)}
+                    />
+                    <span className="min-w-0">
+                      <span className="text-body block break-words">{engineName(id)}</span>
+                      {does || off ? (
+                        <span className="text-meta text-muted-foreground block">
+                          {[does, off ? "Already off" : ""].filter(Boolean).join(" · ")}
+                        </span>
+                      ) : null}
+                    </span>
+                  </label>
+                </li>
+              ))}
+            </ul>
+          </fieldset>
+          {problem ? <p role="alert" className="text-meta text-danger">{problem}</p> : null}
+          <DialogFooter>
+            <Button type="button" variant="ghost" disabled={save.isPending} onClick={onClose}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={!ready || save.isPending}>
+              Save mode
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** Local "YYYY-MM-DDTHH:MM", the value a datetime-local field takes. */
+function fieldTime(at: Date): string {
+  const two = (value: number) => String(value).padStart(2, "0");
+  return `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}T${two(at.getHours())}:${two(at.getMinutes())}`;
+}
+
+/** The end time is a reminder: nothing turns the mode off by itself. */
+function ReminderDialog({ mode, onClose }: { mode: EngineMode | RunningMode; onClose: () => void }) {
+  const take = useTakeModes();
+  const on = "started_at" in mode;
+  const saved = on && mode.ends_at !== null ? new Date(mode.ends_at * 1000) : null;
+  const [value, setValue] = useState(() => (saved ? fieldTime(saved) : ""));
+  const [problem, setProblem] = useState<string | null>(null);
+  const save = useMutation({
+    mutationFn: (endsAt: number | null) => modesApi.start(mode.id, endsAt),
+    onSuccess: (next) => {
+      take(next);
+      onClose();
+    },
+    onError: (error) => setProblem(modeError(error, "The end time could not be saved. Try again.")),
+  });
+
+  return (
+    <Dialog open onOpenChange={(open) => !open && !save.isPending && onClose()}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader className="text-left">
+          <DialogTitle>{on ? "End time" : `Turn on ${mode.name}`}</DialogTitle>
+          <DialogDescription>
+            Only a reminder on this page. The mode stays on until you go back to normal.
+          </DialogDescription>
+        </DialogHeader>
+        <form
+          className="space-y-4"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const at = new Date(value).getTime();
+            if (!(at > Date.now())) {
+              setProblem("Choose a time that is still to come.");
+              return;
+            }
+            setProblem(null);
+            save.mutate(Math.floor(at / 1000));
+          }}
+        >
+          <Field label="Planned end" error={problem ?? undefined}>
+            <Input
+              type="datetime-local"
+              value={value}
+              disabled={save.isPending}
+              onChange={(event) => {
+                setValue(event.target.value);
+                setProblem(null);
+              }}
+            />
+          </Field>
+          <DialogFooter>
+            {saved ? (
+              <Button type="button" variant="ghost" disabled={save.isPending} onClick={() => save.mutate(null)}>
+                Remove end time
+              </Button>
+            ) : (
+              <Button type="button" variant="ghost" disabled={save.isPending} onClick={onClose}>
+                Cancel
+              </Button>
+            )}
+            <Button type="submit" disabled={!value || save.isPending}>
+              {on ? "Save end time" : "Turn on"}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}

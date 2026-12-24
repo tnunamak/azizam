@@ -11,7 +11,7 @@ import { formatAppName } from "@/lib/format";
 import { activeCapRefusal, CAP_WARNING } from "@/lib/capability-state";
 import { useCapabilityViews } from "@/lib/use-capability-views";
 import { useOptionalProviderStatus } from "@/lib/provider-status";
-import { ownerEngineAlert, ownerProviderAlert } from "@/components/shell/use-owner-alert";
+import { ownerEngineAlert, ownerProviderAlert, ownerSignInEnding } from "@/components/shell/use-owner-alert";
 import { appPlumbingCapabilities } from "@/lib/terms";
 import { Button } from "@/components/ui/button";
 import { AppMark } from "@/components/product/app-mark";
@@ -450,12 +450,13 @@ export default function HomePage() {
   const engineFault = isOwner && !statusFailed ? ownerEngineAlert(ownerStatus?.current_health, registry) : null;
   const providerFault =
     isOwner && providers.state === "ready" ? ownerProviderAlert(providers.providers) : null;
+  const providerWorks = providers.state === "ready" && providerFault === ownerSignInEnding(providers.providers);
   const noEngine =
     isOwner &&
     registry != null &&
     !Object.values(registry.services).some((service) => service.source !== "builtin" && service.enabled);
   const ownerViews = model.views.filter((view) => !appPlumbingCapabilities.has(view.key));
-  const needs = gatewayNeeds({ engineFault, providerFault, noEngine, capabilities: ownerViews });
+  const needs = gatewayNeeds({ engineFault, providerFault, providerWorks, noEngine, capabilities: ownerViews });
   const chosenRow = selectedRow(rows, model.views, kind);
   // A first visit's cards are the chooser when there is a choice to make; one mode stays a single chip.
   const cardsChoose = firstVisit && rows.length > 1;

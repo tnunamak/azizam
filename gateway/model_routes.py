@@ -284,13 +284,14 @@ def carries_route_state(body: Any) -> bool:
 async def dispatch_routes(*, snapshot, target, request, body, surface, identity,
                           fresh_identity, admission, prepare_body, subscriptions,
                           runtime, ledger_path, admin_db_path=None, local_executor=None,
-                          deadline=None, available=None, backup=False):
+                          deadline=None, available=None, kept_off=None, backup=False):
     """One request owner, one ordered pass, one deadline, no speculative sends.
 
     Callbacks supply the ingress's existing authentication, admission,
     transforms and local activation. None of those policies belong to a wire
     protocol. A callback denial is terminal; only explicit attempt facts allow
-    advancing to an already authorized edge.
+    advancing to an already authorized edge. ``kept_off(edge)`` is the answer of an
+    engine the owner keeps out of use, given when no later edge can serve.
     """
     import asyncio
     import copy
@@ -331,13 +332,13 @@ async def dispatch_routes(*, snapshot, target, request, body, surface, identity,
     fact = None
     recorder = None
 
-    def refusal(code, status=403):
+    def refusal(code, status=403, message="The requested model route could not complete this request."):
         receipt.metadata["status_code"] = status
         route_id = receipt.metadata.get("route_id")
         headers = {"x-azizam-request-id": receipt.request_id}
         if isinstance(route_id, str) and re.fullmatch(r"[A-Za-z0-9._:/-]{1,512}", route_id):
             headers["x-azizam-route"] = route_id
-        return JSONResponse({"error": {"code": code, "message": "The requested model route could not complete this request."}}, status_code=status,
+        return JSONResponse({"error": {"code": code, "message": message}}, status_code=status,
                             headers=headers)
 
     def record_served_adjustments(response, facts):
@@ -491,7 +492,13 @@ async def dispatch_routes(*, snapshot, target, request, body, surface, identity,
                         # an escalation.
                         configured = not connection_id or await subscription_execution.route_configured(subscriptions, connection_id)
                         if service.get("enabled", True) is False or not configured or (available is not None and not available(edge)):
-                            result = AttemptResult(refusal("route_unavailable", 503), advance=True, safe_error_code="route_unavailable")
+                            # A plan whose sign-in ended is skipped without a try; the caller hears why when no later route answers.
+                            ended = None if configured else await subscription_execution.ended_sign_in(subscriptions, connection_id)
+                            skipped = refusal(ended.code, ended.status, ended.message) if ended else refusal("route_unavailable", 503)
+                            said = kept_off(edge) if kept_off is not None else None
+                            if said is not None:
+                                skipped = said
+                            result = AttemptResult(skipped, advance=True, safe_error_code=ended.code if ended else "route_unavailable")
                         else:
                             transformed = await prepare_body(edge, copy.deepcopy(dict(body)))
                             capabilities = service.get("capabilities") or ()

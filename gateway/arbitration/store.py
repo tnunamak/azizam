@@ -28,6 +28,8 @@ import math
 import os
 import sqlite3
 import threading
+import time
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -44,6 +46,8 @@ DEFAULT_PATH = _REPO_ROOT / "data" / "arbitration.db"
 # A lease must not wait long on the store. One short busy wait, no retries.
 DEFAULT_BUSY_TIMEOUT_S = 0.05
 READ_BUSY_TIMEOUT_S = 5.0
+# How long the counts of the card rule are kept.
+CARD_RECORD_DAYS = 30
 REQUIRED_TABLES = frozenset({"resource_generations", "operations", "comparisons", "admission_tickets"})
 
 OPEN_STATES = ("committed", "reconciling")
@@ -206,6 +210,18 @@ class ArbitrationStore:
         columns = {row[1] for row in conn.execute("PRAGMA table_info(admission_tickets)")}
         if "no_wait" not in columns:
             conn.execute("ALTER TABLE admission_tickets ADD COLUMN no_wait INTEGER NOT NULL DEFAULT 0 CHECK (no_wait IN (0,1))")
+        # What the card rule decided, counted by day, the memory each engine was seen to hold, and the plan it used
+        # (gateway/card_rules.py). Additive, like the tickets: an older release leaves these tables alone.
+        conn.execute("""CREATE TABLE IF NOT EXISTS card_decisions (
+                            day TEXT NOT NULL, engine TEXT NOT NULL, outcome TEXT NOT NULL, why TEXT NOT NULL,
+                            others TEXT NOT NULL, asked TEXT NOT NULL,
+                            count INTEGER NOT NULL, max_short_mb INTEGER NOT NULL, max_ms REAL NOT NULL, sum_ms REAL NOT NULL,
+                            PRIMARY KEY (day, engine, outcome, why, others, asked)) WITHOUT ROWID""")
+        conn.execute("""CREATE TABLE IF NOT EXISTS card_peaks (
+                            day TEXT NOT NULL, engine TEXT NOT NULL, card INTEGER NOT NULL, max_mb INTEGER NOT NULL,
+                            PRIMARY KEY (day, engine, card)) WITHOUT ROWID""")
+        conn.execute("""CREATE TABLE IF NOT EXISTS card_plan (
+                            id INTEGER PRIMARY KEY CHECK (id = 1), at REAL NOT NULL, plan TEXT NOT NULL)""")
         conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
 
     # ---- transactions -------------------------------------------------------------------------
@@ -581,6 +597,29 @@ class ArbitrationStore:
                 return True
             return self._write(action)
 
+    def record_cards(self, record: Mapping[str, Any], *, now: float, keep_days: int = CARD_RECORD_DAYS) -> None:
+        """Add what the card rule counted since its last call. Rows older than ``keep_days`` go in the same write."""
+        oldest = time.strftime("%Y-%m-%d", time.gmtime(now - keep_days * 86400))
+
+        def action(conn: sqlite3.Connection) -> None:
+            conn.executemany(
+                "INSERT INTO card_decisions (day, engine, outcome, why, others, asked, count, max_short_mb, max_ms, sum_ms) "
+                "VALUES (:day, :engine, :outcome, :why, :others, :asked, :count, :max_short_mb, :max_ms, :sum_ms) "
+                "ON CONFLICT (day, engine, outcome, why, others, asked) DO UPDATE SET count = count + excluded.count, "
+                "max_short_mb = MAX(max_short_mb, excluded.max_short_mb), max_ms = MAX(max_ms, excluded.max_ms), "
+                "sum_ms = sum_ms + excluded.sum_ms", record["decisions"])
+            conn.executemany(
+                "INSERT INTO card_peaks (day, engine, card, max_mb) VALUES (:day, :engine, :card, :max_mb) "
+                "ON CONFLICT (day, engine, card) DO UPDATE SET max_mb = MAX(max_mb, excluded.max_mb)", record["peaks"])
+            conn.execute("INSERT INTO card_plan (id, at, plan) VALUES (1, ?, ?) "
+                         "ON CONFLICT (id) DO UPDATE SET at = excluded.at, plan = excluded.plan",
+                         (now, json.dumps(record["plan"], sort_keys=True)))
+            conn.execute("DELETE FROM card_decisions WHERE day < ?", (oldest,))
+            conn.execute("DELETE FROM card_peaks WHERE day < ?", (oldest,))
+
+        with self._lock:
+            self._write(action)
+
     def comparison_counts(self) -> dict[str, int]:
         with self._lock:
             rows = self._conn.execute("SELECT status, COUNT(*) FROM comparisons GROUP BY status ORDER BY status").fetchall()
@@ -622,6 +661,28 @@ def read_snapshot(path: str | os.PathLike[str]) -> LedgerSnapshot:
                     conn.execute("ROLLBACK")
         except sqlite3.DatabaseError as error:
             raise StoreSchemaError(f"{path} is not a readable shadow ledger: {error}") from error
+    finally:
+        conn.close()
+
+
+def read_cards(path: str | os.PathLike[str]) -> dict[str, Any]:
+    """What the card rule recorded, in one read-only transaction. Raises as ``read_snapshot`` does."""
+    path = Path(path)
+    if not path.is_file():
+        raise FileNotFoundError(f"no ledger at {path}")
+    conn = sqlite3.connect(f"file:{quote(str(path.resolve()))}?mode=ro", uri=True, timeout=READ_BUSY_TIMEOUT_S, isolation_level=None)
+    conn.row_factory = sqlite3.Row
+    try:
+        conn.execute("BEGIN")
+        plan = conn.execute("SELECT at, plan FROM card_plan").fetchone()
+        return {
+            "at": plan["at"] if plan else None, "plan": json.loads(plan["plan"]) if plan else None,
+            "decisions": [dict(row) for row in conn.execute("SELECT * FROM card_decisions ORDER BY day DESC, count DESC")],
+            "peaks": [dict(row) for row in conn.execute(
+                "SELECT engine, card, MAX(max_mb) AS max_mb FROM card_peaks GROUP BY engine, card ORDER BY engine, card")],
+        }
+    except sqlite3.DatabaseError as error:
+        raise StoreSchemaError(f"{path} holds no record of the card rule: {error}") from error
     finally:
         conn.close()
 

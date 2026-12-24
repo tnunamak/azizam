@@ -281,7 +281,7 @@ function ConnectBody({
     setPhase("start");
   }
 
-  const title = `${reconnect ? "Reconnect" : "Connect"} ${noun}`;
+  const title = reconnect ? `Sign in again: ${noun}` : `Connect ${noun}`;
   const stepLabel = phase === "start" ? "Step 1 of 2 · Sign in" : phase === "paste" ? "Step 2 of 2 · Finish" : null;
 
   return (
