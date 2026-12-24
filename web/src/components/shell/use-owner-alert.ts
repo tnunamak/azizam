@@ -32,6 +32,12 @@ export function ownerEngineAlert(
     : null;
 }
 
+/** A sign-in that still works but ends within days: worth a warning, not a fault. */
+export function ownerSignInEnding(providers: ProviderStatusView[]): string | null {
+  const ending = providers.find((provider) => provider.enabled === true && provider.signInEndsAt);
+  return ending ? `${ending.name} needs a new sign-in soon.` : null;
+}
+
 export function ownerProviderAlert(
   providers: ProviderStatusView[],
 ): string | null {
@@ -40,7 +46,9 @@ export function ownerProviderAlert(
       provider.enabled === true &&
       (provider.reachable === false || provider.keyState === "missing"),
   );
-  if (!failed) return null;
+  if (!failed) {
+    return ownerSignInEnding(providers);
+  }
   if (failed.connectionStatus === "needs_reconnect") return `${failed.name} needs a new sign-in.`;
   return failed.keyState === "missing"
     ? `${failed.name} needs a provider key.`

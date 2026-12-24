@@ -18,6 +18,7 @@ import { CompactTouchTargets } from "@/components/ui/compact-touch-targets";
 import { groupEngines, humanCapabilities } from "./engine-groups";
 import { AddEngineDialog } from "./add-engine/add-engine-dialog";
 import { LeftOutRecords } from "./left-out-records";
+import { Modes } from "./modes";
 import { EngineRecordPage } from "./record/engine-record-page";
 import { ErrorState } from "@/components/product/error-state";
 import { useViewer } from "@/components/shell/session";
@@ -232,7 +233,7 @@ function EnginesContents() {
     // The group heading names the first capability; list only the others.
     const alsoServes = humanCapabilities(service.capabilities).slice(1).join(", ");
     const stateKey =
-      !service.enabled || serviceState.label === "Disabled"
+      !service.enabled || ["Disabled", "Out of use"].includes(serviceState.label)
         ? "off"
         : ["Ready", "Ready to start", "Standby, stopped"].includes(
               serviceState.label,
@@ -283,7 +284,7 @@ function EnginesContents() {
                   <StateBadge
                     state={stateKey}
                     word={
-                      stateKey === "off"
+                      stateKey === "off" && serviceState.label !== "Out of use"
                         ? undefined
                         : serviceState.label || undefined
                     }
@@ -436,6 +437,13 @@ function EnginesContents() {
       />
 
       <div className="space-y-(--space-section)">
+        <Modes
+          engines={services.filter((service) => !infrastructureIds.has(service.id))}
+          engineName={(id) => {
+            const service = registryData?.services[id];
+            return service ? displayName(service) : id;
+          }}
+        />
         <div className="flex flex-wrap items-center justify-between gap-3">
           <label
             htmlFor="show-not-in-use-engines"

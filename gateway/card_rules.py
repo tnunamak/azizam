@@ -1,0 +1,622 @@
+"""One check before work starts on a graphics card, whichever way the work comes in.
+
+Every request to an engine leaves through ``engine_egress``. This module decides there whether the engine may start work:
+
+- An engine is *held* from the first request that starts work on it until its work ends. A request to an engine whose
+  holding was granted joins it at once.
+- Any other request needs room. What its engine must still take (its stated need less what its processes hold now), beside
+  what every other engine at work on that card may still take, must fit in the free memory.
+- Without room, idle engines are asked to give their memory back, only when that covers the shortage, and as few as
+  possible. Otherwise the request waits its turn for a bounded time, and then gets one clear answer (``CardBusy``).
+- A caller with another way to do the work (``no_wait``) gets that answer at once.
+
+What an engine needs is data on its service record: its cards (``resources.gpu.devices``), its memory
+(``resources.vram_gb_estimate``, or the claim of its ``resource_capacity``) and how to unload it (``residency.unload``). An
+engine that states no amount is *unknown*: it is let through as before and recorded, never guessed.
+
+The rule is off by default. While it is off it decides and records and changes nothing (``mode`` "shadow").
+
+The order-dependent parts are model-checked in docs/design/card-rules-tla. State is in memory: one gateway process serves
+one database. After a restart an engine with its own queue counts as at work until its queue reads empty.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+import threading
+import time
+from collections.abc import AsyncIterator, Awaitable, Callable, Generator, Mapping
+from contextvars import ContextVar
+from dataclasses import dataclass, field
+from typing import Any
+
+from gateway.card_memory import CardReading
+from gateway.transition_gate import TransitionUnavailable
+
+LOG = logging.getLogger(__name__)
+
+# A reading is used for this long. The gateway accounts for its own requests and unloads in between; only an engine that
+# empties itself, or a program outside the gateway, can make it wrong.
+READING_MAX_AGE_S = 5.0
+READING_REFRESH_S = 4.0
+READING_TIMEOUT_S = 5.0
+RELEASE_TIMEOUT_S = 30.0
+DEFAULT_WAIT_S = 120.0
+RECHECK_S = 0.5
+# An engine that was asked for its memory is not asked again by the same request for this long.
+ASK_AGAIN_S = 10.0
+RETRY_AFTER_S = 10
+MAX_SHADOW_TASKS = 8
+RECORD_FLUSH_S = 30.0
+
+FITS, UNKNOWN, SHORT, IMPOSSIBLE = "fits", "unknown", "short", "impossible"
+
+
+class CardBusy(TransitionUnavailable):
+    """The card has no room for this work now. Nothing was sent."""
+
+    def __init__(self, engine: str, *, reason: str = "card_busy") -> None:
+        super().__init__("graphics-card", reason=reason, service=engine, retry_after_s=RETRY_AFTER_S)
+
+
+class CardWaitCancelled(CardBusy):
+    """The caller of a waiting request is gone, or its job was cancelled. Its place was given up."""
+
+    def __init__(self, engine: str) -> None:
+        super().__init__(engine, reason="cancelled")
+
+
+@dataclass(frozen=True)
+class Engine:
+    """What one engine's record says about cards. Records that share an address are one engine."""
+
+    id: str
+    cards: frozenset[int]
+    need_mb: int | None = None
+    addresses: frozenset[str] = frozenset()
+    # The paths that start work; ``None`` means every request that is not a plain read.
+    work_paths: frozenset[str] | None = None
+    # Its declared operations that only give memory back. They are never work.
+    freeing_paths: frozenset[str] = frozenset()
+    # It answers a request before the work ends, so only its own queue says when it is done.
+    own_queue: bool = False
+    can_unload: bool = False
+    services: tuple[str, ...] = ()
+
+    @property
+    def card(self) -> int | None:
+        """The one card its stated amount belongs to. An amount over several cards does not say how much goes where."""
+        return next(iter(self.cards)) if len(self.cards) == 1 else None
+
+
+@dataclass(frozen=True)
+class Plan:
+    engines: Mapping[str, Engine] = field(default_factory=dict)
+    by_address: Mapping[str, str] = field(default_factory=dict)
+    by_service: Mapping[str, str] = field(default_factory=dict)
+    # Services that state no card, or cannot be covered, with the reason: they are reported, never guessed.
+    uncovered: Mapping[str, str] = field(default_factory=dict)
+
+
+@dataclass
+class _Holding:
+    count: int = 0
+    granted: bool = False
+    sent: int = 0
+
+
+@dataclass(frozen=True)
+class Verdict:
+    kind: str
+    short_mb: int = 0
+    others: tuple[str, ...] = ()
+    why: str = ""
+
+
+def _today() -> str:
+    return time.strftime("%Y-%m-%d", time.gmtime())
+
+
+class _Ticket:
+    __slots__ = ("engine", "loop", "wake", "asked")
+
+    def __init__(self, engine: Engine) -> None:
+        self.engine = engine
+        self.loop = asyncio.get_running_loop()
+        self.wake = asyncio.Event()
+        self.asked: dict[str, float] = {}
+
+
+class Hold:
+    """One request's part in a holding. ``leave`` ends it, once, from any thread."""
+
+    __slots__ = ("_rules", "_engine", "_open")
+
+    def __init__(self, rules: "CardRules", engine: str) -> None:
+        self._rules, self._engine, self._open = rules, engine, True
+
+    def leave(self) -> None:
+        if self._open:
+            self._open = False
+            self._rules._leave(self._engine)
+
+
+_NO_WAIT: ContextVar[bool] = ContextVar("card_rules_no_wait", default=False)
+_CANCELLED: ContextVar[Callable[[], Awaitable[bool]] | None] = ContextVar("card_rules_cancelled", default=None)
+
+
+@contextlib.contextmanager
+def no_wait() -> Generator[None]:
+    """The caller has another way to do this work: answer at once instead of waiting or unloading anything."""
+    token = _NO_WAIT.set(True)
+    try:
+        yield
+    finally:
+        _NO_WAIT.reset(token)
+
+
+@contextlib.contextmanager
+def cancelled_by(check: Callable[[], Awaitable[bool]] | None) -> Generator[None]:
+    """While a request of this task waits for a card, ``check`` says whether its caller is gone."""
+    token = _CANCELLED.set(check)
+    try:
+        yield
+    finally:
+        _CANCELLED.reset(token)
+
+
+class CardRules:
+    def __init__(
+        self, *, read: Callable[[], CardReading], release: Callable[[str], Awaitable[bool]],
+        queue_is_empty: Callable[[str], Awaitable[bool]], record: Callable[[dict[str, Any]], None] | None = None,
+        enabled: Callable[[], bool] = lambda: False, wait_s: Callable[[], float] = lambda: DEFAULT_WAIT_S,
+        tidy: Callable[[], None] = lambda: None,
+    ) -> None:
+        self._read, self._release, self._queue_is_empty = read, release, queue_is_empty
+        self._record, self._enabled, self._wait_s = record, enabled, wait_s
+        # Ends the holdings of answers that were dropped without a close; asked before a wait concludes anything.
+        self._tidy = tidy
+        # Never held while calling out. ``engine_egress`` may call in while it holds its own lock, never the reverse.
+        self._lock = threading.RLock()
+        self.plan = Plan()
+        self._held: dict[str, _Holding] = {}
+        # Engines that are being emptied, each with the number of unloads that say so.
+        self._unloading: dict[str, int] = {}
+        self._line: list[_Ticket] = []
+        self._reading: CardReading | None = None
+        # Readings being made, each with the task that makes it: what happens meanwhile is written into them too.
+        self._making: list[tuple[CardReading, asyncio.Task[CardReading | None]]] = []
+        self._readable = True
+        self._last_work: dict[str, float] = {}
+        self._was_enabled = False
+        self._shadow: set[asyncio.Task[None]] = set()
+        self._rows: dict[tuple[Any, ...], dict[str, Any]] = {}
+        self._peaks: dict[tuple[str, str, int], int] = {}
+
+    # ---- what the records say --------------------------------------------------------------------------------------------
+
+    def install(self, plan: Plan) -> None:
+        """Take a new plan. An engine with its own queue that is new here counts as at work until its queue reads empty."""
+        with self._lock:
+            for engine in plan.engines.values():
+                if engine.own_queue and engine.id not in self.plan.engines:
+                    self._held.setdefault(engine.id, _Holding())
+            for gone in set(self._held) - set(plan.engines):
+                if self._held[gone].count == 0:
+                    del self._held[gone]
+            self.plan = plan
+            self._reading = None
+
+    def engine_for(self, address: str, method: str, path: str | None) -> Engine | None:
+        """The engine this request starts work on, or ``None``: a plain read, a control call, or an engine on no card."""
+        engine = self.plan.engines.get(self.plan.by_address.get(address, ""))
+        if engine is None or method in ("GET", "HEAD", "OPTIONS") or path in engine.freeing_paths:
+            return None
+        return engine if engine.work_paths is None or path is None or path in engine.work_paths else None
+
+    # ---- the way in ------------------------------------------------------------------------------------------------------
+
+    async def enter(self, engine: Engine, *, wait_s: float | None = None, quiet: bool = False) -> Hold:
+        """Hold the engine for one request: at once, after a wait, or not at all (``CardBusy``). ``quiet`` keeps a plain pass out
+        of the record, for a holding around work whose requests are counted themselves."""
+        started = time.monotonic()
+        if not self._authority():
+            self._watch(engine, quiet)
+            return Hold(self, engine.id)
+        with self._lock:
+            holding = self._held.get(engine.id)
+            if holding is not None and holding.granted and engine.id not in self._unloading:
+                return self._grant(engine)
+            verdict = (Verdict(SHORT, why="unloading") if engine.id in self._unloading else self._judge(engine, self._reading))
+            # An engine that states no amount goes through as it did before the rule, without a wait.
+            if (verdict.kind == UNKNOWN and verdict.why != "no_reading") or (verdict.kind == FITS and self._may_pass(engine)):
+                if not quiet:
+                    self._note(engine, verdict, "passed", started)
+                return self._grant(engine)
+        return await self._wait_turn(engine, started, self._wait_s() if wait_s is None else wait_s)
+
+    @contextlib.asynccontextmanager
+    async def hold(self, service_id: str, *, wait_s: float | None = None, quiet: bool = True) -> AsyncIterator[None]:
+        """Hold a service's engine around work that is more than one request: an engine start, a whole job, or (``quiet``
+        False, as nothing else counts it) a session over a socket of its own."""
+        engine = self.plan.engines.get(self.plan.by_service.get(service_id, ""))
+        held = await self.enter(engine, wait_s=wait_s, quiet=quiet) if engine is not None else None
+        try:
+            yield
+        finally:
+            if held is not None:
+                held.leave()
+
+    def _authority(self) -> bool:
+        enabled = bool(self._enabled())
+        if enabled != self._was_enabled:
+            with self._lock:
+                self._was_enabled = enabled
+                if enabled:
+                    # What started while the rule only watched was never checked: it keeps others out, and nothing joins it.
+                    for holding in self._held.values():
+                        holding.granted = False
+        return enabled
+
+    def _grant(self, engine: Engine) -> Hold:
+        with self._lock:
+            holding = self._held.setdefault(engine.id, _Holding())
+            holding.granted = True
+            holding.count += 1
+            holding.sent += 1
+            self._last_work[engine.id] = time.monotonic()
+            for reading in self._readings():
+                reading.worked.add(engine.id)
+        return Hold(self, engine.id)
+
+    def _leave(self, engine_id: str) -> None:
+        with self._lock:
+            holding = self._held.get(engine_id)
+            if holding is None:
+                return
+            holding.count -= 1
+            self._last_work[engine_id] = time.monotonic()
+            engine = self.plan.engines.get(engine_id)
+            if holding.count <= 0 and (engine is None or not engine.own_queue):
+                del self._held[engine_id]
+            self._wake()
+
+    # ---- the wait --------------------------------------------------------------------------------------------------------
+
+    def _wake(self) -> None:
+        for ticket in self._line:
+            with contextlib.suppress(RuntimeError):  # its loop has ended
+                ticket.loop.call_soon_threadsafe(ticket.wake.set)
+
+    def _first(self, ticket: _Ticket) -> bool:
+        """True when nobody who came earlier waits for one of the same cards."""
+        for other in self._line:
+            if other is ticket:
+                return True
+            if other.engine.cards & ticket.engine.cards:
+                return False
+        return True
+
+    def _may_pass(self, engine: Engine) -> bool:
+        """A request whose engine must still take memory never overtakes one that waits for the same card."""
+        reading = self._reading
+        return (not any(ticket.engine.cards & engine.cards for ticket in self._line)
+                or (reading is not None and self._growth(engine, reading) == 0))
+
+    async def _wait_turn(self, engine: Engine, started: float, wait_s: float) -> Hold:
+        ticket = _Ticket(engine)
+        patient = not _NO_WAIT.get()
+        cancelled = _CANCELLED.get()
+        verdict = Verdict(SHORT)
+        asked: set[str] = set()
+        waited = False
+        with self._lock:
+            self._line.append(ticket)
+        try:
+            while True:
+                ticket.wake.clear()
+                if not self._authority():  # the owner switched the rule off
+                    return self._grant(engine)
+                with self._lock:
+                    holding = self._held.get(engine.id)
+                    first = self._first(ticket)
+                    if holding is not None and holding.granted and engine.id not in self._unloading:
+                        self._note(engine, verdict, "joined", started, asked)
+                        return self._grant(engine)
+                if first or not patient:
+                    await self._settle(engine)
+                    reading = await self._fresh_reading()
+                    with self._lock:
+                        verdict = self._judge(engine, reading)
+                        if engine.id in self._unloading:
+                            verdict = Verdict(SHORT, why="unloading")
+                        elif verdict.kind == UNKNOWN or (verdict.kind == FITS and (first or self._growth(engine, reading) == 0)):
+                            self._note(engine, verdict, "waited" if waited else "made_room" if asked else "passed", started, asked)
+                            return self._grant(engine)
+                        chosen = self._choose(engine, verdict, reading, ticket.asked) if patient else []
+                        for engine_id in chosen:
+                            self._mark(engine_id, 1)
+                    if verdict.kind == IMPOSSIBLE:
+                        self._note(engine, verdict, "refused", started, asked)
+                        raise CardBusy(engine.id, reason="card_too_small")
+                    if chosen:
+                        ticket.asked.update(dict.fromkeys(chosen, time.monotonic()))
+                        asked.update(chosen)
+                        await self._ask(chosen)
+                        continue
+                if not patient:
+                    self._note(engine, verdict, "sent_elsewhere", started)
+                    raise CardBusy(engine.id)
+                left = started + wait_s - time.monotonic()
+                if left <= 0:
+                    self._note(engine, verdict, "refused", started, asked)
+                    raise CardBusy(engine.id)
+                if cancelled is not None and await cancelled():
+                    self._note(engine, verdict, "cancelled", started, asked)
+                    raise CardWaitCancelled(engine.id)
+                waited = True
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(ticket.wake.wait(), timeout=min(RECHECK_S, left))
+        finally:
+            with self._lock:
+                self._line.remove(ticket)
+                self._wake()
+
+    async def _settle(self, engine: Engine) -> None:
+        """End the holdings of engines on these cards whose own queue is empty now and that got no request meanwhile."""
+        self._tidy()
+        with self._lock:
+            open_queues = [(other, holding, holding.sent) for other_id, holding in self._held.items()
+                           if holding.count <= 0 and (other := self.plan.engines.get(other_id)) is not None
+                           and other.own_queue and other.cards & engine.cards]
+        for other, holding, sent in open_queues:
+            try:
+                async with asyncio.timeout(READING_TIMEOUT_S):
+                    empty = await self._queue_is_empty(other.id)
+            except Exception as exc:  # noqa: BLE001 - a queue that cannot be read says nothing: the engine stays held
+                LOG.info("the queue of %s cannot be read: %s", other.id, type(exc).__name__)
+                continue
+            with self._lock:
+                if empty and self._held.get(other.id) is holding and holding.count <= 0 and holding.sent == sent:
+                    del self._held[other.id]
+
+    # ---- the decision ----------------------------------------------------------------------------------------------------
+
+    @staticmethod
+    def _growth(engine: Engine, reading: CardReading | None) -> int:
+        """What the engine may still take on its card. The caller made sure that its amount is known."""
+        held = reading.held_mb.get(engine.id, {}).get(engine.card or 0, 0) if reading is not None else 0
+        return max(0, (engine.need_mb or 0) - held)
+
+    def _judge(self, engine: Engine, reading: CardReading | None) -> Verdict:
+        card = engine.card
+        others = tuple(sorted(
+            other_id for other_id in set(self._held) | (reading.worked if reading is not None else set())
+            if other_id != engine.id and (other := self.plan.engines.get(other_id)) is not None and other.cards & engine.cards))
+        if engine.need_mb is None or card is None:
+            return Verdict(UNKNOWN, others=others, why="no_amount" if engine.need_mb is None else "several_cards")
+        if reading is None or time.monotonic() - reading.at > READING_MAX_AGE_S or card in reading.unreadable or card not in reading.free_mb:
+            return Verdict(UNKNOWN, others=others, why="no_reading")
+        growth = self._growth(engine, reading)
+        if growth == 0:
+            return Verdict(FITS, others=others, why="holds_its_memory")
+        if growth > reading.total_mb[card]:
+            return Verdict(IMPOSSIBLE, growth - reading.total_mb[card], others, "more_than_the_card")
+        room = reading.free_mb[card]
+        for other_id in others:
+            other = self.plan.engines[other_id]
+            if other.need_mb is None or other.card is None:
+                # It works, and nobody says how much it may take: room cannot be proven until it is done.
+                return Verdict(SHORT, growth, others, "other_states_no_amount")
+            room -= self._growth(other, reading)
+        return Verdict(FITS, 0, others, "room") if growth <= room else Verdict(SHORT, growth - room, others, "no_room")
+
+    def _choose(self, engine: Engine, verdict: Verdict, reading: CardReading | None, asked: Mapping[str, float]) -> list[str]:
+        """The idle engines to ask for their memory: the fewest that cover the shortage, and none when they cannot."""
+        if verdict.kind != SHORT or verdict.why != "no_room" or reading is None or engine.card is None:
+            return []
+        card = engine.card
+        idle = [(reading.held_mb.get(other.id, {}).get(card, 0), other.id) for other in self.plan.engines.values()
+                if other.can_unload and card in other.cards and other.id != engine.id and other.id not in self._held
+                and other.id not in self._unloading and time.monotonic() - asked.get(other.id, float("-inf")) > ASK_AGAIN_S]
+        enough = [row for row in idle if row[0] >= verdict.short_mb]
+        if enough:  # one is enough: the one that has been idle for the longest time
+            return [min(enough, key=lambda row: (self._last_work.get(row[1], 0.0), row[0]))[1]]
+        chosen, covered = [], 0
+        for held, other_id in sorted(idle, reverse=True):
+            if held <= 0:
+                break
+            chosen.append(other_id)
+            covered += held
+            if covered >= verdict.short_mb:
+                return chosen
+        return []
+
+    async def _ask(self, engines: list[str]) -> None:
+        async def one(engine_id: str) -> None:
+            freed = False
+            try:
+                async with asyncio.timeout(RELEASE_TIMEOUT_S):
+                    freed = await self._release(engine_id)
+            except Exception as exc:  # noqa: BLE001 - an engine that keeps its memory leaves the request waiting
+                LOG.warning("%s did not give its card memory back: %s", engine_id, type(exc).__name__)
+            finally:
+                with self._lock:
+                    self._mark(engine_id, -1)
+                    if freed:
+                        self.unloaded(engine_id)
+                    self._wake()
+
+        await asyncio.gather(*(one(engine_id) for engine_id in engines))
+
+    def begin_unload(self, service_id: str) -> bool:
+        """Claim the engine for an unload. False while a request that passed the rule is on its way to it or works there.
+        While the rule only watches it never refuses."""
+        with self._lock:
+            engine_id = self.plan.by_service.get(service_id)
+            if engine_id is None:
+                return True
+            holding = self._held.get(engine_id)
+            if self._was_enabled and holding is not None and holding.count > 0:
+                return False
+            self._mark(engine_id, 1)
+            return True
+
+    def end_unload(self, service_id: str) -> None:
+        with self._lock:
+            self._mark(self.plan.by_service.get(service_id, service_id), -1)
+            self.unloaded(service_id)
+            self._wake()
+
+    def _mark(self, engine_id: str, change: int) -> None:
+        with self._lock:
+            left = self._unloading.get(engine_id, 0) + change
+            if left > 0:
+                self._unloading[engine_id] = left
+            else:
+                self._unloading.pop(engine_id, None)
+
+    def unloaded(self, service_id: str) -> None:
+        """An unload of this service ended: no reading may still say that it has memory, also one that is being made."""
+        with self._lock:
+            engine_id = self.plan.by_service.get(service_id, service_id)
+            for reading in self._readings():
+                reading.held_mb.pop(engine_id, None)
+                reading.emptied.add(engine_id)
+
+    # ---- readings --------------------------------------------------------------------------------------------------------
+
+    def _readings(self) -> list[CardReading]:
+        return [*([self._reading] if self._reading is not None else []), *(reading for reading, _task in self._making)]
+
+    async def _fresh_reading(self) -> CardReading | None:
+        """A reading that ends after this call. Several callers share one. ``None`` when the cards cannot be read."""
+        with self._lock:
+            loop = asyncio.get_running_loop()
+            task = next((task for _reading, task in self._making if task.get_loop() is loop), None)
+            if task is None:
+                begun = CardReading({}, {}, {}, worked=set(self._held))
+                task = loop.create_task(self._take(begun))
+                self._making.append((begun, task))
+        try:
+            return await asyncio.wait_for(asyncio.shield(task), READING_TIMEOUT_S)
+        except TimeoutError:
+            return None
+
+    async def _take(self, begun: CardReading) -> CardReading | None:
+        try:
+            at = time.monotonic()
+            try:
+                seen = await asyncio.to_thread(self._read)
+            except Exception as exc:  # noqa: BLE001 - without a reading nothing is concluded
+                if self._readable:
+                    LOG.warning("the cards cannot be read, so nothing is concluded about them: %s", exc)
+                self._readable = False
+                return None
+            self._readable = True
+            with self._lock:
+                held: dict[str, dict[int, int]] = {}
+                for service_id, cards in seen.held_mb.items():
+                    engine_id = self.plan.by_service.get(service_id, service_id)
+                    if engine_id in begun.emptied:
+                        continue
+                    into = held.setdefault(engine_id, {})
+                    for card, amount in cards.items():
+                        into[card] = into.get(card, 0) + amount
+                begun.held_mb, begun.free_mb, begun.total_mb = held, seen.free_mb, seen.total_mb
+                begun.unreadable, begun.at = seen.unreadable, at
+                self._reading = begun
+                day = _today()
+                for engine_id in self.plan.engines.keys() & held.keys():
+                    for card, amount in held[engine_id].items():
+                        key = (day, engine_id, card)
+                        self._peaks[key] = max(self._peaks.get(key, 0), amount)
+                return begun
+        finally:
+            with self._lock:
+                self._making = [row for row in self._making if row[0] is not begun]
+
+    # ---- watching and recording ------------------------------------------------------------------------------------------
+
+    def _watch(self, engine: Engine, quiet: bool) -> None:
+        """Shadow: let the request go, and work out beside it what the rule would have said."""
+        with self._lock:
+            holding = self._held.get(engine.id)
+            first = holding is None or holding.count <= 0
+            self._grant(engine)
+        if first and len(self._shadow) < MAX_SHADOW_TASKS:
+            task = asyncio.get_running_loop().create_task(self._would(engine, _NO_WAIT.get(), quiet))
+            self._shadow.add(task)
+            task.add_done_callback(self._shadow.discard)
+
+    async def _would(self, engine: Engine, impatient: bool, quiet: bool) -> None:
+        started = time.monotonic()
+        try:
+            await self._settle(engine)
+            reading = await self._fresh_reading()
+            with self._lock:
+                verdict = self._judge(engine, reading)
+                chosen = [] if impatient else self._choose(engine, verdict, reading, {})
+                outcome = ("would_pass" if verdict.kind in (FITS, UNKNOWN) else "would_refuse" if verdict.kind == IMPOSSIBLE
+                           else "would_send_elsewhere" if impatient else "would_ask" if chosen else "would_wait")
+                if outcome != "would_pass" or not quiet:
+                    self._note(engine, verdict, outcome, started, set(chosen))
+        except Exception:  # noqa: BLE001 - watching never fails a request
+            LOG.warning("the card rule could not work out a verdict", exc_info=True)
+
+    def _note(self, engine: Engine, verdict: Verdict, outcome: str, started: float, asked: set[str] | None = None) -> None:
+        """Count one decision. Rows hold engine names and amounts, nothing of the request or its caller."""
+        key = (_today(), engine.id, outcome, verdict.why,
+               ",".join(verdict.others), ",".join(sorted(asked or ())))
+        took = (time.monotonic() - started) * 1000
+        with self._lock:
+            row = self._rows.setdefault(key, {"count": 0, "max_short_mb": 0, "max_ms": 0.0, "sum_ms": 0.0})
+            row["count"] += 1
+            row["max_short_mb"] = max(row["max_short_mb"], verdict.short_mb)
+            row["max_ms"] = max(row["max_ms"], took)
+            row["sum_ms"] += took
+
+    def take_record(self) -> dict[str, Any]:
+        """What was counted since the last call, and the plan it was counted under."""
+        with self._lock:
+            rows, self._rows = self._rows, {}
+            peaks, self._peaks = self._peaks, {}
+            plan = self.plan
+        names = ("day", "engine", "outcome", "why", "others", "asked")
+        return {
+            "decisions": [{**dict(zip(names, key, strict=True)), **row} for key, row in rows.items()],
+            "peaks": [{"day": day, "engine": engine, "card": card, "max_mb": amount} for (day, engine, card), amount in peaks.items()],
+            "plan": {
+                "decides": self._was_enabled,
+                "engines": {engine.id: {"services": list(engine.services), "cards": sorted(engine.cards), "need_mb": engine.need_mb,
+                                        "can_unload": engine.can_unload, "own_queue": engine.own_queue}
+                            for engine in plan.engines.values()},
+                "uncovered": dict(plan.uncovered),
+            },
+        }
+
+    async def flush(self) -> None:
+        if self._record is not None and self.plan.engines:
+            try:
+                await asyncio.to_thread(self._record, self.take_record())
+            except Exception as exc:  # noqa: BLE001 - a record that cannot be kept never stops work
+                LOG.warning("the card rule's record was not kept: %s", type(exc).__name__)
+
+    async def run(self) -> None:
+        """Keep a recent reading, so that a request to an engine that is ready passes at once, and write the record."""
+        flushed = time.monotonic()
+        while True:
+            if self.plan.engines:
+                await self._fresh_reading()
+            if time.monotonic() - flushed >= RECORD_FLUSH_S:
+                await self.flush()
+                flushed = time.monotonic()
+            await asyncio.sleep(READING_REFRESH_S)
+
+    def state(self) -> dict[str, Any]:
+        """What is held now, for the owner's report and tests."""
+        with self._lock:
+            return {"held": {engine: holding.count for engine, holding in self._held.items()},
+                    "waiting": [ticket.engine.id for ticket in self._line], "unloading": sorted(self._unloading)}

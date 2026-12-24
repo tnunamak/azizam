@@ -4,6 +4,9 @@ Release A implementation and dispatch gate, based on `803f8350` and design v2 on
 `design/headless-resources`. This inventory describes the checked source, not a
 probe of a running gateway.
 
+This file is about the owner's limits on apps and queues. The check of graphics card memory, and
+every way in that it covers, is in [CARD_RULES.md](CARD_RULES.md).
+
 ## Decision contract
 
 Both pure evaluators retain their legacy summaries. Route decisions still use

@@ -4,7 +4,7 @@ This directory holds the release defaults of the config sections (design: `docs/
 Every file here is read-only data that ships with a release. An upgrade replaces it. The owner never edits it: an
 owner's change is a sparse override in `admin.db` (tables `config_overrides` and `config_changes`).
 
-Eighteen sections ship. The table lists each owner-changeable section. Release-only adapter admission/storage,
+Nineteen sections ship. The table lists each owner-changeable section. Release-only adapter admission/storage,
 discovery and workflow tombstone policies live directly in `registry/`, outside this directory: they are not owner
 sections. The existing `adapter_uploads` owner setting remains the sole home for upload enablement and owner size caps:
 
@@ -13,6 +13,7 @@ sections. The existing `adapter_uploads` owner setting remains the sole home for
 | `instance` | the instance name, public base URL and default theme | `PUT /admin/api/settings/instance` |
 | `resource_admission` | the media job admission limits (`media_jobs`) | `PUT /admin/api/operator/media-job-admission` |
 | `service_availability` | per-service availability overrides, keyed by service id (no release entries) | `PUT /admin/api/operator/service-availability` |
+| `engine_modes` | the owner's modes (named sets of engines kept out of use for a while) and the running one (the release ships none) | `/admin/api/engine-modes` |
 | `model_aliases` | the stable names, engines and voice aliases of each operation | the config API (`/admin/api/config`) |
 | `llm` | whether the loaded model is pinned, and the swap drain of a model switch | the config API |
 | `model_routing` | the model switch and upstream read timeouts | the config API |

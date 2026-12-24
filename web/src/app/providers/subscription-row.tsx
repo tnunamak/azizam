@@ -14,7 +14,7 @@ import {
 
 const ACTION_LABEL: Record<SubscriptionAction, string> = {
   connect: "Connect",
-  reconnect: "Reconnect",
+  reconnect: "Sign in again",
   open: "Open",
   check: "Check now",
 };
@@ -63,6 +63,8 @@ export function SubscriptionRow({
       metaTitle={state.detail}
       facts={[<StateWord key="state" tone={state.tone} word={state.word} />]}
       factClassName="w-28"
+      // On a phone a line that asks for something is shown whole, not cut after three words.
+      className={state.tone === "warn" || state.tone === "bad" ? "max-sm:[&_[data-slot=list-row-meta]]:whitespace-normal" : undefined}
       trailing={
         <span className="flex items-center gap-1">
           <span role="status" className="max-w-44 text-xs text-muted-foreground empty:sr-only">{setupNote(sub)}</span>

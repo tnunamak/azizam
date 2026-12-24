@@ -472,6 +472,9 @@ NOT_CREDENTIAL_TABLES = {
     # caller, resources and phase. It holds no secret and grants nothing; the authority is off, and a ticket only records
     # what the scheduler decided for a request.
     "admission_tickets",
+    # The record of the graphics card check (gateway/arbitration/store.py): counts of its decisions by day, the most memory each
+    # engine was seen to hold, and the plan it worked with. Engine names and amounts only; it grants nothing.
+    "card_decisions", "card_peaks", "card_plan",
     # Owner overrides of release-default config sections and their change log. An entry that holds a secret keeps only a
     # secret reference; the values grant nothing by themselves. The one writer (apply_config_change / revert_config_change)
     # checks the browser session in its transaction anyway (decision D41).

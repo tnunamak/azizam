@@ -210,13 +210,14 @@ def test_the_table_has_exactly_the_golden_codes():
     assert set(_COPY) == set(GOLDEN)
 
 
-@pytest.mark.parametrize("code", sorted(GOLDEN))
-def test_each_code_renders_its_golden_layer_and_sentence(code):
-    layer, member, *api = GOLDEN[code]
-    api_template = api[0] if api else member
-    assert describe(code, **_fields(member)) == (layer, member.format(**_fields(member)))
-    assert describe(code, audience="ui", **_fields(member)) == (layer, member.format(**_fields(member)))
-    assert describe(code, audience="api", **_fields(api_template)) == (layer, api_template.format(**_fields(api_template)))
+def test_each_code_renders_its_golden_layer_and_sentence(subtests):
+    for code in sorted(GOLDEN):
+        with subtests.test(code):
+            layer, member, *api = GOLDEN[code]
+            api_template = api[0] if api else member
+            assert describe(code, **_fields(member)) == (layer, member.format(**_fields(member)))
+            assert describe(code, audience="ui", **_fields(member)) == (layer, member.format(**_fields(member)))
+            assert describe(code, audience="api", **_fields(api_template)) == (layer, api_template.format(**_fields(api_template)))
 
 
 # --- describe(): which values may be shown -------------------------------------------------

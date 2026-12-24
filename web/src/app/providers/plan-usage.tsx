@@ -3,8 +3,20 @@
 import { Progress } from "@/components/ui/progress";
 import type { ConnectionStatus } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import { formatRelativeTime } from "@/lib/format";
 import { planCounts, planUsage, planUsagePageUrl } from "./subscription-state";
+
+/** Where the numbers come from, or why there are none. */
+function limitsNote(name: string, shown: boolean, { status, usage_read: read }: ConnectionStatus): string {
+  if (status === "needs_reconnect") {
+    return shown ? "These are from before the sign-in ended." : "Sign in again to see how much of the plan is used.";
+  }
+  if (read === "no_answer") {
+    return `${name} gave no numbers when Azizam last asked. ${shown ? "These are the last ones it gave. " : ""}Azizam asks again in a few minutes.`;
+  }
+  if (read && !shown) return `Asking ${name} how much of the plan is used…`;
+  if (read) return `Azizam asks ${name} for these every few minutes while this page is open.`;
+  return shown ? `${name} sends these with each answer.` : `${name} does not tell Azizam how much of the plan is used.`;
+}
 
 /** How much of the plan is used, as its provider last said, one bar per limit. */
 export function PlanLimits({ sub, now }: { sub: ConnectionStatus; now: number }) {
@@ -23,13 +35,11 @@ export function PlanLimits({ sub, now }: { sub: ConnectionStatus; now: number })
           {!limit.stale && limit.window.used_percent >= 0 && (
             <Progress value={limit.window.used_percent} aria-label={`${limit.name}: ${limit.value}`} />
           )}
-          {limit.resets && <p className="text-muted-foreground">{limit.resets}</p>}
+          <p className="text-muted-foreground">{[limit.resets, limit.read].filter(Boolean).join(" · ")}</p>
         </div>
       ))}
       <p className="text-muted-foreground">
-        {limits.length > 0
-          ? `${name} sends these with each answer. Last read ${formatRelativeTime(sub.usage_limits!.captured_at, now)}.`
-          : `${name} does not tell Azizam how much of the plan is used.`}
+        {limitsNote(name, limits.length > 0, sub)}
         {page && (
           <>
             {" "}

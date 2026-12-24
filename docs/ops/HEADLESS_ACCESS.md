@@ -411,6 +411,12 @@ Selected successful workflows are exercised separately.
 | `POST /admin/api/engines/access` | owner-bearer | denied | `gateway.engine_admin.engine_access`; AdminAuthenticator / _require_admin; owner/admin/superadmin | owner |
 | `POST /admin/api/engines/process-preview` | owner-bearer | denied | `gateway.engine_admin.engine_process_preview`; AdminAuthenticator / _require_admin; owner role required | owner |
 | `POST /admin/api/engines/{service_id}/lifecycle` | owner-bearer | denied | `gateway.engine_admin.engine_lifecycle`; AdminAuthenticator / _require_admin; owner role required | owner |
+| `GET /admin/api/engine-modes` | owner-bearer | denied | `gateway.engine_modes_api.list_engine_modes`; AdminAuthenticator / _require_admin; owner/admin/superadmin | owner |
+| `POST /admin/api/engine-modes` | owner-bearer | denied | `gateway.engine_modes_api.create_engine_mode`; AdminAuthenticator / _require_admin; owner role required | owner |
+| `PUT /admin/api/engine-modes/{mode_id}` | owner-bearer | denied | `gateway.engine_modes_api.update_engine_mode`; AdminAuthenticator / _require_admin; owner role required | owner |
+| `DELETE /admin/api/engine-modes/{mode_id}` | owner-bearer | denied | `gateway.engine_modes_api.delete_engine_mode`; AdminAuthenticator / _require_admin; owner role required | owner |
+| `POST /admin/api/engine-modes/{mode_id}/start` | owner-bearer | denied | `gateway.engine_modes_api.start_engine_mode`; AdminAuthenticator / _require_admin; owner role required | owner |
+| `POST /admin/api/engine-modes/normal` | owner-bearer | denied | `gateway.engine_modes_api.end_engine_mode`; AdminAuthenticator / _require_admin; owner role required | owner |
 | `POST /admin/api/engines/domains/{domain}/transitions` | owner-bearer | denied | `gateway.transition_admin.start_transition`; AdminAuthenticator / _require_admin; owner role required | owner |
 | `GET /admin/api/engines/domains/{domain}/transitions/{op_id}` | owner-bearer | denied | `gateway.transition_admin.get_transition`; AdminAuthenticator / _require_admin; owner role required | owner |
 | `GET /admin/api/engines/domains/{domain}/gate` | owner-bearer | denied | `gateway.transition_admin.get_gate`; AdminAuthenticator / _require_admin; owner role required | owner |

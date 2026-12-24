@@ -81,6 +81,11 @@ function stateNotice(
   if (!view || USABLE.has(view.state)) return null;
   const label = capabilityLabel(row);
   const who = ownerName ?? "the gateway owner";
+  if (view.held)
+    return {
+      text: `${capabilityIs(label, "off for now")}. ${view.detail}`,
+      action: owner ? { label: "Open Engines", href: "/engines/" } : null,
+    };
   if (owner) {
     if (view.state === "blocked")
       return { text: `${capabilityIs(label, "not in your access plan")}.`, action: { label: "Open People", href: "/people?tab=plans" } };

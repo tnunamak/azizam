@@ -14,23 +14,18 @@ import {
 afterEach(cleanup);
 
 describe("timestamp lower bound", () => {
-  it.each([0, -1, 300, 999_999_999])("treats %s as a missing numeric timestamp", (value) => {
-    expect(toDate(value)).toBeNull();
+  it("treats a number too small to be a time as missing", () => {
+    for (const value of [0, -1, 300, 999_999_999]) expect.soft(toDate(value), String(value)).toBeNull();
   });
 
-  it.each([1_000_000_000, 1_700_000_000, 5_000_000_000])(
-    "keeps %s as epoch seconds",
-    (value) => {
-      expect(toDate(value)?.getTime()).toBe(value * 1000);
-    },
-  );
-
-  it.each([5_000_000_001, 1_700_000_000_000])(
-    "keeps %s as epoch milliseconds",
-    (value) => {
-      expect(toDate(value)?.getTime()).toBe(value);
-    },
-  );
+  it("tells epoch seconds from epoch milliseconds", () => {
+    for (const value of [1_000_000_000, 1_700_000_000, 5_000_000_000]) {
+      expect.soft(toDate(value)?.getTime(), String(value)).toBe(value * 1000);
+    }
+    for (const value of [5_000_000_001, 1_700_000_000_000]) {
+      expect.soft(toDate(value)?.getTime(), String(value)).toBe(value);
+    }
+  });
 
   it("preserves ISO strings and Date objects, including historical dates", () => {
     const iso = "2023-11-14T22:13:20.000Z";

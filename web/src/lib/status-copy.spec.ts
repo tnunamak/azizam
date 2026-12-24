@@ -20,15 +20,17 @@ describe("availability reason copy", () => {
     expect(copy).toMatch(/Ask the owner/i);
   });
 
-  it.each(gatewayReasons)("explains %s without naming internals", (code) => {
-    const copy = availabilityReason("unavailable", code);
-    expect(copy).toMatch(/\S.*\.$/);
-    expect(copy).not.toMatch(/\b(?:engine|comfyui|backend)\b|[\w-]+\.(?:py|json|ya?ml|safetensors|ckpt|tsx?)\b/i);
-    if (code === "engine_transitioning") {
-      expect(copy).toContain("Try again shortly.");
-    } else {
-      expect(copy).toContain("Ask the owner");
-      expect(copy).not.toContain("Try again shortly.");
+  it("explains every reason without naming internals", () => {
+    for (const code of gatewayReasons) {
+      const copy = availabilityReason("unavailable", code);
+      expect.soft(copy, code).toMatch(/\S.*\.$/);
+      expect.soft(copy, code).not.toMatch(/\b(?:engine|comfyui|backend)\b|[\w-]+\.(?:py|json|ya?ml|safetensors|ckpt|tsx?)\b/i);
+      if (code === "engine_transitioning") {
+        expect.soft(copy, code).toContain("Try again shortly.");
+      } else {
+        expect.soft(copy, code).toContain("Ask the owner");
+        expect.soft(copy, code).not.toContain("Try again shortly.");
+      }
     }
   });
 
@@ -96,6 +98,7 @@ const remedyCases = [
   ["health_unknown", "error", "status could not be checked"],
   ["unavailable_disabled", "setup", "enable this capability"],
   ["unavailable_unconfigured", "setup", "finish setup"],
+  ["unavailable_held", "error", "when it will return"],
   ["configured", "setup", "Set up but not started"],
   ["policy_denied", "setup", "changing access"],
   ["model_not_deployed", "setup", "not installed"],
@@ -109,15 +112,17 @@ describe("availability copy remedies", () => {
     expect(remedyCases.map(([code]) => code).sort()).toEqual(Object.keys(stateReason).sort());
   });
 
-  it.each(remedyCases)("uses %s copy for a %s remedy", (code, remedy, expected) => {
-    const copy = availabilityReason("unavailable", code);
-    expect(copy).toContain(expected);
-    if (remedy === "wait") {
-      expect(copy).toMatch(/try again/i);
-    } else {
-      expect(copy).not.toMatch(/try again/i);
+  it("names the right remedy for every code", () => {
+    for (const [code, remedy, expected] of remedyCases) {
+      const copy = availabilityReason("unavailable", code);
+      expect.soft(copy, code).toContain(expected);
+      if (remedy === "wait") {
+        expect.soft(copy, code).toMatch(/try again/i);
+      } else {
+        expect.soft(copy, code).not.toMatch(/try again/i);
+      }
+      if (remedy === "setup" || remedy === "error") expect.soft(copy, code).toContain("Ask the owner");
     }
-    if (remedy === "setup" || remedy === "error") expect(copy).toContain("Ask the owner");
   });
 
   it("treats absent capabilities as account setup, not a transient wait", () => {

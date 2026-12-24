@@ -525,6 +525,7 @@ def product_status_summary(rows: list[Mapping[str, Any]]) -> dict[str, Any]:
         reason_code = {
             ("unavailable", "disabled"): "unavailable_disabled",
             ("unavailable", "unconfigured"): "unavailable_unconfigured",
+            ("unavailable", "maintenance"): "unavailable_held",
         }.get((state, evidence.get("kind")), state)
     return {
         "state": state,

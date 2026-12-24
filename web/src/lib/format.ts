@@ -162,3 +162,23 @@ export function formatTimestamp(
   }
   return { children, title: iso, dateTime: iso };
 }
+
+/** The moment `seconds` names, when it names one. */
+export function validResetDate(seconds: number | null): Date | undefined {
+  if (typeof seconds !== "number" || !Number.isFinite(seconds)) return undefined;
+  const date = new Date(seconds * 1000);
+  return Number.isNaN(date.getTime()) ? undefined : date;
+}
+
+/** When a window resets, in the reader's time: "3:10 PM" today, "Thu 3:10 PM" this week, else "Nov 30". */
+export function formatResetTime(resetsAt: number | null, nowMs: number, timeZone?: string): string {
+  const at = validResetDate(resetsAt);
+  if (!at) return "";
+  const day = (date: Date) => date.toLocaleDateString("en-CA", { timeZone });
+  const time = at.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone });
+  if (day(at) === day(new Date(nowMs))) return time;
+  if (at.getTime() - nowMs < 6 * 24 * 60 * 60 * 1000) {
+    return `${at.toLocaleDateString("en-US", { weekday: "short", timeZone })} ${time}`;
+  }
+  return at.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone });
+}

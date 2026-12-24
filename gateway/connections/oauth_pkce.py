@@ -173,10 +173,10 @@ class OAuthPkceMechanism:
         if connection is None or connection["status"] == subscription_store.DISCONNECTED:
             raise SubscriptionError(503, "plan_not_connected", f"No {kind.display_name} plan is connected to this gateway. The owner can connect one.")
         if connection["status"] == subscription_store.NEEDS_RECONNECT:
-            raise SubscriptionError(503, "plan_connection_invalid", f"The gateway's {kind.display_name} connection ended. The owner needs to connect again.")
+            raise SubscriptionError(503, "plan_connection_invalid", f"The gateway's {kind.display_name} sign-in ended. The owner needs to sign in again.")
         tokens = await asyncio.to_thread(ctx.store.load_tokens, kind.id, origin=kind.upstream_origin)
         if not tokens:
-            raise SubscriptionError(503, "plan_connection_invalid", f"The gateway's {kind.display_name} connection ended. The owner needs to connect again.")
+            raise SubscriptionError(503, "plan_connection_invalid", f"The gateway's {kind.display_name} sign-in ended. The owner needs to sign in again.")
         return tokens
 
     async def _refresh(self, ctx, kind: SubscriptionKind, tokens: Mapping[str, Any]) -> str:
@@ -196,7 +196,7 @@ class OAuthPkceMechanism:
                                                status=subscription_store.NEEDS_RECONNECT, reason=subscription_store.REFRESH_REFUSED)
             if invalid is not None:
                 await asyncio.to_thread(ctx.store.drop_tokens, kind.id, session=None, expected_generation=invalid["generation"])
-            raise SubscriptionError(503, "plan_connection_invalid", f"The gateway's {kind.display_name} connection ended. The owner needs to connect again.")
+            raise SubscriptionError(503, "plan_connection_invalid", f"The gateway's {kind.display_name} sign-in ended. The owner needs to sign in again.")
         raise SubscriptionError(503, "plan_refresh_unavailable", f"The {kind.display_name} connection could not be renewed just now. Try again shortly.")
 
     async def _import_record(self, ctx: ConnectionContext, owner_id: str, record: Mapping[str, Any]) -> ConnectionFacts:

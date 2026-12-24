@@ -208,6 +208,8 @@ class ProtocolDescription:
     multipart_filenames: Mapping[str, str] = field(default_factory=dict)
     result_selectors: SelectorDescriptor | None = None
     progress_phases: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    # Which of the engine's requests start work on a card, and how its own queue is read (gateway/card_plan.py).
+    card_use: Mapping[str, Any] = field(default_factory=dict)
     # What a binding of this adapter may hold: its fields, roles and how inputs reach the engine (gateway/binding_descriptors.py).
     binding_descriptor: BindingDescriptor | None = None
     # The digest of the parsed file, so a job can pin the exact description it was accepted with (S2 design, D9). Comments
@@ -447,8 +449,10 @@ class _Compiler:
             result_selectors=selectors, binding_descriptor=binding_descriptor,
             multipart_filenames=MappingProxyType(dict(doc.get("multipart_filenames") or {})),
             progress_phases=MappingProxyType({k: tuple(v) for k, v in (doc.get("progress_phases") or {}).items()}),
-            # progress_phases only words a status poll, so it is not part of what a job pins: editing it strands no queued job.
-            revision="sha256:" + hashlib.sha256(json.dumps({k: v for k, v in doc.items() if k != "progress_phases"}, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")).hexdigest(),
+            card_use=MappingProxyType(dict(doc.get("card_use") or {})),
+            # progress_phases only words a status poll, and card_use only says when a job may start: neither is part of what
+            # a job pins, so editing them strands no queued job.
+            revision="sha256:" + hashlib.sha256(json.dumps({k: v for k, v in doc.items() if k not in ("progress_phases", "card_use")}, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")).hexdigest(),
         )
 
     def _advice(self, rows: list) -> tuple[Advice, ...]:

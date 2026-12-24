@@ -100,6 +100,27 @@
       },
       "description": "Lower-case text in a graph node's class name that says which progress phase the node belongs to."
     },
+    "card_use": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["work_paths"],
+      "properties": {
+        "work_paths": {
+          "type": "array", "minItems": 1, "maxItems": 16, "uniqueItems": true,
+          "items": {"type": "string", "pattern": "^/[A-Za-z0-9_./-]{0,255}(?![\\s\\S])"}
+        },
+        "queue": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["path", "lists"],
+          "properties": {
+            "path": {"type": "string", "pattern": "^/[A-Za-z0-9_./-]{0,255}(?![\\s\\S])"},
+            "lists": {"type": "array", "minItems": 1, "maxItems": 8, "uniqueItems": true, "items": {"type": "string", "minLength": 1, "maxLength": 64}}
+          }
+        }
+      },
+      "description": "The request paths that start work on a graphics card, and, for an engine that answers before its work ends, the read of its own queue: the engine is done when every named list is empty."
+    },
     "binding_fields": {
       "type": "object",
       "minProperties": 1,

@@ -332,6 +332,9 @@ class AdapterAvailability(Protocol):
     def unreachable_message(self, binding: BindingDef) -> str:
         """The words of the 502 after ``binding_problem`` answered ``SERVICE_UNREACHABLE``: they name the engine."""
         ...
+    def held_message(self, binding: BindingDef) -> str | None:
+        """What the owner's running mode says about the engine behind the binding, or None when no mode keeps it out of use."""
+        ...
 
 
 class Projections(Protocol):

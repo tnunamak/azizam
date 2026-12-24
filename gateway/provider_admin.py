@@ -834,12 +834,16 @@ def _project_provider(
     provider_state = _provider_state(state, provider_id)
     key_status = _project_key_status(provider_id, config, db_path)
     reachable = (provider_state.get("connection") or {}).get("reachable")
+    name = str(service.get("name") or provider_id)
     if provider_connections.uses_connection(config):
         # A sign-in, not a key, makes this service ready; its connection says whether it is.
         reachable = {"connected": True, "needs_reconnect": False}.get(key_status["connection_status"])
+        label = provider_connections.plan_label(config)
+        if label and name == service.get("id"):  # nobody named it: pages say the plan's name, not the service id
+            name = f"{label} plan"
     return {
         "id": provider_id,
-        "name": str(service.get("name") or provider_id),
+        "name": name,
         "enabled": bool(service.get("enabled", True)),
         "reachable": reachable,
         "checked_at": (provider_state.get("connection") or {}).get("checked_at"),
@@ -906,8 +910,7 @@ def _saved_provider_probe_still_current(
 
 def _project_key_status(provider_id: str, config: Mapping[str, Any], db_path: Path) -> dict[str, Any]:
     if provider_connections.uses_connection(config):
-        return {"state": "connection", "source": "connection",
-                "connection_status": provider_connections.connection_status(config, db_path=db_path)}
+        return {"state": "connection", "source": "connection", **provider_connections.connection_facts(config, db_path=db_path)}
     api_key_env = str(config.get("api_key_env") or "").strip()
     if api_key_env:
         return {

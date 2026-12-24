@@ -187,7 +187,7 @@ def test_the_import_turns_the_old_documents_into_rows_once(db):
     assert config_fold.service_availability(db) == {"engine-a": {"state": "maintenance", "reason": "x", "retry_after_seconds": None}}
     stored = admin_store.list_config_overrides(path=db)
     assert {row["origin"] for row in stored} == {"legacy-import"}
-    for name in config_fold.SECTIONS:
+    for name in config_fold.IMPORTED:
         assert admin_store.migration_step_done(config_fold.STEP_PREFIX + name, path=db)
     assert config_fold.migrate(db) == []  # once
 

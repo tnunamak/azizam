@@ -11,6 +11,7 @@ export type AvailabilityReasonCode =
   | "unavailable"
   | "unavailable_disabled"
   | "unavailable_unconfigured"
+  | "unavailable_held"
   | "configured"
   | "not_available"
   | "no_capabilities"
@@ -36,6 +37,7 @@ export const stateReason: Readonly<Record<string, string>> = {
   configured: "Set up but not started. Ask the owner to check it.",
   unavailable: "Unavailable. Ask the owner to check this capability.",
   unavailable_disabled: "Unavailable. Ask the owner to enable this capability.",
+  unavailable_held: "Out of use for now. Ask the owner when it will return.",
   unavailable_unconfigured: "Unavailable. Ask the owner to finish setup.",
   not_available: "Unavailable. Ask the owner to check this capability.",
   policy_denied: "Unavailable under this access plan. Ask the owner about changing access.",
@@ -86,7 +88,9 @@ export function statusSummaryCopy(summary: {
       ? "disabled"
       : code === "unavailable_unconfigured"
         ? "not set up"
-        : "unavailable";
+        : code === "unavailable_held"
+          ? "out of use for now"
+          : "unavailable";
     return count > labels.length && labels.length <= 4
       ? `${names} and ${count - labels.length} more ${count - labels.length === 1 ? "capability is" : "capabilities are"} ${ending}.`
       : `${names} ${verb} ${ending}.`;

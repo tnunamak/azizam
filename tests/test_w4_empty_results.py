@@ -22,6 +22,7 @@ def observe(root, old):
             current = next(runner for runner in workflow_adapters._RUNNERS.values()
                            if isinstance(runner, multipart_adapter.MultipartRunner))
             runner = namespace['MultipartRunner'](current._host, current._description)
+            runner.service_id = current.service_id  # every runner names its engine now; the frozen copy is older
             patch.setitem(workflow_adapters._RUNNERS, runner.binding_key, runner)
         handler = harness.handler
 

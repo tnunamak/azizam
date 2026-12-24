@@ -12,15 +12,16 @@ _BANNED = re.compile(r"\b(intent|asset|backend|payload|JSON|upstream|profile|ali
                      r"exception|manifest|http)\b|[a-z]+_[a-z_]+|\(\w+Error\)", re.IGNORECASE)
 
 
-@pytest.mark.parametrize("key", sorted(public_failure._COPY))
-def test_every_failure_names_a_layer_and_ends_with_an_action(key: str) -> None:
+def test_every_failure_names_a_layer_and_ends_with_an_action(subtests: pytest.Subtests) -> None:
     values = {"maximum": 3, "max_chars": 32000, "max_images": 10, "input": "image", "model": "pixel"}
-    layer, message = describe(key, **values)
-    assert layer in LAYERS
-    assert not _BANNED.search(message), message
-    assert "{" not in message
-    sentences = [part for part in re.split(r"(?<=\.) ", message) if part]
-    assert len(sentences) >= 2, "a fact, then one next action"
+    for key in sorted(public_failure._COPY):
+        with subtests.test(key):
+            layer, message = describe(key, **values)
+            assert layer in LAYERS
+            assert not _BANNED.search(message), message
+            assert "{" not in message
+            sentences = [part for part in re.split(r"(?<=\.) ", message) if part]
+            assert len(sentences) >= 2, "a fact, then one next action"
 
 
 def test_unlisted_failure_is_reported_as_unknown_not_invented() -> None:

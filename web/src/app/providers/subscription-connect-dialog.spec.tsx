@@ -116,7 +116,7 @@ it("listens on a local page and skips the paste step when the list shows the new
   mocked.mockResolvedValueOnce({ subscription: { ...started.subscription, listening: true } });
   const before: ConnectionStatus = { ...connected, status: "needs_reconnect", generation: 1 };
   const { onConnected } = renderDialog({ current: before, reconnect: true });
-  expect(screen.getByRole("heading", { name: "Reconnect ChatGPT subscription" })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Sign in again: ChatGPT subscription" })).toBeInTheDocument();
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: /Open ChatGPT sign-in/ })); });
   expect(mocked).toHaveBeenCalledWith("/admin/api/subscriptions/chatgpt/connect", { method: "POST", body: { listen: true } });
   mocked.mockResolvedValue({ subscriptions: [before] });

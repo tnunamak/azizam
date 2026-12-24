@@ -34,6 +34,8 @@ ADDED_PATHS: dict[str, str] = {
                                           "tests/test_engine_process_template.py covers it",
     "/admin/api/engines/{service_id}/lifecycle": "the owner starts, stops or restarts one engine over its lifecycle driver; owner only, audited; "
                                                  "tests/test_engine_lifecycle_route.py covers it",
+    "/admin/api/engine-modes": "the owner's modes: named sets of engines kept out of use for a while, and the running one; an admin reads, "
+                               "the owner writes, audited; tests/test_engine_modes_api.py covers it",
     "/admin/api/workflow-choices": "owner choice freshness and refresh, outside the public schema; tests/test_choice_owner_review.py covers the routes and binding resolution",
     "/admin/api/subscriptions": "the owner connects, checks and disconnects the gateway's subscription plans, outside the public schema; "
                                 "tests/test_subscription_plan_access.py covers owner-only access; "
@@ -237,7 +239,9 @@ def test_the_openapi_document_is_unchanged(monkeypatch) -> None:
         # Before, 8d4b31ce24d055cf533eb33d622134bdc6956d40924c577581a2b7138e476eb4.
         # Re-captured 2026-12-23: GET /admin/api/activity/backup-models is new; nothing else moved.
         # Before, 89d4e584df997be53505d464ceb72e0dc3b5a116373281c7717d107a99be84ef.
-        assert route_graph.openapi_digest(proxy.app) == "313fe15415bb7094185957f5956ef064aa57a386b9e76cb5a2b8dbf0cb9d7fda"
+        # Re-captured 2026-12-23: the six operations of /admin/api/engine-modes are new; nothing else moved.
+        # Before, 313fe15415bb7094185957f5956ef064aa57a386b9e76cb5a2b8dbf0cb9d7fda.
+        assert route_graph.openapi_digest(proxy.app) == "21d1c04911516c53216a4ad9fabedb89f52315226d3451a4df3b886113dc9e21"
     # Re-captured 2026-12-11: the frozen digest moved from a8de91f3... to 1c0ca46d... in commit 37c671b1f, which changed the
     # Ideogram 4.6 width and height help text that this document publishes. The reduced-set assertion above is unchanged.
     # Re-captured 2026-12-11: the frozen digest moved from 1c0ca46d... to 73202a89... in commit 491cbcb82, which makes the
