@@ -75,6 +75,13 @@ class CallbackMechanism(Protocol):
 
 CONNECT_MECHANISMS: dict[str, ConnectMechanism] = {}
 
+SIGN_IN_WARNING_SECONDS = 7 * 86400  # the owner hears of a sign-in's end this long before it
+
+
+def sign_in_end(ends_at: int | None, *, now: float) -> dict[str, Any]:
+    """The owner's facts about a live sign-in's known end; empty when its provider names none."""
+    return {"sign_in_ends_at": ends_at, "sign_in_ends_soon": ends_at - now <= SIGN_IN_WARNING_SECONDS} if ends_at else {}
+
 # The implementation registers one instance after its class is defined. This
 # static import also permits importing the implementation before this module.
 from gateway.connections import oauth_pkce as _oauth_pkce
@@ -108,12 +115,15 @@ def uses_connection(config: Mapping[str, Any]) -> bool:
     return source.get("kind") in {"connection", "cli-session"}
 
 
-def connection_status(config: Mapping[str, Any], *, db_path) -> str:
-    """The connection's own status (connected, needs_reconnect, disconnected) or ``not_connected``; reads, never creates."""
+def connection_facts(config: Mapping[str, Any], *, db_path) -> dict[str, Any]:
+    """The connection's own status (connected, needs_reconnect, disconnected) or ``not_connected``, and when a live
+    sign-in ends, if its provider says; reads, never creates."""
     from gateway.subscription_store import SubscriptionStore, store_path
     source = config.get("credential_source") or {}
-    row = SubscriptionStore(lambda: store_path(db_path), secrets_path=lambda: db_path).connection(str(source.get("connection_id") or ""))
-    return str(row["status"]) if row else "not_connected"
+    store = SubscriptionStore(lambda: store_path(db_path), secrets_path=lambda: db_path)
+    row = store.connection(str(source.get("connection_id") or ""))
+    status = str(row["status"]) if row else "not_connected"
+    return {"connection_status": status, **(sign_in_end(row["sign_in_ends_at"], now=store.now()) if status == "connected" else {})}
 
 
 def plan_billed(config: Mapping[str, Any]) -> bool:

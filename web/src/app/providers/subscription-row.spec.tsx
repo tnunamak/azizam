@@ -22,9 +22,9 @@ describe("subscription row", () => {
   const cases = [
     { sub: { ...connected, status: "not_connected" }, word: "Off", detail: "Let people and apps you choose use your Example models.", button: "Connect", action: "connect" },
     { sub: connected, word: "Ready", detail: "owner@example.invalid · 1 model", button: "Open", action: "open" },
-    { sub: { ...connected, status: "needs_reconnect", status_changed_at: NOW / 1000 - 120 }, word: "Down",
-      detail: "Example ended this sign-in 2m ago. Requests to its models fail until you connect again.",
-      button: "Reconnect", action: "reconnect" },
+    { sub: { ...connected, status: "needs_reconnect", status_changed_at: NOW / 1000 - 120 }, word: "Needs sign-in",
+      detail: "Example ended this sign-in 2m ago. Requests to its models fail until you sign in again.",
+      button: "Sign in again", action: "reconnect" },
     { sub: { ...connected, models_checked_at: NOW / 1000 - 600, last_error: { code: "check_failed", at: NOW / 1000 - 60 } },
       word: "Degraded", detail: "The last request to Example failed 1m ago. Showing the list from 10m ago.",
       button: "Check now", action: "check" },

@@ -90,6 +90,15 @@ describe("provider alerts for a subscription", () => {
     expect(ownerProviderAlert(subscription("needs_reconnect", false))).toBe("ChatGPT plan needs a new sign-in.");
   });
 
+  it("asks for a new sign-in before the sign-in ends", () => {
+    const ending = (sign_in_ends_soon: boolean) => providerViews([{
+      id: "chatgpt", name: "ChatGPT plan", enabled: true, reachable: true,
+      key_status: { state: "connection", connection_status: "connected", sign_in_ends_at: 1_900_000_000, sign_in_ends_soon },
+    }]);
+    expect(ownerProviderAlert(ending(false))).toBeNull();
+    expect(ownerProviderAlert(ending(true))).toBe("ChatGPT plan needs a new sign-in soon.");
+  });
+
   it("still asks for a key when a stored-key provider has none", () => {
     const views = providerViews([{ id: "p", name: "Paid one", enabled: true, key_status: { state: "missing" } }]);
     expect(ownerProviderAlert(views)).toBe("Paid one needs a provider key.");

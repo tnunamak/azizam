@@ -14,8 +14,8 @@ from typing import Any, Mapping
 
 from gateway import subscription_store
 from gateway.provider_connections import (CONNECT_MECHANISMS, ConnectionContext, ConnectionFacts, ConnectStart, Credential,
-                                          SubscriptionError)
-from gateway.subscription_kinds import SubscriptionKind
+                                          SubscriptionError, sign_in_end)
+from gateway.subscription_kinds import SubscriptionKind, epoch_of
 from gateway.subscription_store import Attempt
 
 # Startup basics (host paths), like AZIZAM_ADMIN_KEY_FILE: where runner config homes live, and a directory searched
@@ -94,7 +94,7 @@ def runner_handle(kind: SubscriptionKind, state_dir: Path) -> RunnerHandle:
 
 
 async def read_status(kind: SubscriptionKind, handle: RunnerHandle) -> dict[str, Any]:
-    """Run the CLI's own status command and keep only the named fields (signed_in, method, plan)."""
+    """Run the CLI's own status command and keep only the named fields (signed_in, method, plan, ends_at)."""
     runner = kind.row["runner"]
     unavailable = SubscriptionError(503, "plan_runner_unavailable",
                                     f"The gateway could not run {kind.display_name}'s sign-in check. The owner can check that it is installed.")
@@ -122,7 +122,8 @@ async def read_status(kind: SubscriptionKind, handle: RunnerHandle) -> dict[str,
     method, plan = answer.get(str(names["method"])), answer.get(str(names["plan"]))
     return {"signed_in": answer.get(str(names["signed_in"])) is True,
             "method": method if isinstance(method, str) else None,
-            "plan": plan if isinstance(plan, str) and plan.replace("_", "").replace("-", "").isalnum() else None}
+            "plan": plan if isinstance(plan, str) and plan.replace("_", "").replace("-", "").isalnum() else None,
+            "ends_at": epoch_of(answer.get(str(names.get("ends_at"))))}
 
 
 def runner_home(kind: SubscriptionKind) -> Path:
@@ -251,8 +252,10 @@ class CliSignInMechanism:
         if handle.executable is None:
             raise SubscriptionError(503, "plan_runner_unavailable", str(runner["missing_binary_message"]))
         status = await read_status(ctx.kind, handle)
-        if status["signed_in"] and status["method"] == runner["expected_method"]:
+        ending = sign_in_end(status["ends_at"], now=ctx.clock()).get("sign_in_ends_soon", False)
+        if status["signed_in"] and status["method"] == runner["expected_method"] and not ending:
             return None  # Existing owners connect with the same status check as before.
+        # A sign-in about to end is made anew. The CLI keeps the old one until the new one is finished.
         try:
             process = await asyncio.create_subprocess_exec(
                 *handle.command(*runner["login_argv"]), cwd=str(handle.workdir),
@@ -310,7 +313,7 @@ class CliSignInMechanism:
                                     f"Start the sign-in again and sign in with your {kind.display_name} plan, not an API key or Console account.")
         return ConnectionFacts(
             metadata={"client_id": "", "host_id": "", "scopes": [status["plan"]] if status["plan"] else [],
-                      "email": None, "subject": None},
+                      "email": None, "subject": None, "sign_in_ends_at": status["ends_at"]},
             credential=Credential(self.credential_kind, handle))
 
     async def acquire(self, ctx: ConnectionContext, connection: Mapping[str, Any]) -> Credential:
@@ -319,6 +322,11 @@ class CliSignInMechanism:
             raise SubscriptionError(503, "plan_connection_invalid",
                                     f"The gateway's {ctx.kind.display_name} sign-in is gone. The owner needs to sign in again.")
         return Credential(self.credential_kind, handle)
+
+    async def check(self, ctx: ConnectionContext) -> Mapping[str, Any]:
+        """Whether the CLI still has its sign-in and when that ends, asked of the CLI. Raises when it cannot say."""
+        status = await read_status(ctx.kind, await asyncio.to_thread(self.handle, ctx))
+        return {"signed_in": status["signed_in"], "ends_at": status["ends_at"]}
 
     def configured(self, ctx: ConnectionContext, connection: Mapping[str, Any]) -> bool:
         return connection["status"] == subscription_store.CONNECTED

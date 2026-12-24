@@ -238,6 +238,11 @@ def _open_turn(service, protocol, kind, connection_id, generation, receipt, payl
     return _PlanTurn(header, scope, turn_id, carried, value)
 
 
+async def ended_sign_in(service, connection_id) -> SubscriptionError | None:
+    """What a request hears about a connection whose sign-in ended; None when that is not why it cannot be used."""
+    return await asyncio.to_thread(service.ended_sign_in, connection_id)
+
+
 async def route_configured(service, connection_id):
     try:
         return await asyncio.to_thread(service.configured, connection_id)

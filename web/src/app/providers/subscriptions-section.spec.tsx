@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { adminFetch } from "@/lib/api";
+import { PlanLimits } from "./plan-usage";
 import { SubscriptionsSection } from "./subscriptions-section";
 
 vi.mock("@/lib/api", async (importOriginal) => ({
@@ -92,14 +93,14 @@ it("shows a load error and fetches again when the owner retries", async () => {
   expect(mocked).toHaveBeenCalledTimes(2);
 });
 
-it("shows Down with a Reconnect button for a sign-in the provider ended", async () => {
+it("shows Needs sign-in with a Sign in again button for a sign-in the provider ended", async () => {
   list = [needsReconnect];
   renderSection();
-  expect((await screen.findAllByText("Down")).length).toBeGreaterThan(0);
+  expect((await screen.findAllByText("Needs sign-in")).length).toBeGreaterThan(0);
   expect(screen.getByText(/ChatGPT ended this sign-in/)).toBeInTheDocument();
   expect(screen.queryByText("Disconnected")).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Reconnect ChatGPT subscription" }));
-  expect(await screen.findByRole("heading", { name: "Reconnect ChatGPT subscription" })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Sign in again ChatGPT subscription" }));
+  expect(await screen.findByRole("heading", { name: "Sign in again: ChatGPT subscription" })).toBeInTheDocument();
 });
 
 it("disconnects from the overflow menu with the impact counts and the upstream message", async () => {
@@ -396,7 +397,7 @@ it("hides opened model details and Check now when a refetch requires reconnect",
   expect(screen.getByRole("button", { name: "Check now" })).toBeInTheDocument();
   list = [{ ...needsReconnect, models: undefined }];
   await client.invalidateQueries({ queryKey: ["subscriptions"] });
-  expect(await screen.findByRole("button", { name: "Reconnect ChatGPT subscription" })).not.toHaveAttribute("aria-expanded", "true");
+  expect(await screen.findByRole("button", { name: "Sign in again ChatGPT subscription" })).not.toHaveAttribute("aria-expanded", "true");
   expect(screen.queryByText("No model list yet.")).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Check now" })).not.toBeInTheDocument();
 
@@ -454,8 +455,40 @@ it("shows the plan's usage in the opened row", async () => {
   fireEvent.click(within(region).getByRole("button", { name: "Open ChatGPT subscription" }));
   const usage = within(region).getByRole("group", { name: "Plan limits" });
   expect(within(usage).getByRole("progressbar", { name: "5-hour limit: 42% used" })).toHaveAttribute("aria-valuenow", "42");
-  expect(within(usage).getByText(/^Resets /)).toBeInTheDocument();
-  expect(within(usage).getByText(/ChatGPT sends these with each answer\. Last read just now\./)).toBeInTheDocument();
+  expect(within(usage).getByText(/^Resets .* · Read just now$/)).toBeInTheDocument();
+  expect(within(usage).getByText(/ChatGPT sends these with each answer\./)).toBeInTheDocument();
+});
+
+it.each([
+  ["reading", false, "Asking ChatGPT how much of the plan is used…"],
+  ["read", true, "Azizam asks ChatGPT for these every few minutes while this page is open."],
+  ["no_answer", true, "ChatGPT gave no numbers when Azizam last asked. These are the last ones it gave. Azizam asks again in a few minutes."],
+  ["no_answer", false, "ChatGPT gave no numbers when Azizam last asked. Azizam asks again in a few minutes."],
+])("says how current the numbers are: %s, shown %s", async (usage_read, shown, note) => {
+  const now = Math.floor(Date.now() / 1000);
+  const usage_limits = shown ? { captured_at: now - 600, windows: [{ used_percent: 42, window_minutes: 300, resets_at: now + 3600 }] } : undefined;
+  list = [{ ...connected, usage_read, usage_limits }];
+  renderSection();
+  fireEvent.click(await screen.findByRole("button", { name: "Open ChatGPT subscription" }));
+  const usage = screen.getByRole("group", { name: "Plan limits" });
+  expect(within(usage).getByText(note, { exact: false })).toBeInTheDocument();
+  if (shown) expect(within(usage).getByText(/ · Read 10m ago$/)).toBeInTheDocument();
+});
+
+it("does not call numbers current after the sign-in ended", async () => {
+  const now = Math.floor(Date.now() / 1000);
+  render(<PlanLimits now={now * 1000} sub={{ ...needsReconnect, usage_limits: { captured_at: now - 36000, windows: [{ used_percent: 42, window_minutes: 10080, resets_at: now + 3600 }] } }} />);
+  expect(screen.getByText("These are from before the sign-in ended.", { exact: false })).toBeInTheDocument();
+  expect(screen.getByText(/ · Read 10h ago$/)).toBeInTheDocument();
+});
+
+it("shows the numbers as soon as the plan gave them", async () => {
+  list = [{ ...connected, usage_read: "reading" }];
+  renderSection();
+  await screen.findByRole("button", { name: "Open ChatGPT subscription" });
+  const now = Math.floor(Date.now() / 1000);
+  list = [{ ...connected, usage_read: "read", usage_limits: { captured_at: now, windows: [{ used_percent: 42, window_minutes: 300, resets_at: now + 3600 }] } }];
+  expect(await screen.findByText(/5-hour limit 42% used/, {}, { timeout: 4000 })).toBeInTheDocument();
 });
 
 it("explains the level used when a model also lists an unknown level, and says nothing odd for no levels", async () => {

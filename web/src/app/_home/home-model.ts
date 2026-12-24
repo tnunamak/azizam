@@ -439,6 +439,8 @@ export function offeredRows(rows: HomeCapability[], views: CapabilityView[]): Ho
 export function gatewayNeeds(input: {
   engineFault: string | null;
   providerFault: string | null;
+  /** The provider item is a warning about something that still works. */
+  providerWorks?: boolean;
   noEngine: boolean;
   /** The owner's capability views; the ones in a state the owner fixes become items. */
   capabilities: CapabilityView[];
@@ -451,7 +453,7 @@ export function gatewayNeeds(input: {
   if (input.providerFault)
     needs.push({
       key: "provider",
-      tone: "down",
+      tone: input.providerWorks ? "degraded" : "down",
       fact: input.providerFault,
       action: { label: "Open Providers", href: "/providers/" },
     });

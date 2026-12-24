@@ -946,3 +946,176 @@ def test_chat_request_preserves_distinct_weekly_window_identity_in_owner_status(
     assert all(window["window_minutes"] == 10080 and window["source"] == "runner"
                and window["captured_at"] == USAGE_NOW for window in windows)
     assert windows[2]["models"] == "Opus"
+
+
+# ----------------------------------------------------------- the plan's numbers of now, and the end of its sign-in
+
+def in_an_hour(hours=1) -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(time.time() + hours * 3600))
+
+
+def limits(models=(), **used) -> dict:
+    """`rate_limits` as Claude Code 2.1.354 answers: a limit the plan has not got is null."""
+    def row(percent, resets_at):
+        return {"utilization": percent, "resets_at": resets_at}
+    return {"five_hour": None, "seven_day": None, "seven_day_opus": None, "seven_day_sonnet": None, "cinder_cove": None,
+            "extra_usage": {"is_enabled": False, "utilization": None}, "spend": {"percent": 0, "limit": None},
+            **{key: row(*value) for key, value in used.items()},
+            "model_scoped": [{"display_name": name, **row(*value)} for name, *value in models]}
+
+
+def look(env) -> dict:
+    """The owner opens the page, and the look at the plan that starts beside it ends."""
+    async def opened():
+        first = (await env.service.status())[0]
+        for task in list(env.service._looking.values()):
+            await task
+        return first, await env.service.status_one("claude")
+    return run(opened())
+
+
+def asked(env) -> list[str]:
+    return [line["request"]["subtype"] for call in calls(env) for line in call.get("stdin", []) if line["type"] == "control_request"]
+
+
+def test_the_page_gets_every_limit_as_the_program_reads_it_now(env):
+    connect(env)
+    soon, later = in_an_hour(2), in_an_hour(50)
+    env.scenario(rate_limits=limits(five_hour=(41, soon), seven_day=(90, later), seven_day_sonnet=("bad", later),
+                                    models=[("Fable", 55, later), ("", 7, later), (None, 7, later)]))
+    first, view = look(env)
+    assert first["usage_read"] == "reading" and "usage_limits" not in first  # the page did not wait for the program
+    assert view["usage_read"] == "read"
+    shown = {w["id"]: (w["used_percent"], w["window_minutes"], w.get("models"), w["resets_at"] is not None)
+             for w in view["usage_limits"]["windows"]}
+    assert shown == {"five_hour": (41, 300, None, True), "seven_day": (90, 10080, None, True),
+                     "seven_day_fable": (55, 10080, "Fable", True)}
+    assert not runs(env)  # no message went to the plan
+
+
+def test_a_limit_the_plan_no_longer_has_leaves_the_page(env):
+    connect(env)
+    env.scenario(rate_limits=limits(five_hour=(41, in_an_hour()), seven_day=(50, in_an_hour(50))))
+    look(env)
+    env.scenario(rate_limits=limits(seven_day=(51, in_an_hour(50))))
+    env.service._looked.clear()
+    assert [w["id"] for w in look(env)[1]["usage_limits"]["windows"]] == ["seven_day"]
+
+
+def test_the_program_is_asked_once_in_five_minutes_however_often_the_page_reads(env):
+    connect(env)
+    env.scenario(rate_limits=limits(five_hour=(41, in_an_hour())))
+    look(env), look(env)
+    assert asked(env).count("get_usage") == 1
+    at = time.time() + 301
+    env.service._clock = lambda: at
+    look(env)
+    assert asked(env).count("get_usage") == 2
+
+
+def test_a_plan_that_gives_no_numbers_keeps_the_last_ones_and_says_so(env):
+    connect(env)
+    env.scenario(rate_limits=limits(five_hour=(41, in_an_hour())))
+    _, before = look(env)
+    env.scenario(rate_limits=None)
+    env.service._looked.clear()
+    _, view = look(env)
+    assert view["usage_limits"] == before["usage_limits"] and view["usage_read"] == "no_answer"
+
+
+def test_an_answer_that_names_one_limit_keeps_the_others_with_their_own_time(env, monkeypatch):
+    connect(env)
+    env.scenario(rate_limits=limits(five_hour=(41, in_an_hour()), seven_day=(50, in_an_hour(50))))
+    _, view = look(env)
+    read_at = view["usage_limits"]["captured_at"]
+    reset = view["usage_limits"]["windows"][1]["resets_at"]
+    env.store.record_usage("claude", {"captured_at": read_at + 60, "generation": view["generation"], "windows": [
+        {"id": "seven_day", "used_percent": 51, "window_minutes": 10080, "resets_at": reset, "captured_at": read_at + 60}]})
+    windows = {w["id"]: w for w in env.store.connection("claude")["usage"]["windows"]}
+    assert (windows["seven_day"]["used_percent"], windows["five_hour"]["used_percent"]) == (51, 41)
+    assert windows["five_hour"]["captured_at"] == read_at
+    # A limit that reset since is not carried on.
+    env.store.record_usage("claude", {"captured_at": read_at + 7200, "generation": view["generation"], "windows": [
+        {"id": "seven_day", "used_percent": 52, "window_minutes": 10080, "resets_at": reset, "captured_at": read_at + 7200}]})
+    assert [w["id"] for w in env.store.connection("claude")["usage"]["windows"]] == ["seven_day"]
+
+
+def test_the_end_of_the_sign_in_is_known_from_the_start_and_follows_the_program(env):
+    days = 24
+    env.scenario(auth={"loginExpiresAt": in_an_hour(30 * days)})
+    view = connect(env)
+    assert abs(view["sign_in_ends_at"] - time.time() - 30 * 86400) < 60 and view["sign_in_ends_soon"] is False
+    env.scenario(auth={"loginExpiresAt": in_an_hour(6 * days)})
+    assert look(env)[1]["sign_in_ends_soon"] is True
+    env.scenario(auth={"loginExpiresAt": "soon"})
+    env.service._looked.clear()
+    assert "sign_in_ends_at" not in look(env)[1]
+
+
+def test_signing_in_again_before_the_end_opens_a_real_sign_in(env):
+    env.scenario(auth={"loginExpiresAt": in_an_hour(30 * 24)})
+    connect(env)
+    env.scenario(auth={"loginExpiresAt": in_an_hour(6 * 24)})
+
+    async def again():
+        started = await env.service.start("owner_1", "claude", session=None)
+        await env.service.close()
+        return started
+    assert run(again())["authorize_url"].startswith("https://claude.ai/oauth/authorize")
+    assert env.store.connection("claude")["status"] == "connected"  # leaving it unfinished changes nothing
+
+
+def test_opening_the_page_finds_a_sign_in_that_ended(env):
+    connect(env)
+    changes = []
+    env.service.changed = lambda: changes.append(1)
+    env.scenario(auth={"loggedIn": False})
+    _, view = look(env)
+    assert (view["status"], view["reconnect_reason"]) == ("needs_reconnect", "refresh_refused") and changes == [1]
+    assert "get_usage" not in asked(env) and "usage_read" not in view
+    # Signing in again brings it back.
+    env.scenario()
+    assert connect(env)["status"] == "connected"
+
+
+def test_a_program_that_cannot_be_asked_ends_nothing(env, monkeypatch):
+    connect(env)
+    monkeypatch.setenv(cli_sign_in.BIN_DIR_ENV, str(env.tmp / "nowhere"))
+    monkeypatch.setitem(KIND.row["runner"], "search_dirs", [])
+    monkeypatch.setenv("PATH", str(env.tmp / "nowhere"))
+    assert look(env)[1]["status"] == "connected"
+
+
+def test_a_late_check_cannot_end_a_newer_sign_in(env):
+    connect(env)
+    old = env.store.connection("claude")
+    connect(env)
+    env.scenario(auth={"loggedIn": False})
+    assert run(env.service._check_sign_in(old)) is False
+    assert env.store.connection("claude")["status"] == "connected"
+
+
+def test_after_the_sign_in_ended_an_app_hears_why_and_the_plan_is_not_tried_again(env):
+    connect(env)
+    env.scenario(mode="logged_out", auth={"loggedIn": False})
+    ask = {"model": MODEL, "messages": [{"role": "user", "content": "hi"}]}
+
+    async def first():
+        response = await dispatch(env, ask)
+        for task in list(env.service._looking.values()):
+            await task
+        return response
+    assert body_of(run(first()))["error"]["code"] == "plan_connection_invalid"
+    assert env.store.connection("claude")["status"] == "needs_reconnect"
+    tried = len(runs(env))
+    response = run(dispatch(env, ask))
+    assert response.status_code == 503 and body_of(response)["error"] == {
+        "code": "plan_connection_invalid", "message": "The gateway's Claude sign-in ended. The owner needs to sign in again."}
+    assert len(runs(env)) == tried
+
+
+@pytest.mark.parametrize("change", [{"every_seconds": 5}, {"at": []}, {"windows": [{"key": "five_hour"}]}, {"model_windows": {}}, {"surprise": 1}, {"request": {}}])
+def test_a_wrong_usage_read_row_is_refused_at_load(change):
+    runner = {**KIND.row["runner"], "usage_read": {**KIND.row["runner"]["usage_read"], **change}}
+    with pytest.raises(ValueError, match="usage_read"):
+        claude_code_runner.RUNNER.validate({**KIND.row, "runner": runner}, source="test")

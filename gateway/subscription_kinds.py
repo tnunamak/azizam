@@ -10,6 +10,7 @@ from __future__ import annotations
 import math
 import os
 from dataclasses import dataclass, field
+from datetime import datetime
 from enum import Enum
 from pathlib import Path
 from typing import Any, Mapping
@@ -128,6 +129,15 @@ def usage_percent(raw: Any) -> float | None:
 def usage_reset_at(raw: Any, *, now: int) -> int | None:
     """A plan reset epoch within the shared reading bounds."""
     return _whole(raw, 1, now + _MAX_RESET_SECONDS)
+
+
+def epoch_of(raw: Any) -> int | None:
+    """Unix seconds of an ISO 8601 time that names its offset; None for anything else."""
+    try:
+        at = datetime.fromisoformat(raw) if isinstance(raw, str) else None
+        return int(at.timestamp()) if at is not None and at.tzinfo is not None else None
+    except (ValueError, OverflowError):
+        return None
 
 
 def _finite(raw: str | None) -> float | None:
