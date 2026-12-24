@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "azizam://registry/defaults/audio",
   "title": "audio",
-  "description": "Audio generation workflows and their limits (docs/design/CONFIG_HOMES.md, C8b). The stable names are in model_aliases; `aliases` keeps the older exact names. The workflow directory is a startup setting.",
+  "description": "Audio generation: the default workflow, older names, and an owner's own limits for a workflow (docs/design/CONFIG_HOMES.md, C8b). The stable names are in model_aliases; `aliases` keeps the older exact names. The workflow directory is a startup setting.",
   "type": "object",
   "additionalProperties": false,
   "x-azizam-startup-only": [
@@ -35,7 +35,7 @@
         "minLength": 1
       },
       "additionalProperties": {
-        "description": "One audio workflow: the graph file and the length limits it was built for. Replaced whole by an owner edit.",
+        "description": "An owner's limits for one audio workflow, in place of those of its manifest. Read whole: a row without a peak level asks for none.",
         "x-azizam-entry": "atomic",
         "type": "object",
         "additionalProperties": false,

@@ -2,7 +2,7 @@
 """Emit parity captures from a committed hermetic checkout without writing fixtures.
 
 Run ``scripts/run-hermetic-pytest.sh --python-script scripts/generate_workflow_parity_fixtures.py [name ...]``
-(or ``--headless-openapi``, ``--readers``, ``--legacy-wire``).
+(or ``--headless-openapi``, ``--readers``, ``--legacy-wire``, ``--audio-rows``).
 Each WORKFLOW_PARITY_JSON line contains a name and data from the documented
 ``tests/fixtures/c2d_parity/capture.py`` capture functions. Review the emitted
 data before saving it with that module's canonical serializer.
@@ -55,6 +55,11 @@ def main() -> None:
         with pytest.MonkeyPatch.context() as patch:
             data = capture(patch)
         print("XC_SHIPPED_JSON=" + json.dumps(data, sort_keys=True))
+        return
+    if sys.argv[1:] == ["--audio-rows"]:
+        # tests/fixtures/audio_rows_cc607f3d5.json: run this at that commit, with the test module copied there.
+        from tests.test_audio_workflow_is_its_manifest import capture
+        print("AUDIO_ROWS_JSON=" + json.dumps(capture(), sort_keys=True))
         return
     if sys.argv[1:] == ["--legacy-wire"]:
         import pytest

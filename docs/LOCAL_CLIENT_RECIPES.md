@@ -443,7 +443,7 @@ curl -s http://127.0.0.1:5000/v1/audio/generate \
 
 `duration` is 1-120 s (default 10); output is stereo 44.1 kHz FLAC, about 1 s per clip when warm.
 The gateway peak-normalizes it to -1 dBFS (the raw model output is quiet; set
-`audio.workflows.<id>.normalize_peak_db` to do the same for another workflow).
+`peak_db` on the audio output of another workflow's manifest to do the same for it).
 
 Video generation. The default model is MiniMax H3 (`minimax-h3`, also `sora-2`, `sora-2-pro`,
 and any request without `model`). LTX-2.5 stays installed as the second choice (`ltx-2.5`). Clips longer than 10 s, storyboards

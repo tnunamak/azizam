@@ -435,7 +435,7 @@
         },
         "identity": {
           "id": "audio.generate.sa3-small-sfx",
-          "manifest_hash": "b7e1ec4e9dca1dc2479124fcc1d7c5ea2ee0b2400ed5ad1657cc735a608d02ee",
+          "manifest_hash": "bde5b95f169e5304a4aad77501771745f1d5a933f4e9adfebed4ca31d7f36da4",
           "source": null,
           "trusted": false,
           "version": "0.1.0"
@@ -1595,7 +1595,7 @@
         },
         "identity": {
           "id": "audio.generate.yue2-song",
-          "manifest_hash": "857cdcfa4019376dcc42e5529e2f6b46234dea1fcb69a74de277b793dd9cacb1",
+          "manifest_hash": "8f3dc4e40c929c0e6bf1dbe26dedfd825d06def916557d37895f5ff83f6fd3e1",
           "source": null,
           "trusted": false,
           "version": "0.1.0"

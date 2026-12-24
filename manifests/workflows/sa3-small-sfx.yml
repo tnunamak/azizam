@@ -36,6 +36,7 @@ inputs:
 outputs:
   audio:
     media_type: audio/flac
+    peak_db: -1.0
 bindings:
   comfyui:
     workflow: workflows/audio/sa3-small-sfx.json

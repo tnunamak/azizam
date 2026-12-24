@@ -45,6 +45,8 @@ LOG = logging.getLogger("azizam.node_graph_runner")
 
 # The result stage that cuts a picture out when the engine's own cutout did not (``Variant.cutout_required``).
 CUTOUT_STAGE = "background_fallback"
+# The stage that brings an audio file to its output's ``peak_db``. The output asks for it; a binding does not name it.
+PEAK_STAGE = "output_peak"
 
 
 def _has_alpha(raw: bytes) -> bool:
@@ -365,8 +367,9 @@ class NodeGraphRunner:
         # From here the engine holds the files under the prompt id the job saved: a restart collects them again (``resume``) and
         # goes through the same stages and commit below.
         needs_cutout = bool(variant is not None and variant.cutout_required and _cutout_needed(collected, outputs, result_name))
-        processed = await self._stages(ctx, collected, needs_cutout=needs_cutout)
-        bundle = await self._store(ctx, adapter, processed, result_name or next(iter(outputs)), host.limits())
+        output_name = result_name or next(iter(outputs))
+        processed = await self._stages(ctx, collected, needs_cutout=needs_cutout, levelled="peak_db" in outputs[output_name])
+        bundle = await self._store(ctx, adapter, processed, output_name, host.limits())
         freed = models_freed or bool(getattr(plan.state, "models_freed", False))
         ctx.record_result_metadata({"rounds": rounds, "returned": len(processed), "warnings": list(plan.warnings),
                                     **dict(facts), **({"models_freed": True} if freed else {})})
@@ -386,14 +389,14 @@ class NodeGraphRunner:
         """The files of all rounds of one graph, the name the engine gave them, the rounds run, and the plan. With ``resume``
         the one round is the saved prompt, waited for and harvested; nothing is submitted."""
         host = self.host
-        poll = adapter.poll_for(op)
+        outputs = ctx.pin.contract.get("outputs") or {result_bundle.DEFAULT_NAME: {}}
+        poll = adapter.poll_for(op, outputs)
         manifest_inputs = (ctx.pin.contract.get("inputs") or {})
         options = ((ctx.payload.get("body") or {}).get("options") or {})
         template_request = runtime.request(op, {**dict(ctx.inputs), **dict(ctx.generated), **staged})
         conn = runtime.connection_for(op)
         batching = host.batching(ctx, adapter)
         binding = ctx.pin.binding
-        outputs = ctx.pin.contract.get("outputs") or {result_bundle.DEFAULT_NAME: {}}
         headers = dict(host.headers(ctx))
         limits = host.limits()
         failure_binding = ctx.pin.envelope.binding_key
@@ -607,14 +610,17 @@ class NodeGraphRunner:
             record = with_wire_id(record, self.host.wire_id(ctx.job_id))
         return [await asyncio.to_thread(media_delivery.attach_provenance, raw, _media_type_of(raw), record) for raw in files]
 
-    async def _stages(self, ctx: RunContext, files: list[bytes], *, needs_cutout: bool = False) -> list[bytes]:
+    async def _stages(self, ctx: RunContext, files: list[bytes], *, needs_cutout: bool = False, levelled: bool = False) -> list[bytes]:
         """The binding's stages in order. ``background_fallback`` runs only when the cutout is needed and the engine's graph did
-        not make it; then it runs first, and its files must carry transparency, or the run fails."""
+        not make it; then it runs first, and its files must carry transparency, or the run fails. ``levelled``: the output
+        declares a peak level."""
         builtin = {"strip_audio": self._strip_audio, "attach_provenance": self._attach_provenance}
         names = [name for name in (ctx.pin.binding.get("result_processing") or ()) if name != CUTOUT_STAGE]
         if (((ctx.payload.get("body") or {}).get("options") or {}).get(AUDIO_FACT) is False
                 and "strip_audio" not in names):
             names.insert(0, "strip_audio")
+        if levelled:
+            names.insert(0, PEAK_STAGE)
         if needs_cutout:
             names.insert(0, CUTOUT_STAGE)
         for stage in names:

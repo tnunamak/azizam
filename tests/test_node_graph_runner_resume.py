@@ -51,7 +51,7 @@ def harvest(monkeypatch):
             yield object()
 
         adapter = SimpleNamespace(
-            label="Engine", poll_for=lambda op: None, open=opened,
+            label="Engine", poll_for=lambda op, outputs: None, open=opened,
             compile=lambda op, request, edit=None: ({}, {}),
         )
         runtime = SimpleNamespace(

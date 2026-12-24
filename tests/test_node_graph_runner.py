@@ -600,7 +600,7 @@ def test_repeated_empty_rounds_name_the_declared_output(monkeypatch, media_type,
                           pin=SimpleNamespace(contract={"inputs": {}, "outputs": {"result": {"media_type": media_type}}},
                                               binding={}, envelope=SimpleNamespace(binding_key="binding")))
     runtime = SimpleNamespace(request=lambda *args: None, connection_for=lambda op: None)
-    adapter = SimpleNamespace(label="Engine", poll_for=lambda op: CADENCE, open=opened)
+    adapter = SimpleNamespace(label="Engine", poll_for=lambda op, outputs: CADENCE, open=opened)
     with pytest.raises(RunFailed) as caught:
         asyncio.run(graph._collect(ctx, adapter, runtime, "generate", {}, None))
     assert caught.value.client_message == f"Engine returned no {noun}"
