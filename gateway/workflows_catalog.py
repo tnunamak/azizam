@@ -11,7 +11,7 @@ import copy
 import inspect
 import json
 import re
-from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
 from typing import Any
 
 from fastapi import APIRouter, Request, status
@@ -23,6 +23,7 @@ from gateway.discovery import WorkflowRecord, summarize_workflow
 from gateway.manifests import choice_key
 from gateway.model_metadata import asset_media_type
 from gateway.model_presentation import CAPABILITY_DESCRIPTIONS
+from gateway.video_subject import PERSON_INPUTS
 from gateway.workflow_openapi import (
     _execution,
     gateway_route,
@@ -83,9 +84,11 @@ def build_workflows_catalog(
     recent_jobs: Iterable[Mapping[str, Any]] = (),
     base_url: str = "",
     adapter_inputs: Mapping[str, Mapping[str, Mapping[str, Any]]] | None = None,
+    without_person_pick: Collection[str] = (),
 ) -> dict[str, Any]:
     """Build the policy-filtered member workflow catalog. ``adapter_inputs`` maps a workflow id to its adapter inputs with
-    the choices on offer now put in (``adapter_choices.offered``); a workflow absent from it lists no choices."""
+    the choices on offer now put in (``adapter_choices.offered``); a workflow absent from it lists no choices.
+    ``without_person_pick`` holds the ids whose person inputs the video routes refuse (``video_subject.pick_unserved``)."""
 
     records_by_id = {record.id: record for record in records}
     allowed_caps = [cap for cap in capabilities if cap.workflow and cap.policy_available is not False]
@@ -111,6 +114,7 @@ def build_workflows_catalog(
             jobs=job_rows.get(workflow_id, []),
             base_url=base_url,
             adapter_inputs=(adapter_inputs or {}).get(workflow_id),
+            person_pick=workflow_id not in without_person_pick,
         )
         workflows.append(workflow)
 
@@ -151,6 +155,7 @@ def _workflow_row(
     jobs: list[dict[str, Any]],
     base_url: str,
     adapter_inputs: Mapping[str, Mapping[str, Any]] | None = None,
+    person_pick: bool = True,
 ) -> dict[str, Any]:
     summary = summarize_workflow(record, "client")
     routes = _execution(record, _typical_seconds(openapi_row))
@@ -163,6 +168,8 @@ def _workflow_row(
     stable_aliases = list(openapi_row["aliases"])
     effective_inputs = _input_rows(record, routes)
     for input_row in effective_inputs:
+        if not person_pick and input_row["name"] in PERSON_INPUTS:
+            input_row["accepted"] = False
         shown = (adapter_inputs or {}).get(input_row["name"])
         if shown is None:
             continue

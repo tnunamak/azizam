@@ -33,6 +33,10 @@ ROLE_KEYS = (
     "reference_raw_node", "reference_text_node", "reference_detect_node", "reference_cropped_node", "fit_canvas_node",
 )
 
+# The request inputs that pick a person. The fit is an input of the same step, so a page shows the four together or not at all.
+PICK_INPUTS = ("source_point_x", "source_point_y", "subject_index")
+PERSON_INPUTS = (*PICK_INPUTS, "reference_fit")
+
 # The ids `add_reference_fit` gives its own nodes, besides the fit canvas (a role). A role or a graph node must not use them.
 _FRAGMENTS = json.loads(
     (Path(__file__).resolve().parent.parent / "registry/graph_fragments/video_reference_fit.json").read_text(encoding="utf-8")
@@ -61,6 +65,50 @@ class SubjectError(ValueError):
     def __init__(self, message: str, param: str):
         super().__init__(message)
         self.param = param
+
+
+def _switched_on(contract: Mapping[str, Any], row: Mapping[str, Any]) -> bool:
+    section = contract.get(str(contract.get("capability")))
+    return bool(row.get("subject_select") or (isinstance(section, Mapping) and section.get("select_subject")))
+
+
+def subject_roles(contract: Mapping[str, Any], row: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    """The nodes that pick a person in this workflow, or None when it cannot pick one. The workflow's entry in the videos
+    config (``row``) names them; ``subject_roles`` is that same set, kept by a caller that fills the graph another way."""
+    if not _switched_on(contract, row):
+        return None
+    roles = row.get("subject_roles") or row.get("node_roles") or {}
+    size = roles.get("size_node")
+    named = all(isinstance(roles.get(key), str) for key in ROLE_KEYS) and isinstance(size, list) and len(size) == 2
+    return roles if named else None
+
+
+def route_picks(contract: Mapping[str, Any], row: Mapping[str, Any]) -> bool:
+    """True when picking the person is the route's work: the workflow has the switch, or keeps a pick input out of its graph.
+    A workflow whose graph takes an input of the same name, and has no switch, does its own pick."""
+    bindings = [binding for binding in (contract.get("bindings") or {}).values() if isinstance(binding, Mapping)]
+    left_to_route = any(name in PICK_INPUTS for binding in bindings for name in binding.get("edge_only_inputs") or ())
+    return left_to_route or _switched_on(contract, row)
+
+
+def pick_unserved(contract: Mapping[str, Any], row: Mapping[str, Any]) -> bool:
+    """True when the route has to pick the person and has no nodes to do it with."""
+    return route_picks(contract, row) and subject_roles(contract, row) is None
+
+
+def asked_pick(block: Mapping[str, Any]) -> str | None:
+    """The input with which this request picks a person, or None. ``subject_index`` 0 is the default, not a pick."""
+    return next((name for name in PICK_INPUTS if name in block and (name != "subject_index" or explicit_selection(block))), None)
+
+
+def refuse_unserved_pick(contract: Mapping[str, Any], row: Mapping[str, Any], block: Mapping[str, Any]) -> None:
+    """Refuse a request that picks a person in a workflow that cannot: its video would show the wrong person replaced."""
+    asked = asked_pick(block)
+    if asked and pick_unserved(contract, row):
+        raise SubjectError(
+            "This workflow cannot pick a person, because it does not say which nodes of its graph find and follow one. "
+            "Leave out subject_index, source_point_x and source_point_y, or ask the owner to set subject_select and name "
+            "those nodes in node_roles, in the entry of this workflow in the video settings (videos.workflows).", asked)
 
 
 class SubjectRoleError(ValueError):
