@@ -881,17 +881,9 @@ class TestImageEditMaskSemantics(unittest.TestCase):
         self.assertEqual(body["error"]["param"], "mask")
         self.assertEqual(body["error"]["code"], "invalid_mask_dimensions")
 
-    def test_inpaint_workflow_is_preferred_only_when_it_exists(self) -> None:
-        with patch.object(proxy, "load_graph_workflow", lambda name, **_kw: {"ok": True} if name.endswith("-inpaint") else None):
-            self.assertEqual(
-                proxy._prefer_inpaint_workflow_for_mask("owner-edit"),
-                "owner-inpaint",
-            )
-        with patch.object(proxy, "load_graph_workflow", lambda _name, **_kw: None):
-            self.assertEqual(
-                proxy._prefer_inpaint_workflow_for_mask("owner-edit"),
-                "owner-edit",
-            )
+    def test_a_mask_never_picks_a_workflow_by_the_ending_of_its_name(self) -> None:
+        with patch.object(proxy, "load_graph_workflow", lambda name, **_kw: {"ok": True}):
+            self.assertEqual(proxy._prefer_inpaint_workflow_for_mask("owner-edit"), "owner-edit")
 
 
 class TestAttachImageManifest(unittest.TestCase):

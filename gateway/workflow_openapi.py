@@ -455,8 +455,6 @@ def match_alias_target(
     for cand in list(candidates):
         if cand not in shorts and cand in (edit_of or {}):
             candidates.append((edit_of or {})[cand])
-        if cand.endswith("-edit"):
-            candidates.append(cand[: -len("-edit")])
     for cand in candidates:
         if cand in shorts:
             return cand

@@ -288,6 +288,22 @@ bindings:
 ```
 
 The portable contract does not mention ComfyUI nodes. The binding does.
+
+A picture workflow says in its own manifest what else the gateway needs to know. No other file names it:
+
+```yaml
+edit_of: [painter]        # an edit or a variation that names the model `painter` runs this workflow
+inpaint_of: [painter]     # an edit with a mask that names `painter` runs this workflow
+bindings:
+  comfyui:
+    graph_roles:
+      reference_order: [source_image]     # the inputs that take the sent pictures, in order
+      background: {input: images, output: image, processor: "11", slot: 0}   # the step that cuts out the background
+```
+
+Only the declaration picks a partner. A workflow named `painter-edit` that declares nothing is no partner of `painter`. If
+two workflows declare one model, the first by id runs. The gateway checks `graph_roles` against the graph at a save and at a start.
+
 Committed ComfyUI audio and video workflows are expected to have matching
 manifests under `manifests/workflows/` so `/gateway/v1/workflows` and
 `/gateway/v1/capabilities` expose ACE Music V1 Flash, TangoFlux, LTX, and WAN capability

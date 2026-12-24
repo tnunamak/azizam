@@ -224,4 +224,4 @@ def test_the_old_refusal_words_for_a_missing_prompt_a_missing_image_and_an_unkno
     assert texts(run_request("images-generations", json_request({"model": "krea2-turbo"}), snap)) == "prompt is required"
     assert texts(run_request("images-edits", multipart_request({"prompt": "p"}, []), snap, FakeSpool())) == "image is required"
     assert texts(run_request("images-edits", multipart_request({"prompt": "p", "model": "nope"}, [("image", "a.png", "image/png", b"A")]),
-                             snap, FakeSpool())) == "Model 'nope-edit' is not available for image editing."
+                             snap, FakeSpool())) == "Model 'nope' is not available for image editing."

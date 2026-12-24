@@ -1,0 +1,5 @@
+{
+  "intent": "image.edit",
+  "edit_ending": "-edit",
+  "mask_ending": "-inpaint"
+}

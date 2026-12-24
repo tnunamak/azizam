@@ -293,7 +293,7 @@
         },
         "identity": {
           "id": "image.generate.ideogram-4.6",
-          "manifest_hash": "250520bd32efe1aa9a098a559cff584277c94d3b557a3b9d607f761518e0013d",
+          "manifest_hash": "16fd79de8851bd1cf2ec1e07ee9bab7ad1cdd9a8a4b991197e115b65276cff23",
           "source": null,
           "trusted": false,
           "version": "0.1.0"
@@ -494,7 +494,7 @@
         },
         "identity": {
           "id": "image.edit.seedvr2-upscale",
-          "manifest_hash": "691a2cda3298cdde4ee3f04c3dcd86488622a791d6060c24e735ee0acad9ebfe",
+          "manifest_hash": "bce4e1c50cada90f44561074278a72b8a43df852885fd78a0043c6ff0e9982c8",
           "source": null,
           "trusted": false,
           "version": "0.1.0"

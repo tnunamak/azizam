@@ -1779,8 +1779,8 @@ def _publish_runtime_config(new_cfg: dict[str, Any], *, registry_problem: Mappin
     updates = _derive_backend_constants(new_cfg, registry=registry)
     # The workflow registry is built whole here too, so a failure leaves the old one serving; ``adopt`` below swaps it in.
     workflow_registry = _load_gateway_workflow_registry(strict=True)
-    # The image graph roles are checked against that registry here too; a table that does not match leaves the old config serving.
-    image_roles = _load_image_graph_roles(new_cfg.get("images"), workflow_registry, updates["_GRAPH_BINDING"])
+    # Image graph roles that do not describe their graph leave the old config serving.
+    image_graph_roles.check_registry(workflow_registry, updates["_GRAPH_BINDING"])
     # The registry snapshot is built whole here too (strict), so a revision that does not build leaves the old one serving.
     next_registry_snapshot = _build_registry_snapshot(new_cfg.get("model_aliases"), strict=True)
     # The send-time lease check's map is projected here too: a config the projection cannot read never goes live.
@@ -1824,7 +1824,6 @@ def _publish_runtime_config(new_cfg: dict[str, Any], *, registry_problem: Mappin
         _g[name] = updates[name]
     # Swapped in place, not assigned: a router and a bound method hold the registry from import (8.4).
     GATEWAY_WORKFLOW_REGISTRY.adopt(workflow_registry)
-    _g["_IMAGE_GRAPH_ROLES"] = image_roles
     GATEWAY_REGISTRY_PROVIDER.swap(next_registry_snapshot)
     _g["CONFIG_PROBLEMS"] = dict(snapshot.problems.get("config") or {})
     _adopt_card_plan()
@@ -9600,21 +9599,17 @@ def _image_graph_roles(
 ) -> dict[str, Any]:
     """The node roles an image route reads for ``graph`` (loaded as ``graph_name``), in the shape the route code takes.
 
-    A file-backed record can use the table row keyed by its graph path when that file supplied the graph.
-    Inline graphs supply roles through their metadata and the record's binding map. Where neither the map nor
-    a path row supplies a role, keep the graph's own metadata.
+    The record's binding supplies them, in its ``map`` and its ``graph_roles``. Where neither supplies a role, keep the
+    graph's own metadata.
     """
     roles = dict(graph_meta) if isinstance(graph_meta, Mapping) else {}
     binding = ((manifest or {}).get("bindings") or {}).get(DERIVED._GRAPH_BINDING)
     path = binding.get("workflow") if isinstance(binding, Mapping) else None
     if not isinstance(binding, Mapping):
         return roles
-    path_roles = {}
-    if isinstance(path, str):
-        if Path(path).stem != graph_name and not matches_name(manifest, graph_name):
-            return roles
-        path_roles = _IMAGE_GRAPH_ROLES.get(path) or {}
-    owned = {**(binding.get("graph_roles") or {}), **path_roles}
+    if isinstance(path, str) and Path(path).stem != graph_name and not matches_name(manifest, graph_name):
+        return roles
+    owned = binding.get("graph_roles") or {}
     found = image_map_targets.targets(manifest, DERIVED._GRAPH_BINDING)
     if owned:
         roles["name"] = Path(path).stem if isinstance(path, str) else compatibility_name(manifest)
@@ -9627,8 +9622,8 @@ def _image_graph_roles(
     # Seed: a mapped seed is bound through the map, so no seed node is read from the graph.
     if found.seed:
         roles.pop("seed_node", None)
-    # Batch size: the map's batch_size input, else the table's pair for graphs whose map leaves it out.
-    batch = [pair for pair in (found.batch_size or tuple((str(t["node"]), str(t["input"])) for t in owned.get("batch_size") or ())) if pair[1] == "batch_size"]
+    # Batch size: the map's batch_size input.
+    batch = [pair for pair in found.batch_size or () if pair[1] == "batch_size"]
     if batch:
         roles["batch_size_node"] = batch[0][0]
     # Image slots: an explicit reference order owns this role; otherwise keep the graph metadata.
@@ -9637,7 +9632,7 @@ def _image_graph_roles(
     if slot_names and all(slots):
         roles["image_nodes"] = [pairs[0][0] for pairs in slots]
         roles.pop("image_node", None)
-    # Background cut-out: the table names the processor and its output slot; the graph's own save node supplies the plain path.
+    # Background cut-out: the binding names the processor and its output slot; the graph's own save node supplies the plain path.
     cut = owned.get("background")
     selector = (binding.get("selectors") or {}).get(cut["output"]) if cut else None
     save_node = str(selector.get("node")) if isinstance(selector, Mapping) and selector.get("node") is not None else ""
@@ -15636,18 +15631,9 @@ def _load_gateway_workflow_registry(*, strict: bool = False) -> WorkflowRegistry
 GATEWAY_WORKFLOW_REGISTRY = _load_gateway_workflow_registry()
 
 
-def _load_image_graph_roles(images: Any, registry: WorkflowRegistry, binding: str) -> Mapping[str, Any]:
-    """The images section's ``graph_roles``, checked against ``registry``'s graphs; an invalid table raises.
-
-    A registry that could not be read (reported when it loaded) has no graphs to check the table against.
-    """
-    return image_graph_roles.load(images if isinstance(images, Mapping) else {}, registry, binding) if registry.records() else {}
-
-
-# Read at the boot and again by each reload, before the reload publishes (`_publish_runtime_config`): a table that does
-# not match the registry stops the boot, and keeps the config that is serving.
-_IMAGE_GRAPH_ROLES: Mapping[str, Any] = _load_image_graph_roles(
-    _images_section(), GATEWAY_WORKFLOW_REGISTRY, DERIVED._GRAPH_BINDING)
+# Checked at the boot and again by each reload, before the reload publishes (`_publish_runtime_config`): roles that do
+# not describe their graph stop the boot, and keep the config that is serving.
+image_graph_roles.check_registry(GATEWAY_WORKFLOW_REGISTRY, DERIVED._GRAPH_BINDING)
 
 
 def _build_registry_snapshot(model_aliases: Mapping[str, Any] | None, *, strict: bool = False) -> registry_snapshot.Snapshot:
@@ -24568,15 +24554,8 @@ def _declared_edit_variant(field: str, name: str) -> str | None:
 
 
 def _prefer_inpaint_workflow_for_mask(model: str) -> str:
-    """The mask variant of ``model``: the one declared for it, else its ``-inpaint`` sibling."""
-    if model.endswith("-inpaint"):
-        return model
-    declared = _declared_edit_variant("inpaint_of", model)
-    if declared is not None:
-        return declared
-    base = model.removesuffix("-edit")
-    candidate = f"{base}-inpaint"
-    return candidate if load_graph_workflow(candidate, intent=_image_admission_intent("images.edit")) else model
+    """The mask variant declared for ``model``, else ``model`` itself."""
+    return _declared_edit_variant("inpaint_of", model) or model
 
 
 def _select_edit_workflow(model: str, *, image_count: int, has_mask: bool) -> str:
@@ -24588,21 +24567,17 @@ def _select_edit_workflow(model: str, *, image_count: int, has_mask: bool) -> st
             return _prefer_inpaint_workflow_for_mask(image_edit_default_model())
         return selected
 
-    if not (selected.endswith("-edit") or selected.endswith("-inpaint")):
-        # The edit route's own record (intent image.edit) decides, the same one its final load uses: another
-        # intent's record of the same name never supplies metadata or hides this record's refusal.
-        edit_intent = _image_admission_intent("images.edit")
-        direct_workflow = load_graph_workflow(selected, intent=edit_intent)
-        if direct_workflow is None and graph_workflow_refused(selected, intent=edit_intent):
-            return selected  # a refused package model is unavailable; it never becomes its -edit sibling
-        direct_meta = direct_workflow.get("_meta", {}) if isinstance(direct_workflow, Mapping) else {}
-        direct_roles = _image_graph_roles(
-            _find_image_manifest(edit_intent, selected), direct_meta, direct_workflow or {}, selected)
-        if not (direct_roles.get("image_node") or direct_roles.get("image_nodes")):
-            selected = _declared_edit_variant("edit_of", selected) or f"{selected}-edit"
-    elif (declared := _declared_edit_variant("edit_of", selected)) is not None and load_graph_workflow(
-            selected, intent=_image_admission_intent("images.edit")) is None:
-        selected = declared
+    # The edit route's own record (intent image.edit) decides, the same one its final load uses: another
+    # intent's record of the same name never supplies metadata or hides this record's refusal.
+    edit_intent = _image_admission_intent("images.edit")
+    direct_workflow = load_graph_workflow(selected, intent=edit_intent)
+    if direct_workflow is None and graph_workflow_refused(selected, intent=edit_intent):
+        return selected  # a refused package model is unavailable; it never becomes another workflow
+    direct_meta = direct_workflow.get("_meta", {}) if isinstance(direct_workflow, Mapping) else {}
+    direct_roles = _image_graph_roles(
+        _find_image_manifest(edit_intent, selected), direct_meta, direct_workflow or {}, selected)
+    if not (direct_roles.get("image_node") or direct_roles.get("image_nodes")):
+        selected = _declared_edit_variant("edit_of", selected) or selected
 
     # A mask needs the mask-bound variant, which takes precedence over the
     # reference-pair workflow because the inpaint graph has one source slot.
@@ -24616,21 +24591,8 @@ def _select_edit_workflow(model: str, *, image_count: int, has_mask: bool) -> st
 
 
 def _select_variations_workflow(model: str) -> str:
-    """The edit workflow a variations request runs: the declared one, else the ``-edit`` sibling, else ``model`` itself
-    when it is already a workflow that takes a picture."""
-    declared = _declared_edit_variant("edit_of", model)
-    if declared is not None:
-        return declared
-    if model.endswith("-edit") or model.endswith("-inpaint"):
-        return model
-    intent = _image_admission_intent("images.edit")
-    if load_graph_workflow(f"{model}-edit", intent=intent) is None:
-        direct = load_graph_workflow(model, intent=intent)
-        if direct is not None:
-            roles = _image_graph_roles(_find_image_manifest(intent, model), direct.get("_meta", {}), direct, model)
-            if roles.get("image_node") or roles.get("image_nodes"):
-                return model
-    return f"{model}-edit"
+    """The edit workflow a variations request runs: the one declared for ``model``, else ``model`` itself."""
+    return _declared_edit_variant("edit_of", model) or model
 
 
 def _attach_image_manifest_if_available(
