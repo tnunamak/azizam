@@ -130,6 +130,7 @@ class CurrentMode:
 
 FINISHING, STOPPING, OFF = "finishing", "stopping", "off"
 NOT_MANAGED, STILL_RUNNING, RUNNING_AGAIN = "not_managed", "still_running", "running_again"
+RELEASING_MEMORY = "releasing_memory"
 ALREADY_OFF, MISSING = "already_off", "missing"
 #: States with nothing left to do. The keeper only looks at such an engine from time to time.
 SETTLED = frozenset({OFF, NOT_MANAGED, STILL_RUNNING, RUNNING_AGAIN})
@@ -151,14 +152,15 @@ class ModeKeeper:
     """Stops the engines of the running mode, each once, when each has finished its work.
 
     ``stop`` and ``observe`` are the lifecycle layer's; ``stop`` is given a last check, so an engine is not
-    stopped after the owner went back to normal. ``work``
+    stopped after the owner went back to normal. ``release`` asks an engine that cannot be stopped for its memory. ``work``
     counts what an engine is still doing. ``base_marks`` are the owner's own marks, without the mode."""
 
     def __init__(self, *, current: CurrentMode, path: Callable[[], Path], base_marks: Callable[[], Mapping[str, Any]],
                  engines: Callable[[], Mapping[str, Any]], work: Callable[[str], int],
-                 stop: Callable[[str, Callable[[], bool]], Awaitable[Any]], observe: Callable[[str], Awaitable[str]]) -> None:
+                 stop: Callable[[str, Callable[[], bool]], Awaitable[Any]], observe: Callable[[str], Awaitable[str]],
+                 release: Callable[[str], Awaitable[bool]]) -> None:
         self._current, self._path, self._base_marks, self._engines = current, path, base_marks, engines
-        self._work, self._stop, self._observe = work, stop, observe
+        self._work, self._stop, self._observe, self._release = work, stop, observe, release
         self._run_id: str | None = None
         self._rows: dict[str, dict[str, Any]] = {}
         self._quiet: dict[str, int] = {}
@@ -216,7 +218,8 @@ class ModeKeeper:
 
     async def _save(self, run_id: str) -> None:
         value = {"run_id": run_id, "engines": {
-            name: {key: row[key] for key in ("state", "at", "why") if key in row} for name, row in self._rows.items()}}
+            name: {key: row[key] for key in ("state", "at", "why", "memory", "release_tries") if key in row}
+            for name, row in self._rows.items()}}
         if value != self._saved:
             await asyncio.to_thread(admin_store.put_operator_setting, PROGRESS_KEY, value, updated_by="system", path=self._path())
             self._saved = value
@@ -233,8 +236,11 @@ class ModeKeeper:
             return
         self._quiet[engine] = self._quiet.get(engine, 0) + 1
         if self._quiet[engine] < QUIET_LOOKS:
-            if row.get("state") != STOPPING:
+            if row.get("state") not in (STOPPING, RELEASING_MEMORY):
                 _set(row, FINISHING, work=0)
+            return
+        if "release_tries" in row:
+            await self._release_memory(engine, row)
             return
         _set(row, STOPPING)
         try:
@@ -246,7 +252,8 @@ class ModeKeeper:
         if result == "done":
             _set(row, OFF)
         elif result == "not_managed":
-            _set(row, NOT_MANAGED)
+            row["release_tries"] = 0
+            await self._release_memory(engine, row)
         elif result == "busy":
             self._quiet[engine] = 0
             _set(row, FINISHING, why=why)
@@ -254,6 +261,27 @@ class ModeKeeper:
             self._tries[engine] = self._tries.get(engine, 0) + 1
             if self._tries[engine] >= STOP_TRIES:
                 _set(row, STILL_RUNNING, why=why)
+
+    async def _release_memory(self, engine: str, row: dict[str, Any]) -> None:
+        """Ask an engine that cannot be stopped for its memory, until it gives it back or has been asked often enough."""
+        work = await asyncio.to_thread(self._work, engine)
+        if work > 0:
+            self._quiet[engine] = 0
+            _set(row, FINISHING, work=work)
+            return
+        if not self._still_kept_off(engine):
+            return
+        _set(row, RELEASING_MEMORY)
+        row["release_tries"] = row.get("release_tries", 0) + 1
+        try:
+            returned = await self._release(engine) is True
+        except Exception as error:  # noqa: BLE001 - a failed release is retried on a later look
+            print(f"[engine_modes] WARNING: releasing memory for engine {engine!r} failed ({type(error).__name__})", flush=True)
+            returned = False
+        if returned:
+            _set(row, NOT_MANAGED, memory="given_back")
+        elif row["release_tries"] >= STOP_TRIES:
+            _set(row, NOT_MANAGED, memory="kept")
 
     def _still_kept_off(self, engine: str) -> bool:
         """Read anew: a refusal may rest on what was read last, a stop may not. Unreadable is no; the next look asks again."""
@@ -285,5 +313,5 @@ class ModeKeeper:
                 row = {"state": MISSING}
             elif already_held(marks.get(engine)) or not engines[engine]:
                 row = {"state": ALREADY_OFF}
-            view.append({"id": engine, **{key: row[key] for key in ("state", "at", "work", "why") if key in row}})
+            view.append({"id": engine, **{key: row[key] for key in ("state", "at", "work", "why", "memory") if key in row}})
         return view

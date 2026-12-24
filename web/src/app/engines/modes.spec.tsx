@@ -90,7 +90,10 @@ it("keeps the mode on the page and says so when going back fails", async () => {
 });
 
 it.each([
-  [{ id: "a", state: "not_managed" }, "Gets no new work", "Azizam cannot stop this engine"],
+  [{ id: "a", state: "not_managed" }, "Gets no new work", "Azizam cannot stop this engine, so it may still use memory. Stop it yourself if you need the space."],
+  [{ id: "a", state: "not_managed", memory: "given_back" as const }, "Gets no new work", "Azizam cannot stop this engine. It gave its memory back."],
+  [{ id: "a", state: "not_managed", memory: "kept" as const }, "Gets no new work", "Azizam cannot stop this engine, so it may still use memory. Stop it yourself if you need the space."],
+  [{ id: "a", state: "releasing_memory" }, "Giving memory back", ""],
   [{ id: "a", state: "still_running", why: "It did not answer." }, "Did not stop", "It did not answer."],
   [{ id: "a", state: "running_again" }, "Running again", "Something outside Azizam started it."],
   [{ id: "a", state: "already_off" }, "Was already off", ""],

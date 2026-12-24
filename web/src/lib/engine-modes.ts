@@ -17,6 +17,7 @@ export interface ModeEngine {
   state:
     | "finishing"
     | "stopping"
+    | "releasing_memory"
     | "off"
     | "not_managed"
     | "still_running"
@@ -29,6 +30,7 @@ export interface ModeEngine {
   /** Requests and jobs it is still working on. */
   work?: number;
   why?: string;
+  memory?: "given_back" | "kept";
 }
 
 export interface RunningMode {
@@ -73,7 +75,7 @@ export const modesApi = {
     adminFetch<EngineModes>(`${PATH}/normal`, { method: "POST", body: {} }),
 };
 
-const MOVING = new Set(["finishing", "stopping"]);
+const MOVING = new Set(["finishing", "stopping", "releasing_memory"]);
 
 /** The modes, read again every two seconds while an engine is still finishing. */
 export function useEngineModes(enabled = true) {
