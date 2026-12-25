@@ -12,6 +12,7 @@ import asyncio
 import json
 import tempfile
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import httpx
@@ -159,6 +160,14 @@ def test_a_workflow_is_listed_only_while_the_engine_has_its_model_files(paper_ki
         engine_inventory.reset()
     # ``sa3-small-sfx`` needs the same files; the other shipped workflows need files this engine does not have.
     assert {row["id"] for row in listed} == (set() if missing else {"paper-kite", "sa3-small-sfx"})
+
+
+def test_a_draft_is_not_listed(paper_kite):
+    snapshot, draft = proxy.GATEWAY_REGISTRY_PROVIDER.current(), _paper_kite()["id"]
+    paper_kite.monkeypatch.setattr(proxy.GATEWAY_REGISTRY_PROVIDER, "_snapshot", replace(
+        snapshot, workflows={**snapshot.workflows, draft: replace(snapshot.get(draft), published=False)}))
+    listed = asyncio.run(paper_kite.call("GET", "/v1/audio/models")).json()["data"]
+    assert {row["id"] for row in listed} == {"ace-music-v1-flash", "sa3-small-sfx", "yue2-song"}
 
 
 @pytest.mark.parametrize("intent", ["audio.generate", "sfx.generate", "music.generate", "audio.separate"])

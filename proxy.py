@@ -32169,15 +32169,18 @@ async def audio_generate(request: Request, *, intents: frontend_mount.ExecutionI
 
 
 def _audio_models_for_caller(auth_context: AuthContext) -> list[dict[str, Any]]:
-    """Audio workflows this caller may see and the engine has the files for; runs category reads, so call it off the loop."""
+    """The published audio workflows this caller may see and the engine has the files for; runs category reads, so call it
+    off the loop."""
     models = []
     rows = _audio_workflow_table()
-    inventories = engine_inventory.fresh_all()
+    snapshot, inventories = GATEWAY_REGISTRY_PROVIDER.current(), engine_inventory.fresh_all()
     for name in dict.fromkeys((*_audio_workflow_names(), *rows)):
         manifest, row = _load_audio_workflow_manifest(name) or {}, rows.get(name) or {}
         workflow_id = manifest.get("id")
         length = (manifest.get("inputs") or {}).get("duration") or {}
-        if workflow_id is None or _closed_workflow_reason(workflow_id) or lacking_files(manifest, inventories):
+        entry = snapshot.get(workflow_id) if workflow_id else None
+        if (workflow_id is None or _closed_workflow_reason(workflow_id) or (entry is not None and not entry.published)
+                or lacking_files(manifest, inventories)):
             continue
         if not discovery_allows(auth_context.identity, make_policy_request(
             protocol="openai.audio", intent=INTENT_AUDIO_GENERATE,
