@@ -2689,7 +2689,7 @@ def _transition_unavailable_response(refused: TransitionUnavailable) -> Response
         )
     else:
         response = openai_error_response(
-            gateway_messages.GATEWAY_MESSAGES["engine_transitioning"],
+            gateway_messages.transitioning_message(refused.retry_after_s),
             status_code=503,
             error_type="service_unavailable",
             code="engine_transitioning",
@@ -14002,7 +14002,7 @@ async def _submit_video_chain(
         if not source_bytes:
             return _json_error(400, "The video is empty.", param=_VIDEO_FIELD, code="invalid_value")
         if len(source_bytes) > video_inputs.MAX_SOURCE_VIDEO_BYTES:
-            return _json_error(400, _too_large_message(len(source_bytes), video_inputs.MAX_SOURCE_VIDEO_BYTES),
+            return _json_error(400, media_inputs.too_large_message(len(source_bytes), video_inputs.MAX_SOURCE_VIDEO_BYTES),
                                param=_VIDEO_FIELD, code="file_too_large")
         probe = await private_tmp.run_worker(
             video_inputs.probe_video, source_bytes, video_inputs.suffix_for_video(source_name, _mime),
@@ -17692,8 +17692,7 @@ def _mcp_read_asset(request: Request, auth: Any, asset_id: str, *, max_bytes: in
     else:
         with path.open("rb") as source:
             raw = source.read(max_bytes + 1)
-        if len(raw) > max_bytes:
-            return None
+        # One byte over the limit tells the caller that the file is too large; the rest is not read.
         # This path is only used by the preview encoder, which applies image
         # orientation before re-encoding without metadata.
         return raw
@@ -29345,23 +29344,17 @@ async def assets_create(request: Request):
                                      status_code=400, param="file", code="missing_file")
     limit = media_fetch.max_bytes()
     if (getattr(upload, "size", None) or 0) > limit:
-        return openai_error_response(_too_large_message(getattr(upload, "size", None), limit),
+        return openai_error_response(media_inputs.too_large_message(getattr(upload, "size", None), limit),
                                      status_code=413, param="file", code="file_too_large")
     data = await upload.read()
     return await asyncio.to_thread(_store_uploaded_image, data, auth_context, getattr(upload, "filename", None))
-
-
-def _too_large_message(size: int, limit: int) -> str:
-    """Sizes in MB with one decimal, and the file rounded up, so a file just over the limit never reads as equal to it."""
-    megabyte = 1024 * 1024
-    return f"This file is {math.ceil(size * 10 / megabyte) / 10:g} MB. The limit is {limit / megabyte:g} MB."
 
 
 def _store_uploaded_image(data: bytes, auth_context: AuthContext, file_name: str | None = None) -> Response:
     if not data:
         return openai_error_response("The file is empty.", status_code=400, param="file", code="invalid_image")
     if len(data) > media_fetch.max_bytes():
-        return openai_error_response(_too_large_message(len(data), media_fetch.max_bytes()),
+        return openai_error_response(media_inputs.too_large_message(len(data), media_fetch.max_bytes()),
                                      status_code=413, param="file", code="file_too_large")
     measured = media_inputs.measure(data)
     if not media_inputs.accepted(measured.media_type, ("image/*", "audio/*")):

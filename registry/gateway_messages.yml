@@ -20,8 +20,9 @@ surface_existing_clients: "; {convenience} remains available for existing OpenAI
 surface_new_setup: "Use canonical {canonical} endpoints for new OpenAI-compatible setup"
 current_loaded_model_description: "Use the currently loaded local LLM without activating a backend or swapping models."
 current_loaded_fast_model_description: "Use the currently loaded local LLM with Qwen thinking off; do not activate a backend or swap models."
-transition_unsupported: This engine's residency domain enables transitions, and this gateway does not lease this kind of request for it yet.
-engine_transitioning: The engine is changing state and is not admitting requests now. Retry after the stated delay.
+transition_unsupported: "This engine can't do this kind of request yet. Retrying won't help."
+engine_transitioning: This engine is starting or stopping. Try again later.
+engine_transitioning_retry: "This engine is starting or stopping. Try again in {n} seconds."
 chat_engine_off: Chat has been off since at least {since}. We don't know when it will be back.
 paused_until: '{kinds} {be} paused until about {end}: {reason}'
 paused_no_end: '{kinds} {have} been paused since {since}: {reason} No end time is set.'

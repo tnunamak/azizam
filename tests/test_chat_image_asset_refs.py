@@ -167,7 +167,7 @@ def test_upload_larger_than_the_media_input_limit_is_refused(world, monkeypatch)
 
 def test_a_file_just_over_the_limit_never_reads_as_equal_to_it():
     megabyte = 1024 * 1024
-    assert proxy._too_large_message(64 * megabyte + 1, 64 * megabyte) == "This file is 64.1 MB. The limit is 64 MB."
+    assert proxy.media_inputs.too_large_message(64 * megabyte + 1, 64 * megabyte) == "This file is 64.1 MB. The limit is 64 MB."
 
 
 def test_a_file_link_without_its_signature_says_what_is_missing(world):

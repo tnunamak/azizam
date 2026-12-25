@@ -868,7 +868,7 @@ def test_view_asset_unavailable_or_unauthorized_asset_returns_no_image_or_identi
         "params": {"name": "view_asset", "arguments": {"asset_id": asset_id}},
     }).json()["result"]
     assert result["isError"] is True and _image_blocks(result) == []
-    assert "missing, unavailable to this caller" in result["structuredContent"]["error"]
+    assert "no picture or video with this id" in result["structuredContent"]["error"]
     assert asset_id not in json.dumps(result)
     assert core.calls == []
 
@@ -1912,7 +1912,7 @@ def test_view_asset_video_of_another_caller_is_refused_like_an_image():
         "params": {"name": "view_asset", "arguments": {"asset_id": asset_id}},
     }).json()["result"]
     assert result["isError"] is True and _image_blocks(result) == []
-    assert "missing, unavailable to this caller" in result["structuredContent"]["error"]
+    assert "no picture or video with this id" in result["structuredContent"]["error"]
     assert asset_id not in json.dumps(result)
 
 

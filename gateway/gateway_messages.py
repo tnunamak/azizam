@@ -19,6 +19,7 @@ _MESSAGE_FIELDS = frozenset({
     "long_video_not_supported", "video_extend_not_supported", "surface_existing_clients", "surface_new_setup",
     "current_loaded_model_description", "current_loaded_fast_model_description",
     "transition_unsupported", "engine_transitioning", "chat_engine_off", "audio_translation_unsupported",
+    "engine_transitioning_retry",
     "paused_until", "paused_no_end", "paused_past_end", "paused_still_work", "paused_unknown_kind",
     "video_extend_shots_unsupported", "video_extend_not_configured", "voice_design_not_configured",
     "measurement_backend_unavailable", "mcp_reconnect_required", "definition_unavailable",
@@ -37,6 +38,7 @@ _FLAT_SLOTS: Mapping[str, frozenset[str]] = {
         "stt_chunking_defaults_note", "stt_chunking_all_saved_note",
         "result_no_reason", "source_video_failed", "source_video_canceled", "paused_unknown_kind")},
     "asset_delete_not_found_description": frozenset({"error_code"}),
+    "engine_transitioning_retry": frozenset({"n"}),
     "chat_engine_off": frozenset({"since"}),
     "paused_until": frozenset({"kinds", "be", "end", "reason"}),
     "paused_no_end": frozenset({"kinds", "have", "since", "reason"}),
@@ -197,3 +199,10 @@ def _tables_from(document: Mapping[str, Any]) -> Mapping[str, Mapping[Any, Any]]
 _DOCUMENT = _read_document(_GATEWAY_MESSAGES_PATH)
 GATEWAY_MESSAGES = _messages_from(_DOCUMENT)
 GATEWAY_MESSAGE_TABLES = _tables_from(_DOCUMENT)
+
+
+def transitioning_message(retry_after_s: int | None = None) -> str:
+    """Render only a real positive delay already chosen by the refusal."""
+    if type(retry_after_s) is int and retry_after_s > 0:
+        return GATEWAY_MESSAGES["engine_transitioning_retry"].format(n=retry_after_s)
+    return GATEWAY_MESSAGES["engine_transitioning"]

@@ -27,6 +27,7 @@ reach it through the ``AssetPort`` and the callables its constructor takes.
 
 from __future__ import annotations
 
+import math
 import hashlib
 import uuid
 from collections.abc import Awaitable, Callable, Mapping, Sequence
@@ -169,6 +170,12 @@ Fetch = Callable[[str], Awaitable[Any]]  # returns an object with ``.data`` (byt
 RemoteGrant = Callable[[str, Any], bool]  # (provider id, auth) -> may this caller send data to that provider
 
 
+def too_large_message(size: int, limit: int) -> str:
+    """Sizes in MB with one decimal, and the file rounded up, so a file just over the limit never reads as equal to it."""
+    megabyte = 1024 * 1024
+    return f"This file is {math.ceil(size * 10 / megabyte) / 10:g} MB. The limit is {limit / megabyte:g} MB."
+
+
 class MediaInputResolver:
     def __init__(
         self,
@@ -306,7 +313,7 @@ class MediaInputResolver:
         if not data:
             raise MediaInputError(EMPTY, "the input is empty")
         if capped and len(data) > self._max_bytes:
-            raise MediaInputError(TOO_LARGE, "the input is larger than the size limit")
+            raise MediaInputError(TOO_LARGE, too_large_message(len(data), self._max_bytes))
         measured = measure(data)
         if not accepted(measured.media_type, accepts):
             raise MediaInputError(UNSUPPORTED, "the input is not a file type this model accepts")

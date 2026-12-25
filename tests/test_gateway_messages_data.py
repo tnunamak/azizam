@@ -32,6 +32,7 @@ MESSAGE_FIELDS = {
     "current_loaded_model_description", "current_loaded_fast_model_description",
     "long_video_not_supported", "video_extend_not_supported", "surface_existing_clients", "surface_new_setup",
     "transition_unsupported", "engine_transitioning", "chat_engine_off", "audio_translation_unsupported",
+    "engine_transitioning_retry",
     "paused_until", "paused_no_end", "paused_past_end", "paused_still_work", "paused_unknown_kind",
     "video_extend_shots_unsupported", "video_extend_not_configured", "voice_design_not_configured",
     "measurement_backend_unavailable", "mcp_reconnect_required", "definition_unavailable",

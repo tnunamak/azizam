@@ -3534,7 +3534,7 @@
    "status": 503,
    "body": {
     "error": {
-     "message": "This engine's residency domain enables transitions, and this gateway does not lease this kind of request for it yet.",
+     "message": "This engine can't do this kind of request yet. Retrying won't help.",
      "type": "service_unavailable",
      "param": null,
      "code": "transition_unsupported"
@@ -3546,7 +3546,7 @@
    "status": 503,
    "body": {
     "error": {
-     "message": "The engine is changing state and is not admitting requests now. Retry after the stated delay.",
+     "message": "This engine is starting or stopping. Try again later.",
      "type": "service_unavailable",
      "param": null,
      "code": "engine_transitioning",
