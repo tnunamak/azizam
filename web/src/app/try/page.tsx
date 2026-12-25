@@ -391,9 +391,9 @@ const TAB_ITEMS: Array<{
   },
   {
     value: "workflow",
-    label: "Workflow",
+    label: "Videos and more",
     icon: GitBranch,
-    help: "Run a workflow with its required inputs.",
+    help: "Make a video, a song or something else.",
   },
   {
     value: "mesh",
@@ -1139,6 +1139,14 @@ const EXAMPLE_SUFFIX: Record<string, string> = {
  * by the same rule the form uses to give that input its picker, so each
  * picture has exactly one control.
  */
+function missingMediaCopy(input: WorkflowInput | undefined): string {
+  const family = input?.media_type?.split("/")[0];
+  if (family === "image") return "Add the picture first.";
+  if (family === "video") return "Add the video first.";
+  if (family === "audio") return "Add the audio first.";
+  return "Add the file first.";
+}
+
 function workflowFileSpecs(workflow: WorkflowOption): WorkflowExampleFile[] {
   if (!requestIsMultipart(workflow)) return [];
   const specs: WorkflowExampleFile[] = [];
@@ -2226,7 +2234,7 @@ export default function TryPage() {
         setErrors((current) => ({
           ...current,
           workflow: isFileInput(first, selectedWorkflow.inputMapping)
-            ? { message: "Choose every picture this workflow needs first." }
+            ? { message: missingMediaCopy(first) }
             : undefined,
         }));
         window.requestAnimationFrame(() =>
@@ -2268,7 +2276,7 @@ export default function TryPage() {
     if (!selectedModel[tab]) {
       setErrors((current) => ({
         ...current,
-        [tab]: { message: "Choose a model with a known capability before running it." },
+        [tab]: { message: "Choose a model first." },
       }));
       return;
     }
@@ -2341,7 +2349,7 @@ export default function TryPage() {
             const field = fileSpec.field;
             const selectedFile = workflowFiles[fileSpec.inputName];
             if (!selectedFile && fileSpec.required !== false) {
-              throw new Error("Choose every picture this workflow needs first.");
+              throw new Error(missingMediaCopy(runWorkflow?.inputs.find((input) => input.name === fileSpec.inputName)));
             }
             if (selectedFile) {
               form.append(field, selectedFile);
@@ -2782,7 +2790,9 @@ export default function TryPage() {
         },
         body: media.length
             ? `${media.length} output${media.length === 1 ? "" : "s"} returned.`
-            : "Workflow returned a response. Open Technical details to inspect it.",
+            : job
+              ? "Your request was accepted."
+              : "Finished, but there is nothing to show.",
         media,
         job,
         technical: raw,
@@ -2970,7 +2980,7 @@ export default function TryPage() {
                   )}
                   <label className="block space-y-2">
                     <span className="text-sm font-medium">
-                      {tab.value === "workflow" ? "Which workflow" : "Model name"}
+                      {tab.value === "workflow" ? "What to use" : "Model name"}
                     </span>
                     <ModelSelect
                       loading={["idle", "loading"].includes(catalogState[section])}
@@ -3035,7 +3045,7 @@ export default function TryPage() {
                         className="text-foreground underline underline-offset-4"
                         onClick={() => setActiveTab("workflow")}
                       >
-                        Workflow
+                        Videos and more
                       </button>
                       .
                     </p>
@@ -3235,8 +3245,8 @@ export default function TryPage() {
                   personViewer &&
                   tab.value !== "speech" ? (
                     <p className="text-muted-foreground text-meta">
-                      Jobs whose words aren’t kept cannot resume after a
-                      gateway restart.
+                      If you choose not to keep your words, you’ll need to
+                      start again if Azizam restarts.
                     </p>
                   ) : null}
                   {/* Run is the page's one primary action (D1.5b). */}
@@ -3545,7 +3555,7 @@ function ResultView({
           label="Receipt"
           value={
             result.checkingReceipt ? (
-              "Checking receipt..."
+              "Checking details..."
             ) : result.receiptId ? (
               <ReceiptLink id={result.receiptId} />
             ) : result.receiptLookup ? (

@@ -459,13 +459,9 @@ describe("H6 Recent is the person's own work, and a make in progress comes first
   });
 
   it("opens a running make that is a job", async () => {
-    stubFetch({
-      "/me/api/home": () => homePayload({
-        receipts: [{ request_id: "r-1", job_id: "mj_1", intent: "image.generate", path: "/gateway/v1/media/jobs/image-generations", status: "running" }],
-      }),
-      "/me/api/media": () => ({ assets: [] }),
-    });
-    renderHome();
+    stubFetch({ "/me/api/home": () => homePayload(), "/me/api/media": () => ({ assets: [] }) });
+    const now = Math.floor(Date.now() / 1000);
+    renderHome({ id: "alice" }, [{ job_id: "mj_1", intent: "image.generate", status: "running", created_at: now, updated_at: now, assets: [] }]);
     expect(await screen.findByRole("link", { name: "Making your picture" })).toHaveAttribute("href", "/library?job=mj_1");
   });
 

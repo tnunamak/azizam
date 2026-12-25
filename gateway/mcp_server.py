@@ -877,8 +877,11 @@ async def _view_asset(deps: McpDeps, request: Request, auth: Any,
         raw = await asyncio.to_thread(deps.read_preview_asset, request, auth, asset_id)
     except Exception:  # noqa: BLE001 - don't disclose asset store details.
         raw = None
-    if not isinstance(raw, bytes) or (is_video and len(raw) > MCP_VIDEO_SOURCE_MAX_BYTES):
-        raise CallError("the asset is missing, unavailable to this caller, or too large to preview")
+    if not isinstance(raw, bytes):  # one answer for unknown and for not theirs, so nobody can test which ids exist
+        raise CallError("no picture or video with this id that you can preview")
+    limit = MCP_VIDEO_SOURCE_MAX_BYTES if is_video else MCP_PREVIEW_SOURCE_MAX_BYTES
+    if len(raw) > limit:
+        raise CallError(f"this file is too large to preview; the limit is {limit / 2**20:g} MB")
     sheet_info: dict[str, Any] | None = None
     if is_video:
         sheet, duration, times = await _video_contact_sheet(raw)

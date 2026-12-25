@@ -249,7 +249,7 @@ export function MemberStatus({ requestsOnly = false }: { requestsOnly?: boolean 
                   }
                 >
                   <p>
-                    Your app reached the gateway.
+                    Your app reached Azizam.
                     {unresolved.reason ? ` ${unresolved.reason}` : null}
                     {unresolvedView && !(unresolved.reason && unresolvedView.state === "ready")
                       ? ` ${unresolvedView.label} is ${unresolvedView.word.toLowerCase()} now${unresolvedView.detail ? `: ${unresolvedView.detail.charAt(0).toLowerCase()}${unresolvedView.detail.slice(1)}` : "."}`

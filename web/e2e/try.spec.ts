@@ -296,7 +296,7 @@ test("try shows empty, public API error, decision 404, and non-chat results", as
   await takeExampleIfEmpty(page);
   await page.getByRole("button", { name: "Run", exact: true }).click();
   await expect(
-    page.getByText("Decisions not enabled on this gateway", { exact: true }),
+    page.getByText("This isn’t set up here.", { exact: true }),
   ).toBeVisible();
   await page.unroute("**/v1/systemone");
   // A 403 is a refusal with its own reason, not a missing feature.
@@ -315,7 +315,7 @@ test("try shows empty, public API error, decision 404, and non-chat results", as
     }),
   ).toBeVisible();
   await expect(
-    page.getByText("Decisions not enabled on this gateway", { exact: true }),
+    page.getByText("This isn’t set up here.", { exact: true }),
   ).toHaveCount(0);
   await page.unroute("**/v1/systemone");
   await page.route("**/v1/systemone", (route) =>
@@ -700,7 +700,7 @@ test("a phone picks every task from one labelled select", async ({ page }) => {
     "Transcribe a recording",
     "Choose an option",
     "Turn text into numbers",
-    "Workflow",
+    "Videos and more",
   ]);
   const box = await task.boundingBox();
   expect(box!.height).toBeGreaterThanOrEqual(44);
@@ -830,10 +830,10 @@ test("an image-to-video workflow offers a picture picker, checks before it runs 
   ).toContainText("LTX 2.5 Distilled I2V");
 
   // One name for the task: the phone's Task select, not it and a card title.
-  await expect(page.getByRole("heading", { name: "Workflow" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Videos and more" })).toHaveCount(0);
   await expect(
     page
-      .getByText("Workflow", { exact: true })
+      .getByText("Videos and more", { exact: true })
       .and(page.locator(":not(option)"))
       .filter({ visible: true }),
   ).toHaveCount(0);

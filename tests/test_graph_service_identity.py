@@ -8,6 +8,7 @@ health seams are spies.
 from __future__ import annotations
 
 import asyncio
+import threading
 import copy
 from typing import Any
 
@@ -349,6 +350,14 @@ def test_deleting_a_video_forgets_its_history_on_the_service_it_ran_on(monkeypat
     monkeypatch.setattr(proxy, "configured_downstream_headers", lambda ctx, service: headers_for.append(service) or {})
     monkeypatch.setattr(proxy.engine_egress, "async_client", lambda **kwargs: _SpyClient())
 
+    # Opening the store checks the whole database: once, and never on the thread that serves everybody.
+    opened: list[bool] = []
+    init_db = media_jobs.init_db
+    monkeypatch.setattr(media_jobs, "init_db", lambda path: (
+        opened.append(threading.current_thread() is threading.main_thread()), init_db(path))[1])
+
     asyncio.run(proxy._forget_video_history(job.job_id, object()))
     assert seen == [("http://203.0.113.7:7003", ["p1"])]
     assert headers_for == ["old-vid"]
+    asyncio.run(proxy._forget_video_history(job.job_id, object()))
+    assert opened == [False]

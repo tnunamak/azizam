@@ -387,7 +387,7 @@ test("the Photo to 3D tab is absent when the catalog does not list the mode as a
   await routeCatalog(page, { ...meshCatalog, workflows: [] });
   await page.goto("/try/");
   await expect(
-    page.getByRole("tab", { name: "Workflow", exact: true }),
+    page.getByRole("tab", { name: "Videos and more", exact: true }),
   ).toBeVisible();
   await expect(page.getByRole("tab", { name: "Photo to 3D" })).toHaveCount(0);
 });

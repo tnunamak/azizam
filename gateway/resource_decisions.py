@@ -100,8 +100,14 @@ def project_decision(value: Mapping[str, object], audience: str = "client") -> d
             "service_unavailable", "service_unknown", "queue_full", "queue_load_unknown",
             "app_concurrency_full", "app_load_unknown", "profile_concurrency_full", "profile_load_unknown",
             "required_resource_reserved", "gpu_reserved"} for r in reasons):
+        interval = value.get("retry_after")
+        message = ("Try again later, until the deadline. "
+                   "We don't know when it will be free.")
+        if type(interval) is int and interval > 0:
+            message = (f"Try again after {interval} s until the deadline. "
+                       "We don't know when it will be free.")
         actions.append({"action": "wait", "deadline": deadline,
-                        "message": "Retry until this deadline, then stop waiting. This is not a start-time estimate."})
+                        "message": message})
     # These options must already be authorized for this caller by the route.
     # No live route supplies them until it can prove ownership/permission.
     if value.get("can_cancel_own_work") is True:

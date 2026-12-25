@@ -18,11 +18,11 @@
       "response": {
         "body": {
           "kind": "json",
-          "text": "{\"error\": {\"message\": \"video_id not found\", \"type\": \"not_found\"}}"
+          "text": "{\"error\": {\"message\": \"video_id not found\", \"type\": \"not_found\", \"code\": \"video_not_found\"}}"
         },
         "disconnected_by_caller": true,
         "headers": {
-          "content-length": "65",
+          "content-length": "92",
           "content-type": "application/json"
         },
         "status": 404

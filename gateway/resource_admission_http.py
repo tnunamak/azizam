@@ -114,6 +114,7 @@ def admission_http_response(
 
     evidence = decision.details.as_dict(decision.outcome.value)
     evidence["wait_deadline"] = wait_deadline
+    evidence["retry_after"] = decision.retry_after
     projected = project_decision(evidence, audience)
     admission = decision.as_dict()
     if audience not in {"admin", "internal", "owner"}:
@@ -126,6 +127,7 @@ def admission_http_response(
         body = {
             "error": {
                 "code": "resource_admission_denied",
+                **_public_denial_reason(projected),
                 "message": (admission["reasons"][0] if admission["reasons"] else "resource admission denied"),
                 "decision": projected,
             },
@@ -142,6 +144,31 @@ def admission_http_response(
     )
 
 
+def _public_denial_reason(projected: dict) -> dict:
+    """Add only classifications supported by the already-public decision."""
+    blockers = [r for r in projected["reasons"] if r["effect"] == "rejection"]
+    if not blockers:
+        return {}
+    kinds = {
+        "required_resource_reserved": "reserved_for_other_work",
+        "gpu_reserved": "reserved_for_other_work",
+        "app_concurrency_full": "app_limit_reached",
+        "intent_disabled": "blocked_by_owner_rule",
+        "resource_class_disabled": "blocked_by_owner_rule",
+        "queue_full": "queue_full",
+    }
+    # A shared queue need not be a GPU queue. Do not misstate its cause.
+    kind = kinds.get(blockers[0]["code"])
+    if kind is None:
+        return {}
+    if kind == "queue_full" and blockers[0]["resource_class"] in {"gpu", "vram"}:
+        kind = "gpu_busy"
+    transient = {
+        "required_resource_reserved", "gpu_reserved", "app_concurrency_full", "queue_full",
+    }
+    return {"reason": kind, "retryable": all(r["code"] in transient for r in blockers)}
+
+
 def admission_protocol_body(body: dict, protocol: str | None) -> dict:
     """Translate a projected gateway refusal; no policy or private facts here."""
     if protocol == "ollama" and isinstance(body.get("error"), str):
@@ -153,6 +180,9 @@ def admission_protocol_body(body: dict, protocol: str | None) -> dict:
     elif protocol == "ollama":
         body["decision"] = body["error"]["decision"]
         body["code"] = body["error"]["code"]
+        for key in ("reason", "retryable"):
+            if key in body["error"]:
+                body[key] = body["error"][key]
         body["error"] = body["error"]["message"]
     elif protocol == "openai":
         body["error"].update(type="service_unavailable", param=None)

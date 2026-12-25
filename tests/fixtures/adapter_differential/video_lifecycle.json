@@ -1,29 +1,5 @@
 {
-  "assets": [
-    {
-      "json": {
-        "asset_id": "vid_45f2e3d6c8dda0f3f5ab716d09ceb4c6e3f9720ba4f00b4412b05c708de0e853",
-        "origin": {
-          "request_id": "<req:1>",
-          "takes_text": true,
-          "workflow_name": "LTX 2.5"
-        },
-        "owner_key_hashes": [
-          "app:app_test"
-        ],
-        "updated_at": "<time>"
-      },
-      "name": "45f2e3d6c8dda0f3f5ab716d09ceb4c6e3f9720ba4f00b4412b05c708de0e853.meta.json",
-      "size": 262,
-      "suffix": ".json"
-    },
-    {
-      "name": "45f2e3d6c8dda0f3f5ab716d09ceb4c6e3f9720ba4f00b4412b05c708de0e853.mp4",
-      "sha256": "45f2e3d6c8dda0f3f5ab716d09ceb4c6e3f9720ba4f00b4412b05c708de0e853",
-      "size": 799,
-      "suffix": ".mp4"
-    }
-  ],
+  "assets": [],
   "caller": [
     {
       "label": "create a video",

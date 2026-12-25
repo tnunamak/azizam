@@ -189,7 +189,7 @@ for (const theme of ["light", "dark"] as const) {
           ).toContainText("Down");
           await expect(
             page.getByText(
-              "Your app reached the gateway. Images is down now.",
+              "Your app reached Azizam. Images is down now.",
               {
                 exact: true,
               },
