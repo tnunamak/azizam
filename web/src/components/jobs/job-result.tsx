@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { cancelJob, runKey } from "@/lib/file-jobs";
 import { sentenceForPeople } from "@/lib/failure-words";
-import { dismissFailures } from "./dismissed-failures";
+import { useDismissFailures } from "./dismissed-failures";
 import { JobProgress } from "./job-card";
 import { jobAssetId, jobLabel, jobLink, type LongJob } from "./job-notices";
 import { jobView } from "./job-view";
@@ -30,7 +30,7 @@ export function JobResult({ jobId }: { jobId: string }) {
   const { job, known, ended, gone, unreachable, refetch } = useWatchedJob({
     job_id: jobId, intent: "", status: "queued", created_at: 0, updated_at: 0, assets: [],
   });
-  const [closed, setClosed] = useState(false);
+  const { hidden, problem, dismiss } = useDismissFailures(viewer.id ?? "");
   const view = jobView(job);
   const label = jobLabel(job, viewer.id);
   const noun = label === "3D model" ? label : label.toLowerCase();
@@ -42,7 +42,7 @@ export function JobResult({ jobId }: { jobId: string }) {
       ? [heading, view.state === "failed" ? view.reason : null].filter(Boolean).join(". ")
       : "Checking your job…";
   const sent = known ? readSent(viewer.id, jobId) : null;
-  if (closed) return null;
+  if (hidden.includes(jobId)) return null;
   return (
     <>
       {/* One region for the whole life of the job, without the time, so a screen reader hears each change once. */}
@@ -57,15 +57,18 @@ export function JobResult({ jobId }: { jobId: string }) {
       {known ? (
         <section className="border-border mb-6 border-b pb-4" aria-label="Job result">
           {view.state === "failed" ? (
-            <UnfinishedCard
-              job={job}
-              personId={viewer.id ?? ""}
-              onDismiss={() => {
-                if (viewer.id) dismissFailures(viewer.id, [jobId]);
-                focusPageHeading();
-                setClosed(true);
-              }}
-            />
+            <>
+              <UnfinishedCard
+                job={job}
+                personId={viewer.id ?? ""}
+                onDismiss={() => {
+                  focusPageHeading();
+                  void dismiss([jobId]);
+                }}
+                onSentAgain={() => void dismiss([jobId])}
+              />
+              {problem ? <p role="alert" className="text-danger text-meta mt-1">{problem}</p> : null}
+            </>
           ) : (
             <>
               <h2 className="text-lg font-semibold">{ended ? heading : `Your ${noun}`}</h2>

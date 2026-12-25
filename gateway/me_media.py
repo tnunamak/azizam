@@ -52,6 +52,8 @@ PathProvider = Path | Callable[[], Path]
 MEDIA_DEFAULT_LIMIT = 24
 MEDIA_MAX_LIMIT = 100
 USAGE_RECEIPT_LIMIT = 50
+# The most failures one request may dismiss: a whole page of the person's jobs.
+DISMISS_LIMIT = 100
 _FAILED_OUTCOMES = frozenset({"failed", "error", "backend_failed", "refused", "rejected", "denied", "timed_out"})
 # The caller was told to try again: every place for this work was taken, or its engine was in use for something else.
 _BUSY_REASON = "resource_admission_denied"
@@ -206,8 +208,38 @@ def create_me_media_router(
                 rows.sort(key=lambda job: (job["updated_at"], job["job_id"]), reverse=True)
             page = rows[:100]
             next_cursor = _encode_cursor(page[-1]["updated_at"], page[-1]["job_id"]) if len(rows) > 100 else None
-            return _json({"jobs": [me_make._client_view(job, asset_path_resolver=asset_path_resolver, typical_seconds=typical_seconds) for job in page],
+            dismissed = media_jobs.dismissed_failures(
+                actor.user_id, [job["job_id"] for job in page if job.get("status") == media_jobs.STATUS_FAILED], path=jobs_path)
+            return _json({"jobs": [{**me_make._client_view(job, asset_path_resolver=asset_path_resolver, typical_seconds=typical_seconds),
+                                    **({"dismissed": True} if job["job_id"] in dismissed else {})} for job in page],
                           "next_cursor": next_cursor, **({"polled_at": polled_at} if watch else {})})
+        except (PublicFailure, UserPortalError) as exc:
+            return _error_response(exc)
+
+    @router.post("/jobs/dismiss", include_in_schema=False)
+    def dismiss_jobs(request: Request, body: Any = Body(default=None)) -> JSONResponse:
+        """Stop showing failures of the person's own jobs as unfinished, on each of their devices. The jobs stay."""
+        try:
+            session = session_provider(request)
+            if session is not None and mutation_validator is not None:
+                action_error = mutation_validator(request, session)
+                if action_error is not None:
+                    return action_error
+            admin_path = _resolve_path(admin_db_path)
+            jobs_path = _resolve_path(media_jobs_path)
+            actor = _actor_from_session(session, admin_path)
+            scope = _member_media_scope(actor.user_id, admin_path)
+            ids = body.get("job_ids") if isinstance(body, Mapping) else None
+            if (not isinstance(ids, list) or not 0 < len(ids) <= DISMISS_LIMIT
+                    or not all(isinstance(job_id, str) for job_id in ids)):
+                raise PublicFailure("invalid_json", 400, expected="JSON object")
+            jobs = media_jobs.get_many(ids, path=jobs_path)
+            for job_id in ids:
+                job = jobs.get(job_id)
+                if job is None or not _job_in_library(job, scope):
+                    raise PublicFailure("job_not_found", 404, job_id=job_id)
+            media_jobs.dismiss_failures(actor.user_id, ids, path=jobs_path)
+            return _json({"dismissed": sorted(media_jobs.dismissed_failures(actor.user_id, ids, path=jobs_path))})
         except (PublicFailure, UserPortalError) as exc:
             return _error_response(exc)
 

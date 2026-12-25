@@ -197,7 +197,7 @@ def run(argv: list[str], plan: dict) -> int:
                 stream({"type": "content_block_stop", "index": i})
             stream({"type": "message_delta", "delta": {"stop_reason": "tool_use"}, "usage": {"output_tokens": call_output(round_index, 5), **({"output_tokens_details": {"thinking_tokens": 1}} if calls else {})}})
             # Like the real binary, the session file holds the conversation so far while the calls wait.
-            (store / f"{session}.jsonl").write_text(json.dumps([*history, *(b["text"] for b in lines[-1]["message"]["content"]), *held]))
+            (store / f"{session}.jsonl").write_text(json.dumps([*history, *(b.get("text", "[image]") for b in lines[-1]["message"]["content"]), *held]))
             stream({"type": "message_stop"})
             if plan.get("exit_parked"):
                 return 0
@@ -210,7 +210,7 @@ def run(argv: list[str], plan: dict) -> int:
                 emit({"type": "user", "uuid": held[-1].split()[1], "parent_tool_use_id": None, "session_id": session,
                       "message": {"role": "user", "content": [{"type": "tool_result"}]}})
     blocks = lines[-1]["message"]["content"]
-    texts = [block["text"] for block in blocks]
+    texts = [block.get("text", "[image]") for block in blocks]
     reply = tool_reply or plan.get("reply") or f"echo: {texts[-1].split(chr(10))[-1]}"
     emit({"type": "stream_event", "parent_tool_use_id": None, "session_id": session,
           "event": {"type": "message_start", "message": {"model": flag(argv, "--model") + "-observed", **call_start(-1)}}})

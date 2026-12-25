@@ -7,6 +7,9 @@ import type { LongJob } from "./job-notices";
 import { rememberSent } from "./sent-work";
 import { UnfinishedWork } from "./unfinished-work";
 
+const mocks = vi.hoisted(() => ({ dismissFailures: vi.fn() }));
+vi.mock("@/lib/account-api", () => ({ accountApi: { dismissFailures: mocks.dismissFailures } }));
+
 const HOUR = 3600;
 const now = Math.floor(Date.now() / 1000);
 const failed = (id: string, more: Partial<LongJob> = {}): LongJob => ({
@@ -14,13 +17,23 @@ const failed = (id: string, more: Partial<LongJob> = {}): LongJob => ({
   assets: [], error: "There was not enough room to make this video.", ...more,
 });
 let jobs: LongJob[] = [];
+/** What the gateway keeps: "person job". Each page that is opened is another device of that person. */
+const kept = new Set<string>();
+let signedIn = "";
 const clients: QueryClient[] = [];
 
 beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
   jobs = [];
-  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ jobs })));
+  kept.clear();
+  mocks.dismissFailures.mockReset().mockImplementation(async (ids: string[]) => {
+    ids.forEach((id) => kept.add(`${signedIn} ${id}`));
+    return { dismissed: ids };
+  });
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+    jobs: jobs.map((job) => (kept.has(`${signedIn} ${job.job_id}`) ? { ...job, dismissed: true } : job)),
+  })));
 });
 afterEach(() => {
   cleanup();
@@ -30,6 +43,7 @@ afterEach(() => {
 });
 
 function show(person: string | null = "alice", except?: string) {
+  signedIn = person ?? "";
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   clients.push(client);
   const viewer = { authenticated: person !== null, id: person ?? undefined, name: "", email: null, role: "member" as const, admin: false };
@@ -50,7 +64,7 @@ function show(person: string | null = "alice", except?: string) {
 const answered = (client: QueryClient) =>
   waitFor(() => expect(client.getQueryData(["person-jobs", "alice", "unfinished"])).toBeDefined());
 
-test("a failure stays, with its reason, until it is dismissed, also after the page is opened again", async () => {
+test("a failure stays, with its reason, until it is dismissed, and then on every device", async () => {
   jobs = [failed("mj_1"), failed("mj_2", { status: "succeeded" }), failed("mj_3", { status: "running" }), failed("mj_4", { status: "canceled" })];
   const first = show();
   expect(await screen.findByText("Your video didn’t finish:")).toBeVisible();
@@ -62,6 +76,8 @@ test("a failure stays, with its reason, until it is dismissed, also after the pa
   expect(screen.queryByText(/didn’t finish/)).toBeNull();
   expect(screen.getByRole("heading", { name: "Library" })).toHaveFocus();
   second.unmount();
+  localStorage.clear();
+  sessionStorage.clear();
   const third = show();
   await answered(third.client);
   expect(screen.queryByText(/didn’t finish/)).toBeNull();
@@ -126,18 +142,19 @@ test("one person's dismissals are not another's", async () => {
   expect(await screen.findByText("Your video didn’t finish:")).toBeVisible();
 });
 
-test("clearing the browser's storage clears the dismissals too, without a new page", async () => {
-  jobs = [failed("mj_1")];
-  const first = show();
-  fireEvent.click(await screen.findByRole("button", { name: /^Dismiss: / }));
-  first.unmount();
-  localStorage.clear();
+test("a refused dismissal shows the cards again, with a sentence", async () => {
+  jobs = [failed("mj_1"), failed("mj_2")];
+  mocks.dismissFailures.mockRejectedValue(new Error("refused"));
   show();
-  expect(await screen.findByText("Your video didn’t finish:")).toBeVisible();
+  fireEvent.click(await screen.findByRole("button", { name: "Dismiss all 2" }));
+  expect(screen.queryByText(/didn’t finish/)).toBeNull();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Couldn’t dismiss these. Try again.");
+  expect(screen.getAllByRole("listitem")).toHaveLength(2);
+  expect(kept.size).toBe(0);
 });
 
 test("old failures, the one opened on this page, and a visitor's page show nothing", async () => {
-  jobs = [failed("mj_old", { updated_at: now - 30 * HOUR }), failed("mj_open")];
+  jobs = [failed("mj_old", { updated_at: now - 8 * 24 * HOUR }), failed("mj_open")];
   const { client, unmount } = show("alice", "mj_open");
   await answered(client);
   expect(screen.queryByText(/didn’t finish/)).toBeNull();
@@ -145,15 +162,4 @@ test("old failures, the one opened on this page, and a visitor's page show nothi
   vi.mocked(fetch).mockClear();
   show(null);
   expect(fetch).not.toHaveBeenCalled();
-});
-
-test("a browser that refuses storage still dismisses for as long as the page is open", async () => {
-  jobs = [failed("mj_refused")];
-  const refused = () => { throw new Error("refused"); };
-  const spies = [vi.spyOn(Storage.prototype, "setItem"), vi.spyOn(Storage.prototype, "getItem")];
-  spies.forEach((spy) => spy.mockImplementation(refused));
-  show("carol");
-  fireEvent.click(await screen.findByRole("button", { name: /^Dismiss: / }));
-  expect(screen.queryByText(/didn’t finish/)).toBeNull();
-  spies.forEach((spy) => spy.mockRestore());
 });

@@ -98,6 +98,7 @@ UNMANAGED_ME_ROUTES: dict[tuple[str, str], str] = {
     ("GET", "/me/api/home"): "the signed-in person's home page and connection test: no service record content",
     ("GET", "/me/api/jobs"): "the person's own media, jobs and usage: no service record content",
     ("GET", "/me/api/jobs/{job_id}"): "the person's own media, jobs and usage: no service record content",
+    ("POST", "/me/api/jobs/dismiss"): "the person's own failed jobs, no longer shown as unfinished: no service record content",
     ("GET", "/me/api/make/jobs"): "the person's own make jobs: no service record content",
     ("POST", "/me/api/make/jobs"): "the person's own make jobs: no service record content",
     ("GET", "/me/api/make/jobs/{job_id}"): "the person's own make jobs: no service record content",

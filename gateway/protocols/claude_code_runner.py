@@ -422,6 +422,14 @@ _REPLAY_IMAGE_TYPES = {"JPEG": "image/jpeg", "PNG": "image/png", "GIF": "image/g
 _MAX_ONE_REPLAY_IMAGE_BYTES = 5 * 1024 * 1024
 _MAX_REPLAY_IMAGE_SIDE = 8000
 _MAX_REPLAY_IMAGE_PIXELS = 25_000_000
+# The service names the picture when a picture is what it refuses. A chat that is too long is refused with the same code.
+_REFUSED_PICTURE = re.compile(r"\bimages?\b", re.IGNORECASE)
+_TOO_LONG = re.compile(r"\btoo (?:long|large|many)\b", re.IGNORECASE)
+
+
+def _image_address(value: Any) -> Any:
+    """The address of an ``input_image``: its ``image_url`` is the text itself, or an object that holds it."""
+    return value.get("url") if isinstance(value, Mapping) else value
 
 
 def _open_picture(data: str) -> Image.Image | None:
@@ -479,7 +487,7 @@ def _result_replay_fragments(text: str) -> list[str | tuple[int, dict[str, Any] 
             fragments.append(", ")
         image_part = part
         if isinstance(part, dict) and part.get("type") == "input_image":
-            image_part = {"type": "image_url", "image_url": {"url": part.get("image_url")}}
+            image_part = {"type": "image_url", "image_url": {"url": _image_address(part.get("image_url"))}}
         url = None
         if isinstance(image_part, dict) and image_part.get("type") == "image_url":
             image_url = image_part.get("image_url")
@@ -496,9 +504,42 @@ def _result_replay_fragments(text: str) -> list[str | tuple[int, dict[str, Any] 
     return fragments if pictures else [text]
 
 
-def _transcript_blocks(turns: list[tuple[str, str]], *, resumed: bool, pictures: bool = True) -> list[dict[str, Any]]:
+def _picture_digest(block: Mapping[str, Any]) -> str:
+    return hashlib.sha256(block["source"]["data"].encode()).hexdigest()
+
+
+class _RefusedPictures:
+    """Conversation -> the pictures, by their content, that the model service refused in it. In this process only."""
+
+    def __init__(self, conversations: int = 256, each: int = 64) -> None:
+        self._entries: OrderedDict[str, OrderedDict[str, None]] = OrderedDict()
+        self._conversations, self._each = conversations, each
+
+    def add(self, conversation: str, digests: list[str]) -> None:
+        known = self._entries.setdefault(conversation, OrderedDict())
+        self._entries.move_to_end(conversation)
+        for digest in digests:
+            known[digest] = None
+            known.move_to_end(digest)
+        while len(known) > self._each:
+            known.popitem(last=False)
+        while len(self._entries) > self._conversations:
+            self._entries.popitem(last=False)
+
+    def of(self, conversation: str) -> frozenset[str]:
+        known = self._entries.get(conversation)
+        if known is not None:
+            self._entries.move_to_end(conversation)
+        return frozenset(known or ())
+
+    def clear(self) -> None:
+        self._entries.clear()
+
+
+def _transcript_blocks(turns: list[tuple[str, str]], *, resumed: bool, pictures: bool = True,
+                       refused: frozenset[str] = frozenset()) -> list[dict[str, Any]]:
     """Rebuild only unheld turns; text-only block boundaries stay unchanged for cache reuse. Without ``pictures`` each
-    one is only its mark."""
+    one is only its mark, and so is one whose content is in ``refused``."""
     start = "The conversation went on" if resumed else "The conversation so far"
     ask = "Go on from the last result." if turns[-1][0] == "result" else "Answer the last user turn."
     groups: list[list[str | tuple[int, dict[str, Any] | None]]] = [[f"{start}, oldest turn first. {ask}"]]
@@ -513,6 +554,9 @@ def _transcript_blocks(turns: list[tuple[str, str]], *, resumed: bool, pictures:
         for fragment in reversed(group):
             if isinstance(fragment, tuple) and fragment[1] is not None:
                 block = fragment[1]
+                if refused and _picture_digest(block) in refused:
+                    broken.add(id(block))
+                    continue
                 size = len(block["source"]["data"])
                 if len(selected) < _MAX_REPLAY_PICTURES and read < _MAX_PICTURES_READ and size <= remaining:
                     read += 1
@@ -622,6 +666,7 @@ class _Run:
         self._opened = False
         self._text: list[str] = []
         self._attempted: list[_Plan] = []
+        self._doubted: _Plan | None = None  # its pictures were refused, and no attempt without them was answered yet
         self._park = None
         self._parked = False
         self._handed_off = False
@@ -825,6 +870,13 @@ class _Run:
                     await self._stop()
                     self._discard_unremembered_sessions()
 
+    def _note_answered(self) -> None:
+        """The turn is answered. If that took leaving the pictures out, they are what the service refused."""
+        doubted, self._doubted = self._doubted, None
+        if doubted is not None:
+            self._runner._refused_pictures.add(
+                doubted.conversation, [_picture_digest(block) for block in doubted.blocks if block["type"] == "image"])
+
     def _discard_unremembered_sessions(self) -> None:
         """A run that did not end in a remembered session (it failed, timed out or was cancelled) may still have left
         its session file: no later request can resume it, so it goes now."""
@@ -963,6 +1015,7 @@ class _Run:
                     if self._step_calls and isinstance(raw.get("usage"), Mapping):
                         self._step_calls[-1].update(raw["usage"])
                 elif self._park and event_type == "message_stop" and self._stop_reason == "tool_use":
+                    self._note_answered()
                     await self._runner._park_run(self)
                     for piece in self._completed(self._step_usage()):
                         if piece.startswith(b"event: response.completed\n"):
@@ -1006,6 +1059,9 @@ class _Run:
                     code = error_code or ("rate_limit" if rate_limited else None) or {
                         429: "rate_limit", 401: "authentication_failed", 400: "invalid_request"}.get(status) or "runner_exited"
                     if code == "invalid_request" and plan.replays_pictures and not self._opened and not self._continuation:
+                        said = str(event.get("result") or "")
+                        if _REFUSED_PICTURE.search(said) and not _TOO_LONG.search(said):
+                            self._doubted = plan
                         yield "pictures_refused"
                         return
                     yield self._failed(code, usage)
@@ -1016,6 +1072,7 @@ class _Run:
                 # it reports this step's calls; a run that never parked reports the result as it is.
                 pieces += self._completed((self._step_usage() if self._continuation else None) or usage)
                 # Remembered before the last bytes go out: a reader may stop reading at the terminal event.
+                self._note_answered()
                 self._runner._remember(plan, "".join(self._text))
                 for piece in pieces:
                     yield piece
@@ -1027,8 +1084,9 @@ class _Plan:
 
     def __init__(self, *, scope: list[Any], turns: list[tuple[str, str]], resume: str | None, lookup_key: str,
                  blocks: list[dict[str, Any]], system: str, effort: str | None, ttl: float, home: Path | None,
-                 resume_at: str | None) -> None:
+                 resume_at: str | None, conversation: str = "") -> None:
         self.scope, self.turns, self.resume, self.lookup_key = scope, turns, resume, lookup_key
+        self.conversation = conversation  # its scope and first turn: the same for each request of one conversation
         self.resume_at = resume_at  # the last message of the resumed session to keep (none: all of it)
         self.blocks, self.system, self.effort, self.ttl, self.home = blocks, system, effort, ttl, home
         self.session_id = str(uuid.uuid4())
@@ -1040,6 +1098,7 @@ class _Plan:
 class ClaudeCodeRunner:
     def __init__(self) -> None:
         self._sessions = _SessionBook()
+        self._refused_pictures = _RefusedPictures()
         self._running: dict[str, int] = {}
         self._parks = OrderedDict()
         self._swept: set[Path] = set()  # config homes cleared of an earlier process's session files
@@ -1161,14 +1220,17 @@ class ClaudeCodeRunner:
             if resume := self._sessions.find(keys[count], time.monotonic()):
                 known = count
                 break
+        # Looked up with find(), before the pause below: meanwhile another request may replace or drop the entry.
+        resume_at = self._sessions.last_message(keys[known]) if resume else None
         new = turns[known:]
         if any(role != "user" for role, _ in new):
             # Reading pictures takes up to seconds, and every other request waits for this event loop.
-            blocks = await asyncio.to_thread(_transcript_blocks, new, resumed=resume is not None, pictures=pictures)
+            blocks = await asyncio.to_thread(_transcript_blocks, new, resumed=resume is not None, pictures=pictures,
+                                             refused=self._refused_pictures.of(keys[1]))
         else:
             blocks = [{"type": "text", "text": text} for _, text in new]
         return _Plan(scope=scope, turns=turns, resume=resume, lookup_key=keys[known], blocks=blocks,
-                     resume_at=self._sessions.last_message(keys[known]) if resume else None,
+                     resume_at=resume_at, conversation=keys[1],
                      system=str(payload["system"]), effort=payload.get("effort"),
                      ttl=ttl, home=credential.value.home)
 
@@ -1197,6 +1259,7 @@ class ClaudeCodeRunner:
 
     def forget_sessions(self) -> None:
         self._sessions.clear()
+        self._refused_pictures.clear()
 
     # -- execution
 
@@ -1306,7 +1369,8 @@ class ClaudeCodeRunner:
                     # Responses input_text/input_image parts use the same MCP content contract as Chat.
                     if isinstance(content, list):
                         content = [{"type": "text", "text": p.get("text", "")} if p.get("type") == "input_text" else
-                                   {"type": "image_url", "image_url": {"url": p.get("image_url")}} if p.get("type") == "input_image" else p
+                                   {"type": "image_url", "image_url": {"url": _image_address(p.get("image_url"))}}
+                                   if p.get("type") == "input_image" else p
                                    for p in content]
                     park._park.resolve(call_id, content)
                 return _NoClient(), _Segment(park)

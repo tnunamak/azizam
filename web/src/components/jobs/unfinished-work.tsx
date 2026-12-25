@@ -1,18 +1,20 @@
 "use client";
 
 import Link from "next/link";
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { CircleAlert } from "lucide-react";
 import { RelativeTime } from "@/components/product/relative-time";
 import { useViewer } from "@/components/shell/session";
 import { Button } from "@/components/ui/button";
-import { dismissFailures, useDismissedFailures } from "./dismissed-failures";
+import { unfinishedKey, useDismissFailures } from "./dismissed-failures";
 import { jobRequest, type LongJob } from "./job-notices";
 import { jobView } from "./job-view";
 import { againLink, filesAreGone, handOver, readSent, workNoun } from "./sent-work";
 
 const SHOWN = 3;
+/** A failure older than a week is old news: it stays in the history and is not brought up again. */
+const RECENT_S = 7 * 86_400;
 
 /**
  * What a person asked for and did not get, on Home and in the Library, until they dismiss it or try it again. The
@@ -27,42 +29,47 @@ export function UnfinishedWork({ except, className }: { /** Shown elsewhere on t
 
 function Failures({ personId, except, className }: { personId: string; except?: string | null; className?: string }) {
   const section = useRef<HTMLElement>(null);
-  const dismissed = useDismissedFailures(personId);
+  const [since] = useState(() => Math.floor(Date.now() / 1000) - RECENT_S);
+  const { hidden, problem, dismiss } = useDismissFailures(personId);
   const { data } = useQuery({
-    // The shell's look at the jobs asks for this list again when one of them fails.
-    queryKey: ["person-jobs", personId, "unfinished"],
+    queryKey: unfinishedKey(personId),
     queryFn: ({ signal }) => jobRequest<{ jobs: LongJob[] }>("/me/api/jobs", signal),
     staleTime: 30_000,
     retry: false,
   });
-  const failures = dismissed
-    ? (data?.jobs ?? []).filter(
-        (job) =>
-          jobView(job).state === "failed" &&
-          job.job_id !== except &&
-          job.updated_at >= dismissed.since &&
-          !dismissed.ids.includes(job.job_id),
-      )
-    : [];
+  const failures = (data?.jobs ?? []).filter(
+    (job) =>
+      jobView(job).state === "failed" &&
+      job.job_id !== except &&
+      job.updated_at >= since &&
+      !job.dismissed &&
+      !hidden.includes(job.job_id),
+  );
   if (!failures.length) return null;
-  const dismiss = (ids: string[]) => {
+  const putAway = (ids: string[]) => {
     focusAfter(section.current, ids);
-    dismissFailures(personId, ids);
+    void dismiss(ids);
   };
   return (
     <section ref={section} aria-label="Not finished" className={className}>
       <ul className="space-y-2">
         {failures.slice(0, SHOWN).map((job) => (
           <li key={job.job_id} data-failed-job={job.job_id}>
-            <UnfinishedCard job={job} personId={personId} onDismiss={() => dismiss([job.job_id])} />
+            <UnfinishedCard
+              job={job}
+              personId={personId}
+              onDismiss={() => putAway([job.job_id])}
+              onSentAgain={() => void dismiss([job.job_id])}
+            />
           </li>
         ))}
       </ul>
       {failures.length > 1 ? (
-        <Button variant="ghost" size="sm" className="mt-1" onClick={() => dismiss(failures.map((job) => job.job_id))}>
+        <Button variant="ghost" size="sm" className="mt-1" onClick={() => putAway(failures.map((job) => job.job_id))}>
           Dismiss all {failures.length}
         </Button>
       ) : null}
+      {problem ? <p role="alert" className="text-danger text-meta mt-1">{problem}</p> : null}
     </section>
   );
 }
@@ -82,7 +89,18 @@ export function focusPageHeading() {
   heading.focus({ preventScroll: true });
 }
 
-export function UnfinishedCard({ job, personId, onDismiss }: { job: LongJob; personId: string; onDismiss: () => void }) {
+export function UnfinishedCard({
+  job,
+  personId,
+  onDismiss,
+  onSentAgain,
+}: {
+  job: LongJob;
+  personId: string;
+  onDismiss: () => void;
+  /** The same request is on its way again, so this failure is dealt with. */
+  onSentAgain: () => void;
+}) {
   const noun = workNoun(personId, job);
   const { reason, sameCanWork } = jobView(job);
   const sent = readSent(personId, job.job_id);
@@ -115,7 +133,9 @@ export function UnfinishedCard({ job, personId, onDismiss }: { job: LongJob; per
             prefetch={false}
             href={againLink(sent, job.intent)}
             // Sent again: this failure is dealt with. Try shows how the new one goes.
-            onClick={() => handOver(sent, edit) && dismissFailures(personId, [job.job_id])}
+            onClick={() => {
+              if (handOver(sent, edit)) onSentAgain();
+            }}
           >
             {edit ? "Edit and run again" : "Try again"}
           </Link>

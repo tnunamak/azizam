@@ -346,6 +346,12 @@ export const accountApi = {
   /** Let this person's own Try app use one item of their own Library. */
   useInTry: (assetId: string) =>
     accountRequest<{ asset_id: string }>(`/me/api/media/${encodeURIComponent(assetId)}/use-in-try`, { method: "POST" }),
+  /** Stop showing failures of this person's own jobs as unfinished, on each of their devices. */
+  dismissFailures: (jobIds: string[]) =>
+    accountRequest<{ dismissed: string[] }>("/me/api/jobs/dismiss", {
+      method: "POST",
+      body: { job_ids: jobIds },
+    }),
   revokeKey: (id: string) =>
     accountRequest(`/me/api/credentials/${encodeURIComponent(id)}`, {
       method: "DELETE",
