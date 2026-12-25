@@ -129,6 +129,16 @@ test("an end is told once and nothing is asked after it", async () => {
   expect(onEnded).toHaveBeenCalledTimes(1);
 });
 
+test("a request to stop does not promise that the result will be discarded", async () => {
+  answer = { status: "running", cancel_requested: true };
+  await show();
+  expect(screen.getByText("Stopping your video.")).toBeVisible();
+  expect(screen.queryByText(/Nothing of it will be kept/)).not.toBeInTheDocument();
+  answer = { status: "completed", cancel_requested: false };
+  await look(5_000);
+  expect(screen.getByText("Your video is ready. Loading it here.")).toBeVisible();
+});
+
 test("a failure gives its reason and Try again", async () => {
   answer = { status: "failed", error: "The photo is too small." };
   const { onEnded, onTryAgain } = await show();

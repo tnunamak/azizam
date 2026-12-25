@@ -13,6 +13,7 @@ import {
   JobNotice,
   JobNotices,
   jobPollInterval,
+  terminalJob,
   type LongJob,
 } from "./job-notices";
 import { JobResult } from "./job-result";
@@ -138,6 +139,23 @@ test.each([
   );
   expect(screen.getByRole("link", { name: "See details" })).toBeVisible();
   expect(screen.getByRole("button")).toHaveClass("min-h-11", "min-w-11");
+});
+
+test("all terminal spellings use the same state for polling and notices", async () => {
+  for (const status of ["succeeded", "COMPLETED", "Failed", "error", "expired", "canceled", "CANCELLED"]) {
+    expect(terminalJob({ ...job, status })).toBe(true);
+  }
+  expect(terminalJob({ ...job, status: "cancel_requested" })).toBe(false);
+  let jobs: LongJob[] = [job];
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ jobs }))));
+  const { client } = mount();
+  await waitFor(() => expect(client.getQueryData(["person-jobs", "alice"])).toBeDefined());
+  jobs = [{ ...job, status: "COMPLETED", assets: [{ asset_id: "vid_finished" }] }];
+  await act(() => client.refetchQueries({ queryKey: ["person-jobs", "alice"] }));
+  expect(await screen.findByRole("link", { name: "Open result" })).toHaveAttribute("href", "/library?asset=vid_finished");
+  jobs = [{ ...job, job_id: "other", status: "CANCELLED", created_at: FROZEN_NOW_MS / 1000 }];
+  await act(() => client.refetchQueries({ queryKey: ["person-jobs", "alice"] }));
+  expect(screen.queryByRole("link", { name: "See details" })).not.toBeInTheDocument();
 });
 
 test("polling backs off for unchanged work, idle sessions, and failures", () => {

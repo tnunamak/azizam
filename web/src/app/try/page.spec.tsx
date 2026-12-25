@@ -1074,14 +1074,18 @@ test("a model blocked by the plan shows the returned plan reason", async () => {
 });
 
 /** Try with a workflow whose runs are jobs. `next` answers each look at the job, first the one that accepts it. */
-function serveWorkflowJob(next: () => { status: string; error?: { message: string } }, personId?: string) {
+function serveWorkflowJob(
+  next: () => { status: string; error?: { message: string } },
+  personId?: string,
+  moreInputs: Array<{ name: string; type: string; required?: boolean }> = [],
+) {
   mocks.params = new URLSearchParams("capability=workflow");
   const seen: string[] = [];
   fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
     if (url === "/me/api/models/catalog?for=try") return response(models);
     if (url === "/me/api/workflows") return response({ workflows: [{
       id: "wf-clip", title: "Clip maker", capability: "video", typical_seconds: 120,
-      inputs: [{ name: "prompt", type: "string" }],
+      inputs: [{ name: "prompt", type: "string" }, ...moreInputs],
       outputs: [{ kind: "video" }], example_request: { path: "/v1/videos", body: { prompt: "A red fox" } },
     }] });
     if (url.startsWith("/v1/videos")) seen.push(`${init?.method} ${url}`);
@@ -1128,6 +1132,53 @@ test("a finished video that does not load says that it is ready, and loads when 
     down && url.endsWith("/content") ? tryJson({ error: { message: "x" } }, 502) : serve(url, init));
   await pressRun();
   expect(await screen.findByRole("heading", { name: "Your video is ready" })).toBeVisible();
+  down = false;
+  fireEvent.click(screen.getByRole("button", { name: "Load it again" }));
+  expect(await screen.findByRole("link", { name: "Download video" })).toHaveAttribute("href", "/clips/made.mp4");
+});
+
+test("a late failure to load the last video does not mark the next one as missing", async () => {
+  serveWorkflowJob(() => ({ status: "completed" }));
+  const serve = fetchMock.getMockImplementation()!;
+  const finishers: Array<(answer: Response) => void> = [];
+  let posted = 0;
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+    if (url === "/v1/videos" && init?.method === "POST") {
+      return tryJson({ object: "video", id: `video_mj_${++posted}`, status: "completed" });
+    }
+    if (url.endsWith("/content")) {
+      return new Promise<Response>((resolve) => finishers.push(resolve));
+    }
+    return serve(url, init);
+  });
+  await pressRun();
+  await waitFor(() => expect(finishers).toHaveLength(1));
+  await pressRun();
+  await waitFor(() => expect(finishers).toHaveLength(2));
+  await act(async () => finishers[0](tryJson({ error: { message: "late" } }, 502)));
+  expect(screen.queryByRole("button", { name: "Load it again" })).not.toBeInTheDocument();
+  await act(async () => finishers[1](tryJson({ data: [{ url: "/clips/current.mp4", kind: "video" }] })));
+  expect(await screen.findByRole("link", { name: "Download video" })).toHaveAttribute("href", "/clips/current.mp4");
+});
+
+test("a Run that is refused for a missing field leaves Load it again working", async () => {
+  serveWorkflowJob(() => ({ status: "completed" }), undefined, [{ name: "style", type: "string", required: true }]);
+  const serve = fetchMock.getMockImplementation()!;
+  let down = true;
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) =>
+    down && url.endsWith("/content") ? tryJson({ error: { message: "x" } }, 502) : serve(url, init));
+  const posts = () => fetchMock.mock.calls.filter(([url, init]) => url === "/v1/videos" && init?.method === "POST");
+  await waitFor(() => expect(document.getElementById("workflow-input-style")).not.toBeNull());
+  const style = (value: string) =>
+    fireEvent.change(document.getElementById("workflow-input-style")!, { target: { value } });
+  style("film");
+  await pressRun();
+  expect(await screen.findByRole("button", { name: "Load it again" })).toBeVisible();
+  expect(posts()).toHaveLength(1);
+  style("");
+  await pressRun();
+  await waitFor(() => expect(document.getElementById("workflow-input-style")).toHaveAttribute("aria-invalid", "true"));
+  expect(posts()).toHaveLength(1);
   down = false;
   fireEvent.click(screen.getByRole("button", { name: "Load it again" }));
   expect(await screen.findByRole("link", { name: "Download video" })).toHaveAttribute("href", "/clips/made.mp4");

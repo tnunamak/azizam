@@ -99,7 +99,7 @@ export function JobCard({
 export function JobProgress({ view, noun, unreachable }: { view: JobView; noun: string; unreachable: boolean }) {
   const now = useNow(view.makingSince !== null);
   if (view.stopping) {
-    return <Line icon={<Spinner className="mt-0.5 size-4 shrink-0" />} words={`Stopping your ${noun}. Nothing of it will be kept.`} />;
+    return <Line icon={<Spinner className="mt-0.5 size-4 shrink-0" />} words={`Stopping your ${noun}.`} />;
   }
   const soFarSeconds = view.makingSince === null ? 0 : now - view.makingSince;
   if (soFarSeconds > Math.max(MUCH_LONGER_AFTER_S, 2 * (view.typicalSeconds ?? 0))) {
