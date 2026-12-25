@@ -103,10 +103,13 @@ The key is never printed.
   and `seconds_since_chat_activity` (0 while a chat runs; null likewise).
 
 - `gateway/drain.py` counts requests from start to the last response byte
-  (pure ASGI, so an SSE stream stays counted while tokens flow). Async media
-  jobs (image, audio, video) are in-process tasks. They are durable and resume
-  after a restart, but they restart from the beginning, so they count as in
-  flight.
+  (pure ASGI, so an SSE stream stays counted while tokens flow). Async jobs are
+  in-process tasks with no open request, so every kind has its own counter
+  (`DRAIN_STATE.register_job_counter` in `proxy.py`): images, sound, video,
+  face pictures, the file jobs an engine declares (such as separating a song)
+  and workflow runs. A restart makes some of them start again from the beginning
+  and ends the others, so all count as in flight. A new kind of job needs a
+  counter too: `tests/test_drain_job_counters.py` fails without one.
 - `GET/POST /admin/api/drain` shows and sets the flag. It needs an admin bearer
   key and a loopback socket peer (`X-Forwarded-For` is ignored). The flag lives
   in memory, so a restart clears it, and it expires after `ttl_s` (default
