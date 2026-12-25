@@ -496,6 +496,12 @@ for _scenario in ("image_job_succeeds", "image_job_upstream_failure", "image_job
 RERECORDED["video_extend"] += ("; engine requests: the prompt carries the id that the gateway's own listener hears, so the engine's "
                                "progress reaches the job")
 
+# Refusals say what to do next in plain words, and an unknown video has a code. Status and engine requests are unchanged.
+for _scenario in ("s7_ij_admission_refusal", "s7_aj_admission_refusal"):
+    RERECORDED[_scenario] = "the wait advice names the real delay before the deadline; content-length follows"
+RERECORDED["s7_ve_disconnect"] = "; ".join(filter(None, (
+    RERECORDED.get("s7_ve_disconnect"), "an unknown video id answers with the code video_not_found; content-length follows")))
+
 #: Re-records that change what is sent to the engine. These are the behaviour-preservation exceptions to report, not hide.
 ENGINE_FACING_CHANGES = frozenset({"video_lifecycle", "video_extend", "s7_ve_success", "s7_ve_replay_same", "s7_ve_replay_conflict",
                                    "s7_ve_cancel_queued", "s7_ve_cancel_finished",

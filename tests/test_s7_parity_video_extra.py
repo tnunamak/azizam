@@ -1348,7 +1348,10 @@ def test_the_library_sidecar_origin_block_holds_no_prompt_text(tmp_path, memory)
 
     _run(tmp_path, f"origin-{memory}", setup, drive)
     origins = [meta["origin"] for meta in seen["sidecars"].values() if "origin" in meta]
-    assert origins, f"no sidecar holds an origin block: {sorted(seen['files'])}"
+    if memory == "forgotten":  # the deleted video took its file and its sidecar with it
+        assert not any(name.endswith((".mp4", ".json")) for name in seen["files"]), sorted(seen["files"])
+    else:
+        assert origins, f"no sidecar holds an origin block: {sorted(seen['files'])}"
     for origin in origins:
         assert set(origin) <= {"workflow_name", "request_id", "takes_text", "sources"}, origin
         assert phrase not in json.dumps(origin)

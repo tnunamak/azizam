@@ -14248,7 +14248,7 @@ async def proxy_graph_video_status(video_id: str, auth_context: AuthContext) -> 
     # history lookup below unscoped, same as before this field existed.
     if _video_job_blocked(prompt_id, auth_context):
         return Response(
-            content=json.dumps({"error": {"message": "video_id not found", "type": "not_found", "code": "video_not_found"}}),
+            content=json.dumps({"error": {"message": "video_id not found", "type": "not_found"}}),
             status_code=404,
             media_type="application/json"
         )
@@ -14283,7 +14283,7 @@ async def proxy_graph_video_status(video_id: str, auth_context: AuthContext) -> 
                 queue_status = await _graph_queue_status(client, prompt_id, headers)
                 if queue_status == "unknown":
                     return Response(
-                        content=json.dumps({"error": {"message": "video_id not found", "type": "not_found", "code": "video_not_found"}}),
+                        content=json.dumps({"error": {"message": "video_id not found", "type": "not_found"}}),
                         status_code=404,
                         media_type="application/json"
                     )
@@ -29503,9 +29503,14 @@ def _signed_asset_thumbnail_response(asset_id: str, request: Request) -> Respons
                     media_type=thumbnails.THUMB_MEDIA_TYPE, headers=headers)
 
 
+_UNSIGNED_LINK_MESSAGE = "This link is not complete. Use the whole link that Azizam gave you, with its expires and sig values."
+
+
 @app.get("/gateway/v1/assets/{asset_id}/content")
 async def gateway_asset_content(asset_id: str, request: Request):
     """Serve a cached generated asset through the gateway-native asset surface."""
+    if not (request.query_params.get("expires") and request.query_params.get("sig")):
+        return openai_error_response(_UNSIGNED_LINK_MESSAGE, status_code=400)
     return await asyncio.to_thread(
         _signed_asset_content_response,
         asset_id,
@@ -29513,9 +29518,6 @@ async def gateway_asset_content(asset_id: str, request: Request):
         invalid_message="Invalid asset id",
         missing_message="No file with this id.",
     )
-
-
-_UNSIGNED_LINK_MESSAGE = "This link is not complete. Use the whole link that Azizam gave you, with its expires and sig values."
 
 
 def _signed_asset_content_response(
@@ -29533,7 +29535,7 @@ def _signed_asset_content_response(
         expires = int(expires_raw)
     except (TypeError, ValueError):
         return Response(
-            content=json.dumps({"error": {"message": _UNSIGNED_LINK_MESSAGE, "type": "invalid_request_error"}}),
+            content=json.dumps({"error": {"message": "expires must be an integer", "type": "invalid_request_error"}}),
             status_code=400,
             media_type="application/json",
         )
@@ -31304,6 +31306,8 @@ async def videos_status(video_id: str, request: Request):
     if _names_a_video_job(shape, video_id):
         return shape.unknown_id()
     response = await proxy_graph_video_status(video_id, auth_context)
+    if response.status_code == 404:
+        return shape.unknown_id()
     prompt_id = _prompt_id_from_video_id(video_id)
     return _with_engine_progress(prompt_id, response) if prompt_id else response
 

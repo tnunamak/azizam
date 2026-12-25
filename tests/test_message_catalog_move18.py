@@ -141,6 +141,7 @@ def _changed_flat(**changes):
 def test_proxy_responses_follow_the_catalog(monkeypatch):
     monkeypatch.setattr(gateway_messages, "GATEWAY_MESSAGES", _changed_flat(
         transition_unsupported="Edited: transition unsupported.", engine_transitioning="Edited: transitioning.",
+        engine_transitioning_retry="Edited: transitioning.",
         audio_translation_unsupported="Edited: no translation.", protocol_failure_default="Edited: protocol default.",
         protocol_upstream_refused="Edited: upstream refused."))
     assert _body(proxy._transition_unavailable_response(
