@@ -89,6 +89,20 @@ class StatusBuildTests(unittest.IsolatedAsyncioTestCase):
             self.patches.enter_context(patch.object(status, name, return_value=result))
         return proxy
 
+    async def test_image_cache_summary_is_scanned_once_and_retains_both_names(self):
+        self.isolate_sections()
+        with TemporaryDirectory() as directory:
+            cache = Path(directory)
+            summary = {"path": str(cache), "exists": True, "size_bytes": 7, "file_count": 2}
+            self.patches.enter_context(patch.object(status, "_IMAGE_CACHE_DIR", cache))
+            self.patches.enter_context(patch.object(status, "_HOTSPOT_DIRS", [("openai_image_cache", cache)]))
+            scan = self.patches.enter_context(patch.object(status, "_dir_summary", side_effect=lambda name, _path: {"name": name, **summary}))
+            payload = await status.build_status_payload({})
+            self.assertEqual(scan.call_count, 1, "image cache must be scanned once")
+            self.assertEqual(payload["image_cache"], {"name": "image_cache", **summary})
+            self.assertEqual(payload["disk"]["hotspots"], [{"name": "openai_image_cache", **summary}])
+            self.assertEqual(payload["disk"]["hotspots_total_non_overlapping_bytes"], 7)
+
     async def test_blocking_section_does_not_delay_loop(self):
         self.isolate_sections()
         with _WorkerGate() as gate:

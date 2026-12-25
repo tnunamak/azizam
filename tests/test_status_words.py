@@ -215,13 +215,17 @@ def test_the_sampler_stores_the_series_the_words_name(monkeypatch):
     async def queue(_cfg):
         return {"running": 1, "pending": 0}, None
 
+    chat_calls = []
+
     async def slots(_cfg):
-        return None, [{"is_processing": True}]
+        chat_calls.append(_cfg)
+        return {"model": "fixture"}, None
 
     monkeypatch.setattr(status_endpoint, "_graph_queue_and_stats", queue)
     monkeypatch.setattr(status_endpoint, "_chat_props_and_slots", slots)
     asyncio.run(metrics_sampler._emit_fast_async(Writer(), 1))
-    assert recorded == ["comfy_queue_running", "comfy_queue_pending", "llama_slots_active", "llama_slots_total"]
+    assert recorded == ["comfy_queue_running", "comfy_queue_pending"]
+    assert chat_calls == [], "sampler must not fetch discarded props"
     recorded.clear()
     monkeypatch.setattr(status_endpoint, "_GRAPH_WORDS", {**status_endpoint._GRAPH_WORDS, "queue_running_series": "q_run"})
     asyncio.run(metrics_sampler._emit_fast_async(Writer(), 1))

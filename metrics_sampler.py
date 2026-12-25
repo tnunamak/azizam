@@ -290,7 +290,7 @@ def _emit_fast(writer, now: int) -> None:
 
 
 async def _emit_fast_async(writer, now: int, config: Optional[Mapping[str, Any]] = None) -> None:
-    """Graph-engine queue depth (async) + chat-engine slots. `config` names the services the probes reach; none means no backends."""
+    """Graph-engine queue depth (async). `config` names the services the probe reaches; none means no backends."""
     config = config if config is not None else {}
     try:
         queue, _stats = await status_endpoint._graph_queue_and_stats(config)
@@ -301,15 +301,6 @@ async def _emit_fast_async(writer, now: int, config: Optional[Mapping[str, Any]]
             writer.record_sample(now, status_endpoint._GRAPH_WORDS["queue_pending_series"], float(pending))
     except Exception as e:  # noqa: BLE001
         print(f"[metrics_sampler] graph queue probe failed: {e}", flush=True)
-
-    try:
-        _props, slots = await status_endpoint._chat_props_and_slots(config)
-        if isinstance(slots, list):
-            active = sum(1 for s in slots if isinstance(s, dict) and s.get("is_processing"))
-            writer.record_sample(now, status_endpoint._CHAT_WORDS["slots_active_series"], float(active))
-            writer.record_sample(now, status_endpoint._CHAT_WORDS["slots_total_series"], float(len(slots)))
-    except Exception as e:  # noqa: BLE001
-        print(f"[metrics_sampler] chat slots probe failed: {e}", flush=True)
 
 
 def _emit_slow(writer, now: int, config: Optional[Mapping[str, Any]] = None) -> None:
