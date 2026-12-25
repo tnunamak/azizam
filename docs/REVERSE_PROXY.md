@@ -1,7 +1,7 @@
 # Reverse Proxy and Deployment Security Guide
 
 The Compose quickstart publishes the gateway on host loopback. Other launch modes
-can listen on other interfaces: the checked-in configuration sets `proxy.host` to `0.0.0.0`.
+can listen on other interfaces. The checked-in `proxy_config.yml` sets `proxy.host` to `127.0.0.1`. The Compose command overrides only the listener inside the container.
 Before LAN or internet exposure, check the effective listener, published ports,
 setup networks and trusted proxies. Put a TLS-terminating reverse proxy such as
 Nginx, Caddy, Traefik or HAProxy in front, and stop untrusted clients from reaching

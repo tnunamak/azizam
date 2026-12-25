@@ -165,10 +165,9 @@ Then follow these steps. Each step has one command or one action.
 
 6. Add an engine. Go to [Connect an engine by where it runs](#connect-an-engine-by-where-it-runs).
 
-To stop the gateway, press Ctrl+C in the terminal that runs `start.sh`. To
-restart after a config change, use `scripts/safe-restart`. See
-[docs/ops/SAFE_RESTART.md](ops/SAFE_RESTART.md). Do not restart with a plain
-`systemctl` command.
+To stop the gateway, press Ctrl+C in the terminal that runs `start.sh`.
+To restart after a config change, press Ctrl+C and run the `start.sh` command again. If you run the gateway as a systemd user unit named `azizam` (see `azizam.service`), use `scripts/safe-restart`; it needs an admin key.
+See [docs/ops/SAFE_RESTART.md](ops/SAFE_RESTART.md). Do not restart the systemd unit with a plain `systemctl` command.
 
 ## Connect an engine by where it runs
 
@@ -327,8 +326,9 @@ A client connects to the gateway, not to an engine. Use your App key and the
   computer that forwards to `http://127.0.0.1:5000`. See
   [reverse proxy setup](REVERSE_PROXY.md). Before you use HTTPS, set
   `admin.oidc.cookie.secure: true` in `proxy_config.yml`. With Compose, then run
-  `docker compose up -d --build`. On bare metal, restart with
-  `scripts/safe-restart`. This step makes the gateway reachable beyond your computer, so read the security
+  `docker compose up -d --build`. On bare metal, stop it with
+  Ctrl+C and run `start.sh` again, or use `scripts/safe-restart` if it runs as the
+  `azizam` systemd user unit. This step makes the gateway reachable beyond your computer, so read the security
   section of the [README](../README.md#security-model) first. Then use the base
   URL `https://your-gateway-name/openai/v1`. Check it from the other device
   with `curl -i https://your-gateway-name/health`.

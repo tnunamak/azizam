@@ -33,7 +33,7 @@ specific paths.
 
 ## Tests
 
-Use the hermetic runner before you report a change as ready. It expects a clean,
+Use the hermetic runner before you report a change as ready. It needs x86_64 Linux with `bwrap` (bubblewrap), `ip` (iproute2), `git`, `tar`, `sha256sum` and `uv`. It expects a clean,
 committed tree because it proves the checked-in state, not a local scratch diff:
 
 ```bash
@@ -73,8 +73,7 @@ Do not mix unrelated cleanup with a behavior change.
 
 ## Adding a workflow
 
-Workflows are data contracts. Add or update the manifest under `workflows/` or
-an extension package under `extensions/`. Add a focused test for request
+Workflows are data contracts. Add or update the manifest under `manifests/workflows/` (its engine graph goes under `workflows/`), or an extension package under `extensions/`. Add a focused test for request
 binding and rejected fields, usually near the existing media, manifest, or
 extension tests in `tests/`. Document the client-facing shape in the relevant
 API or recipe doc, such as `docs/LOCAL_CLIENT_RECIPES.md`,
