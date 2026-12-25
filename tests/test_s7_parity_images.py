@@ -1430,8 +1430,8 @@ def test_s7_background_fallback_preserves_composition(tmp_path):
 
 
 def test_s7_audio_and_video_poll_schedules_are_not_the_image_round_schedule(tmp_path):
-    """Section 6.8: each operation keeps its own cadence. The audio route sleeps 2 s per poll, the video media job 5 s,
-    and neither is the image round's 0.05 s doubling to 0.5 s."""
+    """Section 6.8: each operation keeps its own cadence. The audio route waits 0.25 s longer at each poll, up to 2 s, the
+    video media job waits 5 s, and neither is the image round's 0.05 s doubling to 0.5 s."""
     image_round = {0.05, 0.1, 0.2, 0.4, 0.5}
 
     def audio(rig):
@@ -1441,7 +1441,7 @@ def test_s7_audio_and_video_poll_schedules_are_not_the_image_round_schedule(tmp_
         ))
     a_old, a_row = pair(tmp_path / "audio", "/v1/audio/generate", {"json_body": {"prompt": "a door creaks", "model": "sa3-small-sfx", "duration": 4}}, audio)
     old_has(a_old, "audio poll sleeps", sleeps(a_old))
-    assert set(sleeps(a_old)).isdisjoint(image_round), "the old audio route uses the image schedule?"
+    assert sleeps(a_old) == [0.25, 0.5, 0.75, 1.0]
     assert_same(a_old, a_row, status, sleeps, engine_without_probes)
 
     # The video create is a row on the run core now, on both sides of the cell: the job runs in the gateway and polls at its own
