@@ -1920,10 +1920,11 @@ def _internal_llm_request_lock(key: str) -> asyncio.Lock:
 
 
 class _InternalLlmRequestLease:
-    """Own a backend's single-flight slot, including a response stream."""
+    """Own a backend's single-flight slot, including a response stream. ``also`` is let go together with the slot."""
 
-    def __init__(self, lock: asyncio.Lock) -> None:
+    def __init__(self, lock: asyncio.Lock, also: Callable[[], None] | None = None) -> None:
         self._lock = lock
+        self._also = also
         self.handed_off = False
         self._released = False
 
@@ -1932,6 +1933,8 @@ class _InternalLlmRequestLease:
             return
         self._released = True
         self._lock.release()
+        if self._also is not None:
+            self._also()
 
     def hand_off(self, stream: AsyncIterator[bytes]) -> AsyncIterator[bytes]:
         self.handed_off = True
@@ -2316,10 +2319,20 @@ def _aux_from_process(backend: str, aux: Mapping[str, Any]) -> Optional[str]:
 def _seed_loaded_state(backend: str) -> None:
     """Populate the backend's loaded-state entry by querying the live backend.
 
+    An answer that began before a swap describes the model that is gone, so it is thrown away."""
+    swaps = _loaded_state_swaps.get(backend, 0)
+    entry = _read_loaded_state(backend)
+    if swaps == _loaded_state_swaps.get(backend, 0):
+        _loaded_state[backend] = entry
+
+
+def _read_loaded_state(backend: str) -> dict:
+    """What the live backend says it has loaded.
+
     The model is read through the service's `loaded_model_probe` (or the
     default probe); the aux file is read as the service's `aux` field says. Called when the cache
-    is cold (startup or TTL expiry) — synchronous but cheap relative to a model
-    swap.
+    is cold (startup or TTL expiry). It waits for the backend, so a coroutine
+    reads the state through ``_off_the_loop``.
     """
     strategy = _loaded_model_probe((config.get("backends") or {}).get(backend))
 
@@ -2344,15 +2357,31 @@ def _seed_loaded_state(backend: str) -> None:
     if aux is not None:
         aux_file = _aux_from_process(backend, aux)
 
-    _loaded_state[backend] = {"model": model, "aux": aux_file, "ts": time.time()}
+    return {"model": model, "aux": aux_file, "ts": time.time()}
+
+
+def _loaded_state_is_old(backend: str) -> bool:
+    entry = _loaded_state.get(backend)
+    return entry is None or (time.time() - entry["ts"]) >= _LOADED_STATE_TTL
+
+
+_loaded_state_reads: dict[str, threading.Lock] = {}  # one question to a backend at a time
+_loaded_state_swaps: dict[str, int] = {}  # how many swaps emptied a backend's entry
 
 
 def _loaded_state_for(backend: str) -> dict:
-    entry = _loaded_state.get(backend)
-    if entry is None or (time.time() - entry["ts"]) >= _LOADED_STATE_TTL:
-        _seed_loaded_state(backend)
-        entry = _loaded_state[backend]
-    return entry
+    if (entry := _loaded_state.get(backend)) and not _loaded_state_is_old(backend):
+        return entry
+    with _loaded_state_reads.setdefault(backend, threading.Lock()):
+        while (entry := _loaded_state.get(backend)) is None or _loaded_state_is_old(backend):
+            _seed_loaded_state(backend)
+        return entry
+
+
+async def _off_the_loop(read: Callable[[str], Any], backend: str) -> Any:
+    """``read(backend)``, a function that looks at the loaded state. It runs in a thread when it would ask the backend, so
+    a backend that does not answer holds up nobody else."""
+    return await asyncio.to_thread(read, backend) if _loaded_state_is_old(backend) else read(backend)
 
 
 def loaded_aux_present(backend: str) -> Optional[bool]:
@@ -2387,7 +2416,7 @@ async def _currently_loaded_model_for(backend: str) -> Optional[str]:
     in one lookup rather than scattered through the swap logic.)
     """
     if _backend_reports_loaded_model_as_path(backend):
-        return currently_loaded_model(backend)
+        return await _off_the_loop(currently_loaded_model, backend)
     return None
 
 
@@ -2582,7 +2611,7 @@ async def _make_target_ready(
         ctx = SwapContext(
             loaded_model=await _currently_loaded_model_for(backend),
             target_model=model,
-            loaded_aux=_currently_loaded_aux_for(backend),
+            loaded_aux=await _off_the_loop(_currently_loaded_aux_for, backend),
             target_aux=aux or None,
             pin_loaded=bool(bcfg.get("pin_loaded_model", _pin_loaded_model())),
             target_profile=profile,
@@ -2603,6 +2632,7 @@ async def _make_target_ready(
             if swapping:
                 # The loaded-state cache predates the swap; re-probe on next read.
                 _loaded_state.pop(backend, None)
+                _loaded_state_swaps[backend] = _loaded_state_swaps.get(backend, 0) + 1
         return ready, (_swap_drain.lease(backend) if ready and take_lease else None)
 
 
@@ -4204,7 +4234,7 @@ async def _prepare_litellm_local_llm_request(
             active in _vision_members
         ) or (
             _aux_grants_vision(active)
-            and loaded_aux_present(active) is True
+            and await _off_the_loop(loaded_aux_present, active) is True
         )
         if active_can_serve_vision:
             return None, body
@@ -4393,7 +4423,7 @@ async def current_llm_model_for_backend(backend: str) -> str:
     """Return the model actually loaded on a backend, never a configured fallback."""
     backend = str(backend or "").strip()
     if _backend_reports_loaded_model_as_path(backend):
-        loaded_path = currently_loaded_model(backend)
+        loaded_path = await _off_the_loop(currently_loaded_model, backend)
         if not loaded_path:
             return ""
         loaded_id = await served_model_id_for_backend(backend)
@@ -9477,7 +9507,7 @@ async def _graph_run_round(
             workflow, spill = generated_media_retention.tag_spill(root, workflow, binding or {}, output=spill_output)
         elif root is not None:
             workflow = dict(generated_media_retention.private_outputs(root, workflow, binding or {}))
-        submit_payload = _build_graph_submit_payload(workflow, capability)
+        submit_payload = await asyncio.to_thread(_build_graph_submit_payload, workflow, capability)
         # A synchronous caller waits a bounded time for the host's memory, then gets the retryable busy answer.
         admit = getattr(adapter, "admit_prompt", None)
         if admit is not None:
@@ -12917,6 +12947,12 @@ async def _upload_video_workflow_assets(
     return updated, None
 
 
+async def _learn_node_types(workflow: Mapping[str, Any], capability: str) -> None:
+    """Ask the engine about the node types of a graph, in a thread. The answers, and that it gave none, are remembered, so
+    building the submit body right after this asks nothing and holds up nobody."""
+    await asyncio.to_thread(_derive_ui_workflow, workflow, _graph_service(capability).host)
+
+
 async def _submit_video_graph(
     *,
     workflow: dict[str, Any],
@@ -13698,6 +13734,7 @@ async def _proxy_graph_video_create(
         record_extra["subject"] = subject_record
     if audio_disabled:
         record_extra[domain_rows.AUDIO] = False
+    await _learn_node_types(workflow, _VIDEO_GRAPH_CAPABILITY)
     return await _submit_video_graph(
         record_extra=record_extra or None,
         workflow=workflow,
@@ -14127,6 +14164,7 @@ async def _submit_video_chain(
 
     if prepare is not None:
         return prepare(engine, spec, submission)
+    await _learn_node_types(submission["workflow"], _VIDEO_GRAPH_CAPABILITY)
     return await _submit_video_graph(**submission, admission_intent=admission_intent)
 
 
@@ -15952,7 +15990,7 @@ async def _current_loaded_llm_model_ids() -> set[str]:
     """Return the ids of every model the path-identity backends have loaded."""
     ids: set[str] = set()
     for backend in _path_identity_backends():
-        loaded_path = currently_loaded_model(backend)
+        loaded_path = await _off_the_loop(currently_loaded_model, backend)
         if not loaded_path:
             continue
         ids.update(USE_LOADED_MODEL_ALIASES)
@@ -31854,7 +31892,7 @@ class _PreparedAudioGeneration:
                     root, workflow, self.graph_binding, output=self.spill_output)
         try:
             response = await conn.submit(
-                _build_graph_submit_payload(workflow, _AUDIO_GRAPH_CAPABILITY, client_id=GRAPH_CLIENT_ID), headers=self.headers)
+                await asyncio.to_thread(_build_graph_submit_payload, workflow, _AUDIO_GRAPH_CAPABILITY, client_id=GRAPH_CLIENT_ID), headers=self.headers)
         except TransportFailure as error:
             raise _AudioWireResponse(_audio_transport_failure_response(error, self.graph_adapter)) from error
         if response.status != 200:
@@ -32698,7 +32736,7 @@ async def _model_list_served_declarations() -> set[str]:
         if target is None:
             return set()
         if _backend_reports_loaded_model_as_path(target.backend):
-            loaded = currently_loaded_model(target.backend)
+            loaded = await _off_the_loop(currently_loaded_model, target.backend)
         else:
             loaded = target.model
         if not loaded:
@@ -38250,7 +38288,7 @@ async def _forward_internal_litellm_local_upstream(
     try:
         request_lock = _internal_llm_request_lock(_internal_llm_request_key(backend, connection.url))
         await request_lock.acquire()
-        request_lease = _InternalLlmRequestLease(request_lock)
+        request_lease = _InternalLlmRequestLease(request_lock, cancellation_handle.release if cancellation_handle else None)
         try:
             client, resp = await send_llm_execution_request(
                 execution_request, cancellation_token=cancellation_token
@@ -38332,8 +38370,6 @@ async def _forward_internal_litellm_local_upstream(
                             else "failed"
                         ),
                     )
-                    if cancellation_handle is not None:
-                        cancellation_handle.release()
 
             # The stream outlives this handler: it releases the lease after
             # the final upstream byte, on error, or on cancellation.
@@ -38400,15 +38436,15 @@ async def _forward_internal_litellm_local_upstream(
         )
         raise
     finally:
-        # The streaming path releases in its own generator finally (its
-        # lifetime outlives this function's return); only release here for
-        # every path that terminates before reaching that generator —
-        # early returns above, and the non-stream path (released
-        # immediately since it has no generator to defer to).
-        if cancellation_handle is not None and body.get("stream") is not True:
-            cancellation_handle.release()
-        if request_lease is not None and not request_lease.handed_off:
-            request_lease.release()
+        # A stream that was handed off outlives this return: it releases the
+        # slot and the cancellation entry when it ends, or when it is dropped
+        # before it started. Every other way out releases both here, a stream
+        # that failed before its first byte too.
+        if request_lease is None or not request_lease.handed_off:
+            if cancellation_handle is not None:
+                cancellation_handle.release()
+            if request_lease is not None:
+                request_lease.release()
 
 
 @app.post(
