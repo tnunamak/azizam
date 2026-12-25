@@ -8,6 +8,7 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import TryPage from "@/app/try/page";
 import { ViewerContext, type Viewer } from "@/components/shell/session";
@@ -195,6 +196,7 @@ const workflowsCatalog = {
         form: {},
         files: {},
       },
+      outputs: [{ kind: "video", media_type: "video/mp4" }],
       openapi: {
         execution: {
           async: {
@@ -211,6 +213,7 @@ const workflowsCatalog = {
       short_id: "media-job",
       title: "Media job",
       inputs: [{ name: "prompt", type: "string", required: true }],
+      outputs: [{ kind: "video", media_type: "video/mp4" }],
       example_request: {
         path: "/gateway/v1/media/jobs",
         content_type: "application/json",
@@ -346,9 +349,11 @@ afterEach(() => {
 async function openWorkflow(workflowId: string, viewer: Viewer = owner) {
   account.params = new URLSearchParams({ workflow: workflowId });
   render(
-    <ViewerContext.Provider value={viewer}>
-      <TryPage />
-    </ViewerContext.Provider>,
+    <QueryClientProvider client={new QueryClient()}>
+      <ViewerContext.Provider value={viewer}>
+        <TryPage />
+      </ViewerContext.Provider>
+    </QueryClientProvider>,
   );
   await waitFor(() => expect(screen.getByRole("combobox", { name: "Model" })).not.toHaveTextContent(/^Loading models/));
 }
@@ -421,7 +426,7 @@ describe("guided JSON fields", () => {
     expect(screen.getByText("Advanced JSON").closest("details")).not.toHaveAttribute("open");
 
     await user.click(runButton());
-    expect(await screen.findByText("Workflow result")).toBeVisible();
+    expect(await screen.findByRole("heading", { name: "Your picture" })).toBeVisible();
     expect(screen.getByAltText("Generated result")).toBeVisible();
     expect(screen.getByRole("link", { name: "View receipt" })).toHaveAttribute("href", "/usage?receipt=receipt_json_workflow");
     // The raw answer stays folded under Technical details.
@@ -496,7 +501,7 @@ describe("guided JSON fields", () => {
       new File(["fake mp4"], "clip.mp4", { type: "video/mp4" }),
     );
     await user.click(runButton());
-    expect(await screen.findByText("Workflow result")).toBeVisible();
+    expect(await screen.findByRole("heading", { name: "Your picture" })).toBeVisible();
     expect(screen.getByAltText("Generated result")).toBeVisible();
 
     const [url, init] = posts()[0];
@@ -614,15 +619,24 @@ describe("what each kind of answer shows", () => {
   });
 });
 
+/** A look at a job that gets no answer until `now()`. */
+function heldLook() {
+  let now = () => {};
+  const asked = new Promise<void>((resolve) => { now = resolve; });
+  return { asked, now: () => now() };
+}
+
 describe("workflow jobs", () => {
-  it("a queued video job completes into a download from Check again, and a failed job shows its message", async () => {
+  it("a queued video job becomes the video by itself, and a failed job shows its message", async () => {
     const user = userEvent.setup();
+    let look = heldLook();
     let pollBody: unknown = { id: "job_async_try", object: "video", status: "completed" };
     let submitted: unknown = { id: "job_async_try", object: "video", status: "queued", request_id: "receipt_async_try" };
     answer = (url, init) => {
       if (init?.method === "POST") return json(submitted);
       if (url.endsWith("/v1/videos/job_async_try/content")) return bytes("fake completed video bytes", "video/mp4");
-      if (url.endsWith("/v1/videos/job_async_try") || url.endsWith("/v1/videos/job_async_failed")) return json(pollBody);
+      if (url.endsWith("/v1/videos/job_async_try") || url.endsWith("/v1/videos/job_async_failed"))
+        return look.asked.then(() => json(pollBody));
       if (url.includes("/me/api/receipts/receipt_async_try")) return json({ request_id: "receipt_async_try" });
       return undefined;
     };
@@ -630,23 +644,26 @@ describe("workflow jobs", () => {
 
     setValue(screen.getByRole("textbox", { name: /^prompt Required$/i }), "A teal fish.");
     await user.click(runButton());
-    expect(await screen.findByText("Waiting to start")).toBeVisible();
+    expect(await screen.findByRole("heading", { name: "Your video" })).toBeVisible();
+    expect(screen.getByText("Waiting its turn.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
     expect(screen.getByText("Technical details").closest("details")).not.toHaveAttribute("open");
     fireEvent.click(screen.getByText("Technical details"));
     expect(screen.getByText('"status": "queued"', { exact: false })).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Check again" }));
+    look.now();
     expect(await screen.findByRole("link", { name: "Download video" })).toHaveAttribute("href", expect.stringMatching(/^blob:/));
 
     submitted = { id: "job_async_failed", object: "video", status: "queued" };
-    pollBody = { id: "job_async_failed", object: "video", status: "failed", error: { message: "Renderer ran out of memory." } };
+    pollBody = { id: "job_async_failed", object: "video", status: "failed", error: { message: "There was not enough room to make this video." } };
+    look = heldLook();
     await user.click(runButton());
-    expect(await screen.findByText("Waiting to start")).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Check again" }));
-    expect(await screen.findByText("Renderer ran out of memory.")).toBeVisible();
+    expect(await screen.findByText("Waiting its turn.")).toBeVisible();
+    look.now();
+    expect(await screen.findByText("There was not enough room to make this video.")).toBeVisible();
     expect(postedJson(0)).toMatchObject({ model: "async", prompt: "A teal fish." });
   });
 
-  it("a media job uses its declared routes, shows a poll error, then loads the signed output after Try again", async () => {
+  it("a media job uses its declared routes, stays through a look that gets no answer, then loads the signed output by itself", async () => {
     const user = userEvent.setup();
     let pollStatus = 503;
     answer = (url, init) => {
@@ -662,21 +679,23 @@ describe("workflow jobs", () => {
     await openWorkflow("video.generate.media-job");
     setValue(screen.getByRole("textbox", { name: /^prompt Required$/i }), "A teal fish.");
     await user.click(runButton());
-    expect(await screen.findByText("Waiting to start")).toBeVisible();
+    expect(await screen.findByText("Waiting its turn.")).toBeVisible();
     expect(String(posts()[0][0])).toContain("/gateway/v1/media/jobs");
     expect(postedJson()).toEqual({ intent: "video.generate", request: { model: "media-job", prompt: "A teal fish." } });
 
-    await user.click(screen.getByRole("button", { name: "Check again" }));
-    expect(await screen.findByText("Job temporarily unavailable.")).toBeVisible();
+    // The gateway is away for a moment: the work is not over, and nothing asks the person to send it again.
+    expect(await screen.findByText(/We can’t see how it is doing right now\. This page looks again by itself\./)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
     pollStatus = 200;
-    await user.click(screen.getByRole("button", { name: "Try again" }));
+    // The page is shown again, so it looks at once.
+    act(() => { window.dispatchEvent(new Event("visibilitychange")); });
     fireEvent.error(await waitFor(() => {
       const element = document.querySelector("video");
       expect(element).not.toBeNull();
       return element!;
     }));
     expect(await screen.findByText("The video couldn’t be loaded.")).toBeVisible();
-    expect(screen.getByText("Ready")).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Your video" })).toBeVisible();
     expect(screen.getByRole("link", { name: "Download video" })).toHaveAttribute("href", "https://media.example.test/completed?sig=fixture");
     expect(screen.getByText("No receipt was returned.")).toBeVisible();
   });
@@ -684,12 +703,13 @@ describe("workflow jobs", () => {
   it("a receipt lookup that answers late does not overwrite the receipt a later job check found", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-    let pollBody: unknown = { id: "job_async_try", object: "video", status: "queued" };
+    const look = heldLook();
     let receiptLookups = 0;
     answer = (url, init) => {
       if (init?.method === "POST")
         return json({ id: "job_async_try", object: "video", status: "queued", request_id: "receipt_async_try" });
-      if (url.endsWith("/v1/videos/job_async_try")) return json(pollBody);
+      if (url.endsWith("/v1/videos/job_async_try"))
+        return look.asked.then(() => json({ id: "job_async_try", object: "video", status: "completed" }));
       if (url.endsWith("/v1/videos/job_async_try/content")) return bytes("fake completed video bytes", "video/mp4");
       if (url.includes("/me/api/receipts/receipt_async_try")) {
         receiptLookups += 1;
@@ -702,10 +722,9 @@ describe("workflow jobs", () => {
     await openWorkflow("video.generate.async");
     setValue(screen.getByRole("textbox", { name: /^prompt Required$/i }), "A teal fish.");
     await user.click(runButton());
-    expect(await screen.findByText("Waiting to start")).toBeVisible();
+    expect(await screen.findByText("Waiting its turn.")).toBeVisible();
 
-    pollBody = { id: "job_async_try", object: "video", status: "completed" };
-    await user.click(screen.getByRole("button", { name: "Check again" }));
+    look.now();
     expect(await screen.findByRole("link", { name: "Download video" })).toBeVisible();
     expect(await screen.findByRole("link", { name: "View receipt" })).toBeVisible();
     expect(receiptLookups).toBe(2);
@@ -731,7 +750,7 @@ describe("workflow jobs", () => {
     await openWorkflow("video.generate.async");
     setValue(screen.getByRole("textbox", { name: /^prompt Required$/i }), "A teal fish.");
     await user.click(runButton());
-    expect(await screen.findByText("Waiting to start")).toBeVisible();
+    expect(await screen.findByText("Waiting its turn.")).toBeVisible();
     expect(lookupSignal?.aborted).toBe(false);
 
     cleanup();

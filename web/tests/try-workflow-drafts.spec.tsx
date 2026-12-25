@@ -175,7 +175,7 @@ describe("workflows with the same input names", () => {
 async function runWithPicture(user: ReturnType<typeof userEvent.setup>) {
   fireEvent.change(description(), { target: { value: "Make the sky purple" } });
   await user.click(screen.getByRole("button", { name: /^Run/ }));
-  expect(await screen.findByText("Workflow result")).toBeVisible();
+  expect(await screen.findByRole("heading", { name: "Your picture" })).toBeVisible();
 }
 
 describe("the picture a workflow last ran with", () => {

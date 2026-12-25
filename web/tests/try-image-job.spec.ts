@@ -112,7 +112,7 @@ describe("a picture run as a media job", () => {
     expect(deps.content).not.toHaveBeenCalled();
   });
 
-  it("allows ten minutes of answering polls and reports lost at the next poll boundary", async () => {
+  it("allows ten minutes of answering polls, then says it is still being made, not that it was lost", async () => {
     expect(GIVE_UP_AFTER_MS).toBe(600000);
     let now = 0;
     const pollTimes: number[] = [];
@@ -128,7 +128,7 @@ describe("a picture run as a media job", () => {
         return { status: "running" };
       }),
     });
-    expect(await runImageJob(deps)).toEqual({ kind: "lost", jobId: "job_1" });
+    expect(await runImageJob(deps)).toEqual({ kind: "slow", jobId: "job_1" });
     expect(pollTimes).toContain(600000);
     expect(pollTimes.at(-1)).toBe(602000);
     expect(now).toBe(602000);

@@ -37,6 +37,9 @@ function mountPromptContract(personId: string, remember: boolean) {
         user: { id: "me", name: "Alex", role: "member", email: null },
         apps: [], receipts: [], capabilities: [], aliases: [],
       });
+    // What did not finish is shown above the creations.
+    if (method === "GET" && url.pathname === "/me/api/jobs")
+      return Response.json({ jobs: [] });
     if (method === "GET" && url.pathname === "/me/api/media")
       return Response.json({ assets: [asset], models: [], next_cursor: null });
     if (method === "GET" && url.pathname === "/me/api/media/image/download")

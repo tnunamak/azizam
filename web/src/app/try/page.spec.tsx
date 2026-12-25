@@ -771,6 +771,10 @@ async function takeExampleIfEmpty() {
     fireEvent.click(screen.getByRole("button", { name: "Try an example" }));
   }
 }
+/** The example's prompt is an illustration: a workflow gets only what the person writes. */
+async function writeWorkflowPrompt(words: string) {
+  fireEvent.change(await screen.findByRole("textbox", { name: /^(prompt|Describe the .+)$/i }), { target: { value: words } });
+}
 async function pressRun() {
   await takeExampleIfEmpty();
   const run = await screen.findByRole("button", { name: "Run" });
@@ -1148,6 +1152,7 @@ test.each([false, true])("accepted work is remembered for Home and the Library; 
     household: { default_remember: true, never_keep: false, retention_cap: "1_year" },
   } });
   serveWorkflowJob(() => ({ status: "queued" }), "alice");
+  await writeWorkflowPrompt("A red fox");
   await pressRun();
   expect(await screen.findByText(/Waiting its turn/)).toBeVisible();
   // The person's own list of jobs has the id without the video route's prefix.
@@ -1185,6 +1190,7 @@ function serveSong(submit: () => Response) {
 
 test("a song is kept work: its job is followed and the song appears by itself", async () => {
   const sent = serveSong(() => tryJson({ object: "media.job", id: "mj_song", job_id: "mj_song", status: "queued" }, 202));
+  await writeWorkflowPrompt("Gentle piano");
   await pressRun();
   expect(await screen.findByRole("heading", { name: "Your song" })).toBeVisible();
   // The player holds a second link, for browsers that cannot play it.
