@@ -16,7 +16,7 @@ from starlette.responses import JSONResponse, Response
 
 import json
 
-from gateway import client_errors, image_extensions, image_output, provenance
+from gateway import client_errors, engine_unavailable, image_extensions, image_output, provenance
 from gateway.image_size import SIZE_REFUSAL, read_size
 from gateway.frontend_shapes import _wire
 from gateway.frontend_shapes._base import TERMINAL, Shape, coerce, job_object
@@ -57,7 +57,7 @@ class OpenAIImagesJson(Shape):
     not_object_text = "Request body must be a JSON object"
     output_prefix = "image/"
     timeout_code = "image_generation_timeout"
-    wire_codes = frozenset({timeout_code, "image_client_disconnected"})
+    wire_codes = frozenset({timeout_code, "image_client_disconnected", engine_unavailable.CODE})
     null_keyed_codes = frozenset({"upload_failed", "mask_upload_failed", "upstream_refused", "upstream_out_of_memory"})
     failure_fields = ("queue_position",)
     answer_forms = frozenset(ANSWER_FORMS)
@@ -425,9 +425,8 @@ class OpenAIImagesMultipart(OpenAIImagesJson):
 
     def refine_target(self, target: str | None, *, named: bool, uploads: Sequence[tuple[str, Any]],
                       exists: Callable[[str], bool], variant: Variant = lambda field, name: None) -> str | None:
-        """The edit name a request runs: a name that is no edit workflow reads as the workflow declared its edit variant,
-        else its ``-edit`` sibling; a mask asks for the mask variant the same way; several pictures with no name ask for
-        the multi-picture default."""
+        """The edit name a request runs: a name that is no edit workflow reads as the workflow declared its edit variant;
+        a mask asks for the mask variant the same way; several pictures with no name ask for the multi-picture default."""
         if not target:
             return target
         count = len([name for name, _ in uploads if name in IMAGE_PARTS])
@@ -436,27 +435,20 @@ class OpenAIImagesMultipart(OpenAIImagesJson):
         multi_default = DEFAULT_WORKFLOWS.get(self.shape_id + SECOND_CHOICE)
         multi = multi_default() if multi_default is not None else None
         if target == multi:
-            return self.inpaint_of(default() if default else target, exists, variant) if masked else target
+            return self.inpaint_of(default() if default else target, variant) if masked else target
         sent = target
         if not exists(target):
-            target = variant("edit_of", target) or (
-                target if target.endswith(("-edit", "-inpaint")) else f"{target}-edit")
+            target = variant("edit_of", target) or target
         if masked:
-            return self.inpaint_of(target, exists, variant, sent)
+            return self.inpaint_of(target, variant, sent)
         if count > 1 and default is not None and target == default() and multi:
             return multi
         return target
 
     @staticmethod
-    def inpaint_of(name: str, exists: Callable[[str], bool], variant: Variant, sent: str | None = None) -> str:
-        if name.endswith("-inpaint"):
-            return name
-        for asked in dict.fromkeys((sent or name, name)):
-            declared = variant("inpaint_of", asked)
-            if declared is not None:
-                return declared
-        sibling = f"{name.removesuffix('-edit')}-inpaint"
-        return sibling if exists(sibling) else name
+    def inpaint_of(name: str, variant: Variant, sent: str | None = None) -> str:
+        """The mask workflow declared for the name the request sent, else for ``name``, else ``name`` itself."""
+        return variant("inpaint_of", sent or name) or variant("inpaint_of", name) or name
 
     def no_such_model(self, target: str) -> Response | None:
         return _wire.error_response(404, f"Model '{target}' is not available for image editing.", code="model_not_found",
@@ -508,14 +500,7 @@ class OpenAIImagesVariations(OpenAIImagesMultipart):
 
     def refine_target(self, target: str | None, *, named: bool, uploads: Sequence[tuple[str, Any]],
                       exists: Callable[[str], bool], variant: Variant = lambda field, name: None) -> str | None:
-        if not target:
-            return target
-        declared = variant("edit_of", target)
-        if declared is not None:
-            return declared
-        if target.endswith(("-edit", "-inpaint")) or (not exists(f"{target}-edit") and exists(target)):
-            return target
-        return f"{target}-edit"
+        return (variant("edit_of", target) or target) if target else target
 
     def postcheck(self, entry: WorkflowEntry, fields: Mapping[str, Any], uploads: Sequence[tuple[str, Any]]) -> Response | None:
         # The wire has no workflow of its own: the receipt names the edit workflow it ran through.
@@ -578,6 +563,10 @@ class VideoHooks:
     def reference_input(self, chosen):
         from gateway.frontend_shapes.video_create import _reference_input
         return _reference_input(chosen)
+
+    def refuse_person_pick(self, body, chosen) -> Response | None:
+        """Refuse a request that picks a person in a workflow (``chosen``, the one that runs) that cannot pick one."""
+        return None
 
     async def prepare_inputs(self, request, body, chosen):
         return {"body": body, "probe": None, "assets": {}, "config": {}}

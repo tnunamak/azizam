@@ -1,67 +1,43 @@
-"""Image graph roles have one validated, immutable home, separate from input maps."""
+"""The graph roles a manifest binding carries are checked against its own graph at the boot, at each reload and at a save."""
 from __future__ import annotations
 
-import copy
 import json
 from pathlib import Path
 
 import pytest
-import yaml
-from jsonschema import Draft202012Validator
 
+from gateway import binding_descriptors, image_graph_roles
 from gateway.discovery import WorkflowRegistry
-from gateway import image_graph_roles
+from gateway.manifests import ErrorCollector
 
 BINDING = "comfyui"  # every shipped image graph's binding key
-
-
-def load(section, registry):
-    """The loader over the shipped image graphs' binding."""
-    return image_graph_roles.load(section, registry, BINDING)
-
 ROOT = Path(__file__).resolve().parents[1]
-NAMES = [
-    "krea2-turbo",
-    "qwen-image-2.1-edit",
-    "seedvr2-upscale"
-]
-KREA = "workflows/images/krea2-turbo.json"
-MULTI = "workflows/images/qwen-image-2.1-edit.json"
+NAMES = ["krea2-turbo", "qwen-image-2.1-edit", "seedvr2-upscale"]  # the shipped graphs that carry a _meta block
+KREA, MULTI = "image.generate.krea2-turbo", "image.edit.qwen-image-2.1-edit"
 
 
 @pytest.fixture
 def corpus(tmp_path):
     # All mutations, including graph/manifest mutations, stay in private copies.
-    section_file = tmp_path / "registry/defaults/images.yml"
-    section_file.parent.mkdir(parents=True)
-    section_file.write_text((ROOT / "registry/defaults/images.yml").read_text())
     manifests = tmp_path / "manifests/workflows"
-    manifests.mkdir(parents=True)
     for name in NAMES:
         for relative in (f"workflows/images/{name}.json", f"manifests/workflows/{name}.yml"):
             target = tmp_path / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text((ROOT / relative).read_text())
-    section = yaml.safe_load(section_file.read_text())
-    # The private copy holds the three graphs these cases mutate; later graphs have no _meta block to compare against.
-    section["graph_roles"] = {path: roles for path, roles in section["graph_roles"].items() if Path(path).stem in NAMES}
     registry = WorkflowRegistry.from_directory(manifests, policy={})
     assert not registry.errors
-    return section, registry, tmp_path
+    return registry, tmp_path
 
 
-def _plain(value):
-    if isinstance(value, dict) or hasattr(value, "items"):
-        return {key: _plain(child) for key, child in value.items()}
-    if isinstance(value, tuple):
-        return [_plain(child) for child in value]
-    return value
+def _binding(registry, workflow_id):
+    return next(r for r in registry.records() if r.id == workflow_id).contract["bindings"][BINDING]
 
 
-def _refuses(section, registry, graph, key):
+def _refuses(registry, workflow_id, key):
     with pytest.raises(ValueError) as exc:
-        load(section, registry)
-    assert graph in str(exc.value)
+        image_graph_roles.check_registry(registry, BINDING)
+    assert workflow_id in str(exc.value)
     assert key in str(exc.value)
 
 
@@ -78,164 +54,121 @@ def test_node_type_accessor_preserves_raw_values():
                 image_graph_roles._node({"n": node}, "n", "graph", "role")
 
 
-def test_loader_follows_node_type_in_temporary_graph_data(tmp_path):
-    from types import SimpleNamespace
-
-    graph_path = "workflows/images/synthetic.json"
-    path = tmp_path / graph_path
-    path.parent.mkdir(parents=True)
-    node = {"class_type": "", "inputs": {"batch_size": 1}}
-    path.write_text(json.dumps({"n": node}), encoding="utf-8")
-    record = SimpleNamespace(
-        source_path=tmp_path / "manifests/workflows/synthetic.yml",
-        contract={"bindings": {"synthetic": {"workflow": graph_path, "map": {}}}},
-    )
-    registry = SimpleNamespace(records=lambda: [record])
-    section = {"graph_roles": {graph_path: {
-        "batch_size": [{"node": "n", "input": "batch_size"}],
-    }}}
-    expected = image_graph_roles.load(section, registry, "synthetic")
-    node["class_type"] = 7
-    path.write_text(json.dumps({"n": node}), encoding="utf-8")
-    with pytest.raises(ValueError, match="node 'n' is missing"):
-        image_graph_roles.load(section, registry, "synthetic")
-    node["class_type"] = "another-synthetic-type"
-    path.write_text(json.dumps({"n": node}), encoding="utf-8")
-    assert image_graph_roles.load(section, registry, "synthetic") == expected
+def test_the_shipped_roles_describe_their_graphs(corpus):
+    registry, _ = corpus
+    image_graph_roles.check_registry(registry, BINDING)
+    assert all("graph_roles" in _binding(registry, record.id) for record in registry.records())
 
 
-def test_all_shipped_entries_load(corpus):
-    section, registry, _ = corpus
-    result = load(section, registry)
-    assert set(result) == {f"workflows/images/{name}.json" for name in NAMES}
-    assert len(result) == 3
-    assert not {path for path, roles in result.items() if "batch_size" in roles}
-    assert {path for path, roles in result.items() if "reference_order" in roles} == {
-        'workflows/images/qwen-image-2.1-edit.json',
-        'workflows/images/seedvr2-upscale.json',
-    }
-
-
-def test_temporary_parity_with_each_graph_meta(corpus):
-    section, registry, root = corpus
-    records = {record.contract["bindings"]["comfyui"]["workflow"]: record for record in registry.records()}
-    for path, actual in load(section, registry).items():
-        meta = json.loads((root / path).read_text())["_meta"]
-        binding = records[path].contract["bindings"]["comfyui"]
+def test_the_shipped_roles_say_what_each_graphs_own_meta_block_says(corpus):
+    registry, root = corpus
+    for record in registry.records():
+        binding = _binding(registry, record.id)
+        meta = json.loads((root / binding["workflow"]).read_text())["_meta"]
         background = meta["background_removal"]
-        output, = [name for name, selector in binding["selectors"].items()
-                   if selector["node"] == background["save_node"]]
+        output, = [name for name, selector in binding["selectors"].items() if selector["node"] == background["save_node"]]
         expected = {"background": {"input": "images", "output": output, "processor": background["rmbg_node"],
                                    "slot": background["transparent_image"][1]}}
         assert background["transparent_image"][0] == background["rmbg_node"]
-        if "batch_size_node" in meta and "batch_size" not in binding["map"]:
-            expected["batch_size"] = [{"node": meta["batch_size_node"], "input": "batch_size"}]
-        if "image_nodes" in meta:
-            expected["reference_order"] = []
-            for node in meta["image_nodes"]:
-                name, = [name for name, targets in binding["map"].items()
-                         if any(target.get("node") == node and target.get("input") == "image"
-                                for target in targets)]
-                expected["reference_order"].append(name)
-        elif "image_node" in meta:
-            expected["reference_order"] = ["source_image"]
-        assert _plain(actual) == expected, path
+        nodes = meta.get("image_nodes") or ([meta["image_node"]] if "image_node" in meta else [])
+        if nodes:
+            expected["reference_order"] = [
+                name for node in nodes for name, targets in binding["map"].items()
+                if any(target.get("node") == node and target.get("input") == "image" for target in targets)]
+        assert binding["graph_roles"] == expected, record.id
 
 
-def test_unknown_graph_path_is_refused(corpus):
-    section, registry, _ = corpus
-    unknown = "workflows/images/not-registered.json"
-    section["graph_roles"][unknown] = section["graph_roles"].pop(KREA)
-    _refuses(section, registry, unknown, "graph_roles")
+def test_a_graph_that_cannot_be_read_is_refused_by_name(corpus):
+    registry, root = corpus
+    (root / "workflows/images/krea2-turbo.json").unlink()
+    _refuses(registry, KREA, "graph cannot be read")
 
 
 def test_missing_processor_node_is_refused(corpus):
-    section, registry, _ = corpus
-    section["graph_roles"][KREA]["background"]["processor"] = "missing"
-    _refuses(section, registry, KREA, "background.processor")
+    registry, _ = corpus
+    _binding(registry, KREA)["graph_roles"]["background"]["processor"] = "missing"
+    _refuses(registry, KREA, "background.processor")
 
 
 def test_a_processor_that_does_not_cut_out_the_selected_picture_is_refused(corpus):
-    section, registry, root = corpus
-    graph = json.loads((root / KREA).read_text())
+    registry, root = corpus
+    graph = json.loads((root / "workflows/images/krea2-turbo.json").read_text())
     other = next(node for node, spec in graph.items()
                  if node != "10" and not node.startswith("_") and spec.get("inputs", {}).get("image") != graph["10"]["inputs"]["image"])
-    section["graph_roles"][KREA]["background"]["processor"] = other
-    _refuses(section, registry, KREA, "background.processor")
+    _binding(registry, KREA)["graph_roles"]["background"]["processor"] = other
+    _refuses(registry, KREA, "background.processor")
 
 
 @pytest.mark.parametrize("slot", [-1, 999, True])
 def test_invalid_background_slot_is_refused(corpus, slot):
-    section, registry, _ = corpus
-    section["graph_roles"][KREA]["background"]["slot"] = slot
-    _refuses(section, registry, KREA, "background.slot")
+    registry, _ = corpus
+    _binding(registry, KREA)["graph_roles"]["background"]["slot"] = slot
+    _refuses(registry, KREA, "background.slot")
 
 
 @pytest.mark.parametrize("missing", ["output", "selector"])
 def test_undeclared_background_output_is_refused(corpus, missing):
-    section, registry, _ = corpus
-    record = next(record for record in registry.records()
-                  if record.contract["bindings"]["comfyui"]["workflow"] == KREA)
+    registry, _ = corpus
+    record = next(record for record in registry.records() if record.id == KREA)
     if missing == "output":
         record.contract["outputs"].pop("image")
     else:
-        record.contract["bindings"]["comfyui"]["selectors"].pop("image")
-    _refuses(section, registry, KREA, "background.output")
+        _binding(registry, KREA)["selectors"].pop("image")
+    _refuses(registry, KREA, "background.output")
 
 
 def test_missing_reference_order_input_is_refused(corpus):
-    section, registry, _ = corpus
-    section["graph_roles"][MULTI]["reference_order"][0] = "missing"
-    _refuses(section, registry, MULTI, "reference_order")
+    registry, _ = corpus
+    _binding(registry, MULTI)["graph_roles"]["reference_order"][0] = "missing"
+    _refuses(registry, MULTI, "reference_order")
 
 
 def test_repeated_reference_order_input_is_refused(corpus):
-    section, registry, _ = corpus
-    section["graph_roles"][MULTI]["reference_order"].append("source_image")
-    _refuses(section, registry, MULTI, "reference_order")
+    registry, _ = corpus
+    _binding(registry, MULTI)["graph_roles"]["reference_order"].append("source_image")
+    _refuses(registry, MULTI, "reference_order")
 
 
-def test_repeating_a_mapped_role_is_refused(corpus):
-    section, registry, _ = corpus
-    section["graph_roles"][KREA]["batch_size"] = [{"node": "6", "input": "batch_size"}]
-    _refuses(section, registry, KREA, "batch_size")
+def test_an_unknown_role_is_refused(corpus):
+    registry, _ = corpus
+    _binding(registry, KREA)["graph_roles"]["surprise"] = {}
+    _refuses(registry, KREA, "graph_roles.surprise")
 
 
-def test_result_is_recursively_read_only_and_detached(corpus):
-    section, registry, _ = corpus
-    result = load(section, registry)
-    with pytest.raises(TypeError):
-        result[KREA] = {}
-    with pytest.raises(TypeError):
-        result[KREA]["background"]["slot"] = 999
-    with pytest.raises(TypeError):
-        result[MULTI]["reference_order"][0] = "missing"
-    section["graph_roles"][KREA]["background"]["processor"] = "changed"
-    assert result[KREA]["background"]["processor"] == "10"
+@pytest.mark.parametrize("spoil", [
+    lambda contract, binding, graph: 7,
+    lambda contract, binding, graph: ["11"],
+    lambda contract, binding, graph: {},
+    lambda contract, binding, graph: {node: 7 for node in graph},
+    lambda contract, binding, graph: {node: {**step, "inputs": 7} for node, step in graph.items() if node != "_meta"},
+    lambda contract, binding, graph: {node: {**step, "inputs": []} for node, step in graph.items() if node != "_meta"},
+    lambda contract, binding, graph: contract.update(inputs=7) or graph,
+    lambda contract, binding, graph: contract["inputs"].update(source_image=7) or graph,
+    lambda contract, binding, graph: contract.update(outputs=7) or graph,
+    lambda contract, binding, graph: binding.update(selectors=7) or graph,
+    lambda contract, binding, graph: binding.update(map=7) or graph,
+    lambda contract, binding, graph: binding["map"].update(source_image=[{"node": "1", "input": ["image"]}]) or graph,
+], ids=["graph is a number", "graph is a list", "graph is empty", "steps are numbers", "step inputs are a number",
+        "step inputs are a list", "inputs", "one input", "outputs", "selectors", "map", "a target's input"])
+@pytest.mark.parametrize("inline", [False, True], ids=["file", "inline"])
+def test_a_save_of_a_malformed_workflow_is_refused_with_errors_and_never_crashes(corpus, spoil, inline):
+    registry, root = corpus
+    contract = json.loads(json.dumps(next(r for r in registry.records() if r.id == MULTI).contract))
+    binding = contract["bindings"][BINDING]
+    graph = spoil(contract, binding, json.loads((root / binding["workflow"]).read_text()))
+    if inline:
+        binding["workflow"] = {"inline": graph}
+    errors = ErrorCollector()
+    binding_descriptors.collect_binding_errors(contract, errors, templates=None if inline else {BINDING: graph})
+    if not (inline and not isinstance(graph, dict)):  # an inline graph that is no object is the contract check's error
+        assert errors.errors
 
 
-def test_loading_does_not_need_or_mutate_graph_meta(corpus):
-    section, registry, root = corpus
-    before = copy.deepcopy(section)
+def test_the_check_does_not_need_the_graphs_meta_block(corpus):
+    registry, root = corpus
     for name in NAMES:
         path = root / f"workflows/images/{name}.json"
         graph = json.loads(path.read_text())
         graph.pop("_meta")
         path.write_text(json.dumps(graph))
-    assert len(load(section, registry)) == 3
-    assert section == before
-
-
-@pytest.mark.parametrize("level", ["table", "entry", "background"])
-def test_schema_closes_every_graph_roles_object(corpus, level):
-    section, _, _ = corpus
-    schema = json.loads((ROOT / "registry/defaults/images.schema.json").read_text())
-    validator = Draft202012Validator(schema)
-    assert not list(validator.iter_errors(section))
-    places = {
-        "table": section["graph_roles"],
-        "entry": section["graph_roles"][KREA],
-        "background": section["graph_roles"][KREA]["background"],
-    }
-    places[level]["unexpected"] = {}
-    assert list(validator.iter_errors(section))
+    image_graph_roles.check_registry(registry, BINDING)

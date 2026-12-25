@@ -41,7 +41,7 @@ from gateway.discovery import WorkflowRecord
 from gateway.image_extensions import WORKFLOW_EXTENSION_NAMESPACE
 from gateway import compatibility, domain_rows, media_job_intents, workflow_request_maps
 from gateway.manifests import media_bearing
-from gateway.workflow_identity import compatibility_name
+from gateway.workflow_identity import compatibility_name, declared_variant
 from gateway.video_limits import limits_for_workflow
 
 # Component names use only letters, digits and underscores: a dot in a name
@@ -455,12 +455,18 @@ def match_alias_target(
     for cand in list(candidates):
         if cand not in shorts and cand in (edit_of or {}):
             candidates.append((edit_of or {})[cand])
-        if cand.endswith("-edit"):
-            candidates.append(cand[: -len("-edit")])
     for cand in candidates:
         if cand in shorts:
             return cand
     return None
+
+
+def _edit_partners(by_short: Mapping[str, WorkflowRecord]) -> dict[str, str]:
+    """``{model name: short id of the workflow its edits run}``, by the choice the image routes make."""
+    offers = [({**record.contract, "id": short}, record.identity.trusted) for short, record in by_short.items()
+              if record.contract.get("edit_of")]
+    return {name: str(declared_variant(offers, "edit_of", name)["id"])
+            for contract, _shipped in offers for name in contract["edit_of"]}
 
 
 def aliases_by_workflow(
@@ -491,9 +497,7 @@ def aliases_by_workflow(
                                   if target == compatibility_name(record.contract)), None)
                     if named is not None:
                         hits.append(named)
-                    elif (hit := match_alias_target(target, intent, by_short, {
-                            name: short for short, record in by_short.items()
-                            for name in record.contract.get("edit_of") or ()})) is not None:
+                    elif (hit := match_alias_target(target, intent, by_short, _edit_partners(by_short))) is not None:
                         hits.append(by_short[hit])
             for record in hits:
                 names = out.setdefault(record.id, [])

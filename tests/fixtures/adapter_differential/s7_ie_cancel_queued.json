@@ -499,7 +499,7 @@
           "intent": "image.edit",
           "job_id": null,
           "latency_ms": "<duration>",
-          "manifest_hash": "a35f73f13a44a0794248cdba72d3c4bce8d0de0601d7e30547ffb1b451dfa1b2",
+          "manifest_hash": "023d2d9a8ee7f3de34893a2a7723172a58fb172c9654dd6918f72277efe98156",
           "manifest_id": "image.edit.qwen-image-2.1-edit",
           "manifest_version": "0.1.0",
           "metadata": {},

@@ -167,6 +167,21 @@ export const capabilityUiPresentation = {
     "embed": "embed",
     "embeddings": "embed",
     "workflow": "workflow",
-    "mesh": "mesh"
+    "mesh": "mesh",
+    "video": "workflow",
+    "music": "workflow",
+    "sfx": "workflow",
+    "sound_effects": "workflow",
+    "audio": "workflow"
+  },
+  "kind_capabilities": {
+    "sound_effects": [
+      "sfx"
+    ],
+    "audio": [
+      "music",
+      "sfx",
+      "audio"
+    ]
   }
 } as const;

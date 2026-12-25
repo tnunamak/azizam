@@ -13,7 +13,8 @@ stride_reasons:
 # The names a graph node may give its seed input, in the order they are tried.
 seed_fields: [noise_seed, seed, value]
 
-# Both create paths read these fields from the same current configuration rows.
+# How a create reads the limits of a row an owner wrote, and what a limit is when the row leaves it out. Which input takes
+# the size, the length or the picture is never in a row: the workflow's manifest says it.
 workflow_fact_source:
   section: videos
   table: workflows
@@ -29,10 +30,3 @@ workflow_fact_source:
       fps: {key: frame_rate, default: 25}
       step: {key: length_step, default: 8}
       offset: {key: length_offset, default: 1}
-  roles:
-    width: {keys: [width_node, size_node], index: 0, indexed_key: size_node, fields: [width, value]}
-    height: {keys: [height_node, size_node], index: 1, indexed_key: size_node, fields: [height, value]}
-    length: {keys: [length_nodes, length_node], fields: [length, value, frames_number]}
-    frame_rate: {keys: [frame_rate_nodes, frame_rate_node], fields: [frame_rate, value]}
-    image: {keys: [image_node], fields: [image]}
-    image_strength: {keys: [image_strength_node], fields: [value]}

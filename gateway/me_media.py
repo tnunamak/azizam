@@ -1723,6 +1723,15 @@ def _audited_deletions(
     return deleted
 
 
+def deleted_files(path: Path) -> dict[str, float]:
+    """When a person's deletion last removed each file from the Library, by the digest of the file."""
+    removed: dict[str, float] = {}
+    for asset_id, when in _audited_deletions(path, removed_only=True).items():
+        if digest := _digest_of(asset_id):
+            removed[digest] = max(when, removed.get(digest, when))
+    return removed
+
+
 def _removed_the_file(event: Mapping[str, Any]) -> bool:
     metadata = event.get("metadata")
     return isinstance(metadata, Mapping) and metadata.get("physical_removed") is True

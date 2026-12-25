@@ -510,6 +510,24 @@ def test_a_request_bound_before_a_reload_sees_the_old_snapshot_to_its_end():
     assert seen["first"] is old and seen["last"] is old, "runtime_for, not only bound_snapshot, answers the bound snapshot"
 
 
+def test_a_request_started_in_the_context_of_an_earlier_one_binds_the_newest_snapshot():
+    h = home()
+    old, new = h.snapshot({"v": "old"}), h.snapshot({"v": "new"})
+    h.publish(old)
+    seen: list[Any] = []
+
+    async def app(scope, receive, send):
+        if scope["path"] == "/first":
+            h.publish(new)
+            await asyncio.create_task(middleware({"type": "http", "path": "/next"}, None, None))
+        seen.append(config_runtime.runtime_for(h))
+
+    middleware = config_runtime.SnapshotMiddleware(app, current=lambda: config_runtime.runtime_for(h))
+    asyncio.run(middleware({"type": "http", "path": "/first"}, None, None))
+    assert seen[0] is new, "the next request"
+    assert seen[1] is old, "the first request keeps its own to its end"
+
+
 def test_a_non_http_scope_is_passed_through_unbound():
     called: list[Any] = []
 

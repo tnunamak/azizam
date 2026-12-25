@@ -446,7 +446,7 @@ class WorkflowOpenApiTests(unittest.TestCase):
 
     def test_alias_target_matching(self) -> None:
         self.assertEqual(match_alias_target("video-ltx-2.5-t2v", "video.generate", {"ltx-2.5-t2v"}), "ltx-2.5-t2v")
-        self.assertEqual(match_alias_target("qwen-image-2.1-edit", "image.edit", {"qwen-image-2.1"}), "qwen-image-2.1")
+        self.assertIsNone(match_alias_target("qwen-image-2.1-edit", "image.edit", {"qwen-image-2.1"}))
         self.assertIsNone(match_alias_target("nothing", "image.edit", {"a"}))
 
     def test_discovery_surfaces_point_at_the_catalog(self) -> None:
@@ -1311,7 +1311,7 @@ class ExecutionDataTests(unittest.TestCase):
              ["count", "size_body"]),
             ("image.edit", {}, ["count", "size_form"]),
             ("audio.generate", {}, []),
-            ("mesh.generate", {}, ["size_body"]),
+            ("mesh.generate", {}, []),
             ("video.generate", {}, ["duration", "size_body"]),
             # The route takes the clip length in seconds whether or not the manifest has a frame-count `length`.
             ("video.generate", {"length": {}}, ["duration", "size_body"]),

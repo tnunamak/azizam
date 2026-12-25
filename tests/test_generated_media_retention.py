@@ -10,7 +10,8 @@ from pathlib import Path
 import pytest
 import yaml
 
-from gateway import generated_media_retention as retention, private_io
+from gateway import generated_media_retention as retention, media_metadata, private_io
+from tests.test_adapter_differential import _png
 
 
 def _staging_name(char):
@@ -211,6 +212,18 @@ def test_only_the_exact_shipped_graph_adapter_owns_local_layout():
     assert not node_graph.owns_shipped_output_layout(SimpleNamespace())
 
 
+PICTURE = _png()
+
+
+def _held(tmp_path):
+    """The Library's file of PICTURE, by digest, as the sweep asks for it."""
+    clean = media_metadata.strip_metadata(PICTURE, ".png")
+    digest = hashlib.sha256(clean).hexdigest()
+    file = tmp_path / f"{digest}.png"
+    file.write_bytes(clean)
+    return {digest: file}.get
+
+
 def _scratch(tmp_path):
     graph = {"8": {"class_type": "SaveAudio", "inputs": {"filename_prefix": "test"}}}
     binding = {"selectors": {"clip": {"node": "8", "from": "output_dir"}}}
@@ -222,9 +235,10 @@ def _scratch(tmp_path):
 def test_spill_sweep_ages_out_only_reserved_unlocked_abandoned_outputs(tmp_path):
     now = 20 * 86400
     entries = [_scratch(tmp_path) for _ in range(5)]
-    names = [folder / "output_00001_.flac" for _, folder in entries]
+    names = [folder / "output_00001_.png" for _, folder in entries]
+    library = _held(tmp_path)
     for (spill, folder), output in zip(entries, names):
-        output.write_bytes(b"scratch")
+        output.write_bytes(PICTURE)
         if output != names[2]:
             spill.close()
         os.utime(folder / ".azizam-owner", (0, 0))
@@ -241,10 +255,10 @@ def test_spill_sweep_ages_out_only_reserved_unlocked_abandoned_outputs(tmp_path)
 
     sweep = retention.OutputSpillSweep()
     try:
-        assert sweep.prune(tmp_path, now=now, max_remove=1) == 1
-        assert sweep.prune(tmp_path, now=now, max_remove=1) == 1
+        assert sweep.prune(tmp_path, library=library, now=now, max_remove=1) == 1
+        assert sweep.prune(tmp_path, library=library, now=now, max_remove=1) == 1
         # Complete the pass and verify recent, locked and unclassified files remain.
-        assert sweep.prune(tmp_path, now=now) == 0
+        assert sweep.prune(tmp_path, library=library, now=now) == 0
         assert not names[0].exists() and not names[1].exists()
         assert names[2].exists() and names[3].exists() and names[4].is_symlink()
         assert unrelated.read_bytes() == b"unmarked"
@@ -272,13 +286,14 @@ def test_spill_sweep_resumes_a_small_scan_budget(tmp_path):
     for spill, folder in [(a, first), (b, second)]:
         spill.close()
         os.utime(folder / ".azizam-owner", (0, 0))
-        out = folder / "output_00001_.flac"
-        out.touch()
+        out = folder / "output_00001_.png"
+        out.write_bytes(PICTURE)
         os.utime(out, (0, 0))
+    library = _held(tmp_path)
     sweep = retention.OutputSpillSweep()
-    assert sweep.prune(tmp_path, now=20 * 86400, max_scan=1) == 1
-    assert sweep.prune(tmp_path, now=20 * 86400, max_scan=1) == 1
-    assert sweep.prune(tmp_path, now=20 * 86400, max_scan=1) == 0
+    assert sweep.prune(tmp_path, library=library, now=20 * 86400, max_scan=1) == 1
+    assert sweep.prune(tmp_path, library=library, now=20 * 86400, max_scan=1) == 1
+    assert sweep.prune(tmp_path, library=library, now=20 * 86400, max_scan=1) == 0
 
 
 def test_copied_output_cleanup_only_with_exact_durable_copy_and_returned_descriptor(tmp_path):

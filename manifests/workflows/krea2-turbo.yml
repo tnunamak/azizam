@@ -106,6 +106,8 @@ bindings:
     workflow: workflows/images/krea2-turbo.json
     selectors:
       image: {node: '9', key: images, from: output_dir, decode: none, take: all}
+    graph_roles:
+      background: {input: images, output: image, processor: "10", slot: 0}
     adapter_architecture: krea2
     adapter_lora_folder: loras
     map:

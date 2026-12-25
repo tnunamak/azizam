@@ -2373,7 +2373,9 @@ class TestGatewayCapabilitiesProviderUsesLocalBuilder(unittest.TestCase):
 
         def fake_build(cfg, **kwargs):
             sentinel.append(True)
-            self.assertIs(cfg, proxy.config)
+            videos = {key: value for key, value in cfg["videos"].items() if key != "workflows"}
+            self.assertEqual({**cfg, "videos": videos}, proxy.config)       # and the workflows the manifests declare:
+            self.assertIn("video-ltx-2.5-t2v", cfg["videos"]["workflows"])
             self.assertIn("enabled_flags", kwargs)
             return []
 

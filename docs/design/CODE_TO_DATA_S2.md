@@ -224,7 +224,8 @@ Every step is additive and keeps the current route path as the default. Each ste
   the envelope stays best effort.
 - A job pinned before S2.2 (a contract without `schema_version`, `id` and `intent`) fails `definition_unavailable`.
   There is no reader for the old shape: the product is unreleased.
-- The deployment limits (`audio.workflows.<name>`) are not pinned. They narrow the pinned contract at run time.
+- An owner's own limits (`audio.workflows.<name>`) are not pinned. They replace those of the pinned contract at run time.
+  The release ships no such row: the lengths and the output level of a workflow are in its manifest, and are pinned with it.
 - The synchronous `/v1/audio/generate` route has no job, so it still reads the live files.
 - The pinned contract now carries the manifest header (`schema_version`, `id`, `intent`) next to the inputs and outputs,
   because the compile validates it. The job goldens moved only by that blob.

@@ -1,0 +1,188 @@
+# The video rows registry/defaults/videos.yml shipped at cc607f3d5, before each workflow's manifest became their one home.
+# Frozen: the old handler (tests/support/video_main_oracle.py) reads them. Not a place to add a workflow.
+workflows:
+  video-ltx-2.5-t2v:
+    file: workflows/videos/video-ltx-2.5-t2v.json
+    node_roles:
+      prompt_node: "5"
+      negative_prompt_node: "6"
+      size_node: ["20", "21"]
+      length_nodes: ["22"]
+      frame_rate_nodes: ["23"]
+      seed_nodes: ["30", "31"]
+      save_node: "60"
+    i2v_workflow: video-ltx-2.5-i2v
+    chain_workflow: video-ltx-2.5-long
+    min_seconds: 1
+    max_seconds: 10
+    max_size: 1280x704
+    default_size: 960x512
+    size_multiple: 64
+    frame_rate: 24
+  video-ltx-2.5-i2v:
+    file: workflows/videos/video-ltx-2.5-i2v.json
+    node_roles:
+      prompt_node: "5"
+      negative_prompt_node: "6"
+      size_node: ["20", "21"]
+      length_nodes: ["22"]
+      frame_rate_nodes: ["23"]
+      seed_nodes: ["30", "31"]
+      save_node: "60"
+      image_node: "70"
+      image_strength_node: "79"
+      image_strength_default: 0.7
+    chain_workflow: video-ltx-2.5-long
+    requires_input_reference: true
+    min_seconds: 1
+    max_seconds: 10
+    max_size: 1280x704
+    default_size: 960x512
+    size_multiple: 64
+    frame_rate: 24
+  video-minimax-h3-t2v:
+    file: workflows/videos/video-minimax-h3-t2v.json
+    node_roles:
+      prompt_node: "9"
+      size_node: ["6", "7"]
+      length_nodes: ["8"]
+      frame_rate_nodes: ["17"]
+      seed_nodes: ["10"]
+      save_node: "18"
+      steps_node: "12"
+      prompt_field: "prompt"
+    i2v_workflow: video-minimax-h3-i2v
+    chain_workflow: video-minimax-h3-long
+    min_seconds: 2
+    max_seconds: 10
+    max_size: 1344x768
+    default_size: 960x544
+    frame_rate: 24
+    length_step: 17
+    length_offset: 5
+  video-minimax-h3-i2v:
+    file: workflows/videos/video-minimax-h3-i2v.json
+    node_roles:
+      prompt_node: "9"
+      size_node: ["6", "7"]
+      length_nodes: ["8"]
+      frame_rate_nodes: ["17"]
+      seed_nodes: ["10"]
+      save_node: "18"
+      steps_node: "12"
+      image_node: "20"
+      prompt_field: "prompt"
+    chain_workflow: video-minimax-h3-long
+    requires_input_reference: true
+    min_seconds: 2
+    max_seconds: 10
+    max_size: 1344x768
+    default_size: 960x544
+    frame_rate: 24
+    length_step: 17
+    length_offset: 5
+  video-ltx-2.5-keyframes:
+    file: workflows/videos/video-ltx-2.5-keyframes.json
+    node_roles:
+      prompt_node: "5"
+      negative_prompt_node: "6"
+      size_node: ["20", "21"]
+      length_nodes: ["22"]
+      frame_rate_nodes: ["23"]
+      seed_nodes: ["30", "31"]
+      save_node: "60"
+      image_node: "70"
+      image_strength_node: "79"
+      image_strength_default: 0.7
+    requires_input_reference: true
+    requires_extensions: true
+    min_seconds: 1
+    max_seconds: 10
+    max_size: 1280x704
+    default_size: 960x512
+    size_multiple: 64
+    frame_rate: 24
+  video-ltx-2.5-keyframes-mid:
+    file: workflows/videos/video-ltx-2.5-keyframes-mid.json
+    node_roles:
+      prompt_node: "5"
+      negative_prompt_node: "6"
+      size_node: ["20", "21"]
+      length_nodes: ["22"]
+      frame_rate_nodes: ["23"]
+      seed_nodes: ["30", "31"]
+      save_node: "60"
+      image_node: "70"
+      image_strength_node: "79"
+      image_strength_default: 0.7
+      mid_frame_index_node: "126"
+      mid_frame_strength_node: "125"
+      mid_frame_node: "120"
+    requires_input_reference: true
+    requires_extensions: true
+    min_seconds: 1
+    max_seconds: 10
+    max_size: 1280x704
+    default_size: 960x512
+    size_multiple: 64
+    frame_rate: 24
+  video-minimax-h3-keyframes:
+    file: workflows/videos/video-minimax-h3-keyframes.json
+    node_roles:
+      prompt_node: "9"
+      size_node: ["6", "7"]
+      length_nodes: ["8"]
+      frame_rate_nodes: ["17"]
+      seed_nodes: ["10"]
+      save_node: "18"
+      steps_node: "12"
+      image_node: "20"
+      prompt_field: "prompt"
+    requires_input_reference: true
+    requires_extensions: true
+    min_seconds: 2
+    max_seconds: 10
+    max_size: 1344x768
+    default_size: 960x544
+    frame_rate: 24
+    length_step: 17
+    length_offset: 5
+  video-minimax-h3-keyframes-mid:
+    file: workflows/videos/video-minimax-h3-keyframes-mid.json
+    node_roles:
+      prompt_node: "9"
+      size_node: ["6", "7"]
+      length_nodes: ["8"]
+      frame_rate_nodes: ["17"]
+      seed_nodes: ["10"]
+      save_node: "18"
+      steps_node: "12"
+      image_node: "20"
+      prompt_field: "prompt"
+    requires_input_reference: true
+    requires_extensions: true
+    min_seconds: 2
+    max_seconds: 10
+    max_size: 1344x768
+    default_size: 960x544
+    frame_rate: 24
+    length_step: 17
+    length_offset: 5
+  video-ltx-2.5-long:
+    builder: ltx25_chain
+    file: workflows/videos/video-ltx-2.5-long.json
+    min_seconds: 1
+    max_seconds: 40
+    max_size: 1280x720
+    default_size: 960x512
+    frame_rate: 24
+  video-minimax-h3-long:
+    builder: h3_chain
+    file: workflows/videos/video-minimax-h3-long.json
+    chain_segment_seconds: 10
+    min_seconds: 2
+    max_seconds: 40
+    max_size: 1344x768
+    default_size: 960x544
+    size_multiple: 32
+    frame_rate: 24

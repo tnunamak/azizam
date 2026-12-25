@@ -308,7 +308,11 @@ def test_a_picture_is_written_to_the_scratch_folder_which_is_emptied_after_its_g
         rig.__exit__(None, None, None)
     engine_copy = root / folder / "output_00001_.png"
     engine_copy.write_bytes(_png())
-    assert retention.OutputSpillSweep().prune(root, now=now + 6 * 86400) == 0
+
+    def library(digest):
+        return next((file for file in tmp_path.rglob(f"{digest}.*") if not file.name.endswith(".meta.json")), None)
+
+    assert retention.OutputSpillSweep().prune(root, library=library, now=now + 6 * 86400) == 0
     assert engine_copy.exists()
-    assert retention.OutputSpillSweep().prune(root, now=now + 8 * 86400) == 1
+    assert retention.OutputSpillSweep().prune(root, library=library, now=now + 8 * 86400) == 1
     assert not engine_copy.exists() and by_hand.exists(), "a file made by hand is never touched"

@@ -6775,7 +6775,18 @@
             "standalone": false
           }
         ],
+        "kind_capabilities": {
+          "audio": [
+            "music",
+            "sfx",
+            "audio"
+          ],
+          "sound_effects": [
+            "sfx"
+          ]
+        },
         "query_tabs": {
+          "audio": "workflow",
           "chat": "chat",
           "decide": "decide",
           "decision": "decide",
@@ -6784,11 +6795,15 @@
           "image": "image",
           "images": "image",
           "mesh": "mesh",
+          "music": "workflow",
+          "sfx": "workflow",
+          "sound_effects": "workflow",
           "speech": "speech",
           "stt": "transcribe",
           "transcribe": "transcribe",
           "transcription": "transcribe",
           "tts": "speech",
+          "video": "workflow",
           "voice": "speech",
           "workflow": "workflow"
         },

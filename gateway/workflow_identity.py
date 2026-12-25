@@ -26,7 +26,7 @@ def matches_name(contract: Mapping[str, Any], name: str) -> bool:
     return name in (contract.get("id"), compatibility_name(contract), *(contract.get("aliases") or ()))
 
 
-def _binding_stems(manifest: Mapping[str, Any]) -> set[str]:
+def binding_stems(manifest: Mapping[str, Any]) -> set[str]:
     bindings = manifest.get("bindings")
     if not isinstance(bindings, Mapping):
         return set()
@@ -36,6 +36,12 @@ def _binding_stems(manifest: Mapping[str, Any]) -> set[str]:
         if isinstance(artifact, str) and artifact:
             stems.add(PurePosixPath(artifact).stem)
     return stems
+
+
+def public_names(contract: Mapping[str, Any]) -> set[str]:
+    """The names that are the workflow's own, its full id aside: its short id, its public name and its aliases."""
+    short = str(contract.get("id") or "").removeprefix(f"{contract.get('intent')}.")
+    return {short, compatibility_name(contract), *(contract.get("aliases") or ())} - {""}
 
 
 def find_workflow_record(records: Iterable[Any], intent: str, name: str) -> Any:
@@ -56,7 +62,7 @@ def find_workflow_record(records: Iterable[Any], intent: str, name: str) -> Any:
             return record
         if name == manifest.get("compatibility_name") or name in (manifest.get("aliases") or ()):
             declared.append(record)
-        if name in _binding_stems(manifest):
+        if name in binding_stems(manifest):
             by_stem.append(record)
         if manifest.get("id") == f"{intent}.{name}":
             by_id = record
@@ -73,12 +79,14 @@ def find_workflow_record(records: Iterable[Any], intent: str, name: str) -> Any:
     return by_stem[0] if by_stem else by_id
 
 
-def declared_variant(contracts: Iterable[Mapping[str, Any]], field: str, name: str) -> Mapping[str, Any] | None:
+def declared_variant(offers: Iterable[tuple[Mapping[str, Any], bool]], field: str, name: str) -> Mapping[str, Any] | None:
     """The contract that declares itself the ``field`` (``edit_of``, ``inpaint_of``) workflow of ``name``, or None.
-    Among several, the one the name rule would have picked wins, else the first by id."""
-    suffix = "-edit" if field == "edit_of" else "-inpaint"
-    found = sorted((c for c in contracts if name in (c.get(field) or ())), key=lambda c: str(c.get("id")))
-    return next((c for c in found if compatibility_name(c) == f"{name}{suffix}"), found[0] if found else None)
+
+    Each offer is a contract and whether the release ships it (the ``trusted`` of the record's provenance, never read from
+    the contract). Among several, one the owner added goes before a shipped one, then the first by id."""
+    found = min(((shipped, str(contract.get("id")), contract) for contract, shipped in offers
+                 if name in (contract.get(field) or ())), key=lambda offer: offer[:2], default=None)
+    return found[2] if found is not None else None
 
 
 def other_intent_owns_stem(records: Iterable[Any], intent: str, name: str) -> bool:
@@ -89,6 +97,6 @@ def other_intent_owns_stem(records: Iterable[Any], intent: str, name: str) -> bo
     """
     return any(
         record.manifest.get("intent") != intent
-        and (matches_name(record.manifest, name) or name in _binding_stems(record.manifest))
+        and (matches_name(record.manifest, name) or name in binding_stems(record.manifest))
         for record in records
     )

@@ -3,6 +3,7 @@ min_gateway_version: "0.1"
 version: "0.1.0"
 id: image.edit.qwen-image-2.1-edit
 intent: image.edit
+edit_of: [qwen-image-2.1]
 capability: image
 annotations:
   azizam.dev/status-capabilities:
@@ -111,6 +112,9 @@ bindings:
     workflow: workflows/images/qwen-image-2.1-edit.json
     selectors:
       image: {node: '10', key: images, from: output_dir, decode: none, take: all}
+    graph_roles:
+      reference_order: [source_image]
+      background: {input: images, output: image, processor: "11", slot: 0}
     adapter_architecture: qwen_image_2
     adapter_lora_folder: loras
     map:

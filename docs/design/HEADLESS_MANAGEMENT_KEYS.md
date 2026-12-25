@@ -35,7 +35,7 @@ scope.
 A **management key** is a control-plane key that acts as the person who made it.
 
 - It is a `credentials` row with `subject_kind = "user"`, `subject_id` = the person, and
-  `scopes_json` = `["manage"]` or `["read"]`. The storage already allows this subject kind for
+  `scopes_json` = `["manage"]`, `["read"]` or `["apps"]` (a setup key, below). The storage already allows this subject kind for
   control-plane keys (`admin_store.create_credential_hash`, subject invariants).
 - `AdminAuthenticator` already turns such a row into `AdminContext(actor_kind="user",
   actor_id=<person>, roles=<the person's live roles>, auth_method="bearer")`. Every permission check in
@@ -60,8 +60,9 @@ over every App.
 2. **Always for yourself.** The mint route takes no person id. The key's subject is the signed-in
    person.
 3. **Two access levels.** `manage`: every operation the person can do in the dashboard. `read`: only
-   `GET`/`HEAD`; any other method gets `403 read_only_key`, checked once in the authenticator, not per
-   route. Per-area scopes (Stripe/OpenRouter "custom") are deferred until someone needs one.
+   `GET`/`HEAD`; any other method gets `403 read_only_key`. Both planes ask one function,
+   `gateway/management_keys.py::authorize`, before any handler runs; no route checks the level itself.
+   A third level, `apps`, came later: see "Setup keys".
 4. **Expiry is required and fixed.** Default 90 days, maximum 366, chosen at creation (GitHub's org
    maximum). Rotation is "make a new key, revoke the old one".
 5. **Control plane only.** The data plane (`/v1/...`) accepts App keys only, as today. A management key
@@ -74,6 +75,44 @@ over every App.
    "Ada · key build-agent" and the metadata carries the credential id, so Activity → Changes shows
    which key acted.
 8. **Shown once.** The secret is in the create response only, like every Azizam key.
+
+## Setup keys
+
+Status: built, 2026-12-24. An agent that sets up a new App needed a `manage` key of the owner, which is power
+over everything. A **setup key** (`scopes_json = ["apps"]`) can make service Apps and access plans for them, and
+manage only what it made. The calls and refusals are in `docs/ops/HEADLESS_ACCESS.md`.
+
+- **Refused by default.** `SETUP_KEY_ROUTES` in `gateway/management_keys.py` lists the 13 routes it may call, by
+  method and route template. Any other route, on either plane, answers `403 setup_key_only`. A test calls every
+  route of the running gateway with such a key, so a route added later is refused until someone lists it.
+- **What it made is a record.** `setup_key_objects(object_id, credential_id)` holds each App and plan the key
+  made. Nothing else recorded it: an App names only its accountable person, and the audit log is history, not
+  authority. `authorize` checks each id in the address against the record, and answers a thing the key did not
+  make as it answers a thing that does not exist.
+- **The owner's, on every call.** `authorize` first asks whether the key is live and its person is still the owner.
+  If not, reads and writes alike answer `401 management_key_ended`.
+- **Checked again in the write.** Each writer takes `key=` and asks the same in its own transaction, and that the
+  object is still the key's (`management_keys.require_*`).
+- **Never wider than its person.** A plan is refused if it allows anything the person's own plan does not. A
+  request is held to both plans anyway (`policy.EffectiveAccess`); refusing the plan also stops it from starting
+  to work on the day the person's plan grows. Direct engine access is always refused.
+- **A person has the last word.** Any change to an App or plan drops its row in `setup_key_objects`. Database
+  triggers do that (`setup_key_*`), so it holds for every writer; only the key's own change writes the row again, in
+  the same transaction. An App is in reach only while its plan is too. So after a person moves or changes the App, or
+  widens its plan, or lets the App name people, the key adds no App key and no trusted address there: those give what
+  the plan gives. A plan that a person, an invitation, a setting or another App uses cannot be changed by the key.
+- **An App in reach, with all its keys.** The key can revoke any App key and remove any trusted address of an App in
+  its reach, also one that the owner added by hand. The record names Apps, not their keys.
+- **Scopes in the request give nothing.** An App key made with `scopes` such as `manage` stays an App key: both
+  planes accept a management key only when it belongs to a person (`subject_kind`), before they read its scopes.
+- **The owner only.** Making an access plan is the owner's, so for anyone else this key could do nothing.
+- **No exception for automation keys.** They belong to no person, so they still add no App key.
+
+Known limits. A new setup key does not take over the Apps of an old one. An App key belongs to its App, so App keys
+and trusted addresses that the App already has follow a plan that a person widens, also those the setup key made. A
+key cannot revoke App keys of an App that left it; the owner does. The key learns that an address or a plan name is
+taken, and which fields of its person's plan are narrower than what it asked for. It can make any number of Apps; the
+person's spending limits cover them all together. It must be told the model's name.
 
 ## Slices
 
@@ -113,4 +152,4 @@ failing sequence through HTTP, so the claim is proven on the real routes, not by
 
 - Should existing service-account admin keys keep the power to make admin keys? (Rule 1 leaves them
   as they are.)
-- Per-area scopes: only when a real caller needs less than `manage` and more than `read`.
+- More per-area scopes: only when a real caller needs one. The first was the setup key.

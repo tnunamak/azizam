@@ -687,6 +687,12 @@
         },
         "annotations": {
           "$ref": "#/$defs/annotations"
+        },
+        "peak_db": {
+          "description": "Peak level, in dB, the gateway brings each file of this output to before it is delivered. For a model that plays quietly. A file without a level to change is delivered as it is.",
+          "type": "number",
+          "minimum": -60,
+          "maximum": 0
         }
       },
       "if": {

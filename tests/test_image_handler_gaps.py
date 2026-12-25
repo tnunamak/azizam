@@ -516,15 +516,16 @@ def test_graph_failure_response_maps_transport_failures_and_httpx_errors(monkeyp
     from gateway.engine_protocol.errors import TransportFailure
 
     set_derived(monkeypatch, "GRAPH_HOST", "http://graph.test:1")
-    for error, status, message in (
-        (TransportFailure("timeout", "read"), 504, "ComfyUI request timeout"),
-        (httpx.ReadTimeout("read"), 504, "ComfyUI request timeout"),
-        (TransportFailure("unreachable", "refused"), 502, "ComfyUI unavailable at http://graph.test:1"),
-        (httpx.ConnectError("refused"), 502, "ComfyUI unavailable at http://graph.test:1"),
+    down = {"code": "engine_unavailable"}  # the code a job on an engine that is down fails with
+    for error, status, message, code in (
+        (TransportFailure("timeout", "read"), 504, "ComfyUI request timeout", {}),
+        (httpx.ReadTimeout("read"), 504, "ComfyUI request timeout", {}),
+        (TransportFailure("unreachable", "refused"), 502, "ComfyUI unavailable at http://graph.test:1", down),
+        (httpx.ConnectError("refused"), 502, "ComfyUI unavailable at http://graph.test:1", down),
     ):
         response = proxy._graph_failure_response(error, proxy._GRAPH_CAPABILITY)
         assert (response.status_code, response.media_type, response.body) == (
-            status, "application/json", json.dumps({"error": {"message": message, "type": "api_error"}}).encode())
+            status, "application/json", json.dumps({"error": {"message": message, "type": "api_error", **code}}).encode())
     for other in (TransportFailure("aborted", "dropped"), httpx.RemoteProtocolError("dropped"), ValueError("x")):
         assert proxy._graph_failure_response(other, proxy._GRAPH_CAPABILITY) is None
 

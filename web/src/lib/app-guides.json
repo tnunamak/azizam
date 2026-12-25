@@ -37,7 +37,8 @@
         "steps": [
           "An admin adds an MCP (Streamable HTTP) tool server with the server address.",
           "Choose OAuth 2.1 (dynamic registration) so each person signs in, or Bearer with a key.",
-          "Do not choose the OAuth or Session modes: they send Open WebUI's own sign-in, which this server refuses."
+          "Do not choose the OAuth or Session modes: they send Open WebUI's own sign-in, which this server refuses.",
+          "To stop repeats of a failing picture or video in one answer, put {\"X-OpenWebUI-Message-Id\": \"{{MESSAGE_ID}}\"} in the Headers field of this connection."
         ],
         "docs": "https://docs.openwebui.com/features/extensibility/mcp/"
       }
