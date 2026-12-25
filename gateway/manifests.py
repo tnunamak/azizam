@@ -769,12 +769,12 @@ DEPLOYMENT_INPUT_KEYS = ("default", "minimum", "maximum")
 
 
 def apply_deployment_inputs(manifest: dict[str, Any], narrowing: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
-    """The manifest with a deployment's narrowing applied to its declared numeric inputs: one effective input spec.
+    """The manifest with a deployment's limits applied to its declared numeric inputs: one effective input spec.
 
-    ``narrowing`` maps an input name to any of ``default``, ``minimum`` and ``maximum``. A deployment may only tighten the
-    manifest's bounds: a minimum below the manifest's, or a maximum above it, is refused. The default must lie inside the
-    resulting bounds. Everything is checked here, at load, so a bad deployment never reaches a request. Returns a new
-    manifest; the argument is not modified.
+    ``narrowing`` maps an input name to any of ``default``, ``minimum`` and ``maximum``. The deployment's value replaces the
+    manifest's, tighter or wider: the manifest holds what the release offers, and an owner may choose otherwise. The bounds
+    must not be empty and the default must lie inside them. Everything is checked here, at load, so a bad deployment never
+    reaches a request. Returns a new manifest; the argument is not modified.
     """
     validate_manifest(manifest)
     inputs = copy.deepcopy(manifest["inputs"])
@@ -810,18 +810,7 @@ def _narrow_input(name: str, limits: Mapping[str, Any], inputs: dict[str, Any], 
         if isinstance(value, bool) or not isinstance(value, (int, float)) or (isinstance(value, float) and not math.isfinite(value)):
             errors.add(at + (key,), "number_not_finite", f"deployment value {key} for input {name} must be a finite number")
             return
-    if "minimum" in limits:
-        if "minimum" in spec and limits["minimum"] < spec["minimum"]:
-            errors.add(at + ("minimum",), "bound_widened", f"deployment minimum for {name} is below the manifest's {spec['minimum']}")
-            return
-        spec["minimum"] = limits["minimum"]
-    if "maximum" in limits:
-        if "maximum" in spec and limits["maximum"] > spec["maximum"]:
-            errors.add(at + ("maximum",), "bound_widened", f"deployment maximum for {name} is above the manifest's {spec['maximum']}")
-            return
-        spec["maximum"] = limits["maximum"]
-    if "default" in limits:
-        spec["default"] = limits["default"]
+    spec.update(limits)
     if "minimum" in spec and "maximum" in spec and spec["minimum"] > spec["maximum"]:
         errors.add(at, "bounds_empty", f"effective bounds for {name} are empty: {spec['minimum']} > {spec['maximum']}")
         return

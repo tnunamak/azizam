@@ -2683,9 +2683,9 @@
             "description": "Make a song with vocals from musical styles and lyrics.",
             "properties": {
               "duration": {
-                "default": 180,
+                "default": 120,
                 "description": "Length in seconds. The model can stop early on long prompts.",
-                "maximum": 360,
+                "maximum": 240,
                 "minimum": 10,
                 "type": "number"
               },

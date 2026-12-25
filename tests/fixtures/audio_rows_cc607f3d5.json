@@ -1,0 +1,8113 @@
+{
+ "/gateway/v1/media/jobs": {
+  "[\"\", {}]": {
+   "graphs": [
+    {
+     "1": {
+      "class_type": "CheckpointLoaderSimple",
+      "inputs": {
+       "ckpt_name": "ace_music_v1_flash_int8_convrot.safetensors"
+      }
+     },
+     "2": {
+      "class_type": "TextEncodeAceMusicFlash",
+      "inputs": {
+       "abc": [
+        "8",
+        0
+       ],
+       "abc_penalty_window": 100,
+       "abc_repetition_penalty": 1.005,
+       "abc_temperature": 0.7,
+       "abc_top_k": 30,
+       "abc_top_p": 0.9,
+       "caption": "a door creaks",
+       "clip": [
+        "1",
+        1
+       ],
+       "duration": 60.0,
+       "loop_depth": 2,
+       "lyrics": "[instrumental]",
+       "music_penalty_window": 50,
+       "music_repetition_penalty": 1.2,
+       "music_temperature": 1.0,
+       "music_top_k": 100,
+       "music_top_p": 0.95,
+       "plan_mode": "use supplied plan",
+       "plan_mode.plan": [
+        "8",
+        1
+       ],
+       "seed": 4242,
+       "use_abc": false
+      }
+     },
+     "3": {
+      "class_type": "EmptyAceMusicFlashLatentAudio",
+      "inputs": {
+       "batch_size": 1,
+       "seconds": [
+        "2",
+        1
+       ]
+      }
+     },
+     "4": {
+      "class_type": "ConditioningZeroOut",
+      "inputs": {
+       "conditioning": [
+        "2",
+        0
+       ]
+      }
+     },
+     "5": {
+      "class_type": "KSampler",
+      "inputs": {
+       "cfg": 1.0,
+       "denoise": 1.0,
+       "latent_image": [
+        "3",
+        0
+       ],
+       "model": [
+        "1",
+        0
+       ],
+       "negative": [
+        "4",
+        0
+       ],
+       "positive": [
+        "2",
+        0
+       ],
+       "sampler_name": "ab3",
+       "scheduler": "simple",
+       "seed": 4242,
+       "steps": 15
+      }
+     },
+     "6": {
+      "class_type": "VAEDecodeAudio",
+      "inputs": {
+       "samples": [
+        "5",
+        0
+       ],
+       "vae": [
+        "1",
+        2
+       ]
+      }
+     },
+     "7": {
+      "class_type": "SaveAudioAdvanced",
+      "inputs": {
+       "audio": [
+        "6",
+        0
+       ],
+       "filename_prefix": "audio/ace-music-v1-flash",
+       "format": "flac"
+      }
+     },
+     "8": {
+      "class_type": "AceMusicFlashGenerateABC",
+      "inputs": {
+       "abc_penalty_window": 100,
+       "abc_repetition_penalty": 1.005,
+       "abc_temperature": 0.7,
+       "abc_top_k": 30,
+       "abc_top_p": 0.9,
+       "caption": "a door creaks",
+       "clip": [
+        "1",
+        1
+       ],
+       "duration": 60.0,
+       "loop_depth": 2,
+       "lyrics": "[instrumental]",
+       "max_abc_tokens": 8192,
+       "plan_mode": "generate",
+       "plan_mode.plan_penalty_window": 0,
+       "plan_mode.plan_repetition_penalty": 1.0,
+       "plan_mode.plan_temperature": 1.0,
+       "plan_mode.plan_top_k": 30,
+       "plan_mode.plan_top_p": 0.9,
+       "seed": 4242
+      }
+     }
+    }
+   ],
+   "levels": [],
+   "reply": {
+    "error": null,
+    "status": "succeeded",
+    "workflow": "audio.generate.ace-music-v1-flash"
+   },
+   "status": 202
+  },
+  "[\"ACE-Flash\", {}]": {
+   "graphs": [
+    {
+     "1": {
+      "class_type": "CheckpointLoaderSimple",
+      "inputs": {
+       "ckpt_name": "ace_music_v1_flash_int8_convrot.safetensors"
+      }
+     },
+     "2": {
+      "class_type": "TextEncodeAceMusicFlash",
+      "inputs": {
+       "abc": [
+        "8",
+        0
+       ],
+       "abc_penalty_window": 100,
+       "abc_repetition_penalty": 1.005,
+       "abc_temperature": 0.7,
+       "abc_top_k": 30,
+       "abc_top_p": 0.9,
+       "caption": "a door creaks",
+       "clip": [
+        "1",
+        1
+       ],
+       "duration": 60.0,
+       "loop_depth": 2,
+       "lyrics": "[instrumental]",
+       "music_penalty_window": 50,
+       "music_repetition_penalty": 1.2,
+       "music_temperature": 1.0,
+       "music_top_k": 100,
+       "music_top_p": 0.95,
+       "plan_mode": "use supplied plan",
+       "plan_mode.plan": [
+        "8",
+        1
+       ],
+       "seed": 4242,
+       "use_abc": false
+      }
+     },
+     "3": {
+      "class_type": "EmptyAceMusicFlashLatentAudio",
+      "inputs": {
+       "batch_size": 1,
+       "seconds": [
+        "2",
+        1
+       ]
+      }
+     },
+     "4": {
+      "class_type": "ConditioningZeroOut",
+      "inputs": {
+       "conditioning": [
+        "2",
+        0
+       ]
+      }
+     },
+     "5": {
+      "class_type": "KSampler",
+      "inputs": {
+       "cfg": 1.0,
+       "denoise": 1.0,
+       "latent_image": [
+        "3",
+        0
+       ],
+       "model": [
+        "1",
+        0
+       ],
+       "negative": [
+        "4",
+        0
+       ],
+       "positive": [
+        "2",
+        0
+       ],
+       "sampler_name": "ab3",
+       "scheduler": "simple",
+       "seed": 4242,
+       "steps": 15
+      }
+     },
+     "6": {
+      "class_type": "VAEDecodeAudio",
+      "inputs": {
+       "samples": [
+        "5",
+        0
+       ],
+       "vae": [
+        "1",
+        2
+       ]
+      }
+     },
+     "7": {
+      "class_type": "SaveAudioAdvanced",
+      "inputs": {
+       "audio": [
+        "6",
+        0
+       ],
+       "filename_prefix": "audio/ace-music-v1-flash",
+       "format": "flac"
+      }
+     },
+     "8": {
+      "class_type": "AceMusicFlashGenerateABC",
+      "inputs": {
+       "abc_penalty_window": 100,
+       "abc_repetition_penalty": 1.005,
+       "abc_temperature": 0.7,
+       "abc_top_k": 30,
+       "abc_top_p": 0.9,
+       "caption": "a door creaks",
+       "clip": [
+        "1",
+        1
+       ],
+       "duration": 60.0,
+       "loop_depth": 2,
+       "lyrics": "[instrumental]",
+       "max_abc_tokens": 8192,
+       "plan_mode": "generate",
+       "plan_mode.plan_penalty_window": 0,
+       "plan_mode.plan_repetition_penalty": 1.0,
+       "plan_mode.plan_temperature": 1.0,
+       "plan_mode.plan_top_k": 30,
+       "plan_mode.plan_top_p": 0.9,
+       "seed": 4242
+      }
+     }
+    }
+   ],
+   "levels": [],
+   "reply": {
+    "error": null,
+    "status": "succeeded",
+    "workflow": "audio.generate.ace-music-v1-flash"
+   },
+   "status": 202
+  },
+  "[\"ace-music\", {}]": {
+   "graphs": [
+    {
+     "1": {
+      "class_type": "CheckpointLoaderSimple",
+      "inputs": {
+       "ckpt_name": "ace_music_v1_flash_int8_convrot.safetensors"
+      }
+     },
+     "2": {
+      "class_type": "TextEncodeAceMusicFlash",
+      "inputs": {
+       "abc": [
+        "8",
+        0
+       ],
+       "abc_penalty_window": 100,
+       "abc_repetition_penalty": 1.005,
+       "abc_temperature": 0.7,
+       "abc_top_k": 30,
+       "abc_top_p": 0.9,
+       "caption": "a door creaks",
+       "clip": [
+        "1",
+        1
+       ],
+       "duration": 60.0,
+       "loop_depth": 2,
+       "lyrics": "[instrumental]",
+       "music_penalty_window": 50,
+       "music_repetition_penalty": 1.2,
+       "music_temperature": 1.0,
+       "music_top_k": 100,
+       "music_top_p": 0.95,
+       "plan_mode": "use supplied plan",
+       "plan_mode.plan": [
+        "8",
+        1
+       ],
+       "seed": 4242,
+       "use_abc": false
+      }
+     },
+     "3": {
+      "class_type": "EmptyAceMusicFlashLatentAudio",
+      "inputs": {
+       "batch_size": 1,
+       "seconds": [
+        "2",
+        1
+       ]
+      }
+     },
+     "4": {
+      "class_type": "ConditioningZeroOut",
+      "inputs": {
+       "conditioning": [
+        "2",
+        0
+       ]
+      }
+     },
+     "5": {
+      "class_type": "KSampler",
+      "inputs": {
+       "cfg": 1.0,
+       "denoise": 1.0,
+       "latent_image": [
+        "3",
+        0
+       ],
+       "model": [
+        "1",
+        0
+       ],
+       "negative": [
+        "4",
+        0
+       ],
+       "positive": [
+        "2",
+        0
+       ],
+       "sampler_name": "ab3",
+       "scheduler": "simple",
+       "seed": 4242,
+       "steps": 15
+      }
+     },
+     "6": {
+      "class_type": "VAEDecodeAudio",
+      "inputs": {
+       "samples": [
+        "5",
+        0
+       ],
+       "vae": [
+        "1",
+        2
+       ]
+      }
+     },
+     "7": {
+      "class_type": "SaveAudioAdvanced",
+      "inputs": {
+       "audio": [
+        "6",
+        0
+       ],
+       "filename_prefix": "audio/ace-music-v1-flash",
+       "format": "flac"
+      }
+     },
+     "8": {
+      "class_type": "AceMusicFlashGenerateABC",
+      "inputs": {
+       "abc_penalty_window": 100,
+       "abc_repetition_penalty": 1.005,
+       "abc_temperature": 0.7,
+       "abc_top_k": 30,
+       "abc_top_p": 0.9,
+       "caption": "a door creaks",
+       "clip": [
+        "1",
+        1
+       ],
+       "duration": 60.0,
+       "loop_depth": 2,
+       "lyrics": "[instrumental]",
+       "max_abc_tokens": 8192,
+       "plan_mode": "generate",
+       "plan_mode.plan_penalty_window": 0,
+       "plan_mode.plan_repetition_penalty": 1.0,
+       "plan_mode.plan_temperature": 1.0,
+       "plan_mode.plan_top_k": 30,
+       "plan_mode.plan_top_p": 0.9,
+       "seed": 4242
+      }
+     }
+    }
+   ],
+   "levels": [],
+   "reply": {
+    "error": null,
+    "status": "succeeded",
+    "workflow": "audio.generate.ace-music-v1-flash"
+   },
+   "status": 202
+  },
+  "[\"ace-music-v1-flash\", {\"duration\": \"long\"}]": {
+   "graphs": [],
+   "levels": [],
+   "reply": {
+    "error": "duration must be a finite number",
+    "status": "failed",
+    "workflow": "audio.generate.ace-music-v1-flash"
+   },
+   "status": 202
+  },
+  "[\"ace-music-v1-flash\", {\"duration\": 0.5}]": {
+   "graphs": [],
+   "levels": [],
+   "reply": {
+    "error": "duration must be >= 1",
+    "status": "failed",
+    "workflow": "audio.generate.ace-music-v1-flash"
+   },
+   "status": 202
+  },
+  "[\"ace-music-v1-flash\", {\"duration\": 12.5}]": {
+   "graphs": [
+    {
+     "1": {
+      "class_type": "CheckpointLoaderSimple",
+      "inputs": {
+       "ckpt_name": "ace_music_v1_flash_int8_convrot.safetensors"
+      }
+     },
+     "2": {
+      "class_type": "TextEncodeAceMusicFlash",
+      "inputs": {
+       "abc": [
+        "8",
+        0
+       ],
+       "abc_penalty_window": 100,
+       "abc_repetition_penalty": 1.005,
+       "abc_temperature": 0.7,
+       "abc_top_k": 30,
+       "abc_top_p": 0.9,
+       "caption": "a door creaks",
+       "clip": [
+        "1",
+        1
+       ],
+       "duration": 12.5,
+       "loop_depth": 2,
+       "lyrics": "[instrumental]",
+       "music_penalty_window": 50,
+       "music_repetition_penalty": 1.2,
+       "music_temperature": 1.0,
+       "music_top_k": 100,
+       "music_top_p": 0.95,
+       "plan_mode": "use supplied plan",
+       "plan_mode.plan": [
+        "8",
+        1
+       ],
+       "seed": 4242,
+       "use_abc": false
+      }
+     },
+     "3": {
+      "class_type": "EmptyAceMusicFlashLatentAudio",
+      "inputs": {
+       "batch_size": 1,
+       "seconds": [
+        "2",
+        1
+       ]
+      }
+     },
+     "4": {
+      "class_type": "ConditioningZeroOut",
+      "inputs": {
+       "conditioning": [
+        "2",
+        0
+       ]
+      }
+     },
+     "5": {
+      "class_type": "KSampler",
+      "inputs": {
+       "cfg": 1.0,
+       "denoise": 1.0,
+       "latent_image": [
+        "3",
+        0
+       ],
+       "model": [
+        "1",
+        0
+       ],
+       "negative": [
+        "4",
+        0
+       ],
+       "positive": [
+        "2",
+        0
+       ],
+       "sampler_name": "ab3",
+       "scheduler": "simple",
+       "seed": 4242,
+       "steps": 15
+      }
+     },
+     "6": {
+      "class_type": "VAEDecodeAudio",
+      "inputs": {
+       "samples": [
+        "5",
+        0
+       ],
+       "vae": [
+        "1",
+        2
+       ]
+      }
+     },
+     "7": {
+      "class_type": "SaveAudioAdvanced",
+      "inputs": {
+       "audio": [
+        "6",
+        0
+       ],
+       "filename_prefix": "audio/ace-music-v1-flash",
+       "format": "flac"
+      }
+     },
+     "8": {
+      "class_type": "AceMusicFlashGenerateABC",
+      "inputs": {
+       "abc_penalty_window": 100,
+       "abc_repetition_penalty": 1.005,
+       "abc_temperature": 0.7,
+       "abc_top_k": 30,
+       "abc_top_p": 0.9,
+       "caption": "a door creaks",
+       "clip": [
+        "1",
+        1
+       ],
+       "duration": 12.5,
+       "loop_depth": 2,
+       "lyrics": "[instrumental]",
+       "max_abc_tokens": 8192,
+       "plan_mode": "generate",
+       "plan_mode.plan_penalty_window": 0,
+       "plan_mode.plan_repetition_penalty": 1.0,
+       "plan_mode.plan_temperature": 1.0,
+       "plan_mode.plan_top_k": 30,
+       "plan_mode.plan_top_p": 0.9,
+       "seed": 4242
+      }
+     }
+    }
+   ],
+   "levels": [],
+   "reply": {
+    "error": null,
+    "status": "succeeded",
+    "workflow": "audio.generate.ace-music-v1-flash"
+   },
+   "status": 202
+  },
+  "[\"ace-music-v1-flash\", {\"duration\": 1}]": {
+   "graphs": [
+    {
+     "1": {
+      "class_type": "CheckpointLoaderSimple",
+      "inputs": {
+       "ckpt_name": "ace_music_v1_flash_int8_convrot.safetensors"
+      }
+     },
+     "2": {
+      "class_type": "TextEncodeAceMusicFlash",
+      "inputs": {
+       "abc": [
+        "8",
+        0
+       ],
+       "abc_penalty_window": 100,
+       "abc_repetition_penalty": 1.005,
+       "abc_temperature": 0.7,
+       "abc_top_k": 30,
+       "abc_top_p": 0.9,
+       "caption": "a door creaks",
+       "clip": [
+        "1",
+        1
+       ],
+       "duration": 1.0,
+       "loop_depth": 2,
+       "lyrics": "[instrumental]",
+       "music_penalty_window": 50,
+       "music_repetition_penalty": 1.2,
+       "music_temperature": 1.0,
+       "music_top_k": 100,
+       "music_top_p": 0.95,
+       "plan_mode": "use supplied plan",
+       "plan_mode.plan": [
+        "8",
+        1
+       ],
+       "seed": 4242,
+       "use_abc": false
+      }
+     },
+     "3": {
+      "class_type": "EmptyAceMusicFlashLatentAudio",
+      "inputs": {
+       "batch_size": 1,
+       "seconds": [
+        "2",
+        1
+       ]
+      }
+     },
+     "4": {
+      "class_type": "ConditioningZeroOut",
+      "inputs": {
+       "conditioning": [
+        "2",
+        0
+       ]
+      }
+     },
+     "5": {
+      "class_type": "KSampler",
+      "inputs": {
+       "cfg": 1.0,
+       "denoise": 1.0,
+       "latent_image": [
+        "3",
+        0
+       ],
+       "model": [
+        "1",
+        0
+       ],
+       "negative": [
+        "4",
+        0
+       ],
+       "positive": [
+        "2",
+        0
+       ],
+       "sampler_name": "ab3",
+       "scheduler": "simple",
+       "seed": 4242,
+       "steps": 15
+      }
+     },
+     "6": {
+      "class_type": "VAEDecodeAudio",
+      "inputs": {
+       "samples": [
+        "5",
+        0
+       ],
+       "vae": [
+        "1",
+        2
+       ]
+      }
+     },
+     "7": {
+      "class_type": "SaveAudioAdvanced",
+      "inputs": {
+       "audio": [
+        "6",
+        0
+       ],
+       "filename_prefix": "audio/ace-music-v1-flash",
+       "format": "flac"
+      }
+     },
+     "8": {
+      "class_type": "AceMusicFlashGenerateABC",
+      "inputs": {
+       "abc_penalty_window": 100,
+       "abc_repetition_penalty": 1.005,
+       "abc_temperature": 0.7,
+       "abc_top_k": 30,
+       "abc_top_p": 0.9,
+       "caption": "a door creaks",
+       "clip": [
+        "1",
+        1
+       ],
+       "duration": 1.0,
+       "loop_depth": 2,
+       "lyrics": "[instrumental]",
+       "max_abc_tokens": 8192,
+       "plan_mode": "generate",
+       "plan_mode.plan_penalty_window": 0,
+       "plan_mode.plan_repetition_penalty": 1.0,
+       "plan_mode.plan_temperature": 1.0,
+       "plan_mode.plan_top_k": 30,
+       "plan_mode.plan_top_p": 0.9,
+       "seed": 4242
+      }
+     }
+    }
+   ],
+   "levels": [],
+   "reply": {
+    "error": null,
+    "status": "succeeded",
+    "workflow": "audio.generate.ace-music-v1-flash"
+   },
+   "status": 202
+  },
+  "[\"ace-music-v1-flash\", {\"duration\": 600}]": {
+   "graphs": [
+    {
+     "1": {
+      "class_type": "CheckpointLoaderSimple",
+      "inputs": {
+       "ckpt_name": "ace_music_v1_flash_int8_convrot.safetensors"
+      }
+     },
+     "2": {
+      "class_type": "TextEncodeAceMusicFlash",
+      "inputs": {
+       "abc": [
+        "8",
+        0
+       ],
+       "abc_penalty_window": 100,
+       "abc_repetition_penalty": 1.005,
+       "abc_temperature": 0.7,
+       "abc_top_k": 30,
+       "abc_top_p": 0.9,
+       "caption": "a door creaks",
+       "clip": [
+        "1",
+        1
+       ],
+       "duration": 600.0,
+       "loop_depth": 2,
+       "lyrics": "[instrumental]",
+       "music_penalty_window": 50,
+       "music_repetition_penalty": 1.2,
+       "music_temperature": 1.0,
+       "music_top_k": 100,
+       "music_top_p": 0.95,
+       "plan_mode": "use supplied plan",
+       "plan_mode.plan": [
+        "8",
+        1
+       ],
+       "seed": 4242,
+       "use_abc": false
+      }
+     },
+     "3": {
+      "class_type": "EmptyAceMusicFlashLatentAudio",
+      "inputs": {
+       "batch_size": 1,
+       "seconds": [
+        "2",
+        1
+       ]
+      }
+     },
+     "4": {
+      "class_type": "ConditioningZeroOut",
+      "inputs": {
+       "conditioning": [
+        "2",
+        0
+       ]
+      }
+     },
+     "5": {
+      "class_type": "KSampler",
+      "inputs": {
+       "cfg": 1.0,
+       "denoise": 1.0,
+       "latent_image": [
+        "3",
+        0
+       ],
+       "model": [
+        "1",
+        0
+       ],
+       "negative": [
+        "4",
+        0
+       ],
+       "positive": [
+        "2",
+        0
+       ],
+       "sampler_name": "ab3",
+       "scheduler": "simple",
+       "seed": 4242,
+       "steps": 15
+      }
+     },
+     "6": {
+      "class_type": "VAEDecodeAudio",
+      "inputs": {
+       "samples": [
+        "5",
+        0
+       ],
+       "vae": [
+        "1",
+        2
+       ]
+      }
+     },
+     "7": {
+      "class_type": "SaveAudioAdvanced",
+      "inputs": {
+       "audio": [
+        "6",
+        0
+       ],
+       "filename_prefix": "audio/ace-music-v1-flash",
+       "format": "flac"
+      }
+     },
+     "8": {
+      "class_type": "AceMusicFlashGenerateABC",
+      "inputs": {
+       "abc_penalty_window": 100,
+       "abc_repetition_penalty": 1.005,
+       "abc_temperature": 0.7,
+       "abc_top_k": 30,
+       "abc_top_p": 0.9,
+       "caption": "a door creaks",
+       "clip": [
+        "1",
+        1
+       ],
+       "duration": 600.0,
+       "loop_depth": 2,
+       "lyrics": "[instrumental]",
+       "max_abc_tokens": 8192,
+       "plan_mode": "generate",
+       "plan_mode.plan_penalty_window": 0,
+       "plan_mode.plan_repetition_penalty": 1.0,
+       "plan_mode.plan_temperature": 1.0,
+       "plan_mode.plan_top_k": 30,
+       "plan_mode.plan_top_p": 0.9,
+       "seed": 4242
+      }
+     }
+    }
+   ],
+   "levels": [],
+   "reply": {
+    "error": null,
+    "status": "succeeded",
+    "workflow": "audio.generate.ace-music-v1-flash"
+   },
+   "status": 202
+  },
+  "[\"ace-music-v1-flash\", {\"duration\": 601}]": {
+   "graphs": [],
+   "levels": [],
+   "reply": {
+    "error": "duration must be <= 600",
+    "status": "failed",
+    "workflow": "audio.generate.ace-music-v1-flash"
+   },
+   "status": 202
+  },
+  "[\"ace-music-v1-flash\", {\"seed\": 7}]": {
+   "graphs": [
+    {
+     "1": {
+      "class_type": "CheckpointLoaderSimple",
+      "inputs": {
+       "ckpt_name": "ace_music_v1_flash_int8_convrot.safetensors"
+      }
+     },
+     "2": {
+      "class_type": "TextEncodeAceMusicFlash",
+      "inputs": {
+       "abc": [
+        "8",
+        0
+       ],
+       "abc_penalty_window": 100,
+       "abc_repetition_penalty": 1.005,
+       "abc_temperature": 0.7,
+       "abc_top_k": 30,
+       "abc_top_p": 0.9,
+       "caption": "a door creaks",
+       "clip": [
+        "1",
+        1
+       ],
+       "duration": 60.0,
+       "loop_depth": 2,
+       "lyrics": "[instrumental]",
+       "music_penalty_window": 50,
+       "music_repetition_penalty": 1.2,
+       "music_temperature": 1.0,
+       "music_top_k": 100,
+       "music_top_p": 0.95,
+       "plan_mode": "use supplied plan",
+       "plan_mode.plan": [
+        "8",
+        1
+       ],
+       "seed": 7,
+       "use_abc": false
+      }
+     },
+     "3": {
+      "class_type": "EmptyAceMusicFlashLatentAudio",
+      "inputs": {
+       "batch_size": 1,
+       "seconds": [
+        "2",
+        1
+       ]
+      }
+     },
+     "4": {
+      "class_type": "ConditioningZeroOut",
+      "inputs": {
+       "conditioning": [
+        "2",
+        0
+       ]
+      }
+     },
+     "5": {
+      "class_type": "KSampler",
+      "inputs": {
+       "cfg": 1.0,
+       "denoise": 1.0,
+       "latent_image": [
+        "3",
+        0
+       ],
+       "model": [
+        "1",
+        0
+       ],
+       "negative": [
+        "4",
+        0
+       ],
+       "positive": [
+        "2",
+        0
+       ],
+       "sampler_name": "ab3",
+       "scheduler": "simple",
+       "seed": 7,
+       "steps": 15
+      }
+     },
+     "6": {
+      "class_type": "VAEDecodeAudio",
+      "inputs": {
+       "samples": [
+        "5",
+        0
+       ],
+       "vae": [
+        "1",
+        2
+       ]
+      }
+     },
+     "7": {
+      "class_type": "SaveAudioAdvanced",
+      "inputs": {
+       "audio": [
+        "6",
+        0
+       ],
+       "filename_prefix": "audio/ace-music-v1-flash",
+       "format": "flac"
+      }
+     },
+     "8": {
+      "class_type": "AceMusicFlashGenerateABC",
+      "inputs": {
+       "abc_penalty_window": 100,
+       "abc_repetition_penalty": 1.005,
+       "abc_temperature": 0.7,
+       "abc_top_k": 30,
+       "abc_top_p": 0.9,
+       "caption": "a door creaks",
+       "clip": [
+        "1",
+        1
+       ],
+       "duration": 60.0,
+       "loop_depth": 2,
+       "lyrics": "[instrumental]",
+       "max_abc_tokens": 8192,
+       "plan_mode": "generate",
+       "plan_mode.plan_penalty_window": 0,
+       "plan_mode.plan_repetition_penalty": 1.0,
+       "plan_mode.plan_temperature": 1.0,
+       "plan_mode.plan_top_k": 30,
+       "plan_mode.plan_top_p": 0.9,
+       "seed": 7
+      }
+     }
+    }
+   ],
+   "levels": [],
+   "reply": {
+    "error": null,
+    "status": "succeeded",
+    "workflow": "audio.generate.ace-music-v1-flash"
+   },
+   "status": 202
+  },
+  "[\"ace-music-v1-flash\", {\"tags\": \"folk\", \"lyrics\": \"la la\"}]": {
+   "graphs": [
+    {
+     "1": {
+      "class_type": "CheckpointLoaderSimple",
+      "inputs": {
+       "ckpt_name": "ace_music_v1_flash_int8_convrot.safetensors"
+      }
+     },
+     "2": {
+      "class_type": "TextEncodeAceMusicFlash",
+      "inputs": {
+       "abc": [
+        "8",
+        0
+       ],
+       "abc_penalty_window": 100,
+       "abc_repetition_penalty": 1.005,
+       "abc_temperature": 0.7,
+       "abc_top_k": 30,
+       "abc_top_p": 0.9,
+       "caption": "folk",
+       "clip": [
+        "1",
+        1
+       ],
+       "duration": 60.0,
+       "loop_depth": 2,
+       "lyrics": "la la",
+       "music_penalty_window": 50,
+       "music_repetition_penalty": 1.2,
+       "music_temperature": 1.0,
+       "music_top_k": 100,
+       "music_top_p": 0.95,
+       "plan_mode": "use supplied plan",
+       "plan_mode.plan": [
+        "8",
+        1
+       ],
+       "seed": 4242,
+       "use_abc": false
+      }
+     },
+     "3": {
+      "class_type": "EmptyAceMusicFlashLatentAudio",
+      "inputs": {
+       "batch_size": 1,
+       "seconds": [
+        "2",
+        1
+       ]
+      }
+     },
+     "4": {
+      "class_type": "ConditioningZeroOut",
+      "inputs": {
+       "conditioning": [
+        "2",
+        0
+       ]
+      }
+     },
+     "5": {
+      "class_type": "KSampler",
+      "inputs": {
+       "cfg": 1.0,
+       "denoise": 1.0,
+       "latent_image": [
+        "3",
+        0
+       ],
+       "model": [
+        "1",
+        0
+       ],
+       "negative": [
+        "4",
+        0
+       ],
+       "positive": [
+        "2",
+        0
+       ],
+       "sampler_name": "ab3",
+       "scheduler": "simple",
+       "seed": 4242,
+       "steps": 15
+      }
+     },
+     "6": {
+      "class_type": "VAEDecodeAudio",
+      "inputs": {
+       "samples": [
+        "5",
+        0
+       ],
+       "vae": [
+        "1",
+        2
+       ]
+      }
+     },
+     "7": {
+      "class_type": "SaveAudioAdvanced",
+      "inputs": {
+       "audio": [
+        "6",
+        0
+       ],
+       "filename_prefix": "audio/ace-music-v1-flash",
+       "format": "flac"
+      }
+     },
+     "8": {
+      "class_type": "AceMusicFlashGenerateABC",
+      "inputs": {
+       "abc_penalty_window": 100,
+       "abc_repetition_penalty": 1.005,
+       "abc_temperature": 0.7,
+       "abc_top_k": 30,
+       "abc_top_p": 0.9,
+       "caption": "folk",
+       "clip": [
+        "1",
+        1
+       ],
+       "duration": 60.0,
+       "loop_depth": 2,
+       "lyrics": "la la",
+       "max_abc_tokens": 8192,
+       "plan_mode": "generate",
+       "plan_mode.plan_penalty_window": 0,
+       "plan_mode.plan_repetition_penalty": 1.0,
+       "plan_mode.plan_temperature": 1.0,
+       "plan_mode.plan_top_k": 30,
+       "plan_mode.plan_top_p": 0.9,
+       "seed": 4242
+      }
+     }
+    }
+   ],
+   "levels": [],
+   "reply": {
+    "error": null,
+    "status": "succeeded",
+    "workflow": "audio.generate.ace-music-v1-flash"
+   },
+   "status": 202
+  },
+  "[\"ace-music-v1-flash\", {}]": {
+   "graphs": [
+    {
+     "1": {
+      "class_type": "CheckpointLoaderSimple",
+      "inputs": {
+       "ckpt_name": "ace_music_v1_flash_int8_convrot.safetensors"
+      }
+     },
+     "2": {
+      "class_type": "TextEncodeAceMusicFlash",
+      "inputs": {
+       "abc": [
+        "8",
+        0
+       ],
+       "abc_penalty_window": 100,
+       "abc_repetition_penalty": 1.005,
+       "abc_temperature": 0.7,
+       "abc_top_k": 30,
+       "abc_top_p": 0.9,
+       "caption": "a door creaks",
+       "clip": [
+        "1",
+        1
+       ],
+       "duration": 60.0,
+       "loop_depth": 2,
+       "lyrics": "[instrumental]",
+       "music_penalty_window": 50,
+       "music_repetition_penalty": 1.2,
+       "music_temperature": 1.0,
+       "music_top_k": 100,
+       "music_top_p": 0.95,
+       "plan_mode": "use supplied plan",
+       "plan_mode.plan": [
+        "8",
+        1
+       ],
+       "seed": 4242,
+       "use_abc": false
+      }
+     },
+     "3": {
+      "class_type": "EmptyAceMusicFlashLatentAudio",
+      "inputs": {
+       "batch_size": 1,
+       "seconds": [
+        "2",
+        1
+       ]
+      }
+     },
+     "4": {
+      "class_type": "ConditioningZeroOut",
+      "inputs": {
+       "conditioning": [
+        "2",
+        0
+       ]
+      }
+     },
+     "5": {
+      "class_type": "KSampler",
+      "inputs": {
+       "cfg": 1.0,
+       "denoise": 1.0,
+       "latent_image": [
+        "3",
+        0
+       ],
+       "model": [
+        "1",
+        0
+       ],
+       "negative": [
+        "4",
+        0
+       ],
+       "positive": [
+        "2",
+        0
+       ],
+       "sampler_name": "ab3",
+       "scheduler": "simple",
+       "seed": 4242,
+       "steps": 15
+      }
+     },
+     "6": {
+      "class_type": "VAEDecodeAudio",
+      "inputs": {
+       "samples": [
+        "5",
+        0
+       ],
+       "vae": [
+        "1",
+        2
+       ]
+      }
+     },
+     "7": {
+      "class_type": "SaveAudioAdvanced",
+      "inputs": {
+       "audio": [
+        "6",
+        0
+       ],
+       "filename_prefix": "audio/ace-music-v1-flash",
+       "format": "flac"
+      }
+     },
+     "8": {
+      "class_type": "AceMusicFlashGenerateABC",
+      "inputs": {
+       "abc_penalty_window": 100,
+       "abc_repetition_penalty": 1.005,
+       "abc_temperature": 0.7,
+       "abc_top_k": 30,
+       "abc_top_p": 0.9,
+       "caption": "a door creaks",
+       "clip": [
+        "1",
+        1
+       ],
+       "duration": 60.0,
+       "loop_depth": 2,
+       "lyrics": "[instrumental]",
+       "max_abc_tokens": 8192,
+       "plan_mode": "generate",
+       "plan_mode.plan_penalty_window": 0,
+       "plan_mode.plan_repetition_penalty": 1.0,
+       "plan_mode.plan_temperature": 1.0,
+       "plan_mode.plan_top_k": 30,
+       "plan_mode.plan_top_p": 0.9,
+       "seed": 4242
+      }
+     }
+    }
+   ],
+   "levels": [],
+   "reply": {
+    "error": null,
+    "status": "succeeded",
+    "workflow": "audio.generate.ace-music-v1-flash"
+   },
+   "status": 202
+  },
+  "[\"ace-step-1.5-xl-turbo\", {}]": {
+   "graphs": [],
+   "levels": [],
+   "reply": {
+    "code": "workflow_disabled",
+    "message": "workflow audio.generate.ace-step-1.5-xl-turbo is disabled"
+   },
+   "status": 409
+  },
+  "[\"ambient\", {}]": {
+   "graphs": [
+    {
+     "1": {
+      "class_type": "CheckpointLoaderSimple",
+      "inputs": {
+       "ckpt_name": "stable_audio_3_small_sfx.safetensors"
+      }
+     },
+     "2": {
+      "class_type": "CLIPLoader",
+      "inputs": {
+       "clip_name": "t5gemma_b_b_ul2.safetensors",
+       "device": "default",
+       "type": "stable_audio"
+      }
+     },
+     "3": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+       "clip": [
+        "2",
+        0
+       ],
+       "text": "a door creaks"
+      }
+     },
+     "4": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+       "clip": [
+        "2",
+        0
+       ],
+       "text": ""
+      }
+     },
+     "5": {
+      "class_type": "EmptyLatentAudio",
+      "inputs": {
+       "batch_size": 1,
+       "seconds": 10.0
+      }
+     },
+     "6": {
+      "class_type": "KSampler",
+      "inputs": {
+       "cfg": 1.0,
+       "denoise": 1.0,
+       "latent_image": [
+        "5",
+        0
+       ],
+       "model": [
+        "1",
+        0
+       ],
+       "negative": [
+        "4",
+        0
+       ],
+       "positive": [
+        "3",
+        0
+       ],
+       "sampler_name": "lcm",
+       "scheduler": "simple",
+       "seed": 4242,
+       "steps": 8
+      }
+     },
+     "7": {
+      "class_type": "VAEDecodeAudio",
+      "inputs": {
+       "samples": [
+        "6",
+        0
+       ],
+       "vae": [
+        "1",
+        2
+       ]
+      }
+     },
+     "8": {
+      "class_type": "SaveAudio",
+      "inputs": {
+       "audio": [
+        "7",
+        0
+       ],
+       "filename_prefix": "audio/sa3-sfx"
+      }
+     }
+    }
+   ],
+   "levels": [
+    -1.0
+   ],
+   "reply": {
+    "error": null,
+    "status": "succeeded",
+    "workflow": "audio.generate.sa3-small-sfx"
+   },
+   "status": 202
+  },
+  "[\"audio.generate.yue2-song\", {}]": {
+   "graphs": [
+    {
+     "1": {
+      "class_type": "CheckpointLoaderSimple",
+      "inputs": {
+       "ckpt_name": "yue2_3b_int8_convrot.safetensors"
+      }
+     },
+     "10": {
+      "class_type": "SaveAudioMP3",
+      "inputs": {
+       "audio": [
+        "9",
+        0
+       ],
+       "filename_prefix": "audio/yue2-song",
+       "quality": "320k"
+      }
+     },
+     "2": {
+      "class_type": "PrimitiveStringMultiline",
+      "inputs": {
+       "value": "a door creaks"
+      }
+     },
+     "3": {
+      "class_type": "PrimitiveStringMultiline",
+      "inputs": {
+       "value": "[instrumental]"
+      }
+     },
+     "30": {
+      "class_type": "PrimitiveInt",
+      "inputs": {
+       "value": 4242
+      }
+     },
+     "4": {
+      "class_type": "YuE2GenerateABC",
+      "inputs": {
+       "clip": [
+        "1",
+        1
+       ],
+       "lyrics": [
+        "3",
+        0
+       ],
+       "max_abc_tokens": 8192,
+       "mode": "full",
+       "penalty_window": 100,
+       "repetition_penalty": 1.005,
+       "seed": [
+        "30",
+        0
+       ],
+       "style": [
+        "2",
+        0
+       ],
+       "temperature": 0.7,
+       "top_k": 30,
+       "top_p": 0.9
+      }
+     },
+     "5": {
+      "class_type": "YuE2GenerateMusic",
+      "inputs": {
+       "abc": [
+        "4",
+        0
+       ],
+       "cfg_scale": 1.0,
+       "clip": [
+        "1",
+        1
+       ],
+       "lyrics": [
+        "3",
+        0
+       ],
+       "max_duration": 120.0,
+       "mode": "full",
+       "repetition_penalty": 1.2,
+       "seed": [
+        "30",
+        0
+       ],
+       "style": [
+        "2",
+        0
+       ],
+       "temperature": 1.0,
+       "top_k": 100,
+       "top_p": 0.95
+      }
+     },
+     "6": {
+      "class_type": "EmptyYuE2LatentAudio",
+      "inputs": {
+       "batch_size": 1,
+       "seconds": [
+        "5",
+        1
+       ]
+      }
+     },
+     "7": {
+      "class_type": "ConditioningZeroOut",
+      "inputs": {
+       "conditioning": [
+        "5",
+        0
+       ]
+      }
+     },
+     "8": {
+      "class_type": "KSampler",
+      "inputs": {
+       "cfg": 1.0,
+       "denoise": 1.0,
+       "latent_image": [
+        "6",
+        0
+       ],
+       "model": [
+        "1",
+        0
+       ],
+       "negative": [
+        "7",
+        0
+       ],
+       "positive": [
+        "5",
+        0
+       ],
+       "sampler_name": "dpmpp_2m",
+       "scheduler": "sgm_uniform",
+       "seed": [
+        "30",
+        0
+       ],
+       "steps": 8
+      }
+     },
+     "9": {
+      "class_type": "VAEDecodeAudio",
+      "inputs": {
+       "samples": [
+        "8",
+        0
+       ],
+       "vae": [
+        "1",
+        2
+       ]
+      }
+     }
+    }
+   ],
+   "levels": [],
+   "reply": {
+    "error": null,
+    "status": "succeeded",
+    "workflow": "audio.generate.yue2-song"
+   },
+   "status": 202
+  },
+  "[\"music\", {}]": {
+   "graphs": [
+    {
+     "1": {
+      "class_type": "CheckpointLoaderSimple",
+      "inputs": {
+       "ckpt_name": "ace_music_v1_flash_int8_convrot.safetensors"
+      }
+     },
+     "2": {
+      "class_type": "TextEncodeAceMusicFlash",
+      "inputs": {
+       "abc": [
+        "8",
+        0
+       ],
+       "abc_penalty_window": 100,
+       "abc_repetition_penalty": 1.005,
+       "abc_temperature": 0.7,
+       "abc_top_k": 30,
+       "abc_top_p": 0.9,
+       "caption": "a door creaks",
+       "clip": [
+        "1",
+        1
+       ],
+       "duration": 60.0,
+       "loop_depth": 2,
+       "lyrics": "[instrumental]",
+       "music_penalty_window": 50,
+       "music_repetition_penalty": 1.2,
+       "music_temperature": 1.0,
+       "music_top_k": 100,
+       "music_top_p": 0.95,
+       "plan_mode": "use supplied plan",
+       "plan_mode.plan": [
+        "8",
+        1
+       ],
+       "seed": 4242,
+       "use_abc": false
+      }
+     },
+     "3": {
+      "class_type": "EmptyAceMusicFlashLatentAudio",
+      "inputs": {
+       "batch_size": 1,
+       "seconds": [
+        "2",
+        1
+       ]
+      }
+     },
+     "4": {
+      "class_type": "ConditioningZeroOut",
+      "inputs": {
+       "conditioning": [
+        "2",
+        0
+       ]
+      }
+     },
+     "5": {
+      "class_type": "KSampler",
+      "inputs": {
+       "cfg": 1.0,
+       "denoise": 1.0,
+       "latent_image": [
+        "3",
+        0
+       ],
+       "model": [
+        "1",
+        0
+       ],
+       "negative": [
+        "4",
+        0
+       ],
+       "positive": [
+        "2",
+        0
+       ],
+       "sampler_name": "ab3",
+       "scheduler": "simple",
+       "seed": 4242,
+       "steps": 15
+      }
+     },
+     "6": {
+      "class_type": "VAEDecodeAudio",
+      "inputs": {
+       "samples": [
+        "5",
+        0
+       ],
+       "vae": [
+        "1",
+        2
+       ]
+      }
+     },
+     "7": {
+      "class_type": "SaveAudioAdvanced",
+      "inputs": {
+       "audio": [
+        "6",
+        0
+       ],
+       "filename_prefix": "audio/ace-music-v1-flash",
+       "format": "flac"
+      }
+     },
+     "8": {
+      "class_type": "AceMusicFlashGenerateABC",
+      "inputs": {
+       "abc_penalty_window": 100,
+       "abc_repetition_penalty": 1.005,
+       "abc_temperature": 0.7,
+       "abc_top_k": 30,
+       "abc_top_p": 0.9,
+       "caption": "a door creaks",
+       "clip": [
+        "1",
+        1
+       ],
+       "duration": 60.0,
+       "loop_depth": 2,
+       "lyrics": "[instrumental]",
+       "max_abc_tokens": 8192,
+       "plan_mode": "generate",
+       "plan_mode.plan_penalty_window": 0,
+       "plan_mode.plan_repetition_penalty": 1.0,
+       "plan_mode.plan_temperature": 1.0,
+       "plan_mode.plan_top_k": 30,
+       "plan_mode.plan_top_p": 0.9,
+       "seed": 4242
+      }
+     }
+    }
+   ],
+   "levels": [],
+   "reply": {
+    "error": null,
+    "status": "succeeded",
+    "workflow": "audio.generate.ace-music-v1-flash"
+   },
+   "status": 202
+  },
+  "[\"nobody\", {}]": {
+   "graphs": [],
+   "levels": [],
+   "reply": {
+    "code": "model_not_found",
+    "message": "Model 'nobody' is not available for audio generation.",
+    "param": "model",
+    "type": "invalid_request_error"
+   },
+   "status": 404
+  },
+  "[\"sa3\", {}]": {
+   "graphs": [
+    {
+     "1": {
+      "class_type": "CheckpointLoaderSimple",
+      "inputs": {
+       "ckpt_name": "stable_audio_3_small_sfx.safetensors"
+      }
+     },
+     "2": {
+      "class_type": "CLIPLoader",
+      "inputs": {
+       "clip_name": "t5gemma_b_b_ul2.safetensors",
+       "device": "default",
+       "type": "stable_audio"
+      }
+     },
+     "3": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+       "clip": [
+        "2",
+        0
+       ],
+       "text": "a door creaks"
+      }
+     },
+     "4": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+       "clip": [
+        "2",
+        0
+       ],
+       "text": ""
+      }
+     },
+     "5": {
+      "class_type": "EmptyLatentAudio",
+      "inputs": {
+       "batch_size": 1,
+       "seconds": 10.0
+      }
+     },
+     "6": {
+      "class_type": "KSampler",
+      "inputs": {
+       "cfg": 1.0,
+       "denoise": 1.0,
+       "latent_image": [
+        "5",
+        0
+       ],
+       "model": [
+        "1",
+        0
+       ],
+       "negative": [
+        "4",
+        0
+       ],
+       "positive": [
+        "3",
+        0
+       ],
+       "sampler_name": "lcm",
+       "scheduler": "simple",
+       "seed": 4242,
+       "steps": 8
+      }
+     },
+     "7": {
+      "class_type": "VAEDecodeAudio",
+      "inputs": {
+       "samples": [
+        "6",
+        0
+       ],
+       "vae": [
+        "1",
+        2
+       ]
+      }
+     },
+     "8": {
+      "class_type": "SaveAudio",
+      "inputs": {
+       "audio": [
+        "7",
+        0
+       ],
+       "filename_prefix": "audio/sa3-sfx"
+      }
+     }
+    }
+   ],
+   "levels": [
+    -1.0
+   ],
+   "reply": {
+    "error": null,
+    "status": "succeeded",
+    "workflow": "audio.generate.sa3-small-sfx"
+   },
+   "status": 202
+  },
+  "[\"sa3-small-sfx\", {\"duration\": \"long\"}]": {
+   "graphs": [],
+   "levels": [],
+   "reply": {
+    "error": "duration must be a finite number",
+    "status": "failed",
+    "workflow": "audio.generate.sa3-small-sfx"
+   },
+   "status": 202
+  },
+  "[\"sa3-small-sfx\", {\"duration\": 0.5}]": {
+   "graphs": [],
+   "levels": [],
+   "reply": {
+    "error": "duration must be >= 1",
+    "status": "failed",
+    "workflow": "audio.generate.sa3-small-sfx"
+   },
+   "status": 202
+  },
+  "[\"sa3-small-sfx\", {\"duration\": 12.5}]": {
+   "graphs": [
+    {
+     "1": {
+      "class_type": "CheckpointLoaderSimple",
+      "inputs": {
+       "ckpt_name": "stable_audio_3_small_sfx.safetensors"
+      }
+     },
+     "2": {
+      "class_type": "CLIPLoader",
+      "inputs": {
+       "clip_name": "t5gemma_b_b_ul2.safetensors",
+       "device": "default",
+       "type": "stable_audio"
+      }
+     },
+     "3": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+       "clip": [
+        "2",
+        0
+       ],
+       "text": "a door creaks"
+      }
+     },
+     "4": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+       "clip": [
+        "2",
+        0
+       ],
+       "text": ""
+      }
+     },
+     "5": {
+      "class_type": "EmptyLatentAudio",
+      "inputs": {
+       "batch_size": 1,
+       "seconds": 12.5
+      }
+     },
+     "6": {
+      "class_type": "KSampler",
+      "inputs": {
+       "cfg": 1.0,
+       "denoise": 1.0,
+       "latent_image": [
+        "5",
+        0
+       ],
+       "model": [
+        "1",
+        0
+       ],
+       "negative": [
+        "4",
+        0
+       ],
+       "positive": [
+        "3",
+        0
+       ],
+       "sampler_name": "lcm",
+       "scheduler": "simple",
+       "seed": 4242,
+       "steps": 8
+      }
+     },
+     "7": {
+      "class_type": "VAEDecodeAudio",
+      "inputs": {
+       "samples": [
+        "6",
+        0
+       ],
+       "vae": [
+        "1",
+        2
+       ]
+      }
+     },
+     "8": {
+      "class_type": "SaveAudio",
+      "inputs": {
+       "audio": [
+        "7",
+        0
+       ],
+       "filename_prefix": "audio/sa3-sfx"
+      }
+     }
+    }
+   ],
+   "levels": [
+    -1.0
+   ],
+   "reply": {
+    "error": null,
+    "status": "succeeded",
+    "workflow": "audio.generate.sa3-small-sfx"
+   },
+   "status": 202
+  },
+  "[\"sa3-small-sfx\", {\"duration\": 120}]": {
+   "graphs": [
+    {
+     "1": {
+      "class_type": "CheckpointLoaderSimple",
+      "inputs": {
+       "ckpt_name": "stable_audio_3_small_sfx.safetensors"
+      }
+     },
+     "2": {
+      "class_type": "CLIPLoader",
+      "inputs": {
+       "clip_name": "t5gemma_b_b_ul2.safetensors",
+       "device": "default",
+       "type": "stable_audio"
+      }
+     },
+     "3": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+       "clip": [
+        "2",
+        0
+       ],
+       "text": "a door creaks"
+      }
+     },
+     "4": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+       "clip": [
+        "2",
+        0
+       ],
+       "text": ""
+      }
+     },
+     "5": {
+      "class_type": "EmptyLatentAudio",
+      "inputs": {
+       "batch_size": 1,
+       "seconds": 120.0
+      }
+     },
+     "6": {
+      "class_type": "KSampler",
+      "inputs": {
+       "cfg": 1.0,
+       "denoise": 1.0,
+       "latent_image": [
+        "5",
+        0
+       ],
+       "model": [
+        "1",
+        0
+       ],
+       "negative": [
+        "4",
+        0
+       ],
+       "positive": [
+        "3",
+        0
+       ],
+       "sampler_name": "lcm",
+       "scheduler": "simple",
+       "seed": 4242,
+       "steps": 8
+      }
+     },
+     "7": {
+      "class_type": "VAEDecodeAudio",
+      "inputs": {
+       "samples": [
+        "6",
+        0
+       ],
+       "vae": [
+        "1",
+        2
+       ]
+      }
+     },
+     "8": {
+      "class_type": "SaveAudio",
+      "inputs": {
+       "audio": [
+        "7",
+        0
+       ],
+       "filename_prefix": "audio/sa3-sfx"
+      }
+     }
+    }
+   ],
+   "levels": [
+    -1.0
+   ],
+   "reply": {
+    "error": null,
+    "status": "succeeded",
+    "workflow": "audio.generate.sa3-small-sfx"
+   },
+   "status": 202
+  },
+  "[\"sa3-small-sfx\", {\"duration\": 121}]": {
+   "graphs": [],
+   "levels": [],
+   "reply": {
+    "error": "duration must be <= 120",
+    "status": "failed",
+    "workflow": "audio.generate.sa3-small-sfx"
+   },
+   "status": 202
+  },
+  "[\"sa3-small-sfx\", {\"duration\": 1}]": {
+   "graphs": [
+    {
+     "1": {
+      "class_type": "CheckpointLoaderSimple",
+      "inputs": {
+       "ckpt_name": "stable_audio_3_small_sfx.safetensors"
+      }
+     },
+     "2": {
+      "class_type": "CLIPLoader",
+      "inputs": {
+       "clip_name": "t5gemma_b_b_ul2.safetensors",
+       "device": "default",
+       "type": "stable_audio"
+      }
+     },
+     "3": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+       "clip": [
+        "2",
+        0
+       ],
+       "text": "a door creaks"
+      }
+     },
+     "4": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+       "clip": [
+        "2",
+        0
+       ],
+       "text": ""
+      }
+     },
+     "5": {
+      "class_type": "EmptyLatentAudio",
+      "inputs": {
+       "batch_size": 1,
+       "seconds": 1.0
+      }
+     },
+     "6": {
+      "class_type": "KSampler",
+      "inputs": {
+       "cfg": 1.0,
+       "denoise": 1.0,
+       "latent_image": [
+        "5",
+        0
+       ],
+       "model": [
+        "1",
+        0
+       ],
+       "negative": [
+        "4",
+        0
+       ],
+       "positive": [
+        "3",
+        0
+       ],
+       "sampler_name": "lcm",
+       "scheduler": "simple",
+       "seed": 4242,
+       "steps": 8
+      }
+     },
+     "7": {
+      "class_type": "VAEDecodeAudio",
+      "inputs": {
+       "samples": [
+        "6",
+        0
+       ],
+       "vae": [
+        "1",
+        2
+       ]
+      }
+     },
+     "8": {
+      "class_type": "SaveAudio",
+      "inputs": {
+       "audio": [
+        "7",
+        0
+       ],
+       "filename_prefix": "audio/sa3-sfx"
+      }
+     }
+    }
+   ],
+   "levels": [
+    -1.0
+   ],
+   "reply": {
+    "error": null,
+    "status": "succeeded",
+    "workflow": "audio.generate.sa3-small-sfx"
+   },
+   "status": 202
+  },
+  "[\"sa3-small-sfx\", {\"seed\": 7}]": {
+   "graphs": [
+    {
+     "1": {
+      "class_type": "CheckpointLoaderSimple",
+      "inputs": {
+       "ckpt_name": "stable_audio_3_small_sfx.safetensors"
+      }
+     },
+     "2": {
+      "class_type": "CLIPLoader",
+      "inputs": {
+       "clip_name": "t5gemma_b_b_ul2.safetensors",
+       "device": "default",
+       "type": "stable_audio"
+      }
+     },
+     "3": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+       "clip": [
+        "2",
+        0
+       ],
+       "text": "a door creaks"
+      }
+     },
+     "4": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+       "clip": [
+        "2",
+        0
+       ],
+       "text": ""
+      }
+     },
+     "5": {
+      "class_type": "EmptyLatentAudio",
+      "inputs": {
+       "batch_size": 1,
+       "seconds": 10.0
+      }
+     },
+     "6": {
+      "class_type": "KSampler",
+      "inputs": {
+       "cfg": 1.0,
+       "denoise": 1.0,
+       "latent_image": [
+        "5",
+        0
+       ],
+       "model": [
+        "1",
+        0
+       ],
+       "negative": [
+        "4",
+        0
+       ],
+       "positive": [
+        "3",
+        0
+       ],
+       "sampler_name": "lcm",
+       "scheduler": "simple",
+       "seed": 7,
+       "steps": 8
+      }
+     },
+     "7": {
+      "class_type": "VAEDecodeAudio",
+      "inputs": {
+       "samples": [
+        "6",
+        0
+       ],
+       "vae": [
+        "1",
+        2
+       ]
+      }
+     },
+     "8": {
+      "class_type": "SaveAudio",
+      "inputs": {
+       "audio": [
+        "7",
+        0
+       ],
+       "filename_prefix": "audio/sa3-sfx"
+      }
+     }
+    }
+   ],
+   "levels": [
+    -1.0
+   ],
+   "reply": {
+    "error": null,
+    "status": "succeeded",
+    "workflow": "audio.generate.sa3-small-sfx"
+   },
+   "status": 202
+  },
+  "[\"sa3-small-sfx\", {\"tags\": \"folk\", \"lyrics\": \"la la\"}]": {
+   "graphs": [
+    {
+     "1": {
+      "class_type": "CheckpointLoaderSimple",
+      "inputs": {
+       "ckpt_name": "stable_audio_3_small_sfx.safetensors"
+      }
+     },
+     "2": {
+      "class_type": "CLIPLoader",
+      "inputs": {
+       "clip_name": "t5gemma_b_b_ul2.safetensors",
+       "device": "default",
+       "type": "stable_audio"
+      }
+     },
+     "3": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+       "clip": [
+        "2",
+        0
+       ],
+       "text": "a door creaks"
+      }
+     },
+     "4": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+       "clip": [
+        "2",
+        0
+       ],
+       "text": ""
+      }
+     },
+     "5": {
+      "class_type": "EmptyLatentAudio",
+      "inputs": {
+       "batch_size": 1,
+       "seconds": 10.0
+      }
+     },
+     "6": {
+      "class_type": "KSampler",
+      "inputs": {
+       "cfg": 1.0,
+       "denoise": 1.0,
+       "latent_image": [
+        "5",
+        0
+       ],
+       "model": [
+        "1",
+        0
+       ],
+       "negative": [
+        "4",
+        0
+       ],
+       "positive": [
+        "3",
+        0
+       ],
+       "sampler_name": "lcm",
+       "scheduler": "simple",
+       "seed": 4242,
+       "steps": 8
+      }
+     },
+     "7": {
+      "class_type": "VAEDecodeAudio",
+      "inputs": {
+       "samples": [
+        "6",
+        0
+       ],
+       "vae": [
+        "1",
+        2
+       ]
+      }
+     },
+     "8": {
+      "class_type": "SaveAudio",
+      "inputs": {
+       "audio": [
+        "7",
+        0
+       ],
+       "filename_prefix": "audio/sa3-sfx"
+      }
+     }
+    }
+   ],
+   "levels": [
+    -1.0
+   ],
+   "reply": {
+    "error": null,
+    "status": "succeeded",
+    "workflow": "audio.generate.sa3-small-sfx"
+   },
+   "status": 202
+  },
+  "[\"sa3-small-sfx\", {}]": {
+   "graphs": [
+    {
+     "1": {
+      "class_type": "CheckpointLoaderSimple",
+      "inputs": {
+       "ckpt_name": "stable_audio_3_small_sfx.safetensors"
+      }
+     },
+     "2": {
+      "class_type": "CLIPLoader",
+      "inputs": {
+       "clip_name": "t5gemma_b_b_ul2.safetensors",
+       "device": "default",
+       "type": "stable_audio"
+      }
+     },
+     "3": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+       "clip": [
+        "2",
+        0
+       ],
+       "text": "a door creaks"
+      }
+     },
+     "4": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+       "clip": [
+        "2",
+        0
+       ],
+       "text": ""
+      }
+     },
+     "5": {
+      "class_type": "EmptyLatentAudio",
+      "inputs": {
+       "batch_size": 1,
+       "seconds": 10.0
+      }
+     },
+     "6": {
+      "class_type": "KSampler",
+      "inputs": {
+       "cfg": 1.0,
+       "denoise": 1.0,
+       "latent_image": [
+        "5",
+        0
+       ],
+       "model": [
+        "1",
+        0
+       ],
+       "negative": [
+        "4",
+        0
+       ],
+       "positive": [
+        "3",
+        0
+       ],
+       "sampler_name": "lcm",
+       "scheduler": "simple",
+       "seed": 4242,
+       "steps": 8
+      }
+     },
+     "7": {
+      "class_type": "VAEDecodeAudio",
+      "inputs": {
+       "samples": [
+        "6",
+        0
+       ],
+       "vae": [
+        "1",
+        2
+       ]
+      }
+     },
+     "8": {
+      "class_type": "SaveAudio",
+      "inputs": {
+       "audio": [
+        "7",
+        0
+       ],
+       "filename_prefix": "audio/sa3-sfx"
+      }
+     }
+    }
+   ],
+   "levels": [
+    -1.0
+   ],
+   "reply": {
+    "error": null,
+    "status": "succeeded",
+    "workflow": "audio.generate.sa3-small-sfx"
+   },
+   "status": 202
+  },
+  "[\"sfx\", {}]": {
+   "graphs": [
+    {
+     "1": {
+      "class_type": "CheckpointLoaderSimple",
+      "inputs": {
+       "ckpt_name": "stable_audio_3_small_sfx.safetensors"
+      }
+     },
+     "2": {
+      "class_type": "CLIPLoader",
+      "inputs": {
+       "clip_name": "t5gemma_b_b_ul2.safetensors",
+       "device": "default",
+       "type": "stable_audio"
+      }
+     },
+     "3": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+       "clip": [
+        "2",
+        0
+       ],
+       "text": "a door creaks"
+      }
+     },
+     "4": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+       "clip": [
+        "2",
+        0
+       ],
+       "text": ""
+      }
+     },
+     "5": {
+      "class_type": "EmptyLatentAudio",
+      "inputs": {
+       "batch_size": 1,
+       "seconds": 10.0
+      }
+     },
+     "6": {
+      "class_type": "KSampler",
+      "inputs": {
+       "cfg": 1.0,
+       "denoise": 1.0,
+       "latent_image": [
+        "5",
+        0
+       ],
+       "model": [
+        "1",
+        0
+       ],
+       "negative": [
+        "4",
+        0
+       ],
+       "positive": [
+        "3",
+        0
+       ],
+       "sampler_name": "lcm",
+       "scheduler": "simple",
+       "seed": 4242,
+       "steps": 8
+      }
+     },
+     "7": {
+      "class_type": "VAEDecodeAudio",
+      "inputs": {
+       "samples": [
+        "6",
+        0
+       ],
+       "vae": [
+        "1",
+        2
+       ]
+      }
+     },
+     "8": {
+      "class_type": "SaveAudio",
+      "inputs": {
+       "audio": [
+        "7",
+        0
+       ],
+       "filename_prefix": "audio/sa3-sfx"
+      }
+     }
+    }
+   ],
+   "levels": [
+    -1.0
+   ],
+   "reply": {
+    "error": null,
+    "status": "succeeded",
+    "workflow": "audio.generate.sa3-small-sfx"
+   },
+   "status": 202
+  },
+  "[\"song\", {}]": {
+   "graphs": [
+    {
+     "1": {
+      "class_type": "CheckpointLoaderSimple",
+      "inputs": {
+       "ckpt_name": "yue2_3b_int8_convrot.safetensors"
+      }
+     },
+     "10": {
+      "class_type": "SaveAudioMP3",
+      "inputs": {
+       "audio": [
+        "9",
+        0
+       ],
+       "filename_prefix": "audio/yue2-song",
+       "quality": "320k"
+      }
+     },
+     "2": {
+      "class_type": "PrimitiveStringMultiline",
+      "inputs": {
+       "value": "a door creaks"
+      }
+     },
+     "3": {
+      "class_type": "PrimitiveStringMultiline",
+      "inputs": {
+       "value": "[instrumental]"
+      }
+     },
+     "30": {
+      "class_type": "PrimitiveInt",
+      "inputs": {
+       "value": 4242
+      }
+     },
+     "4": {
+      "class_type": "YuE2GenerateABC",
+      "inputs": {
+       "clip": [
+        "1",
+        1
+       ],
+       "lyrics": [
+        "3",
+        0
+       ],
+       "max_abc_tokens": 8192,
+       "mode": "full",
+       "penalty_window": 100,
+       "repetition_penalty": 1.005,
+       "seed": [
+        "30",
+        0
+       ],
+       "style": [
+        "2",
+        0
+       ],
+       "temperature": 0.7,
+       "top_k": 30,
+       "top_p": 0.9
+      }
+     },
+     "5": {
+      "class_type": "YuE2GenerateMusic",
+      "inputs": {
+       "abc": [
+        "4",
+        0
+       ],
+       "cfg_scale": 1.0,
+       "clip": [
+        "1",
+        1
+       ],
+       "lyrics": [
+        "3",
+        0
+       ],
+       "max_duration": 120.0,
+       "mode": "full",
+       "repetition_penalty": 1.2,
+       "seed": [
+        "30",
+        0
+       ],
+       "style": [
+        "2",
+        0
+       ],
+       "temperature": 1.0,
+       "top_k": 100,
+       "top_p": 0.95
+      }
+     },
+     "6": {
+      "class_type": "EmptyYuE2LatentAudio",
+      "inputs": {
+       "batch_size": 1,
+       "seconds": [
+        "5",
+        1
+       ]
+      }
+     },
+     "7": {
+      "class_type": "ConditioningZeroOut",
+      "inputs": {
+       "conditioning": [
+        "5",
+        0
+       ]
+      }
+     },
+     "8": {
+      "class_type": "KSampler",
+      "inputs": {
+       "cfg": 1.0,
+       "denoise": 1.0,
+       "latent_image": [
+        "6",
+        0
+       ],
+       "model": [
+        "1",
+        0
+       ],
+       "negative": [
+        "7",
+        0
+       ],
+       "positive": [
+        "5",
+        0
+       ],
+       "sampler_name": "dpmpp_2m",
+       "scheduler": "sgm_uniform",
+       "seed": [
+        "30",
+        0
+       ],
+       "steps": 8
+      }
+     },
+     "9": {
+      "class_type": "VAEDecodeAudio",
+      "inputs": {
+       "samples": [
+        "8",
+        0
+       ],
+       "vae": [
+        "1",
+        2
+       ]
+      }
+     }
+    }
+   ],
+   "levels": [],
+   "reply": {
+    "error": null,
+    "status": "succeeded",
+    "workflow": "audio.generate.yue2-song"
+   },
+   "status": 202
+  },
+  "[\"yue\", {}]": {
+   "graphs": [
+    {
+     "1": {
+      "class_type": "CheckpointLoaderSimple",
+      "inputs": {
+       "ckpt_name": "yue2_3b_int8_convrot.safetensors"
+      }
+     },
+     "10": {
+      "class_type": "SaveAudioMP3",
+      "inputs": {
+       "audio": [
+        "9",
+        0
+       ],
+       "filename_prefix": "audio/yue2-song",
+       "quality": "320k"
+      }
+     },
+     "2": {
+      "class_type": "PrimitiveStringMultiline",
+      "inputs": {
+       "value": "a door creaks"
+      }
+     },
+     "3": {
+      "class_type": "PrimitiveStringMultiline",
+      "inputs": {
+       "value": "[instrumental]"
+      }
+     },
+     "30": {
+      "class_type": "PrimitiveInt",
+      "inputs": {
+       "value": 4242
+      }
+     },
+     "4": {
+      "class_type": "YuE2GenerateABC",
+      "inputs": {
+       "clip": [
+        "1",
+        1
+       ],
+       "lyrics": [
+        "3",
+        0
+       ],
+       "max_abc_tokens": 8192,
+       "mode": "full",
+       "penalty_window": 100,
+       "repetition_penalty": 1.005,
+       "seed": [
+        "30",
+        0
+       ],
+       "style": [
+        "2",
+        0
+       ],
+       "temperature": 0.7,
+       "top_k": 30,
+       "top_p": 0.9
+      }
+     },
+     "5": {
+      "class_type": "YuE2GenerateMusic",
+      "inputs": {
+       "abc": [
+        "4",
+        0
+       ],
+       "cfg_scale": 1.0,
+       "clip": [
+        "1",
+        1
+       ],
+       "lyrics": [
+        "3",
+        0
+       ],
+       "max_duration": 120.0,
+       "mode": "full",
+       "repetition_penalty": 1.2,
+       "seed": [
+        "30",
+        0
+       ],
+       "style": [
+        "2",
+        0
+       ],
+       "temperature": 1.0,
+       "top_k": 100,
+       "top_p": 0.95
+      }
+     },
+     "6": {
+      "class_type": "EmptyYuE2LatentAudio",
+      "inputs": {
+       "batch_size": 1,
+       "seconds": [
+        "5",
+        1
+       ]
+      }
+     },
+     "7": {
+      "class_type": "ConditioningZeroOut",
+      "inputs": {
+       "conditioning": [
+        "5",
+        0
+       ]
+      }
+     },
+     "8": {
+      "class_type": "KSampler",
+      "inputs": {
+       "cfg": 1.0,
+       "denoise": 1.0,
+       "latent_image": [
+        "6",
+        0
+       ],
+       "model": [
+        "1",
+        0
+       ],
+       "negative": [
+        "7",
+        0
+       ],
+       "positive": [
+        "5",
+        0
+       ],
+       "sampler_name": "dpmpp_2m",
+       "scheduler": "sgm_uniform",
+       "seed": [
+        "30",
+        0
+       ],
+       "steps": 8
+      }
+     },
+     "9": {
+      "class_type": "VAEDecodeAudio",
+      "inputs": {
+       "samples": [
+        "8",
+        0
+       ],
+       "vae": [
+        "1",
+        2
+       ]
+      }
+     }
+    }
+   ],
+   "levels": [],
+   "reply": {
+    "error": null,
+    "status": "succeeded",
+    "workflow": "audio.generate.yue2-song"
+   },
+   "status": 202
+  },
+  "[\"yue2-song\", {\"duration\": \"long\"}]": {
+   "graphs": [],
+   "levels": [],
+   "reply": {
+    "error": "duration must be a finite number",
+    "status": "failed",
+    "workflow": "audio.generate.yue2-song"
+   },
+   "status": 202
+  },
+  "[\"yue2-song\", {\"duration\": 10}]": {
+   "graphs": [
+    {
+     "1": {
+      "class_type": "CheckpointLoaderSimple",
+      "inputs": {
+       "ckpt_name": "yue2_3b_int8_convrot.safetensors"
+      }
+     },
+     "10": {
+      "class_type": "SaveAudioMP3",
+      "inputs": {
+       "audio": [
+        "9",
+        0
+       ],
+       "filename_prefix": "audio/yue2-song",
+       "quality": "320k"
+      }
+     },
+     "2": {
+      "class_type": "PrimitiveStringMultiline",
+      "inputs": {
+       "value": "a door creaks"
+      }
+     },
+     "3": {
+      "class_type": "PrimitiveStringMultiline",
+      "inputs": {
+       "value": "[instrumental]"
+      }
+     },
+     "30": {
+      "class_type": "PrimitiveInt",
+      "inputs": {
+       "value": 4242
+      }
+     },
+     "4": {
+      "class_type": "YuE2GenerateABC",
+      "inputs": {
+       "clip": [
+        "1",
+        1
+       ],
+       "lyrics": [
+        "3",
+        0
+       ],
+       "max_abc_tokens": 8192,
+       "mode": "full",
+       "penalty_window": 100,
+       "repetition_penalty": 1.005,
+       "seed": [
+        "30",
+        0
+       ],
+       "style": [
+        "2",
+        0
+       ],
+       "temperature": 0.7,
+       "top_k": 30,
+       "top_p": 0.9
+      }
+     },
+     "5": {
+      "class_type": "YuE2GenerateMusic",
+      "inputs": {
+       "abc": [
+        "4",
+        0
+       ],
+       "cfg_scale": 1.0,
+       "clip": [
+        "1",
+        1
+       ],
+       "lyrics": [
+        "3",
+        0
+       ],
+       "max_duration": 10.0,
+       "mode": "full",
+       "repetition_penalty": 1.2,
+       "seed": [
+        "30",
+        0
+       ],
+       "style": [
+        "2",
+        0
+       ],
+       "temperature": 1.0,
+       "top_k": 100,
+       "top_p": 0.95
+      }
+     },
+     "6": {
+      "class_type": "EmptyYuE2LatentAudio",
+      "inputs": {
+       "batch_size": 1,
+       "seconds": [
+        "5",
+        1
+       ]
+      }
+     },
+     "7": {
+      "class_type": "ConditioningZeroOut",
+      "inputs": {
+       "conditioning": [
+        "5",
+        0
+       ]
+      }
+     },
+     "8": {
+      "class_type": "KSampler",
+      "inputs": {
+       "cfg": 1.0,
+       "denoise": 1.0,
+       "latent_image": [
+        "6",
+        0
+       ],
+       "model": [
+        "1",
+        0
+       ],
+       "negative": [
+        "7",
+        0
+       ],
+       "positive": [
+        "5",
+        0
+       ],
+       "sampler_name": "dpmpp_2m",
+       "scheduler": "sgm_uniform",
+       "seed": [
+        "30",
+        0
+       ],
+       "steps": 8
+      }
+     },
+     "9": {
+      "class_type": "VAEDecodeAudio",
+      "inputs": {
+       "samples": [
+        "8",
+        0
+       ],
+       "vae": [
+        "1",
+        2
+       ]
+      }
+     }
+    }
+   ],
+   "levels": [],
+   "reply": {
+    "error": null,
+    "status": "succeeded",
+    "workflow": "audio.generate.yue2-song"
+   },
+   "status": 202
+  },
+  "[\"yue2-song\", {\"duration\": 12.5}]": {
+   "graphs": [
+    {
+     "1": {
+      "class_type": "CheckpointLoaderSimple",
+      "inputs": {
+       "ckpt_name": "yue2_3b_int8_convrot.safetensors"
+      }
+     },
+     "10": {
+      "class_type": "SaveAudioMP3",
+      "inputs": {
+       "audio": [
+        "9",
+        0
+       ],
+       "filename_prefix": "audio/yue2-song",
+       "quality": "320k"
+      }
+     },
+     "2": {
+      "class_type": "PrimitiveStringMultiline",
+      "inputs": {
+       "value": "a door creaks"
+      }
+     },
+     "3": {
+      "class_type": "PrimitiveStringMultiline",
+      "inputs": {
+       "value": "[instrumental]"
+      }
+     },
+     "30": {
+      "class_type": "PrimitiveInt",
+      "inputs": {
+       "value": 4242
+      }
+     },
+     "4": {
+      "class_type": "YuE2GenerateABC",
+      "inputs": {
+       "clip": [
+        "1",
+        1
+       ],
+       "lyrics": [
+        "3",
+        0
+       ],
+       "max_abc_tokens": 8192,
+       "mode": "full",
+       "penalty_window": 100,
+       "repetition_penalty": 1.005,
+       "seed": [
+        "30",
+        0
+       ],
+       "style": [
+        "2",
+        0
+       ],
+       "temperature": 0.7,
+       "top_k": 30,
+       "top_p": 0.9
+      }
+     },
+     "5": {
+      "class_type": "YuE2GenerateMusic",
+      "inputs": {
+       "abc": [
+        "4",
+        0
+       ],
+       "cfg_scale": 1.0,
+       "clip": [
+        "1",
+        1
+       ],
+       "lyrics": [
+        "3",
+        0
+       ],
+       "max_duration": 12.5,
+       "mode": "full",
+       "repetition_penalty": 1.2,
+       "seed": [
+        "30",
+        0
+       ],
+       "style": [
+        "2",
+        0
+       ],
+       "temperature": 1.0,
+       "top_k": 100,
+       "top_p": 0.95
+      }
+     },
+     "6": {
+      "class_type": "EmptyYuE2LatentAudio",
+      "inputs": {
+       "batch_size": 1,
+       "seconds": [
+        "5",
+        1
+       ]
+      }
+     },
+     "7": {
+      "class_type": "ConditioningZeroOut",
+      "inputs": {
+       "conditioning": [
+        "5",
+        0
+       ]
+      }
+     },
+     "8": {
+      "class_type": "KSampler",
+      "inputs": {
+       "cfg": 1.0,
+       "denoise": 1.0,
+       "latent_image": [
+        "6",
+        0
+       ],
+       "model": [
+        "1",
+        0
+       ],
+       "negative": [
+        "7",
+        0
+       ],
+       "positive": [
+        "5",
+        0
+       ],
+       "sampler_name": "dpmpp_2m",
+       "scheduler": "sgm_uniform",
+       "seed": [
+        "30",
+        0
+       ],
+       "steps": 8
+      }
+     },
+     "9": {
+      "class_type": "VAEDecodeAudio",
+      "inputs": {
+       "samples": [
+        "8",
+        0
+       ],
+       "vae": [
+        "1",
+        2
+       ]
+      }
+     }
+    }
+   ],
+   "levels": [],
+   "reply": {
+    "error": null,
+    "status": "succeeded",
+    "workflow": "audio.generate.yue2-song"
+   },
+   "status": 202
+  },
+  "[\"yue2-song\", {\"duration\": 240}]": {
+   "graphs": [
+    {
+     "1": {
+      "class_type": "CheckpointLoaderSimple",
+      "inputs": {
+       "ckpt_name": "yue2_3b_int8_convrot.safetensors"
+      }
+     },
+     "10": {
+      "class_type": "SaveAudioMP3",
+      "inputs": {
+       "audio": [
+        "9",
+        0
+       ],
+       "filename_prefix": "audio/yue2-song",
+       "quality": "320k"
+      }
+     },
+     "2": {
+      "class_type": "PrimitiveStringMultiline",
+      "inputs": {
+       "value": "a door creaks"
+      }
+     },
+     "3": {
+      "class_type": "PrimitiveStringMultiline",
+      "inputs": {
+       "value": "[instrumental]"
+      }
+     },
+     "30": {
+      "class_type": "PrimitiveInt",
+      "inputs": {
+       "value": 4242
+      }
+     },
+     "4": {
+      "class_type": "YuE2GenerateABC",
+      "inputs": {
+       "clip": [
+        "1",
+        1
+       ],
+       "lyrics": [
+        "3",
+        0
+       ],
+       "max_abc_tokens": 8192,
+       "mode": "full",
+       "penalty_window": 100,
+       "repetition_penalty": 1.005,
+       "seed": [
+        "30",
+        0
+       ],
+       "style": [
+        "2",
+        0
+       ],
+       "temperature": 0.7,
+       "top_k": 30,
+       "top_p": 0.9
+      }
+     },
+     "5": {
+      "class_type": "YuE2GenerateMusic",
+      "inputs": {
+       "abc": [
+        "4",
+        0
+       ],
+       "cfg_scale": 1.0,
+       "clip": [
+        "1",
+        1
+       ],
+       "lyrics": [
+        "3",
+        0
+       ],
+       "max_duration": 240.0,
+       "mode": "full",
+       "repetition_penalty": 1.2,
+       "seed": [
+        "30",
+        0
+       ],
+       "style": [
+        "2",
+        0
+       ],
+       "temperature": 1.0,
+       "top_k": 100,
+       "top_p": 0.95
+      }
+     },
+     "6": {
+      "class_type": "EmptyYuE2LatentAudio",
+      "inputs": {
+       "batch_size": 1,
+       "seconds": [
+        "5",
+        1
+       ]
+      }
+     },
+     "7": {
+      "class_type": "ConditioningZeroOut",
+      "inputs": {
+       "conditioning": [
+        "5",
+        0
+       ]
+      }
+     },
+     "8": {
+      "class_type": "KSampler",
+      "inputs": {
+       "cfg": 1.0,
+       "denoise": 1.0,
+       "latent_image": [
+        "6",
+        0
+       ],
+       "model": [
+        "1",
+        0
+       ],
+       "negative": [
+        "7",
+        0
+       ],
+       "positive": [
+        "5",
+        0
+       ],
+       "sampler_name": "dpmpp_2m",
+       "scheduler": "sgm_uniform",
+       "seed": [
+        "30",
+        0
+       ],
+       "steps": 8
+      }
+     },
+     "9": {
+      "class_type": "VAEDecodeAudio",
+      "inputs": {
+       "samples": [
+        "8",
+        0
+       ],
+       "vae": [
+        "1",
+        2
+       ]
+      }
+     }
+    }
+   ],
+   "levels": [],
+   "reply": {
+    "error": null,
+    "status": "succeeded",
+    "workflow": "audio.generate.yue2-song"
+   },
+   "status": 202
+  },
+  "[\"yue2-song\", {\"duration\": 241}]": {
+   "graphs": [],
+   "levels": [],
+   "reply": {
+    "error": "duration must be <= 240",
+    "status": "failed",
+    "workflow": "audio.generate.yue2-song"
+   },
+   "status": 202
+  },
+  "[\"yue2-song\", {\"duration\": 360}]": {
+   "graphs": [],
+   "levels": [],
+   "reply": {
+    "error": "duration must be <= 240",
+    "status": "failed",
+    "workflow": "audio.generate.yue2-song"
+   },
+   "status": 202
+  },
+  "[\"yue2-song\", {\"duration\": 361}]": {
+   "graphs": [],
+   "levels": [],
+   "reply": {
+    "error": "duration must be <= 240",
+    "status": "failed",
+    "workflow": "audio.generate.yue2-song"
+   },
+   "status": 202
+  },
+  "[\"yue2-song\", {\"duration\": 9}]": {
+   "graphs": [],
+   "levels": [],
+   "reply": {
+    "error": "duration must be >= 10",
+    "status": "failed",
+    "workflow": "audio.generate.yue2-song"
+   },
+   "status": 202
+  },
+  "[\"yue2-song\", {\"seed\": 7}]": {
+   "graphs": [
+    {
+     "1": {
+      "class_type": "CheckpointLoaderSimple",
+      "inputs": {
+       "ckpt_name": "yue2_3b_int8_convrot.safetensors"
+      }
+     },
+     "10": {
+      "class_type": "SaveAudioMP3",
+      "inputs": {
+       "audio": [
+        "9",
+        0
+       ],
+       "filename_prefix": "audio/yue2-song",
+       "quality": "320k"
+      }
+     },
+     "2": {
+      "class_type": "PrimitiveStringMultiline",
+      "inputs": {
+       "value": "a door creaks"
+      }
+     },
+     "3": {
+      "class_type": "PrimitiveStringMultiline",
+      "inputs": {
+       "value": "[instrumental]"
+      }
+     },
+     "30": {
+      "class_type": "PrimitiveInt",
+      "inputs": {
+       "value": 7
+      }
+     },
+     "4": {
+      "class_type": "YuE2GenerateABC",
+      "inputs": {
+       "clip": [
+        "1",
+        1
+       ],
+       "lyrics": [
+        "3",
+        0
+       ],
+       "max_abc_tokens": 8192,
+       "mode": "full",
+       "penalty_window": 100,
+       "repetition_penalty": 1.005,
+       "seed": [
+        "30",
+        0
+       ],
+       "style": [
+        "2",
+        0
+       ],
+       "temperature": 0.7,
+       "top_k": 30,
+       "top_p": 0.9
+      }
+     },
+     "5": {
+      "class_type": "YuE2GenerateMusic",
+      "inputs": {
+       "abc": [
+        "4",
+        0
+       ],
+       "cfg_scale": 1.0,
+       "clip": [
+        "1",
+        1
+       ],
+       "lyrics": [
+        "3",
+        0
+       ],
+       "max_duration": 120.0,
+       "mode": "full",
+       "repetition_penalty": 1.2,
+       "seed": [
+        "30",
+        0
+       ],
+       "style": [
+        "2",
+        0
+       ],
+       "temperature": 1.0,
+       "top_k": 100,
+       "top_p": 0.95
+      }
+     },
+     "6": {
+      "class_type": "EmptyYuE2LatentAudio",
+      "inputs": {
+       "batch_size": 1,
+       "seconds": [
+        "5",
+        1
+       ]
+      }
+     },
+     "7": {
+      "class_type": "ConditioningZeroOut",
+      "inputs": {
+       "conditioning": [
+        "5",
+        0
+       ]
+      }
+     },
+     "8": {
+      "class_type": "KSampler",
+      "inputs": {
+       "cfg": 1.0,
+       "denoise": 1.0,
+       "latent_image": [
+        "6",
+        0
+       ],
+       "model": [
+        "1",
+        0
+       ],
+       "negative": [
+        "7",
+        0
+       ],
+       "positive": [
+        "5",
+        0
+       ],
+       "sampler_name": "dpmpp_2m",
+       "scheduler": "sgm_uniform",
+       "seed": [
+        "30",
+        0
+       ],
+       "steps": 8
+      }
+     },
+     "9": {
+      "class_type": "VAEDecodeAudio",
+      "inputs": {
+       "samples": [
+        "8",
+        0
+       ],
+       "vae": [
+        "1",
+        2
+       ]
+      }
+     }
+    }
+   ],
+   "levels": [],
+   "reply": {
+    "error": null,
+    "status": "succeeded",
+    "workflow": "audio.generate.yue2-song"
+   },
+   "status": 202
+  },
+  "[\"yue2-song\", {\"tags\": \"folk\", \"lyrics\": \"la la\"}]": {
+   "graphs": [
+    {
+     "1": {
+      "class_type": "CheckpointLoaderSimple",
+      "inputs": {
+       "ckpt_name": "yue2_3b_int8_convrot.safetensors"
+      }
+     },
+     "10": {
+      "class_type": "SaveAudioMP3",
+      "inputs": {
+       "audio": [
+        "9",
+        0
+       ],
+       "filename_prefix": "audio/yue2-song",
+       "quality": "320k"
+      }
+     },
+     "2": {
+      "class_type": "PrimitiveStringMultiline",
+      "inputs": {
+       "value": "folk"
+      }
+     },
+     "3": {
+      "class_type": "PrimitiveStringMultiline",
+      "inputs": {
+       "value": "la la"
+      }
+     },
+     "30": {
+      "class_type": "PrimitiveInt",
+      "inputs": {
+       "value": 4242
+      }
+     },
+     "4": {
+      "class_type": "YuE2GenerateABC",
+      "inputs": {
+       "clip": [
+        "1",
+        1
+       ],
+       "lyrics": [
+        "3",
+        0
+       ],
+       "max_abc_tokens": 8192,
+       "mode": "full",
+       "penalty_window": 100,
+       "repetition_penalty": 1.005,
+       "seed": [
+        "30",
+        0
+       ],
+       "style": [
+        "2",
+        0
+       ],
+       "temperature": 0.7,
+       "top_k": 30,
+       "top_p": 0.9
+      }
+     },
+     "5": {
+      "class_type": "YuE2GenerateMusic",
+      "inputs": {
+       "abc": [
+        "4",
+        0
+       ],
+       "cfg_scale": 1.0,
+       "clip": [
+        "1",
+        1
+       ],
+       "lyrics": [
+        "3",
+        0
+       ],
+       "max_duration": 120.0,
+       "mode": "full",
+       "repetition_penalty": 1.2,
+       "seed": [
+        "30",
+        0
+       ],
+       "style": [
+        "2",
+        0
+       ],
+       "temperature": 1.0,
+       "top_k": 100,
+       "top_p": 0.95
+      }
+     },
+     "6": {
+      "class_type": "EmptyYuE2LatentAudio",
+      "inputs": {
+       "batch_size": 1,
+       "seconds": [
+        "5",
+        1
+       ]
+      }
+     },
+     "7": {
+      "class_type": "ConditioningZeroOut",
+      "inputs": {
+       "conditioning": [
+        "5",
+        0
+       ]
+      }
+     },
+     "8": {
+      "class_type": "KSampler",
+      "inputs": {
+       "cfg": 1.0,
+       "denoise": 1.0,
+       "latent_image": [
+        "6",
+        0
+       ],
+       "model": [
+        "1",
+        0
+       ],
+       "negative": [
+        "7",
+        0
+       ],
+       "positive": [
+        "5",
+        0
+       ],
+       "sampler_name": "dpmpp_2m",
+       "scheduler": "sgm_uniform",
+       "seed": [
+        "30",
+        0
+       ],
+       "steps": 8
+      }
+     },
+     "9": {
+      "class_type": "VAEDecodeAudio",
+      "inputs": {
+       "samples": [
+        "8",
+        0
+       ],
+       "vae": [
+        "1",
+        2
+       ]
+      }
+     }
+    }
+   ],
+   "levels": [],
+   "reply": {
+    "error": null,
+    "status": "succeeded",
+    "workflow": "audio.generate.yue2-song"
+   },
+   "status": 202
+  },
+  "[\"yue2-song\", {}]": {
+   "graphs": [
+    {
+     "1": {
+      "class_type": "CheckpointLoaderSimple",
+      "inputs": {
+       "ckpt_name": "yue2_3b_int8_convrot.safetensors"
+      }
+     },
+     "10": {
+      "class_type": "SaveAudioMP3",
+      "inputs": {
+       "audio": [
+        "9",
+        0
+       ],
+       "filename_prefix": "audio/yue2-song",
+       "quality": "320k"
+      }
+     },
+     "2": {
+      "class_type": "PrimitiveStringMultiline",
+      "inputs": {
+       "value": "a door creaks"
+      }
+     },
+     "3": {
+      "class_type": "PrimitiveStringMultiline",
+      "inputs": {
+       "value": "[instrumental]"
+      }
+     },
+     "30": {
+      "class_type": "PrimitiveInt",
+      "inputs": {
+       "value": 4242
+      }
+     },
+     "4": {
+      "class_type": "YuE2GenerateABC",
+      "inputs": {
+       "clip": [
+        "1",
+        1
+       ],
+       "lyrics": [
+        "3",
+        0
+       ],
+       "max_abc_tokens": 8192,
+       "mode": "full",
+       "penalty_window": 100,
+       "repetition_penalty": 1.005,
+       "seed": [
+        "30",
+        0
+       ],
+       "style": [
+        "2",
+        0
+       ],
+       "temperature": 0.7,
+       "top_k": 30,
+       "top_p": 0.9
+      }
+     },
+     "5": {
+      "class_type": "YuE2GenerateMusic",
+      "inputs": {
+       "abc": [
+        "4",
+        0
+       ],
+       "cfg_scale": 1.0,
+       "clip": [
+        "1",
+        1
+       ],
+       "lyrics": [
+        "3",
+        0
+       ],
+       "max_duration": 120.0,
+       "mode": "full",
+       "repetition_penalty": 1.2,
+       "seed": [
+        "30",
+        0
+       ],
+       "style": [
+        "2",
+        0
+       ],
+       "temperature": 1.0,
+       "top_k": 100,
+       "top_p": 0.95
+      }
+     },
+     "6": {
+      "class_type": "EmptyYuE2LatentAudio",
+      "inputs": {
+       "batch_size": 1,
+       "seconds": [
+        "5",
+        1
+       ]
+      }
+     },
+     "7": {
+      "class_type": "ConditioningZeroOut",
+      "inputs": {
+       "conditioning": [
+        "5",
+        0
+       ]
+      }
+     },
+     "8": {
+      "class_type": "KSampler",
+      "inputs": {
+       "cfg": 1.0,
+       "denoise": 1.0,
+       "latent_image": [
+        "6",
+        0
+       ],
+       "model": [
+        "1",
+        0
+       ],
+       "negative": [
+        "7",
+        0
+       ],
+       "positive": [
+        "5",
+        0
+       ],
+       "sampler_name": "dpmpp_2m",
+       "scheduler": "sgm_uniform",
+       "seed": [
+        "30",
+        0
+       ],
+       "steps": 8
+      }
+     },
+     "9": {
+      "class_type": "VAEDecodeAudio",
+      "inputs": {
+       "samples": [
+        "8",
+        0
+       ],
+       "vae": [
+        "1",
+        2
+       ]
+      }
+     }
+    }
+   ],
+   "levels": [],
+   "reply": {
+    "error": null,
+    "status": "succeeded",
+    "workflow": "audio.generate.yue2-song"
+   },
+   "status": 202
+  }
+ },
+ "/v1/audio/generate": {
+  "[\"\", {}]": {
+   "graphs": [
+    {
+     "1": {
+      "class_type": "CheckpointLoaderSimple",
+      "inputs": {
+       "ckpt_name": "ace_music_v1_flash_int8_convrot.safetensors"
+      }
+     },
+     "2": {
+      "class_type": "TextEncodeAceMusicFlash",
+      "inputs": {
+       "abc": [
+        "8",
+        0
+       ],
+       "abc_penalty_window": 100,
+       "abc_repetition_penalty": 1.005,
+       "abc_temperature": 0.7,
+       "abc_top_k": 30,
+       "abc_top_p": 0.9,
+       "caption": "a door creaks",
+       "clip": [
+        "1",
+        1
+       ],
+       "duration": 60.0,
+       "loop_depth": 2,
+       "lyrics": "[instrumental]",
+       "music_penalty_window": 50,
+       "music_repetition_penalty": 1.2,
+       "music_temperature": 1.0,
+       "music_top_k": 100,
+       "music_top_p": 0.95,
+       "plan_mode": "use supplied plan",
+       "plan_mode.plan": [
+        "8",
+        1
+       ],
+       "seed": 4242,
+       "use_abc": false
+      }
+     },
+     "3": {
+      "class_type": "EmptyAceMusicFlashLatentAudio",
+      "inputs": {
+       "batch_size": 1,
+       "seconds": [
+        "2",
+        1
+       ]
+      }
+     },
+     "4": {
+      "class_type": "ConditioningZeroOut",
+      "inputs": {
+       "conditioning": [
+        "2",
+        0
+       ]
+      }
+     },
+     "5": {
+      "class_type": "KSampler",
+      "inputs": {
+       "cfg": 1.0,
+       "denoise": 1.0,
+       "latent_image": [
+        "3",
+        0
+       ],
+       "model": [
+        "1",
+        0
+       ],
+       "negative": [
+        "4",
+        0
+       ],
+       "positive": [
+        "2",
+        0
+       ],
+       "sampler_name": "ab3",
+       "scheduler": "simple",
+       "seed": 4242,
+       "steps": 15
+      }
+     },
+     "6": {
+      "class_type": "VAEDecodeAudio",
+      "inputs": {
+       "samples": [
+        "5",
+        0
+       ],
+       "vae": [
+        "1",
+        2
+       ]
+      }
+     },
+     "7": {
+      "class_type": "SaveAudioAdvanced",
+      "inputs": {
+       "audio": [
+        "6",
+        0
+       ],
+       "filename_prefix": "audio/ace-music-v1-flash",
+       "format": "flac"
+      }
+     },
+     "8": {
+      "class_type": "AceMusicFlashGenerateABC",
+      "inputs": {
+       "abc_penalty_window": 100,
+       "abc_repetition_penalty": 1.005,
+       "abc_temperature": 0.7,
+       "abc_top_k": 30,
+       "abc_top_p": 0.9,
+       "caption": "a door creaks",
+       "clip": [
+        "1",
+        1
+       ],
+       "duration": 60.0,
+       "loop_depth": 2,
+       "lyrics": "[instrumental]",
+       "max_abc_tokens": 8192,
+       "plan_mode": "generate",
+       "plan_mode.plan_penalty_window": 0,
+       "plan_mode.plan_repetition_penalty": 1.0,
+       "plan_mode.plan_temperature": 1.0,
+       "plan_mode.plan_top_k": 30,
+       "plan_mode.plan_top_p": 0.9,
+       "seed": 4242
+      }
+     }
+    }
+   ],
+   "levels": [],
+   "reply": "ace-music-v1-flash",
+   "status": 200
+  },
+  "[\"ACE-Flash\", {}]": {
+   "graphs": [
+    {
+     "1": {
+      "class_type": "CheckpointLoaderSimple",
+      "inputs": {
+       "ckpt_name": "ace_music_v1_flash_int8_convrot.safetensors"
+      }
+     },
+     "2": {
+      "class_type": "TextEncodeAceMusicFlash",
+      "inputs": {
+       "abc": [
+        "8",
+        0
+       ],
+       "abc_penalty_window": 100,
+       "abc_repetition_penalty": 1.005,
+       "abc_temperature": 0.7,
+       "abc_top_k": 30,
+       "abc_top_p": 0.9,
+       "caption": "a door creaks",
+       "clip": [
+        "1",
+        1
+       ],
+       "duration": 60.0,
+       "loop_depth": 2,
+       "lyrics": "[instrumental]",
+       "music_penalty_window": 50,
+       "music_repetition_penalty": 1.2,
+       "music_temperature": 1.0,
+       "music_top_k": 100,
+       "music_top_p": 0.95,
+       "plan_mode": "use supplied plan",
+       "plan_mode.plan": [
+        "8",
+        1
+       ],
+       "seed": 4242,
+       "use_abc": false
+      }
+     },
+     "3": {
+      "class_type": "EmptyAceMusicFlashLatentAudio",
+      "inputs": {
+       "batch_size": 1,
+       "seconds": [
+        "2",
+        1
+       ]
+      }
+     },
+     "4": {
+      "class_type": "ConditioningZeroOut",
+      "inputs": {
+       "conditioning": [
+        "2",
+        0
+       ]
+      }
+     },
+     "5": {
+      "class_type": "KSampler",
+      "inputs": {
+       "cfg": 1.0,
+       "denoise": 1.0,
+       "latent_image": [
+        "3",
+        0
+       ],
+       "model": [
+        "1",
+        0
+       ],
+       "negative": [
+        "4",
+        0
+       ],
+       "positive": [
+        "2",
+        0
+       ],
+       "sampler_name": "ab3",
+       "scheduler": "simple",
+       "seed": 4242,
+       "steps": 15
+      }
+     },
+     "6": {
+      "class_type": "VAEDecodeAudio",
+      "inputs": {
+       "samples": [
+        "5",
+        0
+       ],
+       "vae": [
+        "1",
+        2
+       ]
+      }
+     },
+     "7": {
+      "class_type": "SaveAudioAdvanced",
+      "inputs": {
+       "audio": [
+        "6",
+        0
+       ],
+       "filename_prefix": "audio/ace-music-v1-flash",
+       "format": "flac"
+      }
+     },
+     "8": {
+      "class_type": "AceMusicFlashGenerateABC",
+      "inputs": {
+       "abc_penalty_window": 100,
+       "abc_repetition_penalty": 1.005,
+       "abc_temperature": 0.7,
+       "abc_top_k": 30,
+       "abc_top_p": 0.9,
+       "caption": "a door creaks",
+       "clip": [
+        "1",
+        1
+       ],
+       "duration": 60.0,
+       "loop_depth": 2,
+       "lyrics": "[instrumental]",
+       "max_abc_tokens": 8192,
+       "plan_mode": "generate",
+       "plan_mode.plan_penalty_window": 0,
+       "plan_mode.plan_repetition_penalty": 1.0,
+       "plan_mode.plan_temperature": 1.0,
+       "plan_mode.plan_top_k": 30,
+       "plan_mode.plan_top_p": 0.9,
+       "seed": 4242
+      }
+     }
+    }
+   ],
+   "levels": [],
+   "reply": "ace-music-v1-flash",
+   "status": 200
+  },
+  "[\"ace-music\", {}]": {
+   "graphs": [
+    {
+     "1": {
+      "class_type": "CheckpointLoaderSimple",
+      "inputs": {
+       "ckpt_name": "ace_music_v1_flash_int8_convrot.safetensors"
+      }
+     },
+     "2": {
+      "class_type": "TextEncodeAceMusicFlash",
+      "inputs": {
+       "abc": [
+        "8",
+        0
+       ],
+       "abc_penalty_window": 100,
+       "abc_repetition_penalty": 1.005,
+       "abc_temperature": 0.7,
+       "abc_top_k": 30,
+       "abc_top_p": 0.9,
+       "caption": "a door creaks",
+       "clip": [
+        "1",
+        1
+       ],
+       "duration": 60.0,
+       "loop_depth": 2,
+       "lyrics": "[instrumental]",
+       "music_penalty_window": 50,
+       "music_repetition_penalty": 1.2,
+       "music_temperature": 1.0,
+       "music_top_k": 100,
+       "music_top_p": 0.95,
+       "plan_mode": "use supplied plan",
+       "plan_mode.plan": [
+        "8",
+        1
+       ],
+       "seed": 4242,
+       "use_abc": false
+      }
+     },
+     "3": {
+      "class_type": "EmptyAceMusicFlashLatentAudio",
+      "inputs": {
+       "batch_size": 1,
+       "seconds": [
+        "2",
+        1
+       ]
+      }
+     },
+     "4": {
+      "class_type": "ConditioningZeroOut",
+      "inputs": {
+       "conditioning": [
+        "2",
+        0
+       ]
+      }
+     },
+     "5": {
+      "class_type": "KSampler",
+      "inputs": {
+       "cfg": 1.0,
+       "denoise": 1.0,
+       "latent_image": [
+        "3",
+        0
+       ],
+       "model": [
+        "1",
+        0
+       ],
+       "negative": [
+        "4",
+        0
+       ],
+       "positive": [
+        "2",
+        0
+       ],
+       "sampler_name": "ab3",
+       "scheduler": "simple",
+       "seed": 4242,
+       "steps": 15
+      }
+     },
+     "6": {
+      "class_type": "VAEDecodeAudio",
+      "inputs": {
+       "samples": [
+        "5",
+        0
+       ],
+       "vae": [
+        "1",
+        2
+       ]
+      }
+     },
+     "7": {
+      "class_type": "SaveAudioAdvanced",
+      "inputs": {
+       "audio": [
+        "6",
+        0
+       ],
+       "filename_prefix": "audio/ace-music-v1-flash",
+       "format": "flac"
+      }
+     },
+     "8": {
+      "class_type": "AceMusicFlashGenerateABC",
+      "inputs": {
+       "abc_penalty_window": 100,
+       "abc_repetition_penalty": 1.005,
+       "abc_temperature": 0.7,
+       "abc_top_k": 30,
+       "abc_top_p": 0.9,
+       "caption": "a door creaks",
+       "clip": [
+        "1",
+        1
+       ],
+       "duration": 60.0,
+       "loop_depth": 2,
+       "lyrics": "[instrumental]",
+       "max_abc_tokens": 8192,
+       "plan_mode": "generate",
+       "plan_mode.plan_penalty_window": 0,
+       "plan_mode.plan_repetition_penalty": 1.0,
+       "plan_mode.plan_temperature": 1.0,
+       "plan_mode.plan_top_k": 30,
+       "plan_mode.plan_top_p": 0.9,
+       "seed": 4242
+      }
+     }
+    }
+   ],
+   "levels": [],
+   "reply": "ace-music-v1-flash",
+   "status": 200
+  },
+  "[\"ace-music-v1-flash\", {\"duration\": \"long\"}]": {
+   "graphs": [],
+   "levels": [],
+   "reply": {
+    "code": null,
+    "message": "duration must be a finite number",
+    "param": "duration",
+    "type": "invalid_request_error"
+   },
+   "status": 400
+  },
+  "[\"ace-music-v1-flash\", {\"duration\": 0.5}]": {
+   "graphs": [],
+   "levels": [],
+   "reply": {
+    "code": null,
+    "message": "duration must be >= 1",
+    "param": "duration",
+    "type": "invalid_request_error"
+   },
+   "status": 400
+  },
+  "[\"ace-music-v1-flash\", {\"duration\": 12.5}]": {
+   "graphs": [
+    {
+     "1": {
+      "class_type": "CheckpointLoaderSimple",
+      "inputs": {
+       "ckpt_name": "ace_music_v1_flash_int8_convrot.safetensors"
+      }
+     },
+     "2": {
+      "class_type": "TextEncodeAceMusicFlash",
+      "inputs": {
+       "abc": [
+        "8",
+        0
+       ],
+       "abc_penalty_window": 100,
+       "abc_repetition_penalty": 1.005,
+       "abc_temperature": 0.7,
+       "abc_top_k": 30,
+       "abc_top_p": 0.9,
+       "caption": "a door creaks",
+       "clip": [
+        "1",
+        1
+       ],
+       "duration": 12.5,
+       "loop_depth": 2,
+       "lyrics": "[instrumental]",
+       "music_penalty_window": 50,
+       "music_repetition_penalty": 1.2,
+       "music_temperature": 1.0,
+       "music_top_k": 100,
+       "music_top_p": 0.95,
+       "plan_mode": "use supplied plan",
+       "plan_mode.plan": [
+        "8",
+        1
+       ],
+       "seed": 4242,
+       "use_abc": false
+      }
+     },
+     "3": {
+      "class_type": "EmptyAceMusicFlashLatentAudio",
+      "inputs": {
+       "batch_size": 1,
+       "seconds": [
+        "2",
+        1
+       ]
+      }
+     },
+     "4": {
+      "class_type": "ConditioningZeroOut",
+      "inputs": {
+       "conditioning": [
+        "2",
+        0
+       ]
+      }
+     },
+     "5": {
+      "class_type": "KSampler",
+      "inputs": {
+       "cfg": 1.0,
+       "denoise": 1.0,
+       "latent_image": [
+        "3",
+        0
+       ],
+       "model": [
+        "1",
+        0
+       ],
+       "negative": [
+        "4",
+        0
+       ],
+       "positive": [
+        "2",
+        0
+       ],
+       "sampler_name": "ab3",
+       "scheduler": "simple",
+       "seed": 4242,
+       "steps": 15
+      }
+     },
+     "6": {
+      "class_type": "VAEDecodeAudio",
+      "inputs": {
+       "samples": [
+        "5",
+        0
+       ],
+       "vae": [
+        "1",
+        2
+       ]
+      }
+     },
+     "7": {
+      "class_type": "SaveAudioAdvanced",
+      "inputs": {
+       "audio": [
+        "6",
+        0
+       ],
+       "filename_prefix": "audio/ace-music-v1-flash",
+       "format": "flac"
+      }
+     },
+     "8": {
+      "class_type": "AceMusicFlashGenerateABC",
+      "inputs": {
+       "abc_penalty_window": 100,
+       "abc_repetition_penalty": 1.005,
+       "abc_temperature": 0.7,
+       "abc_top_k": 30,
+       "abc_top_p": 0.9,
+       "caption": "a door creaks",
+       "clip": [
+        "1",
+        1
+       ],
+       "duration": 12.5,
+       "loop_depth": 2,
+       "lyrics": "[instrumental]",
+       "max_abc_tokens": 8192,
+       "plan_mode": "generate",
+       "plan_mode.plan_penalty_window": 0,
+       "plan_mode.plan_repetition_penalty": 1.0,
+       "plan_mode.plan_temperature": 1.0,
+       "plan_mode.plan_top_k": 30,
+       "plan_mode.plan_top_p": 0.9,
+       "seed": 4242
+      }
+     }
+    }
+   ],
+   "levels": [],
+   "reply": "ace-music-v1-flash",
+   "status": 200
+  },
+  "[\"ace-music-v1-flash\", {\"duration\": 1}]": {
+   "graphs": [
+    {
+     "1": {
+      "class_type": "CheckpointLoaderSimple",
+      "inputs": {
+       "ckpt_name": "ace_music_v1_flash_int8_convrot.safetensors"
+      }
+     },
+     "2": {
+      "class_type": "TextEncodeAceMusicFlash",
+      "inputs": {
+       "abc": [
+        "8",
+        0
+       ],
+       "abc_penalty_window": 100,
+       "abc_repetition_penalty": 1.005,
+       "abc_temperature": 0.7,
+       "abc_top_k": 30,
+       "abc_top_p": 0.9,
+       "caption": "a door creaks",
+       "clip": [
+        "1",
+        1
+       ],
+       "duration": 1.0,
+       "loop_depth": 2,
+       "lyrics": "[instrumental]",
+       "music_penalty_window": 50,
+       "music_repetition_penalty": 1.2,
+       "music_temperature": 1.0,
+       "music_top_k": 100,
+       "music_top_p": 0.95,
+       "plan_mode": "use supplied plan",
+       "plan_mode.plan": [
+        "8",
+        1
+       ],
+       "seed": 4242,
+       "use_abc": false
+      }
+     },
+     "3": {
+      "class_type": "EmptyAceMusicFlashLatentAudio",
+      "inputs": {
+       "batch_size": 1,
+       "seconds": [
+        "2",
+        1
+       ]
+      }
+     },
+     "4": {
+      "class_type": "ConditioningZeroOut",
+      "inputs": {
+       "conditioning": [
+        "2",
+        0
+       ]
+      }
+     },
+     "5": {
+      "class_type": "KSampler",
+      "inputs": {
+       "cfg": 1.0,
+       "denoise": 1.0,
+       "latent_image": [
+        "3",
+        0
+       ],
+       "model": [
+        "1",
+        0
+       ],
+       "negative": [
+        "4",
+        0
+       ],
+       "positive": [
+        "2",
+        0
+       ],
+       "sampler_name": "ab3",
+       "scheduler": "simple",
+       "seed": 4242,
+       "steps": 15
+      }
+     },
+     "6": {
+      "class_type": "VAEDecodeAudio",
+      "inputs": {
+       "samples": [
+        "5",
+        0
+       ],
+       "vae": [
+        "1",
+        2
+       ]
+      }
+     },
+     "7": {
+      "class_type": "SaveAudioAdvanced",
+      "inputs": {
+       "audio": [
+        "6",
+        0
+       ],
+       "filename_prefix": "audio/ace-music-v1-flash",
+       "format": "flac"
+      }
+     },
+     "8": {
+      "class_type": "AceMusicFlashGenerateABC",
+      "inputs": {
+       "abc_penalty_window": 100,
+       "abc_repetition_penalty": 1.005,
+       "abc_temperature": 0.7,
+       "abc_top_k": 30,
+       "abc_top_p": 0.9,
+       "caption": "a door creaks",
+       "clip": [
+        "1",
+        1
+       ],
+       "duration": 1.0,
+       "loop_depth": 2,
+       "lyrics": "[instrumental]",
+       "max_abc_tokens": 8192,
+       "plan_mode": "generate",
+       "plan_mode.plan_penalty_window": 0,
+       "plan_mode.plan_repetition_penalty": 1.0,
+       "plan_mode.plan_temperature": 1.0,
+       "plan_mode.plan_top_k": 30,
+       "plan_mode.plan_top_p": 0.9,
+       "seed": 4242
+      }
+     }
+    }
+   ],
+   "levels": [],
+   "reply": "ace-music-v1-flash",
+   "status": 200
+  },
+  "[\"ace-music-v1-flash\", {\"duration\": 600}]": {
+   "graphs": [
+    {
+     "1": {
+      "class_type": "CheckpointLoaderSimple",
+      "inputs": {
+       "ckpt_name": "ace_music_v1_flash_int8_convrot.safetensors"
+      }
+     },
+     "2": {
+      "class_type": "TextEncodeAceMusicFlash",
+      "inputs": {
+       "abc": [
+        "8",
+        0
+       ],
+       "abc_penalty_window": 100,
+       "abc_repetition_penalty": 1.005,
+       "abc_temperature": 0.7,
+       "abc_top_k": 30,
+       "abc_top_p": 0.9,
+       "caption": "a door creaks",
+       "clip": [
+        "1",
+        1
+       ],
+       "duration": 600.0,
+       "loop_depth": 2,
+       "lyrics": "[instrumental]",
+       "music_penalty_window": 50,
+       "music_repetition_penalty": 1.2,
+       "music_temperature": 1.0,
+       "music_top_k": 100,
+       "music_top_p": 0.95,
+       "plan_mode": "use supplied plan",
+       "plan_mode.plan": [
+        "8",
+        1
+       ],
+       "seed": 4242,
+       "use_abc": false
+      }
+     },
+     "3": {
+      "class_type": "EmptyAceMusicFlashLatentAudio",
+      "inputs": {
+       "batch_size": 1,
+       "seconds": [
+        "2",
+        1
+       ]
+      }
+     },
+     "4": {
+      "class_type": "ConditioningZeroOut",
+      "inputs": {
+       "conditioning": [
+        "2",
+        0
+       ]
+      }
+     },
+     "5": {
+      "class_type": "KSampler",
+      "inputs": {
+       "cfg": 1.0,
+       "denoise": 1.0,
+       "latent_image": [
+        "3",
+        0
+       ],
+       "model": [
+        "1",
+        0
+       ],
+       "negative": [
+        "4",
+        0
+       ],
+       "positive": [
+        "2",
+        0
+       ],
+       "sampler_name": "ab3",
+       "scheduler": "simple",
+       "seed": 4242,
+       "steps": 15
+      }
+     },
+     "6": {
+      "class_type": "VAEDecodeAudio",
+      "inputs": {
+       "samples": [
+        "5",
+        0
+       ],
+       "vae": [
+        "1",
+        2
+       ]
+      }
+     },
+     "7": {
+      "class_type": "SaveAudioAdvanced",
+      "inputs": {
+       "audio": [
+        "6",
+        0
+       ],
+       "filename_prefix": "audio/ace-music-v1-flash",
+       "format": "flac"
+      }
+     },
+     "8": {
+      "class_type": "AceMusicFlashGenerateABC",
+      "inputs": {
+       "abc_penalty_window": 100,
+       "abc_repetition_penalty": 1.005,
+       "abc_temperature": 0.7,
+       "abc_top_k": 30,
+       "abc_top_p": 0.9,
+       "caption": "a door creaks",
+       "clip": [
+        "1",
+        1
+       ],
+       "duration": 600.0,
+       "loop_depth": 2,
+       "lyrics": "[instrumental]",
+       "max_abc_tokens": 8192,
+       "plan_mode": "generate",
+       "plan_mode.plan_penalty_window": 0,
+       "plan_mode.plan_repetition_penalty": 1.0,
+       "plan_mode.plan_temperature": 1.0,
+       "plan_mode.plan_top_k": 30,
+       "plan_mode.plan_top_p": 0.9,
+       "seed": 4242
+      }
+     }
+    }
+   ],
+   "levels": [],
+   "reply": "ace-music-v1-flash",
+   "status": 200
+  },
+  "[\"ace-music-v1-flash\", {\"duration\": 601}]": {
+   "graphs": [],
+   "levels": [],
+   "reply": {
+    "code": null,
+    "message": "duration must be <= 600",
+    "param": "duration",
+    "type": "invalid_request_error"
+   },
+   "status": 400
+  },
+  "[\"ace-music-v1-flash\", {\"seed\": 7}]": {
+   "graphs": [
+    {
+     "1": {
+      "class_type": "CheckpointLoaderSimple",
+      "inputs": {
+       "ckpt_name": "ace_music_v1_flash_int8_convrot.safetensors"
+      }
+     },
+     "2": {
+      "class_type": "TextEncodeAceMusicFlash",
+      "inputs": {
+       "abc": [
+        "8",
+        0
+       ],
+       "abc_penalty_window": 100,
+       "abc_repetition_penalty": 1.005,
+       "abc_temperature": 0.7,
+       "abc_top_k": 30,
+       "abc_top_p": 0.9,
+       "caption": "a door creaks",
+       "clip": [
+        "1",
+        1
+       ],
+       "duration": 60.0,
+       "loop_depth": 2,
+       "lyrics": "[instrumental]",
+       "music_penalty_window": 50,
+       "music_repetition_penalty": 1.2,
+       "music_temperature": 1.0,
+       "music_top_k": 100,
+       "music_top_p": 0.95,
+       "plan_mode": "use supplied plan",
+       "plan_mode.plan": [
+        "8",
+        1
+       ],
+       "seed": 7,
+       "use_abc": false
+      }
+     },
+     "3": {
+      "class_type": "EmptyAceMusicFlashLatentAudio",
+      "inputs": {
+       "batch_size": 1,
+       "seconds": [
+        "2",
+        1
+       ]
+      }
+     },
+     "4": {
+      "class_type": "ConditioningZeroOut",
+      "inputs": {
+       "conditioning": [
+        "2",
+        0
+       ]
+      }
+     },
+     "5": {
+      "class_type": "KSampler",
+      "inputs": {
+       "cfg": 1.0,
+       "denoise": 1.0,
+       "latent_image": [
+        "3",
+        0
+       ],
+       "model": [
+        "1",
+        0
+       ],
+       "negative": [
+        "4",
+        0
+       ],
+       "positive": [
+        "2",
+        0
+       ],
+       "sampler_name": "ab3",
+       "scheduler": "simple",
+       "seed": 7,
+       "steps": 15
+      }
+     },
+     "6": {
+      "class_type": "VAEDecodeAudio",
+      "inputs": {
+       "samples": [
+        "5",
+        0
+       ],
+       "vae": [
+        "1",
+        2
+       ]
+      }
+     },
+     "7": {
+      "class_type": "SaveAudioAdvanced",
+      "inputs": {
+       "audio": [
+        "6",
+        0
+       ],
+       "filename_prefix": "audio/ace-music-v1-flash",
+       "format": "flac"
+      }
+     },
+     "8": {
+      "class_type": "AceMusicFlashGenerateABC",
+      "inputs": {
+       "abc_penalty_window": 100,
+       "abc_repetition_penalty": 1.005,
+       "abc_temperature": 0.7,
+       "abc_top_k": 30,
+       "abc_top_p": 0.9,
+       "caption": "a door creaks",
+       "clip": [
+        "1",
+        1
+       ],
+       "duration": 60.0,
+       "loop_depth": 2,
+       "lyrics": "[instrumental]",
+       "max_abc_tokens": 8192,
+       "plan_mode": "generate",
+       "plan_mode.plan_penalty_window": 0,
+       "plan_mode.plan_repetition_penalty": 1.0,
+       "plan_mode.plan_temperature": 1.0,
+       "plan_mode.plan_top_k": 30,
+       "plan_mode.plan_top_p": 0.9,
+       "seed": 7
+      }
+     }
+    }
+   ],
+   "levels": [],
+   "reply": "ace-music-v1-flash",
+   "status": 200
+  },
+  "[\"ace-music-v1-flash\", {\"tags\": \"folk\", \"lyrics\": \"la la\"}]": {
+   "graphs": [
+    {
+     "1": {
+      "class_type": "CheckpointLoaderSimple",
+      "inputs": {
+       "ckpt_name": "ace_music_v1_flash_int8_convrot.safetensors"
+      }
+     },
+     "2": {
+      "class_type": "TextEncodeAceMusicFlash",
+      "inputs": {
+       "abc": [
+        "8",
+        0
+       ],
+       "abc_penalty_window": 100,
+       "abc_repetition_penalty": 1.005,
+       "abc_temperature": 0.7,
+       "abc_top_k": 30,
+       "abc_top_p": 0.9,
+       "caption": "folk",
+       "clip": [
+        "1",
+        1
+       ],
+       "duration": 60.0,
+       "loop_depth": 2,
+       "lyrics": "la la",
+       "music_penalty_window": 50,
+       "music_repetition_penalty": 1.2,
+       "music_temperature": 1.0,
+       "music_top_k": 100,
+       "music_top_p": 0.95,
+       "plan_mode": "use supplied plan",
+       "plan_mode.plan": [
+        "8",
+        1
+       ],
+       "seed": 4242,
+       "use_abc": false
+      }
+     },
+     "3": {
+      "class_type": "EmptyAceMusicFlashLatentAudio",
+      "inputs": {
+       "batch_size": 1,
+       "seconds": [
+        "2",
+        1
+       ]
+      }
+     },
+     "4": {
+      "class_type": "ConditioningZeroOut",
+      "inputs": {
+       "conditioning": [
+        "2",
+        0
+       ]
+      }
+     },
+     "5": {
+      "class_type": "KSampler",
+      "inputs": {
+       "cfg": 1.0,
+       "denoise": 1.0,
+       "latent_image": [
+        "3",
+        0
+       ],
+       "model": [
+        "1",
+        0
+       ],
+       "negative": [
+        "4",
+        0
+       ],
+       "positive": [
+        "2",
+        0
+       ],
+       "sampler_name": "ab3",
+       "scheduler": "simple",
+       "seed": 4242,
+       "steps": 15
+      }
+     },
+     "6": {
+      "class_type": "VAEDecodeAudio",
+      "inputs": {
+       "samples": [
+        "5",
+        0
+       ],
+       "vae": [
+        "1",
+        2
+       ]
+      }
+     },
+     "7": {
+      "class_type": "SaveAudioAdvanced",
+      "inputs": {
+       "audio": [
+        "6",
+        0
+       ],
+       "filename_prefix": "audio/ace-music-v1-flash",
+       "format": "flac"
+      }
+     },
+     "8": {
+      "class_type": "AceMusicFlashGenerateABC",
+      "inputs": {
+       "abc_penalty_window": 100,
+       "abc_repetition_penalty": 1.005,
+       "abc_temperature": 0.7,
+       "abc_top_k": 30,
+       "abc_top_p": 0.9,
+       "caption": "folk",
+       "clip": [
+        "1",
+        1
+       ],
+       "duration": 60.0,
+       "loop_depth": 2,
+       "lyrics": "la la",
+       "max_abc_tokens": 8192,
+       "plan_mode": "generate",
+       "plan_mode.plan_penalty_window": 0,
+       "plan_mode.plan_repetition_penalty": 1.0,
+       "plan_mode.plan_temperature": 1.0,
+       "plan_mode.plan_top_k": 30,
+       "plan_mode.plan_top_p": 0.9,
+       "seed": 4242
+      }
+     }
+    }
+   ],
+   "levels": [],
+   "reply": "ace-music-v1-flash",
+   "status": 200
+  },
+  "[\"ace-music-v1-flash\", {}]": {
+   "graphs": [
+    {
+     "1": {
+      "class_type": "CheckpointLoaderSimple",
+      "inputs": {
+       "ckpt_name": "ace_music_v1_flash_int8_convrot.safetensors"
+      }
+     },
+     "2": {
+      "class_type": "TextEncodeAceMusicFlash",
+      "inputs": {
+       "abc": [
+        "8",
+        0
+       ],
+       "abc_penalty_window": 100,
+       "abc_repetition_penalty": 1.005,
+       "abc_temperature": 0.7,
+       "abc_top_k": 30,
+       "abc_top_p": 0.9,
+       "caption": "a door creaks",
+       "clip": [
+        "1",
+        1
+       ],
+       "duration": 60.0,
+       "loop_depth": 2,
+       "lyrics": "[instrumental]",
+       "music_penalty_window": 50,
+       "music_repetition_penalty": 1.2,
+       "music_temperature": 1.0,
+       "music_top_k": 100,
+       "music_top_p": 0.95,
+       "plan_mode": "use supplied plan",
+       "plan_mode.plan": [
+        "8",
+        1
+       ],
+       "seed": 4242,
+       "use_abc": false
+      }
+     },
+     "3": {
+      "class_type": "EmptyAceMusicFlashLatentAudio",
+      "inputs": {
+       "batch_size": 1,
+       "seconds": [
+        "2",
+        1
+       ]
+      }
+     },
+     "4": {
+      "class_type": "ConditioningZeroOut",
+      "inputs": {
+       "conditioning": [
+        "2",
+        0
+       ]
+      }
+     },
+     "5": {
+      "class_type": "KSampler",
+      "inputs": {
+       "cfg": 1.0,
+       "denoise": 1.0,
+       "latent_image": [
+        "3",
+        0
+       ],
+       "model": [
+        "1",
+        0
+       ],
+       "negative": [
+        "4",
+        0
+       ],
+       "positive": [
+        "2",
+        0
+       ],
+       "sampler_name": "ab3",
+       "scheduler": "simple",
+       "seed": 4242,
+       "steps": 15
+      }
+     },
+     "6": {
+      "class_type": "VAEDecodeAudio",
+      "inputs": {
+       "samples": [
+        "5",
+        0
+       ],
+       "vae": [
+        "1",
+        2
+       ]
+      }
+     },
+     "7": {
+      "class_type": "SaveAudioAdvanced",
+      "inputs": {
+       "audio": [
+        "6",
+        0
+       ],
+       "filename_prefix": "audio/ace-music-v1-flash",
+       "format": "flac"
+      }
+     },
+     "8": {
+      "class_type": "AceMusicFlashGenerateABC",
+      "inputs": {
+       "abc_penalty_window": 100,
+       "abc_repetition_penalty": 1.005,
+       "abc_temperature": 0.7,
+       "abc_top_k": 30,
+       "abc_top_p": 0.9,
+       "caption": "a door creaks",
+       "clip": [
+        "1",
+        1
+       ],
+       "duration": 60.0,
+       "loop_depth": 2,
+       "lyrics": "[instrumental]",
+       "max_abc_tokens": 8192,
+       "plan_mode": "generate",
+       "plan_mode.plan_penalty_window": 0,
+       "plan_mode.plan_repetition_penalty": 1.0,
+       "plan_mode.plan_temperature": 1.0,
+       "plan_mode.plan_top_k": 30,
+       "plan_mode.plan_top_p": 0.9,
+       "seed": 4242
+      }
+     }
+    }
+   ],
+   "levels": [],
+   "reply": "ace-music-v1-flash",
+   "status": 200
+  },
+  "[\"ace-step-1.5-xl-turbo\", {}]": {
+   "graphs": [],
+   "levels": [],
+   "reply": {
+    "code": "workflow_disabled",
+    "message": "workflow audio.generate.ace-step-1.5-xl-turbo is disabled"
+   },
+   "status": 409
+  },
+  "[\"ambient\", {}]": {
+   "graphs": [
+    {
+     "1": {
+      "class_type": "CheckpointLoaderSimple",
+      "inputs": {
+       "ckpt_name": "stable_audio_3_small_sfx.safetensors"
+      }
+     },
+     "2": {
+      "class_type": "CLIPLoader",
+      "inputs": {
+       "clip_name": "t5gemma_b_b_ul2.safetensors",
+       "device": "default",
+       "type": "stable_audio"
+      }
+     },
+     "3": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+       "clip": [
+        "2",
+        0
+       ],
+       "text": "a door creaks"
+      }
+     },
+     "4": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+       "clip": [
+        "2",
+        0
+       ],
+       "text": ""
+      }
+     },
+     "5": {
+      "class_type": "EmptyLatentAudio",
+      "inputs": {
+       "batch_size": 1,
+       "seconds": 10.0
+      }
+     },
+     "6": {
+      "class_type": "KSampler",
+      "inputs": {
+       "cfg": 1.0,
+       "denoise": 1.0,
+       "latent_image": [
+        "5",
+        0
+       ],
+       "model": [
+        "1",
+        0
+       ],
+       "negative": [
+        "4",
+        0
+       ],
+       "positive": [
+        "3",
+        0
+       ],
+       "sampler_name": "lcm",
+       "scheduler": "simple",
+       "seed": 4242,
+       "steps": 8
+      }
+     },
+     "7": {
+      "class_type": "VAEDecodeAudio",
+      "inputs": {
+       "samples": [
+        "6",
+        0
+       ],
+       "vae": [
+        "1",
+        2
+       ]
+      }
+     },
+     "8": {
+      "class_type": "SaveAudio",
+      "inputs": {
+       "audio": [
+        "7",
+        0
+       ],
+       "filename_prefix": "audio/sa3-sfx"
+      }
+     }
+    }
+   ],
+   "levels": [
+    -1.0
+   ],
+   "reply": "sa3-small-sfx",
+   "status": 200
+  },
+  "[\"audio.generate.yue2-song\", {}]": {
+   "graphs": [
+    {
+     "1": {
+      "class_type": "CheckpointLoaderSimple",
+      "inputs": {
+       "ckpt_name": "yue2_3b_int8_convrot.safetensors"
+      }
+     },
+     "10": {
+      "class_type": "SaveAudioMP3",
+      "inputs": {
+       "audio": [
+        "9",
+        0
+       ],
+       "filename_prefix": "audio/yue2-song",
+       "quality": "320k"
+      }
+     },
+     "2": {
+      "class_type": "PrimitiveStringMultiline",
+      "inputs": {
+       "value": "a door creaks"
+      }
+     },
+     "3": {
+      "class_type": "PrimitiveStringMultiline",
+      "inputs": {
+       "value": "[instrumental]"
+      }
+     },
+     "30": {
+      "class_type": "PrimitiveInt",
+      "inputs": {
+       "value": 4242
+      }
+     },
+     "4": {
+      "class_type": "YuE2GenerateABC",
+      "inputs": {
+       "clip": [
+        "1",
+        1
+       ],
+       "lyrics": [
+        "3",
+        0
+       ],
+       "max_abc_tokens": 8192,
+       "mode": "full",
+       "penalty_window": 100,
+       "repetition_penalty": 1.005,
+       "seed": [
+        "30",
+        0
+       ],
+       "style": [
+        "2",
+        0
+       ],
+       "temperature": 0.7,
+       "top_k": 30,
+       "top_p": 0.9
+      }
+     },
+     "5": {
+      "class_type": "YuE2GenerateMusic",
+      "inputs": {
+       "abc": [
+        "4",
+        0
+       ],
+       "cfg_scale": 1.0,
+       "clip": [
+        "1",
+        1
+       ],
+       "lyrics": [
+        "3",
+        0
+       ],
+       "max_duration": 120.0,
+       "mode": "full",
+       "repetition_penalty": 1.2,
+       "seed": [
+        "30",
+        0
+       ],
+       "style": [
+        "2",
+        0
+       ],
+       "temperature": 1.0,
+       "top_k": 100,
+       "top_p": 0.95
+      }
+     },
+     "6": {
+      "class_type": "EmptyYuE2LatentAudio",
+      "inputs": {
+       "batch_size": 1,
+       "seconds": [
+        "5",
+        1
+       ]
+      }
+     },
+     "7": {
+      "class_type": "ConditioningZeroOut",
+      "inputs": {
+       "conditioning": [
+        "5",
+        0
+       ]
+      }
+     },
+     "8": {
+      "class_type": "KSampler",
+      "inputs": {
+       "cfg": 1.0,
+       "denoise": 1.0,
+       "latent_image": [
+        "6",
+        0
+       ],
+       "model": [
+        "1",
+        0
+       ],
+       "negative": [
+        "7",
+        0
+       ],
+       "positive": [
+        "5",
+        0
+       ],
+       "sampler_name": "dpmpp_2m",
+       "scheduler": "sgm_uniform",
+       "seed": [
+        "30",
+        0
+       ],
+       "steps": 8
+      }
+     },
+     "9": {
+      "class_type": "VAEDecodeAudio",
+      "inputs": {
+       "samples": [
+        "8",
+        0
+       ],
+       "vae": [
+        "1",
+        2
+       ]
+      }
+     }
+    }
+   ],
+   "levels": [],
+   "reply": "yue2-song",
+   "status": 200
+  },
+  "[\"music\", {}]": {
+   "graphs": [
+    {
+     "1": {
+      "class_type": "CheckpointLoaderSimple",
+      "inputs": {
+       "ckpt_name": "ace_music_v1_flash_int8_convrot.safetensors"
+      }
+     },
+     "2": {
+      "class_type": "TextEncodeAceMusicFlash",
+      "inputs": {
+       "abc": [
+        "8",
+        0
+       ],
+       "abc_penalty_window": 100,
+       "abc_repetition_penalty": 1.005,
+       "abc_temperature": 0.7,
+       "abc_top_k": 30,
+       "abc_top_p": 0.9,
+       "caption": "a door creaks",
+       "clip": [
+        "1",
+        1
+       ],
+       "duration": 60.0,
+       "loop_depth": 2,
+       "lyrics": "[instrumental]",
+       "music_penalty_window": 50,
+       "music_repetition_penalty": 1.2,
+       "music_temperature": 1.0,
+       "music_top_k": 100,
+       "music_top_p": 0.95,
+       "plan_mode": "use supplied plan",
+       "plan_mode.plan": [
+        "8",
+        1
+       ],
+       "seed": 4242,
+       "use_abc": false
+      }
+     },
+     "3": {
+      "class_type": "EmptyAceMusicFlashLatentAudio",
+      "inputs": {
+       "batch_size": 1,
+       "seconds": [
+        "2",
+        1
+       ]
+      }
+     },
+     "4": {
+      "class_type": "ConditioningZeroOut",
+      "inputs": {
+       "conditioning": [
+        "2",
+        0
+       ]
+      }
+     },
+     "5": {
+      "class_type": "KSampler",
+      "inputs": {
+       "cfg": 1.0,
+       "denoise": 1.0,
+       "latent_image": [
+        "3",
+        0
+       ],
+       "model": [
+        "1",
+        0
+       ],
+       "negative": [
+        "4",
+        0
+       ],
+       "positive": [
+        "2",
+        0
+       ],
+       "sampler_name": "ab3",
+       "scheduler": "simple",
+       "seed": 4242,
+       "steps": 15
+      }
+     },
+     "6": {
+      "class_type": "VAEDecodeAudio",
+      "inputs": {
+       "samples": [
+        "5",
+        0
+       ],
+       "vae": [
+        "1",
+        2
+       ]
+      }
+     },
+     "7": {
+      "class_type": "SaveAudioAdvanced",
+      "inputs": {
+       "audio": [
+        "6",
+        0
+       ],
+       "filename_prefix": "audio/ace-music-v1-flash",
+       "format": "flac"
+      }
+     },
+     "8": {
+      "class_type": "AceMusicFlashGenerateABC",
+      "inputs": {
+       "abc_penalty_window": 100,
+       "abc_repetition_penalty": 1.005,
+       "abc_temperature": 0.7,
+       "abc_top_k": 30,
+       "abc_top_p": 0.9,
+       "caption": "a door creaks",
+       "clip": [
+        "1",
+        1
+       ],
+       "duration": 60.0,
+       "loop_depth": 2,
+       "lyrics": "[instrumental]",
+       "max_abc_tokens": 8192,
+       "plan_mode": "generate",
+       "plan_mode.plan_penalty_window": 0,
+       "plan_mode.plan_repetition_penalty": 1.0,
+       "plan_mode.plan_temperature": 1.0,
+       "plan_mode.plan_top_k": 30,
+       "plan_mode.plan_top_p": 0.9,
+       "seed": 4242
+      }
+     }
+    }
+   ],
+   "levels": [],
+   "reply": "ace-music-v1-flash",
+   "status": 200
+  },
+  "[\"nobody\", {}]": {
+   "graphs": [],
+   "levels": [],
+   "reply": {
+    "code": "model_not_found",
+    "message": "Model 'nobody' is not available for audio generation.",
+    "param": "model",
+    "type": "invalid_request_error"
+   },
+   "status": 404
+  },
+  "[\"sa3\", {}]": {
+   "graphs": [
+    {
+     "1": {
+      "class_type": "CheckpointLoaderSimple",
+      "inputs": {
+       "ckpt_name": "stable_audio_3_small_sfx.safetensors"
+      }
+     },
+     "2": {
+      "class_type": "CLIPLoader",
+      "inputs": {
+       "clip_name": "t5gemma_b_b_ul2.safetensors",
+       "device": "default",
+       "type": "stable_audio"
+      }
+     },
+     "3": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+       "clip": [
+        "2",
+        0
+       ],
+       "text": "a door creaks"
+      }
+     },
+     "4": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+       "clip": [
+        "2",
+        0
+       ],
+       "text": ""
+      }
+     },
+     "5": {
+      "class_type": "EmptyLatentAudio",
+      "inputs": {
+       "batch_size": 1,
+       "seconds": 10.0
+      }
+     },
+     "6": {
+      "class_type": "KSampler",
+      "inputs": {
+       "cfg": 1.0,
+       "denoise": 1.0,
+       "latent_image": [
+        "5",
+        0
+       ],
+       "model": [
+        "1",
+        0
+       ],
+       "negative": [
+        "4",
+        0
+       ],
+       "positive": [
+        "3",
+        0
+       ],
+       "sampler_name": "lcm",
+       "scheduler": "simple",
+       "seed": 4242,
+       "steps": 8
+      }
+     },
+     "7": {
+      "class_type": "VAEDecodeAudio",
+      "inputs": {
+       "samples": [
+        "6",
+        0
+       ],
+       "vae": [
+        "1",
+        2
+       ]
+      }
+     },
+     "8": {
+      "class_type": "SaveAudio",
+      "inputs": {
+       "audio": [
+        "7",
+        0
+       ],
+       "filename_prefix": "audio/sa3-sfx"
+      }
+     }
+    }
+   ],
+   "levels": [
+    -1.0
+   ],
+   "reply": "sa3-small-sfx",
+   "status": 200
+  },
+  "[\"sa3-small-sfx\", {\"duration\": \"long\"}]": {
+   "graphs": [],
+   "levels": [],
+   "reply": {
+    "code": null,
+    "message": "duration must be a finite number",
+    "param": "duration",
+    "type": "invalid_request_error"
+   },
+   "status": 400
+  },
+  "[\"sa3-small-sfx\", {\"duration\": 0.5}]": {
+   "graphs": [],
+   "levels": [],
+   "reply": {
+    "code": null,
+    "message": "duration must be >= 1",
+    "param": "duration",
+    "type": "invalid_request_error"
+   },
+   "status": 400
+  },
+  "[\"sa3-small-sfx\", {\"duration\": 12.5}]": {
+   "graphs": [
+    {
+     "1": {
+      "class_type": "CheckpointLoaderSimple",
+      "inputs": {
+       "ckpt_name": "stable_audio_3_small_sfx.safetensors"
+      }
+     },
+     "2": {
+      "class_type": "CLIPLoader",
+      "inputs": {
+       "clip_name": "t5gemma_b_b_ul2.safetensors",
+       "device": "default",
+       "type": "stable_audio"
+      }
+     },
+     "3": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+       "clip": [
+        "2",
+        0
+       ],
+       "text": "a door creaks"
+      }
+     },
+     "4": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+       "clip": [
+        "2",
+        0
+       ],
+       "text": ""
+      }
+     },
+     "5": {
+      "class_type": "EmptyLatentAudio",
+      "inputs": {
+       "batch_size": 1,
+       "seconds": 12.5
+      }
+     },
+     "6": {
+      "class_type": "KSampler",
+      "inputs": {
+       "cfg": 1.0,
+       "denoise": 1.0,
+       "latent_image": [
+        "5",
+        0
+       ],
+       "model": [
+        "1",
+        0
+       ],
+       "negative": [
+        "4",
+        0
+       ],
+       "positive": [
+        "3",
+        0
+       ],
+       "sampler_name": "lcm",
+       "scheduler": "simple",
+       "seed": 4242,
+       "steps": 8
+      }
+     },
+     "7": {
+      "class_type": "VAEDecodeAudio",
+      "inputs": {
+       "samples": [
+        "6",
+        0
+       ],
+       "vae": [
+        "1",
+        2
+       ]
+      }
+     },
+     "8": {
+      "class_type": "SaveAudio",
+      "inputs": {
+       "audio": [
+        "7",
+        0
+       ],
+       "filename_prefix": "audio/sa3-sfx"
+      }
+     }
+    }
+   ],
+   "levels": [
+    -1.0
+   ],
+   "reply": "sa3-small-sfx",
+   "status": 200
+  },
+  "[\"sa3-small-sfx\", {\"duration\": 120}]": {
+   "graphs": [
+    {
+     "1": {
+      "class_type": "CheckpointLoaderSimple",
+      "inputs": {
+       "ckpt_name": "stable_audio_3_small_sfx.safetensors"
+      }
+     },
+     "2": {
+      "class_type": "CLIPLoader",
+      "inputs": {
+       "clip_name": "t5gemma_b_b_ul2.safetensors",
+       "device": "default",
+       "type": "stable_audio"
+      }
+     },
+     "3": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+       "clip": [
+        "2",
+        0
+       ],
+       "text": "a door creaks"
+      }
+     },
+     "4": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+       "clip": [
+        "2",
+        0
+       ],
+       "text": ""
+      }
+     },
+     "5": {
+      "class_type": "EmptyLatentAudio",
+      "inputs": {
+       "batch_size": 1,
+       "seconds": 120.0
+      }
+     },
+     "6": {
+      "class_type": "KSampler",
+      "inputs": {
+       "cfg": 1.0,
+       "denoise": 1.0,
+       "latent_image": [
+        "5",
+        0
+       ],
+       "model": [
+        "1",
+        0
+       ],
+       "negative": [
+        "4",
+        0
+       ],
+       "positive": [
+        "3",
+        0
+       ],
+       "sampler_name": "lcm",
+       "scheduler": "simple",
+       "seed": 4242,
+       "steps": 8
+      }
+     },
+     "7": {
+      "class_type": "VAEDecodeAudio",
+      "inputs": {
+       "samples": [
+        "6",
+        0
+       ],
+       "vae": [
+        "1",
+        2
+       ]
+      }
+     },
+     "8": {
+      "class_type": "SaveAudio",
+      "inputs": {
+       "audio": [
+        "7",
+        0
+       ],
+       "filename_prefix": "audio/sa3-sfx"
+      }
+     }
+    }
+   ],
+   "levels": [
+    -1.0
+   ],
+   "reply": "sa3-small-sfx",
+   "status": 200
+  },
+  "[\"sa3-small-sfx\", {\"duration\": 121}]": {
+   "graphs": [],
+   "levels": [],
+   "reply": {
+    "code": null,
+    "message": "duration must be <= 120",
+    "param": "duration",
+    "type": "invalid_request_error"
+   },
+   "status": 400
+  },
+  "[\"sa3-small-sfx\", {\"duration\": 1}]": {
+   "graphs": [
+    {
+     "1": {
+      "class_type": "CheckpointLoaderSimple",
+      "inputs": {
+       "ckpt_name": "stable_audio_3_small_sfx.safetensors"
+      }
+     },
+     "2": {
+      "class_type": "CLIPLoader",
+      "inputs": {
+       "clip_name": "t5gemma_b_b_ul2.safetensors",
+       "device": "default",
+       "type": "stable_audio"
+      }
+     },
+     "3": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+       "clip": [
+        "2",
+        0
+       ],
+       "text": "a door creaks"
+      }
+     },
+     "4": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+       "clip": [
+        "2",
+        0
+       ],
+       "text": ""
+      }
+     },
+     "5": {
+      "class_type": "EmptyLatentAudio",
+      "inputs": {
+       "batch_size": 1,
+       "seconds": 1.0
+      }
+     },
+     "6": {
+      "class_type": "KSampler",
+      "inputs": {
+       "cfg": 1.0,
+       "denoise": 1.0,
+       "latent_image": [
+        "5",
+        0
+       ],
+       "model": [
+        "1",
+        0
+       ],
+       "negative": [
+        "4",
+        0
+       ],
+       "positive": [
+        "3",
+        0
+       ],
+       "sampler_name": "lcm",
+       "scheduler": "simple",
+       "seed": 4242,
+       "steps": 8
+      }
+     },
+     "7": {
+      "class_type": "VAEDecodeAudio",
+      "inputs": {
+       "samples": [
+        "6",
+        0
+       ],
+       "vae": [
+        "1",
+        2
+       ]
+      }
+     },
+     "8": {
+      "class_type": "SaveAudio",
+      "inputs": {
+       "audio": [
+        "7",
+        0
+       ],
+       "filename_prefix": "audio/sa3-sfx"
+      }
+     }
+    }
+   ],
+   "levels": [
+    -1.0
+   ],
+   "reply": "sa3-small-sfx",
+   "status": 200
+  },
+  "[\"sa3-small-sfx\", {\"seed\": 7}]": {
+   "graphs": [
+    {
+     "1": {
+      "class_type": "CheckpointLoaderSimple",
+      "inputs": {
+       "ckpt_name": "stable_audio_3_small_sfx.safetensors"
+      }
+     },
+     "2": {
+      "class_type": "CLIPLoader",
+      "inputs": {
+       "clip_name": "t5gemma_b_b_ul2.safetensors",
+       "device": "default",
+       "type": "stable_audio"
+      }
+     },
+     "3": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+       "clip": [
+        "2",
+        0
+       ],
+       "text": "a door creaks"
+      }
+     },
+     "4": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+       "clip": [
+        "2",
+        0
+       ],
+       "text": ""
+      }
+     },
+     "5": {
+      "class_type": "EmptyLatentAudio",
+      "inputs": {
+       "batch_size": 1,
+       "seconds": 10.0
+      }
+     },
+     "6": {
+      "class_type": "KSampler",
+      "inputs": {
+       "cfg": 1.0,
+       "denoise": 1.0,
+       "latent_image": [
+        "5",
+        0
+       ],
+       "model": [
+        "1",
+        0
+       ],
+       "negative": [
+        "4",
+        0
+       ],
+       "positive": [
+        "3",
+        0
+       ],
+       "sampler_name": "lcm",
+       "scheduler": "simple",
+       "seed": 7,
+       "steps": 8
+      }
+     },
+     "7": {
+      "class_type": "VAEDecodeAudio",
+      "inputs": {
+       "samples": [
+        "6",
+        0
+       ],
+       "vae": [
+        "1",
+        2
+       ]
+      }
+     },
+     "8": {
+      "class_type": "SaveAudio",
+      "inputs": {
+       "audio": [
+        "7",
+        0
+       ],
+       "filename_prefix": "audio/sa3-sfx"
+      }
+     }
+    }
+   ],
+   "levels": [
+    -1.0
+   ],
+   "reply": "sa3-small-sfx",
+   "status": 200
+  },
+  "[\"sa3-small-sfx\", {\"tags\": \"folk\", \"lyrics\": \"la la\"}]": {
+   "graphs": [
+    {
+     "1": {
+      "class_type": "CheckpointLoaderSimple",
+      "inputs": {
+       "ckpt_name": "stable_audio_3_small_sfx.safetensors"
+      }
+     },
+     "2": {
+      "class_type": "CLIPLoader",
+      "inputs": {
+       "clip_name": "t5gemma_b_b_ul2.safetensors",
+       "device": "default",
+       "type": "stable_audio"
+      }
+     },
+     "3": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+       "clip": [
+        "2",
+        0
+       ],
+       "text": "a door creaks"
+      }
+     },
+     "4": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+       "clip": [
+        "2",
+        0
+       ],
+       "text": ""
+      }
+     },
+     "5": {
+      "class_type": "EmptyLatentAudio",
+      "inputs": {
+       "batch_size": 1,
+       "seconds": 10.0
+      }
+     },
+     "6": {
+      "class_type": "KSampler",
+      "inputs": {
+       "cfg": 1.0,
+       "denoise": 1.0,
+       "latent_image": [
+        "5",
+        0
+       ],
+       "model": [
+        "1",
+        0
+       ],
+       "negative": [
+        "4",
+        0
+       ],
+       "positive": [
+        "3",
+        0
+       ],
+       "sampler_name": "lcm",
+       "scheduler": "simple",
+       "seed": 4242,
+       "steps": 8
+      }
+     },
+     "7": {
+      "class_type": "VAEDecodeAudio",
+      "inputs": {
+       "samples": [
+        "6",
+        0
+       ],
+       "vae": [
+        "1",
+        2
+       ]
+      }
+     },
+     "8": {
+      "class_type": "SaveAudio",
+      "inputs": {
+       "audio": [
+        "7",
+        0
+       ],
+       "filename_prefix": "audio/sa3-sfx"
+      }
+     }
+    }
+   ],
+   "levels": [
+    -1.0
+   ],
+   "reply": "sa3-small-sfx",
+   "status": 200
+  },
+  "[\"sa3-small-sfx\", {}]": {
+   "graphs": [
+    {
+     "1": {
+      "class_type": "CheckpointLoaderSimple",
+      "inputs": {
+       "ckpt_name": "stable_audio_3_small_sfx.safetensors"
+      }
+     },
+     "2": {
+      "class_type": "CLIPLoader",
+      "inputs": {
+       "clip_name": "t5gemma_b_b_ul2.safetensors",
+       "device": "default",
+       "type": "stable_audio"
+      }
+     },
+     "3": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+       "clip": [
+        "2",
+        0
+       ],
+       "text": "a door creaks"
+      }
+     },
+     "4": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+       "clip": [
+        "2",
+        0
+       ],
+       "text": ""
+      }
+     },
+     "5": {
+      "class_type": "EmptyLatentAudio",
+      "inputs": {
+       "batch_size": 1,
+       "seconds": 10.0
+      }
+     },
+     "6": {
+      "class_type": "KSampler",
+      "inputs": {
+       "cfg": 1.0,
+       "denoise": 1.0,
+       "latent_image": [
+        "5",
+        0
+       ],
+       "model": [
+        "1",
+        0
+       ],
+       "negative": [
+        "4",
+        0
+       ],
+       "positive": [
+        "3",
+        0
+       ],
+       "sampler_name": "lcm",
+       "scheduler": "simple",
+       "seed": 4242,
+       "steps": 8
+      }
+     },
+     "7": {
+      "class_type": "VAEDecodeAudio",
+      "inputs": {
+       "samples": [
+        "6",
+        0
+       ],
+       "vae": [
+        "1",
+        2
+       ]
+      }
+     },
+     "8": {
+      "class_type": "SaveAudio",
+      "inputs": {
+       "audio": [
+        "7",
+        0
+       ],
+       "filename_prefix": "audio/sa3-sfx"
+      }
+     }
+    }
+   ],
+   "levels": [
+    -1.0
+   ],
+   "reply": "sa3-small-sfx",
+   "status": 200
+  },
+  "[\"sfx\", {}]": {
+   "graphs": [
+    {
+     "1": {
+      "class_type": "CheckpointLoaderSimple",
+      "inputs": {
+       "ckpt_name": "stable_audio_3_small_sfx.safetensors"
+      }
+     },
+     "2": {
+      "class_type": "CLIPLoader",
+      "inputs": {
+       "clip_name": "t5gemma_b_b_ul2.safetensors",
+       "device": "default",
+       "type": "stable_audio"
+      }
+     },
+     "3": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+       "clip": [
+        "2",
+        0
+       ],
+       "text": "a door creaks"
+      }
+     },
+     "4": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+       "clip": [
+        "2",
+        0
+       ],
+       "text": ""
+      }
+     },
+     "5": {
+      "class_type": "EmptyLatentAudio",
+      "inputs": {
+       "batch_size": 1,
+       "seconds": 10.0
+      }
+     },
+     "6": {
+      "class_type": "KSampler",
+      "inputs": {
+       "cfg": 1.0,
+       "denoise": 1.0,
+       "latent_image": [
+        "5",
+        0
+       ],
+       "model": [
+        "1",
+        0
+       ],
+       "negative": [
+        "4",
+        0
+       ],
+       "positive": [
+        "3",
+        0
+       ],
+       "sampler_name": "lcm",
+       "scheduler": "simple",
+       "seed": 4242,
+       "steps": 8
+      }
+     },
+     "7": {
+      "class_type": "VAEDecodeAudio",
+      "inputs": {
+       "samples": [
+        "6",
+        0
+       ],
+       "vae": [
+        "1",
+        2
+       ]
+      }
+     },
+     "8": {
+      "class_type": "SaveAudio",
+      "inputs": {
+       "audio": [
+        "7",
+        0
+       ],
+       "filename_prefix": "audio/sa3-sfx"
+      }
+     }
+    }
+   ],
+   "levels": [
+    -1.0
+   ],
+   "reply": "sa3-small-sfx",
+   "status": 200
+  },
+  "[\"song\", {}]": {
+   "graphs": [
+    {
+     "1": {
+      "class_type": "CheckpointLoaderSimple",
+      "inputs": {
+       "ckpt_name": "yue2_3b_int8_convrot.safetensors"
+      }
+     },
+     "10": {
+      "class_type": "SaveAudioMP3",
+      "inputs": {
+       "audio": [
+        "9",
+        0
+       ],
+       "filename_prefix": "audio/yue2-song",
+       "quality": "320k"
+      }
+     },
+     "2": {
+      "class_type": "PrimitiveStringMultiline",
+      "inputs": {
+       "value": "a door creaks"
+      }
+     },
+     "3": {
+      "class_type": "PrimitiveStringMultiline",
+      "inputs": {
+       "value": "[instrumental]"
+      }
+     },
+     "30": {
+      "class_type": "PrimitiveInt",
+      "inputs": {
+       "value": 4242
+      }
+     },
+     "4": {
+      "class_type": "YuE2GenerateABC",
+      "inputs": {
+       "clip": [
+        "1",
+        1
+       ],
+       "lyrics": [
+        "3",
+        0
+       ],
+       "max_abc_tokens": 8192,
+       "mode": "full",
+       "penalty_window": 100,
+       "repetition_penalty": 1.005,
+       "seed": [
+        "30",
+        0
+       ],
+       "style": [
+        "2",
+        0
+       ],
+       "temperature": 0.7,
+       "top_k": 30,
+       "top_p": 0.9
+      }
+     },
+     "5": {
+      "class_type": "YuE2GenerateMusic",
+      "inputs": {
+       "abc": [
+        "4",
+        0
+       ],
+       "cfg_scale": 1.0,
+       "clip": [
+        "1",
+        1
+       ],
+       "lyrics": [
+        "3",
+        0
+       ],
+       "max_duration": 120.0,
+       "mode": "full",
+       "repetition_penalty": 1.2,
+       "seed": [
+        "30",
+        0
+       ],
+       "style": [
+        "2",
+        0
+       ],
+       "temperature": 1.0,
+       "top_k": 100,
+       "top_p": 0.95
+      }
+     },
+     "6": {
+      "class_type": "EmptyYuE2LatentAudio",
+      "inputs": {
+       "batch_size": 1,
+       "seconds": [
+        "5",
+        1
+       ]
+      }
+     },
+     "7": {
+      "class_type": "ConditioningZeroOut",
+      "inputs": {
+       "conditioning": [
+        "5",
+        0
+       ]
+      }
+     },
+     "8": {
+      "class_type": "KSampler",
+      "inputs": {
+       "cfg": 1.0,
+       "denoise": 1.0,
+       "latent_image": [
+        "6",
+        0
+       ],
+       "model": [
+        "1",
+        0
+       ],
+       "negative": [
+        "7",
+        0
+       ],
+       "positive": [
+        "5",
+        0
+       ],
+       "sampler_name": "dpmpp_2m",
+       "scheduler": "sgm_uniform",
+       "seed": [
+        "30",
+        0
+       ],
+       "steps": 8
+      }
+     },
+     "9": {
+      "class_type": "VAEDecodeAudio",
+      "inputs": {
+       "samples": [
+        "8",
+        0
+       ],
+       "vae": [
+        "1",
+        2
+       ]
+      }
+     }
+    }
+   ],
+   "levels": [],
+   "reply": "yue2-song",
+   "status": 200
+  },
+  "[\"yue\", {}]": {
+   "graphs": [
+    {
+     "1": {
+      "class_type": "CheckpointLoaderSimple",
+      "inputs": {
+       "ckpt_name": "yue2_3b_int8_convrot.safetensors"
+      }
+     },
+     "10": {
+      "class_type": "SaveAudioMP3",
+      "inputs": {
+       "audio": [
+        "9",
+        0
+       ],
+       "filename_prefix": "audio/yue2-song",
+       "quality": "320k"
+      }
+     },
+     "2": {
+      "class_type": "PrimitiveStringMultiline",
+      "inputs": {
+       "value": "a door creaks"
+      }
+     },
+     "3": {
+      "class_type": "PrimitiveStringMultiline",
+      "inputs": {
+       "value": "[instrumental]"
+      }
+     },
+     "30": {
+      "class_type": "PrimitiveInt",
+      "inputs": {
+       "value": 4242
+      }
+     },
+     "4": {
+      "class_type": "YuE2GenerateABC",
+      "inputs": {
+       "clip": [
+        "1",
+        1
+       ],
+       "lyrics": [
+        "3",
+        0
+       ],
+       "max_abc_tokens": 8192,
+       "mode": "full",
+       "penalty_window": 100,
+       "repetition_penalty": 1.005,
+       "seed": [
+        "30",
+        0
+       ],
+       "style": [
+        "2",
+        0
+       ],
+       "temperature": 0.7,
+       "top_k": 30,
+       "top_p": 0.9
+      }
+     },
+     "5": {
+      "class_type": "YuE2GenerateMusic",
+      "inputs": {
+       "abc": [
+        "4",
+        0
+       ],
+       "cfg_scale": 1.0,
+       "clip": [
+        "1",
+        1
+       ],
+       "lyrics": [
+        "3",
+        0
+       ],
+       "max_duration": 120.0,
+       "mode": "full",
+       "repetition_penalty": 1.2,
+       "seed": [
+        "30",
+        0
+       ],
+       "style": [
+        "2",
+        0
+       ],
+       "temperature": 1.0,
+       "top_k": 100,
+       "top_p": 0.95
+      }
+     },
+     "6": {
+      "class_type": "EmptyYuE2LatentAudio",
+      "inputs": {
+       "batch_size": 1,
+       "seconds": [
+        "5",
+        1
+       ]
+      }
+     },
+     "7": {
+      "class_type": "ConditioningZeroOut",
+      "inputs": {
+       "conditioning": [
+        "5",
+        0
+       ]
+      }
+     },
+     "8": {
+      "class_type": "KSampler",
+      "inputs": {
+       "cfg": 1.0,
+       "denoise": 1.0,
+       "latent_image": [
+        "6",
+        0
+       ],
+       "model": [
+        "1",
+        0
+       ],
+       "negative": [
+        "7",
+        0
+       ],
+       "positive": [
+        "5",
+        0
+       ],
+       "sampler_name": "dpmpp_2m",
+       "scheduler": "sgm_uniform",
+       "seed": [
+        "30",
+        0
+       ],
+       "steps": 8
+      }
+     },
+     "9": {
+      "class_type": "VAEDecodeAudio",
+      "inputs": {
+       "samples": [
+        "8",
+        0
+       ],
+       "vae": [
+        "1",
+        2
+       ]
+      }
+     }
+    }
+   ],
+   "levels": [],
+   "reply": "yue2-song",
+   "status": 200
+  },
+  "[\"yue2-song\", {\"duration\": \"long\"}]": {
+   "graphs": [],
+   "levels": [],
+   "reply": {
+    "code": null,
+    "message": "duration must be a finite number",
+    "param": "duration",
+    "type": "invalid_request_error"
+   },
+   "status": 400
+  },
+  "[\"yue2-song\", {\"duration\": 10}]": {
+   "graphs": [
+    {
+     "1": {
+      "class_type": "CheckpointLoaderSimple",
+      "inputs": {
+       "ckpt_name": "yue2_3b_int8_convrot.safetensors"
+      }
+     },
+     "10": {
+      "class_type": "SaveAudioMP3",
+      "inputs": {
+       "audio": [
+        "9",
+        0
+       ],
+       "filename_prefix": "audio/yue2-song",
+       "quality": "320k"
+      }
+     },
+     "2": {
+      "class_type": "PrimitiveStringMultiline",
+      "inputs": {
+       "value": "a door creaks"
+      }
+     },
+     "3": {
+      "class_type": "PrimitiveStringMultiline",
+      "inputs": {
+       "value": "[instrumental]"
+      }
+     },
+     "30": {
+      "class_type": "PrimitiveInt",
+      "inputs": {
+       "value": 4242
+      }
+     },
+     "4": {
+      "class_type": "YuE2GenerateABC",
+      "inputs": {
+       "clip": [
+        "1",
+        1
+       ],
+       "lyrics": [
+        "3",
+        0
+       ],
+       "max_abc_tokens": 8192,
+       "mode": "full",
+       "penalty_window": 100,
+       "repetition_penalty": 1.005,
+       "seed": [
+        "30",
+        0
+       ],
+       "style": [
+        "2",
+        0
+       ],
+       "temperature": 0.7,
+       "top_k": 30,
+       "top_p": 0.9
+      }
+     },
+     "5": {
+      "class_type": "YuE2GenerateMusic",
+      "inputs": {
+       "abc": [
+        "4",
+        0
+       ],
+       "cfg_scale": 1.0,
+       "clip": [
+        "1",
+        1
+       ],
+       "lyrics": [
+        "3",
+        0
+       ],
+       "max_duration": 10.0,
+       "mode": "full",
+       "repetition_penalty": 1.2,
+       "seed": [
+        "30",
+        0
+       ],
+       "style": [
+        "2",
+        0
+       ],
+       "temperature": 1.0,
+       "top_k": 100,
+       "top_p": 0.95
+      }
+     },
+     "6": {
+      "class_type": "EmptyYuE2LatentAudio",
+      "inputs": {
+       "batch_size": 1,
+       "seconds": [
+        "5",
+        1
+       ]
+      }
+     },
+     "7": {
+      "class_type": "ConditioningZeroOut",
+      "inputs": {
+       "conditioning": [
+        "5",
+        0
+       ]
+      }
+     },
+     "8": {
+      "class_type": "KSampler",
+      "inputs": {
+       "cfg": 1.0,
+       "denoise": 1.0,
+       "latent_image": [
+        "6",
+        0
+       ],
+       "model": [
+        "1",
+        0
+       ],
+       "negative": [
+        "7",
+        0
+       ],
+       "positive": [
+        "5",
+        0
+       ],
+       "sampler_name": "dpmpp_2m",
+       "scheduler": "sgm_uniform",
+       "seed": [
+        "30",
+        0
+       ],
+       "steps": 8
+      }
+     },
+     "9": {
+      "class_type": "VAEDecodeAudio",
+      "inputs": {
+       "samples": [
+        "8",
+        0
+       ],
+       "vae": [
+        "1",
+        2
+       ]
+      }
+     }
+    }
+   ],
+   "levels": [],
+   "reply": "yue2-song",
+   "status": 200
+  },
+  "[\"yue2-song\", {\"duration\": 12.5}]": {
+   "graphs": [
+    {
+     "1": {
+      "class_type": "CheckpointLoaderSimple",
+      "inputs": {
+       "ckpt_name": "yue2_3b_int8_convrot.safetensors"
+      }
+     },
+     "10": {
+      "class_type": "SaveAudioMP3",
+      "inputs": {
+       "audio": [
+        "9",
+        0
+       ],
+       "filename_prefix": "audio/yue2-song",
+       "quality": "320k"
+      }
+     },
+     "2": {
+      "class_type": "PrimitiveStringMultiline",
+      "inputs": {
+       "value": "a door creaks"
+      }
+     },
+     "3": {
+      "class_type": "PrimitiveStringMultiline",
+      "inputs": {
+       "value": "[instrumental]"
+      }
+     },
+     "30": {
+      "class_type": "PrimitiveInt",
+      "inputs": {
+       "value": 4242
+      }
+     },
+     "4": {
+      "class_type": "YuE2GenerateABC",
+      "inputs": {
+       "clip": [
+        "1",
+        1
+       ],
+       "lyrics": [
+        "3",
+        0
+       ],
+       "max_abc_tokens": 8192,
+       "mode": "full",
+       "penalty_window": 100,
+       "repetition_penalty": 1.005,
+       "seed": [
+        "30",
+        0
+       ],
+       "style": [
+        "2",
+        0
+       ],
+       "temperature": 0.7,
+       "top_k": 30,
+       "top_p": 0.9
+      }
+     },
+     "5": {
+      "class_type": "YuE2GenerateMusic",
+      "inputs": {
+       "abc": [
+        "4",
+        0
+       ],
+       "cfg_scale": 1.0,
+       "clip": [
+        "1",
+        1
+       ],
+       "lyrics": [
+        "3",
+        0
+       ],
+       "max_duration": 12.5,
+       "mode": "full",
+       "repetition_penalty": 1.2,
+       "seed": [
+        "30",
+        0
+       ],
+       "style": [
+        "2",
+        0
+       ],
+       "temperature": 1.0,
+       "top_k": 100,
+       "top_p": 0.95
+      }
+     },
+     "6": {
+      "class_type": "EmptyYuE2LatentAudio",
+      "inputs": {
+       "batch_size": 1,
+       "seconds": [
+        "5",
+        1
+       ]
+      }
+     },
+     "7": {
+      "class_type": "ConditioningZeroOut",
+      "inputs": {
+       "conditioning": [
+        "5",
+        0
+       ]
+      }
+     },
+     "8": {
+      "class_type": "KSampler",
+      "inputs": {
+       "cfg": 1.0,
+       "denoise": 1.0,
+       "latent_image": [
+        "6",
+        0
+       ],
+       "model": [
+        "1",
+        0
+       ],
+       "negative": [
+        "7",
+        0
+       ],
+       "positive": [
+        "5",
+        0
+       ],
+       "sampler_name": "dpmpp_2m",
+       "scheduler": "sgm_uniform",
+       "seed": [
+        "30",
+        0
+       ],
+       "steps": 8
+      }
+     },
+     "9": {
+      "class_type": "VAEDecodeAudio",
+      "inputs": {
+       "samples": [
+        "8",
+        0
+       ],
+       "vae": [
+        "1",
+        2
+       ]
+      }
+     }
+    }
+   ],
+   "levels": [],
+   "reply": "yue2-song",
+   "status": 200
+  },
+  "[\"yue2-song\", {\"duration\": 240}]": {
+   "graphs": [
+    {
+     "1": {
+      "class_type": "CheckpointLoaderSimple",
+      "inputs": {
+       "ckpt_name": "yue2_3b_int8_convrot.safetensors"
+      }
+     },
+     "10": {
+      "class_type": "SaveAudioMP3",
+      "inputs": {
+       "audio": [
+        "9",
+        0
+       ],
+       "filename_prefix": "audio/yue2-song",
+       "quality": "320k"
+      }
+     },
+     "2": {
+      "class_type": "PrimitiveStringMultiline",
+      "inputs": {
+       "value": "a door creaks"
+      }
+     },
+     "3": {
+      "class_type": "PrimitiveStringMultiline",
+      "inputs": {
+       "value": "[instrumental]"
+      }
+     },
+     "30": {
+      "class_type": "PrimitiveInt",
+      "inputs": {
+       "value": 4242
+      }
+     },
+     "4": {
+      "class_type": "YuE2GenerateABC",
+      "inputs": {
+       "clip": [
+        "1",
+        1
+       ],
+       "lyrics": [
+        "3",
+        0
+       ],
+       "max_abc_tokens": 8192,
+       "mode": "full",
+       "penalty_window": 100,
+       "repetition_penalty": 1.005,
+       "seed": [
+        "30",
+        0
+       ],
+       "style": [
+        "2",
+        0
+       ],
+       "temperature": 0.7,
+       "top_k": 30,
+       "top_p": 0.9
+      }
+     },
+     "5": {
+      "class_type": "YuE2GenerateMusic",
+      "inputs": {
+       "abc": [
+        "4",
+        0
+       ],
+       "cfg_scale": 1.0,
+       "clip": [
+        "1",
+        1
+       ],
+       "lyrics": [
+        "3",
+        0
+       ],
+       "max_duration": 240.0,
+       "mode": "full",
+       "repetition_penalty": 1.2,
+       "seed": [
+        "30",
+        0
+       ],
+       "style": [
+        "2",
+        0
+       ],
+       "temperature": 1.0,
+       "top_k": 100,
+       "top_p": 0.95
+      }
+     },
+     "6": {
+      "class_type": "EmptyYuE2LatentAudio",
+      "inputs": {
+       "batch_size": 1,
+       "seconds": [
+        "5",
+        1
+       ]
+      }
+     },
+     "7": {
+      "class_type": "ConditioningZeroOut",
+      "inputs": {
+       "conditioning": [
+        "5",
+        0
+       ]
+      }
+     },
+     "8": {
+      "class_type": "KSampler",
+      "inputs": {
+       "cfg": 1.0,
+       "denoise": 1.0,
+       "latent_image": [
+        "6",
+        0
+       ],
+       "model": [
+        "1",
+        0
+       ],
+       "negative": [
+        "7",
+        0
+       ],
+       "positive": [
+        "5",
+        0
+       ],
+       "sampler_name": "dpmpp_2m",
+       "scheduler": "sgm_uniform",
+       "seed": [
+        "30",
+        0
+       ],
+       "steps": 8
+      }
+     },
+     "9": {
+      "class_type": "VAEDecodeAudio",
+      "inputs": {
+       "samples": [
+        "8",
+        0
+       ],
+       "vae": [
+        "1",
+        2
+       ]
+      }
+     }
+    }
+   ],
+   "levels": [],
+   "reply": "yue2-song",
+   "status": 200
+  },
+  "[\"yue2-song\", {\"duration\": 241}]": {
+   "graphs": [],
+   "levels": [],
+   "reply": {
+    "code": null,
+    "message": "duration must be <= 240",
+    "param": "duration",
+    "type": "invalid_request_error"
+   },
+   "status": 400
+  },
+  "[\"yue2-song\", {\"duration\": 360}]": {
+   "graphs": [],
+   "levels": [],
+   "reply": {
+    "code": null,
+    "message": "duration must be <= 240",
+    "param": "duration",
+    "type": "invalid_request_error"
+   },
+   "status": 400
+  },
+  "[\"yue2-song\", {\"duration\": 361}]": {
+   "graphs": [],
+   "levels": [],
+   "reply": {
+    "code": null,
+    "message": "duration must be <= 240",
+    "param": "duration",
+    "type": "invalid_request_error"
+   },
+   "status": 400
+  },
+  "[\"yue2-song\", {\"duration\": 9}]": {
+   "graphs": [],
+   "levels": [],
+   "reply": {
+    "code": null,
+    "message": "duration must be >= 10",
+    "param": "duration",
+    "type": "invalid_request_error"
+   },
+   "status": 400
+  },
+  "[\"yue2-song\", {\"seed\": 7}]": {
+   "graphs": [
+    {
+     "1": {
+      "class_type": "CheckpointLoaderSimple",
+      "inputs": {
+       "ckpt_name": "yue2_3b_int8_convrot.safetensors"
+      }
+     },
+     "10": {
+      "class_type": "SaveAudioMP3",
+      "inputs": {
+       "audio": [
+        "9",
+        0
+       ],
+       "filename_prefix": "audio/yue2-song",
+       "quality": "320k"
+      }
+     },
+     "2": {
+      "class_type": "PrimitiveStringMultiline",
+      "inputs": {
+       "value": "a door creaks"
+      }
+     },
+     "3": {
+      "class_type": "PrimitiveStringMultiline",
+      "inputs": {
+       "value": "[instrumental]"
+      }
+     },
+     "30": {
+      "class_type": "PrimitiveInt",
+      "inputs": {
+       "value": 7
+      }
+     },
+     "4": {
+      "class_type": "YuE2GenerateABC",
+      "inputs": {
+       "clip": [
+        "1",
+        1
+       ],
+       "lyrics": [
+        "3",
+        0
+       ],
+       "max_abc_tokens": 8192,
+       "mode": "full",
+       "penalty_window": 100,
+       "repetition_penalty": 1.005,
+       "seed": [
+        "30",
+        0
+       ],
+       "style": [
+        "2",
+        0
+       ],
+       "temperature": 0.7,
+       "top_k": 30,
+       "top_p": 0.9
+      }
+     },
+     "5": {
+      "class_type": "YuE2GenerateMusic",
+      "inputs": {
+       "abc": [
+        "4",
+        0
+       ],
+       "cfg_scale": 1.0,
+       "clip": [
+        "1",
+        1
+       ],
+       "lyrics": [
+        "3",
+        0
+       ],
+       "max_duration": 120.0,
+       "mode": "full",
+       "repetition_penalty": 1.2,
+       "seed": [
+        "30",
+        0
+       ],
+       "style": [
+        "2",
+        0
+       ],
+       "temperature": 1.0,
+       "top_k": 100,
+       "top_p": 0.95
+      }
+     },
+     "6": {
+      "class_type": "EmptyYuE2LatentAudio",
+      "inputs": {
+       "batch_size": 1,
+       "seconds": [
+        "5",
+        1
+       ]
+      }
+     },
+     "7": {
+      "class_type": "ConditioningZeroOut",
+      "inputs": {
+       "conditioning": [
+        "5",
+        0
+       ]
+      }
+     },
+     "8": {
+      "class_type": "KSampler",
+      "inputs": {
+       "cfg": 1.0,
+       "denoise": 1.0,
+       "latent_image": [
+        "6",
+        0
+       ],
+       "model": [
+        "1",
+        0
+       ],
+       "negative": [
+        "7",
+        0
+       ],
+       "positive": [
+        "5",
+        0
+       ],
+       "sampler_name": "dpmpp_2m",
+       "scheduler": "sgm_uniform",
+       "seed": [
+        "30",
+        0
+       ],
+       "steps": 8
+      }
+     },
+     "9": {
+      "class_type": "VAEDecodeAudio",
+      "inputs": {
+       "samples": [
+        "8",
+        0
+       ],
+       "vae": [
+        "1",
+        2
+       ]
+      }
+     }
+    }
+   ],
+   "levels": [],
+   "reply": "yue2-song",
+   "status": 200
+  },
+  "[\"yue2-song\", {\"tags\": \"folk\", \"lyrics\": \"la la\"}]": {
+   "graphs": [
+    {
+     "1": {
+      "class_type": "CheckpointLoaderSimple",
+      "inputs": {
+       "ckpt_name": "yue2_3b_int8_convrot.safetensors"
+      }
+     },
+     "10": {
+      "class_type": "SaveAudioMP3",
+      "inputs": {
+       "audio": [
+        "9",
+        0
+       ],
+       "filename_prefix": "audio/yue2-song",
+       "quality": "320k"
+      }
+     },
+     "2": {
+      "class_type": "PrimitiveStringMultiline",
+      "inputs": {
+       "value": "folk"
+      }
+     },
+     "3": {
+      "class_type": "PrimitiveStringMultiline",
+      "inputs": {
+       "value": "la la"
+      }
+     },
+     "30": {
+      "class_type": "PrimitiveInt",
+      "inputs": {
+       "value": 4242
+      }
+     },
+     "4": {
+      "class_type": "YuE2GenerateABC",
+      "inputs": {
+       "clip": [
+        "1",
+        1
+       ],
+       "lyrics": [
+        "3",
+        0
+       ],
+       "max_abc_tokens": 8192,
+       "mode": "full",
+       "penalty_window": 100,
+       "repetition_penalty": 1.005,
+       "seed": [
+        "30",
+        0
+       ],
+       "style": [
+        "2",
+        0
+       ],
+       "temperature": 0.7,
+       "top_k": 30,
+       "top_p": 0.9
+      }
+     },
+     "5": {
+      "class_type": "YuE2GenerateMusic",
+      "inputs": {
+       "abc": [
+        "4",
+        0
+       ],
+       "cfg_scale": 1.0,
+       "clip": [
+        "1",
+        1
+       ],
+       "lyrics": [
+        "3",
+        0
+       ],
+       "max_duration": 120.0,
+       "mode": "full",
+       "repetition_penalty": 1.2,
+       "seed": [
+        "30",
+        0
+       ],
+       "style": [
+        "2",
+        0
+       ],
+       "temperature": 1.0,
+       "top_k": 100,
+       "top_p": 0.95
+      }
+     },
+     "6": {
+      "class_type": "EmptyYuE2LatentAudio",
+      "inputs": {
+       "batch_size": 1,
+       "seconds": [
+        "5",
+        1
+       ]
+      }
+     },
+     "7": {
+      "class_type": "ConditioningZeroOut",
+      "inputs": {
+       "conditioning": [
+        "5",
+        0
+       ]
+      }
+     },
+     "8": {
+      "class_type": "KSampler",
+      "inputs": {
+       "cfg": 1.0,
+       "denoise": 1.0,
+       "latent_image": [
+        "6",
+        0
+       ],
+       "model": [
+        "1",
+        0
+       ],
+       "negative": [
+        "7",
+        0
+       ],
+       "positive": [
+        "5",
+        0
+       ],
+       "sampler_name": "dpmpp_2m",
+       "scheduler": "sgm_uniform",
+       "seed": [
+        "30",
+        0
+       ],
+       "steps": 8
+      }
+     },
+     "9": {
+      "class_type": "VAEDecodeAudio",
+      "inputs": {
+       "samples": [
+        "8",
+        0
+       ],
+       "vae": [
+        "1",
+        2
+       ]
+      }
+     }
+    }
+   ],
+   "levels": [],
+   "reply": "yue2-song",
+   "status": 200
+  },
+  "[\"yue2-song\", {}]": {
+   "graphs": [
+    {
+     "1": {
+      "class_type": "CheckpointLoaderSimple",
+      "inputs": {
+       "ckpt_name": "yue2_3b_int8_convrot.safetensors"
+      }
+     },
+     "10": {
+      "class_type": "SaveAudioMP3",
+      "inputs": {
+       "audio": [
+        "9",
+        0
+       ],
+       "filename_prefix": "audio/yue2-song",
+       "quality": "320k"
+      }
+     },
+     "2": {
+      "class_type": "PrimitiveStringMultiline",
+      "inputs": {
+       "value": "a door creaks"
+      }
+     },
+     "3": {
+      "class_type": "PrimitiveStringMultiline",
+      "inputs": {
+       "value": "[instrumental]"
+      }
+     },
+     "30": {
+      "class_type": "PrimitiveInt",
+      "inputs": {
+       "value": 4242
+      }
+     },
+     "4": {
+      "class_type": "YuE2GenerateABC",
+      "inputs": {
+       "clip": [
+        "1",
+        1
+       ],
+       "lyrics": [
+        "3",
+        0
+       ],
+       "max_abc_tokens": 8192,
+       "mode": "full",
+       "penalty_window": 100,
+       "repetition_penalty": 1.005,
+       "seed": [
+        "30",
+        0
+       ],
+       "style": [
+        "2",
+        0
+       ],
+       "temperature": 0.7,
+       "top_k": 30,
+       "top_p": 0.9
+      }
+     },
+     "5": {
+      "class_type": "YuE2GenerateMusic",
+      "inputs": {
+       "abc": [
+        "4",
+        0
+       ],
+       "cfg_scale": 1.0,
+       "clip": [
+        "1",
+        1
+       ],
+       "lyrics": [
+        "3",
+        0
+       ],
+       "max_duration": 120.0,
+       "mode": "full",
+       "repetition_penalty": 1.2,
+       "seed": [
+        "30",
+        0
+       ],
+       "style": [
+        "2",
+        0
+       ],
+       "temperature": 1.0,
+       "top_k": 100,
+       "top_p": 0.95
+      }
+     },
+     "6": {
+      "class_type": "EmptyYuE2LatentAudio",
+      "inputs": {
+       "batch_size": 1,
+       "seconds": [
+        "5",
+        1
+       ]
+      }
+     },
+     "7": {
+      "class_type": "ConditioningZeroOut",
+      "inputs": {
+       "conditioning": [
+        "5",
+        0
+       ]
+      }
+     },
+     "8": {
+      "class_type": "KSampler",
+      "inputs": {
+       "cfg": 1.0,
+       "denoise": 1.0,
+       "latent_image": [
+        "6",
+        0
+       ],
+       "model": [
+        "1",
+        0
+       ],
+       "negative": [
+        "7",
+        0
+       ],
+       "positive": [
+        "5",
+        0
+       ],
+       "sampler_name": "dpmpp_2m",
+       "scheduler": "sgm_uniform",
+       "seed": [
+        "30",
+        0
+       ],
+       "steps": 8
+      }
+     },
+     "9": {
+      "class_type": "VAEDecodeAudio",
+      "inputs": {
+       "samples": [
+        "8",
+        0
+       ],
+       "vae": [
+        "1",
+        2
+       ]
+      }
+     }
+    }
+   ],
+   "levels": [],
+   "reply": "yue2-song",
+   "status": 200
+  }
+ }
+}

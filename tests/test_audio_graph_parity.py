@@ -97,7 +97,7 @@ def _proxy_submission(model: str, body: dict[str, Any], *, with_ui: bool, fake_u
 
 
 def _limits(cfg: Mapping[str, Any]) -> AudioLimits:
-    """The deployment's duration policy as the proxy config states it; a key the config omits stays unset."""
+    """An owner's duration limits as the proxy config states them; a key the config omits stays unset."""
     def number(key: str) -> float | None:
         return float(cfg[key]) if key in cfg else None
 
@@ -130,9 +130,8 @@ def _adapter_submission(model: str, body: dict[str, Any], *, with_ui: bool, fake
 
     fake_upstreams.router.add_transport(HOST, HandlerTransport(answer))
     name = _workflow_name(model)
-    cfg = proxy._audio_workflow_table()[name]
+    cfg = proxy._audio_workflow_table().get(name, {})
     manifest = _manifest(name)
-    assert manifest["bindings"][proxy.DERIVED._GRAPH_BINDING]["workflow"] == cfg["file"], "manifest and config name different graphs"
     doc = description.load_registry(description.REGISTRY_DIR)["node-graph"]
     adapter = NodeGraphAdapter(doc, workflow_root=ROOT, client_id=proxy.GRAPH_CLIENT_ID,
                                derive_ui=(_ui_twin if with_ui else None))
@@ -163,7 +162,6 @@ ROWS = [
                  id="yue-empty-tags-wins-over-prompt"),
     pytest.param("yue2-song", {"input": "a waltz", "lyrics": "one two"}, False, True,
                  id="yue-input-default-duration-random-seed"),
-    # sa3-small-sfx: its manifest default (10) and the deployed config default (10) agree; the rows pin both paths.
     pytest.param("sa3-small-sfx", {"prompt": "a bell", "seed": 7}, False, False,
                  id="sa3-omitted-duration-explicit-seed"),
     pytest.param("sa3-small-sfx", {"prompt": "a door creaks", "duration": 5, "seed": 7}, True, False,
@@ -192,7 +190,7 @@ def test_portable_graph_matches_the_graph_the_route_submits(model, body, with_ui
 def test_refused_requests_name_the_same_field_as_the_route(model, body, param, fake_upstreams):
     """The route edge and the route refuse the same requests, for the same field, and nothing reaches the engine."""
     name = _workflow_name(model)
-    effective = _effective_for_test(_manifest(name), _limits(proxy._audio_workflow_table()[name]))
+    effective = _effective_for_test(_manifest(name), _limits(proxy._audio_workflow_table().get(name, {})))
     with pytest.raises(audio_graph.InvalidAudioRequest) as refused:
         audio_graph.manifest_inputs(dict(body, model=model), manifest=effective)
     assert refused.value.param == param

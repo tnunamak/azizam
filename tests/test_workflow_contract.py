@@ -443,6 +443,16 @@ def test_a_result_schema_belongs_to_json_only():
     assert pairs(doc) == [(("outputs", "picture", "media_type"), "value_invalid")]
 
 
+def test_a_peak_level_belongs_to_an_audio_output():
+    doc = base()
+    doc["outputs"]["picture"]["peak_db"] = -1
+    assert pairs(doc) == [(("outputs", "picture", "media_type"), "pattern_mismatch")]
+    doc["outputs"]["picture"]["media_type"] = "audio/flac"
+    assert pairs(doc) == []
+    doc["outputs"]["picture"]["peak_db"] = 1
+    assert pairs(doc) == [(("outputs", "picture", "peak_db"), "limit_exceeded")]
+
+
 def test_a_result_schema_uses_the_input_grammar_without_media():
     doc = base()
     doc["outputs"]["facts"]["schema"] = {"type": "object", "properties": {"n": {"type": "integer", "default": "x"}}}

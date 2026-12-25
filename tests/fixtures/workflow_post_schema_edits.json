@@ -433,6 +433,16 @@
       "path": [
         "source_url"
       ]
+    },
+    {
+      "after": -1.0,
+      "before": null,
+      "before_present": false,
+      "path": [
+        "outputs",
+        "audio",
+        "peak_db"
+      ]
     }
   ],
   "audio.generate.yue2-song": [
@@ -482,6 +492,26 @@
       "before_present": false,
       "path": [
         "source_url"
+      ]
+    },
+    {
+      "after": 240,
+      "before": 360,
+      "before_present": true,
+      "path": [
+        "inputs",
+        "duration",
+        "maximum"
+      ]
+    },
+    {
+      "after": 120,
+      "before": 180,
+      "before_present": true,
+      "path": [
+        "inputs",
+        "duration",
+        "default"
       ]
     }
   ],

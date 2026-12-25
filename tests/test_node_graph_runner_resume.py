@@ -51,7 +51,7 @@ def harvest(monkeypatch):
             yield object()
 
         adapter = SimpleNamespace(
-            label="Engine", poll_for=lambda op: None, open=opened,
+            label="Engine", poll_for=lambda op, outputs: None, open=opened,
             compile=lambda op, request, edit=None: ({}, {}),
         )
         runtime = SimpleNamespace(
@@ -70,9 +70,9 @@ def harvest(monkeypatch):
             calls.append(kwargs)
             return SimpleNamespace(prompt_id=resume or "fresh", files={"out": tuple(returned)}, entries=entries)
 
-        async def store(ctx, adapter, files, name, result_limits):
+        async def store(ctx, adapter, files, names, result_limits):
             assert result_limits is limits
-            assert name == "out"
+            assert names == ["out"] * len(files)
             stored.extend(files)
             return SimpleNamespace(results={})
 

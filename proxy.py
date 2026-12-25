@@ -280,7 +280,7 @@ from gateway.api import create_gateway_router, create_request_retention_router
 from gateway.request_source import job_maker, note_connection, note_maker, note_trusted_address
 from gateway import availability
 from gateway import availability_reasons, engine_absence
-from gateway.availability import availability_evidence_snapshot, evidence_with_current_receipts, missing_files_state, model_availability, project_capabilities, required_files_missing, unknown_state, with_holds
+from gateway.availability import availability_evidence_snapshot, evidence_with_current_receipts, lacking_files, missing_files_state, model_availability, project_capabilities, required_files_missing, unknown_state, with_holds
 from gateway.availability import services_mapping as availability_services_mapping
 from gateway.model_presentation import health_base, join_health, service_health_endpoint
 from gateway.models_catalog import (
@@ -27582,10 +27582,8 @@ async def _submit_audio_media_job(
     generated: dict[str, dict[str, Any]] = {}
     if manifest is not None:
         try:
-            generated = audio_graph.generated_block(body, manifest=audio_graph.effective_manifest(
-                manifest, audio_graph.AudioLimits(
-                    default_duration=_workflow_cfg.get("default_duration"),
-                    min_seconds=_workflow_cfg.get("min_seconds"), max_seconds=_workflow_cfg.get("max_seconds"))))
+            generated = audio_graph.generated_block(
+                body, manifest=audio_graph.effective_manifest(manifest, _audio_limits(_workflow_cfg)))
         except ManifestError as exc:  # the manifest and the deployment's limits disagree, or a generator cannot serve its input
             return _generated_value_fault_response(exc)
     envelope = _manifest_job_envelope(manifest, _AUDIO_GRAPH_CAPABILITY, generated)
@@ -30202,7 +30200,7 @@ def _graph_runner_host() -> node_graph_runner.GraphHost:
         adapter=adapter, connection=connection, limits=lambda: result_bundle.limits_from_config(runtime().config),
         control_timeout=lambda: HEALTH_CHECK_TIMEOUT,
         headers=lambda ctx: configured_downstream_headers(ctx.caller, ctx.pin.envelope.service_id) if ctx.caller is not None else {},
-        batching=_graph_runner_batching, stages=_RESULT_STAGES, variant=lambda ctx: _graph_variant(ctx), say=lambda text: print(f"[proxy] {text}", flush=True),
+        batching=_graph_runner_batching, stages=_RESULT_STAGES, level=lambda files, levels: _level_result_audio(files, levels), variant=lambda ctx: _graph_variant(ctx), say=lambda text: print(f"[proxy] {text}", flush=True),
         sources=run_sources, submitted=submitted, observed=observed,
         output_root=lambda adapter_, conn: _local_engine_output(adapter_, conn.address), record_copies=_record_engine_copies,
         release_copies=_release_engine_copies,
@@ -30265,6 +30263,14 @@ async def _stage_post_composite_mask(ctx: workflow_run.RunContext, files: list[b
 
 
 _RESULT_STAGES["post_composite_mask"] = _stage_post_composite_mask
+
+
+async def _level_result_audio(files: list[bytes], levels: list[float | None]) -> list[bytes]:
+    """Each audio file at the peak level its output declares (None: as it is), as the audio routes deliver it."""
+    from gateway.engine_protocol.assets import served_media_type
+    return [raw if level is None else
+            await private_tmp.run_worker(_peak_normalize_audio, raw, served_media_type(None, raw[:16]) or "", float(level))
+            for raw, level in zip(files, levels, strict=True)]
 
 
 async def _graph_variant(ctx: workflow_run.RunContext) -> node_graph_runner.Variant | None:
@@ -31202,26 +31208,26 @@ def _audio_default_workflow() -> str:
 
 
 def _audio_workflow_table() -> Mapping[str, Any]:
+    """The rows an owner wrote over a workflow's length limits or output peak; the release ships none."""
     return _audio().get("workflows") or {}
 
 
 def _resolve_audio_workflow(model: str) -> tuple:
-    """Map model to (name, cfg). Returns (None, None) if not found."""
+    """Map model to (name, the owner's row for it, ``{}`` without one). An exact name goes before an alias.
+    Returns (None, None) if not found."""
     candidate = (model or "").strip()
     if not candidate:
         candidate = _audio_default_workflow()
-    workflows = _audio_workflow_table()
-    if candidate in workflows:
-        return candidate, workflows[candidate]
-    alias_target = AUDIO_ALIASES.get(candidate.lower())
-    if alias_target and alias_target in workflows:
-        return alias_target, workflows[alias_target]
-    for record in _audio_workflow_records():
-        if not ((record.contract.get("bindings") or {}).get(DERIVED._GRAPH_BINDING)):
+    rows = _audio_workflow_table()
+    names = _audio_workflow_names()
+    for wanted in (candidate, AUDIO_ALIASES.get(candidate.lower())):
+        if not wanted:
             continue
-        if matches_name(record.contract, alias_target or candidate):
-            name = compatibility_name(record.contract)
-            return name, workflows.get(name, {})
+        if wanted in rows:
+            return wanted, rows[wanted]
+        name = next((name for name, record in names.items() if matches_name(record.manifest, wanted)), None)
+        if name is not None:
+            return name, rows.get(name, {})
     return None, None
 
 
@@ -31291,8 +31297,8 @@ _AUDIO_SUFFIX_BY_CONTENT_TYPE = media_metadata.SPEECH_SUFFIX_BY_MIME
 def _peak_normalize_audio(data: bytes, content_type: str, target_db: float = -1.0) -> bytes:
     """Scale audio so its peak sits at `target_db` dBFS; return the input on any problem.
 
-    Stable Audio 3 output is quiet (peaks around -20 dBFS), so workflows opt in with
-    `audio.workflows.<id>.normalize_peak_db`. This is a pure gain change, no
+    Some models play quietly, so a workflow opts in with `peak_db` on its audio
+    output (an owner's `audio.workflows.<id>` row says it as `normalize_peak_db`). This is a pure gain change, no
     compression, in the same container. Silent audio, audio already within 0.5 dB
     of the target, and any ffmpeg failure return the original bytes.
     """
@@ -31344,6 +31350,20 @@ def _manifest_names_audio_workflow(manifest: Mapping[str, Any], workflow_name: s
 def _audio_workflow_records() -> Iterator[Any]:
     """The registry's records of the audio family (speech-free generation: audio, music, effects)."""
     return (record for record in GATEWAY_WORKFLOW_REGISTRY.records() if record.intent in media_job_intents.AUDIO_INTENTS)
+
+
+def _audio_workflow_names() -> dict[str, Any]:
+    """The audio workflows the graph engine runs, by public name. The first record of a name keeps it."""
+    names: dict[str, Any] = {}
+    for record in _audio_workflow_records():
+        if (record.manifest.get("bindings") or {}).get(DERIVED._GRAPH_BINDING):
+            names.setdefault(compatibility_name(record.manifest), record)
+    return names
+
+
+def _audio_limits(row: Mapping[str, Any]) -> audio_graph.AudioLimits:
+    return audio_graph.AudioLimits(default_duration=row.get("default_duration"), min_seconds=row.get("min_seconds"),
+                                   max_seconds=row.get("max_seconds"))
 
 
 def _audio_closed_workflow_decision(workflow_name: str) -> PolicyDecision | None:
@@ -31625,7 +31645,9 @@ class _PreparedAudioGeneration:
         if (self.spill is not None and self.selected_name == self.spill_output
                 and isinstance(self.content, bytes) and file.get("type") == "output"):
             self.spill_result = generated_media_retention.EngineCopy(self.spill.root, dict(params), self.content)
-        peak = self.workflow_cfg.get("normalize_peak_db")
+        # An owner's row is read whole, so a row without a peak asks for none.
+        peak = (self.workflow_cfg.get("normalize_peak_db") if self.workflow_cfg
+                else self.manifest["outputs"][self.selected_name].get("peak_db"))
         if peak is not None:
             self.content = await private_tmp.run_worker(_peak_normalize_audio, self.content, self.content_type, float(peak))
         self.suffix = Path(file["filename"]).suffix or ".wav"
@@ -31785,14 +31807,10 @@ async def proxy_audio_generate(
             status_code=500,
             media_type="application/json"
         )
-    # The one effective input spec: the manifest, narrowed by this deployment's audio.workflows limits. The edge reads
+    # The one effective input spec: the manifest, with the limits of an owner's audio.workflows row. The edge reads
     # the public body against it, and the adapter's compiler writes the graph from it; the template's _meta is not read.
     try:
-        effective = audio_graph.effective_manifest(manifest, audio_graph.AudioLimits(
-            default_duration=workflow_cfg.get("default_duration"),
-            min_seconds=workflow_cfg.get("min_seconds"),
-            max_seconds=workflow_cfg.get("max_seconds"),
-        ))
+        effective = audio_graph.effective_manifest(manifest, _audio_limits(workflow_cfg))
     except ManifestError as error:
         print(f"[proxy] audio workflow {workflow_name} limits do not fit its manifest: {error}", flush=True)
         return client_errors.client_error(500, "audio_failed", error_type="api_error")
@@ -31950,11 +31968,20 @@ async def audio_generate(request: Request, *, intents: frontend_mount.ExecutionI
 
 
 def _audio_models_for_caller(auth_context: AuthContext) -> list[dict[str, Any]]:
-    """Audio workflows this caller may see; runs category reads, so call it off the loop."""
+    """The published audio workflows this caller may see and the engine has the files for; runs category reads, so call it
+    off the loop."""
     models = []
-    for name, cfg in _audio_workflow_table().items():
-        workflow_id = _audio_workflow_id(name)
-        if workflow_id is None or _closed_workflow_reason(workflow_id) or not discovery_allows(auth_context.identity, make_policy_request(
+    rows = _audio_workflow_table()
+    snapshot, inventories = GATEWAY_REGISTRY_PROVIDER.current(), engine_inventory.fresh_all()
+    for name in dict.fromkeys((*_audio_workflow_names(), *rows)):
+        manifest, row = _load_audio_workflow_manifest(name) or {}, rows.get(name) or {}
+        workflow_id = manifest.get("id")
+        length = (manifest.get("inputs") or {}).get("duration") or {}
+        entry = snapshot.get(workflow_id) if workflow_id else None
+        if (workflow_id is None or _closed_workflow_reason(workflow_id) or (entry is not None and not entry.published)
+                or lacking_files(manifest, inventories)):
+            continue
+        if not discovery_allows(auth_context.identity, make_policy_request(
             protocol="openai.audio", intent=INTENT_AUDIO_GENERATE,
             model=name, workflow=workflow_id,
         )):
@@ -31963,8 +31990,8 @@ def _audio_models_for_caller(auth_context: AuthContext) -> list[dict[str, Any]]:
             "id": name,
             "owned_by": "local",
             "permission": "generate",
-            "max_seconds": cfg.get("max_seconds", 300),
-            "min_seconds": cfg.get("min_seconds", 1),
+            "max_seconds": row.get("max_seconds", length.get("maximum", 300)),
+            "min_seconds": row.get("min_seconds", length.get("minimum", 1)),
         })
     return models
 

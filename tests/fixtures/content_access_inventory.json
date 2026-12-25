@@ -160,7 +160,7 @@
     {
       "path": "proxy.py",
       "function": "_submit_audio_media_job",
-      "source_sha256": "02f0ea82836950bff547e03c0575eb8cc71b5b0542e23c8c00435f5eadf62c41",
+      "source_sha256": "0debe2cbe4f0e335b1bd680121ccdeb7c0cbc3cda36943df9b6d741e3f1346d3",
       "call": "append_event",
       "event": "'queued'",
       "access": "content:job:read"
