@@ -116,6 +116,17 @@ def test_without_forget_the_same_route_keeps_its_request(path, body, answering_g
     assert _kept_count(media) == 1
 
 
+@pytest.mark.parametrize("inner", ["request", "parameters"])
+def test_forget_inside_a_queued_job_keeps_nothing(inner, answering_gateway, frontends):
+    """A song made in Try is a queued job: the person's words and their choice are one level down in the body."""
+    _, media, _ = answering_gateway
+    song = {"model": "garage-chat", "prompt": SENTENCE}
+    _send("/gateway/v1/media/jobs", {"intent": "audio.generate", inner: {**song, **FORGET}})
+    assert _kept_count(media) == 0
+    _send("/gateway/v1/media/jobs", {"intent": "audio.generate", inner: song})
+    assert _kept_count(media) == 1, "without the choice the same job is kept, so the check above proves something"
+
+
 def test_forget_in_a_multipart_form_field_keeps_nothing(answering_gateway, frontends):
     tmp_path, media, _ = answering_gateway
     files = {"file": ("clip.wav", b"RIFF" + b"\x00" * 64, "audio/wav")}

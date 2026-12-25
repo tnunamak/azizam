@@ -65,7 +65,8 @@ export function useDismissedFailures(personId: string): Dismissed | null {
   const raw = useSyncExternalStore(subscribe, () => readRaw(personId), () => "");
   const value = useMemo(() => parse(raw), [raw]);
   useEffect(() => {
-    if (!value) write(personId, firstLook());
+    // Read again: the first draw of a page made on the server does not know yet what this browser holds.
+    if (!parse(readRaw(personId))) write(personId, firstLook());
   }, [personId, value]);
   return value;
 }

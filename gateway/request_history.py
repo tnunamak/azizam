@@ -454,8 +454,22 @@ def _parse_json(raw: bytes | str) -> Any:
     return json.loads(raw, object_pairs_hook=_JSONPairsObject)
 
 
+def control_bodies(body: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    """The body, then the request a queued job carries inside it. A job may hold its control in either (its route
+    honors both), so both are read."""
+    return [body, *(inner for name in ("request", "parameters") if isinstance(inner := body.get(name), Mapping))]
+
+
 def _has_duplicate_control_key(value: Any) -> bool:
     """Whether a duplicate appears on the request-history control path."""
+    if not isinstance(value, _JSONPairsObject):
+        return False
+    if {"request", "parameters"} & value.duplicate_keys:
+        return True
+    return any(_has_duplicate_control(body) for body in control_bodies(value))
+
+
+def _has_duplicate_control(value: Any) -> bool:
     if not isinstance(value, _JSONPairsObject):
         return False
     if "extensions" in value.duplicate_keys:
