@@ -188,6 +188,17 @@ test("the tab that sent it does not ask the history, and words it was told to fo
   expect(mocks.requestHistoryRecord).not.toHaveBeenCalled();
 });
 
+test("Try again waits while the words are still on their way, so it never opens an empty form", async () => {
+  jobs = [failed("mj_1", { history_id: "kr_1" })];
+  let fail = (_reason: Error) => {};
+  mocks.requestHistoryRecord.mockReturnValue(new Promise((_, reject) => { fail = reject; }));
+  show();
+  expect(await screen.findByRole("button", { name: /again/ })).toBeDisabled();
+  expect(screen.queryByRole("link", { name: /again/ })).toBeNull();
+  await act(async () => fail(new Error("gone")));
+  expect(await screen.findByRole("link", { name: /again/ })).toBeInTheDocument();
+});
+
 test("a history that cannot be read leaves the failure, its reason and Try again", async () => {
   jobs = [failed("mj_1", { history_id: "kr_1" })];
   mocks.requestHistoryRecord.mockRejectedValue(new Error("gone"));

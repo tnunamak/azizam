@@ -104,7 +104,7 @@ export function UnfinishedCard({
 }) {
   const noun = workNoun(personId, job);
   const { reason, sameCanWork } = jobView(job);
-  const sent = useSentWork(personId, job);
+  const { sent, loading } = useSentWork(personId, job);
   const edit = !sameCanWork && reason !== null;
   const lostFiles = sent !== null && !sent.forgotten && filesAreGone(sent);
   return (
@@ -129,18 +129,25 @@ export function UnfinishedCard({
         </p>
       </div>
       <div className="flex flex-wrap gap-2">
-        <Button asChild variant="outline" size="sm">
-          <Link
-            prefetch={false}
-            href={againLink(sent, job.intent)}
-            // Sent again: this failure is dealt with. Try shows how the new one goes.
-            onClick={() => {
-              if (handOver(sent, edit)) onSentAgain();
-            }}
-          >
+        {loading ? (
+          // The words are on their way: the link would open Try without them.
+          <Button variant="outline" size="sm" disabled>
             {edit ? "Edit and run again" : "Try again"}
-          </Link>
-        </Button>
+          </Button>
+        ) : (
+          <Button asChild variant="outline" size="sm">
+            <Link
+              prefetch={false}
+              href={againLink(sent, job.intent)}
+              // Sent again: this failure is dealt with. Try shows how the new one goes.
+              onClick={() => {
+                if (handOver(sent, edit)) onSentAgain();
+              }}
+            >
+              {edit ? "Edit and run again" : "Try again"}
+            </Link>
+          </Button>
+        )}
         <Button variant="ghost" size="sm" data-dismiss aria-label={`Dismiss: your ${noun} didn’t finish`} onClick={onDismiss}>
           Dismiss
         </Button>

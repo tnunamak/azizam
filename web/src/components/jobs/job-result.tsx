@@ -43,7 +43,7 @@ export function JobResult({ jobId }: { jobId: string }) {
     : known
       ? [heading, view.state === "failed" ? view.reason : null].filter(Boolean).join(". ")
       : "Checking your job…";
-  const sent = useSentWork(known ? viewer.id : null, job);
+  const { sent, loading } = useSentWork(known ? viewer.id : null, job);
   if (hidden.includes(jobId)) return null;
   return (
     <>
@@ -92,7 +92,9 @@ export function JobResult({ jobId }: { jobId: string }) {
                   Open result
                 </Link>
               ) : null}
-              {view.state === "canceled" ? (
+              {view.state === "canceled" && loading ? (
+                <Button variant="outline" size="sm" className="mt-3" disabled>Make it again</Button>
+              ) : view.state === "canceled" ? (
                 <Button asChild variant="outline" size="sm" className="mt-3">
                   <Link prefetch={false} href={againLink(sent, job.intent)} onClick={() => handOver(sent, true)}>
                     Make it again
