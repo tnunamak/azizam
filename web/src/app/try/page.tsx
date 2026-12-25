@@ -1567,6 +1567,8 @@ export default function TryPage() {
   // one run, on the tab this page opened, once that tab is showing and its list has loaded.
   const homeHandoff = useRef<HomeHandoff | null | undefined>(undefined);
   const [handoffPending, setHandoffPending] = useState(false);
+  // The tab whose form came on the page last. A tab panel shows its form one step after the tab opens.
+  const [openedForm, setOpenedForm] = useState<TryTab | null>(null);
   const [handoffNotice, setHandoffNotice] = useState<string | null>(null);
   const handoffWorkflowId = useRef<string | null>(null);
   // Files Home sent to a workflow: they take the workflow's file inputs once that workflow's form is set up.
@@ -1624,7 +1626,7 @@ export default function TryPage() {
     handoffWorkflowId.current = null;
     setHandoffPending(false);
     form.requestSubmit();
-  }, [handoffPending, activeTab, requestedTab, catalogState, prompt, selectedWorkflow, workflowFiles, panelFiles]);
+  }, [handoffPending, activeTab, requestedTab, openedForm, catalogState, prompt, selectedWorkflow, workflowFiles, panelFiles]);
 
   useEffect(() => {
     try {
@@ -2939,6 +2941,7 @@ export default function TryPage() {
                   onSubmit={(event) => void run(tab.value, event)}
                   className="bg-card min-w-0 space-y-4 rounded-xl border p-5"
                 >
+                  <FormOpened tab={tab.value} onOpened={setOpenedForm} />
                   {/* The selected tab is the heading; repeating it above the
                       form said the same word twice. */}
                   {tab.help && (
@@ -3922,6 +3925,12 @@ function CatalogNotice({
         {unsupported}
       </>
     );
+  return null;
+}
+
+/** Shows nothing; says when the form it stands in is on the page. */
+function FormOpened({ tab, onOpened }: { tab: TryTab; onOpened: (tab: TryTab) => void }) {
+  useEffect(() => onOpened(tab), [tab, onOpened]);
   return null;
 }
 
