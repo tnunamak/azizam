@@ -49,8 +49,13 @@ def set_keep(metadata: dict[str, Any], owner_key: str, keep: bool) -> bool:
 
 
 def kept(metadata: Mapping[str, Any] | None) -> bool:
-    """Only an explicit false mark means not kept."""
+    """Whether an owner marked it to keep. A mark that is not exactly false counts; no mark is neither (``thrown_away``)."""
     return any("keep" in claim and claim["keep"] is not False for claim in _claims(metadata).values())
+
+
+def thrown_away(metadata: Mapping[str, Any] | None) -> frozenset[str]:
+    """The owners that said "do not keep". An owner without a mark is not one of them."""
+    return frozenset(key for key, claim in _claims(metadata).items() if claim.get("keep") is False)
 
 
 def keep_only(metadata: dict[str, Any], owner_keys: Iterable[str]) -> None:

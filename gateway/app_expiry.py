@@ -20,9 +20,11 @@ def is_time(value: object) -> bool:
 class Rule:
     days: int
     since: float
+    unmarked: Literal["keep", "expire"] = "keep"  # files their app has said nothing about
 
     def __post_init__(self) -> None:
-        if type(self.days) is not int or not 1 <= self.days <= 365 or not is_time(self.since):
+        if type(self.days) is not int or not 1 <= self.days <= 365 or not is_time(self.since)\
+                or self.unmarked not in ("keep", "expire"):
             raise ValueError("invalid expiry rule")
 
 
@@ -44,7 +46,7 @@ def rules_from(settings: Mapping[str, Any]) -> dict[str, Rule]:
         if not isinstance(app, str) or not app or not isinstance(entry, Mapping):
             continue
         try:
-            rules[app] = Rule(days=entry.get("days"), since=entry.get("since"))
+            rules[app] = Rule(days=entry.get("days"), since=entry.get("since"), unmarked=entry.get("unmarked", "keep"))
         except ValueError:
             continue
     return rules
@@ -60,6 +62,7 @@ class Facts:
     makers: frozenset[str] | None = None
     provenance_known: bool = False
     kept: bool | None = None
+    thrown_away: frozenset[str] = frozenset()  # the owners that said "do not keep"
     shared: bool | None = None
     held: bool | None = None
     newest_store_time: float | None = None
@@ -68,7 +71,7 @@ class Facts:
 
 StayReason = Literal[
     "not_audio", "not_a_creation", "no_owner", "owner_without_rule",
-    "person_made", "maker_unknown", "kept", "shared", "held",
+    "person_made", "maker_unknown", "kept", "unmarked", "shared", "held",
     "age_unknown", "too_young", "grace",
 ]
 
@@ -104,6 +107,8 @@ def decide(facts: Facts, rules: Mapping[str, Rule], now: float) -> Verdict:
         return _stay("maker_unknown")
     if facts.kept is not False:
         return _stay("kept")
+    if any(rules[owner[4:]].unmarked != "expire" and owner not in (facts.thrown_away or ()) for owner in facts.owners):
+        return _stay("unmarked")
     if facts.shared is not False:
         return _stay("shared")
     if facts.held is not False:

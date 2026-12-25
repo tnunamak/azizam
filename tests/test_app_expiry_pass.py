@@ -21,7 +21,7 @@ class Stop(BaseException):
 class World:
     def __init__(self, root):
         self.stores = Stores(root)
-        self.rules = {"robot": Rule(7, 0)}
+        self.rules = {"robot": Rule(7, 0, "expire")}
         self.words, self.audit = set(), []
         self.present = True
         self.now = NOW
@@ -105,6 +105,7 @@ def test_without_a_rule_nothing_goes(world):
 
 SAVED = {
     "kept": lambda w, a: w.sidecar(a, lambda d: d["claims"]["app:robot"].update(keep=True)),
+    "unmarked now stay": lambda w, a: w.rules.update(robot=Rule(7, 0)),
     "another owner": lambda w, a: w.sidecar(a, lambda d: d["owner_key_hashes"].append("a-key")),
     "a person named": lambda w, a: w.sidecar(a, lambda d: d.update(maker_person_ids=["ann"])),
     "made again": lambda w, a: w.sidecar(a, lambda d: d["claims"]["app:robot"].update(at=NOW)),

@@ -8,10 +8,11 @@ from gateway import app_expiry as expiry, asset_claims
 DAY = 86400
 NOW = DAY * 30
 RULES = {"a": expiry.Rule(7, DAY), "b": expiry.Rule(14, DAY)}
+BOTH = frozenset({"app:a", "app:b"})
 READY = expiry.Facts(
     asset_id="fictional-a", is_audio=True, is_creation=True,
     owners=frozenset({"app:a"}), service_owners=frozenset({"app:a"}),
-    makers=frozenset(), provenance_known=True, kept=False, shared=False, held=False,
+    makers=frozenset(), provenance_known=True, kept=False, thrown_away=BOTH, shared=False, held=False,
     newest_store_time=DAY, size=100,
 )
 
@@ -24,6 +25,7 @@ READY = expiry.Facts(
     ({"makers": frozenset({"fictional-person"})}, "person_made"),
     ({"provenance_known": False}, "maker_unknown"),
     ({"kept": True}, "kept"),
+    ({"thrown_away": frozenset()}, "unmarked"),
     ({"shared": True}, "shared"),
     ({"held": True}, "held"),
     ({"newest_store_time": None}, "age_unknown"),
@@ -41,6 +43,7 @@ def test_each_protection(change, reason):
     ({"service_owners": None}, "owner_without_rule"),
     ({"makers": None}, "maker_unknown"),
     ({"kept": None}, "kept"),
+    ({"thrown_away": None}, "unmarked"),
     ({"shared": None}, "shared"),
     ({"held": None}, "held"),
     ({"newest_store_time": float("nan")}, "age_unknown"),
@@ -70,10 +73,24 @@ def test_longest_period_and_all_owners_must_have_rule():
     {"days": True, "since": DAY}, {"days": 7.0, "since": DAY},
     {"days": 7, "since": "today"}, {"days": 7, "since": float("inf")},
     {"days": 7}, None,
+    {"days": 7, "since": DAY, "unmarked": "go"}, {"days": 7, "since": DAY, "unmarked": None},
 ])
 def test_bad_rule_is_off(bad):
     assert expiry.rules_from({"library.app_expiry": {"a": bad, "b": {"days": 14, "since": DAY}}}) == {"b": RULES["b"]}
     assert expiry.decide(READY, expiry.rules_from({}), NOW).reason == "owner_without_rule"
+
+
+def test_an_unmarked_file_goes_only_if_each_silent_app_was_set_so():
+    silent = replace(READY, thrown_away=frozenset())
+    both = replace(silent, owners=BOTH, service_owners=BOTH)
+    a, b = (expiry.Rule(7, DAY, "expire"), expiry.Rule(7, DAY))
+    assert expiry.decide(silent, {"a": b}, NOW).reason == "unmarked"
+    assert expiry.decide(silent, {"a": a}, NOW).state == "expires"
+    assert expiry.decide(replace(silent, kept=True), {"a": a}, NOW).reason == "kept"
+    assert expiry.decide(both, {"a": a, "b": b}, NOW).reason == "unmarked"
+    assert expiry.decide(replace(both, thrown_away=frozenset({"app:a"})), {"a": a, "b": b}, NOW).reason == "unmarked"
+    assert expiry.decide(replace(both, thrown_away=frozenset({"app:b"})), {"a": a, "b": b}, NOW).state == "expires"
+    assert expiry.rules_from({"library.app_expiry": {"a": {"days": 7, "since": DAY, "unmarked": "expire"}}}) == {"a": a}
 
 
 def test_settings_shapes_are_explicit_and_ambiguity_is_off():
@@ -106,6 +123,8 @@ def test_keep_survives_restore_and_requires_explicit_clear():
     assert asset_claims.kept(metadata)
     assert asset_claims.set_keep(metadata, "app:b", False)
     assert not asset_claims.kept(metadata)
+    assert asset_claims.thrown_away(metadata) == BOTH
+    assert asset_claims.thrown_away({"claims": {"app:a": {"at": 1}, "app:b": {"at": 1, "keep": 0}}}) == frozenset()
 
 
 @pytest.mark.parametrize("mark", [True, None, 0, "false", [], {}])

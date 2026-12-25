@@ -11,7 +11,7 @@ from gateway.app_expiry import Rule, decide
 
 DAY = 86400
 NOW = 100 * DAY
-RULES = {"robot": Rule(7, 0)}
+RULES = {"robot": Rule(7, 0, "expire")}
 
 
 class Library:
@@ -92,6 +92,13 @@ def test_an_old_song_of_a_service_app_would_go(library):
 def test_what_keeps_a_song(library, song, reason):
     library.song(**song)
     assert library.reason() == reason
+
+
+@pytest.mark.parametrize(("claim", "reason"), [({"at": DAY}, "unmarked"), ({"at": DAY, "keep": False}, "expires")])
+def test_by_default_only_a_song_its_app_threw_away_goes(library, claim, reason):
+    library.song(sidecar={"owner_key_hashes": ["app:robot"], "claims": {"app:robot": claim}})
+    verdict = decide(library.facts()[0], {"robot": Rule(7, 0)}, NOW)
+    assert (verdict.reason or verdict.state) == reason
 
 
 def test_the_receipt_can_name_the_person(library):

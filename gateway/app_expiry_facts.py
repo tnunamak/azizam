@@ -111,6 +111,7 @@ def _facts(path: Path, origins: list[tuple[str, str | None, Mapping[str, Any], A
         owners=frozenset(owners) if readable else None, service_owners=service_owners,
         makers=frozenset(makers), provenance_known=known,
         kept=asset_claims.kept(sidecar) if isinstance(claims, Mapping) else None,
+        thrown_away=asset_claims.thrown_away(sidecar),
         shared=False, held=asset_id in held or unfinished,
         newest_store_time=max(times) if all(map(is_time, times)) else None, size=stat.st_size,
     )
@@ -123,18 +124,20 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--library", type=Path, required=True, help="the folder with the stored files")
     parser.add_argument("--app", action="append", required=True, help="app id; repeat for more apps")
     parser.add_argument("--days", type=int, default=7)
+    parser.add_argument("--unmarked", choices=("keep", "expire"), default="keep",
+                        help="what happens to songs their app has said nothing about")
     parser.add_argument("--admin-db", type=Path, default=admin_store.DB_PATH)
     parser.add_argument("--jobs-db", type=Path, default=media_jobs.DB_PATH)
     parser.add_argument("--receipts-db", type=Path, default=receipt_store.DB_PATH)
     args = parser.parse_args(argv)
     now = time.time()
     try:
-        rules = {app: Rule(days=args.days, since=0) for app in args.app}
+        rules = {app: Rule(days=args.days, since=0, unmarked=args.unmarked) for app in args.app}
         facts = read_facts(args.library, admin_db=args.admin_db, jobs_db=args.jobs_db, receipts_db=args.receipts_db)
     except (OSError, RuntimeError, ValueError, sqlite3.Error) as error:
         print(f"Nothing was counted: {error}", file=sys.stderr)
         return 1
-    print(json.dumps({"at": now, "days": args.days, **dry_run(facts, rules, now)}, indent=2, sort_keys=True))
+    print(json.dumps({"at": now, "days": args.days, "unmarked": args.unmarked, **dry_run(facts, rules, now)}, indent=2, sort_keys=True))
     return 0
 
 
