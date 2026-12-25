@@ -881,8 +881,12 @@ def _tool_call_item(*, item_id: str, call_id: str, name: str, arguments: str,
     }
 
 
-def _build_output_items_from_message(msg: dict, custom_names: set[str], tool_mapping: Optional[ToolMapping] = None) -> list[dict]:
+def _build_output_items_from_message(msg: dict, custom_names: set[str], tool_mapping: Optional[ToolMapping] = None,
+                                     *, cut: bool = False) -> list[dict]:
     """Map a Chat Completions assistant message to Responses output items.
+
+    ``cut`` says that the output limit ended the message. Its last tool call
+    may then be half written; one that cannot be read is left out.
 
     llama-server returns reasoning in a separate `reasoning_content` field
     (vs OpenAI's first-party hosted reasoning models which produce reasoning
@@ -916,11 +920,15 @@ def _build_output_items_from_message(msg: dict, custom_names: set[str], tool_map
             continue
         fn = tc.get("function") or {}
         name = fn.get("name", "")
-        items.append(_tool_call_item(
-            item_id=("ctc_" if name in custom_names else "fc_") + secrets.token_hex(12),
-            call_id=tc.get("id") or ("call_" + secrets.token_hex(8)),
-            name=name, arguments=fn.get("arguments", "") or "", custom_names=custom_names, tool_mapping=tool_mapping,
-        ))
+        try:
+            items.append(_tool_call_item(
+                item_id=("ctc_" if name in custom_names else "fc_") + secrets.token_hex(12),
+                call_id=tc.get("id") or ("call_" + secrets.token_hex(8)),
+                name=name, arguments=fn.get("arguments", "") or "", custom_names=custom_names, tool_mapping=tool_mapping,
+            ))
+        except UpstreamShapeError:
+            if not (cut and tc is tool_calls[-1]):
+                raise
     return items
 
 
@@ -978,9 +986,10 @@ def from_chat_completions(
     first = choices[0] if choices else {}
     msg = first.get("message") or {}
     tool_mapping = tool_mapping or ToolMapping(original_request)
-    output = _build_output_items_from_message(msg, tool_mapping.custom_names, tool_mapping)
-
     finish_reason = first.get("finish_reason")
+    output = _build_output_items_from_message(
+        msg, tool_mapping.custom_names, tool_mapping, cut=finish_reason == "length")
+
     status = "completed"
     incomplete_details = None
     if finish_reason == "length":
@@ -1544,14 +1553,20 @@ class StreamTranslator:
         if not self._error and self._finish_reason is None:
             events.extend(self.fail("Upstream stream ended without a finish_reason."))
         if self._buffer_calls and not self._error:
-            try:
-                for entry in self._tool_calls.values():
+            last = next(reversed(self._tool_calls), None)
+            for tc_index, entry in list(self._tool_calls.items()):
+                try:
                     entry["item"] = _tool_call_item(
                         item_id=entry["item_id"], call_id=entry["call_id"], name=entry["name"],
                         arguments=entry["arguments"], custom_names=self._custom_names, tool_mapping=self._tool_mapping,
                     )
-            except ValueError as error:
-                events.extend(self.fail(str(error) if isinstance(error, UpstreamShapeError) else UPSTREAM_UNREADABLE, code="upstream_error"))
+                except ValueError as error:
+                    if self._finish_reason == "length" and tc_index == last and isinstance(error, UpstreamShapeError):
+                        # The output limit cut this call. Nothing of it was sent, so it is left out.
+                        del self._tool_calls[tc_index]
+                        break
+                    events.extend(self.fail(str(error) if isinstance(error, UpstreamShapeError) else UPSTREAM_UNREADABLE, code="upstream_error"))
+                    break
         self._finished = True
         events.extend(self._close_reasoning())
 

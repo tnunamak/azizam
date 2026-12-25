@@ -126,6 +126,36 @@ def test_malformed_custom_wrapper_is_not_delivered_as_a_successful_call(argument
     assert not any(p["type"].startswith("response.custom_tool_call_input") for p in payloads)
 
 
+@pytest.mark.parametrize("cut", ["", '{"inp', '{"input":"*** Begin'])
+@pytest.mark.parametrize("name", ["apply_patch", "tool_search"])
+def test_a_call_cut_by_the_output_limit_is_left_out_and_the_rest_is_kept(name, cut):
+    req = {"input": "Edit", "tools": [CUSTOM_TOOL, {
+        "type": "tool_search", "execution": "client", "description": "Find tools", "parameters": {"type": "object"}}]}
+    whole = call("apply_patch", json.dumps({"input": PATCH_INPUT}))
+    message = {"content": "I will edit two files.", "tool_calls": [whole, call(name, cut, 1)]}
+
+    def results(message):
+        body = rt.from_chat_completions({"choices": [{"message": message, "finish_reason": "length"}]},
+                                        response_id="resp_test", created_at=123, original_request=req)
+        tr = rt.StreamTranslator(response_id="resp_test", created_at=123, original_request=req)
+        frame = "data: " + json.dumps({"choices": [{"delta": message, "finish_reason": "length"}]}) + "\n\n"
+        payloads = events(tr.start() + tr.feed(frame.encode()) + tr.finish())
+        assert payloads[-1]["type"] == "response.incomplete"
+        assert "error" not in [p["type"] for p in payloads]
+        return body, payloads[-1]["response"]
+
+    for response in results(message):
+        assert response["status"] == "incomplete"
+        assert response["incomplete_details"] == {"reason": "max_output_tokens"}
+        assert response["output_text"] == "I will edit two files."
+        assert [item["type"] for item in response["output"]] == ["message", "custom_tool_call"]
+        assert response["output"][1]["input"] == PATCH_INPUT
+
+    # Only the last call can be cut: one before it that cannot be read is still the engine's fault.
+    with pytest.raises(ValueError, match="Upstream"):
+        results({"tool_calls": [call(name, cut), call("apply_patch", whole["function"]["arguments"], 1)]})
+
+
 def test_empty_custom_input_is_preserved():
     req = {"input": "Edit", "tools": [CUSTOM_TOOL]}
     assert buffered(req, [call("apply_patch", '{"input":""}')])["output"][0]["input"] == ""
