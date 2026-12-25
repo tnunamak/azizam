@@ -4,7 +4,7 @@ Items video-59..92 and video-121..128 from docs/design/c2d-s7-parity/video.md.
 The gateway is real; only the engine's HTTP boundary is fake. No handler,
 progress dictionary, scheduling function or result mapper is replaced here.
 The tests intentionally pin today's public behaviour, including list/status
-vocabulary differences and the fact that DELETE keeps the Library file.
+vocabulary differences. A deleted video is gone, its Library file too.
 
 Rewritten for the video move (docs/design/CODE_TO_DATA_S7_VIDEO_MOVE.md section 5.1): a video is the job
 ``video_mj_<hex>``; ids are read from responses; state is read through the public routes and ``JobService``;
@@ -526,7 +526,7 @@ def test_video_90_delete_success_body_is_exact(tmp_path):
     run(tmp_path, exercise)
 
 
-def test_video_91_delete_keeps_library_file_bytes(tmp_path):
+def test_video_91_delete_removes_the_library_file(tmp_path):
     async def exercise(w):
         vid = await w.create()
         await drive(w, vid, "completed")
@@ -534,7 +534,7 @@ def test_video_91_delete_keeps_library_file_bytes(tmp_path):
         before = w.video_files()
         assert len(before) == 1 and b"Lavf" not in next(iter(before.values()))
         assert (await w.delete(vid)).status_code == 200
-        assert w.video_files() == before  # writers-54: prompt removal is not file deletion
+        assert w.video_files() == {}
         assert (await w.content(vid)).status_code == 404
     run(tmp_path, exercise)
 

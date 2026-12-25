@@ -14839,7 +14839,7 @@ async def proxy_graph_video_delete(video_id: str, auth_context: AuthContext) -> 
 
     await asyncio.to_thread(prompt_memory.delete_asset, f"video_{prompt_id}")
     if record and record.get("asset_id"):
-        await asyncio.to_thread(prompt_memory.delete_asset, str(record["asset_id"]))
+        await asyncio.to_thread(_delete_video_file, str(record["asset_id"]), auth_context)
     return Response(
         content=json.dumps({"id": video_id, "object": VIDEO_DELETED_OBJECT, "deleted": True}),
         status_code=200,
@@ -31359,6 +31359,13 @@ async def videos_list(request: Request):
     return await proxy_graph_video_list(request, auth_context)
 
 
+def _delete_video_file(asset_id: str, auth_context: AuthContext) -> None:
+    """A deleted video is gone: its words, its place in the Library and its file. The file goes by the rule of
+    ``DELETE /v1/assets/{asset_id}``, so a file that somebody else also holds stays for them."""
+    prompt_memory.delete_asset(asset_id)
+    _delete_owned_asset(asset_id, auth_context)
+
+
 async def videos_delete(video_id: str, request: Request):
     """Delete a previously-submitted video job."""
     auth_context = (await asyncio.to_thread(authenticate_request, request, "/v1/videos/{video_id}"))
@@ -31385,7 +31392,7 @@ async def videos_delete(video_id: str, request: Request):
         await asyncio.to_thread(prompt_memory.delete_asset, shape.wire_id(hit.view.job_id))
         for ref in hit.view.results or ():
             if ref.asset_id:
-                await asyncio.to_thread(prompt_memory.delete_asset, ref.asset_id)
+                await asyncio.to_thread(_delete_video_file, ref.asset_id, auth_context)
         return shape.render_deleted(hit.view.job_id)
     if _names_a_video_job(shape, video_id):
         return shape.unknown_id()
