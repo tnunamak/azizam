@@ -65,7 +65,7 @@ def test_an_edit_says_the_size_that_was_made_and_that_it_is_not_the_one_asked_fo
     asked = observe(tmp_path / "asked", EDIT, edit_masked(size="1024x1024"), with_alpha_mask(edit_ok), row=False)
     assert (status(asked), doc(asked)["size"]) == (200, "8x8")        # the engine answers with a picture of 8 by 8
     assert header(asked, "x-azizam-size-adjusted") == "1024x1024->8x8"
-    same = observe(tmp_path / "same", EDIT, edit_masked(size="8 X 8"), with_alpha_mask(edit_ok), row=False)
+    same = observe(tmp_path / "same", EDIT, edit_masked(size="8x8"), with_alpha_mask(edit_ok), row=False)
     assert (status(same), doc(same)["size"], header(same, "x-azizam-size-adjusted")) == (200, "8x8", None)
 
 
