@@ -31,7 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from testmap_hook import relative  # noqa: E402
 import testmap_select  # noqa: E402
 
-VERSION = 2
+VERSION = 2  # of one test file's record; the joined map has its own
 TRACE = ("--seccomp-bpf", "-f", "-y", "-qq", "-e", "signal=none", "-e",
          "trace=open,openat,openat2,execve,execveat,clone,clone3,fork,vfork,getdents64,stat,lstat,newfstatat,statx,"
          "access,faccessat,faccessat2,readlink,readlinkat")
@@ -202,7 +202,7 @@ def merge(directories: list[Path], base: str, output: Path, previous: Path | Non
             raise SystemExit(f"{shard}: {data['test']} was recorded twice")
         tests[data["test"]] = data["entry"]
     if previous:
-        old = json.loads(previous.read_text())
+        old = testmap_select.load(previous)
         try:
             chosen = testmap_select.select(old, Path.cwd(), old["base"], base)
         except testmap_select.SelectAll as exc:
@@ -213,8 +213,8 @@ def merge(directories: list[Path], base: str, output: Path, previous: Path | Non
         present = testmap_select.Tree(Path.cwd(), base).files()
         tests = {test: entry for test, entry in {**old["tests"], **tests}.items() if test in present}
     output.parent.mkdir(parents=True, exist_ok=True)
-    temp = output.with_name(output.name + ".tmp")
-    temp.write_text(json.dumps({"version": VERSION, "base": base, "tests": tests}, sort_keys=True) + "\n")
+    temp = output.with_name("new-" + output.name)
+    testmap_select.save(temp, base, tests)
     temp.replace(output)
 
 

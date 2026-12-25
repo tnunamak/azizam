@@ -1,0 +1,189 @@
+name: Small change
+
+# Started by scripts/test-affected --github: the chosen tests of one commit, spread over many machines.
+# A push to main records the test map that the choice is made from (docs/ops/CI.md, "Affected tests").
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      commit: {description: Commit to test or record (empty is the branch), default: "", type: string}
+      python: {description: 'JSON list: the test files of each machine, or "record" to make a new map', default: record, type: string}
+      web: {description: 'JSON list of vitest arguments, or "check" for types and lint; one entry a machine', default: "[]", type: string}
+      browser: {description: 'JSON list of Playwright configs with arguments, one entry a machine', default: "[]", type: string}
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: small-change-${{ github.event_name == 'push' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  RECORD: ${{ github.event_name == 'push' || inputs.python == 'record' }}
+
+jobs:
+  python:
+    name: Python ${{ strategy.job-index }}
+    if: github.event_name == 'push' || inputs.python != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 14
+      matrix:
+        # Recording: machine N takes every 14th file. Otherwise the caller has shared the files out.
+        part: ${{ fromJSON((github.event_name == 'push' || inputs.python == 'record') && '["0","1","2","3","4","5","6","7","8","9","10","11","12","13"]' || inputs.python) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.commit }}
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.12.21"
+          enable-cache: true
+          cache-dependency-glob: tests/requirements-hermetic.lock
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.tmp/hermetic-uv-cache
+            ~/.tmp/azizam-hermetic-python
+          key: small-change-${{ hashFiles('tests/requirements-hermetic.lock') }}
+      - name: Install sandbox tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends bubblewrap iproute2 ffmpeg strace
+          if [[ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          mkdir -p ~/.tmp
+      - name: Tests
+        env:
+          PART: ${{ matrix.part }}
+          AZIZAM_TEST_PRIORITY: normal
+        run: |
+          if [[ $RECORD == true ]]; then
+            mapfile -t files < <(git ls-files tests | grep -E '/test_[^/]*\.py$' | awk -v part="$PART" 'NR % 14 == part')
+            scripts/run-hermetic-pytest.sh --test-map-out "$RUNNER_TEMP/map" -n 4 "${files[@]}"
+          else
+            read -ra files <<< "$PART"
+            scripts/run-hermetic-pytest.sh -q -n 4 --dist worksteal --tb=short "${files[@]}"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: env.RECORD == 'true'
+        with:
+          name: map-part-${{ matrix.part }}
+          path: ${{ runner.temp }}/map
+          if-no-files-found: error
+          retention-days: 1
+
+  map:
+    name: Test map
+    needs: python
+    if: github.event_name == 'push' || inputs.python == 'record'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.commit }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: map-part-*
+          path: ${{ runner.temp }}/parts
+      - run: python3 scripts/ci/testmap_record.py merge --base "$(git rev-parse HEAD)" --out "$RUNNER_TEMP/test-map.json.gz" "$RUNNER_TEMP"/parts/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: test-map
+          path: ${{ runner.temp }}/test-map.json.gz
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 30
+
+  web:
+    name: Web ${{ strategy.job-index }}
+    if: github.event_name == 'workflow_dispatch' && inputs.web != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(inputs.web || '[]') }}
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.commit }}
+          fetch-depth: 0
+          filter: blob:none
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "26.14.0"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --prefer-offline --no-audit --no-fund
+      - name: Tests
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          if [[ $PART == check ]]; then
+            npx tsc --noEmit --incremental false
+            npm run lint -- --no-cache
+            npm run doctor
+          else
+            read -ra arguments <<< "$PART"
+            npx vitest run "${arguments[@]}"
+          fi
+
+  browser:
+    name: Browser ${{ strategy.job-index }}
+    if: github.event_name == 'workflow_dispatch' && inputs.browser != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(inputs.browser || '[]') }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.commit }}
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.12.21"
+          enable-cache: true
+          cache-dependency-glob: tests/requirements-hermetic.lock
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "26.14.0"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Build
+        run: |
+          mkdir -p ~/.tmp
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends ffmpeg
+          uv venv -q --python 3.12 venv
+          uv pip sync -q --python venv/bin/python --require-hashes tests/requirements-hermetic.lock
+          cd web
+          npm ci --prefer-offline --no-audit --no-fund
+          npm run build
+          npx playwright install --with-deps chromium
+      - name: Journeys
+        working-directory: web
+        env:
+          PART: ${{ matrix.part }}
+          UI_E2E_PORT: "18650"
+          UI_E2E_RUN_ID: ${{ github.run_id }}
+        run: |
+          read -r names arguments <<< "$PART"
+          failed=0
+          for name in ${names//,/ }; do
+            config=playwright.$name.config.ts
+            [[ $name != main ]] || config=playwright.config.ts
+            UI_E2E_STATE_ROOT="$RUNNER_TEMP/ui-state/$name" UI_E2E_PYTHON="$PWD/../venv/bin/python" \
+              python3 -I ../scripts/ci/quiet_network.py ./node_modules/.bin/playwright test --config "$config" $arguments || failed=1
+          done
+          exit "$failed"

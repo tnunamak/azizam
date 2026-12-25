@@ -53,6 +53,8 @@ def test_affected_python_module_removal_selects_full_suite(tmp_path: Path, chang
     scripts.mkdir()
     script = scripts / "test-affected"
     script.write_text((ROOT / "scripts/test-affected").read_text())
+    (scripts / "ci").mkdir()
+    (scripts / "ci/testmap_select.py").write_text((ROOT / "scripts/ci/testmap_select.py").read_text())
     package = tmp_path / "sample_package"
     package.mkdir()
     (package / "__init__.py").write_text("")
@@ -91,10 +93,10 @@ def test_affected_python_module_removal_selects_full_suite(tmp_path: Path, chang
     )
     assert done.returncode == 0, done.stderr
     if change in {"delete", "rename"}:
-        assert "python: deleted or renamed-away Python file; selecting the whole suite" in done.stdout
-        assert "python: 0 test module(s)" not in done.stdout
+        assert "a Python file went away, so everything runs" in done.stdout
+        assert "python: 2 of 2 test files" in done.stdout
     else:
-        assert "python: 1 test module(s)" in done.stdout
+        assert "python: 1 of 2 test files" in done.stdout and "left out: 1;" in done.stdout
         assert "  tests/test_importer.py" in done.stdout
         assert "tests/test_unrelated.py" not in done.stdout
-        assert "selecting the whole suite" not in done.stdout
+        assert "everything runs" not in done.stdout
