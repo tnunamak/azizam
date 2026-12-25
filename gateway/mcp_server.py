@@ -60,7 +60,7 @@ import tempfile
 import time
 import warnings
 from dataclasses import dataclass, field
-from functools import lru_cache
+from functools import cached_property, lru_cache
 from pathlib import Path
 
 import httpx
@@ -981,9 +981,13 @@ class Tools:
         self._tag: str | None = None
         self.registry = load_mcp_registry()
         self._job_profiles: dict[str, str] = {}
-        self._turn = deps.turn(request, auth)
 
     # -- repeats of failing work ------------------------------------------
+
+    @cached_property
+    def _turn(self) -> str | None:
+        """Read on first use: only ``run`` and ``job`` start or follow work, the other tools never ask."""
+        return self.deps.turn(self.request, self.auth)
 
     @staticmethod
     def _work(entry: Mapping[str, Any]) -> Work | None:
