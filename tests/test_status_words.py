@@ -133,6 +133,29 @@ def test_other_speech_words_change_what_is_tried_and_how_it_is_named(monkeypatch
     assert status_endpoint._resolve_tts_engine(None, None)["unit"] is None
 
 
+def test_the_unit_an_owner_gave_the_speech_engine_is_tried_first(monkeypatch):
+    monkeypatch.setattr(status_endpoint, "_run", _fake_run("my-voice.service", "/srv/my-voice/run"))
+    config = {"backends": {"my-voice": {"enabled": True, "capabilities": [status_endpoint._SPEECH_ROLE], "host": "http://127.0.0.1:9",
+                                        "lifecycle": {"driver_config": {"unit": "my-voice.service"}}}}}
+    assert status_endpoint._speech_unit(config) == "my-voice.service"
+    assert status_endpoint._speech_unit({"backends": {}}) == ""
+    assert status_endpoint._resolve_tts_engine(None, None, "my-voice.service")["unit"] == "my-voice"
+    assert status_endpoint._resolve_tts_engine(None, None)["unit"] is None
+
+
+def test_the_page_reads_the_memory_estimates_from_the_file_the_gateway_writes(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    moved = tmp_path / "moved.json"
+    monkeypatch.delenv("AZIZAM_VRAM_ESTIMATES_PATH", raising=False)
+    assert status_endpoint._vram_estimates_path(SimpleNamespace(VRAM_ESTIMATES_FILE=moved)) == moved
+    assert status_endpoint._vram_estimates_path(None) == status_endpoint._VRAM_ESTIMATES_PATH
+    monkeypatch.setenv("AZIZAM_VRAM_ESTIMATES_PATH", str(tmp_path / "named.json"))
+    assert status_endpoint._vram_estimates_path(SimpleNamespace(VRAM_ESTIMATES_FILE=moved)) == status_endpoint._VRAM_ESTIMATES_PATH
+    moved.write_text('{"version": 1, "fixture-model": 1024}')
+    assert status_endpoint._read_vram_estimates(moved) is not None
+
+
 # --- the page reads the payload keys and labels from the words ------------------------------------------------------
 
 QUEUE = {"running": 1, "pending": 2, "running_ids": ["a"], "pending_ids": []}

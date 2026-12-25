@@ -8,6 +8,7 @@ import { useViewer } from "@/components/shell/session";
 import { networkFetch } from "@/lib/network-error";
 import { CREATION_OPENED, openedCreations } from "./opened-creations";
 import { workNoun } from "./sent-work";
+import { hasEnded, stateOf } from "./job-view";
 
 export type LongJob = {
   job_id: string;
@@ -36,8 +37,7 @@ const activeResults = new Map<string, number>();
 const resultKey = (personId: string | undefined | null, jobId: string) =>
   JSON.stringify([personId, jobId]);
 
-export const terminalJob = (job: LongJob) =>
-  ["succeeded", "failed", "canceled"].includes(job.status);
+export const terminalJob = (job: LongJob) => hasEnded(stateOf(job));
 
 export function jobLabel(job: LongJob, personId: string | null | undefined) {
   const noun = workNoun(personId, job);
@@ -49,7 +49,7 @@ export function jobAssetId(job: LongJob) {
 }
 
 export function jobLink(job: LongJob) {
-  const assetId = job.status === "succeeded" && jobAssetId(job);
+  const assetId = stateOf(job) === "done" && jobAssetId(job);
   return assetId
     ? `/library/?asset=${encodeURIComponent(assetId)}`
     : `/library/?job=${encodeURIComponent(job.job_id)}`;
@@ -125,12 +125,13 @@ function PersonJobNotices({ personId }: { personId: string }) {
     let changed = false;
     const completed: LongJob[] = [];
     for (const job of jobs) {
+      const state = stateOf(job);
       const previous = seen.current.get(job.job_id);
-      changed ||= previous !== job.status;
+      changed ||= previous !== state;
       if (
         terminalJob(job) &&
-        job.status !== "canceled" &&
-        previous !== job.status &&
+        state !== "canceled" &&
+        previous !== state &&
         (previous !== undefined ||
           job.created_at >= startedAt ||
           job.updated_at >= startedAt) &&
@@ -140,13 +141,13 @@ function PersonJobNotices({ personId }: { personId: string }) {
       ) {
         completed.push(job);
       }
-      seen.current.set(job.job_id, job.status);
+      seen.current.set(job.job_id, state);
       if (terminalJob(job)) activeJobs.current.delete(job.job_id);
       else activeJobs.current.set(job.job_id, job);
     }
     unchanged.current = changed ? 0 : unchanged.current + 1;
     // The list of what did not finish, on Home and in the Library, learns of it now.
-    if (completed.some((job) => job.status === "failed"))
+    if (completed.some((job) => stateOf(job) === "failed"))
       void queryClient.invalidateQueries({ queryKey: ["person-jobs", personId, "unfinished"] });
     if (completed.length)
       setNotices((current) => [
@@ -220,7 +221,7 @@ function PersonJobNotices({ personId }: { personId: string }) {
   // they become visible. Replayed polls never add a second copy of a job.
   const groups = new Map<string, LongJob[]>();
   for (const job of notices) {
-    const key = `${jobLabel(job, personId)}:${job.status}`;
+    const key = `${jobLabel(job, personId)}:${stateOf(job)}`;
     const group = groups.get(key) ?? [];
     group.push(job);
     groups.set(key, group);
@@ -261,7 +262,7 @@ export function JobNotice({
   onOpen?: (jobId: string) => void;
   onDismiss: (restoreFocus?: boolean) => void;
 }) {
-  const done = job.status === "succeeded";
+  const done = stateOf(job) === "done";
   const Icon = done ? Check : CircleAlert;
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);

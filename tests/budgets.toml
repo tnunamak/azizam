@@ -6,9 +6,9 @@
 # deciding so; an exact count only failed full runs that were one case off. When a count reaches its ceiling, first
 # look for cases to merge or drop, then set the next round number. [time] limits what the cases cost.
 [ceilings]
-pytest = 33500
-vitest = 5050
-playwright = 780
+pytest = 34500
+vitest = 5250
+playwright = 800
 node = 150
 
 [ratchets]

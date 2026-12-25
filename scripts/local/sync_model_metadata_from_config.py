@@ -1,17 +1,17 @@
-"""Copy `model_metadata` from proxy_config.yml model records into the DB-owned service registry.
+"""Copy `model_metadata` from the model records of a YAML file into the DB-owned service registry.
 
-After first boot, admin.db owns each service's `models` list and YAML edits to
-`backends.<id>.models` never reach it (see register_service_from_config.py). This script
+admin.db owns each service's `models` list, and the startup file (proxy_config.yml) may not hold
+`backends:`. Write the records in a file of their own (see register_service_from_config.py). This script
 changes one key only: for every YAML model record that declares `model_metadata`, it sets
 that key on the registry record with the same `id`. Other fields, records and services stay
 as they are. It writes through the audited compare-and-swap registry writer, after it backs
 up the database. It writes no other file: it does not regenerate LiteLLM's config and does
 not trigger any reload. Running it twice changes nothing the second time.
 
-    ./venv/bin/python scripts/local/sync_model_metadata_from_config.py            # dry run
-    ./venv/bin/python scripts/local/sync_model_metadata_from_config.py --apply
+    ./venv/bin/python scripts/local/sync_model_metadata_from_config.py --config my-models.yml            # dry run
+    ./venv/bin/python scripts/local/sync_model_metadata_from_config.py --config my-models.yml --apply
 
-Options: --db PATH (default data/admin.db), --config PATH (default proxy_config.yml),
+Options: --db PATH (default data/admin.db), --config PATH (required),
 --service ID (limit to one service). Run it from the repository root. The gateway reads the
 change on its next start; this script never restarts anything. model_metadata is not part of
 LiteLLM's compiled config, so that restart leaves LiteLLM's config file unchanged.
@@ -129,7 +129,7 @@ def write_model_metadata(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--db", type=Path, default=Path("data/admin.db"))
-    parser.add_argument("--config", type=Path, default=Path("proxy_config.yml"))
+    parser.add_argument("--config", type=Path, required=True, help="a YAML file of your own with a backends: block")
     parser.add_argument("--service", default=None, help="only this backends.<id>")
     parser.add_argument("--apply", action="store_true", help="write the change (default: print the plan only)")
     args = parser.parse_args(argv)

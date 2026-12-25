@@ -242,6 +242,45 @@ class SttServiceSelectionTests(SttCase):
         self.assertEqual([request.url.port for request in seen], [8012])
         self.assertEqual(seen[0].url.path, "/v1/audio/translations")
 
+    def _post_translation(self, model: str, *, hidden: bool):
+        """A translation with the model before the recording, or hidden behind it."""
+        if hidden:
+            return self._post_file_first_past_peek([("model", model)], operation="translations")[0]
+        body, ctype = _multipart([("model", model)], _wav_bytes(16000, 1))
+        return self.client.post("/v1/audio/translations", content=body, headers={"content-type": ctype})
+
+    def test_a_named_engine_that_does_not_translate_is_refused_before_any_engine_is_called(self) -> None:
+        self.cfg["backends"]["stt"]["capabilities"].append("translations")
+        seen = self._json_upstream()
+        for hidden in (False, True):
+            with self.subTest(hidden=hidden):
+                response = self._post_translation("canary", hidden=hidden)      # one engine, and no other behind it
+                self.assertEqual(response.status_code, 400)
+                error = json.loads(getattr(response, "content", None) or response.body)["error"]
+                self.assertEqual(error["code"], "unsupported_audio_translation")
+        self.assertEqual(seen, [])
+
+    def test_a_translation_goes_to_the_first_engine_of_the_name_that_translates(self) -> None:
+        self.cfg["backends"]["stt"]["capabilities"].append("translations")      # whisper-1 names 8017 first, then this one
+        seen = self._json_upstream()
+        for hidden in (False, True):
+            with self.subTest(hidden=hidden):
+                self.assertEqual(self._post_translation("whisper-1", hidden=hidden).status_code, 200)
+        self.assertEqual([(request.url.port, request.url.path) for request in seen], [(5092, "/v1/audio/translations")] * 2)
+
+    def test_a_long_recording_is_not_refused_because_another_engine_is_off(self) -> None:
+        seen = self._json_upstream()
+        off: dict = {"stt": {"state": "disabled"}}
+        with patch.object(proxy, "_operator_service_availability_overrides", lambda: off):
+            response, body = self._post_file_first_past_peek([("model", "stt-fast")])
+            self.assertEqual(response.status_code, 200, body)
+            self.assertEqual([request.url.port for request in seen], [8012])
+            off["stt-nemotron"] = off.pop("stt")
+            response, body = self._post_file_first_past_peek([("model", "stt-fast")])
+        self.assertEqual(response.status_code, 503, body)
+        self.assertEqual(json.loads(body)["error"]["code"], "resource_admission_denied")
+        self.assertEqual(len(seen), 1)
+
     def test_file_first_handoff_enforces_target_field_byte_limit(self) -> None:
         seen = self._json_upstream()
         self.cfg["backends"]["stt-nemotron"]["chunking"]["max_field_bytes"] = 9

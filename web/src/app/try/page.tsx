@@ -2,6 +2,7 @@
 
 import {
   useEffect,
+  useLayoutEffect,
   useId,
   useMemo,
   useRef,
@@ -243,6 +244,8 @@ type Result = {
   making?: { workflowId?: string; noun: string; kind: string; typicalSeconds?: number };
   /** The finished job's files were asked for; without any media, it returned none. */
   jobLoaded?: boolean;
+  /** The finished work could not be loaded into the page. It is made, and in the Library. */
+  jobNotLoaded?: boolean;
   technical?: string;
   probabilities?: Array<{ option: string; probability: number | null }>;
   /** The run asked the gateway not to keep its words, or memory was off. */
@@ -1416,8 +1419,6 @@ export default function TryPage() {
   // Run was pressed with something missing: show each field's message.
   const [workflowChecked, setWorkflowChecked] = useState(false);
   const formRefs = useRef<Partial<Record<TryTab, HTMLFormElement | null>>>({});
-  // The finished work could not be loaded into the page. It is made, and in the Library.
-  const [jobNotLoaded, setJobNotLoaded] = useState(false);
   // The gateway took the picture on: it goes on being made without this page.
   const [pictureAccepted, setPictureAccepted] = useState(false);
   const [recordingError, setRecordingError] = useState<string | null>(null);
@@ -1437,6 +1438,12 @@ export default function TryPage() {
   const [jobOffers, setJobOffers] = useState<JobOffer[]>([]);
   const [running, setRunning] = useState<TryTab | null>(null);
   const [results, setResults] = useState<Partial<Record<TryTab, Result>>>({});
+  // The run whose workflow result is on screen. Pressing Run does not change it; a new result does.
+  // A layout effect: the card of a job that has already ended reports it in its first effect.
+  const shownWorkflowRun = useRef<number | undefined>(undefined);
+  useLayoutEffect(() => {
+    shownWorkflowRun.current = results.workflow?.runId;
+  }, [results.workflow?.runId]);
   const [errors, setErrors] = useState<Partial<Record<TryTab, TryError>>>({});
   const catalogRef = useRef<CatalogGroups>({});
   const catalogRequests = useRef<
@@ -2270,7 +2277,6 @@ export default function TryPage() {
     if (tab === "workflow" && runWorkflow) {
       setLastRunFiles((current) => ({ ...current, [runWorkflow.id]: workflowFiles }));
     }
-    if (tab === "workflow") setJobNotLoaded(false);
     setErrors((current) => ({ ...current, [tab]: undefined }));
     try {
       const built = buildRequest(tab, selectedModel, runCatalog, runWorkflow);
@@ -2639,16 +2645,16 @@ export default function TryPage() {
   async function settleWorkflowJob(ended: LongJob, done: boolean) {
     const previous = results.workflow;
     if (!previous?.job) return;
+    const stillShown = () => mounted.current && shownWorkflowRun.current === previous.runId;
     const update = (patch: Partial<Result>) =>
       setResults((current) => current.workflow?.runId === previous.runId
         ? { ...current, workflow: { ...current.workflow!, ...patch } }
         : current);
-    setJobNotLoaded(false);
     if (done) {
       try {
         if (!key?.secret) throw new Error("There is no key to load it with.");
         const { payload } = await publicRequest(previous.job.contentPath, key.secret, { method: "GET" });
-        if (!mounted.current) return;
+        if (!stillShown()) return;
         update({
           jobLoaded: true,
           media: workflowOutputMedia(payload),
@@ -2658,8 +2664,8 @@ export default function TryPage() {
               : JSON.stringify(payload, null, 2),
         });
       } catch {
-        if (!mounted.current) return;
-        setJobNotLoaded(true);
+        if (!stillShown()) return;
+        update({ jobNotLoaded: true });
       }
     }
     const requestId = previous.receiptId ?? ended.request_id ?? previous.job.requestId;
@@ -3342,9 +3348,10 @@ export default function TryPage() {
                       onJobEnded={(job, done) => void settleWorkflowJob(job, done)}
                       onTryAgain={runWorkflowAgain}
                       onEdit={() => editFailedRun("workflow")}
-                      jobNotLoaded={jobNotLoaded}
                       // The card is shown again, sees the end again and asks for the files again.
-                      onLoadAgain={() => setJobNotLoaded(false)}
+                      onLoadAgain={() => setResults((current) => current.workflow
+                        ? { ...current, workflow: { ...current.workflow, jobNotLoaded: false } }
+                        : current)}
                     />
                   ) : (
                     <EmptyState
@@ -3369,7 +3376,6 @@ function ResultView({
   onJobEnded,
   onTryAgain,
   onEdit,
-  jobNotLoaded,
   onLoadAgain,
 }: {
   result: Result;
@@ -3379,7 +3385,6 @@ function ResultView({
   onJobEnded: (job: LongJob, done: boolean) => void;
   onTryAgain: () => void;
   onEdit: () => void;
-  jobNotLoaded: boolean;
   onLoadAgain: () => void;
 }) {
   const { copied, failed, copy } = useCopied(JSON.stringify([result.runId, result.body]));
@@ -3483,7 +3488,7 @@ function ResultView({
           </div>
         ))}
         {job && accepted && !result.media?.length ? (
-          jobNotLoaded ? (
+          result.jobNotLoaded ? (
             <ErrorState
               heading={`Your ${noun} is ready`}
               message="It didn’t load here. You can also find it in your Library."

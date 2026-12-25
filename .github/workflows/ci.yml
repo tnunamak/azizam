@@ -60,8 +60,19 @@ jobs:
           env -i HOME="$HOME/.tmp/hermetic-uv-home" PATH="$(dirname "$(command -v uv)"):/usr/bin:/bin" UV_CACHE_DIR="$HOME/.tmp/hermetic-uv-cache" UV_NO_CONFIG=1 uv venv --no-project --no-managed-python --no-python-downloads --python "$python_root/bin/python3.12" "$seed_env"
           env -i HOME="$HOME/.tmp/hermetic-uv-home" PATH="$(dirname "$(command -v uv)"):/usr/bin:/bin" UV_CACHE_DIR="$HOME/.tmp/hermetic-uv-cache" UV_NO_CONFIG=1 uv pip sync --no-build --strict --require-hashes --link-mode copy --python "$seed_env/bin/python" tests/requirements-hermetic.lock
 
+      - name: Prepare case receipts
+        run: |
+          mkdir -p "$RUNNER_TEMP/ci-cases"
+          printf '%s\n' "$PWD" > "$RUNNER_TEMP/ci-cases/root.txt"
       - name: Run hermetic pytest
-        run: scripts/run-hermetic-pytest.sh -q
+        run: scripts/run-hermetic-pytest.sh --junit-xml-out "$RUNNER_TEMP/ci-cases/pytest.xml" -q -rsx -n 4 --dist worksteal --order-seed "$GITHUB_RUN_ID"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ci-cases-python
+          path: ${{ runner.temp }}/ci-cases/
+          if-no-files-found: error
+          retention-days: 1
 
   fresh-instance:
     name: Fresh instance e2e
@@ -131,28 +142,45 @@ jobs:
             tests/compat/node/package-lock.json
             integrations/pi/package-lock.json
             tests/conformance/package-lock.json
+      - name: Prepare case receipts
+        run: |
+          mkdir -p "$RUNNER_TEMP/ci-cases"
+          printf '%s\n' "$PWD" > "$RUNNER_TEMP/ci-cases/root.txt"
       - name: Web unit tests
+        env:
+          CASE_RECEIPTS_FILE: ${{ runner.temp }}/ci-cases/vitest.jsonl
         working-directory: web
         run: |
           npm ci
-          npx vitest run --sequence.shuffle --sequence.seed "$GITHUB_RUN_ID" --reporter=default
+          npx vitest run --sequence.shuffle --sequence.seed "$GITHUB_RUN_ID" --reporter=default --reporter=./tests/case-receipts.ts
       - name: Client library tests that run offline
         if: always()
+        env:
+          CASE_RECEIPTS_FILE: ${{ runner.temp }}/ci-cases/compat.jsonl
         working-directory: tests/compat/node
         run: |
           npm ci --no-audit --no-fund
-          node --test probe-gates.test.mjs
+          node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter="$GITHUB_WORKSPACE/scripts/ci/node-case-receipts.mjs" --test-reporter-destination=stderr probe-gates.test.mjs
       - name: Browser report tests
         if: always()
-        run: node --test web/e2e/sweep/report.test.mjs
+        env:
+          CASE_RECEIPTS_FILE: ${{ runner.temp }}/ci-cases/sweep.jsonl
+        run: node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter="$GITHUB_WORKSPACE/scripts/ci/node-case-receipts.mjs" --test-reporter-destination=stderr web/e2e/sweep/report.test.mjs
       - name: Pi integration tests
         if: always()
         env:
-          CASE_RECEIPTS_FILE: ${{ runner.temp }}/cases.jsonl
+          CASE_RECEIPTS_FILE: ${{ runner.temp }}/ci-cases/pi.jsonl
         run: mkdir -p "$HOME/.tmp" && scripts/ci/pi-unit "$PWD/scripts/ci/node-case-receipts.mjs"
       - name: MCP conformance
         if: always()
         run: scripts/ci/mcp-conformance "$RUNNER_TEMP/mcp-conformance"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ci-cases-unit
+          path: ${{ runner.temp }}/ci-cases/
+          if-no-files-found: error
+          retention-days: 1
 
   web-e2e:
     name: Production UI journey
@@ -182,9 +210,34 @@ jobs:
           npm ci
           npm run build
           npx playwright install --with-deps chromium
+      - name: Prepare case receipts
+        run: |
+          mkdir -p "$RUNNER_TEMP/ci-cases" "$RUNNER_TEMP/ui-state"
+          printf '%s\n' "$PWD" > "$RUNNER_TEMP/ci-cases/root.txt"
       - name: Check routes, accessibility and real API journeys
         working-directory: web
-        run: npm run test:e2e
+        run: |
+          set -uo pipefail
+          failed=0
+          for spec in main live-data household; do
+            case "$spec" in
+              main) config=playwright.config.ts; port=18650 ;;
+              live-data) config=playwright.live-data.config.ts; port=18670 ;;
+              household) config=playwright.household.config.ts; port=18680 ;;
+            esac
+            CASE_RECEIPTS_FILE="$RUNNER_TEMP/ci-cases/$spec.jsonl" \
+              UI_E2E_STATE_ROOT="$RUNNER_TEMP/ui-state/$spec" UI_E2E_PORT="$port" \
+              UI_E2E_RUN_ID="$GITHUB_RUN_ID" UI_E2E_PYTHON="$GITHUB_WORKSPACE/venv/bin/python" \
+              python3 -I "$GITHUB_WORKSPACE/scripts/ci/quiet_network.py" ./node_modules/.bin/playwright test --config "$config" || failed=1
+          done
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ci-cases-browser
+          path: ${{ runner.temp }}/ci-cases/
+          if-no-files-found: error
+          retention-days: 1
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
@@ -193,4 +246,39 @@ jobs:
             web/test-results/screens/
             web/test-results/report/
             web/test-results/artifacts/
+          retention-days: 1
+
+  case-policy:
+    name: Case policy
+    runs-on: ubuntu-latest
+    needs: [python-tests, fresh-instance, web-check, unit-and-client-tests, web-e2e]
+    if: always()
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ci-cases-*
+          path: ${{ runner.temp }}/case-inputs
+      - name: Merge cases and enforce policy
+        run: python3 scripts/ci/hosted_cases.py --root "$PWD" --inputs "$RUNNER_TEMP/case-inputs" --out "$RUNNER_TEMP/cases.jsonl" --sha "$GITHUB_SHA" --seed "$GITHUB_RUN_ID"
+      - name: Require every original job to succeed
+        if: always()
+        env:
+          PYTHON_RESULT: ${{ needs.python-tests.result }}
+          FRESH_RESULT: ${{ needs.fresh-instance.result }}
+          WEB_RESULT: ${{ needs.web-check.result }}
+          UNIT_RESULT: ${{ needs.unit-and-client-tests.result }}
+          BROWSER_RESULT: ${{ needs.web-e2e.result }}
+        run: |
+          for result in "$PYTHON_RESULT" "$FRESH_RESULT" "$WEB_RESULT" "$UNIT_RESULT" "$BROWSER_RESULT"; do
+            test "$result" = success || exit 1
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ci-merged-cases
+          path: ${{ runner.temp }}/cases.jsonl
           retention-days: 1

@@ -9,6 +9,16 @@ An explicit size must use `WIDTHxHEIGHT` with positive decimal integers and
 meet the selected workflow manifest's width and height limits. Invalid sizes
 return HTTP 400 with `param: "size"` before upload. Excess input images and
 missing required masks also return HTTP 400 before any backend upload.
+Some edit workflows take their size from the source picture. The answer's `size`
+is the size of the finished picture, and `X-Azizam-Size-Adjusted` says when it is
+not the size you asked for.
+
+Pictures are not streamed. `stream: true` on a generation or an edit returns
+HTTP 400 with `param: "stream"` before any work starts.
+
+A video `size` over the workflow's largest size keeps its shape, with fewer pixels.
+For an upright video the largest size is turned upright: where it is `1280x704`,
+`720x1280` gives `704x1280`. Each side then sits on the workflow's grid.
 
 Azizam's `/openai/v1/audio/generate` extension and its `/v1/audio/generate`
 alias return the workflow's native encoding. Omit `response_format` or use
@@ -19,7 +29,9 @@ This route rejects conversion requests rather than promising an encoding it
 does not produce. The response Content-Type identifies the returned encoding.
 
 Audio `type` must be `"music"`, `"sfx"`, or `"ambient"`; omission selects
-`"music"`. Duration must be finite and within the selected workflow's range.
+`"music"`. A request that names no `model` runs the workflow of its `type`:
+music runs the default workflow, and the others run the workflow that the audio
+alias of that word names. Duration must be finite and within the selected workflow's range.
 An explicit seed must be a JSON integer from 0 through 4294967295. Only an
 omitted seed selects a random seed. Invalid values return HTTP 400 with the
 corresponding parameter name in the OpenAI error envelope.

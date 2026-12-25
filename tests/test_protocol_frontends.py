@@ -960,6 +960,21 @@ class AnthropicResponseTranslationTests(unittest.TestCase):
         out = anthro.canonical_response_to_messages(canonical)
         self.assertEqual(out["content"], [{"type": "text", "text": "visible reply"}])
 
+    def test_whole_and_streamed_answer_end_with_the_same_spaces_after_thinking(self) -> None:
+        content = "<think>notes</think>\nvisible reply  \n"
+        whole = anthro.canonical_response_to_messages({
+            "choices": [{"message": {"content": content}, "finish_reason": "stop"}],
+        })
+        chunks = [
+            {"choices": [{"delta": {"content": content}}]},
+            {"choices": [{"delta": {}, "finish_reason": "stop"}]},
+        ]
+        events = self._parse_sse_frames(anthro.canonical_stream_to_messages_sse(chunks))
+        streamed = "".join(p["delta"]["text"] for e, p in events
+                           if e == "content_block_delta" and p["delta"]["type"] == "text_delta")
+        self.assertTrue(streamed.endswith("  \n"))
+        self.assertEqual(whole["content"], [{"type": "text", "text": streamed.lstrip()}])
+
     def test_stream_reasoning_content_pure_think_tags_are_suppressed(self) -> None:
         chunks = [
             {
@@ -1169,12 +1184,34 @@ class AnthropicResponseTranslationTests(unittest.TestCase):
         self.assertEqual(starts, list(range(len(starts))))
         self.assertEqual(stops, starts, "each block stops before the next starts")
         ordered = [blocks[i] for i in starts]
+        self.assertEqual([b["type"] for b in ordered], ["tool_use", "tool_use", "thinking" if thinking else "text"])
         self.assertEqual([json.loads(b["json"]) for b in ordered if b["type"] == "tool_use"], [{"n": 1}, {"s": "x"}])
         return [(b["type"], b["said"]) for b in ordered if b["type"] != "tool_use"]
 
     def test_stream_text_between_tool_fragments_keeps_every_argument(self) -> None:
         said = self._content_between_tool_fragments({"content": "checking"}, thinking=False)
         self.assertEqual(said, [("text", "checking")])
+
+    def test_stream_text_keeps_its_place_between_tool_calls(self) -> None:
+        text = {"id": "chatcmpl-t", "model": "m", "choices": [{"index": 0, "delta": {"content": "checking"}}]}
+        for late in (False, True):
+            with self.subTest(late=late):
+                first = self._tool_chunk(0, '{"n":', call_id="call_A", name="count")
+                end_a = self._tool_chunk(0, "1}")
+                next_tool = self._tool_chunk(1, '{"s":', call_id="call_B", name="echo")
+                chunks = [first, text, next_tool, end_a] if late else [first, end_a, text, next_tool]
+                chunks.extend([
+                    self._tool_chunk(1, '"x"}'),
+                    {"id": "chatcmpl-t", "model": "m", "choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]},
+                ])
+                events = self._parse_sse_frames(anthro.canonical_stream_to_messages_sse(chunks))
+                blocks = self._tool_blocks_from_stream(events)
+                self.assertEqual([b["type"] for b in blocks], ["tool_use", "text", "tool_use"])
+                tools = [b for b in blocks if b["type"] == "tool_use"]
+                self.assertEqual([b["id"] for b in tools], ["call_A", "call_B"])
+                self.assertEqual([json.loads(b["json"]) for b in tools], [{"n": 1}, {"s": "x"}])
+                said = [p["delta"]["text"] for e, p in events if e == "content_block_delta" and p["delta"]["type"] == "text_delta"]
+                self.assertEqual(said, ["checking"])
 
     def test_stream_thinking_between_tool_fragments_keeps_every_argument(self) -> None:
         said = self._content_between_tool_fragments({"reasoning_content": "hmm"}, thinking=True)
@@ -1284,6 +1321,14 @@ class OllamaChatTranslationTests(unittest.TestCase):
         }
         out = oll.chat_request_to_canonical(body)
         self.assertEqual(out["response_format"], {"type": "json_object"})
+
+    def test_an_empty_format_is_no_format(self) -> None:
+        chat = {"model": "llama3", "messages": [{"role": "user", "content": "hi"}]}
+        generate = {"model": "llama3", "prompt": "hi"}
+        for translate, body in ((oll.chat_request_to_canonical, chat), (oll.generate_request_to_canonical, generate)):
+            self.assertEqual(translate({**body, "format": ""}), translate(body))
+            with self.assertRaises(oll.OllamaTranslationError):
+                translate({**body, "format": "xml"})
 
     def test_chat_images_translate_to_openai_multimodal_content(self) -> None:
         body = {

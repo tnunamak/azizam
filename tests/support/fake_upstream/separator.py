@@ -31,7 +31,8 @@ def level_wav(level: int, frames: int, rate: int = 44100) -> bytes:
 class FakeSeparator:
     """``with FakeSeparator() as engine:`` serves until the block ends. ``hold`` blocks each run until it is set."""
 
-    def __init__(self) -> None:
+    def __init__(self, levels: dict[str, int] | None = None) -> None:
+        self.levels = levels or LEVELS
         self.runs: list[dict] = []
         self.refuse: tuple[int, dict] | None = None
         self.hold = threading.Event()
@@ -66,7 +67,7 @@ class FakeSeparator:
                     return
                 self._json(200, {"named_audio_outputs": [
                     {"id": name, "audio": base64.b64encode(level_wav(level, seen["frames"])).decode(),
-                     "sample_rate": seen["rate"], "channels": 2} for name, level in LEVELS.items()],
+                     "sample_rate": seen["rate"], "channels": 2} for name, level in engine.levels.items()],
                     "timing": {"wall_ms": 1}})
 
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)

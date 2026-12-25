@@ -1759,6 +1759,7 @@ def update_status(
     add_assets: Iterable[Mapping[str, Any]] | None = None,
     metadata_patch: Mapping[str, Any] | None = None,
     metadata_remove: Iterable[str] = (),
+    making_observed: bool = False,
     phase_patch: Mapping[str, int | None] | None = None,
     expected_status: str | None = None,
     now: int | None = None,
@@ -1786,6 +1787,8 @@ def update_status(
     """
     if status not in ALL_STATUSES:
         raise ValueError(f"status must be one of {sorted(ALL_STATUSES)}")
+    if making_observed and status != STATUS_RUNNING:
+        raise ValueError("making_observed requires running status")
     if progress is not None:
         progress = _clamp_progress(progress)
     if metadata_patch is not None:
@@ -1843,6 +1846,13 @@ def update_status(
             current["metadata"] = existing_meta
         for key in metadata_remove:
             current.get("metadata", {}).pop(key, None)
+        if making_observed:
+            # Keep the first observed start with the status write.
+            existing_meta = dict(current.get("metadata") or {})
+            if job_times.making_since(current) is None:
+                existing_meta[job_times.MAKING_STARTED_KEY] = ts
+            existing_meta.pop(job_times.ENGINE_QUEUE_KEY, None)
+            current["metadata"] = existing_meta
         if phase_patch:
             if set(phase_patch) - set(PHASE_FIELDS):
                 raise ValueError("phase_patch contains unknown phase fields")

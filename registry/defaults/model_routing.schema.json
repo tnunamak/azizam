@@ -7,7 +7,7 @@
   "additionalProperties": false,
   "properties": {
     "switch_timeout": {
-      "description": "Seconds a model switch may take.",
+      "description": "Not used: a model switch follows the time limits of the engine it starts. Kept so that a saved value still loads.",
       "type": "integer",
       "minimum": 0
     },

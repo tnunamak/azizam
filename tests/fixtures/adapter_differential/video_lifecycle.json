@@ -140,7 +140,7 @@
       "response": {
         "body": {
           "kind": "json",
-          "text": "{\"object\": \"list\", \"data\": [{\"id\": \"video_<job:1>\", \"object\": \"video\", \"model\": \"ltx-2.5-t2v\", \"size\": \"960x512\", \"seconds\": \"5\", \"created_at\": \"<time>\", \"completed_at\": \"<time>\", \"prompt\": null, \"status\": \"succeeded\", \"progress\": 100}], \"first_id\": \"video_<job:1>\", \"last_id\": \"video_<job:1>\", \"has_more\": false}"
+          "text": "{\"object\": \"list\", \"data\": [{\"id\": \"video_<job:1>\", \"object\": \"video\", \"model\": \"ltx-2.5-t2v\", \"size\": \"960x512\", \"seconds\": \"5\", \"created_at\": \"<time>\", \"completed_at\": \"<time>\", \"prompt\": null, \"status\": \"completed\", \"progress\": 100}], \"first_id\": \"video_<job:1>\", \"last_id\": \"video_<job:1>\", \"has_more\": false}"
         },
         "headers": {
           "content-length": "<313 after normalisation>",

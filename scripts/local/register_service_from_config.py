@@ -1,14 +1,15 @@
-"""Add one `backends.<id>` block of proxy_config.yml to the DB-owned service registry.
+"""Add one `backends.<id>` block of a YAML file to the DB-owned service registry.
 
-After first boot the registry in admin.db is the source of truth for services; edits to the
-`backends:` section of proxy_config.yml only seed a fresh instance. This script copies one block
+The registry in admin.db is the source of truth for services. The startup file (proxy_config.yml)
+may not hold a `backends:` block: the gateway refuses to start with one. Write the block in a file
+of its own and name it with --config. This script copies one block
 into a populated registry with the same call the admin API uses (compare-and-swap on the registry
 generation), after it backs up the database.
 
-    ./venv/bin/python scripts/local/register_service_from_config.py rerank            # dry run
-    ./venv/bin/python scripts/local/register_service_from_config.py rerank --apply
+    ./venv/bin/python scripts/local/register_service_from_config.py rerank --config my-engine.yml            # dry run
+    ./venv/bin/python scripts/local/register_service_from_config.py rerank --config my-engine.yml --apply
 
-Options: --db PATH (default data/admin.db), --config PATH (default proxy_config.yml),
+Options: --db PATH (default data/admin.db), --config PATH (required),
 --replace (overwrite an existing id). Run it from the repository root. The gateway picks the
 change up on its next start (or hot reload of services); this script never restarts anything.
 """
@@ -46,7 +47,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("service_id")
     parser.add_argument("--db", type=Path, default=Path("data/admin.db"))
-    parser.add_argument("--config", type=Path, default=Path("proxy_config.yml"))
+    parser.add_argument("--config", type=Path, required=True, help="a YAML file of your own with a backends: block")
     parser.add_argument("--apply", action="store_true", help="write the change (default: print the record only)")
     parser.add_argument("--replace", action="store_true", help="overwrite the record if the id exists")
     args = parser.parse_args(argv)

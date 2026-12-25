@@ -17,7 +17,7 @@ from typing import Any
 
 import pytest
 
-from gateway import generated_defaults, media_jobs, request_source, result_bundle
+from gateway import generated_defaults, job_times, media_jobs, request_source, result_bundle
 from gateway.job_envelope import build_job_envelope
 from gateway.ownership import stored_owner_key
 from gateway.request_spool import FileRequestSpool, JobSpool
@@ -1055,6 +1055,26 @@ def test_progress_reported_by_the_adapter_reaches_the_job_and_never_goes_down(db
     run(core.execute_run(view.job_id))
     assert port.seen == [25, 50, 50, 99, 99, 99]       # capped below 100: only success shows 100
     assert WorkflowJobService(port=port, path=db).get(view.job_id, Caller()).progress == 100
+
+
+def test_waiting_to_retry_shows_no_reading_from_the_previous_try(db, tmp_path):
+    seen = []
+
+    async def waiting(_seconds):
+        job = media_jobs.get(view.job_id, audience="internal", path=db)
+        seen.append(job_times.progress_reading(job))
+
+    snap = snapshot()
+    core, port, _ = make_core(db, tmp_path, snap, sleep=waiting)
+    view = run(core.submit_run(request(), Caller(), snapshot=snap))
+    media_jobs.update_status(view.job_id, media_jobs.STATUS_RUNNING, path=db)
+    media_jobs.record_reading(view.job_id, 48, path=db)
+    assert job_times.progress_reading(media_jobs.get(view.job_id, audience="internal", path=db)) == 48
+
+    run(core._before_retry(view.job_id, RuntimeError("temporary failure"), 1, 1.0, RetryPolicy()))
+
+    assert seen == [None]
+    assert port.engine_calls == 0
 
 
 def test_list_takes_several_intents_in_one_order(db, tmp_path):

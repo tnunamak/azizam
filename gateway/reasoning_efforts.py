@@ -66,11 +66,13 @@ def capped_effort(requested: str | None, advertised: list[str], top_effort: str 
     The ceiling only lowers: a request at or below it is left to the model's own checks. Above it, the request gets the
     highest level the model offers at or below the ceiling, else the model's least level.
     """
-    if top_effort is None or requested not in EFFORTS or EFFORTS.index(requested) <= EFFORTS.index(top_effort):
+    # Some models take "max", which the shared policy list does not hold. It asks for more than every level there.
+    rank = {effort: place for place, effort in enumerate((*EFFORTS, "max"))}
+    if top_effort is None or requested not in rank or rank[requested] <= rank[top_effort]:
         return None
-    ordered = [effort for effort in EFFORTS if effort in advertised]
+    ordered = [effort for effort in rank if effort in advertised]
     if not ordered:
         return None
-    effective = [effort for effort in ordered if EFFORTS.index(effort) <= EFFORTS.index(top_effort)]
+    effective = [effort for effort in ordered if rank[effort] <= rank[top_effort]]
     target = effective[-1] if effective else ordered[0]
     return target if target != requested else None

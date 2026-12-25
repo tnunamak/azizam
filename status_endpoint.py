@@ -769,8 +769,16 @@ def _resolve_parallel_arg(
     return {"value": None, "source": "unknown"}
 
 
+def _speech_unit(config: Mapping[str, Any]) -> str:
+    """The unit that the record of the selected speech service starts, or an empty string."""
+    speech = service_priority.selected_service(config.get("backends") or {}, _SPEECH_ROLE)
+    lifecycle = speech[1].get("lifecycle") if speech is not None else None
+    driver_config = lifecycle.get("driver_config") if isinstance(lifecycle, Mapping) else None
+    return str(driver_config.get("unit") or "") if isinstance(driver_config, Mapping) else ""
+
+
 def _resolve_tts_engine(
-    cmdline_args: Optional[list[str]], speech_health: Optional[dict]
+    cmdline_args: Optional[list[str]], speech_health: Optional[dict], own_unit: str = ""
 ) -> dict:
     """Return labeled service-unit / engine framework / model triple for TTS.
 
@@ -787,7 +795,8 @@ def _resolve_tts_engine(
     unit: Optional[str] = None
     engine: Optional[str] = None
     exec_start: Optional[str] = None
-    candidates = _SPEECH_WORDS["unit_candidates"]
+    # The unit that the selected speech service names comes first; the release's names are for a record without one.
+    candidates = [*([own_unit] if own_unit else []), *_SPEECH_WORDS["unit_candidates"]]
     for u in candidates:
         rc, out, _ = _run(["systemctl", "--user", "is-active", u], timeout=1.0)
         if rc == 0 and out.strip() == "active":
@@ -1470,7 +1479,7 @@ def _read_gpu_budget() -> Optional[dict]:
     devices = gpu_observation.status_devices(_GRAPH_WORDS)
     keys_of_interest = {role["source"] for row in devices for role in row["roles"]}
     found: dict[str, int] = {}
-    pattern = re.compile(r"^\s*([A-Z][A-Z0-9_]*)\s*=\s*(\d+)")
+    pattern = re.compile(r"""^\s*(?:export\s+)?([A-Z][A-Z0-9_]*)\s*=\s*["']?(\d+)""")
     for line in text.splitlines():
         s = line.lstrip()
         if s.startswith("#"):
@@ -1499,7 +1508,13 @@ def _read_gpu_budget() -> Optional[dict]:
     return result
 
 
-def _read_vram_estimates() -> Optional[dict]:
+def _vram_estimates_path(proxy_module) -> Path:
+    """The file the running gateway writes, unless AZIZAM_VRAM_ESTIMATES_PATH names one for this page."""
+    written = getattr(proxy_module, "VRAM_ESTIMATES_FILE", None)
+    return written if written is not None and not os.environ.get("AZIZAM_VRAM_ESTIMATES_PATH") else _VRAM_ESTIMATES_PATH
+
+
+def _read_vram_estimates(path: Path) -> Optional[dict]:
     """Read cached per-workflow per-image VRAM estimates.
 
     Schema v3: ``{"version": 3, "entries": {key: {"peak_bytes",
@@ -1521,12 +1536,12 @@ def _read_vram_estimates() -> Optional[dict]:
     trusted do we flag the section.
     """
     try:
-        if not _VRAM_ESTIMATES_PATH.is_file():
+        if not path.is_file():
             return None
-        raw = json.loads(_VRAM_ESTIMATES_PATH.read_text(encoding="utf-8"))
+        raw = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(raw, dict):
             return None
-        st = _VRAM_ESTIMATES_PATH.stat()
+        st = path.stat()
 
         # Accept v3 (wrapped, with marginal_bytes), v2 (wrapped, peak only),
         # and v1 (flat) shapes; migrate v1/v2 on the fly to display shape.
@@ -2909,7 +2924,7 @@ def _live_video_jobs(proxy_module, video_meta: dict[str, dict]) -> list[dict]:
 
 # --- top-level builder ----------------------------------------------------
 
-_SERVICE_STATUS_VALUE = {"up": 1.0, "degraded": 0.5, "down": 0.0}
+_SERVICE_STATUS_VALUE = {"up": 1.0, "busy": 1.0, "degraded": 0.5, "down": 0.0}
 
 # Error kind codes stored as a float in metrics_store (no string column).
 _ERROR_KIND_NONE = 0.0
@@ -2928,7 +2943,7 @@ _ERROR_KIND_LABELS = {
 
 def _classify_backend_error(status: str, last_error: Optional[str]) -> float:
     """Map probe outcome to a numeric error-kind code for time-series storage."""
-    if status == "up":
+    if status in ("up", "busy"):
         return _ERROR_KIND_NONE
     err = (last_error or "").lower()
     if "connect" in err or "refused" in err:
@@ -2967,11 +2982,13 @@ def _record_backend_health_samples(backends: Optional[list[dict]]) -> None:
             # Idle until a request starts it: not up, and not a failed check. Recording it as down made
             # the 24-hour strip show down for an engine that was simply not running.
             continue
+        if status == "unknown":
+            continue  # the check gave no answer about the engine, so it is neither up nor down
         status_value = _SERVICE_STATUS_VALUE.get(status, 0.0)
         tags = json.dumps(
             _backend_history_tags(backend), sort_keys=True, separators=(",", ":")
         )
-        samples.append((now, "service_up", tags, 1.0 if status == "up" else 0.0))
+        samples.append((now, "service_up", tags, 1.0 if status in ("up", "busy") else 0.0))
         samples.append((now, "service_status_code", tags, status_value))
         latency = backend.get("latency_ms")
         if isinstance(latency, (int, float)) and latency >= 0:
@@ -3620,7 +3637,7 @@ async def build_status_payload(config: dict) -> dict:
         "recent_videos": _section(_recent_renders_videos, 20),
         "recent_images": _section(_recent_renders_images, 10),
         "images_budget": _section(_images_budget, config),
-        "vram_estimates": _section(_read_vram_estimates),
+        "vram_estimates": _section(_read_vram_estimates, _vram_estimates_path(proxy_module)),
         "gpu_budget": _section(_read_gpu_budget),
         "image_cache": _section(_dir_summary, "image_cache", _IMAGE_CACHE_DIR),
         "video_meta": video_meta_section(),
@@ -4055,7 +4072,7 @@ def _build_models(
     except Exception:
         pass
 
-    tts = _resolve_tts_engine(args, speech_health)
+    tts = _resolve_tts_engine(args, speech_health, _speech_unit(config))
 
     loaded_name = props_model_alias or (Path(loaded_path).name if loaded_path else None)
     if vision_modality is not None:

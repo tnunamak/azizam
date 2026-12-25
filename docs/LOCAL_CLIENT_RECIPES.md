@@ -82,7 +82,7 @@ on 2026-10-02; those scripts are not part of the test suite.
 | | Auth | Bearer app key, or sign-in through the gateway's OAuth flow for hosted clients; see [Recipe: MCP clients](#recipe-mcp-clients-chatgpt-claudeai-claude-code-cursor-pi-codex). A 401 carries an RFC 9728 `resource_metadata` challenge. | same |
 | | Results | `resource_link` blocks that point at signed asset URLs; no base64 | same |
 | | Resources, prompts, sampling, elicitation, tasks, `subscriptions/listen`, SSE streams, `GET /mcp`, session ids | Unsupported: `-32601` or 405 | same |
-| | External image URLs as tool inputs | Unsupported: tool error. Use a data URI or an asset id from an earlier result. | same |
+| | Images as tool inputs | A public http(s) URL, a data URI or an asset id from an earlier result. A private address is refused. | same |
 | **OpenAI Realtime** (`wss://.../v1/realtime`, `/openai/v1/realtime`) | WebSocket session: `session.update` (instructions, voice, tools, server VAD, PCM16 24 kHz), `input_audio_buffer.append`, `speech_started`/`speech_stopped`, input transcription, `response.create`/`cancel`, audio and transcript deltas, function calls, `response.done` | Works | `tests/test_realtime_proxy.py` (relay and auth); Live: `openai` Python 2.28.0 `realtime.connect` and `@openai/agents` 0.14.3 `RealtimeSession` (voice turns, barge-in, function call) |
 | | Turn handling, tools, barge-in | Done by the sibling Hugging Face `speech-to-speech` service, not the gateway. About 1.5 to 2 s from end of speech to first audio. | same |
 | | WebRTC (`/v1/realtime/calls`), `client_secrets`, SIP, `conversation.item.truncate` (accepted, no effect), server-side audio formats other than PCM16 24 kHz, `semantic_vad` | Not supported, or not tested | documented gap |
@@ -115,7 +115,7 @@ The proxy currently exposes (live, mounted in `proxy.py`):
 | `DELETE /openai/v1/responses/{id}` | OpenAI Responses | |
 | `POST /openai/v1/images/generations` | OpenAI Images | Synchronous image generation; emits observational gateway receipts. Honors `output_format`/`output_compression`/`background`/`quality`; see "Image output shape" below. |
 | `POST /openai/v1/images/edits` | OpenAI Images | Emits observational gateway receipts. Accepts the number of repeated `image[]` parts supported by the resolved workflow. The bundled Qwen editor accepts one image. Same `output_format`/`output_compression`/`background`/`quality` handling as generations. |
-| `POST /openai/v1/images/variations` | OpenAI Images | Routed through a configurable edit-capable workflow (`images.variations.default_workflow` in `proxy_config.yml`) with a fixed generic prompt -- there is no local model dedicated to variations. See "Image variations" below. |
+| `POST /openai/v1/images/variations` | OpenAI Images | Routed through a configurable edit-capable workflow (config section `images`, entry `/variations/default_workflow`) with a fixed generic prompt -- there is no local model dedicated to variations. See "Image variations" below. |
 | `GET /openai/v1/images/{id}/content` | OpenAI Images | Asset retrieval. |
 | `GET /v1/assets/{asset_id}/content` | Native | Signed generated-asset retrieval. |
 | `DELETE /v1/assets/{asset_id}` | Native | Delete an asset the calling App owns (`404 asset_not_found` otherwise). |
@@ -376,8 +376,8 @@ curl -s http://127.0.0.1:5000/v1/images/variations \
   -F size=1024x1024
 ```
 
-The backing workflow is `images.variations.default_workflow` in
-`proxy_config.yml` (default: `qwen-image-2.1-edit`, matching the edit route's
+The backing workflow is the entry `/variations/default_workflow` of the config section
+`images` (change it with `PATCH /admin/api/config/changes`; default: `qwen-image-2.1-edit`, matching the edit route's
 own default). `model` is accepted: an OpenAI-named model (`dall-e-2`,
 `dall-e-3`, `gpt-image-1`, ...) resolves to the configured default; a
 concrete local edit workflow id (e.g. `qwen-image-2.1-edit`) is honored literally.
@@ -430,7 +430,7 @@ markers. `duration` is a MAXIMUM in seconds (10-240, default 120), not an exact 
 model decides the real length and it is usually shorter. Output is MP3. A 2-minute song takes
 about 1 minute. Aliases: `yue2`, `song`.
 
-Stable Audio 3 small-sfx (default for `model: "sfx"` and `"ambient"`):
+Stable Audio 3 small-sfx (default for `model: "sfx"` and `"ambient"`, and for `type: "sfx"` or `"ambient"` without a model):
 
 ```bash
 export AZIZAM_API_KEY='opk_...'
@@ -664,8 +664,10 @@ Remix is off in the shipped config. Character replace needs an operator-configur
 `501 video_remix_not_configured`. The routes stay so that OpenAI clients get that
 error and not a missing route. The workflow that ran remix (Bernini-R, Wan 2.2 14B,
 Q4_K_M) and its model files were removed on 2026-10-27. To turn remix back on,
-name a workflow in `videos.remix_workflow` in `proxy_config.yml` and add a
-`video-remix` alias that resolves to that workflow. The routes submit as `video-remix`.
+name a workflow in the entry `/remix_workflow` of the config section `videos`
+(`PATCH /admin/api/config/changes`; the gateway does not start with a `videos:` block in
+`proxy_config.yml`) and add a `video-remix` alias that resolves to that workflow. The alias
+chooses the workflow that runs; the entry only turns the routes on. The routes submit as `video-remix`.
 
 Gateway extras on remix and edit: `seed`, `seconds`, `size`, and `negative_prompt`. `model` is optional.
 
@@ -848,7 +850,7 @@ Notes:
 
 - The model name does not choose a model. Stable name `rerank` and every name that contains `rerank`
   (`rerank-v3.5`, `rerank-english-v3.0`, `jina-reranker-v2-base-multilingual`, `bge-reranker-v2-m3`) reach the one engine;
-  any other name is a 404 `model_not_found`. See `model_aliases.rerank` in `proxy_config.yml`.
+  any other name is a 404 `model_not_found`. See the entry `/rerank` of the config section `model_aliases`.
 - The engine is a CPU `llama-server --rerank` unit (`rerank-cpu.service`, see `docs/ops/rerank-cpu.service`).
   It is not running when idle. The first request after a pause starts it and waits for it (a few seconds);
   it exits after 10 minutes without a request.
@@ -923,8 +925,10 @@ Notes:
 Example deployment: `docs/ops/speech-to-speech.service` (install in `~/.config/systemd/user/`, then
 `systemctl --user enable --now speech-to-speech`). One local deployment keeps the service in
 `~/applications/speech-to-speech` (`run.sh` holds all flags; the package is pinned to release tag `v1.0.0`
-in a uv venv with CPU torch). After deploying a compatible service, add the backend to the DB-owned registry:
-`./venv/bin/python scripts/local/register_service_from_config.py realtime --apply`.
+in a uv venv with CPU torch). After deploying a compatible service, add it on the Engines page, or write its
+`backends.realtime` block in a YAML file of its own and copy it into the registry:
+`./venv/bin/python scripts/local/register_service_from_config.py realtime --config realtime.yml --apply`.
+Do not put the block in `proxy_config.yml`: the gateway does not start with it.
 
 ## Recipe: Open WebUI
 
@@ -1412,7 +1416,7 @@ Arguments for `job`:
 
 Media comes back as MCP `resource_link` blocks that point at signed asset URLs, and
 as `structuredContent.assets[]` with the `asset_id`. Pass an `asset_id` or a data URI
-as an image input to chain an edit. The adapter does not fetch external URLs.
+as an image input to chain an edit. A public http(s) URL works too; the gateway fetches it.
 
 The tools are generated from `x-azizam-workflows` and the stable aliases, so a
 new workflow appears with no code change. Every action is dispatched to the same
@@ -1524,8 +1528,8 @@ in `message`, and `Retry-After`.
 ## Model aliases (stable names)
 
 Clients never need internal model names. Two layers, both defined in the
-`model_aliases:` section of `proxy_config.yml` (the one place to re-point
-anything; code in `gateway/stable_aliases.py`):
+config section `model_aliases` (change it with `PATCH /admin/api/config/changes`; the one
+place to re-point anything; code in `gateway/stable_aliases.py`):
 
 1. **Stable names** (ours; never change meaning): the names to put in new code.
 2. **OpenAI names** (`gpt-4o`, `tts-1`, `gpt-image-1`, ...): ordered globs that
@@ -1576,8 +1580,8 @@ map OpenAI voice names to the closest preset voice (`voice_map`; an engine-nativ
 voice name is passed through). The tier order is a policy choice. Chatterbox won the
 blind listening test 7/7 and led `tts` and `tts-quality`, but on 2026-10-08 the owner disabled it
 temporarily because GPU0 memory contention broke the desktop, so Supertonic leads `tts` and `tts-fast`
-and OmniVoice is the fallback and leads `tts-quality`. The comment on `model_aliases.speech.stable` in
-`proxy_config.yml` lists the exact steps to restore Chatterbox.
+and OmniVoice is the fallback and leads `tts-quality`. To restore Chatterbox, turn its engine on
+and put it first again in the entry `/speech/stable` of the config section `model_aliases`.
 
 **Fallback.** STT and TTS tiers try the tier's next engine (`whisper-1` -> Parakeet on GPU, then the
 always-on CPU Parakeet) when the first engine cannot serve the request:
@@ -1690,7 +1694,7 @@ shadowed. OmniVoice (and Chatterbox while it is enabled) accepts custom voices (
 while Chatterbox is disabled): the message names the engines that can, and the request must set `model` to one
 of their ids. A clone on OmniVoice needs about 4.7 GB of GPU0 for a 12 s clip, which may not fit beside the
 always-warm pair and a resident ComfyUI (it then fails inside the engine). An unknown id is `404 voice_not_found`, never a silent fallback to
-another voice. Limits per key, in `proxy_config.yml` `voices:`: 20 voices, 50 consents, 200 MB. Revoking an
+another voice. Limits per key, in the config section `voices`: 20 voices, 50 consents, 200 MB. Revoking an
 API key deletes its voices and consents. Files live under `data/voices/<owner>/`.
 
 Buffered speech backend errors return a JSON OpenAI error envelope. Backend

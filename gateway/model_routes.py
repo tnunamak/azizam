@@ -299,7 +299,7 @@ async def dispatch_routes(*, snapshot, target, request, body, surface, identity,
     import re
     import time
     from fastapi.responses import JSONResponse, Response, StreamingResponse
-    from gateway import category_enforcement, provider_execution, providers, subscription_execution
+    from gateway import category_enforcement, client_errors, provider_execution, providers, subscription_execution
     from gateway.backends.llm_execution import RequestDisconnectWatcher
     from gateway.policy import ALLOWED, APP_SIDE, NOT_IN_ACCESS_PLAN, PERSON_SIDE, PolicyDecision, PolicyRequest, evaluate, not_in_plan
     from gateway.provider_protocols import AttemptResult, RequestError
@@ -528,6 +528,7 @@ async def dispatch_routes(*, snapshot, target, request, body, surface, identity,
                                         policy_facts=(protocol, intent),
                                         before_send=recheck, disconnect_watcher=watcher))
                                 elif local_executor is not None:
+                                    receipt.cost = None  # an earlier plan step may have left its cost here
                                     response = await race_disconnect(local_executor(edge, prepared_body, current, recorder, watcher))
                                 else:
                                     raise RequestError("route_protocol_unsupported", "This route has no executor.")
@@ -579,6 +580,7 @@ async def dispatch_routes(*, snapshot, target, request, body, surface, identity,
                     await watcher.aclose()
                     source_body = response.body_iterator
                     async def stream():
+                        chunk = b""
                         try:
                             while True:
                                 try:
@@ -593,6 +595,12 @@ async def dispatch_routes(*, snapshot, target, request, body, surface, identity,
                         except TimeoutError:
                             fact.update(outcome="refused", safe_error_code="route_idle_timeout")
                             owner.report(status="failed", reason="idle_timeout")
+                            # The headers are long gone, so say it in-band. An event that was cut is closed first.
+                            if chunk and not chunk.endswith((b"\n\n", b"\r\n\r\n", b"\r\r")):
+                                yield b"\n\n"
+                            numbers = re.findall(rb'"sequence_number":\s*(\d+)', chunk)
+                            yield client_errors.stream_interrupted_event(
+                                surface, sequence_number=int(numbers[-1]) + 1 if numbers else 0)
                         except BaseException:
                             fact["outcome"] = "cancelled"
                             raise

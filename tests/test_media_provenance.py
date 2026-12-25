@@ -708,6 +708,12 @@ class VideoContentRouteTests(unittest.IsolatedAsyncioTestCase):
     def _has_metadata(self, content: bytes) -> bool:
         return "KSampler" in json.dumps(media_metadata.read_media_tags(content, ".mp4"))
 
+    async def test_a_still_of_the_video_is_refused_and_not_answered_with_the_film(self) -> None:
+        for variant in ("thumbnail", "spritesheet"):
+            refused = await self._fetch(query=f"variant={variant}", record_mode=None, auth=NONE_AUTH, expect_status=400)
+            self.assertEqual((refused["error"]["code"], refused["error"]["param"]), ("unsupported_variant", "variant"))
+        self.assertTrue(await self._fetch(query="variant=video", record_mode=None, auth=NONE_AUTH))
+
     async def test_precedence(self) -> None:
         none_auth = NONE_AUTH
         full_auth = proxy.AuthContext(identity=auth_identity(

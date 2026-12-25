@@ -577,6 +577,13 @@ class TestAccessPlansAndAudit(AdminStoreTestBase):
         self.assertEqual(listed[0]["action"], "credential.create")
         self.assertEqual(listed[0]["metadata"], {"prefix": "sk_live_brother"})
 
+    def test_audit_filter_takes_several_action_prefixes(self) -> None:
+        for action in ("access_plan.update", "profile.update", "app.update"):
+            admin_store.record_audit(action, actor_kind="user", actor_id="usr_owner", path=self.db)
+        found = admin_store.list_audit(action_prefix="access_plan,profile.", path=self.db)
+        self.assertEqual({row["action"] for row in found}, {"access_plan.update", "profile.update"})
+        self.assertEqual([row["action"] for row in admin_store.list_audit(action_prefix="app.", path=self.db)], ["app.update"])
+
     def test_audit_can_hide_service_account_activity_and_count_the_group(self) -> None:
         admin_store.record_audit(
             "credential.create",

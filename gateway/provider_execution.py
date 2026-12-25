@@ -721,6 +721,10 @@ async def execute_paid_litellm(
                     finally:
                         await client.aclose()
 
+            # The gateway always asks the provider for the totals; an app that did not ask does not get the extra piece.
+            asked = body.get("stream_options")
+            tap = receipt_telemetry.UsageTap(hide=not (isinstance(asked, Mapping) and asked.get("include_usage") is True))
+
             async def stream():
                 nonlocal finished
                 pending = b""
@@ -729,6 +733,7 @@ async def execute_paid_litellm(
                 assembled_chunks: list[dict[str, Any]] = []
                 saw_done = False
                 done_event_complete = False
+                failed = False  # an event said that the answer went wrong
                 assembly_failed = False
                 assembled_bytes = 0
                 generation_id = None
@@ -753,6 +758,7 @@ async def execute_paid_litellm(
                                 if not isinstance(event, Mapping):
                                     assembly_failed = True
                                     continue
+                                failed = failed or client_errors.went_wrong(event)
                                 if isinstance(event.get("id"), str):
                                     generation_id = event["id"]
                                 assembled_bytes += len(data)
@@ -772,10 +778,13 @@ async def execute_paid_litellm(
                         if len(pending) > 2 * 1024 * 1024:
                             assembly_failed = True
                             pending = b""
-                        yield chunk
+                        if kept := tap.feed(chunk):
+                            yield kept
                         if done_event_complete:
                             # The [DONE] event is whole on the wire; do not wait for the upstream to close.
                             break
+                    if kept := tap.flush():
+                        yield kept
                     if pending.strip():
                         assembly_failed = True
                     if not assembly_failed:
@@ -788,7 +797,8 @@ async def execute_paid_litellm(
                             final_body = assembled
                     await finish(final_body, generation_id)
                     finished = True
-                    owner.report(status="succeeded", reason="completed")
+                    failed = failed or client_errors.stream_went_wrong(pending)
+                    owner.report(status="failed" if failed else "succeeded", reason="failed" if failed else "completed")
                 finally:
                     if not finished:
                         providers.settle_provider_spend(reservation, None, path=ledger_path)

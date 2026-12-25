@@ -5,13 +5,14 @@ import { ViewerContext, type Viewer } from "@/components/shell/session";
 import { ApiError } from "@/lib/api";
 import type { CatalogRow } from "@/lib/product-api";
 import { BackupModels } from "./backup-models";
-import { choices, errorCopy, listsFrom, nameIssue, pointer, sectionPath, usePath, validPercent, type BackupUse } from "./backup-models-data";
+import { choices, effortsFor, errorCopy, listsFrom, nameIssue, plansPath, pointer, sectionPath, usePath, validPercent, type BackupUse } from "./backup-models-data";
 
 const { request, countRequest } = vi.hoisted(() => ({ request: vi.fn(), countRequest: vi.fn() }));
 vi.mock("@/lib/api", async (original) => ({
   ...await original<typeof import("@/lib/api")>(),
   // The answer counts have their own mock, so the tests of saving can queue the settings replies in order.
-  adminFetch: (path: string, ...rest: unknown[]) => (path === usePath ? countRequest() : request(path, ...rest)),
+  adminFetch: (path: string, ...rest: unknown[]) => (path === usePath ? countRequest()
+    : path === plansPath ? Promise.resolve({ subscriptions: [] }) : request(path, ...rest)),
 }));
 
 const owner: Viewer = { authenticated: true, name: "Owner", email: "owner@example.test", role: "owner", admin: true };
@@ -136,6 +137,14 @@ describe("BackupModels", () => {
     button("Remove local-a").focus();
     await userEvent.keyboard("{Enter}");
     expect(save()).toBeDisabled();
+  });
+
+  it("offers the highest effort only for a model whose subscription lists it", () => {
+    const plans = { subscriptions: [{ model_details: [{ slug: "deep", efforts: ["low", "max"] }, { slug: "quick", efforts: ["low"] }] }] };
+    expect(effortsFor("deep", plans)).toContain("max");
+    expect(effortsFor("quick", plans)).toEqual(["low", "medium", "high", "xhigh"]);
+    expect(effortsFor("local-a", plans)).not.toContain("max");
+    expect(effortsFor("deep", null)).not.toContain("max");
   });
 
   it("keeps an effort word it does not offer, and one model asked twice", async () => {

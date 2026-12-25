@@ -392,8 +392,19 @@ def route_inputs(record: WorkflowRecord) -> list[dict[str, Any]]:
         if guard and all(name in inputs for name in guard):
             continue
         # The strict reader restricts field values to scalars.
-        out.append(_manifest_bounded(field_row["value"], record.contract))
+        value = _manifest_bounded(field_row["value"], record.contract)
+        if ref == "count":
+            value["maximum"] = min(value["maximum"], _owner_image_limit())
+        out.append(value)
     return out
+
+
+def _owner_image_limit() -> int:
+    """The owner's limit of pictures in one request, from the running config (the release's outside a request)."""
+    from gateway import config_runtime, workflow_run
+
+    snapshot = config_runtime.bound_snapshot()
+    return workflow_run.max_images_per_request(snapshot.config if snapshot is not None else {})
 
 
 def _manifest_bounded(value: Mapping[str, Any], contract: Mapping[str, Any]) -> dict[str, Any]:

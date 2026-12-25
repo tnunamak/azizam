@@ -60,7 +60,7 @@ GATEWAY_CODES = frozenset({
     "engine_credential_origin_mismatch", "engine_credential_unavailable", "engine_protocol_unavailable", "export_failed",
     "face_too_small", "generated_value_unavailable", "gpu_memory_unavailable", "hosted_tool_not_supported", "idempotency_conflict", "image_client_disconnected",
     "image_generation_timeout", "image_post_processing_failed", "incomplete_rule", "invalid_client", "invalid_connection",
-    "invalid_cursor", "invalid_decision", "invalid_defaults", "invalid_engine_connection", "invalid_extension",
+    "invalid_cursor", "invalid_decision", "invalid_defaults", "invalid_encoding", "invalid_engine_connection", "invalid_extension",
     "invalid_gateway_extensions", "invalid_instance", "invalid_mask_dimensions", "invalid_native_path", "invalid_prompt_memory",
     "invalid_privacy_permission", "invalid_prompt_memory_settings", "invalid_prompt_mode", "invalid_report", "invalid_request", "invalid_request_error", "invalid_retention", "invalid_sessions",
     "invalid_shots", "invalid_source", "invalid_stt_chunk_response", "invalid_stt_stream_response", "invalid_video_control",
@@ -82,7 +82,7 @@ GATEWAY_CODES = frozenset({
     "stt_request_timeout", "stt_resource_limit", "stt_response_format_not_returned", "stt_response_limit", "stt_upload_limit", "test_required", "too_many_images",
     "tts_backend_error", "unauthorized", "unsupported_audio_translation", "unsupported_media_job_content",
     "unsupported_media_job_intent", "unsupported_operation", "unsupported_response_format", "unsupported_stream_format",
-    "unsupported_stream_response_format", "unsupported_stt_operation", "user_action_header_required", "user_csrf_required",
+    "unsupported_stream_response_format", "unsupported_stt_operation", "unsupported_variant", "user_action_header_required", "user_csrf_required",
     "video_cancel_failed", "video_canceled", "video_failed", "video_extend_not_configured", "video_extend_not_supported", "video_fps_unsupported",
     "video_generation_failed", "video_not_ready", "video_remix_not_configured", "video_too_short", "video_total_length_exceeded",
     "vision_unsupported", "voice_not_available", "workflow_disabled",
@@ -383,6 +383,43 @@ def stream_error(error: Any, *, request_fields: Collection[str] | None = None, l
     return error_fields(error, None, request_fields=request_fields, limits=limits)
 
 
+def went_wrong(payload: Any) -> bool:
+    """Whether one stream event says that the answer went wrong.
+
+    Three shapes carry an error: {"error": {...}}, a flat {"type": "error", ...} and {"object": "error", ...}."""
+    if not isinstance(payload, Mapping):
+        return False
+    if "error" in payload:
+        return payload["error"] is not None
+    return "error" in (payload.get("type"), payload.get("object"))
+
+
+def stream_went_wrong(data: bytes) -> bool:
+    """Whether ``data``, whole server-sent events, holds an event that reports a failure."""
+    if b"error" not in data:
+        return False
+    for line in data.decode("utf-8", errors="replace").splitlines():
+        text = line.strip()
+        if text.startswith("data:") and '"error"' in text:
+            try:
+                if went_wrong(json.loads(text.removeprefix("data:"))):
+                    return True
+            except ValueError:
+                continue
+    return False
+
+
+def stream_interrupted_event(surface: str = "chat", *, sequence_number: int = 0) -> bytes:
+    """The event for a stream that stopped before its answer was whole. Ending the body cleanly would make a cut answer
+    look complete. ``surface`` is the caller's format: ``chat``, or ``responses``, whose error events are flat."""
+    code = "upstream_stream_interrupted"
+    error = {"message": CODE_REASONS[code], "type": "api_error", "param": None, "code": code}
+    if surface == "responses":
+        flat = {**error, "type": "error", "sequence_number": sequence_number}
+        return b"event: error\ndata: " + json.dumps(flat).encode() + b"\n\n"
+    return b"data: " + json.dumps({"error": error}).encode() + b"\n\n"
+
+
 def rewrite_stream_errors(data: bytes, *, request_fields: Collection[str] | None = None,
                           limits: Mapping[str, int] | None = None) -> bytes:
     """``data`` is whole server-sent events; an event that carries an ``error`` is rewritten without the engine's words.
@@ -407,11 +444,9 @@ def rewrite_stream_errors(data: bytes, *, request_fields: Collection[str] | None
         except ValueError:
             out.append(line)
             continue
-        # Three shapes carry an error: {"error": {...}}, a flat {"type": "error", ...} and {"object": "error", ...}.
-        flat = isinstance(payload, dict) and "error" not in payload and "error" in (payload.get("type"), payload.get("object"))
-        if isinstance(payload, dict) and (payload.get("error") is not None or flat):
+        if went_wrong(payload):
             payload = {**{key: value for key, value in payload.items() if key == "type" and value == "error"},
-                       "error": stream_error(payload if flat else payload["error"], request_fields=request_fields, limits=limits)}
+                       "error": stream_error(payload.get("error", payload), request_fields=request_fields, limits=limits)}
             newline = line[len(line.rstrip("\r\n")):]
             out.append("data: " + json.dumps(payload, separators=(",", ":")) + newline)
             changed = True

@@ -402,14 +402,12 @@ def test_video_80_list_entry_fields_error_and_queue_fallback(tmp_path):
         entry = entries[done]
         assert entry["object"] == "video" and entry["model"] == MODEL
         assert entry["size"] == "960x512" and entry["seconds"] == "5"
-        assert entry["status"] == "succeeded" and entry["completed_at"] is not None
+        assert entry["status"] == "completed" and entry["completed_at"] is not None
         assert entry["created_at"] == 1_800_000_000
         assert entries[running]["status"] == "queued"
         assert entries[failed]["status"] == "failed"
         assert entries[failed]["error"]
-        # The list reads the job store; it asks the engine nothing. (The list wire keeps its own status words,
-        # `succeeded` for a finished video, beside the status route's `completed`: design 3.4 renders list items "with
-        # the status body of its own store", which would change that word; reported to the design owner.)
+        # The list reads the job store; it asks the engine nothing. Its status word is the status route's own.
         assert len(not_polls(w)) == requests
     run(tmp_path, exercise)
 

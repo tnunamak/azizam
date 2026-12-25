@@ -197,6 +197,21 @@ class TestRecordAndQueryHistory(unittest.TestCase):
         self.assertIsNone(services["llama"]["avg_latency_ms_24h"])
         self.assertIsNone(services["llama"]["p95_latency_ms_24h"])
 
+    def test_a_busy_engine_counts_as_up(self):
+        backends = _make_backends(llama_status="busy")
+        status_endpoint._record_backend_health_samples(backends)
+        metrics = status_endpoint._metrics_section([], {"partitions": []}, backends)
+        self.assertEqual(metrics["services"]["backends"]["llama"]["uptime_pct_24h"], 100.0)
+        self.assertEqual(status_endpoint._classify_backend_error("busy", None), status_endpoint._ERROR_KIND_NONE)
+
+    def test_an_engine_whose_state_is_unknown_leaves_no_sample(self):
+        before = _make_backends(llama_status="up")
+        status_endpoint._record_backend_health_samples(before)
+        unknown = _make_backends(llama_status="unknown")
+        status_endpoint._record_backend_health_samples(unknown)
+        metrics = status_endpoint._metrics_section([], {"partitions": []}, unknown)
+        self.assertEqual(metrics["services"]["backends"]["llama"]["uptime_pct_24h"], 100.0)
+
     def test_backends_entries_carry_history_block(self):
         """build_status_payload backends[] entries must include a typed 'history' key."""
         backends = _make_backends()

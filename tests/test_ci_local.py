@@ -34,7 +34,7 @@ STUBS = {
     "findmnt": 'echo /dev/sda1',
     "npm": """
 case "$1 ${2:-}" in
-  "ci "*) mkdir -p node_modules/.bin && cp "$FAKE_BIN/playwright" node_modules/.bin/ ;;
+  "ci "*) mkdir -p node_modules/.bin && cp "$FAKE_BIN/playwright" node_modules/.bin/ && cp "$FAKE_BIN/playwright" node_modules/.bin/pi ;;
   "run build") echo build-log; eval "${FAKE_WEB_BUILD:-:}" ;;
   "run lint") [[ "$*" == "run lint -- --no-cache" ]] || exit 91; echo lint-log; exit "${FAKE_LINT_RC:-0}" ;;
   "run doctor") echo doctor-log; exit "${FAKE_DOCTOR_RC:-0}" ;;

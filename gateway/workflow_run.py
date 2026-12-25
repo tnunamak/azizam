@@ -1180,6 +1180,7 @@ class WorkflowRunCore:
         with contextlib.suppress(ValueError):
             media_jobs.update_status(
                 job_id, media_jobs.STATUS_RUNNING, progress=progress, path=self._path,
+                metadata_remove=(job_times.PROGRESS_READING_KEY,),
                 metadata_patch={"attempts": attempt, "last_http_status": status,
                                 "last_retry_reason": getattr(exc, "retry_reason", None) or _code_of(exc)})
         media_jobs.append_event(

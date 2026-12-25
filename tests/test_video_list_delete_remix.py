@@ -370,7 +370,7 @@ class TestVideosList(VideoRegistryTestCase):
         self.assertEqual(entry["model"], "video-ltx-2.5-t2v")
         self.assertEqual(entry["size"], "960x512")
         self.assertEqual(entry["seconds"], "3")
-        self.assertEqual(entry["status"], "succeeded")
+        self.assertEqual(entry["status"], "completed")
         self.assertEqual(entry["created_at"], 1000)
         self.assertIsNotNone(entry["completed_at"])
 
@@ -399,7 +399,7 @@ class TestVideosList(VideoRegistryTestCase):
                 _StubListRequest(), access_context()  # type: ignore[arg-type]
             )
         entry = json.loads(response.body)["data"][0]
-        self.assertEqual(entry["status"], "running")
+        self.assertEqual(entry["status"], "in_progress")
 
     async def test_evicted_after_cursor_errors_instead_of_restarting(self) -> None:
         """A cursor that no longer resolves (evicted/deleted/unknown) must

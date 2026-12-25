@@ -113,16 +113,25 @@ def engine_answered(obs, method, path, status_code):
             and (e.get("outcome") or {}).get("status") == status_code]
 
 
-def edit_ok(rig):
-    base._comfy(rig, comfy_exchanges(views=[(base._png((20, 20, 20)), "image/png")], history=history_done(node="10"), strict=False))
+def edit_ok(rig, picture=None):
+    base._comfy(rig, comfy_exchanges(views=[(picture or base._png((20, 20, 20)), "image/png")], history=history_done(node="10"), strict=False))
 
 
-def variation_ok(rig):
+def variation_ok(rig, picture=None):
     async def no_cutout(*_a, **_k):
         return proxy.ImageBackgroundRemovalDecision(False)
 
     rig.set(proxy, "resolve_image_background_decision", no_cutout)
-    base._comfy(rig, comfy_exchanges(views=[(base._png((70, 70, 160)), "image/png")], history=history_done(node="10"), strict=False))
+    base._comfy(rig, comfy_exchanges(views=[(picture or base._png((70, 70, 160)), "image/png")], history=history_done(node="10"), strict=False))
+
+
+def of_size(setup, width, height):
+    """``setup`` with an engine that returns a picture of the planned size, as a real one does. The answer of an edit measures it."""
+    from PIL import Image
+
+    out = io.BytesIO()
+    Image.new("RGB", (width, height), (70, 70, 160)).save(out, format="PNG")
+    return lambda rig: setup(rig, out.getvalue())
 
 
 def disabled(rig):
@@ -716,7 +725,7 @@ def test_images_E18_post_composite_mask(tmp_path):
 
 
 def test_images_E19_response_headers(tmp_path):
-    old, row = pair(tmp_path, EDIT, edit_masked(size="768X512"), edit_ok)
+    old, row = pair(tmp_path, EDIT, edit_masked(size="768X512"), of_size(edit_ok, 768, 512))
     old_has(old, "image headers", headers_with(old, "x-image"))
     assert_same(old, row, ("headers", lambda o: headers_with(o, "x-image", "x-azizam", "x-proxy", "x-comfyui")))
 
@@ -819,7 +828,7 @@ def test_images_V09_tile_composition_error_maps_to_502(tmp_path):
 
 
 def test_images_V10_size_adjustment_on_variations(tmp_path):
-    old, row = pair(tmp_path, VAR, var_form(size="768X512"), variation_ok)
+    old, row = pair(tmp_path, VAR, var_form(size="768X512"), of_size(variation_ok, 768, 512))
     old_has(old, "an answer", status(old) == 200)
     assert_same(old, row, status, ("header", lambda o: header(o, "x-azizam-size-adjusted")), ("receipt", lambda o: receipt_work_fields(o, "metadata", "warnings")))
 

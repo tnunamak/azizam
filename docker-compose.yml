@@ -15,6 +15,8 @@ services:
       AZIZAM_SETUP_ALLOWED_CIDRS: ${AZIZAM_DOCKER_GATEWAY-172.30.251.1}/32
       AZIZAM_LITELLM_BASE_URL: ${AZIZAM_LITELLM_BASE_URL-http://litellm:4000}
       AZIZAM_LITELLM_API_KEY: ${AZIZAM_LITELLM_API_KEY-sk-local-litellm}
+      # The gateway writes this file and the litellm service reads it: a file in /app/data, which both share.
+      AZIZAM_LITELLM_CONFIG_PATH: ${AZIZAM_LITELLM_CONFIG_PATH:-/app/data/litellm.config.yaml}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
@@ -37,17 +39,27 @@ services:
         pid="";
         last="";
         trap 'if [ -n "$$pid" ]; then kill "$$pid" 2>/dev/null || true; fi; exit 0' TERM INT EXIT;
+        config="$$AZIZAM_LITELLM_CONFIG_PATH";
         while true; do
-          while [ ! -s /app/data/litellm.config.yaml ]; do sleep 1; done;
-          next="$$(sha256sum /app/data/litellm.config.yaml | awk '{print $$1}')";
+          waited=0;
+          while [ ! -s "$$config" ]; do
+            if [ "$$waited" -eq 10 ]; then echo "Chat waits for its settings file, which the gateway writes: $$config" >&2; fi;
+            if [ "$$waited" -ge 600 ] && { [ -z "$$pid" ] || ! kill -0 "$$pid" 2>/dev/null; }; then
+              echo "Chat is off: $$config did not appear in 600 s. AZIZAM_LITELLM_CONFIG_PATH must name a file in /app/data." >&2;
+              trap - EXIT; exit 1;
+            fi;
+            sleep 1; waited="$$((waited + 1))";
+          done;
+          next="$$(sha256sum "$$config" | awk '{print $$1}')";
           if [ "$$next" != "$$last" ] || ! kill -0 "$${pid:-0}" 2>/dev/null; then
             if [ -n "$$pid" ]; then kill "$$pid" 2>/dev/null || true; wait "$$pid" 2>/dev/null || true; fi;
-            python /app/azizam-litellm-launcher.py --config /app/data/litellm.config.yaml --host 0.0.0.0 --port 4000 & pid="$$!";
+            python /app/azizam-litellm-launcher.py --config "$$config" --host 0.0.0.0 --port 4000 & pid="$$!";
             last="$$next";
           fi;
           sleep 2;
         done
     environment:
+      AZIZAM_LITELLM_CONFIG_PATH: ${AZIZAM_LITELLM_CONFIG_PATH:-/app/data/litellm.config.yaml}
       LITELLM_MASTER_KEY: ${AZIZAM_LITELLM_API_KEY-sk-local-litellm}
       LITELLM_LOG: CRITICAL
       LITELLM_MODE: PRODUCTION

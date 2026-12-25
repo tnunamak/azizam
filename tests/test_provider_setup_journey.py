@@ -15,7 +15,7 @@ from gateway.litellm_substrate import compile_litellm_config_from_registry
 from gateway.access_plans import plan_from_document
 from gateway.provider_admin import create_provider_admin_router
 from gateway.provider_sidecar import build_sidecar_env
-from gateway.secret_store import get_provider_secret
+from gateway.secret_store import get_provider_secret, provider_secret_status
 from tests.support.access import identity, plan_document
 
 
@@ -285,3 +285,26 @@ def test_provider_mutations_reject_a_session_without_csrf(
         assert response.json()["error"]["code"] == "admin_csrf_required"
     assert store.get_service_registry()["services"] == {}
     assert not (tmp_path / "provider-secrets.key").exists()
+
+
+def test_a_pasted_key_stays_when_the_provider_was_saved_but_not_applied(tmp_path, monkeypatch):
+    from gateway.admin_runtime import RegistryNotApplied
+
+    db = tmp_path / "admin.db"
+    monkeypatch.setattr(admin_store, "DB_PATH", db)
+    store = AdminSQLiteStore(db)
+    store.init_db()
+
+    def failing_reload():
+        raise RuntimeError("synthetic reload failure")
+
+    store.on_service_registry_changed = failing_reload
+    app = FastAPI()
+    app.include_router(create_provider_admin_router(store, auth=_owner))
+    with pytest.raises(RegistryNotApplied):
+        TestClient(app).post("/admin/api/providers", json={
+            "preset_id": "openrouter", "provider_id": "cloud-test", "key_mode": "secret", "api_key": "synthetic-provider-key-4f2a",
+            "models": [{"id": "test/model", "upstream_model": "test/model", "enabled": True,
+                        "price": {"input_usd_per_million_tokens": "3.00", "output_usd_per_million_tokens": "15.00"}}]})
+    secret_id = store.get_service_registry()["services"]["cloud-test"]["config"]["api_key_secret_id"]
+    assert provider_secret_status(secret_id, db_path=db).state != "missing"

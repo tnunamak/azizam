@@ -241,8 +241,6 @@ STARTUP_FILE_READERS = {
     "gateway/route_registry.py": "takes proxy_config to seed protocol frontends",
     "gateway/service_registry.py": "takes proxy_config to seed and backfill the registry from backends",
     "proxy.py": "loads the startup file at import",
-    "scripts/local/register_service_from_config.py": "one-off operator script",
-    "scripts/local/sync_model_metadata_from_config.py": "one-off operator script",
     "scripts/perf/serve.py": "perf harness sets AZIZAM_CONFIG_PATH",
     "scripts/prove-decisions-gateway.py": "proof script sets AZIZAM_CONFIG_PATH",
     "scripts/stt_seam_check/gateway.py": "seam check sets AZIZAM_CONFIG_PATH",

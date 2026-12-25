@@ -391,6 +391,10 @@ def test_stt_unreachable(tmp_path, record_testsuite_property):
 def test_stt_translations(tmp_path, record_testsuite_property):
     def setup(rig):
         _setup_stt(rig)
+        # Only an engine that says it translates is asked to; tests/test_stt_tiers.py covers the refusal of any other.
+        cfg = speech_config(rig.tmp / "spool")
+        cfg["backends"]["stt"]["capabilities"].append("translations")
+        patch_config(rig, cfg)
         rig.engine("stt", scenario("openai-compatible", f"{rig.name}-stt", [
             exchange("translate", "POST", "/v1/audio/translations", {"json": {"text": "hello world"}}, repeat=True, required=False)]),
             host=STT_HOST)

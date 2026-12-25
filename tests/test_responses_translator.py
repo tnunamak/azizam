@@ -414,6 +414,27 @@ class ResponsesTranslatorTests(unittest.TestCase):
         self.assertEqual(messages[2], {"role": "tool", "tool_call_id": "call_lookup", "content": "{\"answer\": 42}"})
         self.assertEqual(messages[3], {"role": "assistant", "content": "The answer is 42."})
 
+    def test_the_calls_of_one_turn_are_one_assistant_message(self) -> None:
+        def call(name):
+            return {"type": "function_call", "call_id": f"call_{name}", "name": name, "arguments": "{}"}
+
+        def result(name):
+            return {"type": "function_call_output", "call_id": f"call_{name}", "output": name}
+
+        def shape(messages):
+            return [[c["id"] for c in m["tool_calls"]] if m.get("tool_calls") else m.get("tool_call_id", m["role"])
+                    for m in messages]
+
+        expected = ["user", ["call_a", "call_b"], "call_a", "call_b", ["call_c"], "call_c"]
+        tail = [result("a"), result("b"), call("c"), result("c")]
+        sent = rt.to_chat_completions({"input": [{"role": "user", "content": "go"}, call("a"), call("b"), *tail]})
+        self.assertEqual(shape(sent["messages"]), expected)
+
+        # The same when the calls come from the saved turn before.
+        prior = rt.stored_chain_to_messages([{"request_json": {"input": "go"}, "response_json": {"output": [call("a"), call("b")]}}])
+        sent = rt.to_chat_completions({"input": tail}, prior_messages=prior)
+        self.assertEqual(shape(sent["messages"]), expected)
+
     def test_multimodal_input_image_maps_to_chat_content_parts(self) -> None:
         out = rt.to_chat_completions(
             {

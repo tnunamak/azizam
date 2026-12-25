@@ -78,7 +78,8 @@ test("after a confirmed cancel it says that it is stopping, then that it was can
   fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
   job = { ...job, status: "cancel_requested", cancel_requested: true };
   fireEvent.click(screen.getByRole("button", { name: "Cancel the video" }));
-  expect(await screen.findByText("Stopping your video. Nothing of it will be kept.")).toBeVisible();
+  expect(await screen.findByText("Stopping your video.")).toBeVisible();
+  expect(screen.queryByText(/Nothing of it will be kept/)).not.toBeInTheDocument();
   expect(cancels).toHaveBeenCalledTimes(1);
   expect(cancels).toHaveBeenCalledWith("/gateway/v1/media/jobs/mj_1/cancel", "Bearer test-secret");
   expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();

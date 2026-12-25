@@ -1,6 +1,26 @@
 {
   "entries": [
     {
+      "date": "2026-12-25",
+      "title": "A split song is whole, or it says that it failed",
+      "detail": "Azizam can now check that the parts of a split song add up to the song. If the voice or an instrument got lost, the split fails and says so, instead of giving you parts with something missing. If a song you split before lost its voice, delete its old parts in the Library and split it again."
+    },
+    {
+      "date": "2026-12-24",
+      "title": "Long chats stay whole, and a cut answer says so",
+      "detail": "An agent that works on one task for more than a hundred turns keeps its first messages. If an answer stops halfway, the app now gets an error instead of half an answer that looks finished. An answer that reaches its length limit keeps the text that was written. More Ollama apps get an answer. When an app stops waiting, the work for it stops too."
+    },
+    {
+      "date": "2026-12-24",
+      "title": "Clearer answers about size and failures",
+      "detail": "Under More tools in Try, a file over 64 MB is now stopped before it uploads, and the page tells you the limit. In Usage, Failed requests shows a number again after one of your requests was refused."
+    },
+    {
+      "date": "2026-12-24",
+      "title": "You get the shape and the sound you asked for",
+      "detail": "A portrait video now stays a portrait, and a square one stays square. If the size you ask for is too large, the video has fewer pixels but keeps its shape. In apps that ask for a sound effect without naming a model, you now get a sound effect instead of a song. When an edited picture has another size than the one an app asked for, the answer now says so."
+    },
+    {
       "date": "2026-12-24",
       "title": "See how your video or song is doing",
       "detail": "What you make in Try now shows whether it is waiting its turn or being made, and appears by itself when it is ready. You can close the page: videos, songs and pictures keep going and come to your Library. When something can’t be made, Home and the Library tell you why until you dismiss it, and you can try again with the same words and photo. Open work in progress to see how long it has taken or to cancel it."

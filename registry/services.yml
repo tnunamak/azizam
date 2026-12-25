@@ -20,8 +20,8 @@ records:
       api_key_env: AZIZAM_LITELLM_API_KEY
       # Resolved relative to the gateway state dir (ADMIN_DB_PATH.parent, i.e.
       # data/), so this is a bare filename — NOT "data/litellm.config.yaml",
-      # which would double the prefix to data/data/ and diverge from the path
-      # start.sh's litellm watcher reads (data/litellm.config.yaml).
+      # which would double the prefix to data/data/. AZIZAM_LITELLM_CONFIG_PATH
+      # wins over it; start.sh asks gateway.provider_sidecar config-path.
       config_path: litellm.config.yaml
     lifecycle:
       type: external

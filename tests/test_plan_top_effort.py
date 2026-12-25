@@ -24,6 +24,9 @@ from tests.test_subscription_plan_usage import _client
     ('high', 'low', ['low', 'medium'], 'low', True),
     ('medium', 'low', ['xhigh', 'high'], 'high', True),
     ('high', 'low', ['xhigh', 'high'], 'high', False),
+    ('max', 'medium', ['low', 'medium', 'high', 'max'], 'medium', True),
+    ('max', 'xhigh', ['high', 'xhigh', 'max'], 'xhigh', True),
+    ('max', None, ['high', 'max'], 'max', False),
 ])
 def test_protocol_ceiling(protocol_id, surface, requested, ceiling, advertised, expected, lowered):
     protocol = REQUEST_PROTOCOLS[protocol_id]

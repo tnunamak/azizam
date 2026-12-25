@@ -43,7 +43,7 @@ def request_for(body, *, surface="responses", disconnected=None):
                     "headers": [], "query_string": b""}, receive)
 
 
-def paid_sender(paid_calls):
+def paid_sender(paid_calls, events=None):
     async def send_paid(execution, **kwargs):
         paid_calls.append(json.loads(execution.body))
         client = httpx.AsyncClient(transport=httpx.MockTransport(lambda req: httpx.Response(200)))
@@ -52,7 +52,7 @@ def paid_sender(paid_calls):
         if json.loads(execution.body).get("stream"):
             chunks = [event(id="paid-generation", choices=[{"index": 0, "delta": {"role": "assistant", "content": "paid"}, "finish_reason": None}]),
                       event(id="paid-generation", choices=[{"index": 0, "delta": {}, "finish_reason": "stop"}], usage=data["usage"]), b"data: [DONE]\n\n"]
-            response = httpx.Response(200, stream=EventStream(chunks), headers={"content-type": "text/event-stream"})
+            response = httpx.Response(200, stream=EventStream(chunks if events is None else events), headers={"content-type": "text/event-stream"})
         else:
             response = httpx.Response(200, json=data)
         return client, response

@@ -144,6 +144,20 @@ def test_a_run_the_engine_cannot_finish_fails_without_the_engines_words(tmp_path
         assert "private detail" not in json.dumps(body) and leftovers(tmp_path) == []
 
 
+@pytest.mark.parametrize("model", ["two-parts", "four-parts"])
+@pytest.mark.parametrize(("song", "state"), [(sum(LEVELS.values()), "ready"), (sum(LEVELS.values()) + 4000, "failed"), (0, "ready")],
+                         ids=["whole", "a part is missing", "silent song"])
+def test_parts_that_do_not_add_up_to_the_song_fail_the_run_when_the_model_says_they_must(tmp_path, model, song, state):
+    rows = [{"id": name, "upstream_id": "sep", "sample_rate": 44100, "parts": parts, "adds_up_db": 20}
+            for name, parts in (("two-parts", TWO), ("four-parts", FOUR))]
+    levels = None if song else dict.fromkeys(LEVELS, 0)
+    with FakeSeparator(levels) as engine, running(tmp_path, engine.url, models=rows) as client:
+        body = wait(client, submit(client, level_wav(song, 44100), model).json()["job"]["id"])
+        assert body["state"] == state, body
+        if state == "failed":
+            assert body["stems"] == [] and "do not add up" in body["error"]["message"] and leftovers(tmp_path) == []
+
+
 def test_parts_nobody_fetches_are_deleted_when_they_expire(tmp_path):
     with FakeSeparator() as engine, running(tmp_path, engine.url, limits={"keep_s": 1}) as client:
         job_id = submit(client, level_wav(500, 4410)).json()["job"]["id"]

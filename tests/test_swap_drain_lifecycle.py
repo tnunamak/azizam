@@ -91,9 +91,10 @@ async def _until(condition: Any) -> None:
     `_settle` yields a fixed number of times, which cannot cover work that hops
     through a worker thread (the outer hop's availability check): that work
     finishes on the thread's schedule, not the loop's. Poll the state the test
-    asserts on, inside the scenario's own 10 s deadline from `_run`."""
+    asserts on, inside the scenario's own 10 s deadline from `_run`. The pause is not zero: a loop that never sleeps
+    keeps the interpreter lock from the thread it waits for, which took a minute on a busy machine."""
     while not condition():
-        await asyncio.sleep(0)
+        await asyncio.sleep(0.001)
 
 
 # ---------------------------------------------------------------------------

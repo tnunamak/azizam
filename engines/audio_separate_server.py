@@ -23,10 +23,12 @@ Config file (JSON)::
       "limits": {"max_upload_mb": 64, "max_seconds": 900, "max_queued": 4, "max_part_mb": 200,
                  "max_kept": 4, "keep_s": 3600, "engine_timeout_s": 1500},
       "models": [{"id": "two-parts", "upstream_id": "<id in the engine's config>", "sample_rate": 44100,
-                  "parts": {"vocals": ["vocals"], "instruments": ["drums", "bass", "other"]}}]
+                  "parts": {"vocals": ["vocals"], "instruments": ["drums", "bass", "other"]}, "adds_up_db": 20}]
     }
 
-``parts`` maps each part the caller gets to the engine outputs that add up to it. ``free_memory`` is optional: its
+``parts`` maps each part the caller gets to the engine outputs that add up to it. ``adds_up_db`` is optional, for a
+model whose parts together are the whole song: what is left when the parts are taken from the song must be at least this
+many dB quieter than the song, or the run fails. ``free_memory`` is optional: its
 command prints the free memory in MiB, and a submit below ``min_mb`` is refused. Only ``port``, ``engine_url`` and
 ``models`` are required.
 """
@@ -71,6 +73,8 @@ ENGINE_DOWN = "The separation engine is not running. Start it and try again."
 SHORT_OF_MEMORY = "The separation engine is short of memory. Try again when other work has finished."
 ENGINE_FAILED = "The separation engine could not separate this file."
 ANSWER_TOO_BIG = "A separated part is larger than the size limit."
+PARTS_INCOMPLETE = "The parts do not add up to the song, so some of the sound was lost. Nothing was saved."
+SILENCE_DB = -60.0  # a song below this level has nothing to lose, and its rounding noise would look like a loss
 
 
 class Refusal(Exception):
@@ -103,7 +107,8 @@ def load_config(path: str | os.PathLike[str]) -> Config:
         if not parts or not all(NAME.fullmatch(name) and sources for name, sources in parts.items()):
             raise ValueError(f"model {row['id']!r}: every part needs a name of letters, digits, - or _ and a source")
         models[str(row["id"])] = {"upstream_id": str(row.get("upstream_id") or row["id"]),
-                                  "sample_rate": int(row["sample_rate"]), "parts": {k: list(v) for k, v in parts.items()}}
+                                  "sample_rate": int(row["sample_rate"]), "parts": {k: list(v) for k, v in parts.items()},
+                                  "adds_up_db": None if row.get("adds_up_db") is None else float(row["adds_up_db"])}
     if not models:
         raise ValueError("models must not be empty")
     work_dir = raw.get("work_dir")
@@ -217,6 +222,21 @@ def make_parts(config: Config, parts: dict[str, list[str]], outputs: dict[str, P
         made[name] = folder / f"part-{index}.flac"
         ffmpeg(config, *inputs, *mix, "-c:a", "flac", "-sample_fmt", "s16", str(made[name]))
     return made
+
+
+def check_parts_add_up(config: Config, song: Path, made: dict[str, Path], margin_db: float) -> None:
+    """Refuse parts that lost some of the song. An engine can answer without an error and still drop most of a voice."""
+    inputs = [arg for path in (song, *made.values()) for arg in ("-i", str(path))]
+    parts = "".join(f"[{index}:a]" for index in range(1, len(made) + 1))
+    graph = (f"[0:a]asplit[song][copy];[song]volumedetect@song[level];{parts}amix=inputs={len(made)}:normalize=0,"
+             "aeval=-val(0)|-val(1)[taken];[copy][taken]amix=inputs=2:normalize=0,volumedetect@rest[left]")
+    said = subprocess.run([config.ffmpeg, "-nostdin", "-hide_banner", "-nostats", *inputs, "-filter_complex", graph,
+                           "-map", "[level]", "-f", "null", "-", "-map", "[left]", "-f", "null", "-"],
+                          check=True, timeout=600, capture_output=True, text=True, errors="replace").stderr
+    level = {name: float(value) for name, value in re.findall(r"volumedetect@(\w+) @ .*?mean_volume: (\S+) dB", said)}
+    if level["song"] > SILENCE_DB and level["rest"] > level["song"] - margin_db:
+        print(f"parts do not add up: song {level['song']} dB, left over {level['rest']} dB", file=sys.stderr)
+        raise Refusal(502, "parts_incomplete", PARTS_INCOMPLETE)
 
 
 @dataclass
@@ -345,7 +365,10 @@ class Jobs:
             return {}
         outputs = decode_outputs(answer, job.folder, self.config.limits["max_part_mb"] * 1024 * 1024)
         answer.unlink()
-        return make_parts(self.config, job.model["parts"], outputs, job.folder)
+        made = make_parts(self.config, job.model["parts"], outputs, job.folder)
+        if job.model["adds_up_db"] is not None:
+            check_parts_add_up(self.config, job.folder / "input.wav", made, job.model["adds_up_db"])
+        return made
 
     def _sweep(self) -> None:
         keep = self.config.limits["keep_s"]

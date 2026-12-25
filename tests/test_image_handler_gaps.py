@@ -451,7 +451,7 @@ class ImageRouteCancellationGapTests(IsolatedAsyncioTestCase):
                 ), patch.object(
                     proxy.receipt_store, "record"
                 ) as record, patch.object(proxy.firehose_metrics, "record_event"):
-                    task = asyncio.create_task(route(SimpleNamespace()))
+                    task = asyncio.create_task(route(SimpleNamespace(json=AsyncMock(return_value={}))))
                     try:
                         await asyncio.wait_for(entered.wait(), timeout=10)
                         task.cancel()

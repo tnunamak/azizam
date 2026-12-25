@@ -19,6 +19,9 @@ it.each([
   ["credential.rename", "Renamed a key"],
   ["credential.self_rename", "Renamed a key"],
   ["app.update", "Updated an app"],
+  ["operator.receipt_retention.update", "Changed how long request records are kept"],
+  ["people.remove", "Removed a person"],
+  ["credential.replace", "Replaced a key"],
 ])("describes %s in plain words", (action, words) => {
   expect(auditDescription(entry(action))).toBe(words);
 });

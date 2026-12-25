@@ -33,7 +33,7 @@ const CANCELED = ["canceled", "cancelled"];
 /** A run that was handed over but has reported nothing yet has this progress. The video route calls it queued too. */
 const HANDED_OVER_PROGRESS = 5;
 
-function stateOf(job: LongJob): JobState {
+export function stateOf(job: LongJob): JobState {
   const status = job.status.toLowerCase();
   if (DONE.includes(status)) return "done";
   if (FAILED.includes(status)) return "failed";
