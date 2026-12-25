@@ -1141,10 +1141,10 @@ const EXAMPLE_SUFFIX: Record<string, string> = {
  */
 function missingMediaCopy(input: WorkflowInput | undefined): string {
   const family = input?.media_type?.split("/")[0];
-  if (family === "image") return "Add the picture first.";
-  if (family === "video") return "Add the video first.";
-  if (family === "audio") return "Add the audio first.";
-  return "Add the file first.";
+  if (family === "image") return "Add the missing picture first.";
+  if (family === "video") return "Add the missing video first.";
+  if (family === "audio") return "Add the missing audio first.";
+  return "Add the missing file first.";
 }
 
 function workflowFileSpecs(workflow: WorkflowOption): WorkflowExampleFile[] {

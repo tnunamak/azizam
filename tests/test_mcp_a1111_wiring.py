@@ -123,7 +123,8 @@ class ProxyWiringTests(unittest.TestCase):
         self.assertEqual(stored["media_type"], "image/png")
         self.assertEqual(proxy._mcp_read_asset(request, owner, stored["asset_id"]), png)
         self.assertEqual(proxy._mcp_read_asset(request, owner, stored["asset_id"], max_bytes=len(png)), png)
-        self.assertIsNone(proxy._mcp_read_asset(request, owner, stored["asset_id"], max_bytes=len(png) - 1))
+        # One byte over the limit tells the preview that the file is too large; the rest is not read.
+        self.assertEqual(proxy._mcp_read_asset(request, owner, stored["asset_id"], max_bytes=len(png) - 2), png[:-1])
         self.assertIsNone(proxy._mcp_read_asset(request, other, stored["asset_id"]))
         self.assertIsNone(proxy._mcp_read_asset(request, other, stored["asset_id"], max_bytes=len(png)))
         self.assertIsNone(proxy._mcp_read_asset(request, owner, "img_" + "0" * 64))

@@ -249,7 +249,7 @@ def test_forget_payload_byte_cap_refuses_without_disk_fallback(stores, monkeypat
     response = proxy._ephemeral_media_payload_busy_response()
     assert response.status_code == 503
     assert json.loads(response.body)["error"]["code"] == "media_payload_capacity"
-    assert "busy" in json.loads(response.body)["error"]["message"].lower()
+    assert "too many jobs" in json.loads(response.body)["error"]["message"].lower()
 
 
 def test_old_active_ephemeral_payload_keeps_its_capacity(stores, monkeypatch):

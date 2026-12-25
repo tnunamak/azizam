@@ -915,7 +915,7 @@ test("the phone task picker lists every task and switches the form", async () =>
     "Transcribe a recording",
     "Choose an option",
     "Turn text into numbers",
-    "Workflow",
+    "Videos and more",
   ]);
   fireEvent.change(picker, { target: { value: "decide" } });
   expect(screen.getByRole("tab", { name: "Choose an option" })).toHaveAttribute("aria-selected", "true");

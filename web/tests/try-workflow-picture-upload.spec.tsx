@@ -276,11 +276,11 @@ describe("a workflow with repeated image[] parts", () => {
     expect(form.get("prompt")).toBe("Combine both pictures");
   });
 
-  it("asks to Choose every picture when the second picture is missing and sends nothing", async () => {
+  it("asks for the missing picture when the second picture is missing and sends nothing", async () => {
     await open();
     await upload(/Main picture/);
     await userEvent.click(screen.getByRole("button", { name: /^Run/ }));
-    expect(await screen.findByText("Choose every picture this workflow needs first.")).toBeVisible();
+    expect(await screen.findByText("Add the missing picture first.")).toBeVisible();
     expect(within(screen.getByRole("group", { name: /Second picture/ })).getByRole("alert"))
       .toHaveTextContent("Choose a picture first");
     expect(posts()).toHaveLength(0);
@@ -429,7 +429,7 @@ describe("a workflow with repeated image[] parts", () => {
       target: { value: "New model needs a fresh picture" },
     });
     await userEvent.click(screen.getByRole("button", { name: /^Run/ }));
-    expect(await screen.findByText("Choose every picture this workflow needs first.")).toBeVisible();
+    expect(await screen.findByText("Add the missing picture first.")).toBeVisible();
     expect(posts()).toHaveLength(0);
   });
 });

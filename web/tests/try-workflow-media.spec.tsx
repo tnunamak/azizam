@@ -258,8 +258,8 @@ describe("an image-to-video workflow on Try", () => {
   it("names the selected tab once, with no matching heading above the form", async () => {
     await openWorkflow();
     // The phone task picker (an <option>) is hidden by CSS above 640 px.
-    expect(screen.getAllByText("Workflow", { ignore: "option" })).toHaveLength(1);
-    expect(screen.queryByRole("heading", { name: "Workflow" })).toBeNull();
+    expect(screen.getAllByText("Videos and more", { ignore: "option" })).toHaveLength(1);
+    expect(screen.queryByRole("heading", { name: "Videos and more" })).toBeNull();
   });
 
   it("says what is missing on the field and sends nothing", async () => {
@@ -448,7 +448,7 @@ describe("a workflow catalog that failed to load", () => {
     );
     const user = userEvent.setup();
     renderTry();
-    await user.click(screen.getByRole("tab", { name: "Workflow" }));
+    await user.click(screen.getByRole("tab", { name: "Videos and more" }));
     expect(
       await screen.findByRole("button", { name: /^Try again/ }),
     ).toBeVisible();
