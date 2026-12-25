@@ -30359,7 +30359,7 @@ def _graph_runner_host() -> node_graph_runner.GraphHost:
         adapter=adapter, connection=connection, limits=lambda: result_bundle.limits_from_config(runtime().config),
         control_timeout=lambda: HEALTH_CHECK_TIMEOUT,
         headers=lambda ctx: configured_downstream_headers(ctx.caller, ctx.pin.envelope.service_id) if ctx.caller is not None else {},
-        batching=_graph_runner_batching, stages=_RESULT_STAGES, level=_level_result_audio, variant=lambda ctx: _graph_variant(ctx), say=lambda text: print(f"[proxy] {text}", flush=True),
+        batching=_graph_runner_batching, stages=_RESULT_STAGES, level=lambda files, levels: _level_result_audio(files, levels), variant=lambda ctx: _graph_variant(ctx), say=lambda text: print(f"[proxy] {text}", flush=True),
         sources=run_sources, submitted=submitted, observed=observed,
         stage_media=lambda ctx, adapter_, connect: _WORKFLOW_RUN_PORT._stage_media(ctx, adapter_, connect),
         wire_id=lambda job_id: _job_wire_id(job_id))
