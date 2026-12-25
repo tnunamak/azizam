@@ -57,6 +57,8 @@ SessionProvider = Callable[[Request], AdminSession | None]
 MutationValidator = Callable[[Request, AdminSession], JSONResponse | None]
 # (request, person id, asset id) -> the person's Library item, or None.
 OwnedAssetFinder = Callable[[Request, str, str], Mapping[str, Any] | None]
+# (a job's workflow) -> how many seconds its making usually takes, or None when nobody knows.
+TypicalSeconds = Callable[[Any], int | None]
 
 
 class MakeCanceled(Exception):
@@ -178,6 +180,7 @@ def add_make_routes(
     receipts_path: PathProvider,
     runtime: MakeRuntime | None,
     asset_path_resolver: output_availability.AssetPathResolver | None = None,
+    typical_seconds: TypicalSeconds | None = None,
 ) -> None:
     """Add the make routes to the person API router (prefix ``/me/api``)."""
 
@@ -237,7 +240,7 @@ def add_make_routes(
             jobs = [] if app is None else media_jobs.recent(
                 limit, app_ids=[str(app["id"])], status=status, path=_resolve(media_jobs_path),
             )
-            return _json({"jobs": [_client_view(job, asset_path_resolver=asset_path_resolver) for job in jobs]})
+            return _json({"jobs": [_client_view(job, asset_path_resolver=asset_path_resolver, typical_seconds=typical_seconds) for job in jobs]})
         except PublicFailure as exc:
             return _error(exc)
 
@@ -251,7 +254,7 @@ def add_make_routes(
             jobs_path = _resolve(media_jobs_path)
             return _json({"job": _client_view(_own_make_job(job_id, str(user["id"]),
                                                             admin_path=admin_path, jobs_path=jobs_path),
-                                              asset_path_resolver=asset_path_resolver)})
+                                              asset_path_resolver=asset_path_resolver, typical_seconds=typical_seconds)})
         except PublicFailure as exc:
             return _error(exc)
 
@@ -707,7 +710,8 @@ def _client_job(job_id: str, jobs_path: Path) -> dict[str, Any]:
 
 
 def _client_view(job: Mapping[str, Any], *,
-                 asset_path_resolver: output_availability.AssetPathResolver | None = None) -> dict[str, Any]:
+                 asset_path_resolver: output_availability.AssetPathResolver | None = None,
+                 typical_seconds: TypicalSeconds | None = None) -> dict[str, Any]:
     """The client's view of a job. A running job whose cancel has not settled
     shows ``cancel_requested``: its work may still be running, but it will
     publish nothing."""
@@ -715,6 +719,9 @@ def _client_view(job: Mapping[str, Any], *,
     if (job.get("status") == media_jobs.STATUS_RUNNING
             and (job.get("metadata") or {}).get("cancel_requested_at")):
         view["status"] = CANCEL_REQUESTED
+    typical = typical_seconds(job.get("workflow")) if typical_seconds is not None else None
+    if typical is not None:
+        view["typical_seconds"] = typical
     return output_availability.project(view, asset_path_resolver)
 
 

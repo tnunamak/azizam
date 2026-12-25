@@ -74,3 +74,8 @@ def override_retry_after_s(override: Mapping[str, Any] | None) -> int:
 def public_sentence(mark: Mapping[str, Any] | None) -> str | None:
     """The sentence of an availability mark that is meant for everyone, or None."""
     return str(mark["reason"]) if mark and mark.get("public") is True and mark.get("reason") else None
+
+
+def public_end(mark: Mapping[str, Any] | None) -> str | None:
+    """The planned end of an availability mark that is meant for everyone (ISO 8601, UTC), or None when none is known."""
+    return str(mark["resumes_at"]) if mark and mark.get("public") is True and mark.get("resumes_at") else None

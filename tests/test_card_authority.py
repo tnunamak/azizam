@@ -228,7 +228,7 @@ def one_round(ctx, adapter, *, batching=None):
 
 def round_context(job_id: str):
     return SimpleNamespace(job_id=job_id, inputs={}, generated={}, record_result_metadata=lambda _value: None,
-                           record_progress=lambda _value: None)
+                           record_progress=lambda _value: None, record_waiting=lambda _ahead=None: None, record_making=lambda _since=None: None)
 
 
 GRAPH_ADAPTER = SimpleNamespace(label="Engine", compile=lambda *_args, **_kwargs: ({}, {}))

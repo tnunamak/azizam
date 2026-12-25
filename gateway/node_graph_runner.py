@@ -551,7 +551,7 @@ class NodeGraphRunner:
                 adapter, session, payload, headers, graph=graph, label=label, max_wait_s=runtime.wait_s,
                 control_timeout=host.control_timeout(), resume_prompt_id=resume, cancel_connection=lambda: runtime.connection_for(op),
                 is_disconnected=cancelled, binding=binding, contract_outputs=outputs, limits=limits, cadence=poll, say=host.say,
-                on_progress=ctx.record_progress if job_metadata().get(ENGINE_PROGRESS_FLAG) else (lambda _percent: None),
+                on_running=ctx.record_making, on_waiting=ctx.record_waiting,
                 on_submitted=lambda prompt_id: keep_prompt(prompt_id), on_completed=completed,
                 observe=lambda status: host.observed(ctx, status, graph))
             succeeded = True

@@ -114,8 +114,9 @@ CASES: dict[str, tuple] = {
     "remix_missing_source": ((), POST, "/v1/videos/video_nosuch/remix", {"json_body": {"prompt": "x"}}),
     "edit_missing_source": ((), POST, "/v1/videos/edits", {"json_body": {"prompt": "x", "video": {"id": "video_nosuch"}}}),
 }
-# create_engine_unavailable needs a rig whose engine is down; it has its own test below.
-OWN_TEST = {"create_engine_unavailable"}
+# create_engine_unavailable needs a rig whose engine is down; it has its own test below. The content of a failed or cancelled
+# video names the job's reason: test_video_job_views.py compares both answers whole.
+OWN_TEST = {"create_engine_unavailable", "content_failed", "content_canceled"}
 
 
 def fill(value, vid):

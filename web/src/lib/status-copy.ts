@@ -1,4 +1,5 @@
 /** Product wording for state and reason codes returned by gateway APIs. */
+import { formatResetTime } from "./format";
 import { capabilityLabelFor } from "./terms";
 
 export type AvailabilityReasonCode =
@@ -51,11 +52,23 @@ export const stateReason: Readonly<Record<string, string>> = {
   required_file_missing: "This model is missing a file it needs. Ask the owner to install it.",
 };
 
+/** What a pause says when its end is known: `{end}` is the time, in the reader's own time zone. */
+const pausedUntil: Readonly<Record<string, string>> = {
+  unavailable_held: "Out of use until about {end}.",
+  service_maintenance: "This model is down for maintenance until about {end}.",
+};
+
+/** `resumesAt` is the planned end of a pause (`resumes_at`, ISO 8601). An end that has passed promises nothing. */
 export function availabilityReason(
   state: string,
   reasonCode?: AvailabilityReasonCode,
+  resumesAt?: string | null,
 ): string | undefined {
   const code = reasonCode || state;
+  const end = resumesAt ? Date.parse(resumesAt) : NaN;
+  if (end > Date.now() && pausedUntil[code]) {
+    return pausedUntil[code].replace("{end}", formatResetTime(end / 1000, Date.now()));
+  }
   const copy = stateReason[code] ?? stateReason[state] ?? "";
   return copy || undefined;
 }

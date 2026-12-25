@@ -2,17 +2,20 @@
 
 An owner may stop the chat engine on purpose, for hours, to give the graphics card to another job. A caller that gets
 the same "try again in 10 seconds" all that time keeps asking all that time. What is known here is what this process
-saw: the first time the engine did not answer. It may have stopped earlier, so the sentence says "since at least".
+saw: the first time the engine did not answer. It may have stopped earlier (after a restart of the gateway in the middle of
+a pause, much earlier), so the sentence says "since at least". When it comes back is not known, and the sentence says so.
 """
 from __future__ import annotations
 
 import time
 from typing import Any, Mapping, NamedTuple
 
-from gateway import gateway_messages
+from gateway import gateway_messages, pause_words
 
 #: The first wait a caller is asked for, and the longest one. In between it is half the time the engine has been off.
 FIRST_WAIT_SECONDS, LONGEST_WAIT_SECONDS = 30, 900
+#: The longest wait while the end is known and further away than this.
+LONGEST_PLANNED_WAIT_SECONDS = 3600
 
 _since: dict[str, float] = {}
 _seen: set[str] = set()  # engines that answered since this process started
@@ -49,19 +52,15 @@ def off_in_reply(error: Any, status: int) -> Off | None:
     return _off_since(since) if type(since) is int and 0 < since <= time.time() else None
 
 
-def clock(since: float) -> str:
-    """The time of day as a person says it, with the date when it was not today."""
-    at, today = time.localtime(since), time.localtime(time.time())
-    words = time.strftime("%-I:%M %p", at)
-    return words if at[:3] == today[:3] else f"{time.strftime('%B %-d', at)}, {words}"
-
-
-def wait_s(since: float) -> int:
-    """How long a caller is asked to wait: half the time the engine has been off, between the first and longest wait."""
-    return int(min(LONGEST_WAIT_SECONDS, max(FIRST_WAIT_SECONDS, (time.time() - since) / 2)))
+def wait_s(since: float, ends_at: float | None = None) -> int:
+    """How long a caller is asked to wait. With a planned end that is still ahead: until then, but not longer than
+    ``LONGEST_PLANNED_WAIT_SECONDS``, because the owner may end it sooner. Else half the time the engine has been off,
+    between the first and the longest wait."""
+    now = time.time()
+    if ends_at is not None and ends_at > now:
+        return int(min(LONGEST_PLANNED_WAIT_SECONDS, max(FIRST_WAIT_SECONDS, ends_at - now)))
+    return int(min(LONGEST_WAIT_SECONDS, max(FIRST_WAIT_SECONDS, (now - since) / 2)))
 
 
 def _off_since(since: float) -> Off:
-    wait = wait_s(since)
-    words = f"{wait} seconds" if wait < 90 else f"{round(wait / 60)} minutes"
-    return Off(gateway_messages.GATEWAY_MESSAGES["chat_engine_off"].format(since=clock(since), wait=words), wait, int(since))
+    return Off(gateway_messages.GATEWAY_MESSAGES["chat_engine_off"].format(since=pause_words.clock(since)), wait_s(since), int(since))

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import contextvars
 import json
+import re
 from dataclasses import dataclass
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from typing import Any
@@ -14,7 +15,7 @@ from starlette.formparsers import MultiPartException, MultiPartParser
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from gateway import client_errors
+from gateway import client_errors, gateway_messages
 from gateway.workflow_closed import closed_reason
 from gateway.workflow_identity import declared_variant
 from gateway.workflow_kernel import selector_matches
@@ -91,7 +92,7 @@ def note(name: str, *, rejected: str | None = None, ignored: str | None = None) 
         notes.append((name, "rejected" if rejected else "ignored" if ignored else "accepted", rejected or ignored))
 
 
-def error_response(status: int, message: str, *, kind: str = "invalid_request_error", code: str | None = None,
+def error_response(status: int, message: str, /, *, kind: str = "invalid_request_error", code: str | None = None,
                    headers: Mapping[str, str] | None = None, null_code: bool = False, **extra: Any) -> Response:
     """The OpenAI-shaped error body: ``{"error": {"message", "type", "code"?}}``."""
     body: dict[str, Any] = {"message": message}
@@ -105,12 +106,38 @@ def error_response(status: int, message: str, *, kind: str = "invalid_request_er
     return JSONResponse({"error": body}, status_code=status, headers=dict(headers or {}))
 
 
+_EXCEPTION_NAMED = re.compile(r"media job executor error: \w+", re.IGNORECASE)     # an older job's stored failure text
+
+
+def ended_message(thing: str, status: str, reason: str | None) -> str:
+    """The sentence for content that will never come: the job behind it failed, or was cancelled. ``reason`` is the
+    public sentence the job itself carries."""
+    messages = gateway_messages.GATEWAY_MESSAGES
+    if status == "canceled":
+        return messages["result_canceled"].format(thing=thing)
+    said = str(reason or "").strip().rstrip(".")
+    if not said or _EXCEPTION_NAMED.search(said):
+        said = messages["result_no_reason"]
+    return messages["result_failed"].format(thing=thing, reason=said)
+
+
+def ended_response(thing: str, code_prefix: str, status: str, reason: str | None, /, **extra: Any) -> Response:
+    """The content of a job that failed or was cancelled: a final 409 ``<prefix>_failed`` or ``<prefix>_canceled``.
+
+    Not a 404 with ``not_ready``: a program that waits for the file must stop. Client SDKs repeat a 409 by themselves
+    unless the answer says not to, so it says so, and it names no time to come back."""
+    return error_response(409, ended_message(thing, status, reason), code=f"{code_prefix}_{status}",
+                          headers={"x-should-retry": "false"}, **extra)
+
+
 def refused_response(refused: RunRefused, words: Mapping[str, str] | None = None) -> Response:
     """A ``RunRefused`` in the OpenAI error vocabulary: the status and code of the refusal, the problems by path,
     ``Retry-After`` when the core says when to come back."""
     extra: dict[str, Any] = {}
     if refused.problems:
         extra["problems"] = [problem.as_dict() for problem in refused.problems]
+    if refused.resumes_at is not None:
+        extra["resumes_at"] = refused.resumes_at
     wait_s = words.get("retry_after_s") if words and refused.retry_after_s is None else refused.retry_after_s
     seconds = client_errors.retry_after(str(wait_s))  # None when neither the core nor the row names a time
     headers = {"Retry-After": seconds} if seconds else None

@@ -215,7 +215,8 @@ def _document():
 def test_shipped_tables_pass_the_reader_and_are_immutable():
     tables = gateway_messages.load_gateway_message_tables(CATALOG)
     assert set(tables) == {"removed_auth_settings", "removed_auth_env", "access_errors", "protocol_failures",
-                           "client_reasons", "client_status_reasons", "client_code_reasons", "public_failures"}
+                           "client_reasons", "client_status_reasons", "client_code_reasons", "public_failures",
+                           "kind_words", "kind_verbs"}
     with pytest.raises(TypeError):
         tables["access_errors"]["key_required"] = "replacement"
 

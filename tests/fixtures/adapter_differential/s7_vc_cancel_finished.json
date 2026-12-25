@@ -68,10 +68,10 @@
       "response": {
         "body": {
           "kind": "json",
-          "text": "{\"id\":\"video_<job:1>\",\"object\":\"video\",\"azizam_object\":\"video.generation\",\"status\":\"completed\",\"azizam_status\":\"succeeded\",\"progress\":100,\"created_at\":\"<time>\",\"completed_at\":\"<time>\",\"expires_at\":\"<time>\",\"prompt\":null,\"remixed_from_video_id\":null,\"error\":null,\"updated_at\":\"<time>\",\"model\":\"ltx-2.5-t2v\",\"size\":\"960x512\",\"seconds\":\"5\",\"actual_seconds\":5.0417,\"azizam_resolved_model\":\"video-ltx-2.5-t2v\"}"
+          "text": "{\"id\":\"video_<job:1>\",\"object\":\"video\",\"azizam_object\":\"video.generation\",\"status\":\"completed\",\"azizam_status\":\"succeeded\",\"progress\":100,\"created_at\":\"<time>\",\"completed_at\":\"<time>\",\"expires_at\":\"<time>\",\"prompt\":null,\"remixed_from_video_id\":null,\"error\":null,\"updated_at\":\"<time>\",\"model\":\"ltx-2.5-t2v\",\"size\":\"960x512\",\"seconds\":\"5\",\"actual_seconds\":5.0417,\"azizam_resolved_model\":\"video-ltx-2.5-t2v\",\"typical_seconds\":49}"
         },
         "headers": {
-          "content-length": "<405 after normalisation>",
+          "content-length": "<426 after normalisation>",
           "content-type": "application/json"
         },
         "status": 200
@@ -91,10 +91,10 @@
       "response": {
         "body": {
           "kind": "json",
-          "text": "{\"id\":\"video_<job:1>\",\"object\":\"video\",\"azizam_object\":\"video.generation\",\"status\":\"completed\",\"azizam_status\":\"succeeded\",\"progress\":100,\"created_at\":\"<time>\",\"completed_at\":\"<time>\",\"expires_at\":\"<time>\",\"prompt\":null,\"remixed_from_video_id\":null,\"error\":null,\"updated_at\":\"<time>\",\"model\":\"ltx-2.5-t2v\",\"size\":\"960x512\",\"seconds\":\"5\",\"actual_seconds\":5.0417,\"azizam_resolved_model\":\"video-ltx-2.5-t2v\"}"
+          "text": "{\"id\":\"video_<job:1>\",\"object\":\"video\",\"azizam_object\":\"video.generation\",\"status\":\"completed\",\"azizam_status\":\"succeeded\",\"progress\":100,\"created_at\":\"<time>\",\"completed_at\":\"<time>\",\"expires_at\":\"<time>\",\"prompt\":null,\"remixed_from_video_id\":null,\"error\":null,\"updated_at\":\"<time>\",\"model\":\"ltx-2.5-t2v\",\"size\":\"960x512\",\"seconds\":\"5\",\"actual_seconds\":5.0417,\"azizam_resolved_model\":\"video-ltx-2.5-t2v\",\"typical_seconds\":49}"
         },
         "headers": {
-          "content-length": "<405 after normalisation>",
+          "content-length": "<426 after normalisation>",
           "content-type": "application/json"
         },
         "status": 200

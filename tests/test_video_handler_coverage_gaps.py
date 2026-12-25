@@ -66,24 +66,28 @@ def row(worker):
 
 
 def test_poll_aliases_are_monotonic_capped_and_complete_once(worker, monkeypatch):
+    # The number in the status answer may be a fixed mark (25 here), so only the engine's live percent is kept.
     replies = iter([
-        {"status": "in_progress", "progress": 70},
-        {"status": "queued", "progress": 10},
-        {"status": "running", "progress": 999},
-        {"status": "completed", "progress": 100},
+        ({"status": "in_progress", "progress": 25}, 5),
+        ({"status": "in_progress", "progress": 70}, 70),
+        ({"status": "queued", "progress": 10}, 10),
+        ({"status": "running", "progress": 999}, 99),
+        ({"status": "completed", "progress": 100}, 99),
     ])
     observed = []
     async def poll(video_id, auth):
         assert video_id == "video_p"
         observed.append(row(worker)["progress"])
-        return response(next(replies))
+        reply, percent = next(replies)
+        proxy._video_progress["p"] = {"status": "running", "percent": percent, "updated_at": 1}
+        return response(reply)
     content = AsyncMock(return_value=Response(
         b"fixture video", media_type="video/webm",
         headers={"Content-Disposition": 'inline; filename="render.webm"'}))
     monkeypatch.setattr(proxy, "proxy_graph_video_status", poll)
     monkeypatch.setattr(proxy, "proxy_graph_video_content", content)
     asyncio.run(proxy._run_video_media_job(worker.job.job_id))
-    assert observed == [0, 70, 70, 95]
+    assert observed == [0, 0, 70, 70, 95]
     final = row(worker)
     assert final["status"] == "succeeded"
     assert final["progress"] == 100

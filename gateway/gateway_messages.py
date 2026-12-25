@@ -18,11 +18,13 @@ _MESSAGE_FIELDS = frozenset({
     "routing_namespace_description",
     "long_video_not_supported", "video_extend_not_supported", "surface_existing_clients", "surface_new_setup",
     "current_loaded_model_description", "current_loaded_fast_model_description",
-    "transition_unsupported", "engine_transitioning", "chat_engine_off", "engine_kept_off", "audio_translation_unsupported",
+    "transition_unsupported", "engine_transitioning", "chat_engine_off", "audio_translation_unsupported",
+    "paused_until", "paused_no_end", "paused_past_end", "paused_still_work", "paused_unknown_kind",
     "video_extend_shots_unsupported", "video_extend_not_configured", "voice_design_not_configured",
     "measurement_backend_unavailable", "mcp_reconnect_required", "definition_unavailable",
     "asset_delete_not_found_description", "protocol_failure_default", "protocol_upstream_refused",
     "stt_chunking_defaults_note", "stt_chunking_all_saved_note",
+    "result_failed", "result_canceled", "result_no_reason", "source_video_failed", "source_video_canceled",
 })
 # Placeholders each of these flat templates takes (the rest are plain text, or checked by the explicit calls below).
 _FLAT_SLOTS: Mapping[str, frozenset[str]] = {
@@ -32,10 +34,16 @@ _FLAT_SLOTS: Mapping[str, frozenset[str]] = {
         "video_extend_shots_unsupported", "video_extend_not_configured", "voice_design_not_configured",
         "measurement_backend_unavailable", "mcp_reconnect_required", "definition_unavailable",
         "protocol_failure_default", "protocol_upstream_refused",
-        "stt_chunking_defaults_note", "stt_chunking_all_saved_note")},
+        "stt_chunking_defaults_note", "stt_chunking_all_saved_note",
+        "result_no_reason", "source_video_failed", "source_video_canceled", "paused_unknown_kind")},
     "asset_delete_not_found_description": frozenset({"error_code"}),
-    "chat_engine_off": frozenset({"since", "wait"}),
-    "engine_kept_off": frozenset({"since", "reason"}),
+    "chat_engine_off": frozenset({"since"}),
+    "paused_until": frozenset({"kinds", "be", "end", "reason"}),
+    "paused_no_end": frozenset({"kinds", "have", "since", "reason"}),
+    "paused_past_end": frozenset({"kinds", "have", "since", "reason", "end"}),
+    "paused_still_work": frozenset({"kinds", "work"}),
+    "result_failed": frozenset({"thing", "reason"}),
+    "result_canceled": frozenset({"thing"}),
 }
 _TABLES_KEY = "tables"
 
@@ -119,6 +127,9 @@ _TABLES: Mapping[str, _Table] = {
     "client_status_reasons": _Table(int, frozenset({400}), False),
     "client_code_reasons": _Table(str, frozenset({"model_not_found", "server_error"}), False),
     "public_failures": _Table(str, frozenset({"unknown"}), False, failure=True),
+    # What people call a kind of work in a sentence, in the order they are named, and the verb each word takes.
+    "kind_words": _Table(str, frozenset({"chat"}), False),
+    "kind_verbs": _Table(str, frozenset({"chat"}), False),
 }
 # The values a failure sentence may name, and the format a number may take (``{max_chars:,}``).
 _FAILURE_SLOTS = frozenset({"maximum", "minimum", "max_chars", "max_images", "input", "model"})

@@ -384,6 +384,14 @@ def evaluate(access: EffectiveAccess, request: PolicyRequest) -> PolicyDecision:
     return _decision(access, ALLOWED, ["allowed by your access plan"], rule=_allowing_rule(plan, request, side))
 
 
+def grants_every_item(access: EffectiveAccess, capability: str) -> bool:
+    """Whether both plans allow every model and workflow of ``capability``. A plan that lists single items answers False:
+    whether one of those is up is not known from the plan."""
+    return access.complete and all(
+        (grant := plan.effective_can_use.get(capability)) is not None and grant.all_items
+        for plan in (access.person_plan, access.app_plan) if plan is not None)
+
+
 def cannot_start_model(access: EffectiveAccess, item: str) -> PolicyDecision:
     """The ``load`` effect was refused: a plan may not start models."""
     return _decision(access, DENIED, [

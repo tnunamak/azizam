@@ -13,7 +13,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from gateway import video_inputs
+from gateway import gateway_messages, video_inputs
 from gateway.frontend_shapes.video_views import WIRE_STATUS
 
 
@@ -49,11 +49,13 @@ def probe_asset(body: bytes) -> Mapping[str, Any]:
 async def resolve_source(job_id: str, wire_id: str, caller: Any, jobs: Any, *,
                          probe: Callable[[bytes], Mapping[str, Any]] = probe_asset) -> VideoSource | SourceRefused:
     """The source a finished job holds, refused as the old source loader refused it: unknown or not the caller's, 404
-    ``video_id not found``; not finished, 400 ``Source video is not completed (status=<word>)`` with code ``video_not_ready``;
-    a finished job with no stored clip, 404. The shape names the request field each one is about."""
+    ``video_id not found``; still waiting or running, 400 ``Source video is not completed (status=<word>)`` with code
+    ``video_not_ready``; failed or cancelled, 400 ``video_failed`` or ``video_canceled``; a finished job with no stored clip, 404. The shape names the request field each one is about."""
     view = await asyncio.to_thread(jobs.get, job_id, caller)
     if view is None:
         return SourceRefused(404, "video_id not found")
+    if view.status in ("failed", "canceled"):
+        return SourceRefused(400, gateway_messages.GATEWAY_MESSAGES[f"source_video_{view.status}"], code=f"video_{view.status}")
     if view.status != "succeeded":
         return SourceRefused(400, f"Source video is not completed (status={WIRE_STATUS.get(view.status, 'queued')})",
                              code="video_not_ready")

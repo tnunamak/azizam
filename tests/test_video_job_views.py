@@ -91,11 +91,49 @@ def test_delete_answers_the_deleted_object_and_a_stuck_cancel_is_409(shape):
     assert shape.unknown_id().status_code == 404
 
 
-@pytest.mark.parametrize(("status", "word"), [("queued", "queued"), ("running", "in_progress"), ("failed", "failed")])
-def test_content_of_an_unfinished_job_is_404_not_ready_with_the_status_word(shape, status, word):
-    answer = shape.render_bytes(view(status=status, progress=60 if status == "running" else 0), None, None)
+@pytest.mark.parametrize(("status", "word"), [("queued", "queued"), ("running", "in_progress")])
+def test_content_of_an_unfinished_job_is_404_not_ready_with_the_status_word_and_a_time_to_ask_again(shape, status, word):
+    answer = shape.render_bytes(view(status=status, progress=60 if status == "running" else 0), None, None, retry_after_s=42)
     assert answer.status_code == 404 and body(answer)["error"]["code"] == "video_not_ready"
     assert f"status={word}" in body(answer)["error"]["message"]
+    assert answer.headers["Retry-After"] == "42"
+
+
+def test_content_of_a_failed_job_is_a_final_409_with_the_jobs_own_reason(shape):
+    failed = view(status="failed", failure=RunFailure(code="oom", category="upstream", message="The graphics card ran out of memory."))
+    answer = shape.render_bytes(failed, None, None, retry_after_s=42)
+    assert answer.status_code == 409
+    assert body(answer)["error"] == {
+        "message": "This video failed: The graphics card ran out of memory. Send the request again to make a new one.",
+        "type": "invalid_request_error", "code": "video_failed"}
+    assert "Retry-After" not in answer.headers and answer.headers["x-should-retry"] == "false"
+
+
+def test_content_of_a_cancelled_job_is_a_final_409(shape):
+    answer = shape.render_bytes(view(status="canceled"), None, None)
+    assert answer.status_code == 409 and answer.headers["x-should-retry"] == "false"
+    assert (body(answer)["error"]["code"], body(answer)["error"]["message"]) == ("video_canceled", "This video was cancelled.")
+
+
+@pytest.mark.parametrize("failure", [None, RunFailure(code="internal_error", category="internal",
+                                                      message="Video media job executor error: ValueError")])
+def test_a_failure_with_no_public_sentence_names_no_exception(shape, failure):
+    said = body(shape.render_bytes(view(status="failed", failure=failure), None, None))["error"]["message"]
+    assert said == "This video failed: it stopped unexpectedly. Send the request again to make a new one."
+
+
+def test_the_address_of_the_engine_is_not_in_the_reason(shape):
+    failed = view(status="failed", failure=RunFailure(code="engine_unavailable", category="upstream",
+                                                      message="Engine unavailable at http://engine.test:1"))
+    assert "engine.test" not in body(shape.render_bytes(failed, None, None))["error"]["message"]
+
+
+@pytest.mark.parametrize("code", ["no_result", "result_refused"])
+def test_a_job_with_no_result_or_a_refused_result_keeps_its_old_answer(shape, code):
+    from gateway.workflow_runtime_types import RESULT_REFUSED_MESSAGE
+    message = RESULT_REFUSED_MESSAGE if code == "result_refused" else "no file"
+    answer = shape.render_bytes(view(status="failed", failure=RunFailure(code=code, category="upstream", message=message)), None, None)
+    assert answer.status_code == 502 and body(answer)["error"]["message"] == message
 
 
 def test_content_of_a_finished_job_is_its_one_file(shape, monkeypatch):
@@ -158,6 +196,14 @@ def test_status_shows_the_facts_the_request_kept_and_the_prompt_for_the_maker(sh
 def test_status_progress_is_the_views_while_running_and_100_when_done(shape):
     assert body(shape.render_status(view(status="running", progress=42)))["progress"] == 42
     assert body(shape.render_status(view(status="succeeded", progress=7)))["progress"] == 100
+
+
+def test_a_job_the_engine_has_not_begun_is_queued_and_the_time_facts_are_told(shape):
+    waiting = body(shape.render_status(view(status="running", times={"phase": "waiting", "queue_position": 1, "typical_seconds": 90})))
+    assert (waiting["status"], waiting["progress"]) == ("queued", 0)
+    assert (waiting["phase"], waiting["queue_position"], waiting["typical_seconds"]) == ("waiting", 1, 90)
+    making = body(shape.render_status(view(status="running", times={"phase": "making", "making_started_at": 100, "elapsed_seconds": 7})))
+    assert (making["status"], making["progress"], making["elapsed_seconds"]) == ("in_progress", 0, 7)
 
 
 def test_a_listing_renders_ready_bodies_beside_views_in_the_given_order(shape):

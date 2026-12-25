@@ -72,7 +72,7 @@
     {
       "path": "gateway/workflow_run.py",
       "function": "_run",
-      "source_sha256": "7674ea064af9e52e07ce7ccc10fbbd81e65122106c6c38f28c3ce2c2ad010bc1",
+      "source_sha256": "420696d3b6d32aac2fa0d6eab13da2d357fbc560163b4afe6f67b281c3244689",
       "call": "append_event",
       "event": "'attempt'",
       "access": "content:job:read"
@@ -80,7 +80,7 @@
     {
       "path": "proxy.py",
       "function": "_run_image_media_job",
-      "source_sha256": "70ed22da8167b6bf6a20473106b347df1dee51626296203f8746d2c5e4c4bfc0",
+      "source_sha256": "d817c727fc812ef47616fd139e9dd1352007bffafa6131146082f0b3667dbc17",
       "call": "append_event",
       "event": "'attempt'",
       "access": "content:job:read"
@@ -88,7 +88,7 @@
     {
       "path": "proxy.py",
       "function": "_run_audio_media_job",
-      "source_sha256": "1e05170dddaab9d1aebf2ef890c62fba6d18d5f375c8dd115df5df38a4ea669f",
+      "source_sha256": "555055546c3b4a8dc2dc31238b441de05235f261227091a58dec10f2156c7090",
       "call": "append_event",
       "event": "'completed'",
       "access": "content:job:read"
@@ -96,7 +96,7 @@
     {
       "path": "proxy.py",
       "function": "_run_video_media_job",
-      "source_sha256": "dde3046d7f7b7edb3a7f75b14b99227d2c6c4f58b8b8999694cccc6a11b7a82c",
+      "source_sha256": "c6ceb856336e06eecf1546d124ef60cab29e00ae6fa4345ba003c86cdf929b4e",
       "call": "append_event",
       "event": "'completed'",
       "access": "content:job:read"
@@ -136,7 +136,7 @@
     {
       "path": "proxy.py",
       "function": "_run_video_media_job",
-      "source_sha256": "dde3046d7f7b7edb3a7f75b14b99227d2c6c4f58b8b8999694cccc6a11b7a82c",
+      "source_sha256": "c6ceb856336e06eecf1546d124ef60cab29e00ae6fa4345ba003c86cdf929b4e",
       "call": "append_event",
       "event": "'progress'",
       "access": "content:job:read"
@@ -144,7 +144,7 @@
     {
       "path": "proxy.py",
       "function": "report",
-      "source_sha256": "7d57b65f4619d79f7dbade4a58d8fa382b27db5117dc423438cc8c356a92cd2b",
+      "source_sha256": "24f168ef851675b4a5135040a869aca23baf5cc9a7706e4fb4f406a90b0af6fe",
       "call": "append_event",
       "event": "'progress'",
       "access": "content:job:read"
@@ -192,7 +192,7 @@
     {
       "path": "proxy.py",
       "function": "_run_image_media_job",
-      "source_sha256": "70ed22da8167b6bf6a20473106b347df1dee51626296203f8746d2c5e4c4bfc0",
+      "source_sha256": "d817c727fc812ef47616fd139e9dd1352007bffafa6131146082f0b3667dbc17",
       "call": "append_event",
       "event": "'retry'",
       "access": "content:job:read"
@@ -200,7 +200,7 @@
     {
       "path": "proxy.py",
       "function": "_run_image_media_job",
-      "source_sha256": "70ed22da8167b6bf6a20473106b347df1dee51626296203f8746d2c5e4c4bfc0",
+      "source_sha256": "d817c727fc812ef47616fd139e9dd1352007bffafa6131146082f0b3667dbc17",
       "call": "append_event",
       "event": "'retry'",
       "access": "content:job:read"
@@ -216,7 +216,7 @@
     {
       "path": "gateway/workflow_run.py",
       "function": "_run",
-      "source_sha256": "7674ea064af9e52e07ce7ccc10fbbd81e65122106c6c38f28c3ce2c2ad010bc1",
+      "source_sha256": "420696d3b6d32aac2fa0d6eab13da2d357fbc560163b4afe6f67b281c3244689",
       "call": "append_event",
       "event": "'started'",
       "access": "content:job:read"
@@ -224,7 +224,7 @@
     {
       "path": "proxy.py",
       "function": "_run_audio_media_job",
-      "source_sha256": "1e05170dddaab9d1aebf2ef890c62fba6d18d5f375c8dd115df5df38a4ea669f",
+      "source_sha256": "555055546c3b4a8dc2dc31238b441de05235f261227091a58dec10f2156c7090",
       "call": "append_event",
       "event": "'started'",
       "access": "content:job:read"
@@ -232,7 +232,7 @@
     {
       "path": "proxy.py",
       "function": "_run_image_media_job",
-      "source_sha256": "70ed22da8167b6bf6a20473106b347df1dee51626296203f8746d2c5e4c4bfc0",
+      "source_sha256": "d817c727fc812ef47616fd139e9dd1352007bffafa6131146082f0b3667dbc17",
       "call": "append_event",
       "event": "'started'",
       "access": "content:job:read"
@@ -240,7 +240,7 @@
     {
       "path": "proxy.py",
       "function": "_run_video_media_job",
-      "source_sha256": "dde3046d7f7b7edb3a7f75b14b99227d2c6c4f58b8b8999694cccc6a11b7a82c",
+      "source_sha256": "c6ceb856336e06eecf1546d124ef60cab29e00ae6fa4345ba003c86cdf929b4e",
       "call": "append_event",
       "event": "'started'",
       "access": "content:job:read"
@@ -248,7 +248,7 @@
     {
       "path": "proxy.py",
       "function": "_run_video_media_job",
-      "source_sha256": "dde3046d7f7b7edb3a7f75b14b99227d2c6c4f58b8b8999694cccc6a11b7a82c",
+      "source_sha256": "c6ceb856336e06eecf1546d124ef60cab29e00ae6fa4345ba003c86cdf929b4e",
       "call": "append_event",
       "event": "'submitted'",
       "access": "content:job:read"
@@ -256,7 +256,7 @@
     {
       "path": "proxy.py",
       "function": "_protocol_image_result",
-      "source_sha256": "35bcdf166b005dc0fed8cf464125571daadec541fcf82668ca1fcde8a37f3e8b",
+      "source_sha256": "0af41d21a0ec0b931fce87d5431348ac3aa0f2f6280b21a1024762035361cf2e",
       "call": "append_event",
       "event": "'succeeded'",
       "access": "content:job:read"
@@ -264,7 +264,7 @@
     {
       "path": "gateway/workflow_run.py",
       "function": "_run",
-      "source_sha256": "7674ea064af9e52e07ce7ccc10fbbd81e65122106c6c38f28c3ce2c2ad010bc1",
+      "source_sha256": "420696d3b6d32aac2fa0d6eab13da2d357fbc560163b4afe6f67b281c3244689",
       "call": "append_event",
       "event": "'succeeded'",
       "access": "content:job:read"
@@ -288,7 +288,7 @@
     {
       "path": "proxy.py",
       "function": "_run_image_media_job",
-      "source_sha256": "70ed22da8167b6bf6a20473106b347df1dee51626296203f8746d2c5e4c4bfc0",
+      "source_sha256": "d817c727fc812ef47616fd139e9dd1352007bffafa6131146082f0b3667dbc17",
       "call": "append_event",
       "event": "'succeeded'",
       "access": "content:job:read"
@@ -349,7 +349,7 @@
     {
       "path": "gateway/engine_protocol/jobs.py",
       "function": "_run",
-      "source_sha256": "45039f21af6b0725a1d5a1a4de3fd255882110fd2ed9c88f8b0e097bf66c496e",
+      "source_sha256": "dd3ad1dcc811a41b8bbeeb848b909b43289d166972aae057ba10d775ff476320",
       "call": "append_event",
       "event": "'attempt'",
       "access": "content:job:read"
@@ -4031,19 +4031,19 @@
     "waiting_for_gpu": "content:job:read"
   },
   "mcp_dispatch": {
-    "<module>": "44100e5231dc0fe8a1ea1c111221f18bd4b3699a9202a7d663f0f571d528f4dd",
+    "<module>": "2fc4a691b70790c3fc1a66f64e5421e2a66fa40ed8380e3bbad1f67baaff759b",
     "ImagePreview": "8f44951015df28c66372989c4069505718b02231b49826bf7a57cd16b7e67350",
     "McpDeps": "74ffe036cbda01fb60e11fae0855c99357ce0f22f4b8887a0a9aa769d02df8f2",
     "McpJobProfile": "f472c2045b00112bb38d5489834312870b93f7bedfc064ca5361de0b5241e0f8",
     "McpRegistry": "11408d732b0e6dfc48065755bd363e67ea95a1236a6c83f0c2e53f3ea68148fb",
     "McpTarget": "42afb40adfc28ae672f14ffe3925163e2d23e686e00e32b0ff16202b9e649cb4",
-    "Tools": "cab6c557fcd01f7b347801d304cc5caddee33029e645fb12ee315d7e52c9dd1d",
+    "Tools": "e66e4bca0a61557f7fb798ee35e337624c32f7807e6dfcc43aca8699c852b11f",
     "__init__": "0a016fe90dfe9a244de7100c3cfb558d5f48d8ecc692a80bca3d35ed2eff2479",
     "_after_a_failure": "472575d1b99782a08456fa246e74d568d08dc2328d486589aa7c832a811e12ad",
     "_asset": "bdeb44dadbbd2f2bb8186cf7a2112a938431337c60f64edb4569e44c46e49f7e",
     "_assets_from_response": "947c45c29f525cf19c33d3b53a2a633c97944bb5bdd39c510f0b72be8da4913e",
     "_availability": "cc2379ce25cd50a24606d5363d3e5492f47cfd7dea7da0aaddb133cb3502b246",
-    "_await": "87f7b7547d8496a7e2fe29a9d311c322189b459c5af9eeaead9cb303736ef13e",
+    "_await": "57b8ce2aa66980841e97dfda5da03f6d0d1186e9bb031ec44e4c7b79cadea29f",
     "_bad_request": "a294e7977da5864ff89dd16e015edfcec2fa1d8e301de8da7bdd95120665f97a",
     "_catalog": "71ae813200fdc060939f2dba7acb9faa48c8f13abab0d60ece0dbeb2b2ad5dfe",
     "_closest": "8cdf2d4bb502addc7737792fef209a57ee43e47c5e1558391be5386251678a78",
@@ -4079,7 +4079,7 @@
     "_run_declared": "e344587be04cdca7554108cd62ec86123cd348226039ca51248811f7fb19c079",
     "_run_tag": "1f71df421d5eaa633bd8a419568c6af9b2062f26a0ce6e11ee5cb44ccff04738",
     "_run_video_command": "218dd1eeadb774745cefcc04c1ea4319045d0dd8925ba71d371fb134566753e0",
-    "_send": "1d51e900b2ff00a75fd18358817ca28a5dc65f85ca895299ffd9efed077b4f52",
+    "_send": "cf83d89e44906a78b8cff6d22151dca9f7dba8ee23cda595e5535bf9637fc593",
     "_target_haystack": "e0b01aa8cd5fcf38a2b19ca473046efce8cbfc8ac96a9e7b864ab2cafa08b5c6",
     "_tile_video_frames": "4c2d2bbe7548e2cc873249cfebb0b4c55751129c32e3934d907d50d8387d248a",
     "_tool_argument_error": "3f32675ba4c92fb3b901967a8cca48cf5fe7bcdbd69b673d88e05b51de80b1ae",

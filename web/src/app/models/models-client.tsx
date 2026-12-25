@@ -258,6 +258,11 @@ function isHeld(row: CatalogRow): boolean {
   return availabilityState(row) === "unavailable" && row.availability.reason_code === "unavailable_held";
 }
 
+/** When the owner plans to give the model back, if they said so. */
+function plannedEnd(row: CatalogRow): string | undefined {
+  return (row.availability as CatalogRow["availability"] & { resumes_at?: string }).resumes_at;
+}
+
 /** Unavailable for a reason that is not the owner's own choice for now. */
 function isHidden(row: CatalogRow): boolean {
   return availabilityState(row) === "unavailable" && !isHeld(row);
@@ -332,7 +337,7 @@ function Availability({ row }: { row: CatalogRow }) {
       <div className="text-meta space-y-1">
         <QuietStatus row={row} />
         <p className="text-muted-foreground">
-          {row.availability.message ?? availabilityReason(state, row.availability.reason_code)}
+          {row.availability.message ?? availabilityReason(state, row.availability.reason_code, plannedEnd(row))}
         </p>
       </div>
     );
@@ -348,7 +353,7 @@ function Availability({ row }: { row: CatalogRow }) {
     <StatusPill
       status={state}
       reason={[
-        availabilityReason(state, row.availability.reason_code ?? state),
+        availabilityReason(state, row.availability.reason_code ?? state, plannedEnd(row)),
         state === "unavailable" || state === "degraded"
           ? "Choose another model, or check Status for help."
           : null,

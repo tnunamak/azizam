@@ -19,9 +19,8 @@ def fresh(monkeypatch):
     monkeypatch.setattr(engine_absence, "_seen", set())
 
 
-@pytest.mark.parametrize("off_for, wait, words", [
-    (0, 30, "30 seconds"), (100, 50, "50 seconds"), (600, 300, "5 minutes"), (9 * 3600, 900, "15 minutes")])
-def test_the_wait_grows_with_the_time_the_engine_is_off_and_has_an_end(monkeypatch, off_for, wait, words):
+@pytest.mark.parametrize("off_for, wait", [(0, 30), (100, 50), (600, 300), (9 * 3600, 900)])
+def test_the_wait_grows_with_the_time_the_engine_is_off_and_has_an_end(monkeypatch, off_for, wait):
     now = time.mktime((2026, 12, 20, 21, 4, 0, 0, 0, -1))
     monkeypatch.setattr(engine_absence.time, "time", lambda: now)
     engine_absence.unanswered("chat")
@@ -29,10 +28,15 @@ def test_the_wait_grows_with_the_time_the_engine_is_off_and_has_an_end(monkeypat
     engine_absence.unanswered("chat")  # asked again: the first time counts
     off = engine_absence.chat_off("chat")
     since = "December 20, 9:04 PM" if off_for > 3 * 3600 else "9:04 PM"
-    assert off == (f"Local chat has been off since at least {since}. It may be paused while another job uses the graphics "
-                   f"card. Try again in about {words}.", wait, int(now))
+    assert off == (f"Chat has been off since at least {since}. We don't know when it will be back.", wait, int(now))
     engine_absence.answered("chat")
     assert engine_absence.chat_off("chat") is None and engine_absence.chat_off() is None
+
+
+@pytest.mark.parametrize("left, wait", [(-5, 300), (5, 30), (900, 900), (30 * 3600, 3600)])
+def test_a_planned_end_gives_the_wait_until_it_has_passed_but_at_most_an_hour(monkeypatch, left, wait):
+    monkeypatch.setattr(engine_absence.time, "time", lambda: 1_000_000.0)
+    assert engine_absence.wait_s(1_000_000 - 600, 1_000_000 + left) == wait
 
 
 @pytest.mark.parametrize("worked, looks, since", [
@@ -71,7 +75,7 @@ def test_a_health_check_starts_and_ends_it_and_the_loaded_model_route_says_it(mo
         _target, refusal = asyncio.run(proxy._current_loaded_llm_target(cast(Any, object())))
     error = json.loads(refusal.body)["error"]
     assert (refusal.status_code, refusal.headers["retry-after"], error["code"]) == (503, "30", "current_model_unavailable")
-    assert error["message"].startswith("Local chat has been off since at least ")
+    assert error["message"].startswith("Chat has been off since at least ")
     state["status"] = "available"
     assert asyncio.run(proxy.check_service_health("chat")) is True
     assert engine_absence.chat_off("chat") is None

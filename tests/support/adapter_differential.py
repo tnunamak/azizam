@@ -70,7 +70,7 @@ VOLATILE_TIME_KEYS = frozenset({"created", "expires", "mtime", "ctime", "timesta
 # Keys that are a duration measured on the real clock (milliseconds or seconds).
 VOLATILE_DURATION_KEYS = frozenset({
     "duration_ms", "latency_ms", "elapsed_ms", "total_ms", "ttfb_ms", "queue_ms", "upstream_ms",
-    "generation_ms", "first_byte_ms",
+    "generation_ms", "first_byte_ms", "elapsed_seconds",
 })
 
 

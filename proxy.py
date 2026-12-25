@@ -17,7 +17,7 @@ Features:
 
 from gateway.capability_ids import INNER_HOP_ADMISSION, INNER_HOP_ENDPOINTS, INTENT_CAPABILITIES, inner_hop_endpoints_for
 from gateway.service_priority import service_priority
-from gateway import caller_watch, card_host, card_jobs, card_rules, job_retry_hint, job_wake, gpu_admission, engine_egress, engine_inventory, engine_record_defaults, engine_unavailable, status_words, workflow_prompts, memory_failure_words
+from gateway import caller_watch, card_host, card_jobs, card_rules, job_retry_hint, job_wake, gpu_admission, engine_egress, engine_inventory, engine_record_defaults, engine_unavailable, status_words, workflow_prompts, memory_failure_words, job_times
 from gateway.image_size import SIZE_REFUSAL, read_size
 
 _GRAPH_WORDS = status_words.words("images")
@@ -30,7 +30,7 @@ from gateway.workflow_closed import closed_reason
 from gateway.workflow_identity import compatibility_name, declared_variant, find_workflow_record, matches_name, other_intent_owns_stem
 from gateway.workflow_projections import SnapshotRegistry
 from gateway.compat import get_env
-from gateway import browser_origin, client_errors, gateway_lifetime, host_memory_admission, log_egress, log_scrub, off_loop_spawn, private_tmp, request_forms
+from gateway import browser_origin, client_errors, gateway_lifetime, host_memory_admission, log_egress, log_scrub, off_loop_spawn, pause_words, private_tmp, request_forms
 from gateway.public_failure import PublicFailure, describe as describe_failure
 
 # Every log line, print and warning leaves through one scrubbing egress, whoever makes it (decision D44).
@@ -280,7 +280,7 @@ from gateway.api import create_gateway_router, create_request_retention_router
 from gateway.request_source import job_maker, note_connection, note_maker, note_trusted_address
 from gateway import availability
 from gateway import availability_reasons, engine_absence
-from gateway.availability import availability_evidence_snapshot, evidence_with_current_receipts, lacking_files, missing_files_state, model_availability, project_capabilities, required_files_missing, unknown_state, with_holds
+from gateway.availability import availability_evidence_snapshot, evidence_with_current_receipts, lacking_files, missing_files_state, model_availability, project_capabilities, project_service, required_files_missing, unknown_state, with_holds
 from gateway.availability import services_mapping as availability_services_mapping
 from gateway.model_presentation import health_base, join_health, service_health_endpoint
 from gateway.models_catalog import (
@@ -488,7 +488,7 @@ from gateway.openai_media_schemas import (
 from gateway.policy import apply_to_receipt as apply_policy_to_receipt
 from gateway.policy import (
     CANNOT_START_MODEL, DENIED, NO_ACCESS, NO_ACCESS_PLAN, NOT_IN_ACCESS_PLAN, RULE_PROVIDER_UNAVAILABLE,
-    DecidingRule, EffectiveAccess, PolicyDecision, evaluate,
+    DecidingRule, EffectiveAccess, PolicyDecision, evaluate, grants_every_item,
 )
 from gateway import receipt_telemetry
 from gateway.receipts import (ReceiptLifecycleOwner, RouteReceipt, new_request_id,
@@ -2617,7 +2617,8 @@ async def _require_in_use(service_id: str) -> None:
     if code is not None:
         raise EngineKeptOff(
             service_id, message=availability_reasons.public_sentence(mark) or availability_reasons.REASONS[code],
-            retry_after_s=availability_reasons.override_retry_after_s(mark), code=code)
+            retry_after_s=availability_reasons.override_retry_after_s(mark), code=code,
+            resumes_at=availability_reasons.public_end(mark))
     engine_work.allowed(service_id)
 
 
@@ -2675,8 +2676,8 @@ def _transition_unavailable_response(refused: TransitionUnavailable) -> Response
         return card_rules.busy_response(refused)
     if isinstance(refused, EngineKeptOff):
         response = openai_error_response(
-            refused.message, status_code=503, error_type="service_unavailable", code="backend_unavailable",
-            reason=refused.code,
+            f"{refused.message} {_still_works()}".strip(), status_code=503, error_type="service_unavailable",
+            code="backend_unavailable", reason=refused.code, resumes_at=refused.resumes_at,
         )
     elif refused.reason in _TRANSITION_UNSUPPORTED_REASONS:
         response = openai_error_response(
@@ -2891,7 +2892,7 @@ host_commands.bind_admin_db(ADMIN_DB_PATH)
 ADMIN_STORE.on_service_registry_changed = reload_runtime_config
 # The same for the owner settings that live in the config layer (media admission, service availability).
 ADMIN_STORE.on_config_changed = reload_runtime_config
-CURRENT_MODE = engine_modes.CurrentMode(lambda: ADMIN_STORE.path)
+CURRENT_MODE = engine_modes.CurrentMode(lambda: ADMIN_STORE.path, kinds=lambda engine: _kinds_of_engine(engine))
 ADMIN_STORE.oidc_config_validator = lambda candidate: _validate_admin_oidc_db_candidate(candidate)
 ADMIN_AUTH = AdminAuthenticator(
     ADMIN_STORE,
@@ -3916,6 +3917,7 @@ def openai_error_response(
     code: str | None = None,
     off_since: int | None = None,
     reason: str | None = None,
+    resumes_at: str | None = None,
 ) -> Response:
     # OpenAI error objects always carry all four keys; param and code are null when not applicable.
     error: dict[str, Any] = {
@@ -3925,6 +3927,7 @@ def openai_error_response(
         "code": code,
         **({"off_since": off_since} if off_since is not None else {}),
         **({"reason": reason} if reason is not None else {}),
+        **({"resumes_at": resumes_at} if resumes_at is not None else {}),
     }
     return Response(
         content=json.dumps({"error": availability_reasons.stamp(error)}),
@@ -4413,14 +4416,49 @@ async def current_llm_model_for_backend(backend: str) -> str:
         return ""
 
 
+def _kinds_of_engine(service_id: str) -> tuple[str, ...]:
+    """The kinds of work an engine does, from its record. An engine that answers chat without saying so counts as chat."""
+    record = (config.get("backends") or {}).get(service_id)
+    kinds = pause_words.kinds_of((record.get("capabilities") or ()) if isinstance(record, Mapping) else ())
+    return kinds or (("chat",) if service_id in DERIVED.LLM_BACKEND_HOSTS else ())
+
+
+def _still_works() -> str:
+    """What this caller can still use while the running mode keeps some engines off, as a sentence for the end of a
+    refusal. It reads the last status snapshot and probes nothing. A kind that is not known to be up, or that the
+    caller's plans do not allow in full, is not named, and with no such kind there is no sentence."""
+    try:
+        running = CURRENT_MODE.known()
+        identity = getattr(request_source.current_request_state().get(request_history_capture.IDENTITY_STATE_KEY), "identity", None)
+        evidence = status_endpoint.latest_payload().get("_availability_evidence")
+        if running is None or identity is None or not isinstance(evidence, Mapping):
+            return ""
+        backends, marks = config.get("backends") or {}, _operator_service_availability_overrides()
+        usable = {"ready", "busy", "idle"} if identity.access.can_load_models else {"ready", "busy"}
+        up = {kind for service_id in backends if service_id in evidence
+              if project_service(service_id, services=backends, evidence=evidence, overrides=marks).status in usable
+              for kind in _kinds_of_engine(service_id)} - running.paused_kinds
+        return pause_words.still_work(kind for kind in up if _may_use_kind(identity, kind))
+    except Exception as exc:  # noqa: BLE001 - a courtesy at the end of a refusal never replaces the refusal
+        print(f"[proxy] what still works is not known: {type(exc).__name__}", flush=True)
+        return ""
+
+
+def _may_use_kind(identity: AuthIdentity, kind: str) -> bool:
+    return grants_every_item(identity.access, kind) and any(
+        category_enforcement.visible(identity, make_policy_request(intent=intent))
+        for intent, capability in capability_ids.INTENT_CAPABILITIES.items() if capability == kind)
+
+
 def _chat_off_response(*engine_ids: str, code: str, message: str, headers: Mapping[str, str] | None = None) -> Response:
     """503 for chat engines that do not answer: since when, and how long to wait. ``message`` when they did answer last.
     An engine the running mode keeps out of use is answered with the mode's own sentence."""
     marks = _operator_service_availability_overrides()
     mark = next((marks[engine_id] for engine_id in engine_ids if availability_reasons.public_sentence(marks.get(engine_id))), None)
     if mark is not None:
-        response = openai_error_response(mark["reason"], status_code=503, error_type="service_unavailable", code=code,
-                                         reason="service_maintenance")
+        response = openai_error_response(f"{mark['reason']} {_still_works()}".strip(), status_code=503,
+                                         error_type="service_unavailable", code=code, reason="service_maintenance",
+                                         resumes_at=availability_reasons.public_end(mark))
         response.headers.update({**(headers or {}), "Retry-After": str(availability_reasons.override_retry_after_s(mark))})
         return response
     off = engine_absence.chat_off(*engine_ids) or engine_absence.Off(message, availability_reasons.DEFAULT_RETRY_AFTER_S)
@@ -7372,6 +7410,26 @@ def _graph_job_envelope(
 # route reads the value a retry or a restart must reuse instead of drawing another (gateway/generated_defaults.py).
 _JOB_GENERATED: contextvars.ContextVar[Mapping[str, Mapping[str, Any]] | None] = contextvars.ContextVar(
     "job_generated", default=None)
+# The kept job the route call works for. A job runner sets it, so the shared graph round can note on the job when the engine
+# began (``gateway/job_times.py``). None: no kept job.
+_JOB_AT_WORK: contextvars.ContextVar[str | None] = contextvars.ContextVar("job_at_work", default=None)
+
+
+def _note_job_time(write: Callable[..., None], job_id: str, *args: Any) -> None:
+    """Keep a fact about a job's time. A note that cannot be kept never ends the work."""
+    try:
+        write(job_id, *args, path=media_jobs.DB_PATH)
+    except Exception as exc:  # noqa: BLE001 - the answer is only less exact without it
+        print(f"[proxy] job {job_id} kept no note of its time: {type(exc).__name__}", flush=True)
+
+
+def _job_time_hooks() -> dict[str, Callable[..., None]]:
+    """What a graph round tells the job at work: that the engine makes it, or how many are before it."""
+    job_id = _JOB_AT_WORK.get()
+    if job_id is None:
+        return {}
+    return {"on_running": lambda since: _note_job_time(media_jobs.mark_making, job_id, since),
+            "on_waiting": lambda ahead: _note_job_time(media_jobs.mark_waiting, job_id, ahead)}
 
 
 def _stored_generated(job_id: str) -> dict[str, dict[str, Any]]:
@@ -9393,7 +9451,7 @@ async def _graph_run_round(
             binding=binding or {}, contract_outputs=contract_outputs or {result_bundle.DEFAULT_NAME: {}},
             limits=result_bundle.limits_from_config(runtime().config),
             cadence=adapter.poll_for(intent or _image_admission_intent("images.generate")),
-            say=lambda text: print(f"[proxy] {text}", flush=True))
+            say=lambda text: print(f"[proxy] {text}", flush=True), **_job_time_hooks())
         succeeded = True
     except host_memory_admission.HostMemoryBusy:
         return host_memory_admission.busy_response(), []
@@ -11613,6 +11671,8 @@ async def _record_event(event: dict) -> None:
 
         wf = _video_workflows.get(prompt_id)
         units = _video_chain_units.get(prompt_id)
+        if entry.get("status") == "queued":      # the engine sends events only about a prompt it works on
+            entry["status"] = "running"
         event_node = data.get("node") if etype == "executing" else data.get("node") or data.get("node_id")
         if units and event_node is not None and video_extend.segment_of_node(units, str(event_node), progress_only=True) is not None:
             entry["unit_node"] = str(event_node)
@@ -11938,6 +11998,30 @@ def _video_progress_snapshot(prompt_id: str) -> Optional[dict]:
     if entry is None:
         return None
     return dict(entry)
+
+
+# A phase before the sampling counts for this many percent (``_phase_percent``). It says that the work began, not how far it is.
+_START_MARK_PERCENT = 5
+
+
+def _live_video_percent(prompt_id: str) -> int | None:
+    """How far the engine says it is with a prompt (above the start mark, below 100); None while it has not said."""
+    live = _video_progress_snapshot(prompt_id) or {}
+    percent = int(live.get("percent") or 0)
+    return percent if live.get("status") in ("queued", "running") and _START_MARK_PERCENT < percent < 100 else None
+
+
+def _with_engine_progress(prompt_id: str, response: Response) -> Response:
+    """The status answer of an older video with the engine's own reading as ``progress``: 0 without one (the field is a
+    number in OpenAI's shape), and never lower than an earlier answer."""
+    body = _image_response_json(response)
+    if response.status_code != 200 or body.get("azizam_status") not in ("queued", "running"):
+        return response
+    entry = _video_progress.get(prompt_id)
+    body["progress"] = 0
+    if entry is not None:
+        body["progress"] = entry["highest_reading"] = max(int(entry.get("highest_reading") or 0), _live_video_percent(prompt_id) or 0)
+    return Response(content=json.dumps(body), status_code=200, media_type="application/json")
 
 
 def _video_records() -> list[Any]:
@@ -14214,6 +14298,7 @@ async def proxy_graph_video_content(
             media_type="application/json"
         )
 
+    poll_s = client_errors.retry_after(str(job_times.POLL_S))
     headers = configured_downstream_headers(auth_context, _graph_service_id(_VIDEO_GRAPH_CAPABILITY))
     try:
         async with engine_egress.async_client(timeout=httpx.Timeout(60, connect=10)) as client:
@@ -14240,6 +14325,7 @@ async def proxy_graph_video_content(
                         }),
                         status_code=404,
                         media_type="application/json",
+                        headers={"Retry-After": poll_s},
                     )
                 return Response(
                     content=json.dumps({"error": {"message": "video_id not found", "type": "not_found"}}),
@@ -14247,6 +14333,12 @@ async def proxy_graph_video_content(
                     media_type="application/json"
                 )
             sora_status, _ = _job_status_from_history(job)
+            if sora_status == "failed":
+                failure = _chain_failure_error(
+                    _video_job_records.get(prompt_id), job,
+                    _graph_error_message(job, _video_workflows.get(prompt_id), capability=_VIDEO_GRAPH_CAPABILITY) or "",
+                )
+                return frontend_shapes.ended_response("video", "video", "failed", failure["message"])
             if sora_status != "succeeded":
                 return Response(
                     content=json.dumps({
@@ -14257,7 +14349,8 @@ async def proxy_graph_video_content(
                         }
                     }),
                     status_code=404,
-                    media_type="application/json"
+                    media_type="application/json",
+                    headers={"Retry-After": poll_s},
                 )
 
             selected_name, file_info, refusal = _select_video_file(job, _video_manifest_of_job(prompt_id))
@@ -14527,11 +14620,12 @@ async def proxy_graph_video_list(request: Request, auth_context: AuthContext) ->
                     live = _video_progress_snapshot(prompt_id)
                     if live and live.get("status") in ("queued", "running"):
                         status = "running" if live.get("percent", 0) > 0 or live.get("node") else live.get("status", "running")
-                        progress = int(live.get("percent") or 0)
                     else:
                         queue_status = await _graph_queue_status(client, prompt_id, headers)
                         status = queue_status if queue_status != "unknown" else "queued"
-                        progress = 25 if status == "running" else 0
+                    progress = 0
+                if status in ("queued", "running"):       # only what the engine said itself; 0 when it has said nothing
+                    progress = _live_video_percent(prompt_id) or 0
                 entry["status"] = status
                 entry["progress"] = progress
                 data.append(entry)
@@ -17114,6 +17208,7 @@ class _SessionMakeRuntime:
             # Erasure fences compare against when the person asked, not when it ran.
             token = _MEDIA_JOB_PROMPT_STARTED_AT.set(int(payload.get("created_at") or time.time()))
             gate_token = _MAKE_PUBLISH_GATE.set(gate)
+            job_token = _JOB_AT_WORK.set(receipt.job_id)
             try:
                 worker_token = _ADMISSION_WORKER.set(True)
                 try:
@@ -17121,6 +17216,7 @@ class _SessionMakeRuntime:
                 finally:
                     _ADMISSION_WORKER.reset(worker_token)
             finally:
+                _JOB_AT_WORK.reset(job_token)
                 _MAKE_PUBLISH_GATE.reset(gate_token)
                 _MEDIA_JOB_PROMPT_STARTED_AT.reset(token)
                 # Canceled or failed work may still have reached the backend.
@@ -17279,6 +17375,7 @@ app.include_router(
         make_runtime=_SESSION_MAKE_RUNTIME,
         asset_granter=_grant_asset_to_app,
         asset_storage_provider=lambda: me_media.create_storage_snapshot_provider(IMAGE_CACHE_DIR)(),
+        typical_seconds=lambda workflow: _workflow_typical_seconds(workflow),
         **_PERSON_LIBRARY,
     )
 )
@@ -18474,12 +18571,17 @@ def _identity_job_progress(job_id: str) -> Callable[[str, float, dict[str, Any]]
             media_jobs.update_status(
                 job_id, media_jobs.STATUS_RUNNING, progress=percent, metadata_patch=patch, path=media_jobs.DB_PATH
             )
+            counted = percent > _START_MARK_PERCENT      # pictures done of the pictures asked for; before that a fixed mark
             media_jobs.append_event(
-                job_id, "progress", {"phase": phase, "status": media_jobs.STATUS_RUNNING, "progress": percent, **patch},
+                job_id, "progress", {"phase": phase, "status": media_jobs.STATUS_RUNNING,
+                                     **({"progress": percent} if counted else {}), **patch},
                 path=media_jobs.DB_PATH,
             )
         except ValueError:
-            pass  # the job was cancelled or finished; a late callback is not an error
+            return  # the job was cancelled or finished; a late callback is not an error
+        _note_job_time(media_jobs.mark_making, job_id)
+        if counted:
+            _note_job_time(media_jobs.record_reading, job_id, percent)
 
     return report
 
@@ -20826,18 +20928,21 @@ def _service_availability_response(
     if state not in {"disabled", "maintenance", "draining"}:
         return None
 
-    label = service_label or service_id
-    message = str(override.get("reason") or "").strip() or f"{label} is {state}."
+    reason = availability_reasons.override_reason(override)
+    paused = availability_reasons.public_sentence(override)
+    resumes_at = availability_reasons.public_end(override)
+    neutral = f"{service_label or service_id} is {'turned off' if reason == 'service_disabled' else 'out of use for now'}."
     retry_after = availability_reasons.override_retry_after_s(override)
     return Response(
         content=json.dumps({
             "error": {
-                "message": message,
+                "message": f"{paused} {_still_works()}".strip() if paused else neutral,
                 "type": "service_unavailable",
                 "code": "backend_unavailable",
-                "reason": availability_reasons.override_reason(override),
+                "reason": reason,
                 "service": service_id,
                 "state": state,
+                **({"resumes_at": resumes_at} if resumes_at else {}),
             }
         }),
         status_code=503,
@@ -22662,11 +22767,7 @@ async def _firehose_request_counter(request: Request, call_next):
 @app.get("/health")
 async def health():
     """Proxy service health. Public so external health checks do not need API keys."""
-    body = {
-        "status": "healthy",
-        # SQLite on a worker thread: an open and a query on the loop would hold every other request.
-        "app_credentials_configured": await asyncio.to_thread(active_app_credential_count),
-    }
+    body = {"status": "healthy"}
     # A broken session view key is reported as degraded, with its reason code only: signed-in accounts cannot be
     # checked until it is fixed. This comment stays out of the docstring, which is the published OpenAPI description.
     if await asyncio.to_thread(session_view_key_problem, ADMIN_STORE.path):
@@ -25934,15 +26035,20 @@ def _image_media_job_client_payload(
     request: Request,
 ) -> dict[str, Any]:
     job_id = str(job.get("job_id") or "")
+    shown = {**job, **job_times.public_facts(job, time.time()), "progress": job_times.progress_reading(job)}
+    if shown["progress"] is None:
+        del shown["progress"]
     client_job = {
-        key: job[key]
+        key: shown[key]
         for key in media_jobs.CLIENT_VISIBLE_FIELDS
-        if key in job
+        if key in shown
     }
+    typical = _workflow_typical_seconds(job.get("workflow"))
     return {
         "object": "media.job",
         "id": job_id,
         **client_job,
+        **({"typical_seconds": typical} if typical is not None else {}),
         "poll_url": f"/gateway/v1/media/jobs/{job_id}",
         "content_url": f"/gateway/v1/media/jobs/{job_id}/content",
     }
@@ -26529,6 +26635,7 @@ async def _run_image_media_job(job_id: str) -> None:
                 token = _MEDIA_JOB_PROMPT_STARTED_AT.set(int(payload.get("created_at") or job["created_at"]))
                 stored_generated = await asyncio.to_thread(_stored_generated, job_id)
                 generated_token = _JOB_GENERATED.set(stored_generated)
+                job_token = _JOB_AT_WORK.set(job_id)
                 try:
                     worker_token = _ADMISSION_WORKER.set(True)
                     try:
@@ -26536,6 +26643,7 @@ async def _run_image_media_job(job_id: str) -> None:
                     finally:
                         _ADMISSION_WORKER.reset(worker_token)
                 finally:
+                    _JOB_AT_WORK.reset(job_token)
                     _JOB_GENERATED.reset(generated_token)
                     _MEDIA_JOB_PROMPT_STARTED_AT.reset(token)
                 await run_receipt_write(finish_image_route_receipt, receipt, response)
@@ -26945,7 +27053,7 @@ def _dispatch_admission_response(
         registry_off = service_id is not None and ((config.get("backends") or {}).get(service_id) or {}).get("enabled", True) is False
         availability_reasons.name_reason(
             advised.body, availability_reasons.override_reason(override) or ("service_disabled" if registry_off else None))
-        engine_modes.tell(advised.body, override)
+        engine_modes.tell(advised.body, override, _still_works() if availability_reasons.public_sentence(override) else "")
     return _gateway_refusal(Response(content=json.dumps(advised.body), status_code=advised.status_code,
                                      media_type="application/json", headers=dict(advised.headers)), "capacity")
 
@@ -27073,7 +27181,8 @@ def _media_job_admission_response(
             print(f"[proxy] admission receipt failed: {type(exc).__name__}", flush=True)
     advised = resource_admission_http.admission_http_response(decision, wait_deadline=evidence["wait_deadline"])
     if service_blocked:
-        engine_modes.tell(advised.body, service_override)
+        engine_modes.tell(advised.body, service_override,
+                          _still_works() if availability_reasons.public_sentence(service_override) else "")
     response = Response(content=json.dumps(advised.body), status_code=advised.status_code,
                         media_type="application/json", headers=dict(advised.headers))
     # Trusted in-process handoff for session submission's owned receipt.
@@ -27283,6 +27392,7 @@ async def _run_audio_media_job(job_id: str) -> None:
                     request_id=str(job["request_id"]), job_id=job_id, route_path="/gateway/v1/media/jobs",
                 )
                 generated_token = _JOB_GENERATED.set(stored_generated)
+                job_token = _JOB_AT_WORK.set(job_id)
                 try:
                     response = await proxy_audio_generate(
                         request_shim, auth_context, store_full=True, receipt=receipt, **pinned_args)
@@ -27297,6 +27407,7 @@ async def _run_audio_media_job(job_id: str) -> None:
                     await run_receipt_write(media_ingestion.finish_receipt, receipt, status_code=499 if isinstance(error, asyncio.CancelledError) else 500)
                     raise
                 finally:
+                    _JOB_AT_WORK.reset(job_token)
                     _JOB_GENERATED.reset(generated_token)
                 await run_receipt_write(media_ingestion.finish_response, receipt, response)
             finally:
@@ -27983,7 +28094,8 @@ async def _run_video_media_job(job_id: str) -> None:
             )
 
         deadline = time.monotonic() + max(1, DERIVED.GRAPH_VIDEO_TIMEOUT)
-        last_progress = 5
+        last_progress = 0
+        engine_prompt = _prompt_id_from_video_id(video_id) or ""
         while time.monotonic() < deadline:
             await asyncio.sleep(_VIDEO_MEDIA_JOB_POLL_INTERVAL_SECONDS)
             current_job = media_jobs.get(job_id, audience="internal", path=media_jobs.DB_PATH)
@@ -28001,17 +28113,15 @@ async def _run_video_media_job(job_id: str) -> None:
                 message, error_info = _media_job_failure(status_response)
                 _mark_video_media_job_failed(job_id, message, http_status=status_code, error_info=error_info)
                 return
-            status_value, progress = _video_response_status(status_response)
+            status_value, _reported = _video_response_status(status_response)
             if status_value in {"queued", "running"}:
-                progress = max(last_progress, min(progress or last_progress, 95))
+                if status_value == "running":
+                    _note_job_time(media_jobs.mark_making, job_id)
+                # Only the engine's own reading counts: the status answer also carries fixed marks.
+                progress = max(last_progress, min(_live_video_percent(engine_prompt) or 0, 95))
                 if progress != last_progress:
                     last_progress = progress
-                    media_jobs.update_status(
-                        job_id,
-                        media_jobs.STATUS_RUNNING,
-                        progress=progress,
-                        path=media_jobs.DB_PATH,
-                    )
+                    _note_job_time(media_jobs.record_reading, job_id, progress)
                     media_jobs.append_event(
                         job_id,
                         "progress",
@@ -28930,6 +29040,8 @@ async def gateway_media_job_content(job_id: str, request: Request):
         if policy_response is not None:
             return policy_response
     status_value = str(job.get("status") or "")
+    if status_value in (media_jobs.STATUS_FAILED, media_jobs.STATUS_CANCELED):
+        return frontend_shapes.ended_response("job", "media_job", status_value, job.get("error"), status=status_value)
     if status_value != media_jobs.STATUS_SUCCEEDED:
         return Response(
             content=json.dumps({
@@ -29650,7 +29762,8 @@ class _WorkflowRunPort:
     def __init__(self) -> None:
         self.available = workflow_run.BindingAvailability(
             _workflow_binding_problem, held=lambda binding: availability_reasons.public_sentence(_binding_mark(binding)),
-            retry_after=lambda binding: (_binding_mark(binding) or {}).get("retry_after_seconds"))
+            retry_after=lambda binding: (_binding_mark(binding) or {}).get("retry_after_seconds"),
+            resumes_at=lambda binding: availability_reasons.public_end(_binding_mark(binding)), still_works=_still_works)
 
     # who is asking
     def owner_scope(self, caller: AuthContext) -> str:
@@ -30114,6 +30227,9 @@ def _graph_runner_host() -> node_graph_runner.GraphHost:
             assets=GatewayAssetStore(store=store_asset_bytes, path_for=asset_cache_path, owner=owner,
                                      origin={**origin, "sources": [dict(item) for item in sources]} if sources else origin))
         embed = getattr(built, "embed_workflow_with", None)
+        push_to = getattr(built, "push_to", None)
+        if push_to is not None:     # the engine's live events about the run come to the gateway's one listener
+            push_to(GRAPH_CLIENT_ID)
         if embed is not None:       # the output carries the graph that made it, as the first-party routes' outputs do
             twin = _binding_ui_twin(ctx.pin.binding)
             address = _backend_address(record) or ""
@@ -30151,17 +30267,20 @@ def _graph_runner_host() -> node_graph_runner.GraphHost:
             protocol_id=protocol.id, protocol_revision=protocol.revision, adapter_id=pinned_runtime.adapter_identity(protocol),
             interface_version=adapter_.interface_version, service_id=service_id, origin=_backend_address(record) or "")
 
-    def chain_record(ctx):
-        return ((media_jobs.get(ctx.job_id, audience="internal", path=media_jobs.DB_PATH) or {}).get("metadata") or {}).get("chain")
+    def job_record(ctx):
+        return (media_jobs.get(ctx.job_id, audience="internal", path=media_jobs.DB_PATH) or {}).get("metadata") or {}
 
     def submitted(ctx, prompt_id, graph):
-        chain = chain_record(ctx)
-        if not isinstance(chain, Mapping):
+        record = job_record(ctx)
+        chain = record.get("chain")
+        if isinstance(chain, Mapping):
+            _video_chain_units[prompt_id] = copy.deepcopy(chain["units"])
+        elif not record.get(node_graph_runner.ENGINE_PROGRESS_FLAG):
             return
-        _video_chain_units[prompt_id] = copy.deepcopy(chain["units"])
         _video_workflows[prompt_id] = copy.deepcopy(dict(graph))
-        _video_progress[prompt_id] = {"status": "queued", "percent": 0, "step": 0, "total": 0,
-                                      "phase": "encoding", "updated_at": time.time()}
+        # An event may come before the engine's answer to the submit does: what it told is kept.
+        _video_progress.setdefault(prompt_id, {"status": "queued", "percent": 0, "step": 0, "total": 0,
+                                               "phase": "encoding", "updated_at": time.time()})
 
     def observed(ctx, status, graph):
         from dataclasses import replace
@@ -30176,10 +30295,16 @@ def _graph_runner_host() -> node_graph_runner.GraphHost:
             warnings = _video_job_warnings(record, getattr(status.record, "job", None))
             if warnings:
                 ctx.record_result_metadata({"azizam_warnings": warnings})
-        chain = chain_record(ctx)
+        live = _video_progress_snapshot(status.ref.id) or {}
+        if live.get("status") == "running":
+            ctx.record_making()
+        record = job_record(ctx)
+        chain = record.get("chain")
+        percent = _live_video_percent(status.ref.id)
+        if percent is not None and (isinstance(chain, Mapping) or record.get(node_graph_runner.ENGINE_PROGRESS_FLAG)):
+            ctx.record_progress(percent)
         if not isinstance(chain, Mapping):
             return status
-        live = _video_progress_snapshot(status.ref.id) or {}
         done = video_extend.segment_of_node(chain["units"], str(live.get("unit_node") or ""), progress_only=True)
         counts = {"segments_total": chain["segments"], "segments_completed": done or 0}
         if status.state.value == "succeeded":
@@ -30189,7 +30314,6 @@ def _graph_runner_host() -> node_graph_runner.GraphHost:
             counts["segments_completed"] = error.get("segments_completed", counts["segments_completed"])
             ctx.record_result_metadata({**counts, "chain_error": error})
             return replace(status, detail=error["message"])
-        ctx.record_progress(int(live.get("percent") or 0))
         ctx.record_result_metadata(counts)
         return status
 
@@ -31023,9 +31147,13 @@ async def _video_job_view(shape, video_id: str, auth_context: AuthContext):
     job = media_jobs.get(view.job_id, audience="internal", path=media_jobs.DB_PATH) or {}
     metadata = job.get("metadata") or {}
     chain = metadata.get("chain")
+    typical = _workflow_typical_seconds(view.workflow_id)
+    if typical is not None:
+        view = replace(view, times={**view.times, "typical_seconds": typical})
     if not isinstance(chain, Mapping):
         return view
-    live = _video_progress_snapshot(str(metadata.get(node_graph_runner.ENGINE_PROMPT_KEY) or "")) or {}
+    prompt_id = str(metadata.get(node_graph_runner.ENGINE_PROMPT_KEY) or "")
+    live = _video_progress_snapshot(prompt_id) or {}
     counts = {"segments_total": chain["segments"],
               "segments_completed": view.result_metadata.get("segments_completed", 0)}
     if view.status == "succeeded":
@@ -31034,8 +31162,27 @@ async def _video_job_view(shape, video_id: str, auth_context: AuthContext):
         index = video_extend.segment_of_node(chain["units"], str(live.get("unit_node") or ""), progress_only=True)
         if index is not None:
             counts["segments_completed"] = index
-    return replace(view, progress=max(view.progress or 0, int(live.get("percent") or 0)),
+    return replace(view, progress=max(view.progress or 0, _live_video_percent(prompt_id) or 0),
                    result_metadata={**view.result_metadata, **counts})
+
+
+def _workflow_typical_seconds(workflow: Any) -> int | None:
+    """How long the making usually takes, as the workflow's own data says; None when it says nothing."""
+    snapshot = WORKFLOW_SNAPSHOTS.current() if WORKFLOW_SNAPSHOTS is not None and workflow else None
+    if snapshot is None:
+        return None
+    entry = snapshot.get(str(workflow)) or next(
+        (item for item in snapshot.workflows.values() if matches_name(item.contract, str(workflow))), None)
+    typical = entry.contract.get("typical_seconds") if entry is not None else None
+    return max(1, round(typical)) if isinstance(typical, (int, float)) and typical > 0 else None
+
+
+def _job_ask_again_s(view: Any) -> int | None:
+    """Seconds until a job that is waiting or being made is likely done; None once it has ended."""
+    if view.status not in ("queued", "running"):
+        return None
+    job = media_jobs.get(view.job_id, audience="internal", path=media_jobs.DB_PATH) or {}
+    return job_times.ask_again_after_s(_workflow_typical_seconds(view.workflow_id), job_times.making_since(job), time.time())
 
 
 def _names_a_video_job(shape, video_id: str) -> bool:
@@ -31064,7 +31211,9 @@ async def videos_status(video_id: str, request: Request):
         return shape.render_status(view, facts)
     if _names_a_video_job(shape, video_id):
         return shape.unknown_id()
-    return await proxy_graph_video_status(video_id, auth_context)
+    response = await proxy_graph_video_status(video_id, auth_context)
+    prompt_id = _prompt_id_from_video_id(video_id)
+    return _with_engine_progress(prompt_id, response) if prompt_id else response
 
 
 async def videos_content(video_id: str, request: Request):
@@ -31088,7 +31237,8 @@ async def videos_content(video_id: str, request: Request):
             shape.render_bytes, view, _workflow_job_service(), auth_context,
             metadata_mode=delivery.requested_mode if delivery is not None else None,
             caller_person_id=_auth_person_id(auth_context), never_keep=bool(household["never_keep"]),
-            on_delivered=_index_video_job_delivery)
+            on_delivered=_index_video_job_delivery,
+            retry_after_s=await asyncio.to_thread(_job_ask_again_s, view))
     if _names_a_video_job(shape, video_id):
         return shape.unknown_id()
     prompt_id = _prompt_id_from_video_id(video_id)
@@ -31592,8 +31742,13 @@ class _PreparedAudioGeneration:
         except ProtocolUpstreamError as error:
             raise _AudioWireResponse(client_errors.client_error(502, "audio_failed", error_type="api_error")) from error
         if response.status != 200 or ref.id not in response.json():
+            if not self.owns_job and (_video_progress_snapshot(ref.id) or {}).get("status") == "running":
+                _note_job_time(media_jobs.mark_making, self.job_id)
             return JobStatus(ref, JobState.pending)
         job = response.json()[ref.id]
+        began = node_graph.execution_started_at(job)
+        if not self.owns_job and began is not None:
+            _note_job_time(media_jobs.mark_making, self.job_id, began)
         status = job.get("status", {}) or {}
         state = status.get("status_str") or status.get("status") or ""
         if state == "error":
@@ -34055,7 +34210,10 @@ def _mode_sentence_for(error: Any, status_code: int) -> str | None:
     if status_code != 503 or not isinstance(error, Mapping) or error.get("reason") != "service_maintenance":
         return None
     running = CURRENT_MODE.known()
-    return running.sentence if running is not None else None
+    if running is None:
+        return None
+    chat = [engine for engine in running.engines if "chat" in running.kinds.get(engine, ())]
+    return f"{running.sentence_for(*(chat or running.engines))} {_still_works()}".strip()
 
 
 class UpstreamStreamError(Exception):
@@ -37357,6 +37515,7 @@ async def _protocol_image_result(runtime, body, request, auth_context, receipt, 
         if operation.job is not None:
             refs = await protocol_jobs.run(runtime, "images", body, job_id=job_id, caller=auth_context)
         else:
+            _note_job_time(media_jobs.mark_making, job_id)      # one request, one answer: the engine begins when it is asked
             reply = await runtime.invoke("images", body)
             if isinstance(reply, ProtocolStreamReply):
                 await reply.aclose()

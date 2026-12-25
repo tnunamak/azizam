@@ -14,11 +14,11 @@ from __future__ import annotations
 import asyncio
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Mapping
 
-from gateway import admin_store, availability_reasons, config_fold, engine_absence, gateway_messages
+from gateway import admin_store, availability_reasons, config_fold, engine_absence, pause_words
 from gateway import config_layers as layers
 
 #: Marks that already take an engine out of use. A mode leaves such an engine as it is.
@@ -37,20 +37,30 @@ class Running:
     run_id: str
     started_at: int
     ends_at: int | None = None
+    kinds: Mapping[str, tuple[str, ...]] = field(default_factory=dict)  # the kinds of work each engine does
+
+    def sentence_for(self, *engines: str) -> str:
+        """What a person or an app is told about these engines: what is paused, why, and until when or since when."""
+        kinds = {kind for engine in engines for kind in self.kinds.get(engine, ())}
+        return pause_words.paused(kinds, reason=self.reason.strip() or self.name, since=self.started_at, ends_at=self.ends_at)
 
     @property
     def sentence(self) -> str:
-        """What a person or an app is told: why, and since when."""
-        reason = (self.reason.strip() or self.name).rstrip(". ")
-        end = "" if reason.endswith(("!", "?")) else "."
-        return gateway_messages.GATEWAY_MESSAGES["engine_kept_off"].format(
-            since=engine_absence.clock(self.started_at), reason=reason) + end
+        """The same for everything this mode keeps out of use."""
+        return self.sentence_for(*self.engines)
 
-    def mark(self) -> dict[str, Any]:
+    @property
+    def paused_kinds(self) -> frozenset[str]:
+        return frozenset(kind for engine in self.engines for kind in self.kinds.get(engine, ()))
+
+    def mark(self, engine: str) -> dict[str, Any]:
         """The availability mark of an engine this mode keeps out of use. ``public`` says the sentence may be shown to
         everyone; an ordinary mark's reason is a private note of the owner."""
-        return {"state": "maintenance", "reason": self.sentence, "retry_after_seconds": engine_absence.wait_s(self.started_at),
-                "public": True, "mode": self.mode_id, "since": self.started_at}
+        resumes_at = pause_words.resumes_at(self.ends_at)
+        return {"state": "maintenance", "reason": self.sentence_for(engine),
+                "retry_after_seconds": engine_absence.wait_s(self.started_at, self.ends_at),
+                "public": True, "mode": self.mode_id, "since": self.started_at,
+                **({"resumes_at": resumes_at} if resumes_at else {})}
 
 
 def running_in(document: Mapping[str, Any]) -> Running | None:
@@ -72,13 +82,19 @@ def mode_problems(section: Mapping[str, Any], _context: Mapping[str, Any]) -> li
     return []
 
 
-def tell(body: dict[str, Any], mark: Mapping[str, Any] | None) -> None:
-    """Put the sentence of a mark that is meant for everyone into a refusal body (an Ollama-shaped one holds it as text)."""
+def tell(body: dict[str, Any], mark: Mapping[str, Any] | None, also: str = "") -> None:
+    """Put the sentence of a mark that is meant for everyone into a refusal body (an Ollama-shaped one holds it as text),
+    with the planned end when it is known. ``also`` is said after it: what still works for this caller."""
     sentence = availability_reasons.public_sentence(mark)
+    if not sentence:
+        return
+    sentence = f"{sentence} {also}".strip()
     error = body.get("error")
-    if sentence and isinstance(error, dict):
+    if isinstance(error, dict):
         error["message"] = sentence
-    elif sentence and isinstance(error, str):
+        if resumes_at := availability_reasons.public_end(mark):
+            error["resumes_at"] = resumes_at
+    elif isinstance(error, str):
         body["error"] = sentence
 
 
@@ -87,7 +103,7 @@ def overlay(marks: Mapping[str, Any], running: Running | None) -> dict[str, Any]
     laid = dict(marks)
     for engine in running.engines if running else ():
         if not already_held(marks.get(engine)):
-            laid[engine] = running.mark()
+            laid[engine] = running.mark(engine)
     return laid
 
 
@@ -99,17 +115,21 @@ class CurrentMode:
     """The running mode, read from the store on every ask. When the store cannot be read it answers what it read last,
     so an engine is not handed out because the database was busy for a moment."""
 
-    def __init__(self, path: Callable[[], Path]) -> None:
-        self._path = path
+    def __init__(self, path: Callable[[], Path], kinds: Callable[[str], tuple[str, ...]] = lambda _engine: ()) -> None:
+        self._path, self._kinds = path, kinds
         self._last: Running | None = None
         self._lock = threading.Lock()
 
     def read(self) -> Running | None:
         """Raises when the store cannot be read."""
-        running = running_in(config_fold.engine_modes(self._path()).effective)
+        running = self.named(running_in(config_fold.engine_modes(self._path()).effective))
         with self._lock:
             self._last = running
         return running
+
+    def named(self, running: Running | None) -> Running | None:
+        """The same mode, which can also say what kinds of work its engines do."""
+        return running and replace(running, kinds={engine: self._kinds(engine) for engine in running.engines})
 
     def get(self) -> Running | None:
         try:
@@ -168,6 +188,9 @@ class ModeKeeper:
         self._wake = asyncio.Event()
         self._loop: asyncio.AbstractEventLoop | None = None
         self._saved: Any = None
+
+    def named(self, running: Running | None) -> Running | None:
+        return self._current.named(running)
 
     # -- the loop ---------------------------------------------------------------------------
 

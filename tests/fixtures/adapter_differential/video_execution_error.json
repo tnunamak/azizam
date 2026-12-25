@@ -44,10 +44,10 @@
       "response": {
         "body": {
           "kind": "json",
-          "text": "{\"id\":\"video_<job:1>\",\"object\":\"video\",\"azizam_object\":\"video.generation\",\"status\":\"failed\",\"azizam_status\":\"failed\",\"progress\":5,\"created_at\":\"<time>\",\"completed_at\":\"<time>\",\"expires_at\":\"<time>\",\"prompt\":null,\"remixed_from_video_id\":null,\"error\":{\"code\":\"video_generation_failed\",\"message\":\"ComfyUI LTXVConcatAVLatent node 12: execution failed\"},\"updated_at\":\"<time>\",\"model\":\"ltx-2.5-t2v\",\"size\":\"960x512\",\"seconds\":\"5\",\"actual_seconds\":5.0417,\"azizam_resolved_model\":\"video-ltx-2.5-t2v\"}"
+          "text": "{\"id\":\"video_<job:1>\",\"object\":\"video\",\"azizam_object\":\"video.generation\",\"status\":\"failed\",\"azizam_status\":\"failed\",\"progress\":0,\"created_at\":\"<time>\",\"completed_at\":\"<time>\",\"expires_at\":\"<time>\",\"prompt\":null,\"remixed_from_video_id\":null,\"error\":{\"code\":\"video_generation_failed\",\"message\":\"ComfyUI LTXVConcatAVLatent node 12: execution failed\"},\"updated_at\":\"<time>\",\"model\":\"ltx-2.5-t2v\",\"size\":\"960x512\",\"seconds\":\"5\",\"actual_seconds\":5.0417,\"azizam_resolved_model\":\"video-ltx-2.5-t2v\",\"typical_seconds\":49}"
         },
         "headers": {
-          "content-length": "<492 after normalisation>",
+          "content-length": "<513 after normalisation>",
           "content-type": "application/json"
         },
         "status": 200
@@ -67,13 +67,14 @@
       "response": {
         "body": {
           "kind": "json",
-          "text": "{\"error\":{\"message\":\"Video content is not ready yet (status=failed)\",\"type\":\"invalid_request_error\",\"code\":\"video_not_ready\"}}"
+          "text": "{\"error\":{\"message\":\"This video failed: ComfyUI LTXVConcatAVLatent node 12: execution failed. Send the request again to make a new one.\",\"type\":\"invalid_request_error\",\"code\":\"video_failed\"}}"
         },
         "headers": {
-          "content-length": "126",
-          "content-type": "application/json"
+          "content-length": "191",
+          "content-type": "application/json",
+          "x-should-retry": "false"
         },
-        "status": 404
+        "status": 409
       }
     }
   ],

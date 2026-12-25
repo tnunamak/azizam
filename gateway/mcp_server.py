@@ -44,6 +44,7 @@ from __future__ import annotations
 
 from gateway import capability_ids, engine_unavailable, media_fetch, memory_failure_words, off_loop_spawn, run_tag
 from gateway.failed_turns import FailedTurns, Failure, Work
+from gateway.job_times import TIME_FIELDS
 from gateway.media_jobs import ERROR_FIELDS, PHASE_FIELDS, is_terminal
 
 import asyncio
@@ -1314,7 +1315,7 @@ class Tools:
         try:
             return await asyncio.wait_for(self.deps.call(self.request, built.method, built.path, **kwargs), timeout)
         except asyncio.TimeoutError:
-            raise CallError("the gateway did not answer in time; retry with mode=async if the workflow offers it") from None
+            raise CallError("No answer yet. The first run may still be going: check `requests` before you start it again.") from None
 
     @staticmethod
     def _run_tag(value: Any) -> str | None:
@@ -1386,11 +1387,13 @@ class Tools:
         out: dict[str, Any] = {"status": state["status"], "job_id": job_id,
                                "job_profile": self._job_profiles[job_id]}
         out.update({name: state["raw"].get(name) for name in (*PHASE_FIELDS, "attempt_number", "previous_attempts", "queue_position")})
+        # Waiting or being made, since when, and how long it usually takes; each only when the gateway knows it.
+        out.update({name: state["raw"][name] for name in (*TIME_FIELDS, "typical_seconds") if state["raw"].get(name) is not None})
         if entry:
             out["target"] = entry["short_id"]
         elif state["raw"].get("workflow"):
             out["target"] = str(state["raw"]["workflow"]).split(".")[-1]
-        if state["progress"] is not None:
+        if state["progress"]:       # 0: the engine has not said how far it is
             out["progress"] = state["progress"]
         ended = None
         if self._turn is not None and is_terminal(state["status"]):

@@ -279,19 +279,18 @@ def test_the_workflow_drift_check_is_spawned_off_the_loop(monkeypatch, tmp_path)
 
 # --- /health -------------------------------------------------------------------------------------
 
-def test_health_reads_the_app_credential_count_off_the_event_loop(monkeypatch):
+def test_health_checks_the_session_key_off_the_event_loop(monkeypatch):
     seen_on_loop: list[bool] = []
 
-    def count() -> int:
+    def problem(_path) -> None:
         seen_on_loop.append(_on_loop_thread())
-        return 0
 
-    monkeypatch.setattr(proxy, "active_app_credential_count", count)
+    monkeypatch.setattr(proxy, "session_view_key_problem", problem)
 
     response = TestClient(proxy.app).get("/health")
 
     assert response.status_code == 200
-    assert seen_on_loop and not any(seen_on_loop), "/health read SQLite on the event loop thread"
+    assert seen_on_loop and not any(seen_on_loop), "/health read a file on the event loop thread"
 
 
 def _fake_bin_dir(tmp_path: Path, scripts: dict[str, str]) -> Path:

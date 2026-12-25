@@ -498,7 +498,7 @@ def create_home_router(*, store, receipts_path: Callable[[], Path], require_sess
                          # Home's evidence is already an allowlist (no request
                          # IDs, endpoints or error text); copy it unchanged.
                          "availability": {"evidence": dict(evidence),
-                                          **({"message": availability["message"]} if availability.get("message") else {})}})
+                                          **{key: availability[key] for key in ("message", "resumes_at") if availability.get(key)}}})
         receipts = [{**{key: row.get(key) for key in ("request_id", "status", "intent")},
                      "created_at": row.get("created_at", row.get("_stored_at")),
                      # Why it failed, in the words the request page uses, when the gateway knows.

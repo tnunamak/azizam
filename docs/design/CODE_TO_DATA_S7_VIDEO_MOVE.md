@@ -97,8 +97,12 @@ Not in `request_facts` (private; decision 2):
 `RunJobView` gains `progress: int = 0` (0 to 100), read from the job row column `progress` (`gateway/media_jobs.py:343`, which the
 runner already writes: `workflow_run.py:757`, `:793`). The video status body uses `view.progress`; the hard-coded 0/100 at
 `shapes.py:521` goes. Monotonic: the runner writes `max(previous, new)` (video-60). V5b owns this. The runner's engine-progress
-reports (queue-only poll = 25, sampler restarts) reach the row through `ctx.record_progress(pct)` (new, V5b, on `RunContext`,
-`workflow_run.py:~201`), called from the poll loop in `graph_round.run_round`.
+reports reach the row through `ctx.record_progress(pct)` (new, V5b, on `RunContext`, `workflow_run.py:~201`), called from the
+poll loop in `graph_round.run_round`.
+
+Since 2026-12-24 only a percent that the engine itself reported is shown as progress. The fixed marks of the runner's own steps
+(5, 20, 25, 50) are gone or stay internal, and a job says `phase`, `making_started_at` and `elapsed_seconds` instead
+(`gateway/job_times.py`). The video status body keeps `progress` 0 without a reading, because OpenAI's shape requires the field.
 
 ### 1.4 Validation vocabulary
 
@@ -284,7 +288,8 @@ reconcile loop never touched job views. V5d's rig helper (section 5.2) exists be
 Order, as `proxy_graph_video_content` (`proxy.py:13136`):
 
 1. 503 `Video generation not enabled` when `DERIVED.COMFY_ENABLED` is false (unchanged, in the thin handler).
-2. Not a job of the caller: 404. Not succeeded: 404 `Video content is not ready yet (status=<wire word>)`, code `video_not_ready`,
+2. Not a job of the caller: 404. Failed or cancelled: 409 `video_failed` or `video_canceled` with the job's own reason, no
+   `Retry-After`, `x-should-retry: false`. Waiting or running: 404 with `Retry-After`, `Video content is not ready yet (status=<wire word>)`, code `video_not_ready`,
    type `invalid_request_error` (`shapes.py:531` today uses a different type; V5b makes it `invalid_request_error`, video-70).
 3. One result with `media_type video/*`; otherwise 500 `No video output found in job` (type `api_error`).
 4. **Result processing before store (adapter side).** The audio strip (`record.audio is False` -> `media_metadata.strip_audio`,

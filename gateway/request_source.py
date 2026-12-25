@@ -26,6 +26,12 @@ _run_tag: ContextVar[str | None] = ContextVar("receipt_run_tag", default=None)
 _trusted_address: ContextVar[dict | None] = ContextVar("receipt_trusted_address", default=None)
 
 
+def current_request_state() -> dict:
+    """The state of the request being answered (``request.state`` as a mapping). Empty outside a request."""
+    holder = _trusted_address.get()
+    return (holder or {}).get("request_state") or {}
+
+
 def note_trusted_address(app_id: str, address: str) -> None:
     """Record that this request ran as ``app_id`` because ``address`` is trusted."""
     holder = _trusted_address.get()
@@ -173,7 +179,7 @@ class RequestSourceMiddleware:
         ui_token = _gateway_ui.set(current_gateway_ui() or ui_origin)
         token = _client_hint.set(hint)
         tag_token = _run_tag.set(tag)
-        address_token = _trusted_address.set({})
+        address_token = _trusted_address.set({"request_state": scope.setdefault("state", {})})
         try:
             await self.app(scope, receive, send)
         finally:
