@@ -65,7 +65,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/ci-cases"
           printf '%s\n' "$PWD" > "$RUNNER_TEMP/ci-cases/root.txt"
       - name: Run hermetic pytest
-        run: scripts/run-hermetic-pytest.sh --junit-xml-out "$RUNNER_TEMP/ci-cases/pytest.xml" -q
+        run: scripts/run-hermetic-pytest.sh --junit-xml-out "$RUNNER_TEMP/ci-cases/pytest.xml" -q -rsx -n 4 --dist worksteal --order-seed "$GITHUB_RUN_ID"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

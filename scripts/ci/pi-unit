@@ -8,6 +8,9 @@ reporter=$1
 cd "${BASH_SOURCE[0]%/*}/../../integrations/pi"
 npm ci --no-audit --no-fund
 npx tsc --noEmit
+# The Pi of the lock file, so that a machine without its own Pi does not skip these tests.
+export PI_BIN="$PWD/node_modules/.bin/pi"
+[[ -x $PI_BIN ]] || { echo "pi-unit: the lock file installed no pi program" >&2; exit 1; }
 files=()
 for file in test/*.test.ts; do
   [[ $file == test/live.test.ts ]] || files+=("$file")
