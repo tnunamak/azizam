@@ -41,7 +41,7 @@ Owner rules, applied everywhere:
 ```bash
 scripts/test-affected --list          # selection, also as JSON (2)
 scripts/test-affected -- -n 4         # affected Python + vitest --changed
-scripts/test-affected --e2e -- -n 4   # + Playwright --only-changed (build web/ first)
+scripts/test-affected --e2e -- -n 4   # + all Playwright journeys (build web/ first)
 ```
 
 Lanes use 4 workers. Many lanes share one 24-core host. A local pass is never merge evidence.
@@ -138,7 +138,7 @@ A `FAIL` opens or updates a `live-red` issue, triaged the same day. The fix is u
 ## 2. Affected-only selection
 
 `scripts/test-affected` (exists) stays the local selector and never feeds the gate. For Python tests it reads the recorded test map
-(`docs/ops/CI.md`, "Affected tests for lanes"); web tests still go by imports. Slice L1 completes its contract:
+(`docs/ops/CI.md`, "Affected tests"); web tests still go by imports. Slice L1 completes its contract:
 
 - **Input.** Committed changes only (`merge-base..HEAD`), as today. This is the documented contract. `--changed-path P` (repeatable) replaces the git diff for mutant replay.
 - **Output.** `--json` prints, per framework, `selected` (case or file IDs), `reason` per changed file, or `UNKNOWN` where the framework has no mapping.

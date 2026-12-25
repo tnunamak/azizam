@@ -295,6 +295,7 @@ else
     cores=$(nproc); cap=$(( cores / 3 )); ((cap > 8)) && cap=8; ((cap < 1)) && cap=1
     load1=$(cut -d' ' -f1 /proc/loadavg); load1=${load1%%.*}
     ((load1 > cores)) && cap=$(( cap / 2 > 1 ? cap / 2 : 1 ))
+    [[ ${GITHUB_ACTIONS:-} != true ]] || cap=$cores  # a machine of its own: nobody to protect
     if ((requested > cap)); then
       echo "run-hermetic-pytest: capping xdist workers $requested -> $cap (nproc $cores, load1 $load1)" >&2
       capped=(); expect_value=0
