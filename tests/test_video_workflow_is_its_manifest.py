@@ -44,7 +44,7 @@ KEYFRAMES_MID = (("video-ltx-2.5-keyframes-mid", "mid_frame"), ("video-minimax-h
 LONG = ("video-ltx-2.5-long", "video-minimax-h3-long")
 CASES = [
     *((model, case) for model in TEXT for case in (
-        {}, {"input_reference": PICTURE}, {"seconds": 3.2}, {"seconds": 16}, {"size": "720x1280"}, {"size": "4000x4000"},
+        {}, {"input_reference": PICTURE}, {"seconds": 3.2}, {"seconds": 16}, {"size": "600x700"}, {"size": "4000x4000"},
         {"negative_prompt": ""}, {"negative_prompt": "blur"}, {"seconds": 0.1}, {"seconds": 900},
         {"shots": [{"prompt": "first", "seconds": 4}, {"prompt": "second", "seconds": 4}]})),
     *((model, {"input_reference": PICTURE, **case}) for model in FROM_PICTURE for case in (
@@ -55,7 +55,7 @@ CASES = [
     *((model, {"input_reference": PICTURE}) for model in KEYFRAMES),
     *((model, {"input_reference": PICTURE, "seconds": 16, **extension(last_frame=PICTURE)}) for model in KEYFRAMES),
     *((model, {"input_reference": PICTURE, **extension(last_frame=PICTURE, **{middle: PICTURE})}) for model, middle in KEYFRAMES_MID),
-    *((model, case) for model in LONG for case in ({}, {"seconds": 24}, {"seconds": 24, "size": "720x1280"})),
+    *((model, case) for model in LONG for case in ({}, {"seconds": 24}, {"seconds": 24, "size": "600x700"})),
 ]
 
 
