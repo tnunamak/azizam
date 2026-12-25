@@ -116,7 +116,7 @@ def test_an_agent_sets_up_an_app_from_plan_to_first_answer_and_the_app_outlives_
                  "choices": [{"index": 0, "message": {"role": "assistant", "content": "It works."}, "finish_reason": "stop"}],
                  "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}}}}]}), host="litellm.fk.test")
     register_litellm(monkeypatch, world.path, engine.base_url)
-    monkeypatch.setattr(world.g.proxy, "currently_loaded_model", lambda *a, **k: None)  # no local engine to ask
+    monkeypatch.setattr(world.g.proxy, "currently_loaded_model", lambda *a, **k: f"/models/{MODELS[0]}")  # it runs already
 
     # The plan is the guide's own example, so the guide cannot drift from what the gateway accepts.
     guide = (Path(__file__).parents[1] / "docs/ops/HEADLESS_ACCESS.md").read_text()

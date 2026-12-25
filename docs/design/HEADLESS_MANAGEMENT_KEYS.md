@@ -99,8 +99,8 @@ manage only what it made. The calls and refusals are in `docs/ops/HEADLESS_ACCES
 - **A person has the last word.** Any change to an App or plan drops its row in `setup_key_objects`. Database
   triggers do that (`setup_key_*`), so it holds for every writer; only the key's own change writes the row again, in
   the same transaction. An App is in reach only while its plan is too. So after a person moves or changes the App, or
-  widens its plan, or lets the App name people, the key adds no App key and no trusted address there: those give what the plan gives. A plan that
-  a person, an invitation, a setting or another App uses cannot be changed by the key.
+  widens its plan, or lets the App name people, the key adds no App key and no trusted address there: those give what
+  the plan gives. A plan that a person, an invitation, a setting or another App uses cannot be changed by the key.
 - **An App in reach, with all its keys.** The key can revoke any App key and remove any trusted address of an App in
   its reach, also one that the owner added by hand. The record names Apps, not their keys.
 - **Scopes in the request give nothing.** An App key made with `scopes` such as `manage` stays an App key: both
