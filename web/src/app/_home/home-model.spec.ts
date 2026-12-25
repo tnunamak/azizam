@@ -126,8 +126,21 @@ describe("H6 Recent is the person's own work, makes first", () => {
   const rows = [row({ icon_key: "image", typical_seconds: 9 })];
 
   it("puts in-progress makes first, then results newest first, without unavailable media", () => {
-    const items = recentItems({ receipts, media, chats, rows, mediaOutputKinds: MEDIA_KINDS });
+    const items = recentItems({ receipts, media, chats, jobs: [], rows, mediaOutputKinds: MEDIA_KINDS });
     expect(items.map((item) => item.key)).toEqual(["making:j1", "media:m1", "chat:c1"]);
+  });
+
+  it("asks the job, not its request, whether the work is still being made", () => {
+    const requests = [
+      // The picture is finished, but the request that asked for it stays "accepted".
+      { request_id: "r1", job_id: "mj_done", intent: "image.generate", path: "/me/api/make/jobs", status: "accepted" },
+      // The video is being made, but the request ended when the job was accepted.
+      { request_id: "r2", job_id: "mj_video", intent: "video.generate", path: "/v1/videos", status: "succeeded" },
+    ] as unknown as HomeReceipt[];
+    const jobs = [{ job_id: "mj_video", intent: "video.generate", status: "running", created_at: NOW - 30, updated_at: NOW, assets: [] }];
+    const items = recentItems({ receipts: requests, media: [], chats: [], jobs, rows, mediaOutputKinds: MEDIA_KINDS });
+    expect(items).toMatchObject([{ kind: "making", making: "video", jobId: "mj_video", startedAt: NOW - 30 }]);
+    expect(items).toHaveLength(1);
   });
 
   it("uses UTC for offset-free creation times while respecting explicit offsets", () => {
@@ -144,7 +157,7 @@ describe("H6 Recent is the person's own work, makes first", () => {
         { asset_id: "utc", kind: "image", created_at: "2026-11-23T11:30:00Z" },
         { asset_id: "invalid", kind: "image", created_at: "not a date" },
       ] as unknown as HomeCreation[];
-      const items = recentItems({ receipts: [], media: synthetic, chats: [], rows, mediaOutputKinds: MEDIA_KINDS });
+      const items = recentItems({ receipts: [], media: synthetic, chats: [], jobs: [], rows, mediaOutputKinds: MEDIA_KINDS });
       expect(items.map((item) => item.key)).toEqual(["media:offset", "media:bare", "media:utc", "media:invalid"]);
       expect(items[1]).toMatchObject({ at: parse(`${bare}Z`) / 1000 });
       expect(items[3]).toMatchObject({ at: null });
@@ -154,7 +167,7 @@ describe("H6 Recent is the person's own work, makes first", () => {
   });
 
   it("never lists a chat that request history did not keep (no title means no row)", () => {
-    expect(recentItems({ receipts: [], media: [], chats: [], rows, mediaOutputKinds: MEDIA_KINDS })).toEqual([]);
+    expect(recentItems({ receipts: [], media: [], chats: [], jobs: [], rows, mediaOutputKinds: MEDIA_KINDS })).toEqual([]);
   });
 });
 

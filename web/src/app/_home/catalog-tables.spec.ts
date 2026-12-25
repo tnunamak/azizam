@@ -9,7 +9,7 @@ function running(intent: string): HomeReceipt {
 }
 
 function making(row: HomeCapability, mediaOutputKinds: readonly string[]) {
-  return recentItems({ rows: [row], receipts: [running(row.intent)], media: [], chats: [], mediaOutputKinds })[0];
+  return recentItems({ rows: [row], receipts: [running(row.intent)], media: [], chats: [], jobs: [], mediaOutputKinds })[0];
 }
 
 it("recognizes a tab added in the catalog", () => {
