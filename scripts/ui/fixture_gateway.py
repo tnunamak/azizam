@@ -197,6 +197,6 @@ import uvicorn
 # fails with ECONNRESET; on a loaded host that happened mid-journey. Keep idle
 # sockets open for the life of the fixture.
 uvicorn.run(
-    "proxy:app", host="127.0.0.1", port=port, log_level="warning", loop="asyncio",
+    "proxy:server_app", host="127.0.0.1", port=port, log_level="warning", loop="asyncio",
     timeout_keep_alive=3600,
 )

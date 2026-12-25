@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 import pytest
-from PIL import Image, features  # noqa: E402
+from PIL import Image, ImageOps, features  # noqa: E402
 
 from gateway import media_metadata as mm  # noqa: E402
 from gateway import media_delivery
@@ -298,6 +298,56 @@ class WebpTests(unittest.TestCase):
             im_out.seek(i)
             self.assertEqual(list(im_in.convert("RGBA").getdata()),
                              list(im_out.convert("RGBA").getdata()))
+
+
+class RotationTests(unittest.TestCase):
+    """The strip keeps how a phone photo must be turned, and nothing else of what the camera wrote."""
+
+    def _photo(self, fmt: str, turn: int | None, **save) -> bytes:
+        exif = Image.Exif()
+        if turn is not None:
+            exif[0x0112] = turn
+        exif[0x010F] = "Camera Maker"
+        exif[0x0132] = "2026:01:02 03:04:05"
+        exif.get_ifd(0x8825)[1] = "N"   # where it was taken
+        buf = io.BytesIO()
+        _image((48, 32)).save(buf, fmt, exif=exif, **save)
+        return buf.getvalue()
+
+    def test_only_the_rotation_is_kept(self):
+        for fmt, save in (("JPEG", {}), ("PNG", {}), ("WEBP", {"lossless": True}), ("WEBP", {"quality": 80})):
+            for turn in range(2, 9):
+                with self.subTest(fmt=fmt, turn=turn, **save):
+                    src = self._photo(fmt, turn, **save)
+                    out = mm.strip_metadata(src, "." + fmt.lower())
+                    exif = Image.open(io.BytesIO(out)).getexif()
+                    self.assertEqual((dict(exif), dict(exif.get_ifd(0x8825))), ({0x0112: turn}, {}))
+                    self.assertNotIn(b"Camera Maker", out)
+                    self.assertNotIn(b"2026:01:02", out)
+                    self.assertEqual(ImageOps.exif_transpose(Image.open(io.BytesIO(out))).convert("RGB").tobytes(),
+                                     ImageOps.exif_transpose(Image.open(io.BytesIO(src))).convert("RGB").tobytes())
+                    self.assertEqual(mm.strip_metadata(out, "." + fmt.lower()), out)
+                    self.assertEqual(mm.seen_size(out), (32, 48) if turn >= 5 else (48, 32))
+
+    def test_a_picture_that_needs_no_turn_keeps_no_exif(self):
+        for fmt in ("JPEG", "PNG", "WEBP"):
+            for turn in (None, 1, 9):
+                with self.subTest(fmt=fmt, turn=turn):
+                    out = mm.strip_metadata(self._photo(fmt, turn), "." + fmt.lower())
+                    self.assertEqual(len(Image.open(io.BytesIO(out)).getexif()), 0)
+
+    def test_an_unreadable_exif_block_is_dropped(self):
+        src = self._photo("JPEG", 6)
+        start = src.index(b"Exif\x00\x00") + 6
+        broken = src[:start] + b"XX\x00\x00" + src[start + 4:]
+        self.assertNotIn(0xE1, [m for m, _ in _jpeg_segments(mm.strip_metadata(broken, ".jpg"))[0]])
+
+    def test_new_entries_do_not_lose_the_rotation(self):
+        for fmt in ("JPEG", "WEBP"):
+            with self.subTest(fmt=fmt):
+                suffix = "." + fmt.lower()
+                out = mm.embed_image_metadata(mm.strip_metadata(self._photo(fmt, 6), suffix), suffix, {"prompt": "P"})
+                self.assertEqual(dict(Image.open(io.BytesIO(out)).getexif()), {0x0112: 6, 0x0110: "prompt:P"})
 
 
 class ExifTests(unittest.TestCase):
@@ -904,6 +954,20 @@ def test_codec_userdata_removed_or_codec_refused(tmp_path, codec):
         return subprocess.run(["ffmpeg", "-v", "error", "-i", str(filename), "-frames:v", "1",
                                "-threads", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], check=True, capture_output=True).stdout
     assert pixels(path) == pixels(stripped)
+
+
+@pytest.mark.parametrize("suffix", [".mp4", ".mov", ".m4a"])
+@pytest.mark.skipif(not HAVE_FFMPEG, reason=SKIP_FF)
+def test_a_clean_file_with_sound_is_not_changed_again(suffix):
+    """The sound's header names a nominal bitrate far above the real one, which a copy does not repeat: silence at 320k."""
+    picture = [] if suffix == ".m4a" else ["-f", "lavfi", "-i", "color=size=16x16:rate=5:duration=0.5", "-c:v", "libx264", "-threads", "1"]
+    source = subprocess.run(
+        ["ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i", "anullsrc=d=0.5", *picture, "-shortest", "-c:a", "aac", "-b:a", "320k",
+         "-metadata", "comment=SYNTHETIC", "-movflags", "frag_keyframe+empty_moov+use_metadata_tags",
+         "-f", "mov" if suffix == ".mov" else "mp4", "pipe:1"], check=True, capture_output=True).stdout
+    clean = mm.strip_metadata(source, suffix)
+    assert b"SYNTHETIC" in source and b"SYNTHETIC" not in clean
+    assert mm.strip_metadata(clean, suffix) == clean and mm.media_shape(clean) == mm.media_shape(source)
 
 
 @pytest.mark.parametrize("source,declared", [

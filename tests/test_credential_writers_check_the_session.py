@@ -89,6 +89,7 @@ NO_BROWSER = {
     "gateway/admin_runtime.py::create_admin_service_account_key": "the operator's CLI",
     "gateway/service_registry.py::ensure_service_registry": "the gateway seeding or backfilling its own registry at start",
     "gateway/workflow_schema_migration.py::ensure": "the gateway converting its own stored workflow records at start (it moves no credential)",
+    "gateway/workflow_variant_migration.py::ensure": "the gateway writing the edit partners of its own stored workflow records at start (it moves no credential)",
     "gateway/service_registry.py::ensure_workflow_record_step": (
         "the gateway's one-time workflow-record-1 step at start, inside ensure_service_registry: it adds state, published, "
         "incarnation and record_revision to stored workflow records and moves no credential"),
@@ -409,6 +410,9 @@ REVIEWED_UNGUARDED_TABLES = {
     "service_accounts": "a name for an admin key's owner; the key itself is in `credentials`, guarded",
     "account_access": "a person's plan and state, not a secret",
     "session_apps": "the App a sign-in acts through; it cannot hold keys or trusted addresses",
+    "setup_key_objects": "which Apps and plans a setup key made, so which it may manage. No browser sign-in writes a row: only "
+                         "record_made does, in the write a setup key itself asked for, after that transaction checked that the "
+                         "key is live and its person is still the owner (gateway/management_keys.py)",
     "operator_settings": "settings; the ones that hold a secret keep it in provider_secrets, and the registry and OIDC writers are guarded",
 }
 NOT_CREDENTIAL_TABLES = {

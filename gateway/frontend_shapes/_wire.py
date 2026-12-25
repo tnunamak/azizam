@@ -319,7 +319,7 @@ def declared_target(snapshot: RegistrySnapshot, row: FrontendRow, servable: Call
     """The name of the row's workflow that declares itself the ``field`` variant of ``name`` (a closed one too, so the
     caller is told it is closed)."""
     pool = candidates(snapshot, row, servable, include_closed=True)
-    found = declared_variant([{**entry.contract, "id": entry.id} for entry in pool], field, name)
+    found = declared_variant((({**entry.contract, "id": entry.id}, entry.provenance.trusted) for entry in pool), field, name)
     return str(found["id"]).removeprefix(f"{found.get('intent')}.") if found is not None else None
 
 

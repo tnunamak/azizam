@@ -6,6 +6,7 @@ workflow JSON, and tests the peak-normalize post-process on real ffmpeg audio.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import shutil
@@ -61,6 +62,10 @@ class PeakNormalizeTests(unittest.TestCase):
         quiet = _sine(-30.0, ".wav")
         out = proxy._peak_normalize_audio(quiet, "audio/wav; charset=binary", -1.0)
         self.assertAlmostEqual(_peak_db(out, ".wav"), -1.0, delta=0.6)
+
+    def test_a_file_without_sound_is_delivered_as_it_is(self) -> None:
+        picture = b"\x89PNG\r\n\x1a\n" + bytes(32)
+        self.assertEqual(asyncio.run(proxy._level_result_audio([picture], [-1.0])), [picture])
 
     def test_already_at_target_returns_input_unchanged(self) -> None:
         loud = proxy._peak_normalize_audio(_sine(-20.0, ".flac"), "audio/flac", -1.0)

@@ -10,16 +10,19 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { adminFetch, type Credential } from "@/lib/api";
 import { peopleApi } from "@/app/people/people-api";
 import { toast } from "@/lib/toast";
-import { accessLabel, keyState, managementKeyError } from "@/lib/management-keys";
+import {
+  accessLabel,
+  accessOf,
+  keyState,
+  managementKeyError,
+  revokeEffect,
+} from "@/lib/management-keys";
 
 const ownerKeysKey = ["admin", "management-keys"] as const;
 
-/** A person's control-plane key: made for a person, with manage or read access. */
+/** A person's control-plane key: made for a person, with one of the management access levels. */
 function isManagementKey(credential: Credential): boolean {
-  return (
-    credential.subject_kind === "user" &&
-    credential.scopes.some((scope) => scope === "manage" || scope === "read")
-  );
+  return credential.subject_kind === "user" && accessOf(credential.scopes) !== null;
 }
 
 /**
@@ -88,7 +91,7 @@ export function ManagementKeysOwnerSection() {
               wrapDescription
               description={
                 <>
-                  {accessLabel(key.scopes.find((s) => s === "manage" || s === "read") ?? null)} ·
+                  {accessLabel(accessOf(key.scopes))} ·
                   Made <RelativeTime ts={key.created_at} /> · Last used{" "}
                   <RelativeTime ts={key.last_used_at} fallback="never" />
                 </>
@@ -119,7 +122,7 @@ export function ManagementKeysOwnerSection() {
           if (!open) setEnding(null);
         }}
         title={`Revoke “${ending?.display_name ?? ""}”?`}
-        description={`Anything using this key stops working right away. It acts as ${
+        description={`${revokeEffect(accessOf(ending?.scopes ?? []))} It acts as ${
           ending ? nameOf(ending.subject_id) : "its person"
         }. You can’t undo this.`}
         confirmLabel="Revoke key"

@@ -303,11 +303,11 @@ def _binding_file_gaps(record: WorkflowRecord, inventories: Mapping[str, Any] | 
     return out
 
 
-def _lacking_files(record: WorkflowRecord, inventories: Mapping[str, Any] | None) -> list[dict[str, str]]:
-    """What the workflow's own bindings lack, when every one of them is judged by a fresh node list and lacks something;
-    else ``[]``. A workflow that can run on several engines runs where it is not lacking, so one binding that is not
+def lacking_files(contract: Mapping[str, Any], inventories: Mapping[str, Any] | None) -> list[dict[str, str]]:
+    """What the bindings of a workflow's ``contract`` lack, when every one of them is judged by a fresh node list and
+    lacks something; else ``[]``. A workflow that can run on several engines runs where it is not lacking, so one binding that is not
     judged, or finds everything, keeps it available."""
-    bindings = record.contract.get("bindings") if isinstance(record.contract.get("bindings"), Mapping) else {}
+    bindings = contract.get("bindings") if isinstance(contract.get("bindings"), Mapping) else {}
     if not inventories or not bindings:
         return []
     found: list[dict[str, str]] = []

@@ -116,6 +116,9 @@ text>, param=..., code=...)`. V5d's text table (section 5.3) is the oracle; V5c 
 
 ### 2.1 What the old code reads from `videos.workflows`
 
+(The release ships no row in that table any more, and a row that names graph nodes is refused: the manifests are the one home.
+CODE_TO_DATA_NEXT.md says what is left.)
+
 `registry/defaults/videos.yml` and `proxy.py:10810` to `:10945`. Per workflow: `file`, `node_roles` (`prompt_node`,
 `negative_prompt_node`, `size_node` (pair or single), `width_node`/`height_node`, `length_nodes`/`length_node`, `frame_rate_nodes`,
 `seed_nodes`, `save_node`, `image_node`, `image_strength_node`, `image_strength_default`, `steps_node`, `prompt_field`, the
@@ -140,6 +143,7 @@ video:                                  # object, optional; absent on a non-vide
     image: input_reference              #   media input (image/*) receiving the first frame (optional role)
     image_strength: image_strength      #   number input, 0..1 (optional role)
     source: source_video                #   media input (video/*) receiving a source clip (optional role)
+    source_duration: clip_seconds       #   number input receiving the seconds read of that clip (optional role)
     last_image: ...                     #   optional; keyframes variants
   size:
     default: 960x512                    # WxH string; used when the request has no size
@@ -159,8 +163,9 @@ video:                                  # object, optional; absent on a non-vide
     image: video.generate.ltx-2.5-i2v
     long:  video.generate.ltx-2.5-long
   requires: []                          # subset of [image, source, extensions]; what a request must supply, section 2.4
-  select_subject: false                 # true: the subject-select pre-pass runs (video-09, video-116 to video-120)
-  chain: false                          # true: this manifest is a chain workflow (handoff, 2.4)
+  chain:                                # present: this manifest is a chain workflow (handoff, 2.4)
+    template: ltx25_chain               # a file of workflows/videos/chains, by its id
+    segment_seconds: 10                 # optional; else videos.chain_segment_seconds
 ```
 
 `inputs.<role input>` keeps its own `type`, `minimum`, `maximum`, `required`; the role names it. A role input needs a matching
@@ -212,12 +217,12 @@ if the target `builder` is a chain engine, it is the chain. The new rule, in the
    old text.
 5. `video.requires: [source]`: `extensions.source_video` or an upload must be present; otherwise the old
    `requires_extensions` refusal text (video-53 family).
-6. `video.select_subject: true` runs `gateway/video_subject.py` (`validate_selection`, `apply_point`, `warnings_for`) as a
+6. A binding with `graph_roles.subject` (the nodes that pick a person) runs `gateway/video_subject.py` (`validate_selection`, `apply_point`, `warnings_for`) as a
    pre-engine stage; code stays code (it is node-graph geometry, M9's "stays code" list), but the *switch* is manifest data
    instead of `workflow_cfg.get("subject_select")` (`proxy.py:12179`, `:12542`).
 
-`requires_extensions` is `video.requires: [extensions]`; `source_video_input` is `video.roles.source`; `chain_segment_seconds`,
-`max_total_seconds` and `allow_untracked_ids` are deployment limits and stay in `videos.yml` (decision 1).
+`requires_extensions` is `video.requires: [extensions]`; `source_video_input` is `video.roles.source`; the default
+`chain_segment_seconds`, `max_total_seconds` and `allow_untracked_ids` are deployment limits and stay in `videos.yml` (decision 1).
 
 ### 2.5 Manifests to change
 
@@ -225,7 +230,7 @@ All ten under `manifests/workflows/`: `video-ltx-2.5-t2v`, `-i2v`, `-keyframes`,
 `video-minimax-h3-t2v`, `-i2v`, `-keyframes`, `-keyframes-mid`, `-long`. For each: add `video:`; add the
 inputs the roles need (`width`, `height`, `length`; `input_reference` and `image_strength` on i2v and keyframes) and their `bindings.comfyui.map` entries copied from the node ids in `videos.yml` (`size_node: ["20","21"]` becomes
 `width -> node 20 input width`, `height -> node 21 input height`, `length -> length_nodes`). Defaults and limits are copied from the
-same file, value for value. The long manifests are `video.chain: true`, carry only the limits and no `roles` they cannot use (their
+same file, value for value. The long manifests have `video.chain`, carry only the limits and no `roles` they cannot use (their
 graph is built by the legacy builder until M9). A test (V5a) proves each value in `video:` equals the `videos.yml` value it came
 from, so the retirement of the `videos.workflows` section (CONFIG_HOMES) cannot lose a number.
 
@@ -474,7 +479,7 @@ decision, as for images. After `submit_run` returns `disposition == "new"`, the 
 `video_<job id>` (`prompt_memory.safe_put`, `proxy.py:11825`), in V5c's `after_submit` hook of the shape; a failed put changes the
 prompt decision to `storage_failed`, as today.
 
-Chain handoff: when step 4 of 2.4 selects a manifest with `video.chain: true`, `to_run_request` returns `LegacyRoute("videos.create")`
+Chain handoff: when step 4 of 2.4 selects a manifest with `video.chain`, `to_run_request` returns `LegacyRoute("videos.create")`
 (a sentinel class in `frontend_shapes/_base.py`, V5c). `row_routes` answers it by calling the registered legacy handler
 (`proxy_graph_video_create`, kept) with the already-parsed body (`body_override`). Count sites in `tests/engine_knowledge_baseline`-style
 ratchet `tests/test_legacy_video_ratchet.py` (V5c) that may only fall.

@@ -2,19 +2,15 @@
 
 The reload runs the gateway's own two steps (``proxy._publish_runtime_config``): ``proxy._load_gateway_workflow_registry``
 (the bundled workflows under the stored ones, read from ``proxy.ADMIN_DB_PATH``, pointed here at the test's database)
-and ``proxy._load_image_graph_roles``. One difference: the gateway passes the effective images section (an owner's
-values over the release defaults); these tests pass the release defaults, since they set no owner images value. A reload
-that raises is the gateway refusing the change after it was saved: the API answers 500 ``registry_not_applied``.
+and ``image_graph_roles.check_registry``. A reload that raises is the gateway refusing the change after it was saved: the API answers 500 ``registry_not_applied``.
 """
 from __future__ import annotations
 
 import copy
 import json
-import shutil
 from pathlib import Path
 
 import pytest
-import yaml
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -23,31 +19,27 @@ from gateway import admin_store, image_graph_roles, registry_layers, service_reg
 from gateway.admin_api import create_admin_router
 from gateway.admin_runtime import AdminSQLiteStore
 from gateway.definition_store import DefinitionStore
-from gateway.discovery import WorkflowRegistry
 from gateway.workflow_registry_store import WorkflowRegistryStore
 from tests.registry_test_helpers import write_legacy_registry_for_test, write_service_registry_for_test
 from tests.test_workflow_owner_api import FACTS_BODY, OWNER, _real_snapshot, os_n
 
 ROOT = Path(__file__).resolve().parents[1]
 BINDING = "comfyui"  # every shipped image graph's binding key
-WORKFLOW_ID = "image.generate.krea2-turbo"  # a stock image workflow with a shipped graph_roles row
+WORKFLOW_ID = "image.generate.krea2-turbo"  # a stock image workflow
 INTENT = "image.generate"
 MODEL = "krea2-turbo"
 OWNER_MODEL = "owner-krea"
 OWNER_ID = f"{INTENT}.{OWNER_MODEL}"
 KREA = "workflows/images/krea2-turbo.json"
 STEPS_NODE = "7"  # the graph's sampler
-PROCESSOR = "10"  # the graph's background-removal node, named by the release row
-
-
-def _shipped_section() -> dict:
-    return yaml.safe_load((ROOT / "registry" / "defaults" / "images.yml").read_text(encoding="utf-8"))
+PROCESSOR = "10"  # the graph's background-removal node, named by the release manifest
 
 
 def _gateway_reload():
-    """The reload's workflow registry and image graph roles; a refused table raises."""
+    """The reload's workflow registry; graph roles that do not describe their graph raise."""
     registry = proxy._load_gateway_workflow_registry(strict=True)
-    return registry, proxy._load_image_graph_roles(_shipped_section(), registry, proxy.DERIVED._GRAPH_BINDING)
+    image_graph_roles.check_registry(registry, proxy.DERIVED._GRAPH_BINDING)
+    return registry
 
 
 @pytest.fixture
@@ -68,18 +60,22 @@ def client(tmp_path, monkeypatch):
     return test_client
 
 
-def _inline(client, graph):
+def _inline(client, graph, processor=PROCESSOR):
+    """The stock contract over ``graph``, whose cut-out step is ``processor`` (None: the binding names none)."""
     contract = client.get(f"/admin/api/workflows/{WORKFLOW_ID}").json()["workflow"]["contract"]
-    binding = contract["bindings"][BINDING]
-    return {**contract, "bindings": {**contract["bindings"], BINDING: {**binding, "workflow": {"inline": graph}}}}
+    binding = {**contract["bindings"][BINDING], "workflow": {"inline": graph}}
+    roles = binding.pop("graph_roles")
+    if processor is not None:
+        binding["graph_roles"] = {**roles, "background": {**roles["background"], "processor": processor}}
+    return {**contract, "bindings": {**contract["bindings"], BINDING: binding}}
 
 
 def _bundled_graph() -> dict:
     return json.loads((ROOT / KREA).read_text(encoding="utf-8"))
 
 
-def _save_and_publish(client, graph) -> None:
-    contract = {**_inline(client, graph), "id": OWNER_ID}
+def _save_and_publish(client, graph, processor) -> None:
+    contract = {**_inline(client, graph, processor), "id": OWNER_ID}
     saved = client.post("/admin/api/workflows", json={"contract": contract, "facts": FACTS_BODY})
     assert saved.status_code == 201, saved.json()
     before = os_n(client)
@@ -89,13 +85,12 @@ def _save_and_publish(client, graph) -> None:
     assert os_n(client) != before  # the publish advanced the serving revision
 
 
-def _request_cutout(tmp_path, registry, roles, configure_engine):
+def _request_cutout(tmp_path, registry, configure_engine):
     from tests.support.s7_parity_images_rig import observe
 
     def setup(rig):
         configure_engine(rig)
         rig.monkeypatch.setattr(proxy, "GATEWAY_WORKFLOW_REGISTRY", registry)
-        rig.monkeypatch.setattr(proxy, "_IMAGE_GRAPH_ROLES", roles)
 
     return observe(tmp_path, "/v1/images/generations", {"json_body": {
         "model": OWNER_MODEL, "prompt": "a red fox", "response_format": "b64_json",
@@ -110,14 +105,14 @@ def test_an_owner_inline_workflow_publishes_and_serves_its_own_cutout(client, tm
     graph[STEPS_NODE]["inputs"]["steps"] = 13
     processor = "11"
     graph[processor] = graph.pop(PROCESSOR)
-    graph["_meta"]["background_removal"].update(transparent_image=[processor, 0], rmbg_node=processor)
-    _save_and_publish(client, graph)
+    graph.pop("_meta")  # the binding alone names the step
+    _save_and_publish(client, graph, processor)
 
     entry = client.get(f"/admin/api/workflows/{OWNER_ID}").json()["workflow"]
     assert entry["contract"]["bindings"][BINDING]["workflow"] == {"inline": graph}
     assert entry["published"] is True
-    registry, roles = _gateway_reload()
-    obs = _request_cutout(tmp_path, registry, roles, cutout_ok)
+    registry = _gateway_reload()
+    obs = _request_cutout(tmp_path, registry, cutout_ok)
 
     assert obs.status == 200, (obs.body, obs.extra)
     assert obs.headers["x-image-background-removal"] == "true"
@@ -135,10 +130,10 @@ def test_an_owner_inline_workflow_without_cutout_metadata_reports_it_is_unsuppor
 
     graph = _bundled_graph()
     graph.pop("_meta")
-    _save_and_publish(client, graph)
+    _save_and_publish(client, graph, None)
 
-    registry, roles = _gateway_reload()
-    obs = _request_cutout(tmp_path, registry, roles, ok)
+    registry = _gateway_reload()
+    obs = _request_cutout(tmp_path, registry, ok)
 
     assert obs.status == 200, (obs.body, obs.extra)
     assert obs.headers["x-image-background-removal"] == "false"
@@ -150,7 +145,7 @@ def test_an_owner_inline_workflow_without_cutout_metadata_reports_it_is_unsuppor
 
 @pytest.mark.parametrize("marker", [{}, {"overrides": WORKFLOW_ID}], ids=["unmarked", "legacy-marker"])
 def test_reload_serves_the_release_over_a_kept_legacy_inline_workflow(client, marker):
-    release = _gateway_reload()[0].get(WORKFLOW_ID).manifest
+    release = _gateway_reload().get(WORKFLOW_ID).manifest
     graph = _bundled_graph()
     graph[STEPS_NODE]["inputs"]["steps"] = 13
     manifest = _inline(client, graph)
@@ -159,21 +154,10 @@ def test_reload_serves_the_release_over_a_kept_legacy_inline_workflow(client, ma
     }}}}, path=client.db)
     stored = admin_store.get_service_registry_json_with_generation(path=client.db)
 
-    registry, _ = _gateway_reload()
+    registry = _gateway_reload()
 
     assert registry.get(WORKFLOW_ID).manifest == release
     assert admin_store.get_service_registry_json_with_generation(path=client.db) == stored
-
-
-def test_a_release_row_whose_workflow_is_not_served_is_still_refused(tmp_path):
-    manifests = tmp_path / "manifests" / "workflows"
-    shutil.copytree(ROOT / "manifests" / "workflows", manifests)
-    (manifests / "krea2-turbo.yml").unlink()
-    (tmp_path / "workflows").symlink_to(ROOT / "workflows")  # graphs resolve beside the manifests
-    registry = WorkflowRegistry.from_directory(manifests)
-    assert WORKFLOW_ID not in registry.ids()
-    with pytest.raises(ValueError, match="unknown graph path"):
-        image_graph_roles.load(_shipped_section(), registry, BINDING)
 
 
 def _with_inline(registry, graph):
@@ -186,7 +170,7 @@ def _with_inline(registry, graph):
 
 
 def test_an_invalid_inline_graph_is_refused_and_never_falls_back_to_the_bundled_file(client, monkeypatch):
-    registry, _ = _gateway_reload()
+    registry = _gateway_reload()
     monkeypatch.setattr(proxy, "GATEWAY_WORKFLOW_REGISTRY", _with_inline(registry, {"1": {"inputs": {}}}))
 
     assert proxy._load_graph_workflow_outcome(MODEL, INTENT) == (None, True)
@@ -195,7 +179,7 @@ def test_an_invalid_inline_graph_is_refused_and_never_falls_back_to_the_bundled_
 
 
 def test_an_inline_graph_is_found_by_its_record_not_by_a_file_name(client, monkeypatch):
-    registry, _ = _gateway_reload()
+    registry = _gateway_reload()
     graph = _bundled_graph()
     monkeypatch.setattr(proxy, "GATEWAY_WORKFLOW_REGISTRY", _with_inline(registry, graph))
 
@@ -206,18 +190,7 @@ def test_an_inline_graph_is_found_by_its_record_not_by_a_file_name(client, monke
 
 
 def test_an_empty_inline_graph_is_refused_and_never_falls_back_to_the_bundled_file(client, monkeypatch):
-    registry, _ = _gateway_reload()
+    registry = _gateway_reload()
     monkeypatch.setattr(proxy, "GATEWAY_WORKFLOW_REGISTRY", _with_inline(registry, {}))
 
     assert proxy._load_graph_workflow_outcome(MODEL, INTENT) == (None, True)
-
-
-def test_graph_roles_ignore_a_row_keyed_by_an_owner_workflow_id(client, monkeypatch):
-    graph = _bundled_graph()
-    _save_and_publish(client, graph)
-    registry, roles = _gateway_reload()
-    record = next(record for record in registry.records() if record.identity.id == OWNER_ID)
-    monkeypatch.setattr(proxy, "_IMAGE_GRAPH_ROLES", {**roles, OWNER_ID: roles[KREA]})
-    cutout = proxy._image_graph_roles(record.manifest, {}, graph, OWNER_MODEL)
-
-    assert "background_removal" not in cutout

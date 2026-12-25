@@ -15,7 +15,7 @@ from gateway.node_graph_runner import GraphHost, NodeGraphRunner, Plan
 
 @pytest.fixture
 def harvest(monkeypatch):
-    def run(*, n, returned, resume, media_type="image/png", batched=True, per_prompt=None):
+    def run(*, n, returned, resume, media_type="image/png", batched=True, per_prompt=None, entries=(), released=None, output_root=None):
         stored, calls, metadata, commits = [], [], [], []
         limits = object()
         outputs = {"out": {"media_type": media_type}}
@@ -51,7 +51,7 @@ def harvest(monkeypatch):
             yield object()
 
         adapter = SimpleNamespace(
-            label="Engine", poll_for=lambda op: None, open=opened,
+            label="Engine", poll_for=lambda op, outputs: None, open=opened,
             compile=lambda op, request, edit=None: ({}, {}),
         )
         runtime = SimpleNamespace(
@@ -61,16 +61,18 @@ def harvest(monkeypatch):
             engine=None, identity=None, problem=None, adapter=None, connection=None,
             limits=lambda: limits, control_timeout=lambda: 1,
             headers=lambda ctx: {}, batching=lambda ctx, adapter: Batching() if batched else None, stages={},
+            output_root=lambda adapter, conn: output_root,
+            release_copies=lambda copies, asset_ids: released.append((len(commits), copies)),
         )
         runner = NodeGraphRunner("b", "a", host)
 
         async def round_result(*args, **kwargs):
             calls.append(kwargs)
-            return SimpleNamespace(prompt_id=resume or "fresh", files={"out": tuple(returned)}, names=())
+            return SimpleNamespace(prompt_id=resume or "fresh", files={"out": tuple(returned)}, entries=entries)
 
-        async def store(ctx, adapter, files, name, result_limits):
+        async def store(ctx, adapter, files, names, result_limits):
             assert result_limits is limits
-            assert name == "out"
+            assert names == ["out"] * len(files)
             stored.extend(files)
             return SimpleNamespace(results={})
 
@@ -113,3 +115,14 @@ def test_resumed_batch_caps_extra_files_at_requested_count(harvest):
 
 def test_resumed_batch_keeps_every_file_of_a_batch_size_input(harvest):
     assert harvest(n=2, per_prompt=2, returned=[b"A", b"B", b"C", b"D", b"extra"], resume="saved") == [b"A", b"B", b"C", b"D"]
+
+
+def test_a_run_resumed_after_a_restart_still_releases_the_engines_file_after_its_commit(harvest, tmp_path):
+    saved = {"filename": "clip_00001_.mp4", "subfolder": "azizam-transient/" + "d" * 32, "type": "output"}
+    released = []
+    harvest(n=1, returned=[b"video"], resume="saved-video", media_type="video/mp4", batched=False,
+            entries=(saved,), released=released, output_root=tmp_path)
+    (commits, (copy,)), = released
+    assert commits == 1, "the Library's record of the result comes first"
+    assert (copy.root, copy.entry, copy.content) == (tmp_path, saved, b"video")
+    assert list(tmp_path.iterdir()) == [], "a saved prompt already has its folder"

@@ -144,13 +144,16 @@ def ensure_service_registry(*, path: Path = admin_store.DB_PATH, actor: str = "s
 
 def _with_workflow_schema_2(stored: dict[str, Any], path: Path, actor: str, release: Mapping[str, Any]) -> dict[str, Any]:
     """``stored`` after the one-time ``workflow-schema-2`` step (CODE_TO_DATA_S3, D3), which runs once, after layering and
-    before anything normalizes the workflow records: a schema 1 record would not load."""
-    from gateway import workflow_schema_migration
+    before anything normalizes the workflow records: a schema 1 record would not load. The one-time steps that need
+    schema 2 records follow it."""
+    from gateway import workflow_schema_migration, workflow_variant_migration
 
     migrated = workflow_schema_migration.ensure(path=path, actor=actor, release=release)
     stored = stored if migrated is None else migrated
     stepped = ensure_workflow_record_step(path=path, actor=actor, release=release)
-    return stored if stepped is None else stepped
+    stored = stored if stepped is None else stepped
+    declared = workflow_variant_migration.ensure(path=path, actor=actor)
+    return stored if declared is None else declared
 
 
 def _parses_as_object(document: str) -> bool:

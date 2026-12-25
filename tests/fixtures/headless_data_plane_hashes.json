@@ -151,7 +151,7 @@
     "VideoGenerationRequest": "24cc88bd611829a290574e3f27ee6ba2563fe27dfc4ff9b13b881f25b45b9160",
     "WorkflowForm_video_edit_rife_interpolate": "d5b5b9ee2e8c42638b8c4c902fbdd71dc10ad8f73e195ef21837e978983c49dc",
     "WorkflowInputs_audio_generate_sa3_small_sfx": "37211dfc572960123b071b04bf2c8d25ec4095fe111a676119776e7fe38938e7",
-    "WorkflowInputs_audio_generate_yue2_song": "7a2b948a7eee6d55583ae09a9c215d222725d0c27deda675338e6bd8432bfe2a",
+    "WorkflowInputs_audio_generate_yue2_song": "cff4bdace6d29b5d07eda7ecedb3612021b06ab522a00f8900f3aa5581cc1f83",
     "WorkflowInputs_image_edit_qwen_image_2_1_edit": "2ac2558a4693bc42e866a9a54859840766898674c9317442d31e156c15e6919f",
     "WorkflowInputs_image_edit_seedvr2_upscale": "6cb5faddeb933f2f8c61837e1fbb0d8027226bf6b1daca3c3cadf7616bf1139c",
     "WorkflowInputs_image_generate_krea2_turbo": "941dd08b3d0badfcd09dbcdcd015e52525a7bd6c1ba181f5970b23cab4161323",

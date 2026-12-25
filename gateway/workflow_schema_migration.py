@@ -395,7 +395,7 @@ AUDIT_ACTION = "operator.service_registry.workflow_schema_2"
 PACKAGE_INDEX_KEY = "extension_package_index"
 
 
-def _refresh_package_proofs(plan: Plan, path: Path, actor: str):
+def refresh_package_proofs(plan: Plan, path: Path, actor: str):
     """The in-transaction part of the apply: a package keeps a keyed proof of each record it installed, to tell whether
     the owner changed it. A converted record would stop matching, and the package could no longer remove it, so a record
     that still matched its proof gets the proof of its converted form. One that did not match keeps a proof that matches
@@ -464,7 +464,7 @@ def ensure(*, path: Path, actor: str = "system", release: Mapping[str, Any] | No
                 path=path,
                 migration_step=STEP,
                 stored_form=True,
-                also_in_transaction=_refresh_package_proofs(plan, path, actor),
+                also_in_transaction=refresh_package_proofs(plan, path, actor),
             )
         except admin_store.OperatorSettingsGenerationConflict:
             continue

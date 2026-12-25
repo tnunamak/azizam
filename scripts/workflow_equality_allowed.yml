@@ -319,3 +319,18 @@ binding_edits:
     operation: add
     value: [{"node": "2", "input": "clip_name"}]
     reason: "Per-request adapter inputs: a list of installed style adapters chained onto the sampler's model edge and an approved text-encoder choice; the old binding had no entry."
+  - workflow: image.generate.krea2-turbo
+    path: [comfyui, graph_roles]
+    operation: add
+    value: {"background": {"input": "images", "output": "image", "processor": "10", "slot": 0}}
+    reason: "The cut-out step and the picture order stand in the manifest's binding; they were a row of the images section, keyed by the graph's path."
+  - workflow: image.edit.qwen-image-2.1-edit
+    path: [comfyui, graph_roles]
+    operation: add
+    value: {"reference_order": ["source_image"], "background": {"input": "images", "output": "image", "processor": "11", "slot": 0}}
+    reason: "The cut-out step and the picture order stand in the manifest's binding; they were a row of the images section, keyed by the graph's path."
+  - workflow: image.edit.seedvr2-upscale
+    path: [comfyui, graph_roles]
+    operation: add
+    value: {"reference_order": ["source_image"], "background": {"input": "images", "output": "image", "processor": "99", "slot": 0}}
+    reason: "The cut-out step and the picture order stand in the manifest's binding; they were a row of the images section, keyed by the graph's path."

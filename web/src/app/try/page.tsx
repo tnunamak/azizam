@@ -43,12 +43,14 @@ import {
   type WorkflowJob,
 } from "./workflow-media";
 import { outputKindOf } from "./workflow-input-meta";
-import { MESH_FILE_SLOTS, makesAModelFromAPicture, meshDetailChoices, meshModeState, photoTo3dOrder } from "./mesh-mode";
+import { MESH_FILE_SLOTS, makesAModelFromAPicture, meshModeState, photoTo3dOrder } from "./mesh-mode";
+import { meshFormSpec } from "./mesh-fields";
 import { MeshMode } from "./mesh-panel";
 import { assignHandoffFiles, hasRequiredHandoffFiles, type PanelFiles } from "./handoff-files";
 import { TRANSCRIBE_FILE_SLOTS } from "./transcribe-mode";
 import { costFrom, localityLabel } from "./result-cost";
 import { chatDefaultChoice } from "./chat-default";
+import { isKnownWord, requestedKind, wordTab, type RequestedKind } from "./requested-kind";
 import { runImageJob } from "./image-job";
 import { EmbeddingResultPanel } from "@/app/try/embedding-result-panel";
 import { summarizeEmbedding } from "@/app/try/embedding-result";
@@ -389,30 +391,6 @@ const TAB_ITEMS: Array<{
 ];
 
 /**
- * Kinds of work Try runs through a workflow. A request for one opens
- * Workflow with only the workflows whose catalog capability matches. The
- * keys are the capability vocabulary, not engine or workflow names.
- */
-type RequestedKind = {
-  /** Lower case, for sentences: "No video is available to you right now." */
-  noun: string;
-  /** The noun takes "are": "No sound effects are available". */
-  plural?: boolean;
-  /** Catalog workflow capabilities that make this kind. */
-  capabilities: string[];
-  /** Try has no way to run this kind at all. */
-  untryable?: boolean;
-};
-const REQUESTED_KINDS: Record<string, RequestedKind> = {
-  video: { noun: "video", capabilities: ["video"] },
-  music: { noun: "music", capabilities: ["music"] },
-  sfx: { noun: "sound effects", plural: true, capabilities: ["sfx"] },
-  sound_effects: { noun: "sound effects", plural: true, capabilities: ["sfx"] },
-  audio: { noun: "audio", capabilities: ["music", "sfx", "audio"] },
-  rerank: { noun: "reranking", capabilities: [], untryable: true },
-};
-
-/**
  * The panels that take files on a form of their own, each with the file slots it declares. A file Home sends goes
  * through assignHandoffFiles to the slots of the tab it opened on; the workflow form's slots are its inputs'.
  */
@@ -421,16 +399,20 @@ const PANEL_FILES: Partial<Record<TryTab, PanelFiles>> = {
   transcribe: { slots: TRANSCRIBE_FILE_SLOTS },
 };
 
-function requestedTabFor(key: string | undefined): TryTab | null {
-  if (!key) return null;
-  if ((capabilityUiPresentation.query_tabs as Record<string, TryTab>)[key]) return (capabilityUiPresentation.query_tabs as Record<string, TryTab>)[key];
-  const kind = REQUESTED_KINDS[key];
-  return kind && !kind.untryable ? "workflow" : null;
+/** Whether a link's name is this workflow: its id, its short id or an alias. */
+function isNamed(workflow: WorkflowOption, name: string) {
+  return workflow.id === name || workflow.short_id === name || Boolean(workflow.aliases?.includes(name));
 }
 
 function workflowMakes(option: CatalogOption, kind: RequestedKind) {
   const capability = option.workflow?.capability;
   return Boolean(capability && kind.capabilities.includes(capability));
+}
+
+/** The kind of work a link's word asks for, given the workflows a catalog lists. */
+function kindIn(key: string | undefined, workflows: CatalogOption[] | undefined): RequestedKind | null {
+  if (!key) return null;
+  return requestedKind(key, new Set((workflows ?? []).flatMap((option) => option.workflow?.capability ?? [])));
 }
 
 /** What the model picker is called in the "none available" line. */
@@ -1354,14 +1336,22 @@ export default function TryPage() {
   const requestedCapability = searchParams.get("capability");
   const requestedModel = searchParams.get("model") ?? searchParams.get("alias");
   const requestedCapabilityKey = requestedCapability?.toLowerCase().trim();
-  const requestedTab = requestedTabFor(requestedCapabilityKey);
-  const requestedKind = requestedCapabilityKey
-    ? (REQUESTED_KINDS[requestedCapabilityKey] ?? null)
+  const [catalog, setCatalog] = useState<CatalogGroups>({});
+  const linkedKind = useMemo(
+    () => kindIn(requestedCapabilityKey, catalog.workflow),
+    [requestedCapabilityKey, catalog.workflow],
+  );
+  const requestedTab: TryTab | null = requestedCapabilityKey
+    ? ((wordTab(requestedCapabilityKey) as TryTab | undefined) ??
+      (linkedKind && !linkedKind.untryable ? "workflow" : null))
     : null;
+  // A word Try does not know can be a kind that a listed workflow makes, so what it opens waits for that list once.
+  const [workflowsAsked, setWorkflowsAsked] = useState(false);
+  const wordPending = Boolean(requestedCapabilityKey) && !workflowsAsked && !isKnownWord(requestedCapabilityKey ?? "");
   // A model in the link is a deliberate choice for this task, even when the
   // catalog does not list it. A kind of work names workflows, not models.
   const linkedModelTab: TryTab | null =
-    requestedModel && !requestedKind ? (requestedTab ?? "chat") : null;
+    requestedModel && !linkedKind && !wordPending ? (requestedTab ?? "chat") : null;
   // "Show all workflows" (or another task, for a kind Try cannot run)
   // clears what the link asked for; a new link asks again.
   const [kindCleared, setKindCleared] = useState(false);
@@ -1370,10 +1360,9 @@ export default function TryPage() {
     setKindKey(requestedCapabilityKey);
     setKindCleared(false);
   }
-  const kindFilter =
-    requestedKind && !requestedKind.untryable && !kindCleared && !requestedWorkflow
-      ? requestedKind
-      : null;
+  const filterFor = (kind: RequestedKind | null) =>
+    kind && !kind.untryable && !kindCleared && !requestedWorkflow ? kind : null;
+  const kindFilter = filterFor(linkedKind);
   const [key, setKey] = useState<TryKey | null>(null);
   const keyGeneration = useRef(0);
   const [keyBusy, setKeyBusy] = useState(false);
@@ -1446,9 +1435,6 @@ export default function TryPage() {
   const [running, setRunning] = useState<TryTab | null>(null);
   const [results, setResults] = useState<Partial<Record<TryTab, Result>>>({});
   const [errors, setErrors] = useState<Partial<Record<TryTab, TryError>>>({});
-  const [catalog, setCatalog] = useState<
-    Partial<Record<TryTab, CatalogOption[]>>
-  >({});
   const catalogRef = useRef<CatalogGroups>({});
   const catalogRequests = useRef<
     Partial<Record<CatalogSection, AbortController>>
@@ -1502,11 +1488,17 @@ export default function TryPage() {
     active: running !== null,
   });
   const owner = viewer.admin;
-  // The Photo to 3D tab exists only while the catalog lists its workflow as runnable for this viewer.
-  const meshWorkflow = catalog.mesh?.[0]?.workflow;
-  const meshState = meshWorkflow
-    ? meshModeState(meshWorkflow.availability, { owner, engineBinding: meshWorkflow.engine_binding })
-    : "hidden";
+  // The Photo to 3D tab exists only while the catalog lists its workflow as runnable for this viewer. It runs the data's
+  // first choice, or the workflow a link names when that one can run.
+  const meshStateOf = (workflow: WorkflowOption | undefined) =>
+    workflow ? meshModeState(workflow.availability, { owner, engineBinding: workflow.engine_binding }) : "hidden";
+  const firstMesh = catalog.mesh?.[0]?.workflow;
+  const meshName = requestedWorkflow ?? (requestedTab === "mesh" ? requestedModel : null);
+  const namedMesh = meshName
+    ? catalog.mesh?.find(({ workflow }) => workflow && isNamed(workflow, meshName))?.workflow
+    : undefined;
+  const meshWorkflow = meshStateOf(namedMesh) === "hidden" ? firstMesh : namedMesh;
+  const meshState = meshStateOf(meshWorkflow);
   const meshShown = meshState !== "hidden";
   // The jobs engines declare. The tab exists only while this person may run one.
   const shownTabs = TAB_ITEMS.filter(
@@ -1575,12 +1567,14 @@ export default function TryPage() {
   // one run, on the tab this page opened, once that tab is showing and its list has loaded.
   const homeHandoff = useRef<HomeHandoff | null | undefined>(undefined);
   const [handoffPending, setHandoffPending] = useState(false);
+  // The tab whose form came on the page last. A tab panel shows its form one step after the tab opens.
+  const [openedForm, setOpenedForm] = useState<TryTab | null>(null);
   const [handoffNotice, setHandoffNotice] = useState<string | null>(null);
   const handoffWorkflowId = useRef<string | null>(null);
   // Files Home sent to a workflow: they take the workflow's file inputs once that workflow's form is set up.
   const handoffFiles = useRef<File[]>([]);
   useEffect(() => {
-    if (homeHandoff.current !== undefined) return;
+    if (homeHandoff.current !== undefined || wordPending) return;
     const taken = takeHomeHandoff(requestedCapabilityKey ?? null);
     homeHandoff.current = taken;
     if (!taken || !requestedTab) {
@@ -1610,7 +1604,7 @@ export default function TryPage() {
       return;
     }
     setHandoffPending(true);
-  }, [requestedCapabilityKey, requestedTab]);
+  }, [requestedCapabilityKey, requestedTab, wordPending]);
   useEffect(() => {
     if (!handoffPending || !homeHandoff.current || !requestedTab || activeTab !== requestedTab) return;
     const section: CatalogSection = requestedTab === "workflow" ? "workflows" : "models";
@@ -1632,7 +1626,7 @@ export default function TryPage() {
     handoffWorkflowId.current = null;
     setHandoffPending(false);
     form.requestSubmit();
-  }, [handoffPending, activeTab, requestedTab, catalogState, prompt, selectedWorkflow, workflowFiles, panelFiles]);
+  }, [handoffPending, activeTab, requestedTab, openedForm, catalogState, prompt, selectedWorkflow, workflowFiles, panelFiles]);
 
   useEffect(() => {
     try {
@@ -1719,8 +1713,7 @@ export default function TryPage() {
     const handoff = homeHandoff.current;
     const target = handoff?.model ?? requestedWorkflow;
     const takesHandoff = requestedTab === "workflow" && Boolean(handoff) &&
-      (!target || target === selectedWorkflow.id || target === selectedWorkflow.short_id ||
-        selectedWorkflow.aliases?.includes(target));
+      (!target || isNamed(selectedWorkflow, target));
     if (takesHandoff) handoffWorkflowId.current = selectedWorkflow.id;
     const body = workflowExampleBody(selectedWorkflow);
     const inputs = workflowDefaults(
@@ -1777,7 +1770,7 @@ export default function TryPage() {
     setActiveTab(tab);
     // A kind Try cannot run was a notice about the link; choosing a task
     // answers it.
-    if (requestedKind?.untryable) setKindCleared(true);
+    if (linkedKind?.untryable) setKindCleared(true);
   }
 
   /** "Try an example" fills a tab's boxes with sample words for its mode. */
@@ -1924,18 +1917,15 @@ export default function TryPage() {
     sourceModel: Record<TryTab, string> = model,
   ) {
     const next = { ...sourceModel };
-    const workflows = (grouped.workflow ?? []).filter(
-      (option) => !kindFilter || workflowMakes(option, kindFilter),
-    );
+    // The list decides whether the link's word is a kind, so it is read from this list and not from the one on screen.
+    const filter = filterFor(kindIn(requestedCapabilityKey, grouped.workflow));
+    const workflows = (grouped.workflow ?? []).filter((option) => !filter || workflowMakes(option, filter));
     // A link that names a kind of work and a model picks that workflow
     // when it is one of them; any other name is not a workflow.
     const linkedWorkflow =
-      kindFilter && requestedModel
+      filter && requestedModel
         ? workflows.find(
-            (option) =>
-              option.id === requestedModel ||
-              option.workflow?.short_id === requestedModel ||
-              option.workflow?.aliases?.includes(requestedModel),
+            (option) => option.workflow && isNamed(option.workflow, requestedModel),
           )
         : undefined;
     if (linkedWorkflow && !workflows.some((option) => option.id === next.workflow))
@@ -2033,6 +2023,7 @@ export default function TryPage() {
         throw new Error("Model catalog unavailable");
       }
       if (!current()) return false;
+      if (section === "workflows") setWorkflowsAsked(true);
       const merged =
         section === "workflows"
           ? { ...catalogRef.current, workflow: grouped.workflow, mesh: grouped.mesh }
@@ -2050,8 +2041,10 @@ export default function TryPage() {
       }));
       return true;
     } catch {
-      if (current())
+      if (current()) {
+        if (section === "workflows") setWorkflowsAsked(true);
         setCatalogState((states) => ({ ...states, [section]: "error" }));
+      }
       return false;
     }
   }
@@ -2829,9 +2822,9 @@ export default function TryPage() {
         )}
       </section>
 
-      {requestedKind?.untryable && !kindCleared ? (
+      {linkedKind?.untryable && !kindCleared ? (
         <p role="status" className="text-muted-foreground text-sm">
-          Try can’t run {requestedKind.noun}. Choose another task.
+          Try can’t run {linkedKind.noun}. Choose another task.
         </p>
       ) : null}
       {(requestedTab === "mesh" || requestedMeshWorkflow) && !meshShown &&
@@ -2896,13 +2889,14 @@ export default function TryPage() {
         </div>
         {shownTabs.map((tab) => {
           if (tab.value === "mesh") {
+            if (!meshWorkflow || !firstMesh) return null;
             // Kept mounted while another tab is open, so a picture in flight is not cancelled by a tab switch.
             return (
               <TabsContent key="mesh" value="mesh" className="mt-4" forceMount>
                 <MeshMode
                   busy={meshState === "busy"}
                   active={displayedTab === "mesh"}
-                  detail={meshDetailChoices(meshWorkflow?.inputs ?? [])}
+                  spec={meshFormSpec(meshWorkflow, firstMesh)}
                   getSecret={async () => (key?.secret ?? (await prepareKey())?.secret ?? null)}
                   initialFile={panelFiles[MESH_FILE_SLOTS[0].inputName] ?? null}
                 />
@@ -2947,6 +2941,7 @@ export default function TryPage() {
                   onSubmit={(event) => void run(tab.value, event)}
                   className="bg-card min-w-0 space-y-4 rounded-xl border p-5"
                 >
+                  <FormOpened tab={tab.value} onOpened={setOpenedForm} />
                   {/* The selected tab is the heading; repeating it above the
                       form said the same word twice. */}
                   {tab.help && (
@@ -3933,6 +3928,12 @@ function CatalogNotice({
   return null;
 }
 
+/** Shows nothing; says when the form it stands in is on the page. */
+function FormOpened({ tab, onOpened }: { tab: TryTab; onOpened: (tab: TryTab) => void }) {
+  useEffect(() => onOpened(tab), [tab, onOpened]);
+  return null;
+}
+
 /**
  * The link asked for a kind of work (video, music, sound effects) that Try
  * runs through workflows. Only workflows of that kind are offered, and the
@@ -3974,7 +3975,7 @@ function KindNotice({
               .
             </>
           ) : (
-            `No ${kind.noun} ${kind.plural ? "are" : "is"} available to you right now. Ask the owner about ${kind.noun}.`
+            `No ${kind.noun} ${kind.noun.endsWith("s") ? "are" : "is"} available to you right now. Ask the owner about ${kind.noun}.`
           )}
         </p>
         {showAll}
@@ -3982,10 +3983,7 @@ function KindNotice({
     );
   return (
     <p role="status" className="text-muted-foreground text-sm">
-      {kind.capabilities.length > 1
-        ? "Choose an audio workflow to make music or sound effects."
-        : `Showing ${kind.noun} workflows.`}{" "}
-      {showAll}
+      {kind.showing} {showAll}
     </p>
   );
 }

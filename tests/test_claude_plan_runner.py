@@ -486,7 +486,9 @@ def test_turns_another_model_answered_are_added_to_the_session_as_a_transcript(e
     assert run(dispatch(env, {"model": MODEL, "messages": messages})).status_code == 200
     one, two = runs(env)
     assert two["argv"][two["argv"].index("--resume") + 1] == one["argv"][one["argv"].index("--session-id") + 1]
-    assert [part["text"] for part in two["stdin"][0]["message"]["content"]][1:] == [
+    # One block, however many turns: the plan's cache looks back only 20 blocks for what the session already sent.
+    (part,) = two["stdin"][0]["message"]["content"]
+    assert part["text"].split("\n\n")[1:] == [
         "[user]\nasked elsewhere", "[assistant]\nanswered elsewhere", "[user]\nagain"]
 
 

@@ -31,9 +31,11 @@ of scope here — this module is the durable substrate those routes call into.
 
 from __future__ import annotations
 
-from gateway import app_binding_guard, request_connections, secret_store, session_guard, sign_in_policy
+from gateway import app_binding_guard, management_keys, request_connections, secret_store, session_guard, sign_in_policy
 from gateway import retention as retention_contract
+from gateway.access_plans import AccessPlan
 from gateway.compat import get_env
+from gateway.management_keys import SetupKey
 from gateway.receipt_context import person_label
 from gateway.sqlite_startup import check_quarantine_pending, connect, store_startup
 
@@ -217,6 +219,13 @@ CREATE TABLE IF NOT EXISTS credentials (
 CREATE INDEX IF NOT EXISTS credentials_subject ON credentials(subject_kind, subject_id);
 CREATE INDEX IF NOT EXISTS credentials_app ON credentials(app_id);
 CREATE INDEX IF NOT EXISTS credentials_active ON credentials(revoked_at);
+-- The Apps and access plans a setup key made, and so may manage (gateway/management_keys.py). Any change to one
+-- drops its row (the setup_key_* triggers below), and only the key's own change writes the row again.
+CREATE TABLE IF NOT EXISTS setup_key_objects (
+  object_id TEXT PRIMARY KEY,
+  credential_id TEXT NOT NULL,
+  FOREIGN KEY(credential_id) REFERENCES credentials(id)
+);
 -- A session App never holds a credential, whoever asks: a key on it would let
 -- a key holder act as that person's signed-in work.
 CREATE TRIGGER IF NOT EXISTS credentials_never_on_session_apps
@@ -493,6 +502,26 @@ BEFORE DELETE ON access_plans
 WHEN EXISTS (SELECT 1 FROM apps WHERE access_plan = OLD.id)
 BEGIN
   SELECT RAISE(ABORT, 'access plan is assigned');
+END;
+CREATE TRIGGER IF NOT EXISTS setup_key_app_changed
+AFTER UPDATE ON apps
+BEGIN
+  DELETE FROM setup_key_objects WHERE object_id = OLD.id;
+END;
+CREATE TRIGGER IF NOT EXISTS setup_key_app_names_people
+AFTER INSERT ON app_signed_names
+BEGIN
+  DELETE FROM setup_key_objects WHERE object_id = NEW.app_id;
+END;
+CREATE TRIGGER IF NOT EXISTS setup_key_plan_changed
+AFTER UPDATE ON access_plans
+BEGIN
+  DELETE FROM setup_key_objects WHERE object_id = OLD.id;
+END;
+CREATE TRIGGER IF NOT EXISTS setup_key_plan_deleted
+AFTER DELETE ON access_plans
+BEGIN
+  DELETE FROM setup_key_objects WHERE object_id = OLD.id;
 END;
 """
 
@@ -1857,26 +1886,32 @@ def _plan_row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
     return data
 
 
-def _validated_plan_json(plan_id: str, doc: Mapping[str, Any]) -> tuple[str, str]:
+def _validated_plan(plan_id: str, doc: Mapping[str, Any]) -> tuple[AccessPlan, str]:
     from gateway.access_plans import plan_from_document, plan_to_document
 
     plan = plan_from_document({**dict(doc), "id": plan_id})
-    return plan.name, json.dumps(plan_to_document(plan), ensure_ascii=False, sort_keys=True)
+    return plan, json.dumps(plan_to_document(plan), ensure_ascii=False, sort_keys=True)
 
 
 def create_access_plan(
-    doc: Mapping[str, Any], *, now: int | None = None, path: Path = DB_PATH,
+    doc: Mapping[str, Any], *, now: int | None = None, key: SetupKey | None = None, path: Path = DB_PATH,
 ) -> dict[str, Any]:
-    """Store a new plan document. The server assigns the id (design §3.1)."""
+    """Store a new plan document. The server assigns the id (design §3.1). ``key`` is the setup key that asked, if one
+    did: it is checked, and the plan is held to its person's plan, in this transaction."""
     plan_id = _gen_id("plan")
-    name, payload = _validated_plan_json(plan_id, {k: v for k, v in doc.items() if k != "id"})
+    plan, payload = _validated_plan(plan_id, {k: v for k, v in doc.items() if k != "id"})
+    name = plan.name
     ts = _now() if now is None else int(now)
     try:
         with _conn(path) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            management_keys.require_live(conn, key)
+            management_keys.require_within_person(conn, key, plan)
             conn.execute(
                 "INSERT INTO access_plans(id, name, plan_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
                 (plan_id, name, payload, ts, ts),
             )
+            management_keys.record_made(conn, key, plan_id)
             conn.commit()
             row = conn.execute("SELECT * FROM access_plans WHERE id = ?", (plan_id,)).fetchone()
     except sqlite3.IntegrityError as exc:
@@ -1905,19 +1940,27 @@ def list_access_plans_in(conn: sqlite3.Connection) -> list[dict[str, Any]]:
 
 
 def update_access_plan(
-    plan_id: str, doc: Mapping[str, Any], *, now: int | None = None, path: Path = DB_PATH,
+    plan_id: str, doc: Mapping[str, Any], *, now: int | None = None, key: SetupKey | None = None, path: Path = DB_PATH,
 ) -> dict[str, Any] | None:
-    """Replace a plan's document. The id never changes (design §2.12)."""
-    name, payload = _validated_plan_json(plan_id, {k: v for k, v in doc.items() if k != "id"})
+    """Replace a plan's document. The id never changes (design §2.12). A setup key (``key``) changes only a plan it
+    made and only its own Apps use; a change by anyone else takes the plan out of the key's hands."""
+    plan, payload = _validated_plan(plan_id, {k: v for k, v in doc.items() if k != "id"})
+    name = plan.name
     ts = _now() if now is None else int(now)
     try:
         with _conn(path) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            management_keys.require_live(conn, key)
+            management_keys.require_plan(conn, key, plan_id)
+            management_keys.require_plan_held_only_by_own_apps(conn, key, plan_id)
+            management_keys.require_within_person(conn, key, plan)
             cur = conn.execute(
                 "UPDATE access_plans SET name = ?, plan_json = ?, updated_at = ? WHERE id = ?",
                 (name, payload, ts, plan_id),
             )
             if cur.rowcount == 0:
                 return None
+            management_keys.record_made(conn, key, plan_id)
             conn.commit()
             row = conn.execute("SELECT * FROM access_plans WHERE id = ?", (plan_id,)).fetchone()
     except sqlite3.IntegrityError as exc:
@@ -2133,13 +2176,15 @@ def create_app(
     owner_user_id: str,
     access_plan: str,
     now: int | None = None,
+    key: SetupKey | None = None,
     path: Path = DB_PATH,
 ) -> dict[str, Any]:
     """Create an App with its accountable person and its assignment.
 
     ``access_plan`` is a plan id or ``"person"`` ("Same as its person"). The
     row and its assignment commit together, so an App never exists without
-    one (design §2.4).
+    one (design §2.4). ``key`` is the setup key that asked, if one did: it
+    makes a service App for its own person, on a plan it made, and nothing else.
     """
     if kind not in APP_KINDS:
         raise ValueError(f"app kind must be one of {APP_KINDS}, got {kind!r}")
@@ -2150,12 +2195,16 @@ def create_app(
     app_id = _gen_id("app")
     with _conn(path) as conn:
         conn.execute("BEGIN IMMEDIATE")
+        management_keys.require_live(conn, key)
+        management_keys.require_new_app(key, kind=kind, owner_user_id=owner_user_id)
+        management_keys.require_plan(conn, key, access_plan)
         _check_app_assignment(conn, access_plan)
         conn.execute(
             "INSERT INTO apps(id, kind, name, owner_user_id, access_plan, created_at) "
             "VALUES (?, ?, ?, ?, ?, ?)",
             (app_id, kind, name, owner_user_id, access_plan, ts),
         )
+        management_keys.record_made(conn, key, app_id)
         conn.commit()
         row = conn.execute(
             "SELECT * FROM apps WHERE id = ?", (app_id,)
@@ -2482,6 +2531,7 @@ def update_app(
     history_keep: bool | None = None,
     history_period: str | None = None,
     session: session_guard.BrowserSession | None = None,
+    key: SetupKey | None = None,
     audit: Mapping[str, Any] | None = None,
     path: Path = DB_PATH,
 ) -> dict[str, Any] | None:
@@ -2491,7 +2541,7 @@ def update_app(
     page's, raises ``NameRejected``. ``owner_user_id`` makes the write apply only to that person's App (``None``
     when it is not there). ``history_keep`` and ``history_period`` set a shared App's request-history setting; the
     period must be one of the request history group's choices. ``session`` is the browser sign-in that asked,
-    checked in this transaction.
+    checked in this transaction. ``key`` is the setup key that asked: it moves an App it made between plans it made.
     ``audit`` (``action``, ``actor_kind``, ``actor_id``, ``actor_label``, extra ``metadata``) is written in the same
     transaction with the name the row had in it (``previous_name``), so a concurrent rename cannot make it wrong.
     """
@@ -2528,17 +2578,21 @@ def update_app(
         _register_name_key(conn)
         conn.execute("BEGIN IMMEDIATE")
         session_guard.require_live(conn, session)
+        management_keys.require_live(conn, key)
+        management_keys.require_app(conn, key, app_id)
         current = conn.execute("SELECT * FROM apps WHERE id = ?", (app_id,)).fetchone()
         if current is None or (owner_user_id is not None and current["owner_user_id"] != owner_user_id):
             return None
         if name is not None:
             _check_new_app_name(conn, current, name)
         if access_plan is not None:
+            management_keys.require_plan(conn, key, access_plan)
             _check_app_assignment(conn, access_plan)
         conn.execute(
             f"UPDATE apps SET {', '.join(assignments)} WHERE id = ?",
             params,
         )
+        management_keys.record_made(conn, key, app_id)
         if audit is not None:
             _audit_in_write(conn, audit, target_kind="app", target_id=app_id, metadata={
                 **({"name": name, "previous_name": current["name"]} if name is not None else {}),
@@ -2591,18 +2645,21 @@ def list_trusted_addresses(
 def add_trusted_address(
     app_id: str, address: str, *, note: str | None = None, created_by: str | None = None,
     max_entries: int, now: int | None = None, session: session_guard.BrowserSession | None = None,
-    path: Path = DB_PATH,
+    key: SetupKey | None = None, path: Path = DB_PATH,
 ) -> dict[str, Any]:
     """Add one entry (``address`` is already normalized). A session App takes none:
     a signed-in person acts through their session, never through an address.
 
     A trusted address lets a device in with no key, so it is a credential: ``session`` is the browser sign-in
-    that asked, checked in this transaction (decision D41)."""
+    that asked, checked in this transaction (decision D41); ``key`` is the setup key that asked, checked there too."""
     ts = _now() if now is None else int(now)
     entry_id = _gen_id("tad")
     with _conn(path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         session_guard.require_live(conn, session)
+        management_keys.require_live(conn, key)
+        management_keys.require_app(conn, key, app_id)
+        management_keys.require_free_address(conn, key, address)
         if conn.execute("SELECT 1 FROM apps WHERE id = ?", (app_id,)).fetchone() is None:
             raise LookupError(f"app {app_id!r} not found")
         if conn.execute("SELECT 1 FROM session_apps WHERE app_id = ?", (app_id,)).fetchone():
@@ -2624,7 +2681,7 @@ def add_trusted_address(
 
 
 def delete_trusted_address(
-    app_id: str, entry_id: str, *, path: Path = DB_PATH,
+    app_id: str, entry_id: str, *, path: Path = DB_PATH, key: SetupKey | None = None,
     session: session_guard.BrowserSession | None = None, audit: Mapping[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """Remove one entry; the address stops being trusted at once. None if absent.
@@ -2636,6 +2693,8 @@ def delete_trusted_address(
     with _conn(path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         session_guard.require_live(conn, session)
+        management_keys.require_live(conn, key)
+        management_keys.require_app(conn, key, app_id)
         row = conn.execute(
             "SELECT * FROM app_trusted_addresses WHERE id = ? AND app_id = ?", (entry_id, app_id),
         ).fetchone()
@@ -3084,6 +3143,7 @@ def create_credential_hash(
     session_id: str | None = None,
     session_timing: Mapping[str, float | None] | None = None,
     session: session_guard.BrowserSession | None = None,
+    key: SetupKey | None = None,
     now: int | None = None,
     path: Path = DB_PATH,
 ) -> dict[str, Any]:
@@ -3095,7 +3155,8 @@ def create_credential_hash(
     It is checked inside the write transaction, before the insert, so a sign-out that commits first
     raises ``SessionEnded`` and one that commits after finds the new key to revoke
     (``gateway/session_guard.py``). ``session_id`` is a different thing: the sign-in the key is
-    bound to, so that signing out revokes it.
+    bound to, so that signing out revokes it. ``key`` is the setup key that started the write, checked in the
+    same place: it adds a key only to an App it made.
 
     Subject invariants:
 
@@ -3131,6 +3192,10 @@ def create_credential_hash(
     ts = _now() if now is None else int(now)
     with _conn(path) as conn:
         session_guard.begin_write(conn, session)
+        if key is not None:
+            conn.execute("BEGIN IMMEDIATE")
+            management_keys.require_live(conn, key)
+            management_keys.require_app(conn, key, subject_id)
         record = _insert_credential_in(
             conn, subject_kind=subject_kind, subject_id=subject_id, app_id=app_id, hash=hash, prefix=prefix,
             display_name=display_name, scopes=scopes, created_by=created_by, expires_at=expires_at,
@@ -3183,10 +3248,15 @@ def _insert_credential_in(
 
 
 def revoke_credential(
-    cred_id: str, *, now: int | None = None, path: Path = DB_PATH
+    cred_id: str, *, now: int | None = None, key: SetupKey | None = None, path: Path = DB_PATH
 ) -> bool:
-    """Mark a credential revoked. Idempotent; returns True if state changed."""
+    """Mark a credential revoked. Idempotent; returns True if state changed. A setup key (``key``) revokes only the
+    keys of the Apps it made."""
     with _conn(path) as conn:
+        if key is not None:
+            conn.execute("BEGIN IMMEDIATE")
+            management_keys.require_live(conn, key)
+            management_keys.require_app_key(conn, key, cred_id)
         changed = revoke_credential_in(conn, cred_id, now=now)
         conn.commit()
         return changed

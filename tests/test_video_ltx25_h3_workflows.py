@@ -208,11 +208,11 @@ class VideoCreateGraphTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(proxy._resolve_video_workflow(name)[0], workflow, name)
 
     def test_no_ltx23_workflow_remains_in_config(self) -> None:
-        workflows = proxy.config["videos"]["workflows"]
+        workflows = proxy._video_workflow_table()
         self.assertEqual([w for w in workflows if "ltx-2.3" in w], [])
 
     def test_long_workflow_is_built_in_code(self) -> None:
-        cfg = proxy.config["videos"]["workflows"]["video-ltx-2.5-long"]
+        cfg = proxy._video_workflow_table()["video-ltx-2.5-long"]
         self.assertEqual(cfg["builder"], "ltx25_chain")
 
     def test_manifest_reference_graph_matches_the_builder(self) -> None:

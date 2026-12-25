@@ -31,6 +31,14 @@ for (const [width, theme] of [
 
     const form = page.getByRole("dialog", { name: "Make a management key" });
     await form.getByRole("textbox", { name: "Key name" }).fill(name);
+    // The kind that only sets up apps says what it can and cannot do, and still fits a phone.
+    await form.getByRole("radio", { name: /Set up new apps/ }).click();
+    await expect(form.getByRole("list", { name: "This key can’t" })).toContainText("Make another management key");
+    await form.getByRole("button", { name: "Make key" }).scrollIntoViewIfNeeded();
+    await expect(form.getByRole("button", { name: "Make key" })).toBeInViewport({ ratio: 1 });
+    await expect.poll(() => page.evaluate(noHorizontalScroll)).toBe(true);
+    await expectNoSeriousViolations(page);
+    await page.screenshot({ path: `test-results/management-keys-apps-${width}-${theme}.png` });
     await form.getByRole("radio", { name: /Read only/ }).click();
     await form.getByRole("combobox", { name: "Lasts for" }).click();
     await page.getByRole("option", { name: "30 days" }).click();

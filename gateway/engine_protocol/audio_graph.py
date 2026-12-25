@@ -13,8 +13,8 @@ What it does, in the order the route checks them:
   names tags. Each is placed on its own, so a workflow whose prompt and tags reach different nodes gets both. When the
   manifest declares no ``prompt``, a request without tags sends its prompt to the ``tags`` input. ``lyrics`` and ``tags`` reach only manifests that declare them, as the route has always ignored them
   elsewhere;
-- reads ``duration`` against the **effective** manifest (``effective_manifest``): the manifest's bounds, narrowed by the
-  workflow's configured limits (the proxy's ``audio.workflows.<name>``). The compiler reads the same effective manifest,
+- reads ``duration`` against the **effective** manifest (``effective_manifest``): the manifest's bounds and default, or
+  those of an owner's row for the workflow (``audio.workflows.<name>``). The compiler reads the same effective manifest,
   so a direct compile and this route refuse the same duration by the same name;
 - **generated inputs**: an input the manifest declares with a ``generate`` rule takes the request's value of the same
   name; when the request names none, ``resolve_generated`` fills it (``gateway/generated_defaults.py``). A job draws it
@@ -57,7 +57,7 @@ class InvalidAudioRequest(ProtocolError):
 
 @dataclass(frozen=True)
 class AudioLimits:
-    """Per-workflow duration policy (the proxy's ``audio.workflows.<name>`` settings). ``None`` means the deployment sets
+    """An owner's duration limits for one workflow (the ``audio.workflows.<name>`` row). ``None`` means the row sets
     nothing, so the manifest's own default or bound stands."""
 
     default_duration: float | None = None
@@ -66,11 +66,11 @@ class AudioLimits:
 
 
 def effective_manifest(manifest: Mapping[str, Any], limits: AudioLimits) -> dict[str, Any]:
-    """The one effective input spec of an audio workflow: the manifest with the deployment's duration policy applied.
+    """The one effective input spec of an audio workflow: the manifest, with an owner's duration limits in place of its own.
 
-    The deployment may narrow the manifest's duration bounds and choose the default; it may not widen them (see
-    ``manifests.apply_deployment_inputs``, which raises at load). With no default from either side, the route's default
-    applies. Both the route edge (``manifest_inputs``) and the compiler read the result, so they agree.
+    ``manifests.apply_deployment_inputs`` raises when the result makes no sense (an empty range, a default outside it).
+    With no default from either side, the route's default applies. Both the route edge (``manifest_inputs``) and the
+    compiler read the result, so they agree.
     """
     narrowing: dict[str, Any] = {}
     if "duration" in manifest["inputs"]:

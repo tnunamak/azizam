@@ -53,6 +53,8 @@ bindings:
     workflow: workflows/images/ideogram-4.6.json
     selectors:
       image: {node: '18', key: images, from: output_dir, decode: none, take: all}
+    graph_roles:
+      background: {input: images, output: image, processor: "21", slot: 0}
     map:
       prompt:
         - node: "5"

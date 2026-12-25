@@ -40,6 +40,7 @@ Use a supported protocol with an App key. Check route and app evidence separatel
 | Discover capabilities, workflows and receipts | [API targets](API_TARGETS.md), [core contracts](CORE_CONTRACTS.md) |
 | Call typed decision models | [Decision guide](ops/DECISIONS.md) |
 | Configure keys and permissions | [Authentication guide](AUTH_GUIDE.md) |
+| Set up a new app from an agent, with no clicks | [Setup key](ops/HEADLESS_ACCESS.md#set-up-a-new-app-with-a-setup-key) |
 
 The running instance's `/docs` page is the interactive API reference. Discovery reflects that instance's configuration and your permissions. Some design documents describe target behavior; the support matrix and implementation notes state the current limits.
 

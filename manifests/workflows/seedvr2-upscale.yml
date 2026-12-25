@@ -56,6 +56,9 @@ bindings:
     workflow: workflows/images/seedvr2-upscale.json
     selectors:
       image: {node: '11', key: images, from: output_dir, decode: none, take: all}
+    graph_roles:
+      reference_order: [source_image]
+      background: {input: images, output: image, processor: "99", slot: 0}
     map:
       source_image:
         - node: "1"

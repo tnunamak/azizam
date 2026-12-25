@@ -112,7 +112,8 @@ operations:
   graph.delete_history: {class: control}
   graph.stats: {class: inventory}
   graph.free: {class: control}
-  # Run operations: the workflow contract's intent names one. `poll` is how the gateway asks whether the run finished:
+  # Run operations: the workflow contract's intent names one; an intent with no row here polls as the first row of the
+  # medium it makes (image, audio or video). `poll` is how the gateway asks whether the run finished:
   # the `ramp_s` gaps first (0 is an immediate check), then every `interval_s`; `max_polls` null leaves the deployment's
   # wait budget as the bound. Each operation keeps the cadence its routes have always used.
   image.generate: {class: generate, run: true, poll: {ramp_s: [0, 0.05, 0.1, 0.2, 0.4], interval_s: 0.5, max_polls: null}}

@@ -2,9 +2,9 @@
 
 A video manifest carries one optional section named after its capability: the role each size, length and picture input
 plays, the size and length limits, the frame grid, which workflow takes over for a picture or a long clip, what a request
-must supply, and two switches. This module reads that section into frozen types and applies the two numeric rules that
-used to live in ``proxy.py``: the frame grid (``seconds_to_length``) and the size clamp (``resolve_size``). It names no
-model, engine or workflow; the manifest is the only place those numbers live.
+must supply, and how a long clip is joined. This module reads that section into frozen types and applies the two numeric
+rules that used to live in ``proxy.py``: the frame grid (``seconds_to_length``) and the size clamp (``resolve_size``). It
+names no model, engine or workflow; the manifest is the only place those numbers live.
 
 ``proxy._seconds_to_length`` and ``proxy._parse_size_clamped`` are the old copies. They stay until the old create path
 goes (V5c), and the tests hold the two to the same answers over a sweep, so there is one rule with two readers, not two
@@ -14,15 +14,19 @@ rules.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from types import MappingProxyType, SimpleNamespace
 from typing import Any
 from pathlib import Path
 
 import json
+import math
 
 import jsonschema
 import yaml
+
+from gateway import config_layers as layers, domain_rows, video_subject
+from gateway.workflow_identity import compatibility_name
 
 
 _REGISTRY_DIR = Path(__file__).resolve().parent.parent / "registry"
@@ -52,12 +56,6 @@ def _checked_fact_rules(document: Mapping[str, Any]) -> Mapping[str, Any]:
     step = facts["grid"]["step"]["default"]
     if type(step) is not int or step <= 0:
         raise ValueError("workflow_fact_source.facts.grid.step.default must be a positive integer")
-    for name, rule in (source.get("roles") or {}).items():
-        for key in ("keys", "fields"):
-            if not isinstance(rule.get(key), list) or not rule[key]:
-                raise ValueError(f"workflow_fact_source.roles.{name}.{key}: missing selector")
-        if "index" in rule and (type(rule["index"]) is not int or rule["index"] < 0):
-            raise ValueError(f"workflow_fact_source.roles.{name}.index must be an exact nonnegative integer")
     return facts
 
 def _load_document(path: Path) -> dict[str, Any]:
@@ -149,6 +147,15 @@ class GridSpec:
 
 
 @dataclass(frozen=True)
+class ChainFacts:
+    """A workflow that joins segments: the graph template that builds the chain, and the longest segment it takes.
+    An older manifest says ``chain: true`` and names no template; its row does, with ``builder``."""
+
+    template: str | None = None
+    segment_seconds: float | None = None
+
+
+@dataclass(frozen=True)
 class VideoManifest:
     roles: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
     size: SizeSpec | None = None
@@ -157,7 +164,7 @@ class VideoManifest:
     variants: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
     requires: frozenset[str] = frozenset()
     select_subject: bool = False
-    chain: bool = False
+    chain: ChainFacts | None = None
 
 
 def video_facts(entry: Any) -> VideoManifest | None:
@@ -169,7 +176,8 @@ def video_facts(entry: Any) -> VideoManifest | None:
     raw = contract.get(contract.get("capability"))
     if not isinstance(raw, Mapping):
         return None
-    size, length, grid = raw.get("size"), raw.get("length"), raw.get("grid")
+    size, length, grid, chain = raw.get("size"), raw.get("length"), raw.get("grid"), raw.get("chain")
+    joined = chain if isinstance(chain, Mapping) else {}
     return VideoManifest(
         roles=MappingProxyType(dict(raw.get("roles") or {})),
         size=SizeSpec(default=size["default"], max=size["max"], multiple=int(size.get("multiple", DEFAULT_SIZE_MULTIPLE))) if size else None,
@@ -181,8 +189,8 @@ def video_facts(entry: Any) -> VideoManifest | None:
             min_frames=grid.get("min_frames"), max_frames=grid.get("max_frames")) if grid else None,
         variants=MappingProxyType(dict(raw.get("variants") or {})),
         requires=frozenset(raw.get("requires") or ()),
-        select_subject=bool(raw.get("select_subject", False)),
-        chain=bool(raw.get("chain", False)),
+        select_subject=video_subject.subject_roles(contract) is not None,
+        chain=ChainFacts(template=joined.get("template"), segment_seconds=joined.get("segment_seconds")) if chain else None,
     )
 
 
@@ -282,42 +290,187 @@ def resolve_size(requested: str | None, size: SizeSpec) -> tuple[int, int]:
     return max(MINIMUM_SIDE, (width // multiple) * multiple), max(MINIMUM_SIDE, (height // multiple) * multiple)
 
 
-def role_fields(role: str) -> tuple[str, ...]:
-    """The names a graph node may give this role's field, in the order they are tried."""
-    return tuple(_DOCUMENT["workflow_fact_source"]["roles"][role]["fields"])
-
-
 def workflow_config(config: Mapping[str, Any]) -> Mapping[str, Any]:
-    """The configuration table declared as the source of legacy workflow facts."""
+    """The limits an owner wrote for a workflow, by its name; a release ships none."""
     source = _DOCUMENT["workflow_fact_source"]
     return (config.get(source["section"]) or {}).get(source["table"]) or {}
 
 
-def configured_facts(config: Mapping[str, Any], contract: Mapping[str, Any]) -> VideoManifest:
-    """Project the same configuration values and node-role bindings both create paths use."""
-    rules = _checked_fact_rules(_DOCUMENT)
+def workflow_row(contract: Mapping[str, Any]) -> dict[str, Any]:
+    """One manifest's facts under the names a configured row gives them; empty without a section."""
+    facts = video_facts(contract)
+    if facts is None:
+        return {}
+    bindings = (binding for binding in (contract.get("bindings") or {}).values() if isinstance(binding, Mapping))
+    row: dict[str, Any] = {"file": next((binding["workflow"] for binding in bindings if binding.get("workflow")), None)}
+    if facts.size:
+        row.update(default_size=facts.size.default, max_size=facts.size.max, size_multiple=facts.size.multiple)
+    if facts.length:
+        row.update(min_seconds=facts.length.min_seconds, max_seconds=facts.length.max_seconds)
+        if facts.length.default_seconds is not None:
+            row["default_seconds"] = facts.length.default_seconds
+    if facts.grid:
+        row.update(frame_rate=facts.grid.fps, length_step=facts.grid.step, length_offset=facts.grid.offset)
+        if facts.grid.max_frames is not None:
+            row["max_length"] = facts.grid.max_frames
+    if domain_rows.IMAGE in facts.requires:
+        row["requires_input_reference"] = True
+    if "extensions" in facts.requires or "source" in facts.requires:
+        row["requires_extensions"] = True
+    if "source" in facts.requires:
+        row["source_video_input"] = facts.roles.get("source")
+    if facts.chain:
+        if facts.chain.template is not None:
+            row["builder"] = facts.chain.template
+        if facts.chain.segment_seconds is not None:
+            row["chain_segment_seconds"] = facts.chain.segment_seconds
+    return row
+
+
+# What the graph is and what the model takes. A manifest that says one of these has the last word on it.
+_MANIFEST_DECIDES = ("file", "requires_input_reference", "requires_extensions", "source_video_input",
+                     "size_multiple", "length_step", "length_offset")
+_VARIANT_KEYS = ((domain_rows.IMAGE, "i2v_workflow"), ("long", "chain_workflow"))
+
+
+def _names(contract: Mapping[str, Any]) -> tuple[str, ...]:
+    """The names a row can be written under, the most exact first."""
+    workflow_id = str(contract.get("id") or "")
+    own = workflow_id.removeprefix(f"{contract.get('intent')}.")
+    return workflow_id, f"{contract.get('capability')}-{own}", compatibility_name(contract)
+
+
+def _owner_row(contract: Mapping[str, Any], config: Mapping[str, Any]) -> Mapping[str, Any]:
+    rows = workflow_config(config)
+    return next((rows[name] for name in _names(contract) if name in rows), {})
+
+
+def _over(contract: Mapping[str, Any], owner: Mapping[str, Any]) -> dict[str, Any]:
+    """The one place that decides between a workflow and its owner's row: each limit the row names wins, the rest stays.
+
+    A raised limit ends where the inputs of the graph end (their ``maximum``), because a run checks those again."""
+    row = workflow_row(contract)
+    if not row or not owner:
+        return {**row, **owner}
+    final = {**row, **owner, **{key: row[key] for key in _MANIFEST_DECIDES if key in row}}
+    roles, inputs = video_facts(contract).roles, contract.get("inputs") or {}
+    width, height, frames, rate = ((inputs.get(roles.get(role, role)) or {}).get("maximum", math.inf)
+                                   for role in ("width", "height", "length", "frame_rate"))
+    if "frame_rate" in final:
+        final["frame_rate"] = min(final["frame_rate"], rate)
+    if "max_length" in final:           # a longer request is shortened to it, so the seconds need no bound of their own
+        final["max_length"] = min(final["max_length"], frames)
+    elif "max_seconds" in final and frames < final["max_seconds"] * final.get("frame_rate", 0):
+        final["max_seconds"] = math.floor(100 * frames / final["frame_rate"]) / 100
+    if "max_size" in final:
+        asked = parse_size(final["max_size"])
+        if asked[0] > width or asked[1] > height:
+            final["max_size"] = f"{min(asked[0], width)}x{min(asked[1], height)}"
+    return final
+
+
+def configured_row(contract: Mapping[str, Any], config: Mapping[str, Any]) -> dict[str, Any]:
+    """One workflow's row as it counts: its manifest's facts with the owner's limits over them. Empty with neither."""
+    return _over(contract, _owner_row(contract, config))
+
+
+def configured_manifest(contract: Mapping[str, Any], config: Mapping[str, Any],
+                        workflow_id: Callable[[str], str | None]) -> VideoManifest | None:
+    """The same as typed facts, for a route that reads those. ``workflow_id`` gives the id behind a workflow's name.
+    A manifest without a section has its owner's row alone, and None without one."""
+    found, owner = video_facts(contract), _owner_row(contract, config)
+    if not owner:
+        return found
+    row = _over(contract, owner)
+    base = found or VideoManifest(select_subject=video_subject.subject_roles(contract) is not None)
+    limits = configured_facts(row)
+    variants = {role: workflow_id(owner[key]) for role, key in _VARIANT_KEYS if owner.get(key)}
+    required = {what for what, key in ((domain_rows.IMAGE, "requires_input_reference"), ("extensions", "requires_extensions"),
+                                       ("source", "source_video_input")) if owner.get(key)}
+    return replace(
+        base, size=limits.size, length=replace(limits.length, default_seconds=row.get("default_seconds")),
+        grid=replace(limits.grid, min_frames=base.grid.min_frames if base.grid else None, max_frames=row.get("max_length")),
+        variants=MappingProxyType({**base.variants, **{role: found_id for role, found_id in variants.items() if found_id}}),
+        requires=base.requires | required,
+        chain=ChainFacts(row["builder"], row.get("chain_segment_seconds")) if row.get("builder") else base.chain)
+
+
+# What a row could say about the graph before a manifest could. Nothing reads these keys; the rest of the row counts.
+_NOT_READ = ("node_roles", "subject_select")
+
+
+def row_problems(section: Mapping[str, Any], context: Mapping[str, Any]) -> list[layers.Problem]:
+    """What an owner has to know about their rows. Nothing here refuses a row: a part that does not count is named."""
+    table = _DOCUMENT["workflow_fact_source"]["table"]
+    rows = section.get(table)
+    if not isinstance(rows, Mapping) or not rows:
+        return []
+    saved = (context.get("registry") or {}).get("workflows")
+    contracts = None                    # without the registry, as at import, nothing can be said about a workflow
+    if isinstance(saved, Mapping):
+        from gateway.discovery import bundled_workflow_manifests   # that module reads this one
+        contracts = [*bundled_workflow_manifests().values(), *(
+            record["manifest"] for record in saved.values() if isinstance(record, Mapping) and isinstance(record.get("manifest"), Mapping))]
+    problems = []
+    for name, row in rows.items():
+        if not isinstance(row, Mapping):
+            continue
+
+        def tell(code: str, message: str) -> None:
+            problems.append(layers.Problem(layers.join_pointer([table, name]), code, layers.DANGLING, message))
+
+        for key in _NOT_READ:
+            if key in row:
+                tell("belongs_in_manifest", (
+                    f"{key} is not read here any more; the rest of this row still counts. Say it in the workflow's own "
+                    "manifest: bind each input to its nodes in `bindings.<engine>.map`, name the size, length and picture "
+                    "inputs in `video.roles`, and name the nodes that pick a person in `graph_roles.subject`."))
+        if contracts is None:
+            continue
+        contract = next((contract for contract in contracts if name in _names(contract)), None)
+        if contract is None:
+            tell("workflow_gone", (
+                "There is no workflow of this name. A row only changes the limits of a workflow; it cannot be one. Save the "
+                "workflow with its graph and its manifest under Workflows, and this row counts for it."))
+            continue
+        final = _over(contract, row)
+        for key, value in row.items():
+            if key in ("file", *_NOT_READ) or final[key] == value:
+                continue
+            why = ("follows from its graph and is said in its manifest" if key in _MANIFEST_DECIDES
+                   else "is as far as its inputs go: to go further, save a copy whose inputs have a higher `maximum`")
+            tell("workflow_decides", f"{key} is {value} here, but {final[key]} counts for this workflow. That {why}.")
+    return problems
+
+
+def workflow_rows(records: Iterable[Any], config: Mapping[str, Any] = MappingProxyType({})) -> dict[str, dict[str, Any]]:
+    """The row of every workflow whose manifest has a section, by its public name. The first record of a name keeps it,
+    as the name lookup does. A variant is named the same way, so a manifest is all a new workflow needs."""
+    contracts = {record.id: record.contract for record in records}
+    rows: dict[str, dict[str, Any]] = {}
+    for contract in contracts.values():
+        facts = video_facts(contract)
+        name = compatibility_name(contract)
+        if facts is None or name in rows:
+            continue
+        rows[name] = configured_row(contract, config)
+        for role, key in _VARIANT_KEYS:
+            if facts.variants.get(role) in contracts:
+                rows[name].setdefault(key, compatibility_name(contracts[facts.variants[role]]))
+    return rows
+
+
+def workflow_table(records: Iterable[Any], config: Mapping[str, Any]) -> dict[str, Any]:
+    """Every video workflow by name, as ``configured_row`` gives it, and an owner's row that belongs to none of them."""
+    records = list(records)
+    known = {name for record in records if video_facts(record) is not None for name in _names(record.contract)}
+    return {**workflow_rows(records, config),
+            **{name: row for name, row in workflow_config(config).items() if name not in known}}
+
+
+def configured_facts(config: Mapping[str, Any]) -> VideoManifest:
+    """The limits of a row, with the shipped default for each one it leaves out."""
     raw = {group: {name: config.get(rule["key"], rule["default"]) for name, rule in fields.items()}
-           for group, fields in rules.items()}
-    roles = {role: item["input"] for role, item in configured_input_targets(config, contract).items()}
-    raw["roles"] = roles
+           for group, fields in _checked_fact_rules(_DOCUMENT).items()}
     # video_facts reads the facts block named by an entry's capability; this projection has no entry, so it names its own block.
     return video_facts({"capability": "configured", "configured": raw})
-
-
-def configured_input_targets(config: Mapping[str, Any], contract: Mapping[str, Any]) -> dict[str, Any]:
-    """The precise binding destinations named by the configuration's node roles."""
-    _checked_fact_rules(_DOCUMENT)
-    meta = config.get("node_roles") or {}
-    roles = {}
-    for role, rule in _DOCUMENT["workflow_fact_source"]["roles"].items():
-        selected = next((key for key in rule["keys"] if meta.get(key)), None)
-        nodes = meta.get(selected, [])
-        if isinstance(nodes, (list, tuple)) and selected == rule.get("indexed_key") and "index" in rule:
-            nodes = nodes[rule["index"]:rule["index"] + 1]
-        nodes = nodes if isinstance(nodes, (list, tuple)) else [nodes]
-        for binding in (contract.get("bindings") or {}).values():
-            for name, targets in (binding.get("map") or {}).items():
-                if any(target.get("node") in nodes and target.get("input") in rule["fields"] for target in targets):
-                    roles[role] = {"input": name, "targets": [target for target in targets
-                        if target.get("node") in nodes and target.get("input") in rule["fields"]]}
-    return roles

@@ -16,6 +16,7 @@ import httpx
 import pytest
 
 import proxy
+from gateway import engine_unavailable
 from tests.support.graph_service import set_derived
 from tests.support.config_snapshot import derived_patch
 from tests.support.graph_selectors import IMAGE_AT_NODE_1
@@ -106,7 +107,8 @@ def test_a_refused_submit_connection_gives_a_502(fake_upstreams, monkeypatch) ->
     error, images = asyncio.run(call())
 
     assert images == []
-    assert (error.status_code, json.loads(error.body)) == (502, {"error": {"message": f"ComfyUI unavailable at {refused}", "type": "api_error"}})
+    assert (error.status_code, json.loads(error.body)) == (502, {"error": {"message": f"ComfyUI unavailable at {refused}", "type": "api_error",
+                                                                              "code": engine_unavailable.CODE}})
 
 
 class _Caller:
