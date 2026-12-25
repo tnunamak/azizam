@@ -383,6 +383,17 @@ def stream_error(error: Any, *, request_fields: Collection[str] | None = None, l
     return error_fields(error, None, request_fields=request_fields, limits=limits)
 
 
+def stream_interrupted_event(surface: str = "chat", *, sequence_number: int = 0) -> bytes:
+    """The event for a stream that stopped before its answer was whole. Ending the body cleanly would make a cut answer
+    look complete. ``surface`` is the caller's format: ``chat``, or ``responses``, whose error events are flat."""
+    code = "upstream_stream_interrupted"
+    error = {"message": CODE_REASONS[code], "type": "api_error", "param": None, "code": code}
+    if surface == "responses":
+        flat = {**error, "type": "error", "sequence_number": sequence_number}
+        return b"event: error\ndata: " + json.dumps(flat).encode() + b"\n\n"
+    return b"data: " + json.dumps({"error": error}).encode() + b"\n\n"
+
+
 def rewrite_stream_errors(data: bytes, *, request_fields: Collection[str] | None = None,
                           limits: Mapping[str, int] | None = None) -> bytes:
     """``data`` is whole server-sent events; an event that carries an ``error`` is rewritten without the engine's words.

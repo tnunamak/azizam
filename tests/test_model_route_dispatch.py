@@ -589,6 +589,39 @@ async def test_review_stream_read_gap_uses_protocol_idle_timeout(harness):
     assert not harness.paid_calls
 
 
+@async_test
+@pytest.mark.parametrize("surface", ["responses", "chat"])
+@pytest.mark.parametrize("cut_event", [False, True])
+async def test_a_stream_that_goes_silent_says_that_the_answer_was_interrupted(harness, surface, cut_event):
+    created = event(type="response.created", sequence_number=6, response={"id": "resp-synthetic"})
+    pieces = [created, COMPLETE[:20], COMPLETE[20:]] if cut_event else [created, COMPLETE]
+
+    class GoesSilent(EventStream):
+        async def __aiter__(self):
+            for piece in self.events[:-1]:
+                yield piece
+            await asyncio.Future()
+
+    harness.service.kinds[KIND.id] = replace(KIND, upstream={**KIND.upstream, "read_timeout_seconds": .04})
+    harness.upstream.routes[("POST", "/v1/responses")] = lambda req: httpx.Response(
+        200, stream=GoesSilent(pieces), headers={"content-type": "text/event-stream"})
+    said = [{"role": "user", "content": "hi"}]
+    response = await harness.call(surface=surface, body={
+        "model": "logical-test", "stream": True, ("input" if surface == "responses" else "messages"): said})
+    output = await consume(response)
+    last = output.decode().rstrip("\n").split("\n\n")[-1]
+    error = json.loads(last.split("data: ", 1)[1])
+    if surface == "chat":
+        assert error["error"]["code"] == "upstream_stream_interrupted"
+    else:
+        assert last.startswith("event: error\n")
+        assert error["type"] == "error" and error["code"] == "upstream_stream_interrupted"
+        assert error["sequence_number"] == (0 if cut_event else 7)
+    assert b"[DONE]" not in output
+    assert harness.receipts[0]["status"] == "failed"
+    assert harness.receipts[0]["metadata"]["terminal_reason"] == "idle_timeout"
+
+
 def paid_first(services):
     record = services["plan-source"]["config"]["models"][0]
     record["routes"] = list(reversed(record["routes"]))

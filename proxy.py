@@ -37302,7 +37302,7 @@ async def _forward_litellm_proxy_request(
                     # a truncated answer look complete. Bytes of a cut event
                     # stay unsent.
                     owner.report(status="failed", reason="read_error")
-                    yield _CHAT_STREAM_INTERRUPTED_EVENT
+                    yield client_errors.stream_interrupted_event()
                 else:
                     owner.report(
                         status="succeeded" if 200 <= resp.status_code < 400 else "failed",
@@ -38462,16 +38462,6 @@ async def openai_realtime_unsupported(request: Request, rest: str = "") -> Respo
 
 
 _SSE_EVENT_BOUNDARY = re.compile(rb"\r\n\r\n|\n\n|\r\r")
-
-
-_CHAT_STREAM_INTERRUPTED_EVENT = b"data: " + json.dumps({
-    "error": {
-        "message": client_errors.CODE_REASONS["upstream_stream_interrupted"],
-        "type": "api_error",
-        "param": None,
-        "code": "upstream_stream_interrupted",
-    },
-}).encode() + b"\n\n"
 
 
 class _ChatCompletionSseRepair:
