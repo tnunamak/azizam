@@ -174,10 +174,10 @@ test("a 3D workflow with settings of its own shows those and no others", async (
   expect([...form.querySelectorAll("label > span:first-child")].map((label) => label.textContent)).toEqual(["Glaze", "Kiln minutes"]);
   expect(within(form).getByText("How the surface looks.")).toBeVisible();
   expect(within(form).getByRole("option", { name: "Shiny", selected: true })).toBeTruthy();
-  expect(await make(form)).toEqual([["photo", "mug.png"], ["glaze", "gloss"]]);
+  expect(await make(form)).toEqual([["photo", "mug.png"], ["glaze", "gloss"], ["model", "mesh.generate.clay-oven"]]);
 });
 
-test("a link that names the second 3D workflow runs that one; no name runs the first choice", async () => {
+test("a link that names the second 3D workflow runs that one; without a name it is the first choice", async () => {
   serve([firstChoice, secondChoice]);
   mocks.params = new URLSearchParams("workflow=mesh.generate.demo-two");
   const linked = render(<TryPage />);
@@ -188,7 +188,7 @@ test("a link that names the second 3D workflow runs that one; no name runs the f
   serve([firstChoice, secondChoice]);
   mocks.params = new URLSearchParams();
   const plain = render(<TryPage />);
-  expect(await make(await photoForm(plain.container))).toEqual([["image", "mug.png"], ["resolution", "1024"]]);
+  expect(await make(await photoForm(plain.container))).toEqual([["image", "mug.png"], ["resolution", "1024"], ["model", "mesh.generate.demo-one"]]);
 });
 
 test("a 3D workflow that leaves the list keeps the picture and the settings in the form", async () => {
@@ -206,7 +206,7 @@ test("a 3D workflow that leaves the list keeps the picture and the settings in t
   await userEvent.click(again);
   await waitFor(() => expect(posts()).toHaveLength(2));
   const sent = posts()[1][1].body as FormData;
-  expect([(sent.get("image") as File).name, sent.get("resolution"), sent.get("model")]).toEqual(["mug.png", "1536", null]);
+  expect([(sent.get("image") as File).name, sent.get("resolution"), sent.get("model")]).toEqual(["mug.png", "1536", "mesh.generate.demo-one"]);
 });
 
 const markup = (element: Element) => element.innerHTML.replace(/«\w+»|:r\w+:|_r_\w+_/g, "ID").replaceAll("><", ">\n<");

@@ -25,8 +25,11 @@ export type MeshFormSpec = {
   picturePart: string;
   /** Shown in this order; a field with a default stands in the form, the others wait under "More options". */
   fields: MeshField[];
-  /** The workflow the request names. Null for the first choice, which the gateway runs for a request that names none. */
-  model: string | null;
+  /**
+   * The workflow the request names: always the one this form was made from. The gateway's own first choice can be another
+   * one, because it does not look at what the person may use, and then the settings would not fit.
+   */
+  model: string;
 };
 
 type MeshWorkflow = { id: string; inputs: WorkflowInput[]; inputMapping?: WorkflowInputMapping };
@@ -57,8 +60,8 @@ function meshField(input: WorkflowInput, mapping: WorkflowInputMapping | undefin
 }
 
 /**
- * The form of one 3D workflow. `first` is the one the gateway runs for a request that names none. The settings that a
- * workflow shares with the first one keep the first one's order, so they do not move when a link opens another workflow.
+ * The form of one 3D workflow. The settings it shares with `first`, the first one listed, keep that one's order, so they
+ * do not move when a link opens another workflow.
  */
 export function meshFormSpec(workflow: MeshWorkflow, first: MeshWorkflow): MeshFormSpec {
   const picture = workflow.inputs.find((input) => input.required && isMediaInput(input));
@@ -71,7 +74,7 @@ export function meshFormSpec(workflow: MeshWorkflow, first: MeshWorkflow): MeshF
       .filter((input) => !input.ignored && input.accepted !== false && !isMediaInput(input) && ["string", "integer"].includes(input.type))
       .toSorted((a, b) => place(a) - place(b))
       .map((input) => meshField(input, workflow.inputMapping)),
-    model: workflow.id === first.id ? null : workflow.id,
+    model: workflow.id,
   };
 }
 
@@ -108,6 +111,6 @@ export function meshForm(spec: MeshFormSpec, image: File, values: Readonly<Recor
     const value = meshFieldValue(field, values).trim();
     if (value) form.append(field.part, value);
   }
-  if (spec.model) form.append("model", spec.model);
+  form.append("model", spec.model);
   return form;
 }
