@@ -2,6 +2,11 @@
   "entries": [
     {
       "date": "2026-12-24",
+      "title": "You get the shape and the sound you asked for",
+      "detail": "A portrait video now stays a portrait, and a square one stays square. If the size you ask for is too large, the video has fewer pixels but keeps its shape. In apps that ask for a sound effect without naming a model, you now get a sound effect instead of a song. When an edited picture has another size than the one an app asked for, the answer now says so."
+    },
+    {
+      "date": "2026-12-24",
       "title": "See how your video or song is doing",
       "detail": "What you make in Try now shows whether it is waiting its turn or being made, and appears by itself when it is ready. You can close the page: videos, songs and pictures keep going and come to your Library. When something can’t be made, Home and the Library tell you why until you dismiss it, and you can try again with the same words and photo. Open work in progress to see how long it has taken or to cancel it."
     },

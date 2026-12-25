@@ -48,6 +48,7 @@ import os
 import random
 import re
 import signal
+import struct
 import sys
 import subprocess
 import tempfile
@@ -5771,11 +5772,33 @@ async def check_stt_health() -> bool:
     return await check_service_health(selected[0])
 
 
-def stt_backend_supports_translation() -> bool:
-    stt_backend = (_transcription_service() or ("", {}))[1]
-    capabilities = stt_backend.get("capabilities") or []
+def _declares_translation(record: Mapping[str, Any]) -> bool:
+    capabilities = record.get("capabilities") or []
     backend_caps = {str(cap).lower() for cap in capabilities if isinstance(cap, str)}
-    return bool({"translation", "translations"} & backend_caps)
+    return bool({"translation", "translations", domain_rows.AUDIO_TRANSLATIONS} & backend_caps)
+
+
+def stt_backend_supports_translation() -> bool:
+    return _declares_translation((_transcription_service() or ("", {}))[1])
+
+
+def _stt_engines_for(operation: str, alias: stable_aliases.AliasResolution) -> list[tuple[str, str | None]]:
+    """The deployed engines of a speech name that can do ``operation``, as (engine, service), in the name's order. The names
+    are shared with transcription, so a name can lead to an engine that does not translate."""
+    engines = [(alias.engine, alias.service), *alias.fallbacks]
+    if operation != "translations":
+        return engines
+    backends = config.get("backends") or {}
+    return [(engine, service) for engine, service in engines
+            if not service or _declares_translation(backends.get(service) or {})]
+
+
+def _stt_admission_refusal(
+    operation: str, auth_context: AuthContext, service_id: str, receipt: RouteReceipt,
+) -> Response | None:
+    return _dispatch_admission_response(
+        "speech.transcription" if operation == "transcriptions" else "speech.translation",
+        auth_context=auth_context, service_id=service_id, resource_class=domain_rows.AUDIO, receipt=receipt)
 
 
 def audio_translation_unsupported_response() -> Response:
@@ -6195,10 +6218,11 @@ async def _dispatch_stt_attempts(
             cause="low_memory", stage="receive", retryable=True)
     selected_service: str | None = None
     peeked_engine: str | None = None
-    fallbacks: tuple[tuple[str, str | None], ...] = ()
+    fallbacks: Sequence[tuple[str, str | None]] = ()
     skipped_notes: list[str] = []
     model_unpeeked = False
     peeked_model: str | None = None
+    model_override: str | None = None
     if "multipart/form-data" in request.headers.get("content-type", ""):
         peeked_model, request = await speech_stream.peek_multipart_field(request, "model")
         model_unpeeked = not peeked_model
@@ -6208,10 +6232,14 @@ async def _dispatch_stt_attempts(
             except ModelCompatibilityError as error:
                 return model_compatibility_error(error)
             if peeked.alias is not None and peeked.alias.engine:
-                selected_service = peeked.alias.service
-                peeked_engine = peeked.alias.engine
-                fallbacks = peeked.alias.fallbacks
+                engines = _stt_engines_for(operation, peeked.alias)
+                if not engines:
+                    denied = await asyncio.to_thread(_enforce_runtime_route_policy, auth_context, f"/v1/audio/{operation}")
+                    return denied if denied is not None else audio_translation_unsupported_response()
+                (peeked_engine, selected_service), *fallbacks = engines
                 skipped_notes = _speech_skipped_engine_notes(peeked)
+                if peeked_engine != peeked.alias.engine:
+                    model_override = peeked_engine
     try:
         execution = _stt_execution_snapshot(operation, selected_service)
     except stt_chunking.SttConfigurationError as error:
@@ -6245,7 +6273,6 @@ async def _dispatch_stt_attempts(
                 _stt_resource_limit_response(error, receipt), receipt, status="failed", reason="resource_limit", error=error)
     resolved: dict[str, Any] = {}
     engine_id = peeked_engine
-    model_override: str | None = None
     notes: list[str] = list(skipped_notes)
     for note in notes:
         receipt.add_fallback_reason(note)
@@ -6261,11 +6288,9 @@ async def _dispatch_stt_attempts(
                     _with_fallback_header(
                         _stt_error("STT request deadline exceeded.", status_code=504, code="stt_request_deadline"), notes),
                     receipt, status="timed_out", reason="deadline_exceeded", cause="deadline")
-            admission = _dispatch_admission_response(
-                "speech.transcription" if operation == "transcriptions" else "speech.translation",
-                auth_context=auth_context, service_id=execution.service_id,
-                resource_class=domain_rows.AUDIO, receipt=receipt,
-            )
+            # With the model still behind the upload, this service only holds the request: the attempt asks for the engine
+            # that will do the work, once the model is read.
+            admission = None if model_unpeeked else _stt_admission_refusal(operation, auth_context, execution.service_id, receipt)
             if admission is not None:
                 refused = await _stt_terminal_response(
                     admission, receipt, status="rejected", reason="resource_admission_denied",
@@ -6842,9 +6867,17 @@ async def _stt_attempt(
 
             requested_model = model_override or str(parsed.form.get("model", domain_rows.route_request_default("/v1/audio/transcriptions", "model")))
             model_resolution = resolve_model_for_operation(operation, requested_model)
+            fallbacks = model_resolution.alias.fallbacks if model_resolution.alias is not None else ()
+            if model_unpeeked and model_resolution.alias is not None and model_resolution.alias.engine:
+                engines = _stt_engines_for(operation, model_resolution.alias)
+                if not engines:
+                    return _stt_fail(receipt, site, audio_translation_unsupported_response(), cause="configuration_refused")
+                fallbacks = engines[1:]
+                if engines[0][0] != model_resolution.alias.engine:
+                    model_resolution = resolve_model_for_operation(operation, engines[0][0])
             if resolved_model is not None and model_resolution.alias is not None:
                 resolved_model.update(
-                    requested=requested_model, engine=model_resolution.alias.engine, fallbacks=model_resolution.alias.fallbacks)
+                    requested=requested_model, engine=model_resolution.alias.engine, fallbacks=fallbacks)
             watcher = RequestDisconnectWatcher(request.receive)
             cleanup.add("disconnect_watcher", watcher.aclose)
             if cancellation is None:
@@ -6865,6 +6898,11 @@ async def _stt_attempt(
                 if decision is not None and decision.denied:
                     refused = ("rejected", "policy_denied")  # denied by the plan, not failed: the access code is kept
                     return _policy_denied_response(decision)
+                admission = _stt_admission_refusal(operation, auth_context, target_service, receipt)
+                if admission is not None:
+                    refused = ("rejected", "resource_admission_denied")
+                    return _stt_fail(receipt, site, admission, cause="engine_not_admitted", stage="send",
+                                     retryable=_stt_refusal_retryable(admission))
                 if service_changed:
                     try:
                         target_execution = _stt_execution_snapshot(operation, target_service)
@@ -9797,6 +9835,20 @@ async def _measure_first_round_vram(client: httpx.AsyncClient, *, probe: Optiona
     return get_vram_estimate(workflow_name, width, height)
 
 
+def _finished_edit_size(
+    receipt: RouteReceipt | None, requested: Any, planned: str, picture: bytes,
+) -> tuple[str, dict[str, str]]:
+    """The size of a finished edit, with the headers that say when it is not the size asked for. An edit workflow may take
+    its size from the picture it edits, so only the result tells. ``planned`` stands for a result that cannot be measured."""
+    try:
+        size = "{}x{}".format(*media_metadata.seen_size(picture))
+    except Exception:  # noqa: BLE001 - the picture is made; a size that cannot be read must not lose it
+        size = planned
+    named = read_size(requested)      # "512 X 768" and "512x768" are one size
+    return size, _record_image_size_adjustment(
+        receipt, requested="{}x{}".format(*named) if isinstance(named, tuple) else requested, effective=size)
+
+
 async def _generate_images_with_adaptive_batching(
     request: Request,
     client: httpx.AsyncClient,
@@ -9822,12 +9874,14 @@ async def _generate_images_with_adaptive_batching(
     output_background: Optional[str] = None,
     output_quality: Optional[str] = None,
     output_size: Optional[str] = None,
+    finished_size: Callable[[bytes], tuple[str, dict[str, str]]] | None = None,
     legacy_seed_field: str | None = None,
     made_from: tuple[asset_types.OutputInput, ...] = (),
 ) -> Response:
     """Submit `ceil(n / max_batch)` rounds and aggregate `n_requested` images.
 
-    ``made_from`` is the files the caller gave the workflow; each stored image keeps them as its sources.
+    ``made_from`` is the files the caller gave the workflow; each stored image keeps them as its sources. ``finished_size``
+    reads the size to report, and its headers, from a finished picture; without it the answer says ``output_size``.
 
     ``generated_values`` holds the value of each generated input of the workflow's contract (the caller's own, or the
     one ``resolve_generated`` made once for the request). Each round binds them plus the number of images already made,
@@ -10044,6 +10098,7 @@ async def _generate_images_with_adaptive_batching(
                     output_background="opaque",
                     output_quality=output_quality,
                     output_size=output_size,
+                    finished_size=finished_size,
                 )
             return err
 
@@ -10099,6 +10154,9 @@ async def _generate_images_with_adaptive_batching(
         response_headers["X-Proxy-Warning"] = "; ".join(warnings)
     if image_response_headers:
         response_headers.update(image_response_headers)
+    if finished_size is not None:
+        output_size, size_headers = finished_size(images_collected[0])
+        response_headers.update(size_headers)
     response_headers["X-Image-Rounds"] = str(rounds_run)
     response_headers["X-Image-Returned"] = str(len(images_collected))
     if background_removal_decision is not None:
@@ -10164,6 +10222,26 @@ def _acts_for(translator: str, operation: str):
         return acting
 
     return decorate
+
+
+def _streamed_picture_refusal(value: Any, receipt: RouteReceipt | None) -> Response | None:
+    """The refusal of ``stream: true`` on a picture route. The picture comes in one JSON answer; a client that reads an event
+    stream finds no event in it and drops the finished picture."""
+    if value is not True and str(value).strip().lower() not in ("true", "1"):    # a form field is text
+        return None
+    _record_image_input(receipt, "stream", rejected_reason="unsupported_value")
+    return openai_error_response("Pictures cannot be streamed here. Leave out stream to get the finished picture in one answer.",
+                                 param="stream", code="unsupported_parameter")
+
+
+async def _streamed_generation_refusal(request: Request, receipt: RouteReceipt | None) -> Response | None:
+    """``_streamed_picture_refusal`` for a generation request, before any engine is chosen. A queued job is not asked: its
+    answer is the job. A body that cannot be read is refused by the handler that needs it."""
+    try:
+        body = await request.json()
+    except ValueError:
+        return None
+    return _streamed_picture_refusal(body.get("stream"), receipt) if isinstance(body, Mapping) else None
 
 
 async def proxy_image_request(request, auth_context, receipt=None):
@@ -10232,7 +10310,7 @@ async def proxy_graph_image_request(
         return metadata_error
 
     prompt = body.get("prompt", "")
-    requested_model = body.get("model", _image_default_model())
+    requested_model = body.get("model", default_model_for_operation("images"))
     model = requested_model
     requested_size = body.get("size")
     if receipt is not None:
@@ -10653,6 +10731,9 @@ async def proxy_graph_image_edit_request(
     metadata_error = _note_media_metadata_body(form_dict)
     if metadata_error is not None:
         return metadata_error
+    streamed = _streamed_picture_refusal(form.get("stream"), receipt)
+    if streamed is not None:
+        return streamed
 
     image_files = _collect_edit_image_uploads(form)
     image_file = image_files[0] if image_files else None
@@ -11049,11 +11130,7 @@ async def proxy_graph_image_edit_request(
                 return extension_response
 
             image_transform: Optional[Callable[[bytes], bytes]] = None
-            image_response_headers: dict[str, str] = _record_image_size_adjustment(
-                receipt,
-                requested=requested_size,
-                effective=effective_size,
-            )
+            image_response_headers: dict[str, str] = {}
             if mask_context is not None:
                 if mask_uses_workflow:
                     image_response_headers["X-Image-Mask"] = "workflow"
@@ -11134,6 +11211,7 @@ async def proxy_graph_image_edit_request(
                 output_background="transparent" if background_decision.remove_background else "opaque",
                 output_quality=quality,
                 output_size=effective_size,
+                finished_size=lambda picture: _finished_edit_size(receipt, requested_size, effective_size, picture),
                 fixed_seed=_legacy_fixed_seed(form_dict) if manifest is None else None,
                 generated_values=generated_values,
                 made_from=tuple(made_from),
@@ -14626,7 +14704,7 @@ async def proxy_graph_video_list(request: Request, auth_context: AuthContext) ->
                     progress = 0
                 if status in ("queued", "running"):       # only what the engine said itself; 0 when it has said nothing
                     progress = _live_video_percent(prompt_id) or 0
-                entry["status"] = status
+                entry["status"] = _openai_video_status(status)
                 entry["progress"] = progress
                 data.append(entry)
     except TransportFailure as e:
@@ -26018,7 +26096,7 @@ def _safe_image_media_job_metadata(
         "mode": "async_image_generation",
         "request_hash": request_hash,
         "idempotency": idempotency,
-        "requested_model": str(body.get("model", _image_default_model()))[:160],
+        "requested_model": str(body.get("model", default_model_for_operation("images")))[:160],
         "n": max(1, min(n_value, 10)),
         "response_format": "url",
     }
@@ -27615,16 +27693,16 @@ async def _submit_audio_media_job(
         if existing is not None:
             # A replay answers before admission and draws no generated value (design review 6.2).
             return _audio_job_replay_response(existing, intent, request_hash, request, auth_context)
-    workflow_name, _workflow_cfg = _resolve_audio_workflow(str(body.get("model", _audio_default_workflow())))
+    requested_model = _audio_model_for(body, intent)
+    workflow_name, _workflow_cfg = _resolve_audio_workflow(str(requested_model))
     if not workflow_name:
-        requested_model = str(body.get("model", _audio_default_workflow()))
         return model_compatibility_error(
             ModelCompatibilityError(
                 f"Model '{requested_model}' is not available for audio generation.",
                 code="model_not_found",
             )
         )
-    requested_model = body.get("model") or _audio_default_workflow()
+    body = {**body, "model": requested_model}      # the job runs what was chosen now, whatever the defaults say when it starts
     closed = _audio_closed_workflow_decision(workflow_name)
     if closed is not None:
         return _policy_denied_response(closed)
@@ -28756,7 +28834,7 @@ async def gateway_image_generations_media_job(request: Request):
         return response
     if protocol_target is not None:
         receipt.backend = protocol_target.engine_id
-    model = str(body.get("model", _image_default_model()))
+    model = str(body.get("model", default_model_for_operation("images")))
     try:
         resolved_model = resolve_model_for_operation("images", model).effective_model
     except ModelCompatibilityError as error:
@@ -29128,7 +29206,9 @@ async def images_generations(request: Request, *, intents: frontend_mount.Execut
         await run_receipt_write(finish_image_route_receipt, receipt, response)
         return response
     try:
-        response = await proxy_image_request(request, auth_context, receipt=receipt)
+        response = await _streamed_generation_refusal(request, receipt)
+        if response is None:
+            response = await proxy_image_request(request, auth_context, receipt=receipt)
     except asyncio.CancelledError:
         await run_receipt_write(finish_image_route_receipt, receipt, None, status="cancelled")
         raise
@@ -30342,8 +30422,8 @@ def _register_graph_runner() -> None:
 _register_graph_runner()
 
 # The wire shapes hold no deployment setting: the default workflow of the generation wire is read from configuration here.
-frontend_wire_shapes.DEFAULT_WORKFLOWS[frontend_wire_shapes.OpenAIImagesJson.shape_id] = _image_default_model
-frontend_wire_shapes.DEFAULT_WORKFLOWS[frontend_wire_shapes.ImageJobs.shape_id] = _image_default_model
+frontend_wire_shapes.DEFAULT_WORKFLOWS[frontend_wire_shapes.OpenAIImagesJson.shape_id] = lambda: default_model_for_operation("images")
+frontend_wire_shapes.DEFAULT_WORKFLOWS[frontend_wire_shapes.ImageJobs.shape_id] = lambda: default_model_for_operation("images")
 frontend_wire_shapes.DEFAULT_WORKFLOWS[frontend_wire_shapes.OpenAIImagesMultipart.shape_id] = image_edit_default_model
 frontend_wire_shapes.DEFAULT_WORKFLOWS[
     frontend_wire_shapes.OpenAIImagesMultipart.shape_id + frontend_wire_shapes.SECOND_CHOICE] = _image_multiref_edit_default_workflow
@@ -31355,6 +31435,16 @@ def _audio_default_workflow() -> str:
     return required_text_setting(_audio(), "default_workflow", f"{_AUDIO_SECTION}.default_workflow")
 
 
+def _audio_model_for(body: Mapping[str, Any], intent: str = "") -> Any:
+    """The model an audio request runs: the one it names, else the one for its kind of sound. Music runs the owner's default
+    workflow. Any other kind runs the workflow its word names in the alias table; without one, no model has that name."""
+    named = body.get("model")
+    if named is not None and str(named).strip():
+        return named
+    kind = audio_graph.sound_kind(body, intent)
+    return _audio_default_workflow() if kind == audio_graph.AUDIO_TYPES[0] else AUDIO_ALIASES.get(kind, kind)
+
+
 def _audio_workflow_table() -> Mapping[str, Any]:
     """The rows an owner wrote over a workflow's length limits or output peak; the release ships none."""
     return _audio().get("workflows") or {}
@@ -31909,8 +31999,8 @@ async def proxy_audio_generate(
     if metadata_error is not None:
         return metadata_error
 
-    model = body.get("model") or _audio_default_workflow()
-    audio_type = body.get("type", "music")
+    model = _audio_model_for(body)
+    audio_type = audio_graph.sound_kind(body)
 
     workflow_name, workflow_cfg = _resolve_audio_workflow(model)
     if workflow_cfg is None:
@@ -34327,6 +34417,12 @@ def _apply_embedding_dimensions(response_json: dict[str, Any], dimensions: int) 
         if not isinstance(item, dict):
             continue
         embedding = item.get("embedding")
+        encoded = isinstance(embedding, str)
+        if encoded:     # encoding_format base64, which the OpenAI SDK asks for by itself: little-endian float32 values
+            try:
+                embedding = [value for (value,) in struct.iter_unpack("<f", base64.b64decode(embedding, validate=True))]
+            except (ValueError, struct.error):
+                continue
         if not isinstance(embedding, list):
             continue
         normalized = _truncate_and_normalize_embedding_values(embedding, dimensions)
@@ -34334,7 +34430,8 @@ def _apply_embedding_dimensions(response_json: dict[str, Any], dimensions: int) 
             return _embedding_dimensions_error(
                 "dimensions must be less than or equal to the native embedding length"
             )
-        item["embedding"] = normalized
+        item["embedding"] = (base64.b64encode(struct.pack(f"<{dimensions}f", *normalized)).decode("ascii")
+                             if encoded else normalized)
     return None
 
 
