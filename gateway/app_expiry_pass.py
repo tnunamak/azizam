@@ -90,7 +90,10 @@ def _settle(library: Library, asset_id: str, count: dict[str, int]) -> None:
         else:
             raise TimeoutError("the stored files stayed in use")
         if outcome != "stayed":
-            library.finish(asset_id)
+            with library.lock:  # no jobs transaction is open, so this is the order of a person's own delete
+                library.require_folder()
+                if not list(library.facts(asset_id)):  # made again since: the words belong to that song now
+                    library.finish(asset_id)
             with media_jobs.connection(library.jobs_db) as conn:
                 conn.execute("UPDATE asset_expiry SET state = 'done', at = ? WHERE asset_id = ?", (library.now(), asset_id))
                 conn.commit()

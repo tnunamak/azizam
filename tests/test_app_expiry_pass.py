@@ -258,3 +258,17 @@ def test_a_delete_in_progress_can_write_to_the_database_while_the_pass_waits(wor
     assert world.run()["failed"] == 1  # the pass keeps the lock it was given: it gives up on this song for today
     assert wrote and len(world.files(asset)) == 2
     assert world.run()["removed"] == 1
+
+
+def test_a_song_made_again_right_after_the_file_went_keeps_its_words(world, monkeypatch):
+    asset = world.song()
+    remove = app_expiry_pass._remove_file
+
+    def made_again(*args):
+        outcome = remove(*args)
+        world.stores.song(1, job=False)
+        return outcome
+
+    monkeypatch.setattr(app_expiry_pass, "_remove_file", made_again)
+    assert world.run()["removed"] == 1
+    assert world.words == {asset} and len(world.files(asset)) == 2

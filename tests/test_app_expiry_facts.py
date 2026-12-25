@@ -81,6 +81,8 @@ def test_an_old_song_of_a_service_app_would_go(library):
     ({"sidecar": {"owner_key_hashes": ["app:robot"], "claims": {"app:robot": {"at": 1, "keep": True}}}}, "kept"),
     ({"sidecar": {"owner_key_hashes": ["app:robot"], "claims": "damaged"}}, "kept"),
     ({"sidecar": {"owner_key_hashes": ["app:robot"], "claims": {"app:robot": {"at": NOW - DAY}}}}, "too_young"),
+    ({"sidecar": {"owner_key_hashes": ["app:robot"], "claims": {"app:robot": {"at": "yesterday"}}}}, "age_unknown"),
+    ({"sidecar": {"owner_key_hashes": ["app:robot"], "claims": {"app:robot": {"name": "Song"}}}}, "age_unknown"),
     ({"status": "running"}, "held"),
 ])
 def test_what_keeps_a_song(library, song, reason):
