@@ -9844,9 +9844,7 @@ def _finished_edit_size(
         size = "{}x{}".format(*media_metadata.seen_size(picture))
     except Exception:  # noqa: BLE001 - the picture is made; a size that cannot be read must not lose it
         size = planned
-    named = read_size(requested)      # "512 X 768" and "512x768" are one size
-    return size, _record_image_size_adjustment(
-        receipt, requested="{}x{}".format(*named) if isinstance(named, tuple) else requested, effective=size)
+    return size, _record_image_size_adjustment(receipt, requested=requested, effective=size)
 
 
 async def _generate_images_with_adaptive_batching(
