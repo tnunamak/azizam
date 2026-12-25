@@ -26,6 +26,7 @@ def harvest(monkeypatch):
             pin=SimpleNamespace(contract={"inputs": {}, "outputs": outputs}, binding={},
                                 envelope=SimpleNamespace(binding_key="b")),
             record_result_metadata=metadata.append, record_progress=lambda _percent: None,
+            record_waiting=lambda _ahead=None: None, record_making=lambda _since=None: None,
         )
 
         class Batching:

@@ -15,7 +15,7 @@ from typing import Any
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from gateway import media_jobs, request_source  # noqa: E402
+from gateway import job_times, media_jobs, request_source  # noqa: E402
 from gateway.media_jobs import (  # noqa: E402
     ADMIN_ONLY_FIELDS,
     ALL_STATUSES,
@@ -346,8 +346,8 @@ class TestAudienceFiltering(unittest.TestCase):
     def test_internal_view_includes_everything(self) -> None:
         job = _make_job()
         view = job.to_dict("internal")
-        for name in CLIENT_VISIBLE_FIELDS | ADMIN_ONLY_FIELDS | INTERNAL_ONLY_FIELDS:
-            self.assertIn(name, view)
+        for name in (CLIENT_VISIBLE_FIELDS - set(job_times.TIME_FIELDS)) | ADMIN_ONLY_FIELDS | INTERNAL_ONLY_FIELDS:
+            self.assertIn(name, view)       # the times are made from the metadata, for callers
         self.assertEqual(view["metadata"], {"prompt_id": "c_001", "queue_pos": 2})
 
     def test_invalid_audience_raises(self) -> None:
@@ -955,7 +955,8 @@ def test_audience_contract_is_independent_of_implementation_tables():
 
     assert set(job.to_dict("client")) == client_keys
     assert set(job.to_dict("admin")) == client_keys | admin_keys
-    assert set(job.to_dict("internal")) == client_keys | admin_keys | internal_keys
+    # Inside the gateway: the store's own progress column, which callers never see. The times are made for callers only.
+    assert set(job.to_dict("internal")) == (client_keys - {"phase"}) | {"progress"} | admin_keys | internal_keys
     assert job.to_dict("internal")["owner_key_hash"] == "owner-sentinel"
     assert job.to_dict("internal")["creating_receipt_id"] == "receipt-sentinel"
     assert job.to_dict("admin")["app_id"] == "app-sentinel"

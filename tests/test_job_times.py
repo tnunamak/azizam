@@ -39,6 +39,7 @@ def running(tmp_path, monkeypatch):
     clock = {"now": 1000}
     monkeypatch.setattr(media_jobs, "_now", lambda: clock["now"])
     db = tmp_path / "jobs.db"
+    media_jobs.init_db(db)
     job = media_jobs.create(media_jobs.MediaJob(intent="video.generate"), path=db)
     media_jobs.update_status(job.job_id, "running", progress=5, path=db)
 

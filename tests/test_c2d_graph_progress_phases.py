@@ -61,6 +61,7 @@ def test_an_event_about_a_waiting_prompt_says_that_it_runs():
 def test_what_the_engine_tells_the_gateways_listener_reaches_the_kept_job(tmp_path, monkeypatch):
     """A run is submitted under the listener's own id, and only what the engine said becomes the job's progress."""
     monkeypatch.setattr(media_jobs, "DB_PATH", tmp_path / "jobs.db")
+    media_jobs.init_db(media_jobs.DB_PATH)
     job = media_jobs.create(media_jobs.MediaJob(intent="video.generate", metadata={node_graph_runner.ENGINE_PROGRESS_FLAG: True}),
                             path=media_jobs.DB_PATH)
     listeners, told = [], []

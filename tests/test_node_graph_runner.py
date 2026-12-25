@@ -329,7 +329,7 @@ def test_one_round_passes_its_declared_video_output_to_failure_builder(monkeypat
                      control_timeout=lambda: 1, headers=None, batching=None, stages={})
     graph = NodeGraphRunner("binding", "adapter", host)
     ctx = SimpleNamespace(job_id="test", inputs={}, generated={}, record_result_metadata=lambda value: None,
-                          record_progress=lambda value: None)
+                          record_progress=lambda value: None, record_waiting=lambda _ahead=None: None, record_making=lambda _since=None: None)
     adapter = SimpleNamespace(label="Engine", compile=lambda *args, **kwargs: ({}, {}))
     with pytest.raises(RunFailed) as caught:
         asyncio.run(graph._one_round(
@@ -433,7 +433,8 @@ def _one_input_refusal(monkeypatch, *, inputs=None, media=None, generated=None, 
     monkeypatch.setattr(media_jobs, "update_status", lambda *args, **kwargs: None)
     monkeypatch.setattr(media_jobs, "get", lambda *args, **kwargs: {})
     ctx = SimpleNamespace(job_id="test", inputs=inputs or {}, generated=generated or {}, media=media or {},
-                          record_result_metadata=lambda value: None, record_progress=lambda value: None)
+                          record_result_metadata=lambda value: None, record_progress=lambda value: None,
+                          record_waiting=lambda _ahead=None: None, record_making=lambda _since=None: None)
 
     class RefusingAdapter:
         label = "Engine"
