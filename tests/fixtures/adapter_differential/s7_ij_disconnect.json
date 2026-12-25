@@ -100,6 +100,11 @@
     ],
     "definition_ref": [
       {
+        "blob_sha": "sha256:25009cc0771b7ff56d95ec41869bf4edd915cdcec0ba82418539a992a9f4c8f0",
+        "holder_kind": "job",
+        "job_id": "<job:1>"
+      },
+      {
         "blob_sha": "sha256:3e184a21a2998fcabb02869c6366af40ff6bc1a79a41fb47d49e159530c9f40e",
         "holder_kind": "job",
         "job_id": "<job:1>"
@@ -112,7 +117,7 @@
       {
         "blob_sha": "sha256:25009cc0771b7ff56d95ec41869bf4edd915cdcec0ba82418539a992a9f4c8f0",
         "holder_kind": "job",
-        "job_id": "<job:1>"
+        "job_id": "<job:2>"
       },
       {
         "blob_sha": "sha256:3e184a21a2998fcabb02869c6366af40ff6bc1a79a41fb47d49e159530c9f40e",
@@ -121,11 +126,6 @@
       },
       {
         "blob_sha": "sha256:764ca4dde1a2deca30db719d9e089337fa14c94d318dc0bc8e4d5a67fb9c73e4",
-        "holder_kind": "job",
-        "job_id": "<job:2>"
-      },
-      {
-        "blob_sha": "sha256:25009cc0771b7ff56d95ec41869bf4edd915cdcec0ba82418539a992a9f4c8f0",
         "holder_kind": "job",
         "job_id": "<job:2>"
       }
