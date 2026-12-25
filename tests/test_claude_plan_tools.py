@@ -465,7 +465,7 @@ def test_a_lost_tool_run_reads_only_its_last_step_again(env, monkeypatch, loss):
     """A long tool turn whose waiting run ended goes on in its session. Before, the plan read the whole chat again."""
     from tests.test_claude_plan_runner import spy_receipts
     connect(env)
-    env.scenario(tool_rounds=3)
+    env.scenario(tool_rounds=3, tool_count=3)
     seen = spy_receipts(monkeypatch)
     async def check():
         try:
@@ -476,12 +476,16 @@ def test_a_lost_tool_run_reads_only_its_last_step_again(env, monkeypatch, loss):
                     await runner.RUNNER.close_parks()  # as at the end of its waiting time
                 elif i:
                     answer = {**answer, "content": "the app changed this text"}
-                request["messages"] += [answer, {"role": "tool", "tool_call_id": answer["tool_calls"][0]["id"],
-                                                 "content": f"round {i}"}]
+                request["messages"] += [answer, *({"role": "tool", "tool_call_id": call["id"], "content": f"round {i}"}
+                                                  for call in answer["tool_calls"])]
             assert (await dispatch(env, request)).status_code == 200
             one, two = runs(env)
             assert two["argv"][two["argv"].index("--resume") + 1] == one["argv"][one["argv"].index("--session-id") + 1]
-            assert "--resume-session-at" in two["argv"]  # after the last results, before the open call
+            # After the last of the three results, before the open calls: an earlier one would lose results.
+            (session,) = env.home.glob(f"projects/*/{one['argv'][one['argv'].index('--session-id') + 1]}.jsonl")
+            held = [text for text in json.loads(session.read_text()) if text.startswith("result ")]
+            assert len(held) == 3
+            assert "result " + two["argv"][two["argv"].index("--resume-session-at") + 1] == held[-1]
             assert len(two["stdin"][0]["message"]["content"]) == 1
             sent = json.dumps(two["stdin"])
             assert "round 1" in sent and "toolu_1_0" in sent and "Go on from the last result." in sent
@@ -491,3 +495,33 @@ def test_a_lost_tool_run_reads_only_its_last_step_again(env, monkeypatch, loss):
             await runner.RUNNER.close_parks()
             await mcp_park.close()
     run(check())
+
+
+def test_a_run_that_is_ending_takes_no_more_requests(env):
+    from tests.test_claude_plan_runner import with_runner
+    connect(env)
+    env.scenario(ignore_term=True)
+    kind = with_runner(kill_grace_seconds=2)
+    async def check():
+        try:
+            answer = body_of(await dispatch(env, body(), kind=kind))["choices"][0]["message"]
+            (ending,) = runner.RUNNER._parks.values()
+            stop = asyncio.create_task(ending._stop())
+            await asyncio.sleep(0)
+            assert (await dispatch(env, follow_up(answer), kind=kind)).status_code == 200
+            assert len(runs(env)) == 2
+            await stop
+        finally:
+            await runner.RUNNER.close_parks()
+            await mcp_park.close()
+    run(check())
+
+
+def test_a_chat_read_again_without_tool_results_says_rebuilt(env, monkeypatch):
+    from tests.test_claude_plan_runner import spy_receipts
+    connect(env)
+    seen = spy_receipts(monkeypatch)
+    hello = [{"role": "user", "content": "hi"}]
+    for messages in (hello, [*hello, {"role": "assistant", "content": "answered elsewhere"}, *hello]):
+        assert run(dispatch(env, {"model": MODEL, "messages": messages})).status_code == 200
+    assert [r.metadata["plan_turn_start"] for r in seen] == ["new", "rebuilt"]

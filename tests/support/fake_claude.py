@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -111,6 +112,8 @@ def run(argv: list[str], plan: dict) -> int:
         if cut and f"result {cut}" not in history:
             result(session, text="", error=True, subtype="error_during_execution", num_turns=0)
             return 1
+        if cut:  # what came after is gone: the real binary tells the model that those results are missing
+            history = history[:history.index(f"result {cut}") + 1]
     mode = plan.get("mode", "ok")
     mcp = flag(argv, "--mcp-config")
     config = json.loads(Path(mcp).read_text())["mcpServers"]["caller"] if mcp else None
@@ -171,6 +174,8 @@ def run(argv: list[str], plan: dict) -> int:
         if plan.get("park_child"):
             child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
             (HOME / "park-child.json").write_text(json.dumps({"pid": child.pid}))
+        if plan.get("ignore_term"):  # it ends only at the SIGKILL after the grace time
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
         held: list[str] = []
         for round_index in range(plan.get("tool_rounds", 1)):
             stream({"type": "message_start", "message": {"model": flag(argv, "--model"), **call_start(round_index)}})

@@ -503,8 +503,8 @@ class _Run:
         self._note_start(None)
 
     def _note_start(self, resume: str | None) -> None:
-        with_tools = any(role == "result" for role, _ in self._payload["turns"])
-        self.started = "resumed" if resume else "rebuilt" if with_tools else "new"
+        went_on = any(role != "user" for role, _ in self._payload["turns"])
+        self.started = "resumed" if resume else "rebuilt" if went_on else "new"
         self.headers["x-plan-turn-start"] = self.started
 
     # -- the executor's interface
@@ -539,6 +539,7 @@ class _Run:
         if self._expiry_task and self._expiry_task is not asyncio.current_task():
             self._expiry_task.cancel()
         self._parked = False
+        self._runner._parks.pop(id(self), None)  # before any wait: no request may continue a run that is ending
         process = self._process
         if process is not None and process.returncode is None and patience > 0:
             with contextlib.suppress(asyncio.TimeoutError):
@@ -559,7 +560,6 @@ class _Run:
             self._park.fail_all("Tool run ended")
             self._park.close()
             self._park = None
-        self._runner._parks.pop(id(self), None)
         if self._config_file is not None:
             self._config_file.unlink(missing_ok=True)
             self._config_file = None
@@ -1121,6 +1121,8 @@ class ClaudeCodeRunner:
             matching = [park for park in candidates
                         if set(ids).intersection(park._calls) or park._history_key == history]
             for park in matching:
+                if id(park) not in self._parks:  # it ended, or another request took it, while the one before was ending
+                    continue
                 valid = (park._process is not None and park._process.returncode is None
                          and time.monotonic() - park._park_time < park._park_ttl_ms() / 1000
                          and history == park._history_key)

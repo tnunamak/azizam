@@ -196,7 +196,7 @@ the same run, so the prompt cache stays warm.
   of the ended run counts too, up to the last tool results it read. With no session (after a gateway restart, or with
   other tools or another model), the transcript holds the whole conversation, and the plan reads all of it again. The
   gateway never runs the caller's tools itself. A Responses answer and the receipt metadata show how the turn started in
-  `plan_turn_start` (`new`, `continued`, `resumed` or `rebuilt`).
+  `plan_turn_start`: `new`, `continued`, `resumed`, or `rebuilt` when the whole conversation was read again.
 - Send the same `prompt_cache_key` on every request of one conversation. It keeps that conversation's runs and
   cache apart from the caller's other conversations.
 - A waiting run does not count toward `runner.max_concurrent`; `runner.timeout_seconds` bounds each request, not the
