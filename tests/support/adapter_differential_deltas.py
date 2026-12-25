@@ -499,6 +499,7 @@ RERECORDED["video_extend"] += ("; engine requests: the prompt carries the id tha
 # Refusals say what to do next in plain words, and an unknown video has a code. Status and engine requests are unchanged.
 for _scenario in ("s7_ij_admission_refusal", "s7_aj_admission_refusal"):
     RERECORDED[_scenario] = "the wait advice names the real delay before the deadline; content-length follows"
+RERECORDED["video_lifecycle"] += "; the deleted video took its Library file and sidecar with it"
 RERECORDED["s7_ve_disconnect"] = "; ".join(filter(None, (
     RERECORDED.get("s7_ve_disconnect"), "an unknown video id answers with the code video_not_found; content-length follows")))
 

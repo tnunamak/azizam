@@ -29274,6 +29274,16 @@ async def images_edits(request: Request, *, intents: frontend_mount.ExecutionInt
     return response
 
 
+_UNSIGNED_LINK_MESSAGE = "This link is not complete. Use the whole link that Azizam gave you, with its expires and sig values."
+
+
+async def _signed_link_content(asset_id: str, request: Request, **options: Any) -> Response:
+    """The file of a signed link. A link that lost its end on the way (a cut paste) says so."""
+    if not (request.query_params.get("expires") and request.query_params.get("sig")):
+        return openai_error_response(_UNSIGNED_LINK_MESSAGE, status_code=400)
+    return await asyncio.to_thread(_signed_asset_content_response, asset_id, request, **options)
+
+
 async def images_content(image_id: str, request: Request):
     """Serve a cached image referenced by a signed URL.
 
@@ -29282,8 +29292,7 @@ async def images_content(image_id: str, request: Request):
     URL responses, where SDKs and browsers fetch the returned URL without
     adding the original API key.
     """
-    return await asyncio.to_thread(
-        _signed_asset_content_response,
+    return await _signed_link_content(
         image_id,
         request,
         invalid_message="Invalid image id",
@@ -29294,8 +29303,7 @@ async def images_content(image_id: str, request: Request):
 
 async def assets_content(asset_id: str, request: Request):
     """Serve a cached generated asset referenced by a signed URL."""
-    return await asyncio.to_thread(
-        _signed_asset_content_response,
+    return await _signed_link_content(
         asset_id,
         request,
         invalid_message="Invalid asset id",
@@ -29503,16 +29511,10 @@ def _signed_asset_thumbnail_response(asset_id: str, request: Request) -> Respons
                     media_type=thumbnails.THUMB_MEDIA_TYPE, headers=headers)
 
 
-_UNSIGNED_LINK_MESSAGE = "This link is not complete. Use the whole link that Azizam gave you, with its expires and sig values."
-
-
 @app.get("/gateway/v1/assets/{asset_id}/content")
 async def gateway_asset_content(asset_id: str, request: Request):
     """Serve a cached generated asset through the gateway-native asset surface."""
-    if not (request.query_params.get("expires") and request.query_params.get("sig")):
-        return openai_error_response(_UNSIGNED_LINK_MESSAGE, status_code=400)
-    return await asyncio.to_thread(
-        _signed_asset_content_response,
+    return await _signed_link_content(
         asset_id,
         request,
         invalid_message="Invalid asset id",
