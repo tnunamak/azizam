@@ -144,7 +144,7 @@ def family(saved_family, request):
     ({}, [640, 384], 121, 0),
     ({"input_reference": PICTURE}, [640, 384], 121, 0),
     ({"seconds": 12}, [640, 384], None, 3),
-    ({"size": "4000x4000"}, [768, 448], 121, 0),
+    ({"size": "4000x4000"}, [448, 448], 121, 0),
 ], ids=["text", "picture", "long", "size"])
 def test_a_new_workflow_family_runs_from_its_manifests_alone(family, route, asked, size, frames, segments):
     world = family  # noqa: F811
@@ -204,7 +204,7 @@ async def _graph(world, route, **asked) -> dict:  # noqa: F811
     ({"max_seconds": 3}, {"seconds": 5}, [640, 384], None),             # beyond it now, so the long variant runs
     ({"max_seconds": 3}, {"seconds": None}, [640, 384], 73),
     ({"default_seconds": 2}, {"seconds": None}, [640, 384], 49),
-    ({"max_size": "512x320"}, {"size": "4000x4000"}, [512, 320], 121),
+    ({"max_size": "512x320"}, {"size": "4000x4000"}, [320, 320], 121),
     ({"default_size": "512x320"}, {}, [512, 320], 121),
     ({"max_seconds": 10}, {"seconds": 10}, [640, 384], 241),            # more than the manifest's 6
     ({"max_seconds": 900}, {"seconds": 12}, [640, 384], None),          # more than the length input takes

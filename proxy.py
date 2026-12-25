@@ -27691,7 +27691,7 @@ async def _submit_audio_media_job(
         if existing is not None:
             # A replay answers before admission and draws no generated value (design review 6.2).
             return _audio_job_replay_response(existing, intent, request_hash, request, auth_context)
-    requested_model = _audio_model_for(body, intent)
+    requested_model = body["model"] if "model" in body else _audio_model_for(body, intent)
     workflow_name, _workflow_cfg = _resolve_audio_workflow(str(requested_model))
     if not workflow_name:
         return model_compatibility_error(

@@ -254,7 +254,7 @@ class SttServiceSelectionTests(SttCase):
         seen = self._json_upstream()
         for hidden in (False, True):
             with self.subTest(hidden=hidden):
-                response = self._post_translation("stt-fast", hidden=hidden)
+                response = self._post_translation("canary", hidden=hidden)      # one engine, and no other behind it
                 self.assertEqual(response.status_code, 400)
                 error = json.loads(getattr(response, "content", None) or response.body)["error"]
                 self.assertEqual(error["code"], "unsupported_audio_translation")
