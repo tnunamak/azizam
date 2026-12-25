@@ -642,7 +642,7 @@ describe("workflow jobs", () => {
     };
     await openWorkflow("video.generate.async");
 
-    setValue(screen.getByRole("textbox", { name: /^prompt Required$/i }), "A teal fish.");
+    setValue(field("textbox", "Describe the video", true), "A teal fish.");
     await user.click(runButton());
     expect(await screen.findByRole("heading", { name: "Your video" })).toBeVisible();
     expect(screen.getByText("Waiting its turn.")).toBeVisible();
@@ -677,7 +677,7 @@ describe("workflow jobs", () => {
       return undefined;
     };
     await openWorkflow("video.generate.media-job");
-    setValue(screen.getByRole("textbox", { name: /^prompt Required$/i }), "A teal fish.");
+    setValue(field("textbox", "Describe the video", true), "A teal fish.");
     await user.click(runButton());
     expect(await screen.findByText("Waiting its turn.")).toBeVisible();
     expect(String(posts()[0][0])).toContain("/gateway/v1/media/jobs");
@@ -720,7 +720,7 @@ describe("workflow jobs", () => {
       return undefined;
     };
     await openWorkflow("video.generate.async");
-    setValue(screen.getByRole("textbox", { name: /^prompt Required$/i }), "A teal fish.");
+    setValue(field("textbox", "Describe the video", true), "A teal fish.");
     await user.click(runButton());
     expect(await screen.findByText("Waiting its turn.")).toBeVisible();
 
@@ -748,7 +748,7 @@ describe("workflow jobs", () => {
       return undefined;
     };
     await openWorkflow("video.generate.async");
-    setValue(screen.getByRole("textbox", { name: /^prompt Required$/i }), "A teal fish.");
+    setValue(field("textbox", "Describe the video", true), "A teal fish.");
     await user.click(runButton());
     expect(await screen.findByText("Waiting its turn.")).toBeVisible();
     expect(lookupSignal?.aborted).toBe(false);
