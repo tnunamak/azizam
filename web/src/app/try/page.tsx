@@ -2892,7 +2892,6 @@ export default function TryPage() {
             return (
               <TabsContent key="mesh" value="mesh" className="mt-4" forceMount>
                 <MeshMode
-                  key={meshWorkflow.id}
                   busy={meshState === "busy"}
                   active={displayedTab === "mesh"}
                   spec={meshFormSpec(meshWorkflow, firstMesh)}

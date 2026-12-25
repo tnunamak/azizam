@@ -75,6 +75,12 @@ export function meshFormSpec(workflow: MeshWorkflow, first: MeshWorkflow): MeshF
   };
 }
 
+/** What a field holds. A pick that this workflow does not offer (the form can change workflow) gives way to the default. */
+export function meshFieldValue(field: MeshField, values: Readonly<Record<string, string>>): string {
+  const value = values[field.name] ?? field.initial;
+  return !value || !field.choices || field.choices.some((choice) => choice.value === value) ? value : field.initial;
+}
+
 /** A client-side check of a number box, so a bad number never leaves the page. Empty lets the service choose. */
 export function meshFieldProblem(field: MeshField, text: string): string | null {
   const typed = text.trim();
@@ -99,7 +105,7 @@ export function meshForm(spec: MeshFormSpec, image: File, values: Readonly<Recor
   const form = new FormData();
   form.append(spec.picturePart, image);
   for (const field of spec.fields) {
-    const value = (values[field.name] ?? field.initial).trim();
+    const value = meshFieldValue(field, values).trim();
     if (value) form.append(field.part, value);
   }
   if (spec.model) form.append("model", spec.model);

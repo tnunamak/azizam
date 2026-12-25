@@ -33,7 +33,7 @@ import {
   writeStoredMeshJob,
   type StoredMeshJob,
 } from "./mesh-mode";
-import { meshFieldProblem, meshForm, type MeshField, type MeshFormSpec } from "./mesh-fields";
+import { meshFieldProblem, meshFieldValue, meshForm, type MeshField, type MeshFormSpec } from "./mesh-fields";
 import { MeshViewer } from "./mesh-viewer";
 
 export type MeshModeProps = {
@@ -383,9 +383,9 @@ export function MeshMode({ spec, getSecret, busy, active, initialFile = null }: 
       setFieldError("Choose a picture first.");
       return;
     }
-    const wrong = spec.fields.find((field) => meshFieldProblem(field, values[field.name] ?? field.initial));
+    const wrong = spec.fields.find((field) => meshFieldProblem(field, meshFieldValue(field, values)));
     if (wrong) {
-      const problem = meshFieldProblem(wrong, values[wrong.name] ?? wrong.initial);
+      const problem = meshFieldProblem(wrong, meshFieldValue(wrong, values));
       // One number box needs no name; with more of them the message says which one.
       const boxes = spec.fields.filter((field) => field.whole && !field.choices).length;
       setFieldError(boxes > 1 ? `${wrong.label}: ${problem}` : problem);
@@ -459,7 +459,7 @@ export function MeshMode({ spec, getSecret, busy, active, initialFile = null }: 
     <MeshFieldControl
       key={field.name}
       field={field}
-      value={values[field.name] ?? field.initial}
+      value={meshFieldValue(field, values)}
       onChange={(value) => setValues((current) => ({ ...current, [field.name]: value }))}
     />
   );

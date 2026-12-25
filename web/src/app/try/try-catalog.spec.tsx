@@ -191,6 +191,24 @@ test("a link that names the second 3D workflow runs that one; no name runs the f
   expect(await make(await photoForm(plain.container))).toEqual([["image", "mug.png"], ["resolution", "1024"]]);
 });
 
+test("a 3D workflow that leaves the list keeps the picture and the settings in the form", async () => {
+  serve([firstChoice, secondChoice]);
+  mocks.params = new URLSearchParams("workflow=mesh.generate.demo-two");
+  const { container } = render(<TryPage />);
+  const form = await photoForm(container);
+  await userEvent.selectOptions(within(form).getByLabelText(/^Detail/), "1536");
+  // The first run prepares a key, and that reads the list again: the workflow of the link is gone.
+  serve([firstChoice]);
+  await make(form);
+  await waitFor(() => expect(screen.queryByText("Background removal")).toBeNull());
+  const again = await within(form).findByRole("button", { name: "Make 3D model" });
+  await waitFor(() => expect(again).toBeEnabled());
+  await userEvent.click(again);
+  await waitFor(() => expect(posts()).toHaveLength(2));
+  const sent = posts()[1][1].body as FormData;
+  expect([(sent.get("image") as File).name, sent.get("resolution"), sent.get("model")]).toEqual(["mug.png", "1536", null]);
+});
+
 const markup = (element: Element) => element.innerHTML.replace(/«\w+»|:r\w+:|_r_\w+_/g, "ID").replaceAll("><", ">\n<");
 
 test("the form of a workflow with all of today's settings is the form it was", async () => {

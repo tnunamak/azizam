@@ -49,6 +49,10 @@ describe("the form of a workflow", () => {
     expect(meshFormSpec(second, first).fields.map((field) => field.name)).toEqual(["resolution", "seed", "extra"]);
   });
 
+  test("a pick that the workflow does not offer gives way to its default", () => {
+    expect(entries(meshForm(meshFormSpec(first, first), file, { resolution: "2048" }))).toEqual([["image", "mug.png"], ["resolution", "1024"]]);
+  });
+
   test("a setting a person empties is left out", () => {
     expect(entries(meshForm(meshFormSpec(first, first), file, { resolution: "" }))).toEqual([["image", "mug.png"]]);
   });
