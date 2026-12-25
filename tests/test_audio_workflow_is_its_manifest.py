@@ -20,8 +20,8 @@ import pytest
 import yaml
 
 import proxy
-from gateway import engine_inventory, generated_defaults, service_registry
-from tests.registry_test_helpers import write_service_registry_for_test
+from gateway import engine_inventory, generated_defaults
+from tests.registry_test_helpers import seed_registry_document, write_service_registry_for_test
 from tests.support.adapter_differential_rig import GatewayRig, comfy_exchanges, history_done
 from tests.support.config_snapshot import publish_section
 from tests.support.graph_service import GRAPH_SERVICE_ID
@@ -118,8 +118,8 @@ def _paper_kite(intent: str = "audio.generate") -> dict:
 @pytest.fixture
 def paper_kite(live, client, tmp_path):  # noqa: F811
     contract = _paper_kite()
-    engine = {"services": {GRAPH_SERVICE_ID: {"name": "Engine", "config": {"host": GRAPH_HOST, "port": 80}}}}
-    write_service_registry_for_test(service_registry.normalize_service_registry(engine), path=live)
+    engine = {"name": "Engine", "host": GRAPH_HOST, "port": 80, "protocol": "node-graph"}
+    write_service_registry_for_test(seed_registry_document({"backends": {GRAPH_SERVICE_ID: engine}}), path=live)
     facts = {"exposure": "default", "trust_tier": "stable", "resource_tier": "batch", "resource_class": "audio", "tags": []}
     saved = client.post("/admin/api/workflows", json={"contract": contract, "facts": facts})
     assert saved.status_code == 201, saved.text
@@ -137,6 +137,7 @@ def test_a_new_workflow_runs_from_its_manifest_and_graph_alone(paper_kite, route
     if seconds is None:
         assert seen["graphs"] == [] and "duration" in json.dumps(seen["reply"]), seen
         return
+    assert len(seen["graphs"]) == 1, seen
     graph, = seen["graphs"]
     assert (graph["5"]["inputs"]["seconds"], graph["3"]["inputs"]["text"]) == (seconds, "a paper kite")
     assert seen["levels"] == [-3.0]
