@@ -556,6 +556,19 @@ def test_rebuilt_plain_results_keep_legacy_blocks_and_bad_data_is_only_a_mark(re
     assert "base64," not in text
 
 
+def _picture(kind: str, size=(40, 30)) -> bytes:
+    import io
+    import random
+
+    from PIL import Image
+
+    noise = random.Random(5)
+    out = io.BytesIO()
+    picture = Image.frombytes("RGB", size, noise.randbytes(size[0] * size[1] * 3))
+    picture.save(out, kind, **({"save_all": True, "append_images": [picture]} if kind == "MPO" else {}))
+    return out.getvalue()
+
+
 def test_a_picture_the_model_service_would_refuse_is_only_a_mark(monkeypatch):
     good = _tiny_replay_png(12)
     def blocks(url):
@@ -563,9 +576,58 @@ def test_a_picture_the_model_service_would_refuse_is_only_a_mark(monkeypatch):
         return claude_code_runner._transcript_blocks([("result", json.dumps(["call", parts]))], resumed=True)
     assert [b["type"] for b in blocks("data:image/PNG;base64," + good)] == ["text", "image", "text"]
     assert blocks("data:image/PNG;base64," + good)[1]["source"]["media_type"] == "image/png"
-    assert [b["type"] for b in blocks("data:image/svg+xml;base64," + good)] == ["text"]
+    def b64(data):
+        return base64.b64encode(data).decode("ascii")
+    # The type is what the bytes are, not what the label says.
+    for kind, media in (("PNG", "image/png"), ("JPEG", "image/jpeg"), ("GIF", "image/gif"), ("WEBP", "image/webp"),
+                        ("MPO", "image/jpeg")):
+        for label in ("image/png", "image/svg+xml"):
+            assert blocks(f"data:{label};base64," + b64(_picture(kind)))[1]["source"]["media_type"] == media
+    refused = [b"<html>502 Bad Gateway</html>", base64.b64decode("AAAA"), _picture("PNG")[:12], _picture("BMP"),
+               _picture("PNG", (8001, 1)), *(whole[:len(whole) // 2] for whole in map(_picture, ("PNG", "JPEG", "WEBP")))]
+    for data in refused:
+        (text,) = blocks("data:image/png;base64," + b64(data))
+        assert "[picture 1 unavailable]" in text["text"]
+    assert blocks("data:image/png;base64," + b64(_picture("PNG", (8000, 1))))[1]["type"] == "image"
+    with monkeypatch.context() as patch:
+        patch.setattr(claude_code_runner, "_MAX_REPLAY_IMAGE_PIXELS", 40 * 30 - 1)
+        assert [b["type"] for b in blocks("data:image/png;base64," + b64(_picture("PNG")))] == ["text"]
     monkeypatch.setattr(claude_code_runner, "_MAX_ONE_REPLAY_IMAGE_BYTES", len(good) - 1)
     assert [b["type"] for b in blocks("data:image/png;base64," + good)] == ["text"]
+
+
+def _rebuilt_chat(env, *pictures):
+    parts = [{"type": "image_url", "image_url": {"url": "data:image/png;base64," + data}} for data in pictures]
+    return run(dispatch(env, {"model": MODEL, "messages": [{"role": "user", "content": "look"},
+        {"role": "assistant", "content": None, "tool_calls": [{"id": "call1", "type": "function",
+                                                               "function": {"name": "shot", "arguments": "{}"}}]},
+        {"role": "tool", "tool_call_id": "call1", "content": parts}]}))
+
+
+def _sent(entry):
+    return entry["stdin"][0]["message"]["content"]
+
+
+def test_a_chat_whose_pictures_are_refused_goes_on_once_without_them(env):
+    connect(env)
+    env.scenario(refuse_pictures=True)
+    response = _rebuilt_chat(env, _tiny_replay_png(1), _tiny_replay_png(2))
+    assert response.status_code == 200 and body_of(response)["choices"][0]["message"]["content"]
+    first, second = runs(env)
+    assert [b["type"] for b in _sent(first)].count("image") == 2
+    assert {b["type"] for b in _sent(second)} == {"text"}
+    text = "".join(b["text"] for b in _sent(second))
+    assert "[picture 1 not replayed]" in text and "[picture 2 not replayed]" in text and "base64," not in text
+
+
+def test_a_refused_chat_without_pictures_is_not_tried_again(env):
+    connect(env)
+    env.scenario(refuse_pictures=True, refuse_all=True)
+    assert _rebuilt_chat(env, "!!!").status_code >= 400
+    assert len(runs(env)) == 1
+    # With pictures: one more try, and its refusal is the answer.
+    assert _rebuilt_chat(env, _tiny_replay_png(1)).status_code >= 400
+    assert len(runs(env)) == 3
 
 
 def test_replayed_pictures_are_bounded_by_count_and_encoded_bytes(monkeypatch):

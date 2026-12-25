@@ -24,9 +24,9 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import binascii
 import contextlib
 import hashlib
+import io
 import json
 import os
 import re
@@ -38,6 +38,8 @@ from collections import OrderedDict
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, TYPE_CHECKING
+
+from PIL import Image
 
 from gateway.protocols import responses_plan, mcp_park
 from gateway.provider_protocols import REQUEST_PROTOCOLS, DiscoveryError, RequestError
@@ -409,25 +411,55 @@ def _conversation_key(scope: list[Any], turns: list[tuple[str, str]]) -> str:
 # bytes conservatively by the existing loopback body budget, not the stdout line limit.
 _MAX_REPLAY_PICTURES = 8
 _MAX_REPLAY_IMAGE_BYTES = mcp_park.MAX_BODY_BYTES
-# One picture that the model service refuses would fail the whole chat, so only what it reads is sent again as a picture.
-_REPLAY_IMAGE_TYPES = frozenset({"image/jpeg", "image/png", "image/gif", "image/webp"})
+# One picture that the model service refuses fails the whole chat, so only a picture that it reads is sent again as one:
+# a whole file in one of its four formats, at most 8,000 pixels a side (its documented limit, 2026-12-25) and 5 MiB of
+# base64 (it takes 10 MB). The bound on all pixels is ours: reading a picture needs three to four bytes for each.
+_READ_FORMATS = ("JPEG", "PNG", "GIF", "WEBP")
+_REPLAY_IMAGE_TYPES = {"JPEG": "image/jpeg", "PNG": "image/png", "GIF": "image/gif", "WEBP": "image/webp",
+                       "MPO": "image/jpeg"}  # a JPEG file with more pictures behind the first one, as phones write it
 _MAX_ONE_REPLAY_IMAGE_BYTES = 5 * 1024 * 1024
+_MAX_REPLAY_IMAGE_SIDE = 8000
+_MAX_REPLAY_IMAGE_PIXELS = 25_000_000
+
+
+def _open_picture(data: str) -> Image.Image | None:
+    """The picture in this base64 text with only its header read, or None for what cannot be sent again."""
+    try:
+        picture = Image.open(io.BytesIO(base64.b64decode(data, validate=True)), formats=_READ_FORMATS)
+    except Exception:  # noqa: BLE001 - these are a caller's bytes: whatever the reader makes of them, they are no picture
+        return None
+    width, height = picture.size
+    if max(width, height) > _MAX_REPLAY_IMAGE_SIDE or width * height > _MAX_REPLAY_IMAGE_PIXELS:
+        return None
+    return picture
+
+
+def _is_whole_picture(block: dict[str, Any]) -> bool:
+    """Read every pixel: a picture that was cut off has a good header."""
+    picture = _open_picture(block["source"]["data"])
+    if picture is None:
+        return False
+    try:
+        picture.load()
+    except Exception:  # noqa: BLE001 - as above
+        return False
+    return True
 
 
 def _replay_picture(part: dict[str, Any]) -> dict[str, Any] | None:
     # Use precisely the parked-tool content conversion. Its lexical data-URL match is
     # not a base64 decoder: a broken payload must become a mark, not text on replay.
     image = mcp_park._result([part])["content"][0]
-    if image["type"] != "image" or image["mimeType"].lower() not in _REPLAY_IMAGE_TYPES:
+    if image["type"] != "image":
         return None
     data = "".join(image["data"].split())
     if not data or len(data) > _MAX_ONE_REPLAY_IMAGE_BYTES:
         return None
-    try:
-        base64.b64decode(data, validate=True)
-    except (ValueError, binascii.Error):
+    picture = _open_picture(data)
+    if picture is None:
         return None
-    return {"type": "image", "source": {"type": "base64", "media_type": image["mimeType"].lower(), "data": data}}
+    # The type comes from the bytes: the service refuses a picture that is not what its label says.
+    return {"type": "image", "source": {"type": "base64", "media_type": _REPLAY_IMAGE_TYPES[str(picture.format)], "data": data}}
 
 
 def _result_replay_fragments(text: str) -> list[str | tuple[int, dict[str, Any] | None]]:
@@ -462,8 +494,9 @@ def _result_replay_fragments(text: str) -> list[str | tuple[int, dict[str, Any] 
     return fragments if pictures else [text]
 
 
-def _transcript_blocks(turns: list[tuple[str, str]], *, resumed: bool) -> list[dict[str, Any]]:
-    """Rebuild only unheld turns; text-only block boundaries stay unchanged for cache reuse."""
+def _transcript_blocks(turns: list[tuple[str, str]], *, resumed: bool, pictures: bool = True) -> list[dict[str, Any]]:
+    """Rebuild only unheld turns; text-only block boundaries stay unchanged for cache reuse. Without ``pictures`` each
+    one is only its mark."""
     start = "The conversation went on" if resumed else "The conversation so far"
     ask = "Go on from the last result." if turns[-1][0] == "result" else "Answer the last user turn."
     groups: list[list[str | tuple[int, dict[str, Any] | None]]] = [[f"{start}, oldest turn first. {ask}"]]
@@ -471,15 +504,19 @@ def _transcript_blocks(turns: list[tuple[str, str]], *, resumed: bool) -> list[d
         groups.append([f"[{role}]\n", *(_result_replay_fragments(text) if role == "result" else [text])])
     # Keep the newest pictures which fit both budgets, without moving a picture away from its mark.
     selected: set[int] = set()
-    remaining = _MAX_REPLAY_IMAGE_BYTES
+    broken: set[int] = set()
+    remaining = _MAX_REPLAY_IMAGE_BYTES if pictures else 0
     for group in reversed(groups):
         for fragment in reversed(group):
             if isinstance(fragment, tuple) and fragment[1] is not None:
                 block = fragment[1]
                 size = len(block["source"]["data"])
                 if len(selected) < _MAX_REPLAY_PICTURES and size <= remaining:
-                    selected.add(id(block))
-                    remaining -= size
+                    if _is_whole_picture(block):
+                        selected.add(id(block))
+                        remaining -= size
+                    else:
+                        broken.add(id(block))
     blocks: list[dict[str, Any]] = []
     pending: list[str] = []
 
@@ -497,7 +534,7 @@ def _transcript_blocks(turns: list[tuple[str, str]], *, resumed: bool) -> list[d
             else:
                 number, block = fragment
                 included = block is not None and id(block) in selected
-                mark = f"[picture {number}]" if included else f"[picture {number} unavailable]" if block is None else f"[picture {number} not replayed]"
+                mark = f"[picture {number}]" if included else f"[picture {number} unavailable]" if block is None or id(block) in broken else f"[picture {number} not replayed]"
                 pending.append(json.dumps(mark))
                 if included and block is not None:
                     flush()
@@ -757,13 +794,8 @@ class _Run:
                     if isinstance(item, bytes):
                         yield item
                 return
-            for attempt in (plan, None):
-                if attempt is None:
-                    if plan.resume is None or self._opened:
-                        break
-                    # The remembered session is gone (the binary cleaned it up): start a new one with the transcript.
-                    self._runner._sessions.drop(plan.lookup_key)
-                    attempt = self._runner._plan(self._kind, self._payload, self._credential, fresh=True)
+            attempt, fresh, pictures = plan, False, True
+            while True:
                 outcome = None
                 self._note_start(attempt.resume)
                 self._attempted.append(attempt)
@@ -772,9 +804,19 @@ class _Run:
                         yield item
                     else:
                         outcome = item
-                if outcome != "session_lost":
+                # Each cause is answered once, and only while the caller has seen nothing of this turn.
+                if outcome == "session_lost" and not fresh:
+                    # The remembered session is gone (the binary cleaned it up): start a new one with the transcript.
+                    self._runner._sessions.drop(attempt.lookup_key)
+                    fresh = True
+                elif outcome == "pictures_refused" and pictures:
+                    pictures = False
+                elif outcome is not None:
+                    yield self._failed("runner_session_lost")
                     return
-            yield self._failed("runner_session_lost")
+                else:
+                    return
+                attempt = self._runner._plan(self._kind, self._payload, self._credential, fresh=fresh, pictures=pictures)
         finally:
             if epoch == self._epoch:
                 if not self._parked or not self._handed_off:
@@ -961,6 +1003,9 @@ class _Run:
                     status = event.get("api_error_status")
                     code = error_code or ("rate_limit" if rate_limited else None) or {
                         429: "rate_limit", 401: "authentication_failed", 400: "invalid_request"}.get(status) or "runner_exited"
+                    if code == "invalid_request" and plan.replays_pictures and not self._opened and not self._continuation:
+                        yield "pictures_refused"
+                        return
                     yield self._failed(code, usage)
                     return
                 pieces = self._delta(event["result"]) if not self._text and isinstance(event.get("result"), str) \
@@ -985,6 +1030,7 @@ class _Plan:
         self.resume_at = resume_at  # the last message of the resumed session to keep (none: all of it)
         self.blocks, self.system, self.effort, self.ttl, self.home = blocks, system, effort, ttl, home
         self.session_id = str(uuid.uuid4())
+        self.replays_pictures = any(block["type"] == "image" for block in blocks)
 
 
 # ----------------------------------------------------------------------------------------- the protocol
@@ -1097,7 +1143,7 @@ class ClaudeCodeRunner:
         return False
 
     def _plan(self, kind: SubscriptionKind, payload: Mapping[str, Any], credential: "Credential", *,
-              fresh: bool = False) -> _Plan:
+              fresh: bool = False, pictures: bool = True) -> _Plan:
         turns = [(str(role), str(text)) for role, text in payload["turns"]]
         ttl = float(kind.row["runner"].get("session_ttl_seconds") or 0)
         if credential.value.home not in self._swept:
@@ -1115,7 +1161,7 @@ class ClaudeCodeRunner:
                 break
         new = turns[known:]
         if any(role != "user" for role, _ in new):
-            blocks = _transcript_blocks(new, resumed=resume is not None)
+            blocks = _transcript_blocks(new, resumed=resume is not None, pictures=pictures)
         else:
             blocks = [{"type": "text", "text": text} for _, text in new]
         return _Plan(scope=scope, turns=turns, resume=resume, lookup_key=keys[known], blocks=blocks,

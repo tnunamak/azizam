@@ -146,6 +146,14 @@ def run(argv: list[str], plan: dict) -> int:
     def rate_limits() -> None:
         for info in plan.get("rate_limit_events", []):
             emit({"type": "rate_limit_event", "rate_limit_info": info})
+    if plan.get("refuse_all") or plan.get("refuse_pictures") and any(
+            part["type"] == "image" for line in lines for part in line["message"]["content"]):
+        text = "API Error: 400 Could not process image"
+        emit({"type": "assistant", "message": {"model": "<synthetic>", "role": "assistant",
+              "content": [{"type": "text", "text": text}]}, "parent_tool_use_id": None, "session_id": session,
+              "error": "invalid_request", "is_api_error_message": True})
+        result(session, text=text, error=True, status=400)
+        return 1
     if mode in ("rate_limit", "logged_out"):
         rate_limits()
         if mode == "rate_limit" and not plan.get("rate_limit_events"):
