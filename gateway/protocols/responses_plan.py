@@ -357,10 +357,29 @@ def _chat_usage(usage: Mapping[str, Any] | None) -> dict[str, Any] | None:
             "completion_tokens_details": {"reasoning_tokens": _count(outputs.get("reasoning_tokens"))}}
 
 
+def _reject_non_json_constant(value: str) -> None:
+    raise ValueError("Non-JSON constant")
+
+
+def _completed_function_call(item: Mapping[str, Any]) -> bool:
+    """A cut response may carry a usable call only with explicit completion and valid arguments."""
+    arguments = item.get("arguments")
+    if item.get("status") != "completed" or not isinstance(arguments, str):
+        return False
+    try:
+        json.loads(arguments, parse_constant=_reject_non_json_constant)
+    except (ValueError, RecursionError):
+        return False
+    return True
+
+
 def _responses_to_chat(response: Mapping[str, Any], *, model: str, created: int | None = None) -> dict[str, Any]:
     """A completed Response as a Chat Completion."""
     text: list[str] = []
+    refusals: list[str] = []
     calls: list[dict[str, Any]] = []
+    incomplete = response.get("status") == "incomplete"
+    unfinished = False
     for item in response.get("output") or []:
         if not isinstance(item, Mapping):
             continue
@@ -368,14 +387,20 @@ def _responses_to_chat(response: Mapping[str, Any], *, model: str, created: int 
             for part in item.get("content") or []:
                 if isinstance(part, Mapping) and part.get("type") == "output_text":
                     text.append(str(part.get("text") or ""))
+                elif isinstance(part, Mapping) and part.get("type") == "refusal" and isinstance(part.get("refusal"), str):
+                    refusals.append(part["refusal"])
         elif item.get("type") == "function_call":
+            if incomplete and not _completed_function_call(item):
+                unfinished = True
+                continue
             calls.append({"id": item.get("call_id") or item.get("id"), "type": "function",
                           "function": {"name": item.get("name"), "arguments": item.get("arguments") or "{}"}})
-    message: dict[str, Any] = {"role": "assistant", "content": "".join(text) if text or not calls else None}
+    message: dict[str, Any] = {"role": "assistant", "content": "".join(text) if text or not (calls or refusals) else None}
+    if refusals:
+        message["refusal"] = "".join(refusals)
     if calls:
         message["tool_calls"] = calls
-    incomplete = response.get("status") == "incomplete"
-    finish = "tool_calls" if calls else "length" if incomplete else "stop"
+    finish = "length" if incomplete and (unfinished or not calls) else "tool_calls" if calls else "stop"
     body: dict[str, Any] = {"id": _chat_id(), "object": "chat.completion", "created": created or int(time.time()),
                             "model": model, "choices": [{"index": 0, "message": message, "finish_reason": finish}]}
     usage = _chat_usage(response.get("usage"))
@@ -392,6 +417,11 @@ class _ChatStream:
         self._include_usage = include_usage
         self._started = False
         self._tools: dict[str, int] = {}
+        # Compare the delivered argument/refusal prefixes to their final item
+        # without keeping another unbounded copy of streamed model text.
+        self._arguments: dict[str, Any] = {}
+        self._completed: dict[str, bytes] = {}
+        self._refusals: dict[tuple[str, str], tuple[Any, int]] = {}
 
     def _chunk(self, delta: Mapping[str, Any], finish: str | None = None, **extra: Any) -> bytes:
         body = {"id": self.id, "object": "chat.completion.chunk", "created": self.created, "model": self.model,
@@ -408,21 +438,61 @@ class _ChatStream:
         out: list[bytes] = []
         if event_type == "response.output_text.delta" and isinstance(event.get("delta"), str):
             out += self._open() + [self._chunk({"content": event["delta"]})]
+        elif event_type in ("response.refusal.delta", "response.refusal.done"):
+            key = (str(event.get("item_id") or event.get("output_index")), str(event.get("content_index")))
+            digest, count = self._refusals.get(key, (hashlib.sha256(), 0))
+            value = event.get("delta" if event_type.endswith(".delta") else "refusal")
+            if isinstance(value, str):
+                if event_type.endswith(".delta"):
+                    delta = value
+                elif hashlib.sha256(value[:count].encode("utf-8", "surrogatepass")).digest() == digest.digest():
+                    delta = value[count:]
+                else:
+                    delta = ""
+                if delta:
+                    digest.update(delta.encode("utf-8", "surrogatepass"))
+                    self._refusals[key] = digest, count + len(delta)
+                    out += self._open() + [self._chunk({"refusal": delta})]
         elif event_type == "response.output_item.added":
             item = event.get("item")
             if isinstance(item, Mapping) and item.get("type") == "function_call":
                 index = len(self._tools)
-                self._tools[str(item.get("id") or event.get("output_index"))] = index
+                key = str(item.get("id") or event.get("output_index"))
+                self._tools[key] = index
+                self._arguments[key] = hashlib.sha256()
                 out += self._open() + [self._chunk({"tool_calls": [{
                     "index": index, "id": item.get("call_id") or item.get("id"), "type": "function",
                     "function": {"name": item.get("name"), "arguments": ""}}]})]
         elif event_type == "response.function_call_arguments.delta":
-            index = self._tools.get(str(event.get("item_id")))
+            key = str(event.get("item_id"))
+            index = self._tools.get(key)
             if index is not None and isinstance(event.get("delta"), str):
+                self._arguments[key].update(event["delta"].encode("utf-8", "surrogatepass"))
                 out.append(self._chunk({"tool_calls": [{"index": index, "function": {"arguments": event["delta"]}}]}))
+        elif event_type == "response.output_item.done":
+            item = event.get("item")
+            if isinstance(item, Mapping) and item.get("type") == "function_call":
+                key = str(item.get("id") or event.get("output_index"))
+                if _completed_function_call(item):
+                    self._completed[key] = hashlib.sha256(item["arguments"].encode("utf-8", "surrogatepass")).digest()
+                else:
+                    self._completed.pop(key, None)
         elif event_type in ("response.completed", "response.incomplete"):
             response = event.get("response") if isinstance(event.get("response"), Mapping) else {}
-            finish = "tool_calls" if self._tools else "length" if event_type == "response.incomplete" else "stop"
+            incomplete = event_type == "response.incomplete" or response.get("status") == "incomplete"
+            unfinished = False
+            if incomplete:
+                for index, item in enumerate(response.get("output") or []):
+                    if isinstance(item, Mapping) and item.get("type") == "function_call":
+                        key = str(item.get("id") or index)
+                        if _completed_function_call(item):
+                            self._completed[key] = hashlib.sha256(item["arguments"].encode("utf-8", "surrogatepass")).digest()
+                        else:
+                            self._completed.pop(key, None)
+                            unfinished = True
+                unfinished |= any(key not in self._completed or self._arguments[key].digest() != self._completed[key]
+                                   for key in self._tools)
+            finish = "length" if incomplete and (unfinished or not self._tools) else "tool_calls" if self._tools else "stop"
             out += self._open() + [self._chunk({}, finish)]
             usage = _chat_usage(response.get("usage"))
             if self._include_usage and usage:

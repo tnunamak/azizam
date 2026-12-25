@@ -31336,12 +31336,13 @@ async def videos_content(video_id: str, request: Request):
     if view is not None:
         delivery = media_delivery.current()
         household = await asyncio.to_thread(prompt_memory.household_settings, admin_path=ADMIN_STORE.path)
-        return await asyncio.to_thread(
+        response = await asyncio.to_thread(
             shape.render_bytes, view, _workflow_job_service(), auth_context,
             metadata_mode=delivery.requested_mode if delivery is not None else None,
             caller_person_id=_auth_person_id(auth_context), never_keep=bool(household["never_keep"]),
             on_delivered=_index_video_job_delivery,
             retry_after_s=await asyncio.to_thread(_job_ask_again_s, view))
+        return media_delivery.range_prepared_video_response(request, response)
     if _names_a_video_job(shape, video_id):
         return shape.unknown_id()
     prompt_id = _prompt_id_from_video_id(video_id)
@@ -31351,9 +31352,10 @@ async def videos_content(video_id: str, request: Request):
         delivery.requested_mode = record.get("metadata_mode")  # the submit-time choice
     # Only a caller's own choice (this GET or the submit) makes full metadata a condition of delivery.
     full_required = delivery is not None and delivery.requested_mode == provenance.METADATA_FULL
-    return await proxy_graph_video_content(
+    response = await proxy_graph_video_content(
         video_id, auth_context, metadata_mode=media_delivery.current_mode(), full_required=full_required
     )
+    return media_delivery.range_prepared_video_response(request, response)
 
 
 async def videos_list(request: Request):

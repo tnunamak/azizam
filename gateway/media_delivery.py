@@ -16,6 +16,7 @@ side). It never imports ``proxy``.
 from __future__ import annotations
 
 import contextvars
+import re
 import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -206,6 +207,34 @@ def encoder_revision() -> str:
         stat = Path(executable).stat()
         remuxer = f"{stat.st_mtime_ns}:{stat.st_size}"
     return f"strip={media_metadata.STRIP_REVISION}:pillow={PILLOW_VERSION}:jpeg={features.version('jpg')}:webp={features.version('webp')}:remuxer={remuxer}"
+
+
+def range_prepared_video_response(request: Request, response: Response) -> Response:
+    """Apply Range only to successful, already-prepared video bytes.
+
+    Retrieval, delivery policy, metadata transformation and any delivery note
+    remain the caller's responsibility. Without Range, or with one that asks for
+    several pieces or cannot be read, return the exact response.
+    """
+    if (not re.fullmatch(r"bytes=(?:\d+-\d*|-\d+)", request.headers.get("range", "").strip(), re.ASCII) or response.status_code != 200
+            or not response.headers.get("content-type", "").lower().startswith("video/")
+            or not isinstance(getattr(response, "body", None), bytes)):
+        return response
+    etag = response.headers.get("etag")
+    if_range = request.headers.get("if-range")
+    if if_range is not None and (etag is None or etag.startswith("W/") or if_range != etag):
+        return response
+    ranged = ranged_delivery_response(request, response.body,
+                                      media_type=response.headers["content-type"],
+                                      etag=etag)
+    range_headers = {b"content-length", b"content-range", b"accept-ranges"}
+    ranged.raw_headers = [
+        (name, value) for name, value in response.raw_headers if name.lower() not in range_headers
+    ] + [
+        (name, value) for name, value in ranged.raw_headers if name.lower() in range_headers
+    ]
+    ranged.background = response.background
+    return ranged
 
 
 def ranged_delivery_response(

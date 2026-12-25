@@ -2959,6 +2959,18 @@ class AdminRegistrySQLiteCASTests(unittest.TestCase):
         self.assertFalse(current["value"]["services"]["one"]["enabled"])
         self.assertEqual(len(admin_store.list_audit(path=self.db)), 5)
 
+    def test_service_enabled_requires_a_json_boolean_without_mutation(self) -> None:
+        client = self._client()
+        before = admin_store.get_service_registry_with_generation(path=self.db)
+        for payload in ({"enabled": "false"}, {"enabled": 0}, {"enabled": None}, {}):
+            response = client.post(
+                "/admin/api/operator/services/one/enabled",
+                json=payload,
+                headers={**_auth(), "If-Match": '"os-1"'},
+            )
+            self.assertEqual(response.status_code, 400, response.text)
+            self.assertEqual(admin_store.get_service_registry_with_generation(path=self.db), before)
+
     def test_real_sqlite_registry_routes_reject_missing_if_match(self) -> None:
         client = self._client()
         registry = client.get(
