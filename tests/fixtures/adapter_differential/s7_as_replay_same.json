@@ -333,17 +333,17 @@
   "gateway_sleeps": [
     {
       "after_engine_requests": 1,
-      "delay": 2.0,
+      "delay": 0.25,
       "step": 0
     },
     {
       "after_engine_requests": 4,
-      "delay": 2.0,
+      "delay": 0.25,
       "step": 1
     },
     {
       "after_engine_requests": 7,
-      "delay": 2.0,
+      "delay": 0.25,
       "step": 2
     }
   ],

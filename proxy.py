@@ -31908,7 +31908,7 @@ class _PreparedAudioGeneration:
         if self.polls >= 600:
             raise _audio_wire_error("Audio generation timeout", 504)
         self.polls += 1
-        await asyncio.sleep(2)
+        await asyncio.sleep(min(2.0, 0.25 * self.polls))  # a short sound is ready soon; a song is asked about every 2 s
         try:
             response = await conn.history(ref.id, headers=self.headers)
         except TransportFailure as error:

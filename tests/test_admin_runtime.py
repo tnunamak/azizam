@@ -589,6 +589,23 @@ class AdminRuntimeTests(unittest.TestCase):
         self.assertIn("operator.service_availability.update", actions)
         self.assertIn("operator.media_job_admission.update", actions)
 
+    def test_operator_overrides_are_read_again_only_after_a_commit(self) -> None:
+        admin_key, _, _ = create_admin_service_account_key("owner-cli", path=self.db)
+        reader = AdminSQLiteStore(self.db)
+        with patch.object(reader, "_read_operator_overrides", wraps=reader._read_operator_overrides) as reads:
+            first = reader.operator_overrides()
+            first["service_availability"]["openai"] = {"state": "disabled"}  # a caller's change stays with the caller
+            for _ in range(6):
+                self.assertNotIn("openai", reader.operator_overrides()["service_availability"])
+            self.assertEqual(reads.call_count, 1)
+            for state in ("maintenance", "disabled"):  # saved through another store, as another process does
+                resp = self._client(admin_key).put(
+                    "/admin/api/operator/service-availability", json={"openai": {"state": state}})
+                self.assertEqual(resp.status_code, 200, resp.text)
+                self.assertEqual(reader.operator_overrides()["service_availability"]["openai"]["state"], state)
+            reader.operator_overrides()
+            self.assertEqual(reads.call_count, 3)
+
     def test_service_registry_persists_and_is_audited(self) -> None:
         self.assertEqual(
             self.store.get_service_registry(),
