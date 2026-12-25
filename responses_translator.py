@@ -721,7 +721,7 @@ def to_chat_completions(
 
     cc: dict = {
         "model": req.get("model") or "default",
-        "messages": tool_mapping.chat_messages(messages),
+        "messages": tool_mapping.chat_messages(_join_tool_calls(messages)),
     }
 
     # Streaming. Ask for the usage chunk so the final response reports tokens.
@@ -1085,6 +1085,21 @@ def stored_chain_to_messages(chain: list[dict]) -> list[dict]:
             elif itype in ("function_call", "custom_tool_call", "tool_search_call", "tool_search_output"):
                 messages.extend(_input_item_to_messages(item))
     return messages
+
+
+def _join_tool_calls(messages: list[dict]) -> list[dict]:
+    """Put neighbouring tool calls in one assistant message.
+
+    Responses has one item for each call. Chat Completions wants all calls of
+    a turn in one message, with their results directly after it.
+    """
+    joined: list[dict] = []
+    for message in messages:
+        if joined and message.get("tool_calls") and joined[-1].get("tool_calls"):
+            joined[-1] = {**joined[-1], "tool_calls": [*joined[-1]["tool_calls"], *message["tool_calls"]]}
+        else:
+            joined.append(message)
+    return joined
 
 
 # -------- Streaming translation --------------------------------------------
