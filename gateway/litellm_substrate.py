@@ -375,6 +375,14 @@ def litellm_config_path_from_registry(
     *,
     base_dir: Path,
 ) -> Path:
+    """The one answer to where the generated file is: every writer and every starter asks here.
+
+    ``AZIZAM_LITELLM_CONFIG_PATH`` wins (relative to the checkout, like the admin database); else the record's
+    ``config_path``, relative to ``base_dir``, the folder of the admin database.
+    """
+    moved = (get_env("AZIZAM_LITELLM_CONFIG_PATH") or "").strip()
+    if moved:
+        return Path(__file__).resolve().parents[1] / moved
     service = _litellm_service_record(registry)
     config = service.get("config") if isinstance(service.get("config"), Mapping) else {}
     raw_path = str(config.get("config_path") or DEFAULT_LITELLM_CONFIG_PATH).strip()

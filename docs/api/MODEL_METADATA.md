@@ -42,7 +42,7 @@ Semantics:
   models (image edit, image-to-video, ...) state image input in `architecture.input_modalities` only;
   the gateway drops any tags declared on them.
 - `reasoning`: the model thinks and honours `reasoning_effort` (the gateway maps it to engine budgets,
-  see `reasoning:` in `proxy_config.yml`).
+  see the config section `reasoning`).
 - `tool-use`: OpenAI `tools` / tool calls work through the gateway.
 - An alias (`coder`, `image`, `tts`, ...) is typed by what it resolves to. An alias with several
   operations (`image` -> `images` + `image_edits`) takes the type they share and the union of their
@@ -241,15 +241,16 @@ response metadata and alias target maps include only IDs visible in `data` under
 Declared values win over derived values. Declare them as data on any of these existing surfaces; when
 one id has several, the most specific wins per field:
 
-1. Service-registry model record: `backends.<service>.models[].model_metadata` in `proxy_config.yml`
-   (seed) and the same key on the record in `admin.db` (live). The record matches the public name
+1. Service-registry model record: `model_metadata` on the engine's model record in `admin.db`. The record matches the public name
    LiteLLM serves for it (for a remote provider, the provider-prefixed name such as
    `openai/text-embedding-3-small`, never the raw record id). Records of other services match by
    `id`, `model_group` or `public_name`.
-2. A `models:` entry in `proxy_config.yml` with the same `id`. An entry with only `id` and
+2. An entry of the config section `models` with the same `id`. An entry with only `id` and
    `model_metadata` is valid: it annotates any listed id (a workflow, an alias, a decision model) and is
    not added to the GGUF catalog.
-3. A `roles.<id>` entry in `proxy_config.yml`.
+3. The entry `/<id>` of the config section `roles`.
+
+The startup file `proxy_config.yml` may hold none of these: the gateway does not start with them.
 
 Keys (all optional):
 
@@ -266,14 +267,14 @@ Values outside the vocabulary are ignored. On a `language` entry, declaring `tag
 `image` input and declaring `image` input adds the `vision` tag. Declaring `tags: []` on an alias
 removes the tags it would inherit. Tags declared on any other type are dropped.
 
-### Applying a seed change to a running instance
+### Applying declarations from a file
 
-After the first boot, `admin.db` owns each service's `models` list; edits under `backends:` in
-`proxy_config.yml` do not reach it. Copy `model_metadata` (and only that key) into the registry with:
+`admin.db` owns each service's `models` list. Write `backends.<service>.models[].model_metadata` in a
+YAML file of its own, then copy `model_metadata` (and only that key) into the registry with:
 
 ```bash
-./venv/bin/python scripts/local/sync_model_metadata_from_config.py            # dry run: prints the plan
-./venv/bin/python scripts/local/sync_model_metadata_from_config.py --apply    # backs up admin.db, then writes
+./venv/bin/python scripts/local/sync_model_metadata_from_config.py --config my-models.yml            # dry run: prints the plan
+./venv/bin/python scripts/local/sync_model_metadata_from_config.py --config my-models.yml --apply    # backs up admin.db, then writes
 ```
 
 The script writes one registry revision and one audit row through the audited compare-and-swap writer,
@@ -286,14 +287,14 @@ A running gateway reads the change on its next start. `model_metadata` is not pa
 compiled config, so the restart rewrites LiteLLM's config with the same content and the LiteLLM
 watcher does not restart LiteLLM. The safe sequence, from the main checkout after merging:
 
-1. `./venv/bin/python scripts/local/sync_model_metadata_from_config.py` and read the plan: it must list
+1. `./venv/bin/python scripts/local/sync_model_metadata_from_config.py --config my-models.yml` and read the plan: it must list
    only `model_metadata` changes on the records you expect.
-2. `./venv/bin/python scripts/local/sync_model_metadata_from_config.py --apply`.
+2. `./venv/bin/python scripts/local/sync_model_metadata_from_config.py --config my-models.yml --apply`.
 3. `scripts/safe-restart` (gateway only; not `--llama`).
 4. `curl -s localhost:5000/v1/models -H "Authorization: Bearer $KEY"` and check the entries.
 
 To undo, stop the gateway, copy the `admin.db.bak.pre-model-metadata-*` backup over `admin.db`, and
-start it again. `roles:` and `models:` declarations are read from `proxy_config.yml` at start.
+start it again. Changes to the config sections `roles` and `models` apply live.
 
 ### This machine's declarations
 

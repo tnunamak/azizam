@@ -864,8 +864,23 @@ class ProviderExecutionTests(unittest.IsolatedAsyncioTestCase):
             ).fetchall()
         self.assertEqual(rows, [("settled", "0.000222000")])
 
+    async def test_a_stream_carries_the_totals_only_when_the_app_asked(self) -> None:
+        text = b'data: {"choices":[{"delta":{"content":"hi"}}]}\n\n'
+        totals = b'data: {"choices":[],"usage":{"cost":"0.000222","prompt_tokens":10,"completion_tokens":4}}\n\n'
+        done = b"data: [DONE]\n\n"
+        base = {**self.body, "stream": True}
+        for options, expected in ((None, text + done), ({"include_usage": True}, text + totals + done)):
+            with self.subTest(options=options):
+                self.receipts.clear()
+                self.body = {**base, **({"stream_options": options} if options else {})}
+                send = AsyncMock(return_value=(_Client(), _Response(
+                    headers={"content-type": "text/event-stream"}, chunks=[text, totals, done])))
+                response, _ = await self._execute(send=send)
+                self.assertEqual(await _body(response), expected)
+                self.assertEqual(self.receipts[0].cost["usd"], "0.000222000")
+
     async def test_fragmented_sse_preserves_wire_settles_once_and_closes(self) -> None:
-        self.body = {**self.body, "stream": True}
+        self.body = {**self.body, "stream": True, "stream_options": {"include_usage": True}}
         wire = (
             'data: {"choices":[{"delta":{"content":"caf\u00e9"}}]}\n\n'
             'data: {"usage":{"cost":"0.000222",'

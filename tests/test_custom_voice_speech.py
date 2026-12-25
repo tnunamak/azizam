@@ -126,6 +126,12 @@ class SpeakWithCustomVoiceTests(CustomVoiceRouteCase):
                 self.assertEqual((error["code"], error["param"]), ("model_not_deployed", "model"))
         self.assertEqual(_FakeClient.requests, [])
 
+    def test_a_body_that_is_not_utf_8_is_a_400_that_says_so(self) -> None:
+        body = '{"model": "tts-1", "voice": "alloy", "input": "caf\u00e9"}'.encode("latin-1")
+        resp = self.client.post("/v1/audio/speech", content=body, headers={"content-type": "application/json"})
+        self.assertEqual((resp.status_code, resp.json()["error"]["code"]), (400, "invalid_encoding"), resp.text)
+        self.assertIn("UTF-8", resp.json()["error"]["message"])
+
     def test_a_bare_id_string_works_too(self) -> None:
         meta = self.make_voice()
         self.assertEqual(self.speak(meta["id"]).status_code, 200)

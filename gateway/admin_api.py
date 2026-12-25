@@ -374,7 +374,7 @@ _AUDIT_ENUMS = {
     "kind": frozenset({"personal", "service"}),
     "role": frozenset({"owner", "admin", "superadmin"}),
     "source_kind": frozenset({"email", "domain", "oidc_group", "oidc_role", "gateway_role", "all_users"}),
-    "via": frozenset({"admin", "setup", "cli", "system"}),
+    "via": frozenset({"admin", "setup", "cli", "system", "mcp", "oidc_login", "setup_local_owner", "setup_page", "startup_auto_provision"}),
 }
 _AUDIT_COUNT_FIELDS = frozenset({"capability_count", "count", "override_count", "protocol_frontend_count", "service_count", "workflow_count"})
 _AUDIT_ID_FIELDS = frozenset({"app_id", "effective_profile_id", "plan_id", "profile_id"})
@@ -3596,7 +3596,7 @@ def create_admin_router(
                          a single page.
           actor_id     — exact match on actor_id (e.g. ``usr_…`` or ``cli``).
           action_prefix — matches events whose action starts with this prefix
-                          (e.g. ``service.`` or ``app.``).
+                          (e.g. ``service.`` or ``app.``); commas separate several.
           before       — keyset cursor returned as ``next_cursor`` from a prior
                          response, encoded as ``"<created_at>:<id>"``; fetches
                          the next page older than that position.

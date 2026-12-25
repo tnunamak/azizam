@@ -5627,6 +5627,8 @@ async def _proxy_tts_once(request: Request, auth_context: AuthContext, *, model_
         body = json.dumps(body_json).encode()
         pop_header(headers, "content-type")
         headers["content-type"] = "application/json"
+    except UnicodeDecodeError:
+        return openai_error_response("The request body must be UTF-8 text.", status_code=400, code="invalid_encoding")
     except (json.JSONDecodeError, AttributeError):
         pass
 
@@ -10254,7 +10256,9 @@ async def proxy_graph_image_request(
     )
     if output_shape_error is not None:
         return output_shape_error
-    n = body.get("n", 1)
+    n = body.get("n")
+    if n is None:  # null is "not set", as OpenAI reads it
+        n = 1
     if isinstance(n, bool) or not isinstance(n, int):
         _record_image_input(receipt, "n", rejected_reason="not_integer")
         return _image_input_refusal("n must be an integer", param="n")
@@ -10262,10 +10266,9 @@ async def proxy_graph_image_request(
         _record_image_input(receipt, "n", rejected_reason="out_of_range")
         return _image_input_refusal("n must be between 1 and 10", param="n")
     _record_image_input(receipt, "n")
-    response_format = body.get(
-        "response_format",
-        _default_image_response_format(requested_model),
-    )
+    response_format = body.get("response_format")
+    if response_format is None:
+        response_format = _default_image_response_format(requested_model)
     if response_format not in ("b64_json", "url"):
         _record_image_input(receipt, "response_format", rejected_reason="unsupported_value")
         return _gateway_input_error("response_format must be 'b64_json' or 'url'")
@@ -31222,6 +31225,11 @@ async def videos_content(video_id: str, request: Request):
     policy_response = (await asyncio.to_thread(_enforce_runtime_route_policy, auth_context, "/v1/videos/{video_id}/content"))
     if policy_response is not None:
         return policy_response
+    if request.query_params.get("variant", "video") != "video":
+        return openai_error_response(
+            "Only variant=video can be downloaded here. Leave variant out to get the film.",
+            status_code=400, param="variant", code="unsupported_variant",
+        )
     _begin_media_delivery(auth_context)
     metadata_error = _note_media_metadata_query(request)
     if metadata_error is not None:
@@ -35299,7 +35307,7 @@ async def ollama_show(request: Request):
     body = await _read_json_object(request)
     if isinstance(body, Response):
         return _ollama_error_response("invalid JSON body", status_code=400)
-    model = body.get("model")
+    model = body.get("model") or body.get("name")  # the older name of the field, which some clients still send
     if not isinstance(model, str) or not model:
         return _ollama_error_response("'model' is required", status_code=400)
 

@@ -146,6 +146,18 @@ test("a missing file and a refusal are said in words", async () => {
   expect(await screen.findByRole("alert")).toHaveTextContent("Your plan does not include this.");
 });
 
+test("a file the gateway would refuse for its size is stopped before it is uploaded", async () => {
+  const user = userEvent.setup();
+  panel();
+  const long = songFile();
+  Object.defineProperty(long, "size", { value: 65 * 1024 * 1024 });
+  await chooseFile(user, "Audio", long);
+  expect((await screen.findAllByText(/64 MB/)).length).toBeGreaterThan(0);
+  await user.click(screen.getByRole("button", { name: "Split into parts" }));
+  expect(screen.getByText("Choose a file for Audio first.")).toBeVisible();
+  expect(submitted).toEqual([]);
+});
+
 test("a job nobody wrote words for still has a form, and optional files may stay empty", async () => {
   const user = userEvent.setup();
   panel([split, plain]);

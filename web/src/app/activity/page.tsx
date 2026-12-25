@@ -37,7 +37,8 @@ const categories = [
   { value: "", label: "All changes" },
   { value: "app.", label: "Apps" },
   { value: "credential.", label: "Keys" },
-  { value: "profile.", label: "Access plans" },
+  // "profile." is what changes to a plan were called before access plans had their name.
+  { value: "access_plan,profile.", label: "Access plans" },
   { value: "operator.", label: "Shared settings" },
   { value: "runtime_profile_mapping.", label: "Access assignments" },
 ];

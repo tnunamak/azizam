@@ -647,3 +647,57 @@ echo "sleeps:$SLEEPS"
     lines = result.stderr.splitlines()
     assert lines[-1] == "[start] LiteLLM sidecar timed out before acknowledging its registry snapshot."
     assert len(lines) == (1 if setting in ("2", "") else 2)
+
+
+@pytest.mark.parametrize("moved", ["by the setting", "with the admin database"])
+def test_the_starter_and_the_gateway_name_the_same_chat_settings_file(tmp_path, monkeypatch, moved):
+    from gateway.admin_runtime import AdminSQLiteStore
+
+    db = tmp_path / "elsewhere" / "owner.db"
+    db.parent.mkdir()
+    registry = write_registry(db)
+    monkeypatch.setenv("AZIZAM_ADMIN_DB", str(db))
+    monkeypatch.delenv("AZIZAM_LITELLM_CONFIG_PATH", raising=False)
+    expected = db.parent / "litellm.config.yaml"
+    if moved == "by the setting":
+        expected = tmp_path / "chosen" / "chat.yaml"
+        monkeypatch.setenv("AZIZAM_LITELLM_CONFIG_PATH", str(expected))
+    written = AdminSQLiteStore(db).write_litellm_config(registry)
+    assert Path(written) == expected and expected.is_file()
+    source = (ROOT / "start.sh").read_text()
+    assignment = next(line for line in source.splitlines() if line.strip().startswith("LITELLM_CONFIG_PATH="))
+    script = 'test_python=$1\npython3() { "$test_python" "$@"; }\n' + assignment + '\necho "$LITELLM_CONFIG_PATH"\n'
+    result = subprocess.run(["bash", "-c", script, "path-test", sys.executable], cwd=ROOT,
+                            capture_output=True, text=True, check=True)
+    assert Path(result.stdout.strip()) == expected
+
+
+def _run_wait(script, tmp_path):
+    return subprocess.run(["bash", "-c", script, "wait-test", str(tmp_path / "never.yaml")],
+                          capture_output=True, text=True, timeout=60)
+
+
+def _assert_the_wait_speaks_and_ends(result, tmp_path):
+    assert result.returncode == 1, result.stderr
+    lines = [line for line in result.stderr.splitlines() if "never.yaml" in line]
+    assert len(lines) == 2, result.stderr
+    assert "waits for its settings file" in lines[0] and "did not appear in 600 s" in lines[1]
+
+
+# `sleep` counts instead of waiting; a wait with no end leaves with status 7 after 700 of them.
+_FAST_SLEEP = "SLEPT=0\nsleep() { SLEPT=$((SLEPT + 1)); if [ $SLEPT -gt 700 ]; then exit 7; fi; }\n"
+
+
+def test_a_start_that_waits_for_the_chat_settings_file_says_so_and_ends(tmp_path):
+    source = (ROOT / "start.sh").read_text()
+    start = source.index("    watch_litellm_config() {")
+    end = source.index("\n    watch_litellm_config {AZIZAM_PRIVATE_TMPDIR_LOCK_FD}>&- &", start)
+    script = "LITELLM_CONFIG_PATH=$1\nLITELLM_PID=\n" + _FAST_SLEEP + source[start:end] + "\nwatch_litellm_config\n"
+    _assert_the_wait_speaks_and_ends(_run_wait(script, tmp_path), tmp_path)
+
+
+def test_the_compose_service_that_waits_for_the_chat_settings_file_says_so_and_ends(tmp_path):
+    service = yaml.safe_load((ROOT / "docker-compose.yml").read_text())["services"]["litellm"]
+    body = service["entrypoint"][-1].replace("$$", "$").replace("/app/data/litellm.config.yaml", "$1")
+    script = "AZIZAM_LITELLM_CONFIG_PATH=$1\n" + _FAST_SLEEP + body
+    _assert_the_wait_speaks_and_ends(_run_wait(script, tmp_path), tmp_path)

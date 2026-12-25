@@ -193,6 +193,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     subcommands = parser.add_subparsers(dest="command", required=True)
 
     subcommands.add_parser("db-path")
+    subcommands.add_parser("config-path")
     hash_parser = subcommands.add_parser("fingerprint")
     hash_parser.add_argument("--db", type=Path)
 
@@ -206,6 +207,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(list(argv) if argv is not None else None)
     if args.command == "db-path":
         print(resolve_admin_db_path())
+        return 0
+    if args.command == "config-path":
+        db = resolve_admin_db_path()
+        try:
+            registry = _read_service_registry(db)
+        except (sqlite3.Error, ValueError) as error:  # the gateway reports a broken store itself
+            print(f"[provider-sidecar] service registry not readable: {error}", file=sys.stderr)
+            registry = None
+        # No registry yet on a first start: the release's own name, which is where the gateway will write.
+        print(litellm_config_path_from_registry(registry or {}, base_dir=db.parent))
         return 0
     args.db = args.db if args.db is not None else resolve_admin_db_path()
     if args.command == "fingerprint":

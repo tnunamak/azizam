@@ -237,7 +237,7 @@ The chat sidecar runs in one of two launch modes, and the defaults differ:
 | `LITELLM_MASTER_KEY` | Master key for the sidecar | `start.sh`: the value of `AZIZAM_LITELLM_API_KEY`. Compose: the same shared key |
 | `AZIZAM_INTERNAL_LITELLM_KEY` | Internal key used by the gateway for the sidecar. Treat it as a secret. | `start.sh`: generated when unset |
 | `AZIZAM_MANAGE_LITELLM` | Set to `false` to stop `start.sh` from starting and watching its own LiteLLM process | `true` |
-| `AZIZAM_LITELLM_CONFIG_PATH` | Generated sidecar config file (`start.sh`) | `data/litellm.config.yaml` |
+| `AZIZAM_LITELLM_CONFIG_PATH` | Generated sidecar config file. The gateway writes it and the sidecar reads it. A relative path starts at the repository. With Compose, use an absolute path in `/app/data`, which both services share. | Compose: `/app/data/litellm.config.yaml`. `start.sh`: `litellm.config.yaml` in the folder of the admin database |
 | `AZIZAM_LITELLM_PID_FILE` | PID file for the sidecar that `start.sh` manages | `data/litellm.pid` |
 | `AZIZAM_LITELLM_RELOAD_INTERVAL` | Seconds between checks of the sidecar config (`start.sh`) | `2` |
 | `AZIZAM_PRISMA_PREFLIGHT_TIMEOUT` | Seconds allowed for Prisma checks and client generation (`start.sh`) | `90` |

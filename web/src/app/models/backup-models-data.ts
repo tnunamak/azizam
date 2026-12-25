@@ -1,10 +1,18 @@
-import { ApiError } from "@/lib/api";
+import { ApiError, type ConnectionStatus } from "@/lib/api";
 import type { CatalogRow } from "@/lib/product-api";
 
 export const section = "model_aliases";
 export const prefix = "/admin/api/config";
 export const sectionPath = `${prefix}/sections/${section}`;
-export const efforts = ["low", "medium", "high", "xhigh", "max"] as const;
+const commonEfforts = ["low", "medium", "high", "xhigh"];
+export const plansPath = "/admin/api/subscriptions";
+export type Plans = { subscriptions: Pick<ConnectionStatus, "model_details">[] };
+/** The efforts to offer for a model. "max" is refused by most models, so only one whose subscription lists it gets it. */
+export function effortsFor(model: string, plans: Plans | null): string[] {
+  const listed = plans?.subscriptions.some((plan) =>
+    plan.model_details?.some(({ slug, efforts }) => slug === model && efforts.includes("max")));
+  return listed ? [...commonEfforts, "max"] : commonEfforts;
+}
 type ModelValue = string | { model: string; reasoning_effort?: string; max_plan_use_percent?: number };
 /** A model names its own efforts, so a saved word the page does not offer is kept. */
 export type Step = { model: string; effort: string; percent: string };

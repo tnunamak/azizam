@@ -400,3 +400,13 @@ def test_display_rejects_duplicate_device_budget_key(tmp_path):
         display_config(path)
     assert f"device {second['index']}" in str(exc.value)
     assert f"budget key {first['budget_key']}" in str(exc.value)
+
+
+def test_status_budget_reads_exported_and_quoted_values(monkeypatch, tmp_path):
+    status = _status_budget_fixture(monkeypatch, tmp_path)
+    plain = status._read_gpu_budget()
+    path = status._GPU_BUDGET_PATH
+    path.write_text("".join(f'export {line.replace("=", chr(61) + chr(34))}"\n' for line in path.read_text().splitlines()))
+    monkeypatch.setattr(status, "_BUDGET_CACHE", {"ts": 0.0, "data": None})
+    assert 'export GPU_TOTAL_GB="24"' in path.read_text()
+    assert status._read_gpu_budget() == plain

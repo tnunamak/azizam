@@ -45,8 +45,9 @@ access plans, identity-to-plan mappings, role and model grants, admission
 caps, OIDC settings, and the service/provider registry. These changes apply
 live unless the UI or API says otherwise.
 
-`proxy_config.yml` can seed service records, but after boot the DB/UI service
-registry is the live source of truth for non-managed services and providers.
+`proxy_config.yml` may not hold engines or providers: the gateway refuses to
+start with a `backends` or `providers` block. The DB/UI service registry is the
+source of truth for non-managed services and providers.
 The managed LiteLLM substrate is the exception: the gateway owns its endpoint
 and protocol fields.
 

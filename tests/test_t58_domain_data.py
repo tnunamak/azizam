@@ -101,9 +101,9 @@ def test_discovery_guidance_reads_copy(monkeypatch):
 def test_recommendation_templates_preserve_bytes_and_accept_changed_copy():
     messages = gateway_messages.GATEWAY_MESSAGES
     assert messages["long_video_not_supported"].format(model="demo", max_seconds="8") == (
-        "Model demo cannot render shots or clips longer than 8 s; use video-long, ltx-2.5-long or minimax-h3")
+        "Model demo cannot render shots or clips longer than 8 s; use ltx-2.5-long or minimax-h3")
     assert messages["video_extend_not_supported"].format(model=repr("demo")) == (
-        "model 'demo' cannot extend videos; use video-long, ltx-2.5-long or minimax-h3")
+        "model 'demo' cannot extend videos; use ltx-2.5-long or minimax-h3")
 
 
 def test_identity_reference_schema_is_data_and_shipped_shape_is_identical(monkeypatch):

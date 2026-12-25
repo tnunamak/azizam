@@ -4264,7 +4264,7 @@ def list_audit(
       target_kind / target_id — exact match (unchanged).
       actor_id               — exact match on actor_id column.
       actor_ids              — any of these actor ids, in one query (an empty tuple matches nothing).
-      action_prefix          — matches action LIKE '<prefix>%'.
+      action_prefix          — matches action LIKE '<prefix>%'; several prefixes are separated by commas.
       before_created_at + before_id — keyset cursor; both must be supplied
         together.  Returns events strictly older than the given position using
         the composite tuple comparison ``(created_at, id) < (before_created_at,
@@ -4292,8 +4292,9 @@ def list_audit(
         clauses.append(f"actor_id IN ({','.join('?' * len(actor_ids))})")
         params.extend(actor_ids)
     if action_prefix is not None:
-        clauses.append("action LIKE ?")
-        params.append(action_prefix + "%")
+        prefixes = [prefix for prefix in action_prefix.split(",") if prefix] or [""]
+        clauses.append("(" + " OR ".join(["action LIKE ?"] * len(prefixes)) + ")")
+        params.extend(prefix + "%" for prefix in prefixes)
     if exclude_access_audit:
         clauses.append("action NOT IN (?, ?)")
         params.extend(("media.library.everyone", "usage.summary.everyone"))

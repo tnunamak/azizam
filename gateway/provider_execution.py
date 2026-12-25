@@ -721,6 +721,10 @@ async def execute_paid_litellm(
                     finally:
                         await client.aclose()
 
+            # The gateway always asks the provider for the totals; an app that did not ask does not get the extra piece.
+            asked = body.get("stream_options")
+            tap = receipt_telemetry.UsageTap(hide=not (isinstance(asked, Mapping) and asked.get("include_usage") is True))
+
             async def stream():
                 nonlocal finished
                 pending = b""
@@ -772,10 +776,13 @@ async def execute_paid_litellm(
                         if len(pending) > 2 * 1024 * 1024:
                             assembly_failed = True
                             pending = b""
-                        yield chunk
+                        if kept := tap.feed(chunk):
+                            yield kept
                         if done_event_complete:
                             # The [DONE] event is whole on the wire; do not wait for the upstream to close.
                             break
+                    if kept := tap.flush():
+                        yield kept
                     if pending.strip():
                         assembly_failed = True
                     if not assembly_failed:
