@@ -144,7 +144,11 @@ def bound_snapshot() -> RuntimeSnapshot | None:
 
 
 class SnapshotMiddleware:
-    """ASGI middleware: bind the snapshot ``current()`` returns at request start and keep it to the request's end."""
+    """ASGI middleware: bind the snapshot ``current()`` returns at request start and keep it to the request's end.
+
+    A web server can start a request in the context of an earlier one on the same connection (CONFIG_HOMES 5.2). The
+    binding found there is that request's, so it is dropped before ``current()`` is asked.
+    """
 
     def __init__(self, app: Any, current: Callable[[], RuntimeSnapshot]) -> None:
         self.app = app
@@ -154,8 +158,9 @@ class SnapshotMiddleware:
         if scope["type"] not in ("http", "websocket"):
             await self.app(scope, receive, send)
             return
-        token = _BOUND.set(self.current())
+        token = _BOUND.set(None)
         try:
+            _BOUND.set(self.current())
             await self.app(scope, receive, send)
         finally:
             _BOUND.reset(token)

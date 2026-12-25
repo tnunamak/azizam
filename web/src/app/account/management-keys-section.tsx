@@ -28,6 +28,7 @@ import {
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
+import { useViewer } from "@/components/shell/session";
 import { toast } from "@/lib/toast";
 import {
   accountApi,
@@ -41,6 +42,8 @@ import {
   accessLabel,
   keyState,
   managementKeyError,
+  revokeEffect,
+  type KeyAccess,
 } from "@/lib/management-keys";
 
 export const managementKeysKey = ["account", "management-keys"] as const;
@@ -119,7 +122,7 @@ export function ManagementKeysSection() {
           if (!open) setEnding(null);
         }}
         title={`Revoke “${ending?.display_name ?? ""}”?`}
-        description="Anything using this key stops working right away. You can’t undo this."
+        description={`${revokeEffect(ending?.access ?? null)} You can’t undo this.`}
         confirmLabel="Revoke key"
         onConfirm={async () => {
           if (ending) await revoke.mutateAsync(ending).catch(() => {});
@@ -168,6 +171,19 @@ function KeyRow({ item, onRevoke }: { item: ManagementKey; onRevoke: () => void 
   );
 }
 
+function PowerList({ title, items }: { title: string; items: string[] }) {
+  return (
+    <div className="grid content-start gap-1">
+      <p className="font-medium">{title}</p>
+      <ul aria-label={title} className="text-muted-foreground list-disc space-y-1 pl-5">
+        {items.map((item) => (
+          <li key={item}>{item}</li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 function MakeKeyDialog({
   open,
   onOpenChange,
@@ -176,10 +192,13 @@ function MakeKeyDialog({
   onOpenChange: (open: boolean) => void;
 }) {
   const queryClient = useQueryClient();
+  const isOwner = useViewer().role === "owner";
+  const choices = ACCESS_CHOICES.filter((choice) => isOwner || !choice.ownerOnly);
   const [name, setName] = useState("");
-  const [access, setAccess] = useState<"manage" | "read">("manage");
+  const [access, setAccess] = useState<KeyAccess>("manage");
   const [days, setDays] = useState(DEFAULT_EXPIRY_DAYS);
   const [made, setMade] = useState<MintedManagementKey | null>(null);
+  const details = choices.find((choice) => choice.value === access)?.details;
   const make = useMutation({
     mutationFn: accountApi.mintManagementKey,
     gcTime: 0, // the minted secret must not outlive the dialog in the query cache
@@ -208,6 +227,7 @@ function MakeKeyDialog({
   return (
     <Dialog open={open} onOpenChange={close}>
       <DialogContent
+        className="max-h-[calc(100dvh-2rem)] overflow-y-auto"
         showCloseButton={!made}
         onInteractOutside={(event) => made && event.preventDefault()}
         onEscapeKeyDown={(event) => made && event.preventDefault()}
@@ -253,10 +273,10 @@ function MakeKeyDialog({
               <legend className="text-sm font-medium">Access</legend>
               <RadioGroup
                 value={access}
-                onValueChange={(value) => setAccess(value as "manage" | "read")}
+                onValueChange={(value) => setAccess(value as KeyAccess)}
                 aria-label="Access"
               >
-                {ACCESS_CHOICES.map((choice) => (
+                {choices.map((choice) => (
                   <div key={choice.value} className="flex items-start gap-3">
                     <RadioGroupItem
                       id={`mk-access-${choice.value}`}
@@ -272,6 +292,13 @@ function MakeKeyDialog({
                   </div>
                 ))}
               </RadioGroup>
+              {details ? (
+                <div className="text-meta grid gap-3 rounded-lg border p-3 sm:grid-cols-2">
+                  <PowerList title="This key can" items={details.can} />
+                  <PowerList title="This key can’t" items={details.cannot} />
+                  <p className="text-muted-foreground sm:col-span-2">{details.note}</p>
+                </div>
+              ) : null}
             </fieldset>
             <Field label="Lasts for" help="After that the key stops working. Make a new one then.">
               <Select value={String(days)} onValueChange={(value) => setDays(Number(value))}>

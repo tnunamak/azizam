@@ -27,16 +27,6 @@ def test_contract_refuses_unknown_duplicate_and_invalid_fields(tmp_path, name, l
         loader(path)
 
 
-def test_compatibility_refuses_two_workflows_sharing_one_limit_key(tmp_path):
-    document = yaml.safe_load((REGISTRY / "compatibility.yml").read_text())
-    key = document["limit_key_aliases"]["video.generate.ltx-2.5-t2v"]
-    document["limit_key_aliases"]["video.generate.other"] = key
-    path = tmp_path / "compatibility.yml"
-    path.write_text(yaml.safe_dump(document, sort_keys=False))
-    with pytest.raises(ValueError, match="both name the key"):
-        load_compatibility(path)
-
-
 def test_storage_kind_contract_drives_validation_and_projection(tmp_path, monkeypatch):
     import importlib
     from pydantic import ValidationError
@@ -64,17 +54,15 @@ def test_storage_kind_contract_drives_validation_and_projection(tmp_path, monkey
 def test_compatibility_rules_are_versioned_data(tmp_path, monkeypatch):
     import json
     import sqlite3
-    from gateway import admin_store, stable_aliases, stt_chunk_transform_migration as migration, video_limits
+    from gateway import admin_store, stable_aliases, stt_chunk_transform_migration as migration
 
     document = yaml.safe_load((REGISTRY / "compatibility.yml").read_text())
     document["migration"]["include_capabilities"].append("unfamiliar-transcript")
     document["legacy_alias_tables"]["novel-operation"] = "novel-section"
-    document["limit_key_aliases"].update({"video.generate.one": "second", "video.edit.two": "first"})
     path = tmp_path / "compatibility.yml"
     path.write_text(yaml.safe_dump(document, sort_keys=False))
     contract = load_compatibility(path)
     monkeypatch.setattr(migration, "COMPATIBILITY", contract)
-    monkeypatch.setattr(video_limits, "COMPATIBILITY", contract)
     monkeypatch.setattr(stable_aliases, "LEGACY_ALIAS_TABLES", tuple(contract.legacy_alias_tables.items()))
     cfg = {}
     assert migration.attach_timing_row(cfg, ["unfamiliar-transcript"])
@@ -82,11 +70,6 @@ def test_compatibility_rules_are_versioned_data(tmp_path, monkeypatch):
     assert not migration.attach_timing_row({}, ["chat", "unfamiliar-transcript"])
     assert migration.attach_timing_row({"chunking": {}}, [])
     assert not migration.attach_timing_row({}, ["speech"])
-    published = {"first": {"max_seconds": 1}, "second": {"max_seconds": 2}, "video-one": {"max_seconds": 99}}
-    assert video_limits.limits_for_workflow(published, "video.generate.one") == {"max_seconds": 2}
-    assert video_limits.limits_for_workflow(published, "video.edit.two") == {"max_seconds": 1}
-    assert video_limits.limits_for_workflow(published, "video.generate.undeclared") == {}
-    assert video_limits.limits_for_workflow({**published, "video.generate.one": {}}, "video.generate.one") == {}
     config = {"model_aliases": {}, **{section: {} for section in contract.legacy_alias_tables.values()}}
     for operation in contract.legacy_alias_tables:
         config["model_aliases"][operation] = {"stable": {"short": "concrete-target"}}

@@ -56,7 +56,7 @@ def _inputs(*extra: str) -> dict[str, Any]:
 
 
 def video_contract(short: str = "ltx-2.5-t2v", *, grid: dict | None = None, variants: dict | None = None, requires: list | None = None,
-                   chain: bool = False, image: bool = False, size: dict | None = None, length: dict | None = None) -> dict[str, Any]:
+                   chain: dict | None = None, image: bool = False, size: dict | None = None, length: dict | None = None) -> dict[str, Any]:
     roles = {"width": "width", "height": "height", "length": "length", "frame_rate": "frame_rate"}
     if image:
         roles |= {"image": "image", "image_strength": "image_strength"}
@@ -69,7 +69,7 @@ def video_contract(short: str = "ltx-2.5-t2v", *, grid: dict | None = None, vari
             "size": size or {"default": "960x512", "max": "1280x704", "multiple": 64},
             "length": length or {"min_seconds": 1, "max_seconds": 10},
             "grid": grid or {"fps": 24, "step": 8, "offset": 1},
-            "variants": variants or {}, "requires": requires or [], "chain": chain},
+            "variants": variants or {}, "requires": requires or [], **({"chain": chain} if chain else {})},
         "bindings": {"comfyui": {}},
     }
 
@@ -80,7 +80,7 @@ def snap(*contracts: dict[str, Any]) -> FakeSnapshot:
 
 T2V = video_contract(variants={"image": "video.generate.ltx-2.5-i2v", "long": "video.generate.ltx-2.5-long"})
 I2V = video_contract("ltx-2.5-i2v", image=True, requires=["image"])
-LONG = video_contract("ltx-2.5-long", chain=True)
+LONG = video_contract("ltx-2.5-long", chain={"template": "ltx25_chain"})
 SNAP = snap(T2V, I2V, LONG)
 PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 80
 

@@ -338,7 +338,7 @@ export async function ownerApi(request: APIRequestContext): Promise<OwnerApi> {
 // fake engine or the media queue still holds afterwards belongs to that test,
 // whether or not it used `isolated`.
 export function fixtureStateDir(port: number): string {
-  const root = process.env.UI_E2E_STATE_ROOT ?? path.resolve(__dirname, "../../.ui-e2e-state");
+  const root = process.env.UI_E2E_STATE_ROOT ?? path.resolve(__dirname, "../../../.ui-e2e-state");
   const runs = (directory: string) =>
     readdirSync(directory, { withFileTypes: true })
       .filter((entry) => entry.isDirectory())

@@ -26,12 +26,16 @@ import re
 from pathlib import Path
 from typing import Any, Mapping
 
-# The nodes of the graph this module edits are roles of the workflow's binding (``node_roles`` in the workflow's entry
-# of the videos config), not constants: the graph file can change its node ids without a code change.
+# The nodes of the graph this module edits are named by the workflow's binding (``graph_roles.subject`` in its manifest),
+# not constants: the graph file can change its node ids without a code change.
 ROLE_KEYS = (
     "first_frame_node", "track_node", "color_mask_node", "probe_node", "point_detect_node", "sam_model_node",
     "reference_raw_node", "reference_text_node", "reference_detect_node", "reference_cropped_node", "fit_canvas_node",
 )
+
+# The request inputs that pick a person. The fit is an input of the same step, so a page shows the four together or not at all.
+PICK_INPUTS = ("source_point_x", "source_point_y", "subject_index")
+PERSON_INPUTS = (*PICK_INPUTS, "reference_fit")
 
 # The ids `add_reference_fit` gives its own nodes, besides the fit canvas (a role). A role or a graph node must not use them.
 _FRAGMENTS = json.loads(
@@ -64,13 +68,90 @@ class SubjectError(ValueError):
 
 
 class SubjectRoleError(ValueError):
-    """The workflow's node roles do not fit its graph file: a template problem, found when the file loads."""
+    """The workflow's node roles do not fit its graph: a manifest problem, found when the manifest is checked."""
 
 
-def check_roles(roles: Mapping[str, Any], graph: Mapping[str, Any]) -> None:
-    """Refuse a subject-select workflow whose roles are missing, or name a node the graph file does not hold.
+def _object(value: Any) -> Mapping[str, Any]:
+    return value if isinstance(value, Mapping) else {}
 
-    ``point_detect_node`` and ``fit_canvas_node`` are ids for nodes that the edits add, so they must not be in the file.
+
+def binding_roles(contract: Mapping[str, Any], binding: Any) -> dict[str, Any] | None:
+    """The nodes one binding names for subject selection, or None when it names none. The two size nodes are the ones its
+    map gives the width and height inputs to, so a manifest names each node once."""
+    roles = _object(_object(binding).get("graph_roles"))
+    if "subject" not in roles:
+        return None
+    named = _object(_object(contract.get(contract.get("capability"))).get("roles"))
+    targets = [_object(binding.get("map")).get(named.get(side, side)) for side in ("width", "height")]
+    first = [_object(found[0]).get("node") if isinstance(found, (list, tuple)) and found else None for found in targets]
+    return {**_object(roles["subject"]), "size_node": first}
+
+
+def subject_roles(contract: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The subject selection nodes of a manifest: what both video routes edit its graph with. None: it selects nobody."""
+    found = (binding_roles(contract, binding) for binding in _object(contract.get("bindings")).values())
+    return next((roles for roles in found if roles is not None), None)
+
+
+def route_picks(contract: Mapping[str, Any]) -> bool:
+    """True when picking the person is the route's work: the manifest names the nodes, keeps a pick input out of its graph,
+    or has the older switch ``select_subject``, which says so without the nodes. A workflow whose graph takes an input of
+    the same name, and has none of these, does its own pick."""
+    bindings = [_object(binding) for binding in _object(contract.get("bindings")).values()]
+    left_to_route = any(name in PICK_INPUTS for binding in bindings for name in binding.get("edge_only_inputs") or ())
+    switched = _object(contract.get(contract.get("capability"))).get("select_subject")
+    return bool(left_to_route or switched) or subject_roles(contract) is not None
+
+
+def joins_segments(contract: Mapping[str, Any]) -> bool:
+    """True for a workflow that builds a long clip from segments. Its graph is built, not filled, and no step picks a person."""
+    return bool(_object(contract.get(contract.get("capability"))).get("chain"))
+
+
+def pick_unserved(contract: Mapping[str, Any]) -> bool:
+    """True when a person input this workflow declares cannot do its work: the route has to pick and has no nodes to do it
+    with, or the clip is joined from segments."""
+    return joins_segments(contract) or (route_picks(contract) and subject_roles(contract) is None)
+
+
+def asked_pick(block: Mapping[str, Any]) -> str | None:
+    """The input with which this request picks a person, or None. ``subject_index`` 0 is the default, not a pick."""
+    return next((name for name in PICK_INPUTS if name in block and (name != "subject_index" or explicit_selection(block))), None)
+
+
+def refuse_unserved_pick(contract: Mapping[str, Any], block: Mapping[str, Any]) -> None:
+    """Refuse a request that picks a person in a workflow that cannot: its video would show the wrong person replaced.
+    ``contract`` is that of the workflow that runs, after the switch to a variant for a picture or a long clip."""
+    asked = asked_pick(block)
+    if asked is None:
+        return
+    if joins_segments(contract):
+        raise SubjectError(
+            "This workflow cannot pick a person in a clip that is joined from segments, as a long clip or one with shots is. "
+            "Leave out subject_index, source_point_x and source_point_y, or ask for one short clip without shots.", asked)
+    takes_it = asked in (contract.get("inputs") or {}) or subject_roles(contract) is not None
+    if not takes_it or pick_unserved(contract):
+        raise SubjectError(
+            "This workflow cannot pick a person, because it does not say which nodes of its graph find and follow one. "
+            "Leave out subject_index, source_point_x and source_point_y, or ask the owner to name those nodes in "
+            "graph_roles.subject, in the binding of this workflow.", asked)
+
+
+def check_binding(contract: Mapping[str, Any], binding: Mapping[str, Any], graph: Mapping[str, Any] | None) -> None:
+    """Refuse a binding whose subject selection cannot work. Without its graph only the names are checked."""
+    roles = binding_roles(contract, binding) or {}
+    unknown = sorted(set(roles) - {*ROLE_KEYS, "size_node"})
+    if unknown or "size_node" in _object(binding["graph_roles"]["subject"]):
+        raise SubjectRoleError(f"graph_roles.subject: unknown key {unknown or ['size_node']}")
+    if not all(isinstance(node, str) for node in roles["size_node"]):
+        raise SubjectRoleError("subject select needs a width and a height input, each bound to a node of the graph")
+    check_roles(roles, graph)
+
+
+def check_roles(roles: Mapping[str, Any], graph: Mapping[str, Any] | None) -> None:
+    """Refuse a subject-select workflow whose roles are missing, or name a node the graph does not hold.
+
+    ``point_detect_node`` and ``fit_canvas_node`` are ids for nodes that the edits add, so they must not be in the graph.
     """
     missing = [key for key in ROLE_KEYS if not isinstance(roles.get(key), str)]
     size = roles.get("size_node")
@@ -79,9 +160,11 @@ def check_roles(roles: Mapping[str, Any], graph: Mapping[str, Any]) -> None:
     added = {"point_detect_node", "fit_canvas_node"}
     if roles["point_detect_node"] == roles["fit_canvas_node"]:
         raise SubjectRoleError("point_detect_node and fit_canvas_node name the same node id (fit_canvas_node)")
-    taken = sorted({*FIT_IDS} & ({*graph} | {roles[key] for key in added}))
+    taken = sorted({*FIT_IDS} & ({*(graph or ())} | {roles[key] for key in added}))
     if taken:
         raise SubjectRoleError(f"node ids {taken} are generated by the reference fit, so the graph and the added roles must not use them")
+    if graph is None:
+        return
     absent = [key for key in ROLE_KEYS if key not in added and roles[key] not in graph]
     clashing = [key for key in added if roles[key] in graph]
     if absent or clashing:

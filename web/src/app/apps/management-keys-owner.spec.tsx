@@ -28,6 +28,7 @@ const base = {
 const credentials = [
   { ...base, id: "mk-1", subject_id: "ada", display_name: "Build agent", scopes: ["manage"] },
   { ...base, id: "mk-2", subject_id: "bo", display_name: "Watcher", scopes: ["read"], revoked_at: NOW },
+  { ...base, id: "mk-3", subject_id: "ada", display_name: "Setup agent", scopes: ["apps"] },
   // Not management keys: an App key and a service key stay out of this list.
   { ...base, id: "app-1", subject_kind: "app", subject_id: "app", display_name: "Laptop", scopes: [] },
   { ...base, id: "svc-1", subject_kind: "service_account", subject_id: "svc", display_name: "Admin key", scopes: [] },
@@ -63,6 +64,8 @@ it("lists everyone's management keys by person, leaves other keys out, and revok
   renderSection();
   expect(await screen.findByText("Build agent · Ada")).toBeVisible();
   expect(screen.getByText("Watcher · Bo")).toBeVisible();
+  const setup = screen.getByText("Setup agent · Ada").closest("[data-slot=setting-row]");
+  expect(setup).toHaveTextContent("Set up new apps");
   expect(screen.queryByText(/Laptop/)).toBeNull();
   expect(screen.queryByText(/Admin key/)).toBeNull();
   // An ended key has no Revoke button.

@@ -45,6 +45,7 @@ from gateway.availability import availability_evidence_snapshot, project_service
 from gateway.model_presentation import service_presentation, starts_on_demand
 from gateway.backends.litellm_admin import LiteLLMAdminError
 from gateway import adapter_upload, admin_catalog, admin_store, browser_origin, config_fold, engine_admin, engine_check, egress, extension_packages, process_template, projection, projection_types, record_carriers, secret_commands, service_registry
+from gateway.management_keys import SetupKey
 from gateway.session_guard import BrowserSession, SessionEnded
 
 __all__ = [
@@ -87,8 +88,10 @@ class AdminContext:
     session_absolute_expires_at: int | None = None
     # An MCP owner operation keeps its connection binding while background work runs.
     connection_id: str | None = None
-    # "manage" or "read" when a management key made the request: it acts as its person (HEADLESS_MANAGEMENT_KEYS.md).
+    # The access level when a management key made the request: it acts as its person (gateway/management_keys.py).
     key_access: str | None = None
+    # The key itself when its access is only to set up apps. Every read filters by it and every write is given it.
+    setup_key: SetupKey | None = None
 
     @property
     def browser_session(self) -> BrowserSession | None:
@@ -2041,6 +2044,21 @@ def create_admin_router(
             content={"users": list(store.list_users())},
         )
 
+    def _in_reach(ctx: AdminContext, records: Iterable[Mapping[str, Any]], id_field: str) -> list[Mapping[str, Any]]:
+        """The records of a listing this caller may see: for a setup key those of what it made, else all."""
+        if ctx.setup_key is None:
+            return list(records)
+        made = store.made_by_setup_key(ctx.setup_key)
+        return [record for record in records if record.get(id_field) in made]
+
+    def _app_view(ctx: AdminContext, record: Mapping[str, Any]) -> Mapping[str, Any]:
+        """A setup key reads nobody's name, its own person's included."""
+        return record if ctx.setup_key is None else {**record, "accountable_person": None}
+
+    def _plan_view(ctx: AdminContext, record: Mapping[str, Any]) -> Mapping[str, Any]:
+        """``used_by`` names the people and apps on a plan, which a setup key may not read."""
+        return record if ctx.setup_key is None else {k: v for k, v in record.items() if k != "used_by"}
+
     @router.get("/apps")
     def list_apps(request: Request) -> JSONResponse:
         ctx = _guard(request)
@@ -2048,7 +2066,7 @@ def create_admin_router(
             return ctx
         return egress.plain_json_response(response_class="apps",
             status_code=status.HTTP_200_OK,
-            content={"apps": list(store.list_apps())},
+            content={"apps": [_app_view(ctx, app) for app in _in_reach(ctx, store.list_apps(), "id")]},
         )
 
     @router.post("/apps")
@@ -2078,7 +2096,7 @@ def create_admin_router(
                 str(exc),
             ).as_response()
         return egress.plain_json_response(response_class="apps",
-            status_code=status.HTTP_201_CREATED, content={"app": record}
+            status_code=status.HTTP_201_CREATED, content={"app": _app_view(ctx, record)}
         )
 
     @router.patch("/apps/{app_id}")
@@ -2123,7 +2141,7 @@ def create_admin_router(
                 f"app {app_id!r} not found",
             ).as_response()
         return egress.plain_json_response(response_class="apps",
-            status_code=status.HTTP_200_OK, content={"app": record}
+            status_code=status.HTTP_200_OK, content={"app": _app_view(ctx, record)}
         )
 
     @router.delete("/apps/{app_id}")
@@ -2275,7 +2293,7 @@ def create_admin_router(
             return ctx
         return egress.plain_json_response(response_class="access_plans",
             status_code=status.HTTP_200_OK,
-            content={"access_plans": list(store.list_access_plans())},
+            content={"access_plans": [_plan_view(ctx, plan) for plan in _in_reach(ctx, store.list_access_plans(), "id")]},
         )
 
     @router.get("/access-plans/editor")
@@ -2517,7 +2535,7 @@ def create_admin_router(
         return egress.plain_json_response(response_class="credentials",
             status_code=status.HTTP_200_OK,
             content={
-                "credentials": _scrub_credentials(store.list_credentials())
+                "credentials": _scrub_credentials(_in_reach(ctx, store.list_credentials(), "app_id"))
             },
         )
 

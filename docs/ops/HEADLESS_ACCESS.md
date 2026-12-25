@@ -8,9 +8,11 @@ automation key: a management key never makes another one (`403 key_cannot_make_k
 | Key | Who makes it | What it can do |
 | --- | --- | --- |
 | Management key | Any person, in the browser: Account, then Management keys | What that person can do, except making such keys: their own account (`/me/api`) and, if they are the owner or an administrator, the gateway (`/admin/api`). Read only, or manage |
+| Setup key | The owner, in the browser: the same place, access "Set up new apps" | Make service Apps and access plans for them, and manage only the ones it made ([below](#set-up-a-new-app-with-a-setup-key)). Everything else is refused |
 | Automation key | The operator, on the gateway host | The gateway only (`/admin/api`). It belongs to no person, so it has no account |
 
-Take a management key unless no person can sign in. App keys run models; they
+To give an agent one job, setting up new apps, make it a setup key. Otherwise take
+a management key unless no person can sign in. App keys run models; they
 cannot manage anything. A call with a key needs no CSRF token or action header.
 
 ## Use a management key
@@ -25,6 +27,88 @@ curl --fail-with-body -sS "$AZIZAM_URL/me/api/activity" -H @owner-header.txt
 curl --fail-with-body -sS "$AZIZAM_URL/me/api/usage/summary" -H @owner-header.txt
 curl --fail-with-body -sS "$AZIZAM_URL/me/api/retention" -H @owner-header.txt
 ```
+
+## Set up a new app with a setup key
+
+A setup key is a management key with `apps` access. An agent that holds one takes a
+new app from nothing to its first working request, and nobody has to click anything.
+It cannot reach what the owner already has.
+
+Save the key as `setup-key.txt` (mode 600). Then make these calls in this order. Put the
+name of a model in place of `MODEL_NAME`: the setup key cannot list models, so the agent
+must be told which one.
+
+```sh
+set +x
+umask 077
+AZIZAM_URL=https://gateway.example
+{ printf 'Authorization: Bearer '; cat setup-key.txt; } > setup-header.txt
+admin() { curl --fail-with-body -sS -H @setup-header.txt -H 'Content-Type: application/json' "$@"; }
+
+# 1. An access plan: what the app may use. Name each model, or write "items": "all" for a kind of work.
+PLAN_ID=$(admin "$AZIZAM_URL/admin/api/access-plans" --data '{
+  "name": "Notes app",
+  "can_use": {"chat": {"items": [{"model": "MODEL_NAME"}]}},
+  "direct_engine_access": {"engines": [], "operations": []},
+  "paid_providers": [], "connections": [], "provider_fallback": false,
+  "caps": {"usd_per_request": null, "usd_per_day": "1", "usd_per_month": null},
+  "can_load_models": false, "receipt_detail": "basic", "media_metadata": "none", "categories": []
+}' | jq -er .access_plan.id)
+
+# 2. The app, on that plan.
+APP_ID=$(admin "$AZIZAM_URL/admin/api/apps" \
+  --data "{\"name\": \"Notes\", \"kind\": \"service\", \"access_plan\": \"$PLAN_ID\"}" | jq -er .app.id)
+
+# 3. The app's key. It is shown once, so write it straight to a private file.
+admin "$AZIZAM_URL/admin/api/apps/$APP_ID/keys" --data '{"label": "runtime"}' \
+  | jq -er '"Authorization: Bearer " + .credential.api_key' > app-header.txt
+
+# 4. The models the app can use, then its first request. These two use the app's key, not the setup key.
+curl --fail-with-body -sS "$AZIZAM_URL/v1/models" -H @app-header.txt | jq -r '.data[].id'
+curl --fail-with-body -sS "$AZIZAM_URL/v1/chat/completions" -H @app-header.txt -H 'Content-Type: application/json' \
+  --data '{"model": "MODEL_NAME", "messages": [{"role": "user", "content": "Say hello."}]}'
+```
+
+These are all the calls a setup key can make. Each works only on what this key made:
+
+| Call | What for |
+| --- | --- |
+| `GET`, `POST /admin/api/access-plans`; `GET`, `PUT /admin/api/access-plans/{plan_id}` | Its access plans |
+| `GET`, `POST /admin/api/apps`; `PATCH /admin/api/apps/{app_id}` with `{"access_plan": "..."}` only | Its apps, and moving one to another of its plans |
+| `POST /admin/api/apps/{app_id}/keys`; `GET /admin/api/credentials`; `DELETE /admin/api/credentials/{credential_id}` | The keys of its apps. To rotate a key, make a new one, then delete the old one |
+| `GET`, `POST /admin/api/apps/{app_id}/trusted-addresses`; `DELETE .../trusted-addresses/{entry_id}` | Devices that use its apps without a key |
+
+It can make a new key for its apps at any time, and read what those apps made. Revoke it when setup is done.
+
+While an app is still in the key's hands, the setup key manages all of its keys and trusted addresses, also those
+that the owner added by hand: it can see them, and revoke or remove them. It never sees the secret of a key that it
+did not make. Adding a key or an address by hand does not take the app from the setup key; the changes below do.
+
+What a refusal means:
+
+| Answer | Why, and what to do |
+| --- | --- |
+| `403 setup_key_only` | A setup key cannot make this call, or sent a field it may not change |
+| `403 wider_than_your_plan` | The plan allows more than the owner's own plan, or allows direct engine access. The message names the fields to narrow |
+| `404 app_not_found`, `access_plan_not_found`, `credential_not_found` | It does not exist, this key did not make it, or someone else has changed it since (below) |
+| `409 access_plan_shared` | A person, an invitation, a sign-in rule or another app uses this plan now. Make a new plan |
+| `409 address_in_use` | Another app already trusts this address |
+| `403 cannot_start_model`, on the app's own request | The model is not running, and the plan has `"can_load_models": false`. Set it to `true` in the plan, if the owner's own plan allows that, or wait until the model runs |
+| `401 management_key_ended` | The key was revoked or expired, or its person stopped being the owner |
+
+When anyone else changes an app, the app leaves the key for good: a new name, another plan
+(even if it is moved back), other request history settings, signed names turned on, another person,
+or turned off. When anyone else changes a plan that the key made, the plan and every app on it leave
+the key too.
+The key can then add no app key or trusted address to that app, change nothing on it, and no longer
+sees it or revokes its keys. The owner does that under Apps & keys, or with a management key.
+The app keeps working. App keys and trusted addresses that the app already has get whatever its plan
+now allows, also those the setup key made. If the agent must not have that, revoke them first.
+
+Only the owner can make a setup key, because only the owner makes access plans. It lasts 1 to 366 days, like
+any management key. Revoking it ends its power at once; the apps it made, and their keys, keep working. A new
+setup key does not take over the apps of an old one: the owner manages those under Apps & keys, or with a
+management key.
 
 ## Create an automation key
 

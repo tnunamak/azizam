@@ -17,7 +17,7 @@ Features:
 
 from gateway.capability_ids import INNER_HOP_ADMISSION, INNER_HOP_ENDPOINTS, INTENT_CAPABILITIES, inner_hop_endpoints_for
 from gateway.service_priority import service_priority
-from gateway import caller_watch, card_host, card_jobs, card_rules, job_retry_hint, job_wake, gpu_admission, engine_egress, engine_inventory, engine_record_defaults, status_words, workflow_prompts, memory_failure_words
+from gateway import caller_watch, card_host, card_jobs, card_rules, job_retry_hint, job_wake, gpu_admission, engine_egress, engine_inventory, engine_record_defaults, engine_unavailable, status_words, workflow_prompts, memory_failure_words
 from gateway.image_size import SIZE_REFUSAL, read_size
 
 _GRAPH_WORDS = status_words.words("images")
@@ -182,7 +182,7 @@ from gateway import custom_voices
 from gateway import voice_audio
 from gateway import voices_api
 from gateway import a1111_api
-from gateway import mcp_oauth, mcp_oauth_store, mcp_server, session_guard
+from gateway import management_keys, mcp_oauth, mcp_oauth_store, mcp_server, session_guard
 from gateway.workflow_call import CallError
 from gateway.workflow_view import requirements_of
 from gateway import binding_descriptors, binding_registry, identity_api, identity_scene
@@ -280,7 +280,7 @@ from gateway.api import create_gateway_router, create_request_retention_router
 from gateway.request_source import job_maker, note_connection, note_maker, note_trusted_address
 from gateway import availability
 from gateway import availability_reasons, engine_absence
-from gateway.availability import availability_evidence_snapshot, evidence_with_current_receipts, missing_files_state, model_availability, project_capabilities, required_files_missing, unknown_state, with_holds
+from gateway.availability import availability_evidence_snapshot, evidence_with_current_receipts, lacking_files, missing_files_state, model_availability, project_capabilities, required_files_missing, unknown_state, with_holds
 from gateway.availability import services_mapping as availability_services_mapping
 from gateway.model_presentation import health_base, join_health, service_health_endpoint
 from gateway.models_catalog import (
@@ -1469,7 +1469,12 @@ def _video_default_workflow() -> str:
 
 
 def _video_workflow_table() -> Mapping[str, Any]:
-    return video_grid.workflow_config(runtime().config)
+    return video_grid.workflow_table(_video_records(), runtime().config)
+
+
+def _video_workflow_row(entry: Any) -> Mapping[str, Any] | None:
+    """The same row for one registry entry, also when another workflow has its public name."""
+    return video_grid.configured_row(entry.contract, runtime().config) or None
 
 
 def _video_remix_workflow() -> str | None:
@@ -1779,8 +1784,8 @@ def _publish_runtime_config(new_cfg: dict[str, Any], *, registry_problem: Mappin
     updates = _derive_backend_constants(new_cfg, registry=registry)
     # The workflow registry is built whole here too, so a failure leaves the old one serving; ``adopt`` below swaps it in.
     workflow_registry = _load_gateway_workflow_registry(strict=True)
-    # The image graph roles are checked against that registry here too; a table that does not match leaves the old config serving.
-    image_roles = _load_image_graph_roles(new_cfg.get("images"), workflow_registry, updates["_GRAPH_BINDING"])
+    # Image graph roles that do not describe their graph leave the old config serving.
+    image_graph_roles.check_registry(workflow_registry, updates["_GRAPH_BINDING"])
     # The registry snapshot is built whole here too (strict), so a revision that does not build leaves the old one serving.
     next_registry_snapshot = _build_registry_snapshot(new_cfg.get("model_aliases"), strict=True)
     # The send-time lease check's map is projected here too: a config the projection cannot read never goes live.
@@ -1824,7 +1829,6 @@ def _publish_runtime_config(new_cfg: dict[str, Any], *, registry_problem: Mappin
         _g[name] = updates[name]
     # Swapped in place, not assigned: a router and a bound method hold the registry from import (8.4).
     GATEWAY_WORKFLOW_REGISTRY.adopt(workflow_registry)
-    _g["_IMAGE_GRAPH_ROLES"] = image_roles
     GATEWAY_REGISTRY_PROVIDER.swap(next_registry_snapshot)
     _g["CONFIG_PROBLEMS"] = dict(snapshot.problems.get("config") or {})
     _adopt_card_plan()
@@ -9221,7 +9225,8 @@ def _graph_failure_response(error: Exception, capability: str) -> Response | Non
         )
     if kind == "unreachable" or isinstance(error, httpx.ConnectError):
         return Response(
-            content=json.dumps({"error": {"message": adapter.unavailable_message(_graph_connection(capability=capability, probe=True)), "type": "api_error"}}),
+            content=json.dumps({"error": {"message": adapter.unavailable_message(_graph_connection(capability=capability, probe=True)),
+                                          "type": "api_error", "code": engine_unavailable.CODE}}),
             status_code=502,
             media_type="application/json",
         )
@@ -9238,9 +9243,11 @@ async def _request_is_disconnected(request: Request | None) -> bool:
 
 
 class _SelectedImages(list):
-    """The image bytes of one round, with the name of the result they came from (the contract's output)."""
+    """The image bytes of one round, with the name of the result they came from (the contract's output) and what is known
+    of the engine's own files."""
 
     result_name: str | None = None
+    engine_copies: Sequence[generated_media_retention.EngineCopy] = ()
 
 
 def _graph_result_source(manifest: Mapping[str, Any] | None, capability: str) -> dict[str, Any]:
@@ -9324,6 +9331,7 @@ async def _graph_run_round(
     contract_outputs: Mapping[str, Any] | None = None,
     intent: str | None = None,
     spill_output: str | None = None,
+    own_folder: bool = False,
     capability: str,
 ) -> tuple[Optional[Response], list[bytes]]:
     """Submit a single prompt to the graph engine selected for family *capability* and harvest the resulting image bytes.
@@ -9333,6 +9341,9 @@ async def _graph_run_round(
 
     Returns (error_response, image_bytes_list). On success error_response is None.
     Caller is responsible for any retry / batch-splitting strategy.
+
+    ``own_folder``: the engine writes this round's files to a folder of the round, and the images carry ``engine_copies``,
+    so the caller can have the engine's copy removed once the Library has the image.
 
     If ``vram_probe`` is provided, it is started before the prompt is
     submitted and stopped after the round completes (including on error).
@@ -9352,6 +9363,7 @@ async def _graph_run_round(
 
     lease = None
     spill: generated_media_retention.OutputSpill | None = None
+    root: Path | None = None
     succeeded = False
 
     def completed() -> None:
@@ -9361,10 +9373,12 @@ async def _graph_run_round(
     try:
         adapter = _graph_adapter(capability)
         graph = _graph(client, capability)
-        if spill_output is not None:
+        if spill_output is not None or own_folder:
             root = _managed_spill_root(adapter, endpoint=_graph_service(capability).host, capability=capability)
-            if root is not None:
-                workflow, spill = generated_media_retention.tag_spill(root, workflow, binding or {}, output=spill_output)
+        if root is not None and spill_output is not None:
+            workflow, spill = generated_media_retention.tag_spill(root, workflow, binding or {}, output=spill_output)
+        elif root is not None:
+            workflow = dict(generated_media_retention.private_outputs(root, workflow, binding or {}))
         submit_payload = _build_graph_submit_payload(workflow, capability)
         # A synchronous caller waits a bounded time for the host's memory, then gets the retryable busy answer.
         admit = getattr(adapter, "admit_prompt", None)
@@ -9387,29 +9401,50 @@ async def _graph_run_round(
         return _round_failure_response(failed, adapter, graph), []
     finally:
         if spill is not None:
-            spill.close()  # The sweep removes the engine's copy after its grace, counted from now.
+            spill.close()  # The sweep's grace is counted from now; then it removes what the Library holds.
         if lease is not None:
             lease.finish(succeeded)
         await _finalize_probe()
     # The files are the ones the binding's selectors name (D5), fetched inside the fetch gate and within the D6 limits.
     images = _SelectedImages(raw for files in result.files.values() for raw in files)
     images.result_name = next(iter(result.files)) if len(result.files) == 1 else None
+    if root is not None:
+        images.engine_copies = [generated_media_retention.EngineCopy(root, entry, raw) for entry, raw in zip(result.entries, images)]
     return None, images
+
+
+def _record_engine_copies(copies: Sequence[generated_media_retention.EngineCopy], asset_ids: Sequence[str]) -> None:
+    """Note beside the engine's files which results came from them. Without a note the files stay; the run never fails."""
+    try:
+        generated_media_retention.record_results(
+            copies, [parsed[1] for asset_id in asset_ids if (parsed := _parse_asset_id(asset_id)) is not None])
+    except Exception as error:
+        print(f"[proxy] engine output results not noted: {type(error).__name__}", flush=True)
+
+
+def _release_engine_copies(copies: Sequence[generated_media_retention.EngineCopy], asset_ids: Sequence[str]) -> None:
+    """Remove the engine's own copy of each result that the Library now holds whole. A copy that stays never fails the run."""
+    try:
+        stored = {parsed[1]: path for asset_id in asset_ids
+                  if (parsed := _parse_asset_id(asset_id)) is not None and (path := asset_cache_path(asset_id)) is not None}
+        generated_media_retention.release_copies(copies, stored, lock=prompt_metadata_migration.CACHE_MUTATION_LOCK)
+    except Exception as error:
+        print(f"[proxy] engine output copies kept: {type(error).__name__}", flush=True)
 
 
 def _round_failure_response(failed: "graph_round.RoundFailure", adapter: Any, graph: Any) -> Response:
     """The answer a caller of an old route gets for a round that produced no files."""
     engine = adapter.label
 
-    def plain(message: str, status: int) -> Response:
-        return Response(content=json.dumps({"error": {"message": message, "type": "api_error"}}), status_code=status,
+    def plain(message: str, status: int, **code: str) -> Response:
+        return Response(content=json.dumps({"error": {"message": message, "type": "api_error", **code}}), status_code=status,
                         media_type="application/json")
 
     kind = failed.kind
     if kind == graph_round.SUBMIT_TIMEOUT:
         return plain(f"{engine} request timeout", 504)
     if kind == graph_round.UNREACHABLE:
-        return plain(adapter.unavailable_message(graph.conn), 502)
+        return plain(adapter.unavailable_message(graph.conn), 502, code=engine_unavailable.CODE)
     if kind == graph_round.DROPPED:
         return plain("Image backend connection dropped", 502)
     if kind == graph_round.REFUSED:
@@ -9445,11 +9480,13 @@ def _build_image_response_payload(
     size: Optional[str] = None,
     workflow_name: str | None = None,
     made_from: tuple[asset_types.OutputInput, ...] = (),
+    engine_copies: Sequence[generated_media_retention.EngineCopy] = (),
 ) -> Response:
     """Shape `data[]` for either b64_json or url, honoring the client's choice.
 
     ``workflow_name`` and ``made_from`` (the files the caller gave the workflow) are kept with each stored image, so the
-    Library can say what made it and what it was made from.
+    Library can say what made it and what it was made from. ``engine_copies`` are the engine's own files of these images:
+    each goes once the Library holds the same picture.
 
     `output_format`/`output_compression` drive a real Pillow re-encode (not
     just an echoed label): every image in `images` is ComfyUI's native PNG
@@ -9496,6 +9533,10 @@ def _build_image_response_payload(
     if delivery is not None and delivery.receipt is not None:
         from gateway import media_ingestion
         media_ingestion.index_receipt_assets(delivery.receipt, data)
+    if engine_copies:
+        made_of = [item["asset_id"] for item in data]
+        _record_engine_copies(engine_copies, made_of)
+        _release_engine_copies(engine_copies, made_of)
     headers = {"content-type": "application/json"}
     headers.update(warning_headers)
     payload: dict[str, Any] = {
@@ -9600,21 +9641,17 @@ def _image_graph_roles(
 ) -> dict[str, Any]:
     """The node roles an image route reads for ``graph`` (loaded as ``graph_name``), in the shape the route code takes.
 
-    A file-backed record can use the table row keyed by its graph path when that file supplied the graph.
-    Inline graphs supply roles through their metadata and the record's binding map. Where neither the map nor
-    a path row supplies a role, keep the graph's own metadata.
+    The record's binding supplies them, in its ``map`` and its ``graph_roles``. Where neither supplies a role, keep the
+    graph's own metadata.
     """
     roles = dict(graph_meta) if isinstance(graph_meta, Mapping) else {}
     binding = ((manifest or {}).get("bindings") or {}).get(DERIVED._GRAPH_BINDING)
     path = binding.get("workflow") if isinstance(binding, Mapping) else None
     if not isinstance(binding, Mapping):
         return roles
-    path_roles = {}
-    if isinstance(path, str):
-        if Path(path).stem != graph_name and not matches_name(manifest, graph_name):
-            return roles
-        path_roles = _IMAGE_GRAPH_ROLES.get(path) or {}
-    owned = {**(binding.get("graph_roles") or {}), **path_roles}
+    if isinstance(path, str) and Path(path).stem != graph_name and not matches_name(manifest, graph_name):
+        return roles
+    owned = binding.get("graph_roles") or {}
     found = image_map_targets.targets(manifest, DERIVED._GRAPH_BINDING)
     if owned:
         roles["name"] = Path(path).stem if isinstance(path, str) else compatibility_name(manifest)
@@ -9627,8 +9664,8 @@ def _image_graph_roles(
     # Seed: a mapped seed is bound through the map, so no seed node is read from the graph.
     if found.seed:
         roles.pop("seed_node", None)
-    # Batch size: the map's batch_size input, else the table's pair for graphs whose map leaves it out.
-    batch = [pair for pair in (found.batch_size or tuple((str(t["node"]), str(t["input"])) for t in owned.get("batch_size") or ())) if pair[1] == "batch_size"]
+    # Batch size: the map's batch_size input.
+    batch = [pair for pair in found.batch_size or () if pair[1] == "batch_size"]
     if batch:
         roles["batch_size_node"] = batch[0][0]
     # Image slots: an explicit reference order owns this role; otherwise keep the graph metadata.
@@ -9637,7 +9674,7 @@ def _image_graph_roles(
     if slot_names and all(slots):
         roles["image_nodes"] = [pairs[0][0] for pairs in slots]
         roles.pop("image_node", None)
-    # Background cut-out: the table names the processor and its output slot; the graph's own save node supplies the plain path.
+    # Background cut-out: the binding names the processor and its output slot; the graph's own save node supplies the plain path.
     cut = owned.get("background")
     selector = (binding.get("selectors") or {}).get(cut["output"]) if cut else None
     save_node = str(selector.get("node")) if isinstance(selector, Mapping) and selector.get("node") is not None else ""
@@ -9763,6 +9800,7 @@ async def _generate_images_with_adaptive_batching(
         return _image_count_over_limit_refusal(n_requested, per_prompt)
 
     images_collected: list[bytes] = []
+    engine_copies: list[generated_media_retention.EngineCopy] = []
     # The contract's output the images came from; the job's bundle names its result by it.
     result_name: str | None = None
     images_remaining = images_total
@@ -9855,6 +9893,7 @@ async def _generate_images_with_adaptive_batching(
             request=request,
             capability=_GRAPH_CAPABILITY,
             spill_output=_picture_spill_output(manifest, _GRAPH_CAPABILITY),
+            own_folder=True,
             **_graph_result_source(manifest, _GRAPH_CAPABILITY),
         )
         if err is not None and not made_room and _image_free_vram_on_exhaustion():
@@ -9883,6 +9922,7 @@ async def _generate_images_with_adaptive_batching(
                         request=request,
                         capability=_GRAPH_CAPABILITY,
                         spill_output=_picture_spill_output(manifest, _GRAPH_CAPABILITY),
+                        own_folder=True,
                         **_graph_result_source(manifest, _GRAPH_CAPABILITY),
                     )
         if models_freed:
@@ -9962,6 +10002,7 @@ async def _generate_images_with_adaptive_batching(
             continue
 
         images_collected.extend(round_images)
+        engine_copies.extend(getattr(round_images, "engine_copies", ()))
         images_remaining -= len(round_images)
         result_name = getattr(round_images, "result_name", None) or result_name
 
@@ -9991,7 +10032,7 @@ async def _generate_images_with_adaptive_batching(
 
     if image_transform is not None:
         try:
-            images_collected = [image_transform(raw) for raw in images_collected]
+            images_collected = [await asyncio.to_thread(image_transform, raw) for raw in images_collected]
         except Exception as e:
             return client_errors.client_error(502, "proxy_error", error_type="api_error", code="image_post_processing_failed")
 
@@ -10028,6 +10069,7 @@ async def _generate_images_with_adaptive_batching(
         size=output_size,
         workflow_name=_workflow_display_name(manifest),
         made_from=made_from,
+        engine_copies=engine_copies,
     )
     # A job that runs this route names its bundle result by the output the selector read.
     delivered.selected_result = result_name
@@ -10666,14 +10708,16 @@ async def proxy_graph_image_edit_request(
         )
 
     workflow = load_graph_workflow(model, intent=intents.require_admission())
-    if not workflow:
+    manifest = _find_image_manifest(intents.require_admission(), str(model))
+    # A graph that takes no picture (a generate workflow's, found by its file name) edits nothing.
+    if not workflow or not _image_edit_node_slots(
+            _image_graph_roles(manifest, workflow.get("_meta"), workflow, str(model))):
         return model_compatibility_error(
             ModelCompatibilityError(
                 f"Model '{model}' is not available for image editing.",
                 code="model_not_found",
             )
         )
-    manifest = _find_image_manifest(intents.require_admission(), str(model))
     if requested_dimensions is not None and manifest is not None:
         for field, value in zip(("width", "height"), requested_dimensions):
             spec = (manifest.get("inputs") or {}).get(field) or {}
@@ -10804,17 +10848,15 @@ async def proxy_graph_image_edit_request(
             mask_content = await mask_file.read() if mask_file else None
             mask_context: ImageEditMaskContext | None = None
             if mask_content is not None:
-                mask_context, mask_error = _prepare_image_edit_mask_context(
-                    source_image_content=image_content,
-                    mask_content=mask_content,
-                )
+                mask_context, mask_error = await asyncio.to_thread(
+                    _prepare_image_edit_mask_context, source_image_content=image_content, mask_content=mask_content)
                 if mask_error is not None:
                     _record_image_input(receipt, "mask", rejected_reason="invalid_mask")
                     return mask_error
                 _record_image_input(receipt, "mask")
 
             if mask_context is not None and _manifest_uses_source_alpha_mask(manifest):
-                image_content = _apply_edit_mask_as_source_alpha(mask_context)
+                image_content = await asyncio.to_thread(_apply_edit_mask_as_source_alpha, mask_context)
 
             files = {node_graph.UPLOAD_FIELD: (image_file.filename or "input.png", image_content, "image/png")}
             graph = _graph(client, _GRAPH_CAPABILITY)
@@ -10835,10 +10877,7 @@ async def proxy_graph_image_edit_request(
             print(f"[proxy] Uploaded image: {uploaded_filename}", flush=True)
 
             try:
-                from PIL import Image
-                import io
-                img = Image.open(io.BytesIO(image_content))
-                img_width, img_height = img.size
+                img_width, img_height = media_metadata.seen_size(image_content)
                 print(f"[proxy] Detected image size: {img_width}x{img_height}", flush=True)
             except Exception as e:
                 print(f"[proxy] Could not detect image size: {log_scrub.describe_error(e)}, using default 1024x1024", flush=True)
@@ -11901,45 +11940,27 @@ def _video_progress_snapshot(prompt_id: str) -> Optional[dict]:
     return dict(entry)
 
 
+def _video_records() -> list[Any]:
+    """The workflows the video routes run on the graph engine."""
+    intents = (INTENT_VIDEO_GENERATE, domain_rows.route_execution_intent("/v1/videos/edits", "admission"))
+    return [record for record in GATEWAY_WORKFLOW_REGISTRY.records()
+            if record.intent in intents and (record.contract.get("bindings") or {}).get(DERIVED._GRAPH_BINDING)]
+
+
 def _video_record(name: str) -> Any:
-    for record in GATEWAY_WORKFLOW_REGISTRY.records():
-        if record.intent not in (INTENT_VIDEO_GENERATE, domain_rows.route_execution_intent("/v1/videos/edits", "admission")):
-            continue
-        if matches_name(record.contract, name) and (record.contract.get("bindings") or {}).get(DERIVED._GRAPH_BINDING):
-            return record
-    return None
+    return next((record for record in _video_records() if matches_name(record.contract, name)), None)
 
 
-def _video_record_config(contract: Mapping[str, Any]) -> dict[str, Any]:
-    """The deployment-independent facts the legacy video input edge consumes."""
-    facts = video_grid.video_facts(contract)
-    if facts is None:
-        return {}
-    config: dict[str, Any] = {}
-    if facts.size:
-        config.update(default_size=facts.size.default, max_size=facts.size.max, size_multiple=facts.size.multiple)
-    if facts.length:
-        config.update(min_seconds=facts.length.min_seconds, max_seconds=facts.length.max_seconds)
-        if facts.length.default_seconds is not None:
-            config["default_seconds"] = facts.length.default_seconds
-    if facts.grid:
-        config.update(frame_rate=facts.grid.fps, length_step=facts.grid.step, length_offset=facts.grid.offset)
-        if facts.grid.max_frames is not None:
-            config["max_length"] = facts.grid.max_frames
-    if domain_rows.IMAGE in facts.requires:
-        config["requires_input_reference"] = True
-    if "extensions" in facts.requires or "source" in facts.requires:
-        config["requires_extensions"] = True
-    if "source" in facts.requires:
-        config["source_video_input"] = facts.roles.get("source")
-    return config
+def _video_workflow_id(name: str) -> str | None:
+    """The registry id behind a workflow's public video name."""
+    return workflow_id_for_video_key(name) or getattr(_video_record(name), "id", None)
 
 
 def _resolve_video_workflow(model: str) -> tuple[Optional[str], Optional[dict]]:
     """Map a client-supplied `model` to (workflow_name, workflow_cfg).
 
     Resolution order:
-      1. Explicit workflow name match in `videos.workflows`.
+      1. Explicit workflow name match in the workflow table.
       2. Alias match in `videos.aliases`.
       3. Empty -> default workflow.
     Returns (None, None) if the resolved name doesn't exist.
@@ -11964,64 +11985,9 @@ def _resolve_video_workflow(model: str) -> tuple[Optional[str], Optional[dict]]:
         if name in workflows:
             return name, workflows[name]
         binding = record.contract["bindings"][DERIVED._GRAPH_BINDING]
-        return name, {**_video_record_config(record.contract), "file": binding["workflow"]}
+        return name, {"file": binding["workflow"]}
 
     return None, None
-
-
-def _load_video_workflow_file(workflow_cfg: dict) -> Optional[dict]:
-    """Load the JSON for a configured video workflow.
-
-    Attaches the UI-format twin under `__ui_workflow__` so the submit site can
-    embed it via `extra_data.extra_pnginfo.workflow` for mp4 PNGInfo metadata.
-    """
-    file_path = workflow_cfg.get("file")
-    if not file_path:
-        return None
-    p = Path(file_path)
-    if not p.is_absolute():
-        # Resolve relative paths against the proxy's directory.
-        p = Path(__file__).parent / p
-    if not p.exists():
-        return None
-    with open(p) as f:
-        workflow = json.load(f)
-    errors = validate_workflow_graph(workflow)
-    if errors:
-        print(
-            f"[proxy] invalid video {_graph_adapter(_VIDEO_GRAPH_CAPABILITY).label} workflow {p}: {'; '.join(errors)}",
-            flush=True,
-        )
-        return None
-    # A role that names no node of the file is a template problem, found here and not when a request fills the graph.
-    roles = workflow_cfg.get("node_roles") or {}
-    dangling = sorted(
-        str(key) for key, value in roles.items()
-        if key.endswith(("_node", "_nodes"))
-        and any(str(node) not in workflow for node in (value if isinstance(value, list) else [value]))
-        and not (workflow_cfg.get("subject_select") and key in ("point_detect_node", "fit_canvas_node"))
-    )
-    if not roles or dangling:
-        print(f"[proxy] invalid video workflow {p}: node roles {dangling or 'missing'}", flush=True)
-        return None
-    # A text role's node must also hold the field the request writes. The engine ignores an input a node does not
-    # have, so a prompt written there would be dropped and the video made from the graph's placeholder text.
-    text_roles = ((roles.get("prompt_node"), roles.get("prompt_field", "text")), (roles.get("negative_prompt_node"), "text"))
-    absent = sorted(f"{node}.{field}" for node, field in text_roles
-                    if node and field not in ((workflow.get(str(node)) or {}).get("inputs") or {}))
-    if absent:
-        print(f"[proxy] invalid video workflow {p}: role fields {absent} are not inputs of their nodes", flush=True)
-        return None
-    if workflow_cfg.get("subject_select"):
-        try:
-            video_subject.check_roles(roles, workflow)
-        except video_subject.SubjectRoleError as exc:
-            print(f"[proxy] invalid video workflow {p}: {exc}", flush=True)
-            return None
-    ui = _load_ui_workflow(p)
-    if ui is not None:
-        workflow["__ui_workflow__"] = ui
-    return workflow
 
 
 def _find_video_manifest(workflow_name: str, workflow_cfg: dict) -> Optional[dict]:
@@ -12100,7 +12066,7 @@ def _graph_video_unavailable_response() -> Response:
     """502 for a video route whose engine could not be reached; the engine's name is the adapter's label."""
     return Response(
         content=json.dumps({"error": {"message": _graph_adapter("videos").unavailable_message(_graph_connection(capability=_VIDEO_GRAPH_CAPABILITY, probe=True)),
-                                      "type": "api_error"}}),
+                                      "type": "api_error", "code": engine_unavailable.CODE}}),
         status_code=502,
         media_type="application/json"
     )
@@ -13037,6 +13003,11 @@ async def proxy_graph_video_create(
     ))
 
 
+def _video_person_pick_error(exc: video_subject.SubjectError) -> Response:
+    return _gateway_input_error(str(exc), param=f"extensions.{WORKFLOW_EXTENSION_NAMESPACE}.{exc.param}",
+                                code="invalid_workflow_extension")
+
+
 async def _prepare_video_workflow_inputs(request, body, manifest, cfg, caller, *, holder=None, has_extensions=None):
     """Validate workflow inputs and probe duration-bearing assets before any upload."""
     assets, probe, accepted = {}, None, {}
@@ -13068,15 +13039,16 @@ async def _prepare_video_workflow_inputs(request, body, manifest, cfg, caller, *
             accepted = validation.accepted
             if cfg.get("requires_extensions") and cfg.get("source_video_input"):
                 assets, probe = await _resolve_video_workflow_assets(body, manifest, cfg, caller, request=request, holder=holder)
-        if cfg.get("subject_select"):
-            video_subject.validate_selection(frontend_video_create._workflow_block(body))
+        picked = frontend_video_create._workflow_block(body)
+        video_subject.refuse_unserved_pick(manifest or {}, picked)
+        if video_subject.route_picks(manifest or {}):
+            video_subject.validate_selection(picked)
     except ExtensionError as exc:
         return _json_error(400, str(exc), code="invalid_workflow_extension")
     except _VideoAssetError as exc:
         return _video_asset_error_response(exc)
     except video_subject.SubjectError as exc:
-        return _gateway_input_error(str(exc), param=f"extensions.{WORKFLOW_EXTENSION_NAMESPACE}.{exc.param}",
-                                    code="invalid_workflow_extension")
+        return _video_person_pick_error(exc)
     return {"body": body, "probe": probe, "assets": assets, "config": cfg, "accepted": accepted}
 
 
@@ -13248,7 +13220,7 @@ async def _proxy_graph_video_create(
             protocol="openai.video",
             intent=INTENT_VIDEO_GENERATE,
             model=str(requested_model) if requested_model is not None else None,
-            workflow=workflow_id_for_video_key(workflow_name) or getattr(_video_record(workflow_name), "id", None),
+            workflow=_video_workflow_id(workflow_name),
             backend=_graph_service_id(_VIDEO_GRAPH_CAPABILITY),
             capability_exposure="default",
             capability_trust_tier="stable",
@@ -13263,33 +13235,39 @@ async def _proxy_graph_video_create(
         capability=_VIDEO_GRAPH_CAPABILITY,
         requested=str(requested_model) if requested_model is not None else None,
         resolved=str(workflow_name),
-        extra_ids=(workflow_id_for_video_key(workflow_name),),
+        extra_ids=(_video_workflow_id(workflow_name),),
     )
     if target_decision is not None and target_decision.denied:
         return _policy_denied_response(target_decision)
 
     live_record = _video_record(workflow_name)
-    live_binding = live_record.contract["bindings"][DERIVED._GRAPH_BINDING] if live_record else {}
-    live_ref = _graph_template_ref(live_binding) if live_binding else None
-    manifest_graph = live_ref is not None and (
-        live_ref.inline is not None or not workflow_cfg.get("node_roles")
-    )
-    if manifest_graph:
-        try:
-            workflow_template = json.loads(_workflow_template_bytes(live_ref, live_record))
-        except (OSError, ValueError):
-            workflow_template = None
-        if workflow_template is not None and validate_workflow_graph(workflow_template):
-            workflow_template = None
-        workflow_cfg = {**workflow_cfg, **_video_record_config(live_record.contract), "node_roles": {}}
-    else:
-        workflow_template = _load_video_workflow_file(workflow_cfg)
+    if live_record is None:             # an owner's row of this name sets limits; it is not a workflow
+        return model_compatibility_error(ModelCompatibilityError(
+            f"Model '{requested_model}' is not available for video generation.", code="model_not_found"))
+    workflow_template = None
+    try:
+        workflow_template = json.loads(_workflow_template_bytes(
+            _graph_template_ref(live_record.contract["bindings"][DERIVED._GRAPH_BINDING]), live_record) or b"null")
+    except (OSError, ValueError):
+        pass
+    errors = validate_workflow_graph(workflow_template) if workflow_template is not None else []
+    if errors:
+        print(f"[proxy] invalid video workflow {live_record.id}: {'; '.join(errors)}", flush=True)
+        workflow_template = None
     if workflow_template is None:
         return Response(
             content=json.dumps({"error": {"message": f"Workflow file missing for {workflow_name}", "type": "api_error"}}),
             status_code=500,
             media_type="application/json"
         )
+    # The manifest says which input takes what and which nodes that input fills; ``workflow_cfg`` holds the limits.
+    video_manifest = copy.deepcopy(live_record.contract)
+    graph_map = video_manifest["bindings"][DERIVED._GRAPH_BINDING]["map"]
+    facts = video_grid.video_facts(video_manifest)
+    if facts and facts.chain:           # it joins segments, and neither its manifest nor its row names a template that does
+        no_template = "makes one clip from several segments, but its manifest does not name the template that joins them"
+        return _gateway_input_error(f"Model {workflow_name} {no_template}", param="model", code="long_video_not_supported",
+                                    job_message=f"This model {no_template}")
 
     receipt.backend = _graph_service_id(_VIDEO_GRAPH_CAPABILITY)
     _capture_retention_facts(receipt)
@@ -13297,7 +13275,6 @@ async def _proxy_graph_video_create(
     # Video-conditioned workflows (remix, character replace) take a source video
     # as an extension input. Resolve and probe it now: its frame rate and length
     # decide the frame count below. Upload happens later, after validation.
-    video_manifest = copy.deepcopy(live_record.contract) if manifest_graph else None
     _workflow_block = (
         (body.get("extensions") or {}).get(WORKFLOW_EXTENSION_NAMESPACE)
         if isinstance(body.get("extensions"), Mapping)
@@ -13311,25 +13288,6 @@ async def _proxy_graph_video_create(
     has_workflow_extensions = (
         bool(workflow_cfg.get("requires_extensions")) or bool(body.get("inputs")) or bool(_workflow_block)
     )
-    if has_workflow_extensions:
-        try:
-            video_manifest = video_manifest or _find_video_manifest(str(workflow_name), workflow_cfg)
-        except ManifestError as e:
-            return Response(
-                content=json.dumps({"error": {"message": str(e), "type": "api_error"}}),
-                status_code=500,
-                media_type="application/json",
-            )
-        if video_manifest is None:
-            return Response(
-                content=json.dumps({"error": {
-                    "message": f"Workflow {workflow_name} does not have a video workflow manifest",
-                    "type": "api_error",
-                    "code": "workflow_manifest_missing",
-                }}),
-                status_code=500,
-                media_type="application/json",
-            )
     prepared = await _prepare_video_workflow_inputs(
         request, body, video_manifest, workflow_cfg, auth_context,
         holder=media_holder, has_extensions=has_workflow_extensions)
@@ -13338,10 +13296,10 @@ async def _proxy_graph_video_create(
     body, staged_assets, source_probe = prepared["body"], prepared["assets"], prepared["probe"]
     supplied_frames = prepared["accepted"].get("frames")
     requested_frames = (int(supplied_frames) if supplied_frames is not None
-                        and "frames" in ((video_manifest or {}).get("inputs") or {}) else None)
+                        and "frames" in (video_manifest.get("inputs") or {}) else None)
 
     # Validate / clamp request inputs.
-    configured = video_grid.configured_facts(workflow_cfg, {})
+    configured = video_grid.configured_facts(workflow_cfg)
     max_seconds = float(configured.length.max_seconds)
     min_seconds = float(configured.length.min_seconds)
     source_fps = source_probe.fps if source_probe is not None else None
@@ -13359,7 +13317,7 @@ async def _proxy_graph_video_create(
                 source_seconds,
             )
         else:
-            seconds_val = min(5.0, max_seconds)
+            seconds_val = min(float(workflow_cfg.get("default_seconds") or frontend_video_create.DEFAULT_SECONDS), max_seconds)
     except (TypeError, ValueError):
         return _gateway_input_error("seconds must be a number")
     if seconds_val < min_seconds or seconds_val > max_seconds:
@@ -13424,128 +13382,22 @@ async def _proxy_graph_video_create(
         except _VideoAssetError as exc:
             return _video_asset_error_response(exc)
 
-    # Inject parameters into a deep copy of the workflow.
-    workflow = copy.deepcopy(workflow_template)
-    # The node roles are the workflow's binding (`node_roles` in its videos entry), checked against the graph when the
-    # file loads (`_load_video_workflow_file`); the graph file carries no roles of its own.
-    meta = workflow_cfg.get("node_roles") or {}
+    # The input that plays each part; a manifest without a section calls it by the part's own name.
+    def input_of(role: str) -> str | None:
+        name = facts.roles.get(role) if facts else role
+        return name if name in graph_map else None
 
-    prompt_node = meta.get("prompt_node")
-    neg_node = meta.get("negative_prompt_node")
-    size_node = meta.get("size_node")
-    # length_node must be explicit. Falling back to size_node is unsafe because
-    # source-of-truth Primitive width/height nodes use the same `value` key as a
-    # PrimitiveInt length node, so the size value would be overwritten by length.
-    # Workflows that don't drive length per-request (e.g. long-form chunked loops
-    # that compute it from chunk_seconds) should leave length_node unset.
-    length_node = meta.get("length_node")
-    seed_node = meta.get("seed_node")
-    fr_node = meta.get("frame_rate_node")
-
-    if prompt_node and prompt_node in workflow:
-        # `prompt_field` names the text input when it is not CLIPTextEncode's `text`
-        # (MiniMax H3's conditioning node takes `prompt`).
-        workflow[prompt_node]["inputs"][meta.get("prompt_field", "text")] = prompt
-
-    # negative prompt left at template default unless body overrides
-    negative_prompt = body.get("negative_prompt")
-    if negative_prompt and neg_node and neg_node in workflow:
-        workflow[neg_node]["inputs"]["text"] = negative_prompt
-
-    # Helpers to accept either a single node id or a list of node ids in the node roles.
-    # Some workflows have a single source-of-truth Primitive node feeding many
-    # consumers; others spread the field across consumer nodes directly. Accept
-    # both so workflow JSONs can stay close to ComfyUI's native format.
-    def _as_list(v):
-        if v is None:
-            return []
-        return list(v) if isinstance(v, (list, tuple)) else [v]
-
-    def _set_field(node_id, candidate_keys, value):
-        if not node_id or node_id not in workflow:
-            return False
-        inputs = workflow[node_id].get("inputs", {})
-        for k in candidate_keys:
-            if k in inputs:
-                inputs[k] = value
-                return True
-        return False
-
-    # size_node forms supported:
-    #   "7"                   -> single node with both width/height keys (e.g. EmptyLatentImage)
-    #   ["W_NID", "H_NID"]    -> two separate INTConstant/PrimitiveInt source nodes; index 0 is
-    #                            width, index 1 is height. Each takes a single `value` key.
-    #   width_node/height_node in the node roles override the list/single behavior.
-    width_node = meta.get("width_node")
-    height_node = meta.get("height_node")
-    size_list = _as_list(size_node)
-    if width_node is None and isinstance(size_node, (list, tuple)) and len(size_list) >= 2:
-        width_node = size_list[0]
-        height_node = size_list[1]
-    if width_node is not None or height_node is not None:
-        if width_node:
-            _set_field(width_node, video_grid.role_fields("width"), width)
-        if height_node:
-            _set_field(height_node, video_grid.role_fields("height"), height)
-    else:
-        for nid in size_list:
-            _set_field(nid, ["width"], width)
-            _set_field(nid, ["height"], height)
-
-    # The names each node may give the field are rows of registry/video_grid.yml. length_nodes (plural)
-    # in the node roles is honored too for fan-out when multiple consumers need the same
-    # length without a Primitive node.
-    length_targets = _as_list(meta.get("length_nodes")) or _as_list(length_node)
-    for nid in length_targets:
-        _set_field(nid, video_grid.role_fields("length"), length)
-    if length_targets and abs(actual_seconds - seconds_val) > 0.05:
+    if input_of("length") and abs(actual_seconds - seconds_val) > 0.05:
         duration_adjustment_reason = video_grid.stride_reason(length_step)
-
-    # Remix workflows slice the source clip; keep half a frame of slack past `length`.
-    for nid in _as_list(meta.get("duration_node")):
-        _set_field(nid, ["duration"], round((length + 0.5) / frame_rate, 4))
-
-    fr_targets = _as_list(meta.get("frame_rate_nodes")) or _as_list(fr_node)
-    for nid in fr_targets:
-        _set_field(nid, video_grid.role_fields("frame_rate"), frame_rate)
 
     try:
         seed_val = int(seed) if seed is not None else random.randint(0, 2**32 - 1)
     except (TypeError, ValueError):
         seed_val = random.randint(0, 2**32 - 1)
-    seed_targets = _as_list(meta.get("seed_nodes")) or _as_list(seed_node)
-    for nid in seed_targets:
-        # `value` covers INTConstant nodes used as a shared seed source that
-        # downstream RandomNoise/Math nodes derive from. Without `value` the seed silently
-        # never reaches the graph and ComfyUI's full-graph cache returns
-        # byte-identical mp4s for repeat prompts.
-        _set_field(nid, video_grid.SEED_FIELDS, seed_val)
-
-    # I2V: when input_reference is supplied, resolve to bytes, upload to ComfyUI,
-    # and wire it into the workflow via the workflow's node roles.
-    #
-    # Workflow contract (uniform across aliases — Option A: one workflow per alias
-    # handles both T2V and I2V):
-    #   * `image_node`: LoadImage node id whose `image` field gets set to the
-    #     uploaded filename. Fields: ["image"].
-    #   * `image_strength_node` (LTX): PrimitiveFloat node id whose `value`
-    #     field gates conditioning strength. 0.0 = pure T2V passthrough,
-    #     1.0 = first frame pinned to the image. Fields: ["value"].
-    #   * `image_target_node` + `image_target_field` (Wan): conditional wiring
-    #     mode. The proxy sets `inputs[<field>] = [image_node, 0]` to enable
-    #     I2V; absent for T2V (lets the I2V latent node fall through its
-    #     start_image=None T2V branch). No strength knob on Wan.
-    #
-    # T2V path: leave image_strength_node at 0.0 (LTX) / leave start_image
-    # unwired (Wan). The placeholder image stays in the LoadImage field —
-    # harmless because the LTX inplace node operates at strength=0 (mask=1.0,
-    # full noise) and the Wan LoadImage is orphaned (executor skips it).
+    # Image to video: resolve input_reference to bytes, upload it to the engine, and give its name to the picture input.
     uploaded_filename = None
-    facts = video_grid.video_facts(video_manifest) if manifest_graph else None
     if input_reference:
-        # image_node alone is enough: first-frame-only workflows (MiniMax H3) wire the
-        # LoadImage output in the graph and have no strength knob.
-        if not (facts.roles.get(domain_rows.IMAGE) if facts else meta.get("image_node")):
+        if not input_of(domain_rows.IMAGE):
             return Response(
                 content=json.dumps({
                     "error": {
@@ -13600,73 +13452,35 @@ async def _proxy_graph_video_create(
             )
         print(f"[proxy] Video I2V uploaded image: {uploaded_filename}", flush=True)
 
-        # Wire the uploaded filename into the LoadImage node.
-        image_node = meta.get("image_node")
-        if not manifest_graph and not _set_field(image_node, [_NODE_IMAGE_INPUT], uploaded_filename):
-            return Response(
-                content=json.dumps({
-                    "error": {
-                        "message": f"Workflow {workflow_name} image_node {image_node} missing or has no `image` input",
-                        "type": "api_error",
-                    }
-                }),
-                status_code=500,
-                media_type="application/json"
-            )
+        # Without a strength in the request the graph keeps the one it was written with.
+        if image_strength is not None:
+            try:
+                image_strength = max(0.0, min(1.0, float(image_strength)))
+            except (TypeError, ValueError):
+                image_strength = 1.0
 
-        # Strength: clamp to [0,1]. Default 1.0 when an image is provided.
-        try:
-            strength_val = float(
-                image_strength if image_strength is not None else meta.get("image_strength_default", 1.0)
-            )
-        except (TypeError, ValueError):
-            strength_val = 1.0
-        strength_val = max(0.0, min(1.0, strength_val))
-
-        strength_node = meta.get("image_strength_node")
-        if strength_node:
-            # LTX: set the PrimitiveFloat that feeds LTXVImgToVideoInplaceKJ.strength_*.
-            _set_field(strength_node, ["value"], strength_val)
-
-        target_node = meta.get("image_target_node")
-        target_field = meta.get("image_target_field")
-        if target_node and target_field:
-            # Wan: connect start_image link from image_node into the I2V latent node.
-            if target_node in workflow:
-                workflow[target_node].setdefault("inputs", {})[target_field] = [image_node, 0]
-
-    if manifest_graph:
-        roles = facts.roles if facts else {}
-        values = {"prompt": prompt, "seed": seed_val, "negative_prompt": negative_prompt}
-        values.update({roles[role]: value for role, value in (
-            ("width", width), ("height", height), ("length", length), ("frame_rate", frame_rate),
-            (domain_rows.IMAGE, uploaded_filename), ("image_strength", image_strength),
-        ) if role in roles})
-        bound = {name: value for name, value in values.items() if value is not None and name in live_binding["map"]}
-        try:
-            workflow = bind_backend_request(video_manifest, DERIVED._GRAPH_BINDING, workflow, bound).request
-        except ManifestError as exc:
-            return _gateway_input_error(str(exc))
+    # An empty negative prompt keeps the text the graph was written with.
+    values = {"prompt": prompt, "seed": seed_val, "negative_prompt": body.get("negative_prompt") or None}
+    values.update({input_of(role): value for role, value in (
+        ("width", width), ("height", height), ("length", length), ("frame_rate", frame_rate),
+        # What is read of a source clip: half a frame of slack past `length`.
+        ("source_duration", round((length + 0.5) / frame_rate, 4)),
+        (domain_rows.IMAGE, uploaded_filename), ("image_strength", image_strength if uploaded_filename else None),
+    )})
+    bound = {name: value for name, value in values.items() if value is not None and name in graph_map}
+    try:
+        workflow = bind_backend_request(video_manifest, DERIVED._GRAPH_BINDING, workflow_template, bound).request
+    except ManifestError as exc:
+        return _gateway_input_error(str(exc))
     if staged_assets:
         body, upload_error = await _upload_video_workflow_assets(body, staged_assets, auth_context)
         if upload_error is not None:
             return upload_error
     if has_workflow_extensions:
         try:
-            manifest = video_manifest or _find_video_manifest(str(workflow_name), workflow_cfg)
-            if manifest is None:
-                return Response(
-                    content=json.dumps({"error": {
-                        "message": f"Workflow {workflow_name} does not have a video workflow manifest",
-                        "type": "invalid_request_error",
-                        "code": "workflow_manifest_missing",
-                    }}),
-                    status_code=400,
-                    media_type="application/json",
-                )
             extension_binding = bind_video_workflow_extensions(
                 body,
-                manifest,
+                video_manifest,
                 workflow,
                 backend=DERIVED._GRAPH_BINDING,
             )
@@ -13697,20 +13511,21 @@ async def _proxy_graph_video_create(
         workflow = extension_binding.request
 
     subject_record: dict[str, Any] | None = None
-    if workflow_cfg.get("subject_select"):
+    subject_nodes = video_subject.subject_roles(video_manifest)
+    if subject_nodes is not None:
         # Character replace: pick which person is replaced, and remember how to
         # read how many were tracked once the job is done. The selection itself
         # was validated before the uploads; this rewires the bound graph.
         block = ((body.get("extensions") or {}).get(WORKFLOW_EXTENSION_NAMESPACE) or {})
         try:
-            video_subject.apply_point(workflow, block, width, height, meta)
+            video_subject.apply_point(workflow, block, width, height, subject_nodes)
             if block.get("reference_fit", True) not in (False, "false", "False", 0):
-                video_subject.add_reference_fit(workflow, meta)
+                video_subject.add_reference_fit(workflow, subject_nodes)
         except video_subject.SubjectError as exc:
             return _json_error(400, str(exc), param=f"extensions.{WORKFLOW_EXTENSION_NAMESPACE}.{exc.param}",
                                code="invalid_workflow_extension")
         subject_record = {
-            "probe_node": meta["probe_node"],
+            "probe_node": subject_nodes["probe_node"],
             "explicit": video_subject.explicit_selection(block),
             "subject": str(block.get("source_subject") or "person"),
         }
@@ -13795,7 +13610,7 @@ def _video_closure_workflow_ids(name: str) -> tuple[str, ...]:
     mapped = workflow_id_for_video_key(name)
     if mapped is not None:
         return (mapped,)
-    config = _video_workflow_table().get(name)
+    config = video_grid.workflow_config(runtime().config).get(name)
     manifest = _find_video_manifest(name, config) if config else None
     workflow_id = str(manifest.get("id") or "") if manifest else ""
     if workflow_id:
@@ -13808,7 +13623,7 @@ def _video_closure_workflow_ids(name: str) -> tuple[str, ...]:
         bindings = record.manifest.get("bindings") or {}
         stems = {Path(binding["workflow"]).stem for binding in bindings.values()
                  if isinstance(binding, Mapping) and isinstance(binding.get("workflow"), str)}
-        if name in stems or name == record.id:
+        if name in stems or matches_name(record.contract, name):
             matches.add(record.id)
     return tuple(sorted(matches))
 
@@ -13836,7 +13651,7 @@ def _chain_policy_denial(auth_context: AuthContext, requested_model: Any, workfl
             protocol="openai.video",
             intent=INTENT_VIDEO_GENERATE,
             model=str(requested_model) if requested_model is not None else None,
-            workflow=workflow_id_for_video_key(workflow_name) or getattr(_video_record(workflow_name), "id", None),
+            workflow=_video_workflow_id(workflow_name),
             backend=_graph_service_id(_VIDEO_GRAPH_CAPABILITY),
             capability_exposure="default",
             capability_trust_tier="stable",
@@ -13851,7 +13666,7 @@ def _chain_policy_denial(auth_context: AuthContext, requested_model: Any, workfl
         capability=_VIDEO_GRAPH_CAPABILITY,
         requested=str(requested_model) if requested_model is not None else None,
         resolved=str(workflow_name),
-        extra_ids=(workflow_id_for_video_key(workflow_name),),
+        extra_ids=(_video_workflow_id(workflow_name),),
     )
     if target is not None and target.denied:
         return _policy_denied_response(target)
@@ -15268,7 +15083,7 @@ def _release_late_hold(acquisition: asyncio.Future, path: Path) -> None:
 async def lifespan(app: FastAPI):
     """The gateway's run, with the lifetime lock on its database held around the start-up and the shutdown.
 
-    Every launcher passes through here: ``python proxy.py``, ``uvicorn proxy:app`` and a test gateway that enters it.
+    Every launcher passes through here: ``python proxy.py``, ``uvicorn proxy:server_app`` and a test gateway that enters it.
     The lock is re-entrant per process, and it is released when the last lifespan on this database exits (owner
     visibility step 2, design §8.1).
     """
@@ -15636,18 +15451,9 @@ def _load_gateway_workflow_registry(*, strict: bool = False) -> WorkflowRegistry
 GATEWAY_WORKFLOW_REGISTRY = _load_gateway_workflow_registry()
 
 
-def _load_image_graph_roles(images: Any, registry: WorkflowRegistry, binding: str) -> Mapping[str, Any]:
-    """The images section's ``graph_roles``, checked against ``registry``'s graphs; an invalid table raises.
-
-    A registry that could not be read (reported when it loaded) has no graphs to check the table against.
-    """
-    return image_graph_roles.load(images if isinstance(images, Mapping) else {}, registry, binding) if registry.records() else {}
-
-
-# Read at the boot and again by each reload, before the reload publishes (`_publish_runtime_config`): a table that does
-# not match the registry stops the boot, and keeps the config that is serving.
-_IMAGE_GRAPH_ROLES: Mapping[str, Any] = _load_image_graph_roles(
-    _images_section(), GATEWAY_WORKFLOW_REGISTRY, DERIVED._GRAPH_BINDING)
+# Checked at the boot and again by each reload, before the reload publishes (`_publish_runtime_config`): roles that do
+# not describe their graph stop the boot, and keep the config that is serving.
+image_graph_roles.check_registry(GATEWAY_WORKFLOW_REGISTRY, DERIVED._GRAPH_BINDING)
 
 
 def _build_registry_snapshot(model_aliases: Mapping[str, Any] | None, *, strict: bool = False) -> registry_snapshot.Snapshot:
@@ -16007,7 +15813,7 @@ async def _current_loaded_model_policy_decision(
 # configuration keys rather than workflow ids. Keyed by the route rows' intents.
 def _configured_workflow_keys() -> dict[str, tuple[Callable[[str], tuple], Callable[[str], str | None]]]:
     return {
-        domain_rows.VIDEO_GENERATE: (_resolve_video_workflow, workflow_id_for_video_key),
+        domain_rows.VIDEO_GENERATE: (_resolve_video_workflow, _video_workflow_id),
         domain_rows.AUDIO_GENERATE: (_resolve_audio_workflow, _audio_workflow_id),
     }
 
@@ -16290,6 +16096,15 @@ def _viewed_gateway_capabilities(auth_context: AuthContext) -> list[Capability]:
             for capability in capabilities]
 
 
+def _catalog_config() -> Mapping[str, Any]:
+    """The settings the capability catalog lists from, with the video workflows the manifests declare."""
+    videos = config.get("videos")
+    if not videos:
+        return config
+    records = [record for record in _video_records() if record.intent == INTENT_VIDEO_GENERATE]
+    return {**config, "videos": {**videos, "workflows": video_grid.workflow_table(records, config)}}
+
+
 def _gateway_catalog_base() -> tuple[Mapping[str, Any], list[Capability]]:
     try:
         live_registry = ADMIN_STORE.get_service_registry()
@@ -16300,7 +16115,7 @@ def _gateway_catalog_base() -> tuple[Mapping[str, Any], list[Capability]]:
         live_registry = {}
         _live_backends = None
     capabilities = list(build_local_capabilities(
-        config,
+        _catalog_config(),
         enabled_flags={
             "llm": bool(DERIVED.LLM_BACKEND_HOSTS),
             "embeddings": DERIVED.EMBEDDINGS_ENABLED and _selected_service(
@@ -17658,7 +17473,9 @@ def _mcp_catalog() -> list[dict[str, Any]]:
     records = SnapshotRegistry(GATEWAY_REGISTRY_PROVIDER.current(), published_only=True).records()
     by_id = {record.id: record for record in records}
     entries = workflow_catalog(records, _gateway_aliases_provider())
-    return [{**entry, "inputs": advertised_inputs_schema(by_id[entry["id"]])} for entry in entries]
+    # ``engines`` is for the adapter alone (which work shares an engine); no tool shows it.
+    return [{**entry, "inputs": advertised_inputs_schema(by_id[entry["id"]]), "engines": by_id[entry["id"]].supported_backends}
+            for entry in entries]
 
 
 async def _mcp_availability(request: Request, workflow_ids: list[str]) -> dict[str, dict[str, Any]]:
@@ -17840,6 +17657,12 @@ def _mcp_problem_caller(auth: Any) -> problem_reports.Caller:
         person_id=getattr(identity, "person_id", None) or getattr(identity, "accountable_person_id", None))
 
 
+def _mcp_turn(request: Request, auth: Any) -> str | None:
+    """One answer of one caller's chat, when the client names it (``gateway/failed_turns.py``)."""
+    turn = request_source.turn_id(request.headers)
+    return f"{_mcp_problem_caller(auth).key}\n{turn}" if turn else None
+
+
 async def _mcp_problem_report(request: Request, auth: Any, args: Mapping[str, Any]) -> dict[str, Any]:
     from gateway.workflow_call import CallError
     try:
@@ -17889,6 +17712,7 @@ def _mount_mcp(app: FastAPI) -> None:
             retention_visible=lambda _request, auth: isinstance(auth, AuthContext) and _retention_ledger_allowed(auth),
             problem_report=_mcp_problem_report,
             note_failure=lambda _request, auth, info: PROBLEM_REPORTS.note_failure(_mcp_problem_caller(auth), info),
+            turn=_mcp_turn,
         ),
         path=MCP_PATH,
     )
@@ -19040,11 +18864,12 @@ def _csrf_token_for_oidc_session(session) -> str:
 
 
 def _management_key_session_from_request(request: Request):
-    """The person a bearer management key stands for, or None (no bearer, an App key, an ended key)."""
+    """The person a bearer management key stands for, or None (no bearer, an App key, an ended key). A live key whose
+    access does not allow this request raises ``KeyRefused``, which ``_key_refused_handler`` answers."""
     token = _authorization_bearer(request)
     if not token:
         return None
-    session = session_for_management_key(token, path=ADMIN_STORE.path)
+    session = session_for_management_key(token, request, path=ADMIN_STORE.path)
     if session is not None:
         admin_store.note_acting_key(session.subject, session.key_label, session.credential_id)
     return session
@@ -19096,11 +18921,8 @@ def _confirms_administrators(body: Any) -> bool:
 
 def _require_user_action_header(request: Request, session) -> JSONResponse | None:
     # A person acting by management key sent no cookie, so there is nothing a page on another site could ride on:
-    # no origin or CSRF check. A read key still may not write.
+    # no origin or CSRF check. What the key's access allows was decided when it was read (gateway/management_keys.py).
     if getattr(session, "key_access", None):
-        if session.key_access == "read" and request.method not in {"GET", "HEAD", "OPTIONS"}:
-            return _user_action_response_error(UserPortalError(
-                "read_only_key", "This management key can only read.", status_code=403))
         return None
     if request.method not in {"GET", "HEAD", "OPTIONS"} and not browser_origin.sent_from_this_gateway(
         request, _pinned_base_url(ADMIN_AUTH)
@@ -19839,6 +19661,16 @@ def _reauth_required_response(subject: str) -> Response:
 @app.exception_handler(session_guard.SessionEnded)
 async def _session_ended_handler(request: Request, exc: session_guard.SessionEnded) -> Response:
     """A write whose browser sign-in ended before it committed (decision D41): nothing was written."""
+    from gateway.egress import SafeErrorResponse  # proxy imports the egress module near its end
+
+    return SafeErrorResponse(
+        {"error": {"code": exc.code, "message": exc.message}},
+        status_code=exc.status_code, headers={"Cache-Control": "no-store"})
+
+
+@app.exception_handler(management_keys.KeyRefused)
+async def _key_refused_handler(request: Request, exc: management_keys.KeyRefused) -> Response:
+    """A management key asked for something its access does not allow (gateway/management_keys.py)."""
     from gateway.egress import SafeErrorResponse  # proxy imports the egress module near its end
 
     return SafeErrorResponse(
@@ -23783,6 +23615,12 @@ def _prepare_image_edit_mask_context(
     )
     if source_error is not None:
         return None, source_error
+    if media_metadata.is_turned(source_image):
+        # The engine turns a phone's photo upright, and the mask is drawn on the upright picture: compare and paste that one.
+        from PIL import ImageOps
+        # A photo can be in print colours (CMYK), which a PNG cannot hold.
+        source_image = ImageOps.exif_transpose(source_image).convert("RGBA")
+        source_image_content = _image_to_png_bytes(source_image)
 
     mask_image, mask_error = _open_image_for_route(mask_content, param="mask")
     if mask_error is not None:
@@ -24562,21 +24400,14 @@ def _apply_manifest_route_inputs(
 def _declared_edit_variant(field: str, name: str) -> str | None:
     """The public name of the edit-intent record that declares itself the ``field`` workflow of ``name``."""
     intent = _image_admission_intent("images.edit")
-    found = declared_variant((record.manifest for record in GATEWAY_WORKFLOW_REGISTRY.records()
+    found = declared_variant(((record.manifest, record.identity.trusted) for record in GATEWAY_WORKFLOW_REGISTRY.records()
                               if record.manifest.get("intent") == intent), field, name)
     return compatibility_name(found) if found is not None else None
 
 
 def _prefer_inpaint_workflow_for_mask(model: str) -> str:
-    """The mask variant of ``model``: the one declared for it, else its ``-inpaint`` sibling."""
-    if model.endswith("-inpaint"):
-        return model
-    declared = _declared_edit_variant("inpaint_of", model)
-    if declared is not None:
-        return declared
-    base = model.removesuffix("-edit")
-    candidate = f"{base}-inpaint"
-    return candidate if load_graph_workflow(candidate, intent=_image_admission_intent("images.edit")) else model
+    """The mask variant declared for ``model``, else ``model`` itself."""
+    return _declared_edit_variant("inpaint_of", model) or model
 
 
 def _select_edit_workflow(model: str, *, image_count: int, has_mask: bool) -> str:
@@ -24588,21 +24419,17 @@ def _select_edit_workflow(model: str, *, image_count: int, has_mask: bool) -> st
             return _prefer_inpaint_workflow_for_mask(image_edit_default_model())
         return selected
 
-    if not (selected.endswith("-edit") or selected.endswith("-inpaint")):
-        # The edit route's own record (intent image.edit) decides, the same one its final load uses: another
-        # intent's record of the same name never supplies metadata or hides this record's refusal.
-        edit_intent = _image_admission_intent("images.edit")
-        direct_workflow = load_graph_workflow(selected, intent=edit_intent)
-        if direct_workflow is None and graph_workflow_refused(selected, intent=edit_intent):
-            return selected  # a refused package model is unavailable; it never becomes its -edit sibling
-        direct_meta = direct_workflow.get("_meta", {}) if isinstance(direct_workflow, Mapping) else {}
-        direct_roles = _image_graph_roles(
-            _find_image_manifest(edit_intent, selected), direct_meta, direct_workflow or {}, selected)
-        if not (direct_roles.get("image_node") or direct_roles.get("image_nodes")):
-            selected = _declared_edit_variant("edit_of", selected) or f"{selected}-edit"
-    elif (declared := _declared_edit_variant("edit_of", selected)) is not None and load_graph_workflow(
-            selected, intent=_image_admission_intent("images.edit")) is None:
-        selected = declared
+    # The edit route's own record (intent image.edit) decides, the same one its final load uses: another
+    # intent's record of the same name never supplies metadata or hides this record's refusal.
+    edit_intent = _image_admission_intent("images.edit")
+    direct_workflow = load_graph_workflow(selected, intent=edit_intent)
+    if direct_workflow is None and graph_workflow_refused(selected, intent=edit_intent):
+        return selected  # a refused package model is unavailable; it never becomes another workflow
+    direct_meta = direct_workflow.get("_meta", {}) if isinstance(direct_workflow, Mapping) else {}
+    direct_roles = _image_graph_roles(
+        _find_image_manifest(edit_intent, selected), direct_meta, direct_workflow or {}, selected)
+    if not (direct_roles.get("image_node") or direct_roles.get("image_nodes")):
+        selected = _declared_edit_variant("edit_of", selected) or selected
 
     # A mask needs the mask-bound variant, which takes precedence over the
     # reference-pair workflow because the inpaint graph has one source slot.
@@ -24616,21 +24443,8 @@ def _select_edit_workflow(model: str, *, image_count: int, has_mask: bool) -> st
 
 
 def _select_variations_workflow(model: str) -> str:
-    """The edit workflow a variations request runs: the declared one, else the ``-edit`` sibling, else ``model`` itself
-    when it is already a workflow that takes a picture."""
-    declared = _declared_edit_variant("edit_of", model)
-    if declared is not None:
-        return declared
-    if model.endswith("-edit") or model.endswith("-inpaint"):
-        return model
-    intent = _image_admission_intent("images.edit")
-    if load_graph_workflow(f"{model}-edit", intent=intent) is None:
-        direct = load_graph_workflow(model, intent=intent)
-        if direct is not None:
-            roles = _image_graph_roles(_find_image_manifest(intent, model), direct.get("_meta", {}), direct, model)
-            if roles.get("image_node") or roles.get("image_nodes"):
-                return model
-    return f"{model}-edit"
+    """The edit workflow a variations request runs: the one declared for ``model``, else ``model`` itself."""
+    return _declared_edit_variant("edit_of", model) or model
 
 
 def _attach_image_manifest_if_available(
@@ -27768,10 +27582,8 @@ async def _submit_audio_media_job(
     generated: dict[str, dict[str, Any]] = {}
     if manifest is not None:
         try:
-            generated = audio_graph.generated_block(body, manifest=audio_graph.effective_manifest(
-                manifest, audio_graph.AudioLimits(
-                    default_duration=_workflow_cfg.get("default_duration"),
-                    min_seconds=_workflow_cfg.get("min_seconds"), max_seconds=_workflow_cfg.get("max_seconds"))))
+            generated = audio_graph.generated_block(
+                body, manifest=audio_graph.effective_manifest(manifest, _audio_limits(_workflow_cfg)))
         except ManifestError as exc:  # the manifest and the deployment's limits disagree, or a generator cannot serve its input
             return _generated_value_fault_response(exc)
     envelope = _manifest_job_envelope(manifest, _AUDIO_GRAPH_CAPABILITY, generated)
@@ -28372,7 +28184,7 @@ def _video_job_policy_decision(auth_context: AuthContext, requested_model: Any, 
             protocol="openai.video",
             intent=INTENT_VIDEO_GENERATE,
             model=str(requested_model) if requested_model is not None else None,
-            workflow=workflow_id_for_video_key(workflow_name) or getattr(_video_record(workflow_name), "id", None),
+            workflow=_video_workflow_id(workflow_name),
             backend=_graph_service_id(_VIDEO_GRAPH_CAPABILITY),
             capability_exposure="default",
             capability_trust_tier="stable",
@@ -28408,11 +28220,24 @@ def _video_media_job_step_auth(
         capability=_VIDEO_GRAPH_CAPABILITY,
         requested=str(requested_model),
         resolved=workflow_name,
-        extra_ids=(workflow_id_for_video_key(workflow_name),),
+        extra_ids=(_video_workflow_id(workflow_name),),
     )
     if target is not None and target.denied:
         return _media_job_failure(_policy_denied_response(target))
     return auth_context
+
+
+def _video_person_pick_refusal(body: Mapping[str, Any], entry: Any) -> Response | None:
+    """The refusal of a person pick that the workflow that runs (``entry``, after any switch to a variant) cannot carry out.
+    Both video routes ask it before an upload or a job."""
+    try:
+        video_subject.refuse_unserved_pick(
+            entry.contract if entry else {}, frontend_video_create._workflow_block(merge_workflow_inputs(body)))
+    except ExtensionError:
+        return None         # the inputs cannot be read at all: the later check says so, as it does for every workflow
+    except video_subject.SubjectError as exc:
+        return _video_person_pick_error(exc)
+    return None
 
 
 async def _submit_video_media_job(
@@ -28451,10 +28276,13 @@ async def _submit_video_media_job(
         capability=_VIDEO_GRAPH_CAPABILITY,
         requested=str(requested_model) if requested_model is not None else None,
         resolved=workflow_name,
-        extra_ids=(workflow_id_for_video_key(workflow_name),),
+        extra_ids=(_video_workflow_id(workflow_name),),
     )
     if target_decision is not None and target_decision.denied:
         return _policy_denied_response(target_decision)
+    pick_refusal = _video_person_pick_refusal(body, _video_record(actual_name))
+    if pick_refusal is not None:
+        return pick_refusal
 
     request_id = f"vidjob_{uuid.uuid4().hex}"
     job = video_media_job_http.job_from_openai_video_request(
@@ -29872,6 +29700,17 @@ class _WorkflowRunPort:
         reason = decision.reasons[0] if decision.reasons else "This isn't in your access plan."
         return RunRefused(403, decision.code or "policy_denied", reason)
 
+    def input_refusal(self, entry: Any, inputs: Mapping[str, Any]) -> RunRefused | None:
+        asked = video_subject.asked_pick(inputs)
+        if asked is None or asked not in (entry.contract.get("inputs") or {}):
+            return None         # an input the workflow does not declare is refused by the core
+        try:
+            video_subject.refuse_unserved_pick(entry.contract, inputs)
+        except video_subject.SubjectError as exc:
+            return RunRefused(422, workflow_run.INVALID_INPUTS, str(exc),
+                              problems=(workflow_run.ContractError(("inputs", exc.param), "value_invalid", str(exc)),))
+        return None
+
     def dispatch_target_problem(self, entry: Any, caller: AuthContext) -> str | None:
         decision = _workflow_policy_denial(entry, caller)
         return None if decision is None else (decision.code or "policy_denied")
@@ -30361,8 +30200,10 @@ def _graph_runner_host() -> node_graph_runner.GraphHost:
         adapter=adapter, connection=connection, limits=lambda: result_bundle.limits_from_config(runtime().config),
         control_timeout=lambda: HEALTH_CHECK_TIMEOUT,
         headers=lambda ctx: configured_downstream_headers(ctx.caller, ctx.pin.envelope.service_id) if ctx.caller is not None else {},
-        batching=_graph_runner_batching, stages=_RESULT_STAGES, variant=lambda ctx: _graph_variant(ctx), say=lambda text: print(f"[proxy] {text}", flush=True),
+        batching=_graph_runner_batching, stages=_RESULT_STAGES, level=lambda files, levels: _level_result_audio(files, levels), variant=lambda ctx: _graph_variant(ctx), say=lambda text: print(f"[proxy] {text}", flush=True),
         sources=run_sources, submitted=submitted, observed=observed,
+        output_root=lambda adapter_, conn: _local_engine_output(adapter_, conn.address), record_copies=_record_engine_copies,
+        release_copies=_release_engine_copies,
         stage_media=lambda ctx, adapter_, connect: _WORKFLOW_RUN_PORT._stage_media(ctx, adapter_, connect),
         wire_id=lambda job_id: _job_wire_id(job_id))
 
@@ -30415,7 +30256,7 @@ async def _stage_post_composite_mask(ctx: workflow_run.RunContext, files: list[b
         return files
     picture = await _WORKFLOW_RUN_PORT.read_media(ctx, source_ref)
     mask = await _WORKFLOW_RUN_PORT.read_media(ctx, mask_ref)
-    context, error = _prepare_image_edit_mask_context(source_image_content=picture, mask_content=mask)
+    context, error = await asyncio.to_thread(_prepare_image_edit_mask_context, source_image_content=picture, mask_content=mask)
     if error is not None:
         raise node_graph_runner.RunFailed("mask_unreadable", "internal", "The mask of this run can no longer be read.")
     return [await asyncio.to_thread(_apply_image_edit_mask_composite, context, raw) for raw in files]
@@ -30424,8 +30265,16 @@ async def _stage_post_composite_mask(ctx: workflow_run.RunContext, files: list[b
 _RESULT_STAGES["post_composite_mask"] = _stage_post_composite_mask
 
 
+async def _level_result_audio(files: list[bytes], levels: list[float | None]) -> list[bytes]:
+    """Each audio file at the peak level its output declares (None: as it is), as the audio routes deliver it."""
+    from gateway.engine_protocol.assets import served_media_type
+    return [raw if level is None else
+            await private_tmp.run_worker(_peak_normalize_audio, raw, served_media_type(None, raw[:16]) or "", float(level))
+            for raw, level in zip(files, levels, strict=True)]
+
+
 async def _graph_variant(ctx: workflow_run.RunContext) -> node_graph_runner.Variant | None:
-    """Apply the accepted composition, binding destinations or subject plan.
+    """Apply the accepted composition, exact numbers or subject plan.
 
     Picture workflows without such a plan retain their background decision.
     """
@@ -30445,18 +30294,10 @@ async def _graph_variant(ctx: workflow_run.RunContext) -> node_graph_runner.Vari
             graph.update(copy.deepcopy(built.graph))
 
         return node_graph_runner.Variant(composed, {})
-    targets = options.get("input_targets")
     subject = options.get("subject_plan")
     numbers = options.get("number_bindings")
-    if targets is not None or subject is not None or numbers is not None:
+    if subject is not None or numbers is not None:
         def selected(graph):
-            if targets is not None:
-                template = ctx.pin.graph()
-                for name, accepted in targets.items():
-                    for target in (ctx.pin.binding.get("map") or {}).get(name, ()):
-                        if dict(target) not in accepted:
-                            node, field = target["node"], target["input"]
-                            graph[node]["inputs"][field] = copy.deepcopy(template[node]["inputs"][field])
             for target in numbers or ():
                 graph[target["node"]]["inputs"][target["input"]] = target["value"]
             if subject is not None:
@@ -30497,9 +30338,7 @@ async def _graph_variant(ctx: workflow_run.RunContext) -> node_graph_runner.Vari
 
 def _picture_size(data: bytes) -> tuple[int, int] | None:
     try:
-        from PIL import Image
-        with Image.open(io.BytesIO(data)) as picture:
-            return picture.size
+        return media_metadata.seen_size(data)
     except Exception:  # noqa: BLE001 - a file that is no picture has no size; the upload check refuses it
         return None
 
@@ -30759,58 +30598,29 @@ class _DeploymentVideoHooks(frontend_wire_shapes.VideoHooks):
     controls of the body, and the prompt memory."""
 
     def run_options(self, chosen, frame_rate=None, prepared=None):
-        cfg = _video_workflow_table().get(frontend_video_create.short_name(chosen))
-        targets = video_grid.configured_input_targets(cfg or {}, chosen.contract)
-        facts = video_grid.video_facts(chosen)
-        selected = ({item["input"]: item["targets"] for item in targets.values()} if facts is None else {})
-        options = {}
         manifest = self.facts(chosen)
-        if manifest is None:
-            return options
+        if manifest is None or frame_rate is None or not (prepared or {}).get("wire_frame_rate"):
+            return {}
         rate_input = manifest.roles.get("frame_rate", "frame_rate")
-        if frame_rate is not None and rate_input in chosen.contract["inputs"] and (prepared or {}).get("wire_frame_rate"):
-            if facts is not None:
-                graph_map = chosen.contract["bindings"][DERIVED._GRAPH_BINDING]["map"]
-                destinations = [target for target in graph_map.get(rate_input, ()) if "node" in target and "input" in target]
-            else:
-                destinations = (targets.get("frame_rate") or {}).get("targets", [])
-            if destinations:
-                selected[rate_input] = destinations
-                # The wire keeps the source rate as a float; the portable input is checked first.
-                options["number_bindings"] = [{**dict(target), "value": float(frame_rate)} for target in destinations]
-        if selected:
-            options["input_targets"] = workflow_run.plain(selected)
-        return options
+        graph_map = chosen.contract["bindings"][DERIVED._GRAPH_BINDING]["map"]
+        # The wire keeps the source rate as a float; the portable input is checked first.
+        numbers = [{**dict(target), "value": float(frame_rate)} for target in graph_map.get(rate_input, ())
+                   if "node" in target and "input" in target]
+        return {"number_bindings": numbers} if numbers and rate_input in chosen.contract["inputs"] else {}
 
-    def reference_input(self, chosen):
-        target = frontend_video_create._reference_input(chosen)
-        if target is not None:
-            return target
-        cfg = _video_workflow_table().get(frontend_video_create.short_name(chosen)) or {}
-        return (video_grid.configured_input_targets(cfg, chosen.contract).get(domain_rows.IMAGE) or {}).get("input")
+    def refuse_person_pick(self, body, chosen):
+        return _video_person_pick_refusal(body, chosen)
 
     async def prepare_inputs(self, request, body, chosen):
         caller = request.state.caller
         manifest = workflow_run.plain(chosen.contract)
-        cfg = _video_workflow_table().get(frontend_video_create.short_name(chosen))
-        manifest_facts = self.facts(chosen)
+        cfg = _video_workflow_row(chosen) or {}
+        manifest_facts = self.facts(chosen)         # never None: ``select`` refused a workflow without facts and without a row
         extended = video_grid.video_facts(chosen) is None or frontend_video_create.needs_resolution(
-            chosen, body, manifest_facts, frontend_video_create._reference_input(chosen))
+            chosen, body, manifest_facts, frontend_video_create._reference_input(chosen)) or bool(
+            video_subject.asked_pick(frontend_video_create._workflow_block(body)) and video_subject.route_picks(manifest))
         if not extended:
-            return {"body": body, "probe": None, "assets": {}, "config": cfg or {}}
-        if cfg is None and body.get("inputs"):
-            requested = body.get("model") or _video_default_workflow()
-            return model_compatibility_error(ModelCompatibilityError(
-                f"Model '{requested}' is not available for video generation.", code="model_not_found"))
-        if manifest_facts is not None:
-            cfg = {**(cfg or {}), **_video_record_config(manifest)}
-        else:
-            requested = body.get("model") or _video_default_workflow()
-            resolution = resolve_model_for_operation("videos", requested)
-            effective = resolution.effective_model if resolution.is_openai_alias else requested
-            if cfg is None or _resolve_video_workflow(effective)[1] is None:
-                return model_compatibility_error(ModelCompatibilityError(
-                    f"Model '{effective}' is not available for video generation.", code="model_not_found"))
+            return {"body": body, "probe": None, "assets": {}, "config": cfg}
         prepared = await _prepare_video_workflow_inputs(request, body, manifest, cfg, caller)
         if isinstance(prepared, Response):
             return prepared
@@ -30847,24 +30657,17 @@ class _DeploymentVideoHooks(frontend_wire_shapes.VideoHooks):
             (name, frontend_video_create._BytesUpload(data, filename, mime))
             for name, (data, filename, mime) in assets.items()], {name: name for name in assets})
 
+    def reference_input(self, chosen):
+        """The input the wire's mapping gives the picture, or the one the workflow's own ``video.roles`` names."""
+        target = frontend_video_create._reference_input(chosen)
+        facts = video_grid.video_facts(chosen)
+        if target is not None or facts is None:
+            return target
+        name = facts.roles.get(domain_rows.IMAGE)
+        return name if name in chosen.contract["bindings"][DERIVED._GRAPH_BINDING]["map"] else None
+
     def facts(self, chosen):
-        found = video_grid.video_facts(chosen)
-        if found is not None:
-            return found
-        from dataclasses import replace
-        cfg = _video_workflow_table().get(frontend_video_create.short_name(chosen))
-        if cfg is None:
-            return None
-        found = video_grid.configured_facts(cfg, chosen.contract)
-        variants = {role: workflow_id_for_video_key(cfg[key]) for role, key in
-                    ((domain_rows.IMAGE, "i2v_workflow"), ("long", "chain_workflow")) if cfg.get(key)}
-        requires = {domain_rows.IMAGE} if cfg.get("requires_input_reference") else set()
-        if cfg.get("requires_extensions"):
-            requires.add("extensions")
-        if cfg.get("source_video_input"):
-            requires.add("source")
-        return replace(found, variants=variants, requires=frozenset(requires),
-                       select_subject=bool(cfg.get("subject_select")), chain=bool(cfg.get("builder")))
+        return video_grid.configured_manifest(chosen.contract, runtime().config, _video_workflow_id)
 
     async def chain_request(self, request, body, row, chosen, public_model, snapshot):
         from dataclasses import asdict
@@ -30880,7 +30683,7 @@ class _DeploymentVideoHooks(frontend_wire_shapes.VideoHooks):
                     model=original_name, max_seconds=f"{cfg.get('max_seconds', 8):g}"),
                 param="shots" if body.get("shots") is not None else "seconds", code="long_video_not_supported")
 
-        chosen = snapshot.get(workflow_id_for_video_key(chain_name))
+        chosen = snapshot.get(_video_workflow_id(chain_name))
         if chosen is None:
             return model_compatibility_error(ModelCompatibilityError(
                 f"Model '{public_model}' is not available for video generation.", code="model_not_found"))
@@ -31405,26 +31208,26 @@ def _audio_default_workflow() -> str:
 
 
 def _audio_workflow_table() -> Mapping[str, Any]:
+    """The rows an owner wrote over a workflow's length limits or output peak; the release ships none."""
     return _audio().get("workflows") or {}
 
 
 def _resolve_audio_workflow(model: str) -> tuple:
-    """Map model to (name, cfg). Returns (None, None) if not found."""
+    """Map model to (name, the owner's row for it, ``{}`` without one). An exact name goes before an alias.
+    Returns (None, None) if not found."""
     candidate = (model or "").strip()
     if not candidate:
         candidate = _audio_default_workflow()
-    workflows = _audio_workflow_table()
-    if candidate in workflows:
-        return candidate, workflows[candidate]
-    alias_target = AUDIO_ALIASES.get(candidate.lower())
-    if alias_target and alias_target in workflows:
-        return alias_target, workflows[alias_target]
-    for record in _audio_workflow_records():
-        if not ((record.contract.get("bindings") or {}).get(DERIVED._GRAPH_BINDING)):
+    rows = _audio_workflow_table()
+    names = _audio_workflow_names()
+    for wanted in (candidate, AUDIO_ALIASES.get(candidate.lower())):
+        if not wanted:
             continue
-        if matches_name(record.contract, alias_target or candidate):
-            name = compatibility_name(record.contract)
-            return name, workflows.get(name, {})
+        if wanted in rows:
+            return wanted, rows[wanted]
+        name = next((name for name, record in names.items() if matches_name(record.manifest, wanted)), None)
+        if name is not None:
+            return name, rows.get(name, {})
     return None, None
 
 
@@ -31494,8 +31297,8 @@ _AUDIO_SUFFIX_BY_CONTENT_TYPE = media_metadata.SPEECH_SUFFIX_BY_MIME
 def _peak_normalize_audio(data: bytes, content_type: str, target_db: float = -1.0) -> bytes:
     """Scale audio so its peak sits at `target_db` dBFS; return the input on any problem.
 
-    Stable Audio 3 output is quiet (peaks around -20 dBFS), so workflows opt in with
-    `audio.workflows.<id>.normalize_peak_db`. This is a pure gain change, no
+    Some models play quietly, so a workflow opts in with `peak_db` on its audio
+    output (an owner's `audio.workflows.<id>` row says it as `normalize_peak_db`). This is a pure gain change, no
     compression, in the same container. Silent audio, audio already within 0.5 dB
     of the target, and any ffmpeg failure return the original bytes.
     """
@@ -31547,6 +31350,20 @@ def _manifest_names_audio_workflow(manifest: Mapping[str, Any], workflow_name: s
 def _audio_workflow_records() -> Iterator[Any]:
     """The registry's records of the audio family (speech-free generation: audio, music, effects)."""
     return (record for record in GATEWAY_WORKFLOW_REGISTRY.records() if record.intent in media_job_intents.AUDIO_INTENTS)
+
+
+def _audio_workflow_names() -> dict[str, Any]:
+    """The audio workflows the graph engine runs, by public name. The first record of a name keeps it."""
+    names: dict[str, Any] = {}
+    for record in _audio_workflow_records():
+        if (record.manifest.get("bindings") or {}).get(DERIVED._GRAPH_BINDING):
+            names.setdefault(compatibility_name(record.manifest), record)
+    return names
+
+
+def _audio_limits(row: Mapping[str, Any]) -> audio_graph.AudioLimits:
+    return audio_graph.AudioLimits(default_duration=row.get("default_duration"), min_seconds=row.get("min_seconds"),
+                                   max_seconds=row.get("max_seconds"))
 
 
 def _audio_closed_workflow_decision(workflow_name: str) -> PolicyDecision | None:
@@ -31657,7 +31474,7 @@ class _PreparedAudioGeneration:
     assets: list[dict[str, Any]] = dataclasses.field(init=False)
     spill_output: str | None = None
     spill: generated_media_retention.OutputSpill | None = dataclasses.field(init=False, default=None)
-    spill_result: tuple[dict[str, Any], str, int] | None = dataclasses.field(init=False, default=None)
+    spill_result: generated_media_retention.EngineCopy | None = dataclasses.field(init=False, default=None)
 
     @property
     def adapter(self):
@@ -31827,8 +31644,10 @@ class _PreparedAudioGeneration:
         self.content = response.raw
         if (self.spill is not None and self.selected_name == self.spill_output
                 and isinstance(self.content, bytes) and file.get("type") == "output"):
-            self.spill_result = dict(params), hashlib.sha256(self.content).hexdigest(), len(self.content)
-        peak = self.workflow_cfg.get("normalize_peak_db")
+            self.spill_result = generated_media_retention.EngineCopy(self.spill.root, dict(params), self.content)
+        # An owner's row is read whole, so a row without a peak asks for none.
+        peak = (self.workflow_cfg.get("normalize_peak_db") if self.workflow_cfg
+                else self.manifest["outputs"][self.selected_name].get("peak_db"))
         if peak is not None:
             self.content = await private_tmp.run_worker(_peak_normalize_audio, self.content, self.content_type, float(peak))
         self.suffix = Path(file["filename"]).suffix or ".wav"
@@ -31851,6 +31670,8 @@ class _PreparedAudioGeneration:
         if not assets:
             raise _AudioEmptyResult()
         self.assets = assets
+        if self.spill_result is not None:
+            await asyncio.to_thread(_record_engine_copies, [self.spill_result], [str(item["asset_id"]) for item in assets])
         return ResultBundle({self.selected_name: AssetsResult(tuple(
             AssetRef(item["asset_id"], item["media_type"], item.get("size_bytes", 0)) for item in assets))})
 
@@ -31866,18 +31687,18 @@ class _PreparedAudioGeneration:
     def _release_copied_spill(self) -> None:
         if self.spill is None or self.spill_result is None:
             return
-        descriptor, digest, size = self.spill_result
+        copy = self.spill_result
         with prompt_metadata_migration.CACHE_MUTATION_LOCK:
             # One result may be stored as several files. Which one holds the song is not recorded, so only a result
-            # stored as exactly one file releases the engine's copy; the sweep removes the others after its grace.
+            # stored as exactly one file releases the engine's copy; the sweep may prove the others later.
             stored = [parsed for asset in self.assets if (parsed := _parse_asset_id(str(asset.get("asset_id") or "")))]
             if len(self.assets) != 1 or len(stored) != 1:
                 return
             durable = asset_cache_path(str(self.assets[0]["asset_id"]))
             if durable is not None:
                 generated_media_retention.remove_copied_output(
-                    self.spill.root, self.spill.nonce, descriptor, durable,
-                    raw_digest=digest, raw_size=size, durable_digest=stored[0][1],
+                    self.spill.root, self.spill.nonce, copy.entry, durable,
+                    raw_digest=copy.digest, raw_size=len(copy.content), durable_digest=stored[0][1],
                 )
 
     async def deliver(self, bundle):
@@ -31986,14 +31807,10 @@ async def proxy_audio_generate(
             status_code=500,
             media_type="application/json"
         )
-    # The one effective input spec: the manifest, narrowed by this deployment's audio.workflows limits. The edge reads
+    # The one effective input spec: the manifest, with the limits of an owner's audio.workflows row. The edge reads
     # the public body against it, and the adapter's compiler writes the graph from it; the template's _meta is not read.
     try:
-        effective = audio_graph.effective_manifest(manifest, audio_graph.AudioLimits(
-            default_duration=workflow_cfg.get("default_duration"),
-            min_seconds=workflow_cfg.get("min_seconds"),
-            max_seconds=workflow_cfg.get("max_seconds"),
-        ))
+        effective = audio_graph.effective_manifest(manifest, _audio_limits(workflow_cfg))
     except ManifestError as error:
         print(f"[proxy] audio workflow {workflow_name} limits do not fit its manifest: {error}", flush=True)
         return client_errors.client_error(500, "audio_failed", error_type="api_error")
@@ -32151,11 +31968,20 @@ async def audio_generate(request: Request, *, intents: frontend_mount.ExecutionI
 
 
 def _audio_models_for_caller(auth_context: AuthContext) -> list[dict[str, Any]]:
-    """Audio workflows this caller may see; runs category reads, so call it off the loop."""
+    """The published audio workflows this caller may see and the engine has the files for; runs category reads, so call it
+    off the loop."""
     models = []
-    for name, cfg in _audio_workflow_table().items():
-        workflow_id = _audio_workflow_id(name)
-        if workflow_id is None or _closed_workflow_reason(workflow_id) or not discovery_allows(auth_context.identity, make_policy_request(
+    rows = _audio_workflow_table()
+    snapshot, inventories = GATEWAY_REGISTRY_PROVIDER.current(), engine_inventory.fresh_all()
+    for name in dict.fromkeys((*_audio_workflow_names(), *rows)):
+        manifest, row = _load_audio_workflow_manifest(name) or {}, rows.get(name) or {}
+        workflow_id = manifest.get("id")
+        length = (manifest.get("inputs") or {}).get("duration") or {}
+        entry = snapshot.get(workflow_id) if workflow_id else None
+        if (workflow_id is None or _closed_workflow_reason(workflow_id) or (entry is not None and not entry.published)
+                or lacking_files(manifest, inventories)):
+            continue
+        if not discovery_allows(auth_context.identity, make_policy_request(
             protocol="openai.audio", intent=INTENT_AUDIO_GENERATE,
             model=name, workflow=workflow_id,
         )):
@@ -32164,8 +31990,8 @@ def _audio_models_for_caller(auth_context: AuthContext) -> list[dict[str, Any]]:
             "id": name,
             "owned_by": "local",
             "permission": "generate",
-            "max_seconds": cfg.get("max_seconds", 300),
-            "min_seconds": cfg.get("min_seconds", 1),
+            "max_seconds": row.get("max_seconds", length.get("maximum", 300)),
+            "min_seconds": row.get("min_seconds", length.get("minimum", 1)),
         })
     return models
 
@@ -33812,17 +33638,36 @@ async def status_dashboard_raw(request: Request):
 # server with no first-party hosted-tool surface.
 # =============================================================================
 
-def _managed_spill_root(adapter: Any, *, endpoint: str, capability: str = _AUDIO_GRAPH_CAPABILITY) -> Path | None:
+def _local_engine_output(adapter: Any, endpoint: str) -> Path | None:
+    """The folder the operator named for a graph engine on this machine, else None."""
     configured = output_spill_policy.configured_output_root()
     if not configured or not node_graph.owns_shipped_output_layout(adapter):
-        return None
-    service = _graph_service(capability)
-    if not service.enabled or endpoint != service.host:
         return None
     return generated_media_retention.local_output_root(configured, endpoint)
 
 
+def _managed_spill_root(adapter: Any, *, endpoint: str, capability: str = _AUDIO_GRAPH_CAPABILITY) -> Path | None:
+    service = _graph_service(capability)
+    if not service.enabled or endpoint != service.host:
+        return None
+    return _local_engine_output(adapter, endpoint)
+
+
 _OUTPUT_SPILL_SWEEP = generated_media_retention.OutputSpillSweep()
+
+
+def _library_file(digest: str) -> Path | None:
+    """The Library's file with this digest, whatever its kind, else None."""
+    path = asset_cache_path(f"ast_{digest}")
+    return path if path is not None and path.is_file() else None
+
+
+def _sweep_engine_outputs(root: Path) -> int:
+    """One pass over the engine's old result files. If the jobs or the deletions cannot be read, the pass does not run."""
+    unfinished = [job.get("created_at") or 0 for job in media_jobs.unfinished(path=media_jobs.DB_PATH)]
+    return _OUTPUT_SPILL_SWEEP.prune(
+        root, library=_library_file, deleted=me_media.deleted_files(ADMIN_DB_PATH),
+        finished_before=min(unfinished, default=math.inf), lock=prompt_metadata_migration.CACHE_MUTATION_LOCK)
 
 
 async def _prune_media_staging(cache_dir: Path) -> None:
@@ -33832,16 +33677,22 @@ async def _prune_media_staging(cache_dir: Path) -> None:
             print(f"[proxy] reclaimed {removed} abandoned media staging files", flush=True)
     except OSError as error:
         print(f"[proxy] media staging cleanup skipped: {type(error).__name__}", flush=True)
-    if not output_spill_policy.configured_output_root():
+    configured = output_spill_policy.configured_output_root()
+    if not configured or not Path(configured).is_absolute():
         return
+    # Every kind of result shares the one configured folder. Old files are due in it whichever services are on today.
+    root = Path(configured)
     try:
-        # Songs and pictures come from services that may differ, but they share the one configured folder.
-        roots = {_managed_spill_root(_graph_adapter(capability), endpoint=_graph_service(capability).host, capability=capability)
-                 for capability in (_AUDIO_GRAPH_CAPABILITY, _GRAPH_CAPABILITY)}
-        for root in roots - {None}:
-            spills = await asyncio.to_thread(_OUTPUT_SPILL_SWEEP.prune, root)
-            if spills:
-                print(f"[proxy] reclaimed {spills} engine output files past their grace", flush=True)
+        before = _OUTPUT_SPILL_SWEEP.kept
+        spills = await asyncio.to_thread(_sweep_engine_outputs, root)
+        if spills:
+            print(f"[proxy] reclaimed {spills} engine output files past their grace that the Library holds or a person deleted", flush=True)
+        if _OUTPUT_SPILL_SWEEP.cleaned:
+            print(f"[proxy] took the embedded text out of {_OUTPUT_SPILL_SWEEP.cleaned} engine output files past their grace", flush=True)
+        kept = _OUTPUT_SPILL_SWEEP.kept
+        if kept != before:
+            print(f"[proxy] kept {kept.files} engine output files past their grace ({kept.size / 1e6:.1f} MB): not proven to be "
+                  f"in the Library; {kept.with_text} of them can still hold embedded text", flush=True)
     except Exception as error:
         print(f"[proxy] engine output cleanup skipped: {type(error).__name__}", flush=True)
 
@@ -39505,6 +39356,9 @@ app.add_middleware(HostHeaderMiddleware)
 # Outermost: whatever answers with a web page, the app, its 404 or an error, says "do not index".
 from gateway.noindex import NoIndexHeaderMiddleware
 app.add_middleware(NoIndexHeaderMiddleware)
+# What a web server serves: ``app``, with context variables of its own for each request. Code in this process calls ``app``.
+from gateway.fresh_context import FreshContext
+server_app = FreshContext(app)
 
 
 # =============================================================================
@@ -39628,7 +39482,7 @@ if __name__ == "__main__":
         graceful_s = 120
 
     uvicorn.run(
-        app,
+        server_app,
         host=PROXY_HOST,
         port=PROXY_PORT,
         log_level="warning",

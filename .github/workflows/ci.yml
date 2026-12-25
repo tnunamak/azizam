@@ -103,7 +103,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: "26.14.0"
           cache: "npm"
           cache-dependency-path: web/package-lock.json
 
@@ -112,6 +112,47 @@ jobs:
 
       - name: Run check
         run: npm run check
+
+  unit-and-client-tests:
+    # The steps web-unit, compat-node, sweep-report-node, pi-unit and mcp-conformance of scripts/ci-local.
+    name: Web unit and client tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.12.21"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "26.14.0"
+          cache: "npm"
+          cache-dependency-path: |
+            web/package-lock.json
+            tests/compat/node/package-lock.json
+            integrations/pi/package-lock.json
+            tests/conformance/package-lock.json
+      - name: Web unit tests
+        working-directory: web
+        run: |
+          npm ci
+          npx vitest run --sequence.shuffle --sequence.seed "$GITHUB_RUN_ID" --reporter=default
+      - name: Client library tests that run offline
+        if: always()
+        working-directory: tests/compat/node
+        run: |
+          npm ci --no-audit --no-fund
+          node --test probe-gates.test.mjs
+      - name: Browser report tests
+        if: always()
+        run: node --test web/e2e/sweep/report.test.mjs
+      - name: Pi integration tests
+        if: always()
+        env:
+          CASE_RECEIPTS_FILE: ${{ runner.temp }}/cases.jsonl
+        run: mkdir -p "$HOME/.tmp" && scripts/ci/pi-unit "$PWD/scripts/ci/node-case-receipts.mjs"
+      - name: MCP conformance
+        if: always()
+        run: scripts/ci/mcp-conformance "$RUNNER_TEMP/mcp-conformance"
 
   web-e2e:
     name: Production UI journey
@@ -124,9 +165,13 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: "26.14.0"
           cache: "npm"
           cache-dependency-path: web/package-lock.json
+      - name: Install the video tool the test data needs
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
       - name: Install gateway dependencies
         run: |
           uv venv venv

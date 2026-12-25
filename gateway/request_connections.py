@@ -123,6 +123,9 @@ class RequestConnectionsMiddleware:
 
     The OpenAI, Anthropic and gateway twins of ``/v1/`` are listed too: without a
     scope a list route opened one SQLite connection per row it checked.
+
+    Any other request runs outside a scope, also when the web server starts it in the context of a read request on the
+    same connection (CONFIG_HOMES 5.2): that request's remembered answers are not its own.
     """
 
     PREFIXES = ("/me/api/", "/admin/api/", "/v1/", "/openai/v1/", "/anthropic/v1/", "/gateway/v1/")
@@ -138,7 +141,11 @@ class RequestConnectionsMiddleware:
         path = scope.get("path", "")
         if (scope["type"] != "http" or scope.get("method") != "GET" or not path.startswith(self.PREFIXES)
                 or (path.endswith(self.BULK_SUFFIXES) and not path.startswith(self.JSON_PREFIXES))):
-            return await self.app(scope, receive, send)
+            token = _SCOPE.set(None)
+            try:
+                return await self.app(scope, receive, send)
+            finally:
+                _SCOPE.reset(token)
         with request_scope():
             await self.app(scope, receive, send)
 

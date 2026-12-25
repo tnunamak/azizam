@@ -26,8 +26,8 @@ inputs:
     help: Length in seconds. The model can stop early on long prompts.
     type: number
     minimum: 10
-    maximum: 360
-    default: 180
+    maximum: 240
+    default: 120
   seed:
     label: Variation number
     help: Use the same number to repeat a variation with the same settings.

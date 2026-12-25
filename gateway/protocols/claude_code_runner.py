@@ -11,9 +11,10 @@ kind's named refusals (its ``errors`` table).
 
 Conversations and the plan's prompt cache: the binary keeps each conversation as a session in its config home. After a
 turn, the gateway remembers which session holds the whole conversation so far (keyed by connection generation, caller,
-model, system prompt, tools and the exact turns). A later request that repeats that conversation and goes on resumes
-a copy of that session (``--resume <old> --fork-session --session-id <new>``) and sends only the new turns, so the
-binary sends the same prefix as before and the plan's prompt cache is read. New turns that are not only the user's
+model, system prompt, tools and the exact turns). A parked run that ends early is remembered too, up to the last tool
+results it read (``--resume-session-at``). A later request that repeats that conversation and goes on resumes a copy
+of that session (``--resume <old> --fork-session --session-id <new>``) and sends only the new turns, so the binary
+sends the same prefix as before and the plan's prompt cache is read. New turns that are not only the user's
 (another model answered since, or a parked run was lost) go in as a transcript. The old session is never changed, so a
 retry or two requests at once are safe. Any other request starts a new session; earlier turns, when there are any, go
 into its first message as a transcript. The memory is in-process and bounded; after a restart a conversation's next
@@ -118,7 +119,9 @@ def _check_usage_read(spec: Any, *, source: Any) -> None:
                 and type(row["window_minutes"]) is int and 1 <= row["window_minutes"] <= 527040)
 
     fields = {"request", "every_seconds", "at", "used_field", "reset_field", "windows", "model_windows"}
-    if (not isinstance(spec, Mapping) or set(spec) != fields
+    if (not isinstance(spec, Mapping) or set(spec) - {"env"} != fields
+            or not isinstance(spec.get("env", {}), Mapping)
+            or not all(isinstance(item, str) for pair in spec.get("env", {}).items() for item in pair)
             or not isinstance(spec["request"], Mapping) or not words(spec["request"].get("subtype"))
             or type(spec["every_seconds"]) is not int or spec["every_seconds"] < 60
             or not isinstance(spec["at"], list) or not spec["at"] or not words(*spec["at"])
@@ -330,10 +333,10 @@ class _SessionBook:
     so a conversation's transcript stays on disk no longer than the session can be resumed."""
 
     def __init__(self, limit: int = transport_budgets.section("plan_runner")["session_limit"]) -> None:
-        self._entries: OrderedDict[str, tuple[str, float, Path | None]] = OrderedDict()
+        self._entries: OrderedDict[str, tuple[str, float, Path | None, str | None]] = OrderedDict()
         self._limit = limit
 
-    def _forget(self, entry: tuple[str, float, Path | None]) -> None:
+    def _forget(self, entry: tuple[str, float, Path | None, str | None]) -> None:
         if entry[2] is not None:
             _delete_session_file(entry[2], entry[0])
 
@@ -347,7 +350,13 @@ class _SessionBook:
         self._entries.move_to_end(key)
         return entry[0]
 
-    def put(self, key: str, session_id: str, now: float, ttl: float, home: Path | None = None) -> None:
+    def last_message(self, key: str) -> str | None:
+        """The message the conversation ends at, when its session holds more than the conversation."""
+        entry = self._entries.get(key)
+        return entry[3] if entry else None
+
+    def put(self, key: str, session_id: str, now: float, ttl: float, home: Path | None = None,
+            last_message: str | None = None) -> None:
         if ttl <= 0:
             if home is not None:
                 _delete_session_file(home, session_id)
@@ -356,7 +365,7 @@ class _SessionBook:
         previous = self._entries.pop(key, None)
         if previous is not None and previous[0] != session_id:
             self._forget(previous)
-        self._entries[key] = (session_id, now + ttl, home)
+        self._entries[key] = (session_id, now + ttl, home, last_message)
         self._entries.move_to_end(key)
         while len(self._entries) > self._limit:
             self._forget(self._entries.popitem(last=False)[1])
@@ -394,11 +403,13 @@ def _conversation_key(scope: list[Any], turns: list[tuple[str, str]]) -> str:
 
 
 def _transcript_blocks(turns: list[tuple[str, str]], *, resumed: bool) -> list[dict[str, str]]:
-    """Turns the session does not hold, as one text block per turn."""
+    """Turns the session does not hold, as text: one block per turn, so the next transcript shares the blocks before it.
+
+    After a resume it is one block: the plan's cache looks back only 20 blocks for what the session already sent."""
     start = "The conversation went on" if resumed else "The conversation so far"
     ask = "Go on from the last result." if turns[-1][0] == "result" else "Answer the last user turn."
-    return [{"type": "text", "text": f"{start}, oldest turn first. {ask}"},
-            *({"type": "text", "text": f"[{role}]\n{text}"} for role, text in turns)]
+    texts = [f"{start}, oldest turn first. {ask}", *(f"[{role}]\n{text}" for role, text in turns)]
+    return [{"type": "text", "text": text} for text in (["\n\n".join(texts)] if resumed else texts)]
 
 
 # --------------------------------------------------------------------------------------------- one run
@@ -485,6 +496,7 @@ class _Run:
         self._stop_reason = None
         self._step_calls: list[dict[str, Any]] = []  # usage of each API call this step made, from its stream events
         self._current_plan = None
+        self._last_result: str | None = None  # the id of the last tool result the binary added to its session
         self._history_key = None
         self._scope = None
         self._park_time = 0.0
@@ -493,8 +505,8 @@ class _Run:
         self._note_start(None)
 
     def _note_start(self, resume: str | None) -> None:
-        with_tools = any(role == "result" for role, _ in self._payload["turns"])
-        self.started = "resumed" if resume else "rebuilt" if with_tools else "new"
+        went_on = any(role != "user" for role, _ in self._payload["turns"])
+        self.started = "resumed" if resume else "rebuilt" if went_on else "new"
         self.headers["x-plan-turn-start"] = self.started
 
     # -- the executor's interface
@@ -513,6 +525,8 @@ class _Run:
     # -- process lifetime
 
     async def _stop(self) -> None:
+        if self._parked and self._last_result:
+            self._runner._remember_parked(self._current_plan, self._last_result)
         await self._stop_process()
         if not self._released:
             self._released = True
@@ -527,6 +541,7 @@ class _Run:
         if self._expiry_task and self._expiry_task is not asyncio.current_task():
             self._expiry_task.cancel()
         self._parked = False
+        self._runner._parks.pop(id(self), None)  # before any wait: no request may continue a run that is ending
         process = self._process
         if process is not None and process.returncode is None and patience > 0:
             with contextlib.suppress(asyncio.TimeoutError):
@@ -547,7 +562,6 @@ class _Run:
             self._park.fail_all("Tool run ended")
             self._park.close()
             self._park = None
-        self._runner._parks.pop(id(self), None)
         if self._config_file is not None:
             self._config_file.unlink(missing_ok=True)
             self._config_file = None
@@ -704,7 +718,8 @@ class _Run:
             argv = handle.command(*_PRINT_FLAGS, "--include-partial-messages", *lockdown,
                                   "--model", str(self._payload["model"]), *(("--effort", plan.effort) if plan.effort else ()),
                                   "--system-prompt-file", str(self._prompt_file), "--session-id", plan.session_id,
-                                  *(("--resume", plan.resume, "--fork-session") if plan.resume else ()))
+                                  *(("--resume", plan.resume, "--fork-session") if plan.resume else ()),
+                                  *(("--resume-session-at", plan.resume_at) if plan.resume_at else ()))
             message = {"type": "user", "message": {"role": "user", "content": plan.blocks},
                        "parent_tool_use_id": None, "session_id": ""}
             process = await self._spawn(argv, json.dumps(message, ensure_ascii=False).encode("utf-8") + b"\n")
@@ -827,6 +842,8 @@ class _Run:
             elif kind == "assistant" and event.get("parent_tool_use_id") is None:
                 if isinstance(event.get("error"), str) and event["error"]:
                     error_code = event["error"]
+            elif kind == "user" and event.get("parent_tool_use_id") is None:
+                self._last_result = event["uuid"] if isinstance(event.get("uuid"), str) else None
             elif kind == "rate_limit_event":
                 info = event.get("rate_limit_info")
                 # The last event that carries windows wins; one without them (a bare rejection) keeps the earlier reading.
@@ -866,8 +883,10 @@ class _Plan:
     """How one request runs: the session to resume (or none), the new session's id and the first message's blocks."""
 
     def __init__(self, *, scope: list[Any], turns: list[tuple[str, str]], resume: str | None, lookup_key: str,
-                 blocks: list[dict[str, str]], system: str, effort: str | None, ttl: float, home: Path | None) -> None:
+                 blocks: list[dict[str, str]], system: str, effort: str | None, ttl: float, home: Path | None,
+                 resume_at: str | None) -> None:
         self.scope, self.turns, self.resume, self.lookup_key = scope, turns, resume, lookup_key
+        self.resume_at = resume_at  # the last message of the resumed session to keep (none: all of it)
         self.blocks, self.system, self.effort, self.ttl, self.home = blocks, system, effort, ttl, home
         self.session_id = str(uuid.uuid4())
 
@@ -991,11 +1010,12 @@ class ClaudeCodeRunner:
         scope = [credential.connection_id, credential.generation, payload.get("caller") or "", payload["model"],
                  payload["system"], payload.get("affinity"), payload.get("tools") or None]
         keys = _conversation_keys(scope, turns)
-        # The longest part of the conversation that a session holds: another model may have answered since.
+        # The longest part of the conversation that a session holds: another model may have answered since, or a parked
+        # run ended before its results came. At least one turn is new.
         resume, known = None, 0
-        for index in () if fresh else reversed(range(len(turns))):
-            if turns[index][0] == "assistant" and (resume := self._sessions.find(keys[index + 1], time.monotonic())):
-                known = index + 1
+        for count in () if fresh else reversed(range(1, len(turns))):
+            if resume := self._sessions.find(keys[count], time.monotonic()):
+                known = count
                 break
         new = turns[known:]
         if any(role != "user" for role, _ in new):
@@ -1003,12 +1023,19 @@ class ClaudeCodeRunner:
         else:
             blocks = [{"type": "text", "text": text} for _, text in new]
         return _Plan(scope=scope, turns=turns, resume=resume, lookup_key=keys[known], blocks=blocks,
+                     resume_at=self._sessions.last_message(keys[known]) if resume else None,
                      system=str(payload["system"]), effort=payload.get("effort"),
                      ttl=ttl, home=credential.value.home)
 
     def _remember(self, plan: _Plan, reply: str) -> None:
         self._sessions.put(_conversation_key(plan.scope, [*plan.turns, ("assistant", reply)]), plan.session_id,
                            time.monotonic(), plan.ttl, plan.home)
+
+    def _remember_parked(self, plan: _Plan, last_result: str) -> None:
+        """A parked run ends before its results came. The next request resumes its session after the last results it read,
+        so the plan reads only the open step again, and the binary does not call the open calls interrupted."""
+        self._sessions.put(_conversation_key(plan.scope, plan.turns), plan.session_id, time.monotonic(), plan.ttl,
+                           plan.home, last_result)
 
     def _take(self, kind: SubscriptionKind) -> bool:
         limit = int(kind.row["runner"]["max_concurrent"])
@@ -1096,6 +1123,8 @@ class ClaudeCodeRunner:
             matching = [park for park in candidates
                         if set(ids).intersection(park._calls) or park._history_key == history]
             for park in matching:
+                if id(park) not in self._parks:  # it ended, or another request took it, while the one before was ending
+                    continue
                 valid = (park._process is not None and park._process.returncode is None
                          and time.monotonic() - park._park_time < park._park_ttl_ms() / 1000
                          and history == park._history_key)
@@ -1150,15 +1179,16 @@ class ClaudeCodeRunner:
     def usage_facts(self, usage: Mapping[str, Any]) -> dict[str, int]:
         return responses_plan.usage_facts(usage)
 
-    async def _ask(self, kind: SubscriptionKind, credential: "Credential", request: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    async def _ask(self, kind: SubscriptionKind, credential: "Credential", request: Mapping[str, Any], *,
+                   env: Mapping[str, str] | None = None) -> Mapping[str, Any] | None:
         """One control request to the binary and its answer; None when it gave none. No message is sent, so no inference
-        is run and no session is made. The binary is ended after its answer."""
+        is run and no session is made. ``env`` is added to the run's own. The binary is ended after its answer."""
         handle, runner = credential.value, kind.row["runner"]
         request_id = "ask-" + secrets.token_hex(6)
         line = json.dumps({"type": "control_request", "request_id": request_id, "request": dict(request)}) + "\n"
         try:
             process = await asyncio.create_subprocess_exec(
-                *handle.command(*_PRINT_FLAGS, *_LOCKDOWN_FLAGS), cwd=str(handle.workdir), env=dict(handle.env),
+                *handle.command(*_PRINT_FLAGS, *_LOCKDOWN_FLAGS), cwd=str(handle.workdir), env={**handle.env, **(env or {})},
                 stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
                 start_new_session=True, limit=transport_budgets.runner_budget(runner, "line_limit_bytes"))
         except Exception:  # noqa: BLE001 - not installed or not startable
@@ -1196,7 +1226,7 @@ class ClaudeCodeRunner:
     async def read_usage(self, kind: SubscriptionKind, credential: "Credential", *, now: int) -> dict[str, Any] | None:
         """Every limit of the plan as the binary itself reads it now; None when it has no numbers to give."""
         spec = kind.row["runner"]["usage_read"]
-        return _usage_reading(await self._ask(kind, credential, spec["request"]), now=now, spec=spec)
+        return _usage_reading(await self._ask(kind, credential, spec["request"], env=spec.get("env")), now=now, spec=spec)
 
     async def discover_models(self, kind: SubscriptionKind, credential: "Credential", client_context) -> dict[str, list[str]]:
         """The binary's own model list (its initialize answer): model id -> the efforts it takes. No inference is run."""

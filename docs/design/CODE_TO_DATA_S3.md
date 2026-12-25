@@ -501,8 +501,8 @@ report 3, section 5).
 - These stay in `gateway/engine_protocol/audio_graph.py`, the audio route's reviewed edge: the text aliases and their
   precedence (`prompt`, then `input`, then `tags`), the text routing rule (`_place_text`), the `type` taxonomy and its
   `music` default, the `native` response format rule, and the 30 s default duration.
-- The 30 s default stays a frontend narrowing in `effective_manifest`: it applies only on the audio route, only when
-  neither the deployment nor the manifest declares a default. The schema has no aliases and no route defaults. The
+- The 30 s default stays a frontend rule in `effective_manifest`: it applies only on the audio route, only when
+  neither an owner's row nor the manifest declares a default. The schema has no aliases and no route defaults. The
   generic compile path and the S6 route never apply them. A test runs a workflow that declares `duration` with no
   default through the generic compile path and proves that `duration` stays unset (and is refused if required).
 - The audio route's seed draw leaves `audio_graph.py` for the D6 generator. The audio manifests declare it.

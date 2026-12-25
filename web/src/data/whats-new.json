@@ -2,6 +2,16 @@
   "entries": [
     {
       "date": "2026-12-24",
+      "title": "Let an agent set up a new app, and nothing more",
+      "detail": "The owner can now make a management key that only sets up new apps: choose Set up new apps under Management keys on the Account page. An agent with that key makes an app, its access plan and its key, without anyone clicking. It can’t see your Library, chats, people or settings, or change anything it didn’t make. Revoke the key at any time: the apps it made keep working."
+    },
+    {
+      "date": "2026-12-24",
+      "title": "Phone photos stay the right way up, and a chat stops sooner when something is broken",
+      "detail": "A photo taken on a phone no longer lies on its side when you edit it, make a video from it or open it in your Library. Where and when it was taken is still removed. Photos you added before stay as they are, so add one again if it lies on its side. Azizam can now also stop Open WebUI from trying again and again in one answer when a picture or video can’t be made. This needs a setting in Open WebUI that is off at first: the person who runs it finds it in the Open WebUI recipe of the documentation. A new message from you always tries again."
+    },
+    {
+      "date": "2026-12-24",
       "title": "Clearer words while a video is made in chat",
       "detail": "When you ask a chat app to turn a photo into a video, the assistant is now asked to say that it is being made before you have to wait. If making the video goes wrong, it is asked to stop soon, tell you, and not swap your photo for a written description."
     },

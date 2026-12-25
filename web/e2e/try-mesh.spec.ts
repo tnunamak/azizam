@@ -1,5 +1,6 @@
 import { mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
+import AxeBuilder from "@axe-core/playwright";
 import { type Page } from "@playwright/test";
 import { expect, test } from "./fixtures/isolation";
 import { fulfilBytes, fulfilJson } from "./fixtures/intercept";
@@ -304,6 +305,78 @@ for (const { name, size } of viewports) {
     ).toBeVisible();
     await expect(page.locator("model-viewer")).toHaveCount(0);
     await page.screenshot({ path: path.join(SHOTS, `${name}-error.png`) });
+  });
+
+  test(`${name}: a 3D workflow with settings of its own gets its own form, by keyboard too`, async ({
+    page,
+  }) => {
+    mkdirSync(SHOTS, { recursive: true });
+    await page.setViewportSize(size);
+    const [first] = meshCatalog.workflows;
+    const clay = {
+      ...first,
+      id: "mesh.generate.clay-oven",
+      title: "Clay oven",
+      inputs: [
+        first.inputs[0],
+        {
+          name: "glaze",
+          type: "string",
+          enum: ["matte", "gloss"],
+          default: "gloss",
+          accepted: true,
+          help: "How the surface looks.",
+        },
+        { name: "kiln_minutes", type: "integer", minimum: 5, maximum: 60, accepted: true },
+      ],
+    };
+    await routeCatalog(page, { ...meshCatalog, workflows: [first, clay] } as typeof meshCatalog);
+    let sentBody = "";
+    await page.route("**/v1/3d/generations/glb", async (route) => {
+      sentBody = route.request().postData() ?? "";
+      await fulfilBytes(route, {
+        status: 202,
+        contentType: "application/json",
+        headers: { location: "/gateway/v1/media/jobs/mj_clay", "preference-applied": "respond-async" },
+        body: JSON.stringify({ object: "media.job", id: "mj_clay", status: "running" }),
+      });
+    });
+    await page.route("**/gateway/v1/media/jobs/mj_clay", (route) =>
+      fulfilBytes(route, {
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ object: "media.job", id: "mj_clay", status: "running" }),
+      }),
+    );
+
+    await page.goto("/try/?workflow=mesh.generate.clay-oven");
+    await openMeshMode(page);
+    await expect(page.getByLabel("Glaze")).toHaveValue("gloss");
+    await expect(page.getByLabel("Detail")).toHaveCount(0);
+    await page.getByLabel("Glaze").focus();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Tab");
+    await expect(page.getByLabel("Kiln minutes")).toBeFocused();
+    await page.keyboard.type("90");
+    expect(
+      (await new AxeBuilder({ page }).analyze()).violations
+        .filter((violation) => ["serious", "critical"].includes(violation.impact ?? ""))
+        .map((violation) => violation.id),
+    ).toEqual([]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.screenshot({ path: path.join(SHOTS, `${name}-own-settings.png`) });
+
+    await page.locator('input[type="file"]').setInputFiles(PICTURE);
+    await page.getByRole("button", { name: "Make 3D model" }).click();
+    await expect(page.getByText("Enter a whole number from 5 to 60, or leave it empty.")).toBeVisible();
+    expect(sentBody).toBe("");
+    await page.getByLabel("Kiln minutes").fill("20");
+    await page.getByRole("button", { name: "Make 3D model" }).click();
+    await expect(page.getByRole("button", { name: "Stop waiting" })).toBeVisible();
+    // The page shows that it waits before it sends: a key comes first.
+    for (const part of ['name="glaze"', 'name="kiln_minutes"', "mesh.generate.clay-oven"])
+      await expect.poll(() => sentBody).toContain(part);
   });
 }
 

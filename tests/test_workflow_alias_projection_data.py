@@ -50,7 +50,6 @@ def _document(relations):
             "config_mapping": "mapping",
         },
         "legacy_alias_tables": {},
-        "limit_key_aliases": {},
         "legacy_audio_result_keys": ["payload"],
         "alias_operation_intents": relations,
     }
@@ -69,7 +68,7 @@ def test_match_target_uses_declared_prefix_not_intent_family(monkeypatch):
     _install(monkeypatch, {
         "spectrograms": [{"intent": "spectral.compose", "target_prefix": "archive-"}],
     })
-    assert match_alias_target("archive-draft-edit", "spectral.compose", ["draft"]) == "draft"
+    assert match_alias_target("archive-draft", "spectral.compose", ["draft"]) == "draft"
     assert match_alias_target("spectral-draft", "spectral.compose", ["draft"]) is None
     assert match_alias_target("draft", "unrelated.compose", ["draft"]) == "draft"
     assert match_alias_target("archive-draft", "unrelated.compose", ["draft"]) is None
@@ -132,7 +131,7 @@ def test_every_shipped_relation_preserves_legacy_matches(monkeypatch, operation,
         ("unknown", "missing"),
     )}
     assert aliases_by_workflow([record], aliases) == {
-        record.id: ["raw", "prefixed", "suffix", "both"],
+        record.id: ["raw", "prefixed"],   # the ending of a name selects nothing
     }
     assert match_alias_target(prefix + "sample", intent, [prefix + "sample", "sample"]) == prefix + "sample"
 

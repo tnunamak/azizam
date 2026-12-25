@@ -149,6 +149,10 @@ async def execute_route_attempt(service, connection_id, protocol_id, slug, *, su
                     receipt.metadata["observed_model"] = observed
             if reply.usage:
                 receipt.usage = protocol.usage_facts(reply.usage)
+            # A protocol that keeps the conversation itself says whether it went on or was read again.
+            started = getattr(upstream, "started", None)
+            if started:
+                receipt.metadata["plan_turn_start"] = started
 
         if body.get("stream"):
             async def stream():

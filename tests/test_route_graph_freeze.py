@@ -241,7 +241,9 @@ def test_the_openapi_document_is_unchanged(monkeypatch) -> None:
         # Before, 89d4e584df997be53505d464ceb72e0dc3b5a116373281c7717d107a99be84ef.
         # Re-captured 2026-12-23: the six operations of /admin/api/engine-modes are new; nothing else moved.
         # Before, 313fe15415bb7094185957f5956ef064aa57a386b9e76cb5a2b8dbf0cb9d7fda.
-        assert route_graph.openapi_digest(proxy.app) == "21d1c04911516c53216a4ad9fabedb89f52315226d3451a4df3b886113dc9e21"
+        # Re-captured 2026-12-24: the YuE2 song's duration is 120 seconds by default and 240 at most, as the audio routes
+        # already had it (180 and 360 before); nothing else moved. Before, 21d1c04911516c53216a4ad9fabedb89f52315226d3451a4df3b886113dc9e21.
+        assert route_graph.openapi_digest(proxy.app) == "0456c0958d1b6a4b1631b15af3668aa59b0cfc02e782109a247f976a6cf6aa56"
     # Re-captured 2026-12-11: the frozen digest moved from a8de91f3... to 1c0ca46d... in commit 37c671b1f, which changed the
     # Ideogram 4.6 width and height help text that this document publishes. The reduced-set assertion above is unchanged.
     # Re-captured 2026-12-11: the frozen digest moved from 1c0ca46d... to 73202a89... in commit 491cbcb82, which makes the
@@ -258,5 +260,6 @@ def test_the_openapi_document_is_unchanged(monkeypatch) -> None:
     # Re-captured 2026-12-22: 6f22e2a4... to 17c3c2b8... for the same two request history operations, then to cfd3fd29...
     # for the 58 /me/api operations above, then to 0085f285... for the three signed-names operations.
     # Re-captured 2026-12-23: 0085f285... to ab3d907a... for GET /admin/api/activity/backup-models.
+    # Re-captured 2026-12-24: 70b875da... to ddc91740... for the YuE2 song's duration, 120 seconds by default and 240 at most.
     proxy.app.openapi_schema = None
     assert route_graph.openapi_digest(proxy.app) == _frozen()["openapi_sha256"]

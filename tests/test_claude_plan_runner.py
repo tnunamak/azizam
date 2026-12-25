@@ -486,7 +486,9 @@ def test_turns_another_model_answered_are_added_to_the_session_as_a_transcript(e
     assert run(dispatch(env, {"model": MODEL, "messages": messages})).status_code == 200
     one, two = runs(env)
     assert two["argv"][two["argv"].index("--resume") + 1] == one["argv"][one["argv"].index("--session-id") + 1]
-    assert [part["text"] for part in two["stdin"][0]["message"]["content"]][1:] == [
+    # One block, however many turns: the plan's cache looks back only 20 blocks for what the session already sent.
+    (part,) = two["stdin"][0]["message"]["content"]
+    assert part["text"].split("\n\n")[1:] == [
         "[user]\nasked elsewhere", "[assistant]\nanswered elsewhere", "[user]\nagain"]
 
 
@@ -1029,6 +1031,18 @@ def test_a_plan_that_gives_no_numbers_keeps_the_last_ones_and_says_so(env):
     assert (first["usage_read"], view["usage_read"]) == ("reading", "read")
 
 
+def test_only_the_question_for_the_numbers_may_use_the_network_beyond_the_run(env):
+    connect(env)
+    env.scenario(rate_limits=limits(five_hour=(41, in_an_hour())))
+    look(env)
+    run(dispatch(env, {"model": MODEL, "messages": [{"role": "user", "content": "hi"}]}))
+    switch = "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"
+    question = [c["env"] for c in calls(env) if '"get_usage"' in json.dumps(c.get("stdin", []))]
+    others = [c["env"] for c in calls(env) if '"get_usage"' not in json.dumps(c.get("stdin", []))]
+    assert question and all(not e[switch] and e["DISABLE_TELEMETRY"] == e["DISABLE_ERROR_REPORTING"] == "1" for e in question)
+    assert others and all(e[switch] == "1" for e in others)
+
+
 def test_an_old_sign_in_s_silence_is_not_said_of_a_new_one(env):
     connect(env)
     env.scenario(rate_limits=None)
@@ -1155,7 +1169,7 @@ def test_after_the_sign_in_ended_an_app_hears_why_and_the_plan_is_not_tried_agai
     assert len(runs(env)) == tried
 
 
-@pytest.mark.parametrize("change", [{"every_seconds": 5}, {"at": []}, {"windows": [{"key": "five_hour"}]}, {"model_windows": {}}, {"surprise": 1}, {"request": {}}])
+@pytest.mark.parametrize("change", [{"every_seconds": 5}, {"at": []}, {"windows": [{"key": "five_hour"}]}, {"model_windows": {}}, {"surprise": 1}, {"request": {}}, {"env": {"A": 1}}, {"env": []}])
 def test_a_wrong_usage_read_row_is_refused_at_load(change):
     runner = {**KIND.row["runner"], "usage_read": {**KIND.row["runner"]["usage_read"], **change}}
     with pytest.raises(ValueError, match="usage_read"):

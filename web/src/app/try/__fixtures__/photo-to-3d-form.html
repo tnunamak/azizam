@@ -1,0 +1,62 @@
+<p class="text-muted-foreground text-sm">Send one picture. Get a 3D model you can turn around and download.</p>
+<div role="group" aria-labelledby="mesh-picture-label" class="space-y-2">
+<span id="mesh-picture-label" class="text-sm font-medium">Picture</span>
+<div class="space-y-3">
+<div class="space-y-2">
+<div class="flex flex-wrap gap-2">
+<button data-slot="button" data-variant="outline" data-size="sm" class="inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-control text-meta whitespace-nowrap transition-colors duration-(--motion-fast) ease-standard max-sm:min-h-11 max-sm:min-w-11 disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive [&amp;_svg]:pointer-events-none [&amp;_svg]:shrink-0 [&amp;_svg:not([class*='size-'])]:size-4 border border-input bg-card text-foreground hover:bg-muted h-8 gap-1.5 px-3 font-medium has-[>svg]:px-2.5 max-sm:h-11" id="mesh-picture" type="button">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-upload" aria-hidden="true">
+<path d="M12 3v12">
+</path>
+<path d="m17 8-5-5-5 5">
+</path>
+<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4">
+</path>
+</svg>Choose a file</button>
+<button data-slot="button" data-variant="outline" data-size="sm" class="inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-control text-meta whitespace-nowrap transition-colors duration-(--motion-fast) ease-standard max-sm:min-h-11 max-sm:min-w-11 disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive [&amp;_svg]:pointer-events-none [&amp;_svg]:shrink-0 [&amp;_svg:not([class*='size-'])]:size-4 border border-input bg-card text-foreground hover:bg-muted h-8 gap-1.5 px-3 font-medium has-[>svg]:px-2.5 max-sm:h-11" type="button">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-library" aria-hidden="true">
+<path d="m16 6 4 14">
+</path>
+<path d="M12 6v14">
+</path>
+<path d="M8 8v12">
+</path>
+<path d="M4 4v16">
+</path>
+</svg>Choose from Library</button>
+</div>
+<p class="text-muted-foreground text-xs">PNG, JPEG or WebP.</p>
+</div>
+<input accept="image/png,image/jpeg,image/webp" class="sr-only" tabindex="-1" aria-hidden="true" data-media-file-input="" type="file">
+</div>
+</div>
+<label class="block space-y-2">
+<span class="text-sm font-medium">Detail</span>
+<select class="border-input bg-card rounded-control min-h-11 w-full border px-3 text-base">
+<option value="512">512</option>
+<option value="1024">1024</option>
+<option value="1536">1536</option>
+</select>
+<span class="text-muted-foreground block text-xs">Higher detail is slower.</span>
+</label>
+<details class="border-t pt-3">
+<summary class="min-h-11 cursor-pointer py-3 text-sm font-medium">More options</summary>
+<div class="grid gap-3 pb-3">
+<label class="block space-y-2">
+<span class="text-sm font-medium">Variation number</span>
+<input data-slot="input" data-size="md" class="border-input bg-card file:text-foreground placeholder:text-muted-foreground w-full min-w-0 rounded-control border px-3 py-1 transition-colors file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-meta file:font-medium disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 max-sm:h-11 sm:h-10 text-body focus-visible:border-ring aria-invalid:border-destructive" inputmode="numeric" placeholder="Leave empty to let the service choose" value="">
+<span class="text-muted-foreground block text-xs">Reuse this number and the same picture for a similar model.</span>
+</label>
+<label class="block space-y-2">
+<span class="text-sm font-medium">Background removal</span>
+<select class="border-input bg-card rounded-control min-h-11 w-full border px-3 text-base">
+<option value="">Let the service choose</option>
+<option value="threshold">threshold</option>
+<option value="birefnet">birefnet</option>
+</select>
+</label>
+</div>
+</details>
+<div class="flex flex-wrap items-center gap-3">
+<button data-slot="button" data-variant="default" data-size="md" class="inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-control text-meta whitespace-nowrap transition-colors duration-(--motion-fast) ease-standard max-sm:min-h-11 max-sm:min-w-11 disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive [&amp;_svg]:pointer-events-none [&amp;_svg]:shrink-0 [&amp;_svg:not([class*='size-'])]:size-4 bg-primary text-primary-foreground hover:bg-primary/90 h-10 px-4 font-medium text-body! has-[>svg]:px-3.5 max-sm:h-auto max-sm:max-w-full max-sm:whitespace-normal min-h-11" type="submit">Make 3D model</button>
+</div>

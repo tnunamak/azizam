@@ -56,6 +56,7 @@ from gateway.engine_protocol.types import (
     Pending, Reply, ResultBundle, ResultContext, StreamReply,
 )
 from gateway.manifests import TEXT_TOO_LONG, bind_backend_request, validate_inputs
+from gateway.media_job_intents import MODALITY_BY_INTENT
 from gateway import binding_registry, engine_egress, output_selectors
 from gateway.service_registry import join_base_path
 
@@ -599,10 +600,15 @@ class NodeGraphAdapter:
         async with self.open(conn) as opened:
             yield opened
 
-    def poll_for(self, op: str) -> Any:
-        """The poll cadence the description declares for run operation ``op`` (a ``description.Poll``)."""
-        declared = self._operations.get(op)
-        poll = getattr(declared, "poll", None)
+    def poll_for(self, op: str, outputs: Mapping[str, Any] | None = None) -> Any:
+        """The poll cadence the description declares for run operation ``op`` (a ``description.Poll``). An intent it does not
+        list polls as the first listed run operation that makes the same medium as the workflow's ``outputs``, so a workflow
+        of a new kind needs no row of its own."""
+        poll = getattr(self._operations.get(op), "poll", None)
+        if poll is None:
+            media = {str(spec.get("media_type") or "").split("/", 1)[0] for spec in (outputs or {}).values()}
+            poll = next((declared.poll for name, declared in self._operations.items()
+                         if declared.poll is not None and MODALITY_BY_INTENT.get(name) in media), None)
         if poll is None:
             raise UnknownOperation(f"The protocol description declares no poll cadence for '{op}'.")
         return poll
@@ -923,13 +929,13 @@ class NodeGraphAdapter:
 
     async def fetch_selected(self, conn: Connection, status: JobStatus, block: Mapping[str, Any], outputs: Mapping[str, Any], *,
                              limits: Any, headers: Any = UNSET,
-                             session: GraphSession | None = None, names: list[str] | None = None) -> dict[str, list[bytes]]:
+                             session: GraphSession | None = None, entries: list[Mapping[str, Any]] | None = None) -> dict[str, list[bytes]]:
         """The bytes of each named result of a finished prompt, for a route that delivers files itself.
 
         ``status`` is the ``succeeded`` status that ``poll`` returned: the history entry it read is collected by the
         binding's selectors (``collect``), so no second look at the engine is made. The reads go through
         ``output_selectors.FETCH_GATE`` and are bounded while they are read: the number of files, the bytes of one file and
-        the total are the deployment's ``limits`` (D6). A file that cannot be read is left out. ``names``, when given, receives the engine's file name of each file kept, in order. A result of kind ``json`` is refused: a route that takes bytes has no place for a value.
+        the total are the deployment's ``limits`` (D6). A file that cannot be read is left out. ``entries``, when given, receives the engine's history entry of each file kept, in order. A result of kind ``json`` is refused: a route that takes bytes has no place for a value.
         Raises ``SelectionRefused`` (a result that is missing, ambiguous, malformed or over a limit, or a fetch that waited too long).
         """
         record = status.record
@@ -952,8 +958,8 @@ class NodeGraphAdapter:
                         if data:
                             total += len(data)
                             chosen[name].append(data)
-                            if names is not None:
-                                names.append(str(file.get("filename") or ""))
+                            if entries is not None:
+                                entries.append(dict(file))
         except output_selectors.FetchRefused as refusal:
             raise SelectionRefused(refusal.code, str(refusal)) from refusal
         return chosen

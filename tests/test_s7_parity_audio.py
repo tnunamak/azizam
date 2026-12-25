@@ -479,8 +479,7 @@ def test_audio_27_normalize_peak_db_rewrites_the_bytes_before_delivery(tmp_path)
     with GatewayRig("audio-27", tmp_path) as rig:
         _ok(rig)
         seen: list[Any] = []
-        real_table = proxy._audio_workflow_table()
-        cfg = {name: {**(entry or {}), "normalize_peak_db": -1.0} for name, entry in real_table.items()}
+        cfg = {"sa3-small-sfx": {"file": "workflows/audio/sa3-small-sfx.json", "normalize_peak_db": -1.0}}
         rig.set(proxy, "_audio_workflow_table", lambda: cfg)
         rig.set(proxy, "_peak_normalize_audio", lambda data, *a: seen.append(True) or data)
         r = asyncio.run(rig.call("POST", SYNC, label="generate", json_body=BODY))
@@ -1583,7 +1582,7 @@ def test_s7_audio_without_a_key_each_submit_is_its_own_job(tmp_path):
 
 
 def test_s7_audio_normalize_peak_db_preserves_output_samples(tmp_path):
-    """6.5: a workflow with normalize_peak_db delivers the engine's samples scaled to the target peak. Every delivered
+    """6.5: a workflow whose audio output declares peak_db delivers the engine's samples scaled to the target peak. Every delivered
     sample is the engine's sample times one gain (to the nearest LSB), the peak sits at the target, the frame count and
     rate hold, and the stored Library WAV holds the same samples."""
     import io
@@ -1607,9 +1606,6 @@ def test_s7_audio_normalize_peak_db_preserves_output_samples(tmp_path):
     with GatewayRig("s7-audio-normalize", tmp_path) as rig:
         base._comfy(rig, comfy_exchanges(history=history_done("audio", "tone_00001_.wav", node="8"),
                                          views=[(loud.getvalue(), "audio/wav")]))
-        real_table = proxy._audio_workflow_table()
-        cfg = {name: {**(entry or {}), "normalize_peak_db": -1.0} for name, entry in real_table.items()}
-        rig.set(proxy, "_audio_workflow_table", lambda: cfg)
         r = asyncio.run(rig.call("POST", SYNC, label="generate", json_body=BODY))
         assert r.status_code == 200
         with wave.open(io.BytesIO(r.content), "rb") as out:

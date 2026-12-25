@@ -29,6 +29,7 @@ Where a container cannot hold a key, the fallback is described per function.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -52,12 +53,15 @@ __all__ = [
     "METADATA_REFUSED",
     "METADATA_NOTES",
     "strip_metadata",
+    "media_shape",
     "embed_png_text",
     "copy_png_text",
     "png_text_chunks",
     "exif_bytes",
     "embed_media_tags",
     "embed_image_metadata",
+    "is_turned",
+    "seen_size",
     "read_media_tags",
 ]
 
@@ -236,6 +240,34 @@ def _suffix(suffix_or_mime: str) -> str:
     return key if key.startswith(".") else "." + key
 
 
+# ----------------------------------------------------------------- rotation
+#
+# A phone stores the picture as its sensor saw it and says in EXIF how to turn it. That one value is part of how the
+# picture looks, like a colour profile: without it an upright photo lies on its side. So the strip keeps it, rewritten
+# as the only entry of a new block, and drops everything else the camera wrote (place, time, device, maker notes).
+
+# Changes when the strip gives other bytes for the same file, so a browser does not keep the copy it has.
+STRIP_REVISION = "rotation-kept"
+_EXIF_HEADER = b"Exif\x00\x00"
+_ORIENTATION_TAG = 0x0112
+
+
+def _rotation_block(exif: bytes) -> bytes | None:
+    """A new EXIF block (TIFF bytes) that holds only the rotation of ``exif``, or None when the picture needs no turn."""
+    from PIL import Image
+
+    try:
+        read = Image.Exif()
+        read.load(exif)
+        turn = read.get(_ORIENTATION_TAG)
+    except Exception:  # noqa: BLE001 - an unreadable block says nothing about the rotation, and is dropped like the rest
+        return None
+    if not isinstance(turn, int) or not 2 <= turn <= 8:
+        return None
+    # Big-endian TIFF: one directory of one entry (a 16-bit value), and no next directory.
+    return b"MM\x00\x2a" + struct.pack(">IHHHIHHI", 8, 1, _ORIENTATION_TAG, 3, 1, turn, 0, 0)
+
+
 # --------------------------------------------------------------------- PNG
 
 _PNG_SIG = b"\x89PNG\r\n\x1a\n"
@@ -266,9 +298,11 @@ def _strip_png(content: bytes) -> bytes:
     structural = {b"IHDR", b"PLTE", b"IDAT", b"IEND", b"tRNS", b"cHRM", b"gAMA",
                   b"iCCP", b"sBIT", b"sRGB", b"bKGD", b"hIST", b"pHYs", b"sPLT",
                   b"acTL", b"fcTL", b"fdAT", b"cICP", b"mDCV", b"cLLI"}
-    for ctype, _data, raw in _png_chunks(content):
+    for ctype, data, raw in _png_chunks(content):
         if ctype in structural:
             out.append(raw)
+        elif ctype == b"eXIf" and (rotation := _rotation_block(data)) is not None:
+            out.append(_png_chunk(b"eXIf", rotation))
         if ctype == b"IEND":
             return b"".join(out)
     raise MediaMetadataError("PNG missing IEND")
@@ -393,7 +427,7 @@ def _jpeg_kept_payload(marker: int, payload: bytes) -> bytes | None:
     """The payload to keep for a segment, or None to drop it.
 
     APP segments are kept only for their fixed rendering fields: the JFIF header
-    without its thumbnail, an ICC profile, and the fixed-length Adobe transform.
+    without its thumbnail, the rotation, an ICC profile, and the fixed-length Adobe transform.
     """
     if marker == 0xFE:
         return None
@@ -401,6 +435,9 @@ def _jpeg_kept_payload(marker: int, payload: bytes) -> bytes | None:
         return payload
     if marker == 0xE0 and payload.startswith(b"JFIF\x00") and len(payload) >= 14:
         return payload[:12] + b"\x00\x00"  # no thumbnail: it is an image of its own
+    if marker == 0xE1 and payload.startswith(_EXIF_HEADER):
+        rotation = _rotation_block(payload)
+        return None if rotation is None else _EXIF_HEADER + rotation
     if marker == 0xE2 and payload.startswith(b"ICC_PROFILE\x00"):
         return payload
     if marker == 0xEE and payload.startswith(b"Adobe"):
@@ -411,7 +448,7 @@ def _jpeg_kept_payload(marker: int, payload: bytes) -> bytes | None:
     return None
 
 
-def _strip_jpeg(content: bytes) -> bytes:
+def _strip_jpeg(content: bytes, *, keep_rotation: bool = True) -> bytes:
     if content[:2] != b"\xff\xd8":
         raise MediaMetadataError("invalid JPEG")
     n = len(content)
@@ -439,7 +476,7 @@ def _strip_jpeg(content: bytes) -> bytes:
         end = pos + seglen
         if seglen < 2 or end > n:
             raise MediaMetadataError("truncated JPEG segment")
-        kept = _jpeg_kept_payload(marker, content[pos + 2:end])
+        kept = None if marker == 0xE1 and not keep_rotation else _jpeg_kept_payload(marker, content[pos + 2:end])
         if kept is not None:
             out += bytes([0xFF, marker]) + struct.pack(">H", len(kept) + 2) + kept
         pos = end
@@ -458,7 +495,7 @@ def _strip_jpeg(content: bytes) -> bytes:
 
 # -------------------------------------------------------------------- WebP
 
-def _strip_webp(content: bytes) -> bytes:
+def _strip_webp(content: bytes, *, keep_rotation: bool = True) -> bytes:
     if len(content) < 12 or content[:4] != b"RIFF" or content[8:12] != b"WEBP":
         raise MediaMetadataError("invalid WebP")
     riff_size = struct.unpack("<I", content[4:8])[0]
@@ -467,6 +504,7 @@ def _strip_webp(content: bytes) -> bytes:
         raise MediaMetadataError("truncated WebP")
     pos = 12
     chunks: list[bytes] = []
+    rotation: bytes | None = None
     while pos < end:
         if pos + 8 > end:
             raise MediaMetadataError("truncated WebP header")
@@ -479,11 +517,17 @@ def _strip_webp(content: bytes) -> bytes:
         if size & 1:
             raw += b"\x00"
         pos += total
+        if fourcc == b"EXIF" and keep_rotation:
+            rotation = _rotation_block(raw[8:8 + size])
         if fourcc not in {b"VP8 ", b"VP8L", b"VP8X", b"ALPH", b"ANIM", b"ANMF", b"ICCP"}:
             continue
         if fourcc == b"VP8X" and size >= 10:
             raw = raw[:8] + bytes([raw[8] & ~0x0C & 0xFF]) + raw[9:]
         chunks.append(raw)
+    # EXIF needs the extended header, which a WebP with an EXIF chunk has.
+    if rotation is not None and chunks and chunks[0][:4] == b"VP8X" and len(chunks[0]) >= 18:
+        chunks[0] = chunks[0][:8] + bytes([chunks[0][8] | 0x08]) + chunks[0][9:]
+        chunks.append(b"EXIF" + struct.pack("<I", len(rotation)) + rotation)
     body = b"WEBP" + b"".join(chunks)
     return b"RIFF" + struct.pack("<I", len(body)) + body
 
@@ -952,13 +996,53 @@ def strip_metadata(content: bytes, suffix_or_mime: str, *, workdir: Path | None 
         # The bitrate hint box would carry the source's figures through a filtered
         # copy, so a second strip would change it: leave it out to keep strip idempotent.
         options += ["-write_btrt", "0"]
-    return _ffmpeg_rewrite(content, suffix_or_mime, workdir, options)
+    clean = _ffmpeg_rewrite(content, suffix_or_mime, workdir, options)
+    if muxer in ("mp4", "mov") and any(stream["codec_type"] == "audio" for stream in streams):
+        # The sound's header names the source's nominal bitrate, and the copy names the measured one in its place where that
+        # is higher. A second copy reads only what the first one wrote, so from there on nothing changes any more.
+        clean = _ffmpeg_rewrite(clean, suffix_or_mime, workdir, options)
+    return clean
+
+
+def media_shape(content: bytes) -> tuple:
+    """What must not change when only the metadata goes: a picture's size and the pixels of each frame, or each stream with
+    its size and number of packets (its length). Reads the whole file, so a file that is cut short or does not open raises."""
+    family = sniff_metadata_type(content)
+    if family in {"png", "jpeg", "webp", "gif"}:
+        from io import BytesIO
+        from PIL import Image, ImageSequence
+        try:
+            # A decoder can be content with a file whose end is missing, and which one is depends on its version.
+            with Image.open(BytesIO(content)) as image:
+                image.verify()
+            with Image.open(BytesIO(content)) as image:
+                frames = tuple((frame.mode, hashlib.sha256(frame.tobytes()).hexdigest()) for frame in ImageSequence.Iterator(image))
+                return family, image.size, frames
+        except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as exc:
+            raise MediaMetadataError("the picture does not open") from exc
+    if family is None or family == "glb" or family in _UNHANDLED_FAMILIES:
+        raise MediaMetadataError("this kind of media cannot be measured")
+    if shutil.which("ffprobe") is None:
+        raise MediaMetadataError("ffprobe not found")
+    with _media_buffers(content) as (src, _dst):
+        probe = _run(["ffprobe", "-v", "error", "-count_packets", "-show_entries",
+                      "stream=codec_type,codec_name,width,height,nb_read_packets", "-of", "json",
+                      f"/proc/self/fd/{src.fileno()}"], pass_fds=(src.fileno(),))
+    try:
+        streams = json.loads(probe.stdout)["streams"] if probe.returncode == 0 else []
+        shape = tuple((stream["codec_type"], stream["codec_name"], stream.get("width"), stream.get("height"),
+                       int(stream["nb_read_packets"])) for stream in streams)
+    except (ValueError, KeyError, TypeError) as exc:
+        raise MediaMetadataError("the recording cannot be measured") from exc
+    if not shape:
+        raise MediaMetadataError("the recording does not open")
+    return family, shape
 
 
 # -------------------------------------------------------------------- EXIF
 
-def exif_bytes(entries: Mapping[str, str]) -> bytes:
-    """Build an EXIF blob for Pillow ``exif=`` using ComfyUI's convention.
+def exif_bytes(entries: Mapping[str, str], *, rotation: int | None = None) -> bytes:
+    """Build an EXIF blob for Pillow ``exif=`` using ComfyUI's convention, with the picture's own ``rotation`` if it has one.
 
     ``workflow`` -> Make (0x010F) as ``workflow:<json>``; ``prompt`` -> Model
     (0x0110) as ``prompt:<json>``; every other key ``k`` -> ImageDescription
@@ -977,7 +1061,29 @@ def exif_bytes(entries: Mapping[str, str]) -> bytes:
             other.append(f"{key}:{value}")
     if other:
         exif[0x010E] = "\n".join(other)
+    if rotation is not None:
+        exif[_ORIENTATION_TAG] = rotation
     return exif.tobytes()
+
+
+def _rotation_of(image) -> int | None:
+    turn = image.getexif().get(_ORIENTATION_TAG)
+    return turn if isinstance(turn, int) and 2 <= turn <= 8 else None
+
+
+def is_turned(image) -> bool:
+    """Whether an open Pillow picture says it must be turned or mirrored before it is shown."""
+    return _rotation_of(image) is not None
+
+
+def seen_size(content: bytes) -> tuple[int, int]:
+    """Width and height of a picture as a person sees it: a phone stores an upright photo lying down, with its rotation."""
+    from io import BytesIO
+    from PIL import Image
+
+    with Image.open(BytesIO(content)) as image:   # reads the header only
+        width, height = image.size
+        return (height, width) if (_rotation_of(image) or 0) >= 5 else (width, height)
 
 
 def embed_image_metadata(content: bytes, suffix_or_mime: str,
@@ -988,16 +1094,23 @@ def embed_image_metadata(content: bytes, suffix_or_mime: str,
         return content
     if kind == "png":
         return embed_png_text(content, entries)
-    blob = exif_bytes(entries)
+    if kind not in ("jpeg", "webp"):
+        return content
+    from io import BytesIO
+    from PIL import Image
+
+    # The picture's rotation goes into the one new block: a second EXIF block would hide one of the two from a reader.
+    with Image.open(BytesIO(content)) as image:
+        blob = exif_bytes(entries, rotation=_rotation_of(image))
     if kind == "jpeg":
-        clean = _strip_jpeg(content)
+        clean = _strip_jpeg(content, keep_rotation=False)
         if not clean.startswith(b"\xff\xd8"):
             raise MediaMetadataError("invalid JPEG")
         if len(blob) + 2 > 65535:
             raise MediaMetadataError("JPEG metadata exceeds segment limit")
         return clean[:2] + b"\xff\xe1" + struct.pack(">H", len(blob) + 2) + blob + clean[2:]
     if kind == "webp":
-        clean = _strip_webp(content)
+        clean = _strip_webp(content, keep_rotation=False)
         if len(clean) < 12 or clean[:4] != b"RIFF" or clean[8:12] != b"WEBP":
             raise MediaMetadataError("invalid WebP")
         chunks = clean[12:]
@@ -1006,8 +1119,6 @@ def embed_image_metadata(content: bytes, suffix_or_mime: str,
         else:
             # A basic VP8/VP8L file needs the extended header to advertise EXIF.
             # Pillow only reads dimensions; it never saves/re-encodes pixels.
-            from io import BytesIO
-            from PIL import Image
             with Image.open(BytesIO(clean)) as image:
                 width, height = image.size
                 alpha = "A" in image.getbands()

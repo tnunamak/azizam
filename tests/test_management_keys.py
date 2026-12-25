@@ -12,7 +12,7 @@ import uuid
 from pathlib import Path
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 
 from gateway import accounts, admin_store, user_runtime
@@ -146,15 +146,16 @@ def test_an_ended_key_does_nothing(db):
 def test_disabling_a_person_ends_their_keys_and_a_key_left_live_is_still_refused(db):
     member = _person(db, "ben@example.test", role=None)
     client, key = _client(db), _management_key(db, member)
+    request = Request({"type": "http", "method": "GET", "path": "/me/api/usage", "headers": []})
     answer = lambda: client.get("/admin/api/apps", headers=_bearer(key)).status_code  # noqa: E731
     assert answer() == 403  # known, but not an owner
-    assert user_runtime.session_for_management_key(key, path=db).subject == member["id"]
+    assert user_runtime.session_for_management_key(key, request, path=db).subject == member["id"]
     accounts.change_person(member["id"], "test", disabled=True, path=db)
     assert answer() == 401
     with sqlite3.connect(db) as conn:  # a key the disable did not end
         assert conn.execute("UPDATE credentials SET revoked_at=NULL WHERE subject_id=?", (member["id"],)).rowcount == 1
     assert answer() == 403  # they hold no role
-    assert user_runtime.session_for_management_key(key, path=db) is None  # and it is not them on /me/api
+    assert user_runtime.session_for_management_key(key, request, path=db) is None  # and it is not them on /me/api
 
 
 def test_a_key_stops_when_its_person_loses_the_role(db):

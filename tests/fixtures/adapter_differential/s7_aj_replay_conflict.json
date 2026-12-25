@@ -166,12 +166,12 @@
       {
         "body": {
           "kind": "binary",
-          "len": 573,
+          "len": 588,
           "magic": "7b226964223a2261",
-          "sha256": "8b842d54fa94e658f35c750831b91ae1bf5370aad86fe377a61450a381e7827c"
+          "sha256": "2151505c188a30497b29a25facf619b3d4ce44def2fc2a4a31211f374b0338bf"
         },
         "created": "<time>",
-        "sha": "sha256:8b842d54fa94e658f35c750831b91ae1bf5370aad86fe377a61450a381e7827c"
+        "sha": "sha256:2151505c188a30497b29a25facf619b3d4ce44def2fc2a4a31211f374b0338bf"
       },
       {
         "body": {
@@ -196,7 +196,7 @@
     ],
     "definition_ref": [
       {
-        "blob_sha": "sha256:8b842d54fa94e658f35c750831b91ae1bf5370aad86fe377a61450a381e7827c",
+        "blob_sha": "sha256:2151505c188a30497b29a25facf619b3d4ce44def2fc2a4a31211f374b0338bf",
         "holder_kind": "job",
         "job_id": "<job:1>"
       },
@@ -217,7 +217,7 @@
         "envelope_json": {
           "definitions": {
             "binding": "sha256:c27e1785e0ca0bd10a0c7822e78c8e626ff674ff9c463a407058e18324814815",
-            "contract": "sha256:8b842d54fa94e658f35c750831b91ae1bf5370aad86fe377a61450a381e7827c",
+            "contract": "sha256:2151505c188a30497b29a25facf619b3d4ce44def2fc2a4a31211f374b0338bf",
             "protocol": {
               "id": "node-graph",
               "revision": "sha256:74ba3a05d7af71265f2e9d6622cd6490d14c5ee33df594f697a96154a07f8d52"
@@ -244,7 +244,7 @@
             "incarnation": "untracked",
             "kind": "workflow",
             "record_revision": null,
-            "revision": "sha256:5f8d4e4a1d893d3a1023e13e3bd9c6cf2e0dbd61d5833738b32884aa99fcbd00"
+            "revision": "sha256:3ee2db5599d2f355516f2eb61fe136c28ab28597fd309317bc6899dadcffe38c"
           },
           "upstream": {
             "origin_digest": "sha256:1e234fab60fcadd9d9362e437c5366d789d810a656c59ce14ecf27b6b48859d2",
@@ -401,11 +401,11 @@
           "envelope": {
             "adapter_id": "node-graph",
             "binding": "sha256:c27e1785e0ca0bd10a0c7822e78c8e626ff674ff9c463a407058e18324814815",
-            "contract": "sha256:8b842d54fa94e658f35c750831b91ae1bf5370aad86fe377a61450a381e7827c",
+            "contract": "sha256:2151505c188a30497b29a25facf619b3d4ce44def2fc2a4a31211f374b0338bf",
             "interface_version": 2,
             "source_id": "audio.generate.sa3-small-sfx",
             "source_kind": "workflow",
-            "source_revision": "sha256:5f8d4e4a1d893d3a1023e13e3bd9c6cf2e0dbd61d5833738b32884aa99fcbd00",
+            "source_revision": "sha256:3ee2db5599d2f355516f2eb61fe136c28ab28597fd309317bc6899dadcffe38c",
             "template": "sha256:ef498286194584cff0e8de3aa83b3f020391deca261df94c997538164adc0993"
           },
           "results": [
@@ -709,11 +709,11 @@
               "envelope": {
                 "adapter_id": "node-graph",
                 "binding": "sha256:c27e1785e0ca0bd10a0c7822e78c8e626ff674ff9c463a407058e18324814815",
-                "contract": "sha256:8b842d54fa94e658f35c750831b91ae1bf5370aad86fe377a61450a381e7827c",
+                "contract": "sha256:2151505c188a30497b29a25facf619b3d4ce44def2fc2a4a31211f374b0338bf",
                 "interface_version": 2,
                 "source_id": "audio.generate.sa3-small-sfx",
                 "source_kind": "workflow",
-                "source_revision": "sha256:5f8d4e4a1d893d3a1023e13e3bd9c6cf2e0dbd61d5833738b32884aa99fcbd00",
+                "source_revision": "sha256:3ee2db5599d2f355516f2eb61fe136c28ab28597fd309317bc6899dadcffe38c",
                 "template": "sha256:ef498286194584cff0e8de3aa83b3f020391deca261df94c997538164adc0993"
               },
               "results": [

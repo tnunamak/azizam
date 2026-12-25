@@ -467,6 +467,14 @@ snapshot, or the latest one outside a request. Work that outlives a request (med
 snapshot generation at submit. CODE_TO_DATA S2 makes this the execution envelope (`docs/design/CODE_TO_DATA.md`, S2).
 Background loops read the latest snapshot once per iteration.
 
+**A request can start in the context of an earlier one.** On a kept-open connection the web server starts a request from
+inside the previous one when it arrives before the server has closed the previous response, and the plain asyncio loop
+keeps the context of a request that resumed a large upload for all later requests on that connection. A binding found
+there is old: the middleware drops it and binds the published snapshot. Until 2026-12-24 it kept the old one, so a model
+the owner had just added could be refused as not running. `settings-snapshot-tla/` models this. Every other
+per-request context variable had the same exposure, so the web server serves `proxy.server_app`, which runs each request
+in a fresh context (`gateway/fresh_context.py`). Start a gateway with that name, not with `proxy:app`.
+
 **The holder is the only source.** `runtime()` returns the bound snapshot or the holder's latest one. It never builds a
 view of the module's `config` name. A reload publishes the snapshot first, then assigns `config` and the derived names
 from it, so a request that starts mid-reload binds a published snapshot whole. A snapshot carries the registry
@@ -737,7 +745,7 @@ which an owner imports on purpose ([MASTER]: "ship engine examples as presets th
 | CODE_TO_DATA S4 (live, versioned registry) | Live workflows, CAS, clash refusal. | CONFIG_HOMES C5 does the precedence flip and the snapshot rebuild only. S4 adds pinned execution revisions, inline graphs, update/disable/delete while queued, and the clash rules. S4 builds on C1, not beside it. |
 | CODE_TO_DATA S5 (registry projections) | Hand-kept intent tables; `stable_aliases.OPERATIONS` (`gateway/stable_aliases.py:37-53`) is one. | S5 replaces the tables. C3 makes the alias schema accept any operation id that the capability catalog knows, so a new operation needs no edit to the alias section. |
 | CODE_TO_DATA S8 (defaults and config) | "Literal default fallbacks leave with the slice that replaces their owner." | CONFIG_HOMES section slices move the literal fallbacks of config sections into release files. S8 keeps the per-family workflow config schema. |
-| `videos.workflows`, `audio.workflows` | Workflow facts (graph file, size limits) that CODE_TO_DATA S3/S7 moves into manifests. | C8b moves them as-is into release files with an owner layer. When S3/S7 lands, they become workflow manifest fields and the sections retire. One home at each moment. |
+| `videos.workflows`, `audio.workflows` | Workflow facts (graph file, size limits) that CODE_TO_DATA S3/S7 moves into manifests. | C8b moves them as-is into release files with an owner layer. When S3/S7 lands, they become workflow manifest fields and the sections retire. One home at each moment. Done: the release ships no row of either. A video's facts, and an audio workflow's length, default and output level (`peak_db`), are in the manifests; both sections hold only rows an owner wrote, which still work. |
 | ENGINE_REGISTRY_DESIGN principle 4 and §5.2 | File as master; split file. | Superseded by this rule. C10 marks them so. Its goal (reproducible setup) is kept by export/import (6.4). Its Step 1 (hot reload) is delivered by C1 and C9. |
 | `gateway/config_sources.py`, `docs/CONFIG_SOURCE_OF_TRUTH.md` | Hand-kept ownership table. | C10 generates the inventory from section schemas and the startup schema; the hand table and its pin test go. |
 
@@ -1024,7 +1032,8 @@ when a file block is shadowed. Moving the fallback out entirely is a login-boot 
 copies and reports the rest (8.3).
 
 **F8. Workflow facts live in two kinds of release data (`videos.workflows`/`audio.workflows` and workflow
-manifests).** Answer: at each moment one entry has one home (section 9 row). CODE_TO_DATA S3/S7 retires the sections.
+manifests).** Answer: at each moment one entry has one home (section 9 row). CODE_TO_DATA S3/S7 retires the sections; the
+release ships no video or audio row any more.
 
 **F9. `gateway/config_sources.py` CONFIG_SPECS is a hand-kept copy of ownership facts.** Answer: generated from
 schemas in C10.

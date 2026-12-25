@@ -13,8 +13,6 @@ It intentionally keeps two planes separate:
 
 from __future__ import annotations
 
-import re
-
 import copy
 import ipaddress
 from dataclasses import dataclass, replace
@@ -30,9 +28,9 @@ from typing import Any, Iterable, Mapping
 from fastapi import Request, status
 
 from gateway import log_scrub
-from gateway import admin_store, browser_sessions, config_fold, engine_check, step_up, extension_packages, projection, projection_types, record_carriers, record_integrity, route_registry, secret_commands, secret_refs, secret_store, service_registry, signed_names, trusted_addresses
+from gateway import admin_store, browser_sessions, config_fold, engine_check, step_up, extension_packages, projection, projection_types, record_carriers, record_integrity, route_registry, secret_commands, secret_refs, secret_store, service_registry, signed_names, trusted_addresses, workflow_variant_migration
 from gateway.admin_store import OIDC_CLIENT_SECRET_REF
-from gateway import provider_connections, session_guard
+from gateway import management_keys, provider_connections, session_guard
 from gateway.admin_api import (
     ActorOutranked,
     AdminAuthError,
@@ -66,11 +64,6 @@ APP_KEY_PREFIX = "opk_"
 ADMIN_KEY_PREFIX = "oak_"
 ADMIN_CONTROL_ROLES = frozenset({"owner", "admin", "superadmin"})
 ADMIN_KEY_CREATABLE_ROLES = frozenset({"owner", "admin"})
-# A management key acts as the person who made it, at one of these levels (docs/design/HEADLESS_MANAGEMENT_KEYS.md).
-MANAGEMENT_KEY_ACCESS = ("manage", "read")
-_READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
-# Reads that hand out a secret: a read key may not call them (an invite's join link).
-_READ_KEY_REFUSED_PATHS = (re.compile(r"^/admin/api/invites/[^/]+/link$"),)
 _ROLE_RANK = {"admin": 1, "superadmin": 2, "owner": 3}
 LOCAL_ADMIN_KEY_ISSUER = "local-admin-key"
 # The name the media admission revision goes by in the overrides view (``revisions``); the setting itself is a
@@ -457,6 +450,7 @@ class AdminSQLiteStore:
             kind=kind,
             owner_user_id=owner_user_id,
             access_plan=access_plan,
+            key=actor.setup_key,
             path=self.path,
         )
         admin_store.record_audit(
@@ -477,6 +471,8 @@ class AdminSQLiteStore:
         before = admin_store.get_app(app_id, path=self.path)
         if before is None:
             return None
+        if actor.setup_key is not None and set(data) != {"access_plan"}:
+            raise management_keys.KeyRefused("setup_key_only", "This key changes only an app's access_plan. Send that field alone.")
         if "access_plan" in data or "owner_user_id" in data or "request_history" in data:
             self._require_owner_or_accountable(actor, str(before.get("owner_user_id") or ""))
         new_person = None
@@ -529,6 +525,7 @@ class AdminSQLiteStore:
             history_keep=history_keep,
             history_period=history_period,
             session=actor.browser_session,
+            key=actor.setup_key,
             audit={
                 "action": "app.update", "actor_kind": actor.actor_kind, "actor_id": actor.audit_actor_id,
                 "actor_label": actor.actor_label, "metadata": {"name": name, "access_plan": access_plan},
@@ -583,6 +580,10 @@ class AdminSQLiteStore:
         )
         return self._enrich_app(record) if record is not None else None
 
+    def made_by_setup_key(self, key: management_keys.SetupKey) -> frozenset[str]:
+        with admin_store._conn(self.path) as conn:
+            return management_keys.made_by(conn, key)
+
     def list_access_plans(self) -> list[dict[str, Any]]:
         out = []
         categories = category_labels()
@@ -614,7 +615,7 @@ class AdminSQLiteStore:
 
     def create_access_plan(self, *, data: Mapping[str, Any], actor: AdminContext) -> dict[str, Any]:
         try:
-            record = admin_store.create_access_plan(data, path=self.path)
+            record = admin_store.create_access_plan(data, key=actor.setup_key, path=self.path)
         except PlanError as exc:
             raise ValueError(str(exc)) from exc
         self._audit_plan("access_plan.create", actor, record["id"], record["name"])
@@ -624,7 +625,7 @@ class AdminSQLiteStore:
         self, *, plan_id: str, data: Mapping[str, Any], actor: AdminContext
     ) -> dict[str, Any] | None:
         try:
-            record = admin_store.update_access_plan(plan_id, data, path=self.path)
+            record = admin_store.update_access_plan(plan_id, data, key=actor.setup_key, path=self.path)
         except PlanError as exc:
             raise ValueError(str(exc)) from exc
         if record is None:
@@ -688,7 +689,7 @@ class AdminSQLiteStore:
             record = admin_store.add_trusted_address(
                 app_id, address, note=str(data.get("note") or "")[:200],
                 created_by=actor.audit_actor_id, max_entries=trusted_addresses.MAX_ENTRIES_PER_APP,
-                session=actor.browser_session, path=self.path,
+                session=actor.browser_session, key=actor.setup_key, path=self.path,
             )
         except LookupError:
             return None
@@ -713,7 +714,7 @@ class AdminSQLiteStore:
                 actor, self._app_holder_roles(app),
                 "This App answers to the owner or to someone with more access than you, "
                 "so only a person with at least their access can remove its trusted addresses.")
-        record = admin_store.delete_trusted_address(app_id, entry_id, path=self.path)
+        record = admin_store.delete_trusted_address(app_id, entry_id, key=actor.setup_key, path=self.path)
         if record is None:
             return None
         admin_store.record_audit(
@@ -751,6 +752,7 @@ class AdminSQLiteStore:
             scopes=data.get("scopes") if isinstance(data.get("scopes"), list) else None,
             created_by=actor.audit_actor_id if actor.actor_kind == "user" else "",
             session=actor.browser_session,
+            key=actor.setup_key,
             path=self.path,
         )
         admin_store.record_audit(
@@ -1782,6 +1784,7 @@ class AdminSQLiteStore:
             workflows=imported["workflows"],
             capabilities=imported["capabilities"],
         )
+        registry = workflow_variant_migration.declare_installed(registry, imported["workflows"])
         # A package is data the administrator picked, not the owner: it gets the
         # same credential and lifecycle checks as a registry edit.
         registry, ingested, retired = self._ingest_carriers(registry, actor)
@@ -2191,7 +2194,7 @@ class AdminSQLiteStore:
             actor, holder,
             "This key belongs to the owner or to someone with more access than you, "
             "so only a person with at least their access can revoke it.")
-        admin_store.revoke_credential(credential_id, path=self.path)
+        admin_store.revoke_credential(credential_id, key=actor.setup_key, path=self.path)
         record = admin_store.get_credential(credential_id, path=self.path)
         admin_store.record_audit(
             "credential.revoke",
@@ -2424,6 +2427,12 @@ class AdminAuthenticator:
             minted_by=str(credential.get("created_by") or "") or None,
             path=self.store.path, oidc_max_age=self.cookie.max_age_seconds,
         )
+        key_access = setup_key = None
+        if credential.get("subject_kind") == "user":
+            try:
+                setup_key = management_keys.authorize(credential, request, path=self.store.path)
+            except management_keys.KeyRefused as refused:
+                raise AdminAuthError(refused.message, status_code=refused.status_code, code=refused.code) from None
         if not (ADMIN_CONTROL_ROLES & role_names):
             raise AdminAuthError(
                 "admin role required",
@@ -2431,18 +2440,8 @@ class AdminAuthenticator:
                 code="admin_forbidden",
             )
         label = self._principal_label(str(credential["subject_kind"]), str(credential["subject_id"]), None)
-        key_access = None
         if credential.get("subject_kind") == "user":
-            scopes = credential.get("scopes") or ()
-            key_access = next((level for level in MANAGEMENT_KEY_ACCESS if level in scopes), None)
-            if key_access is None:
-                # A person's key always carries its access; one without it is refused, never unlimited.
-                raise AdminAuthError("this key has no management access", status_code=status.HTTP_403_FORBIDDEN,
-                                     code="not_a_management_key")
-            if key_access == "read" and (request.method not in _READ_METHODS
-                                         or any(p.match(request.scope.get("path", "")) for p in _READ_KEY_REFUSED_PATHS)):
-                raise AdminAuthError("this management key can only read", status_code=status.HTTP_403_FORBIDDEN,
-                                     code="read_only_key")
+            key_access = management_keys.access_of(credential)
             label = f"{label or credential['subject_id']} · key {credential.get('display_name') or credential.get('prefix')}"
             _touch_key_last_used(str(credential["id"]), path=self.store.path)
         return AdminContext(
@@ -2452,6 +2451,7 @@ class AdminAuthenticator:
             roles=role_names,
             auth_method="bearer",
             key_access=key_access,
+            setup_key=setup_key,
         )
 
     def _principal_label(self, kind: str, subject_id: str, email: str | None) -> str | None:

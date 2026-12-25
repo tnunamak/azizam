@@ -73,25 +73,77 @@ If ComfyUI runs on the same machine under the gateway's user, the operator may
 set `AZIZAM_COMFY_SPILL_OUTPUT_ROOT` to its absolute output directory. That
 directory must belong to the gateway's user and must not be writable by its
 group or others (`chmod go-w`); otherwise the gateway keeps both copies and
-logs one warning. Only the workflows in `registry/output_spill_policy.yml`,
-with exactly the reviewed binding and graph template, use locked gateway
-scratch directories. Files made in ComfyUI by hand never do.
+logs one warning. ComfyUI then writes the results of songs, of picture
+requests and of workflow runs (videos and workflows the owner added too) to
+`azizam-transient/<id>/`, a new folder for each round. Files made in ComfyUI
+by hand never go there, and the gateway never removes a file outside it.
 
-A song's engine copy is removed as soon as the Library has the song, when two
-things are proven: the Library file holds the bytes its asset ID names, and the
-engine's file holds exactly the bytes the gateway fetched. The two files are
-not compared with each other: they usually differ, because the gateway takes
-the engine's embedded prompt and workflow out before it stores a file. A prompt
-the person keeps is in `asset_prompts`.
+The engine's copy of a result is removed as soon as the Library has the
+result, when these things are proven: the Library file holds the bytes its
+asset ID names, the engine's file holds exactly the bytes the gateway fetched,
+and, except for songs, the fetched file without its embedded prompt and
+workflow is that Library file. The two files are not compared directly: they usually differ,
+because the gateway takes the engine's embedded prompt and workflow out before
+it stores a file. A prompt the person keeps is in `asset_prompts`.
 
-A picture's engine copy, a failed job's file and a changed copy are kept
-until both the gateway's marker and the scratch file are older than seven
-days (override with `AZIZAM_MEDIA_SPILL_DAYS`). Startup and hourly maintenance
-only sweep this private namespace, never a live job's lock, a symlink, a
-shared directory, unmarked output, or an asset the gateway serves directly.
-Each pass visits at most 1,024 job directories and removes at most 256 output
-files, resuming the scan on the next pass. Disable the mapping to stop the
-sweep and leave future backend outputs in their original locations.
+In every other case the engine's file stays: the run or the store failed, the
+gateway stopped between the steps, the file changed, several outputs name it,
+or the Library holds another form of it (another picture format, a cut-out, a
+video without its sound). So do files the run did not return, such as previews.
+A workflow whose result includes a value (not only files), or whose output name
+is not written out in its graph, runs in the engine's usual folder and keeps
+both copies.
+
+A file that stayed gets a second look when it is older than seven days
+(override with `AZIZAM_MEDIA_SPILL_DAYS`) and its run has finished. The
+hourly clean-up then does one of three things:
+
+1. The Library holds the result, with the proof above: the file goes.
+2. People deleted every result that the run made of this file: the file goes.
+   This holds too when the stored result has other bytes than the engine's
+   file, for example another picture format, a cut-out, a video without its
+   sound or a sound with another level. The run writes a private note,
+   `.azizam-results`, beside its files before anybody can see the result. It
+   names the engine's file, its checksums and the Library files made of it.
+   The deletions are the audit rows `media.asset.delete` with
+   `physical_removed`, from the moment of the note on. If one of the results
+   is still in the Library, or one is missing without such a row, or the
+   file is not the one in the note, or the note is empty (the run stored
+   nothing) or cannot be read, rule 3 applies.
+   A folder from before gateways wrote this note has none. There, a file goes
+   only if the deleted asset is this same file without its embedded text. The
+   original of a changed result cannot be traced, so it stays.
+3. Everything else: the picture, video or song stays, and the text the engine
+   embedded in it (prompt, workflow, tags) is taken out. The clean copy is
+   written beside the file, flushed, read back and compared (every pixel of
+   every frame, or streams and their number of packets), and then replaces the
+   file in one step. A kind that cannot be compared, such as a 3D model
+   (GLB), keeps its text. The file time does not change. A file that changed since
+   it was read, a link, a file with a second name, a kind of file whose text
+   cannot be removed and a failed removal all leave the file as it is. An
+   unfinished clean copy that a crash left goes at the next pass.
+
+How the clean-up knows that a run has finished:
+
+- The workflows in `registry/output_spill_policy.yml`, with exactly the
+  reviewed binding and graph template, get a folder with the gateway's marker.
+  The run holds a lock on the marker until it ends. The marker must also be
+  older than the grace. In these folders only the output names are touched.
+- Every other folder has no marker. A file in it counts as finished only when
+  it is older than every queued or running job: a job is recorded before its
+  engine starts, also across a restart. A request without a job cannot
+  outlive the gateway process, and it waits for hours at most, not days. One
+  job that never ends stops the clean-up for all later files in these folders.
+
+If the job or deletion records cannot be read, the pass does not run. When the
+numbers change, the gateway log says how many files past their grace stay,
+their size, and how many of them can still hold embedded text. The clean-up
+only enters this private namespace, never follows a link, and never touches a
+shared directory or an asset the gateway serves directly. A folder goes when
+it holds nothing but the gateway's note. The clean-up covers the whole
+folder whichever media services are switched on. Each pass visits at most 1,024 job directories and changes at
+most 256 files, resuming the scan on the next pass. Disable the mapping to
+stop all of this and leave future backend outputs in their original locations.
 
 Raw and minute metrics still expire only after the documented coverage.
 New databases use incremental vacuum; daily maintenance after pruning

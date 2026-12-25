@@ -135,8 +135,8 @@ class KeyframeDataTests(unittest.TestCase):
                 self.assertEqual(ours[key], theirs[key], (model, key))
             self.assertEqual(ours["bindings"]["comfyui"]["requires"], theirs["bindings"]["comfyui"]["requires"], model)
 
-    def test_config_entries_point_at_the_graphs_and_need_both_inputs(self) -> None:
-        workflows = proxy.config["videos"]["workflows"]
+    def test_workflow_rows_point_at_the_graphs_and_need_both_inputs(self) -> None:
+        workflows = proxy._video_workflow_table()
         for model, (parent, _pictures) in KEYFRAME_MODELS.items():
             cfg = workflows[model]
             self.assertEqual(cfg["file"], f"workflows/videos/{model}.json")
@@ -145,8 +145,6 @@ class KeyframeDataTests(unittest.TestCase):
             self.assertNotIn("chain_workflow", cfg)
             for key in ("max_seconds", "max_size", "frame_rate", "length_step", "length_offset", "size_multiple"):
                 self.assertEqual(cfg.get(key), workflows[parent].get(key), (model, key))
-            roles = cfg["node_roles"]
-            self.assertIn("inputs", _graph(model)[roles["image_node"]])
 
     def test_short_names_resolve(self) -> None:
         for alias, model in (
@@ -169,9 +167,11 @@ class KeyframeDataTests(unittest.TestCase):
             self.assertTrue(added, model)
             # nothing the parent graph had is gone, and the sampling settings are untouched
             self.assertTrue(set(theirs) <= set(ours), model)
-            workflows = proxy.config["videos"]["workflows"]
-            for key, value in workflows[parent]["node_roles"].items():
-                self.assertEqual(workflows[model]["node_roles"].get(key), value, (model, key))
+            (our_map, our_roles), (their_map, their_roles) = (
+                (manifest["bindings"]["comfyui"]["map"], manifest["video"]["roles"])
+                for manifest in (_manifest(model), _manifest(parent)))
+            for role, name in their_roles.items():
+                self.assertEqual(our_map[our_roles[role]], their_map[name], (model, role))
 
     def test_h3_last_picture_is_cropped_like_the_first_and_fed_to_last_frame(self) -> None:
         for model in ("video-minimax-h3-keyframes", "video-minimax-h3-keyframes-mid"):
@@ -231,7 +231,8 @@ class KeyframeDataTests(unittest.TestCase):
         self.assertEqual(g["109"]["inputs"]["latent"], ["46", 0])
         self.assertEqual(g["47"]["inputs"]["samples"], ["109", 2])
         # the first-frame strength of stage 2 is still the one the route's image_strength sets
-        self.assertEqual(proxy.config["videos"]["workflows"]["video-ltx-2.5-keyframes-mid"]["node_roles"]["image_strength_node"], "79")
+        self.assertEqual(_manifest("video-ltx-2.5-keyframes-mid")["bindings"]["comfyui"]["map"]["image_strength"],
+                         [{"node": "79", "input": "value"}])
         self.assertEqual(g["76"]["inputs"]["strength"], ["79", 0])
         self.assertEqual(g["79"]["inputs"]["value"], 0.7)
 
@@ -1205,35 +1206,26 @@ if __name__ == "__main__":
     unittest.main()
 
 
-# A role is a node id, and the graph is keyed by strings: a number there would be accepted and then never match a node.
-def _videos_schema_errors(change) -> list[str]:
-    import copy
+@pytest.mark.parametrize("key, value", [("node_roles", {"prompt_node": "9"}), ("subject_select", True)])
+def test_an_owner_row_that_names_graph_nodes_keeps_its_limits_and_is_told_where_the_nodes_belong(key, value):
+    from gateway import config_layers, config_rules
 
-    import jsonschema
-    import yaml
-
-    schema = json.loads((ROOT / "registry/defaults/videos.schema.json").read_text())
-    document = copy.deepcopy(yaml.safe_load((ROOT / "registry/defaults/videos.yml").read_text()))
-    change(document["workflows"]["video-ltx-2.5-i2v"]["node_roles"])
-    return [e.message for e in jsonschema.Draft202012Validator(schema).iter_errors(document)]
-
-
-def test_the_shipped_node_roles_satisfy_the_schema_including_a_numeric_option_default():
-    assert _videos_schema_errors(lambda roles: None) == []
-    assert _videos_schema_errors(lambda roles: roles.update(image_strength_default=0.5)) == []
-
-
-@pytest.mark.parametrize("key, value", [
-    ("negative_prompt_node", 18), ("prompt_node", True), ("image_node", None), ("size_node", ["20", 21]),
-    ("length_nodes", [22]), ("seed_nodes", "30"), ("frame_rate_nodes", ["23", 1.5]), ("save_node", ["60"]),
-])
-def test_a_node_role_that_is_not_a_node_id_or_a_list_of_ids_is_refused_by_the_schema(key, value):
-    assert _videos_schema_errors(lambda roles: roles.update({key: value}))
+    section = config_rules.config_home().sections["videos"]
+    row = {"file": "owner-clip.json", "max_seconds": 4}
+    assert config_layers.validate_section(section, {"workflows": {"owner-clip": row}}) == []
+    stored = [config_layers.Override("/workflows/owner-clip", config_layers.OP_SET, {**row, key: value}),
+              config_layers.Override("/max_total_seconds", config_layers.OP_SET, 12)]
+    built = config_layers.build_section(section, stored, {})
+    assert built.rejected == () and built.effective["workflows"]["owner-clip"]["max_seconds"] == 4
+    assert built.effective["max_total_seconds"] == 12
+    told, = built.problems
+    assert (told.code, told.severity, told.pointer) == ("belongs_in_manifest", config_layers.DANGLING, "/workflows/owner-clip")
+    assert key in told.message and "manifest" in told.message
 
 
 def test_no_video_graph_file_carries_its_own_node_roles():
-    """A video graph is the engine's graph and nothing else: the node roles live in its videos entry (``node_roles``),
-    and the name and description live in its manifest. A top-level ``_meta`` block is a second home for them."""
+    """A video graph is the engine's graph and nothing else: which node takes which input, its name and
+    its description live in its manifest. A top-level ``_meta`` block is a second home for them."""
     carrying = sorted(path.name for path in (ROOT / "workflows/videos").glob("*.json")
                       if "_meta" in json.loads(path.read_text()))
     assert carrying == []
