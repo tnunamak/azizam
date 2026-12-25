@@ -11,8 +11,8 @@ import type { CatalogJob } from "@/lib/product-api-types";
 export type JobOffer = CatalogJob;
 
 const JOBS_PATH = "/gateway/v1/media/jobs";
-/** The gateway's own limit for one uploaded file. The engine may take less, and says so. */
-export const MAX_JOB_FILE_BYTES = 256 * 1024 * 1024;
+/** What the gateway sends to an engine for one job (max_upload_bytes in gateway/engine_protocol/budgets.py). */
+export const MAX_JOB_FILE_BYTES = 64 * 1024 * 1024;
 
 /** A refusal in the gateway's own words. */
 export class JobRefusal extends Error {

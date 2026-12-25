@@ -844,3 +844,26 @@ async def test_an_engine_the_owner_keeps_off_is_skipped_and_its_words_are_the_an
     assert response.status_code == 503
     assert json.loads(response.body)["error"]["message"] == "Kept off since 21:40: training."
     assert len(harness.paid_calls) == 1 and response.headers["x-azizam-request-id"]
+
+
+@async_test
+async def test_a_chat_the_local_engine_answers_is_not_counted_as_plan_use(harness, monkeypatch):
+    from functools import partial
+
+    from starlette.responses import JSONResponse
+
+    harness.upstream.routes[("POST", "/v1/responses")] = lambda req: httpx.Response(200, stream=EventStream([QUOTA]), headers={"content-type": "text/event-stream"})
+    harness.services["plan-source"]["config"]["models"][0]["routes"][1] = {
+        "id": "local/gpt-test", "service_id": "local", "model_id": "local-target"}
+    harness.services["local"] = {"id": "local", "kind": "llm", "enabled": True, "capabilities": ["openai"], "config": {
+        "base_url": "http://127.0.0.1:9999/v1", "models": [{"id": "local-target", "upstream_model": "local-wire"}]}}
+
+    async def local(edge, body, identity, recorder, watcher):
+        return JSONResponse({"id": "local-answer", "model": "local-wire", "choices": [
+            {"index": 0, "message": {"role": "assistant", "content": "here"}, "finish_reason": "stop"}]})
+
+    monkeypatch.setattr(model_routes, "dispatch_routes", partial(model_routes.dispatch_routes, local_executor=local))
+    response = await harness.call(surface="chat")
+    assert response.status_code == 200 and b"here" in await consume(response)
+    assert harness.upstream.count("/v1/responses") == 1  # the plan was tried first and refused
+    assert (harness.receipts[0].get("cost") or {}).get("source") != "plan"

@@ -204,7 +204,7 @@ class OpenAIImagesJson(Shape):
             return refuse(problem, "quality", "invalid_value")
         if sent("quality"):
             _wire.note("quality")
-        count = fields.get("n", 1)
+        count = 1 if fields.get("n") is None else fields["n"]  # null is "not set", as OpenAI reads it
         if isinstance(count, str) and count.strip().lstrip("+-").isdigit():     # a form field is text
             count = int(count)
         if isinstance(count, bool) or not isinstance(count, int):

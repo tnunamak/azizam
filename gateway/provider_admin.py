@@ -243,8 +243,11 @@ def create_provider_admin_router(
                     store.update_provider_admin_state(data=state, actor=ctx)
                     # A new provider is in no access plan until the owner adds it.
                     record = store.add_service(data=_provider_service_to_store_form(service), actor=ctx, expected_generation=expected_generation)
-                except Exception:
-                    if wrote_secret:
+                except Exception as error:
+                    from gateway.admin_runtime import RegistryNotApplied  # that module imports this one
+
+                    # Saved, but the running gateway could not take it: the stored provider names this key, so it stays.
+                    if wrote_secret and not isinstance(error, RegistryNotApplied):
                         secret_store.delete_provider_secret(secret_id, db_path=_admin_db_path(store))
                     raise
                 provider = _one_provider_payload(store, effective_spending_provider, provider_id)

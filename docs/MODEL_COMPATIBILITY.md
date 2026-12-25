@@ -44,7 +44,7 @@ endpoint.
 
 ## Stable aliases (`model_aliases`)
 
-`proxy_config.yml` `model_aliases:` is the single place that decides what a
+The config section `model_aliases` (`PATCH /admin/api/config/changes`) is the single place that decides what a
 convenience model name means, for every API (chat, embeddings, images, image
 edits, videos, speech, transcriptions, audio generate). It has two layers:
 stable names such as `fast`, `image`, `tts-fast` (which never change
@@ -233,8 +233,8 @@ handling reads the local file; it does not call OpenAI or scrape docs while
 serving requests.
 
 By default the refresh command excludes private and fine-tuned model IDs from
-the cache. Set `OPENAI_MODEL_DISCOVERY_INCLUDE_PRIVATE=true` only if you
-intentionally want account-specific models in the generated alias file.
+the cache. Set the entry `/include_private` of the config section
+`model_compatibility` to `true` (`PATCH /admin/api/config/changes`) only if you intentionally want account-specific models in the generated alias file.
 
 This is intentional:
 

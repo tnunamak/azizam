@@ -148,6 +148,18 @@ def test_sec14_registry_backup_is_private(db):
         assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
 
 
+@pytest.mark.parametrize("name", ["register_service_from_config", "sync_model_metadata_from_config"])
+def test_a_registry_script_asks_for_the_owners_own_file(name, capsys):
+    """The startup file may not hold engines, so there is no file to read by default."""
+    script = Path(__file__).resolve().parents[1] / f"scripts/local/{name}.py"
+    spec = importlib.util.spec_from_file_location(f"azizam_{name}", script)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    with pytest.raises(SystemExit) as stopped:
+        module.main(["example"] if name.startswith("register") else [])
+    assert stopped.value.code == 2 and "--config" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize("service_account", [False, True])
 def test_sec10_admin_auth_rejects_revoked_legacy_and_service_sessions(db, service_account):
     from gateway import accounts

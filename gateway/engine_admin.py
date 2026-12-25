@@ -1971,8 +1971,11 @@ class EngineService:
             except protocol_description_store.DescriptionRefused as refused:
                 raise EngineRouteError(status.HTTP_409_CONFLICT, "protocol_description_changed", str(refused),
                                        field="protocol_description") from None
-        except BaseException:
-            for secret_id_written in written:
+        except BaseException as error:
+            from gateway.admin_runtime import RegistryNotApplied  # that module imports the admin routes
+
+            # Saved, but the running gateway could not take it: the stored engine names this key, so the key stays.
+            for secret_id_written in () if isinstance(error, RegistryNotApplied) else written:
                 try:
                     secret_store.delete_provider_secret(secret_id_written, db_path=self.db_path)
                 except Exception:  # noqa: BLE001

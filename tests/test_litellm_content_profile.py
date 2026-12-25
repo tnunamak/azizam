@@ -50,8 +50,12 @@ def test_environment_is_allowlisted_and_forces_critical():
 def test_compose_has_exact_profile_without_database():
     compose = yaml.safe_load((ROOT / 'docker-compose.yml').read_text())
     service = compose['services']['litellm']
-    assert service['environment'] == {'LITELLM_MASTER_KEY': '${AZIZAM_LITELLM_API_KEY-sk-local-litellm}', **content.profile()['environment']}
-    assert 'python /app/azizam-litellm-launcher.py --config /app/data/litellm.config.yaml' in service['entrypoint'][-1]
+    path = '${AZIZAM_LITELLM_CONFIG_PATH:-/app/data/litellm.config.yaml}'
+    assert service['environment'] == {'LITELLM_MASTER_KEY': '${AZIZAM_LITELLM_API_KEY-sk-local-litellm}',
+                                      'AZIZAM_LITELLM_CONFIG_PATH': path, **content.profile()['environment']}
+    assert 'python /app/azizam-litellm-launcher.py --config "$$config"' in service['entrypoint'][-1]
+    # The gateway writes the file that this service reads: both get the one setting.
+    assert compose['services']['gateway']['environment']['AZIZAM_LITELLM_CONFIG_PATH'] == path
     assert './gateway/litellm_launcher.py:/app/azizam-litellm-launcher.py:ro' in service['volumes']
     assert 'DATABASE_URL' not in service['environment']
     assert compose['services']['gateway']['environment']['AZIZAM_LITELLM_COMPOSE_PROFILE'] == 'true'

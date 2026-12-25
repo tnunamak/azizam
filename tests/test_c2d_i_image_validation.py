@@ -92,6 +92,13 @@ def test_generation_accepts_n_at_both_ends(n) -> None:
     assert not isinstance(run, Response)
 
 
+def test_generation_reads_null_as_not_set() -> None:
+    snap = snapshot("krea2-turbo", "qwen-image-2.1-edit")
+    run = run_request("images-generations", json_request({"prompt": "p", "n": None, "response_format": None}), snap)
+    assert not isinstance(run, Response)
+    assert run.inputs == run_request("images-generations", json_request({"prompt": "p"}), snap).inputs
+
+
 @pytest.mark.parametrize("response_format", [123, "png"])
 def test_generation_refuses_invalid_response_format(response_format) -> None:
     status, error = refusal(run_request(

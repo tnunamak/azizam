@@ -528,6 +528,7 @@ async def dispatch_routes(*, snapshot, target, request, body, surface, identity,
                                         policy_facts=(protocol, intent),
                                         before_send=recheck, disconnect_watcher=watcher))
                                 elif local_executor is not None:
+                                    receipt.cost = None  # an earlier plan step may have left its cost here
                                     response = await race_disconnect(local_executor(edge, prepared_body, current, recorder, watcher))
                                 else:
                                     raise RequestError("route_protocol_unsupported", "This route has no executor.")

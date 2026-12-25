@@ -256,3 +256,12 @@ def test_detect_models_exception_is_structured_and_does_not_persist():
         "detected": {"models": [], "ok": False, "error": "The model list could not be read (TimeoutError)."}
     }
     assert calls == [("example.invalid", 8000, "/v1/models")]
+
+
+@pytest.mark.parametrize("via", ["mcp", "oidc_login", "setup_local_owner", "setup_page", "startup_auto_provision"])
+def test_the_audit_answer_says_how_someone_came_in(via):
+    from gateway.admin_api import _safe_audit_record
+
+    row = {"action": "app.self_create", "actor_kind": "user", "actor_label": "Olive", "metadata": {"via": via}}
+    assert _safe_audit_record(row)["metadata"] == {"via": via}
+    assert "invented" not in str(_safe_audit_record({**row, "metadata": {"via": "invented"}}))

@@ -1207,7 +1207,7 @@ class MeMediaRouterTests(unittest.TestCase):
     def test_usage_failed_requests_counts_period_before_receipt_limit(self) -> None:
         now = datetime.now(timezone.utc)
         start = int(now.replace(day=1, hour=0, minute=0, second=0, microsecond=0).timestamp())
-        for index, status in enumerate(("failed", "refused", "timed_out", "error", "backend_failed", "rejected")):
+        for index, status in enumerate(("failed", "refused", "timed_out", "error", "backend_failed", "rejected", "denied")):
             self._receipt(self.app_a["id"], f"req_failure_{index}", status=status, created_at=start)
         self._receipt(self.app_a["id"], "req_old_failure", status="failed", created_at=start - 1)
         for index in range(55):
@@ -1216,8 +1216,8 @@ class MeMediaRouterTests(unittest.TestCase):
         response = self.client.get("/me/api/usage/summary")
         self.assertEqual(response.status_code, 200, response.text)
         summary = response.json()
-        self.assertEqual(summary["requests"], 61)
-        self.assertEqual(summary["failed_requests"], 6)
+        self.assertEqual(summary["requests"], 62)
+        self.assertEqual(summary["failed_requests"], 7)
         self.assertEqual(len(summary["receipts"]), 50)
         self.assertTrue(all(row["status"] == "succeeded" for row in summary["receipts"]))
 

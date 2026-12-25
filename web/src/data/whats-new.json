@@ -7,6 +7,11 @@
     },
     {
       "date": "2026-12-24",
+      "title": "Clearer answers about size and failures",
+      "detail": "Under More tools in Try, a file over 64 MB is now stopped before it uploads, and the page tells you the limit. In Usage, Failed requests shows a number again after one of your requests was refused."
+    },
+    {
+      "date": "2026-12-24",
       "title": "See how your video or song is doing",
       "detail": "What you make in Try now shows whether it is waiting its turn or being made, and appears by itself when it is ready. You can close the page: videos, songs and pictures keep going and come to your Library. When something can’t be made, Home and the Library tell you why until you dismiss it, and you can try again with the same words and photo. Open work in progress to see how long it has taken or to cancel it."
     },

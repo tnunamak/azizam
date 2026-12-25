@@ -748,7 +748,7 @@ with `next_cursor` to reach arbitrarily old events for any filter.
 |---|---|---|
 | `limit` | int | Page size. Default 50, max 200 per page. |
 | `actor_id` | string | Exact match on `actor_id` (e.g. `usr_…`, `svc_…`, `"cli"`). |
-| `action_prefix` | string | Prefix match on `action` (e.g. `"service."`, `"app."`). |
+| `action_prefix` | string | Prefix match on `action` (e.g. `"service."`, `"app."`). Commas separate several prefixes. |
 | `before` | string | Keyset cursor from a prior `next_cursor`; encoded as `"<created_at>:<id>"`. Fetches the next page older than that position. |
 
 **Response**:

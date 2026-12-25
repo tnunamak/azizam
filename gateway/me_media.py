@@ -52,7 +52,7 @@ PathProvider = Path | Callable[[], Path]
 MEDIA_DEFAULT_LIMIT = 24
 MEDIA_MAX_LIMIT = 100
 USAGE_RECEIPT_LIMIT = 50
-_FAILED_OUTCOMES = frozenset({"failed", "error", "backend_failed", "refused", "rejected", "timed_out"})
+_FAILED_OUTCOMES = frozenset({"failed", "error", "backend_failed", "refused", "rejected", "denied", "timed_out"})
 # The caller was told to try again: every place for this work was taken, or its engine was in use for something else.
 _BUSY_REASON = "resource_admission_denied"
 _OTHER_OUTCOMES = frozenset({"success", "succeeded", "ok", "accepted", "running", "in_progress", "cancelled", "disconnected"})

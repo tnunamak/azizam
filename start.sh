@@ -99,7 +99,8 @@ if [ "$AZIZAM_MANAGE_LITELLM" != "false" ]; then
         echo "$PRISMA_HASH" > "$PRISMA_STAMP"
     fi
 
-    LITELLM_CONFIG_PATH="${AZIZAM_LITELLM_CONFIG_PATH:-data/litellm.config.yaml}"
+    # The gateway writes this file and the watcher below reads it, so the gateway's own function names it.
+    LITELLM_CONFIG_PATH="$(python3 -m gateway.provider_sidecar config-path)" || exit 1
     AZIZAM_ADMIN_DB_PATH="$(python3 -m gateway.provider_sidecar db-path)" || exit 1
     mkdir -p "$(dirname "$LITELLM_CONFIG_PATH")"
     LITELLM_PID_FILE="${AZIZAM_LITELLM_PID_FILE:-data/litellm.pid}"
@@ -191,7 +192,20 @@ if [ "$AZIZAM_MANAGE_LITELLM" != "false" ]; then
                 HASH_REFRESH_POLLS=60;;
         esac
         while true; do
-            while [ ! -s "$LITELLM_CONFIG_PATH" ]; do sleep 1; done
+            # The gateway writes the file when it starts. Say what is missing, and stop when it never comes.
+            CONFIG_WAITED=0
+            while [ ! -s "$LITELLM_CONFIG_PATH" ]; do
+                if [ "$CONFIG_WAITED" -eq 10 ]; then
+                    echo "[start] Chat waits for its settings file, which the gateway writes: $LITELLM_CONFIG_PATH" >&2
+                fi
+                # A LiteLLM that already runs does not need the file; only a start that waits for it ends here.
+                if [ "$CONFIG_WAITED" -ge 600 ] && { [ -z "$LITELLM_PID" ] || ! kill -0 "$LITELLM_PID" >/dev/null 2>&1; }; then
+                    echo "[start] Chat is off: $LITELLM_CONFIG_PATH did not appear in 600 s. Read the gateway's messages above, then restart it." >&2
+                    exit 1
+                fi
+                sleep 1
+                CONFIG_WAITED=$((CONFIG_WAITED + 1))
+            done
             # Read the inputs before the hash: a change after this read shows next poll.
             # stat fails on the optional -wal and -journal files when they are absent but still prints the
             # others; that partial output is the signature, so its status must not stop the watcher.

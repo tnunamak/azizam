@@ -15,7 +15,7 @@ import { adminFetch } from "@/lib/api";
 import { safeModelId } from "@/lib/model-name";
 import type { CatalogRow } from "@/lib/product-api";
 import { preferredTerms } from "@/lib/terms";
-import { choices, efforts, errorCopy, isConflict, listsFrom, nameIssue, pointer, prefix, saveBody, sectionPath, usePath, validPercent, type BackupList, type BackupUse, type Section, type Step } from "./backup-models-data";
+import { choices, effortsFor, errorCopy, isConflict, listsFrom, nameIssue, plansPath, pointer, prefix, saveBody, sectionPath, usePath, validPercent, type BackupList, type BackupUse, type Plans, type Section, type Step } from "./backup-models-data";
 
 type Props = { rows: CatalogRow[]; onSaved: () => void | Promise<unknown> };
 type Draft = { name: string; editing: boolean; steps: Step[] };
@@ -55,6 +55,7 @@ export function BackupModels(props: Props) {
 function OwnerBackupModels({ rows, onSaved }: Props) {
   const [snapshot, setSnapshot] = useState<Section | null>(null);
   const [use, setUse] = useState<BackupUse | "failed" | null>(null);
+  const [plans, setPlans] = useState<Plans | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [search, setSearch] = useState("");
   const [removing, setRemoving] = useState<string | null>(null);
@@ -78,6 +79,8 @@ function OwnerBackupModels({ rows, onSaved }: Props) {
     adminFetch<Section>(sectionPath).then((value) => { if (active) setSnapshot(value); })
       .catch((failure: unknown) => { if (active) setError(errorCopy(failure, "Could not load backup models.")); });
     adminFetch<BackupUse>(usePath).then((value) => { if (active) setUse(value); }).catch(() => { if (active) setUse("failed"); });
+    // Without this list only "Maximum" is missing from the choices.
+    adminFetch<Plans>(plansPath).then((value) => { if (active) setPlans(value); }).catch(() => {});
     return () => { active = false; };
   }, []);
 
@@ -219,7 +222,7 @@ function OwnerBackupModels({ rows, onSaved }: Props) {
                         <SelectTrigger aria-label={`Effort for ${label}`}><SelectValue /></SelectTrigger>
                         <SelectContent>
                           <SelectItem value="app">The app&apos;s choice</SelectItem>
-                          {[...new Set([...efforts, step.effort])].filter(Boolean).map((option) => <SelectItem key={option} value={option}>{effortLabels[option] ?? option}</SelectItem>)}
+                          {[...new Set([...effortsFor(step.model, plans), step.effort])].filter(Boolean).map((option) => <SelectItem key={option} value={option}>{effortLabels[option] ?? option}</SelectItem>)}
                         </SelectContent>
                       </Select>
                     </div>

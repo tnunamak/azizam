@@ -635,7 +635,7 @@ it("filter regression: change-type pick-list sends each category and restores al
   }) });
   await screen.findByRole("button", { name: /Details: Created an app/ });
   for (const [label, prefix] of [
-    ["Apps", "app."], ["Keys", "credential."], ["Access plans", "profile."],
+    ["Apps", "app."], ["Keys", "credential."], ["Access plans", "access_plan,profile."],
     ["Shared settings", "operator."], ["Access assignments", "runtime_profile_mapping."],
     ["All changes", undefined],
   ] as const) {

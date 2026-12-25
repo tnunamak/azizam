@@ -131,6 +131,22 @@ def test_an_owner_adds_an_engine_with_a_pasted_key_and_the_key_is_write_only(gat
     assert models[0].headers.get("authorization") == f"Bearer {KEY}"
 
 
+def test_a_pasted_key_stays_when_the_engine_was_saved_but_not_applied(gateway, fake_upstreams, monkeypatch):
+    owner, *_ = owner_and_admin(gateway)
+    fake = _chat_server(fake_upstreams)
+
+    def failing_reload():
+        raise RuntimeError("synthetic reload failure")
+
+    monkeypatch.setattr(gateway.proxy.ADMIN_STORE, "on_service_registry_changed", failing_reload)
+    answer = _create(owner, {"definition": "openai-compatible", "name": "garage-gpu",
+                             "values": {"address": f"{fake.base_url}/v1", "api_key": KEY},
+                             "capabilities": ["chat"], "acknowledge_warnings": True})
+    assert "registry_saved_not_applied" in answer.text
+    secret_id = _record(gateway, "garage-gpu")["config"]["api_key_secret_id"]
+    assert secret_store.provider_secret_status(secret_id, db_path=gateway.path).state != "missing"
+
+
 def test_a_pasted_key_reaches_the_execution_layer_by_reference_only(gateway, fake_upstreams):
     owner, *_ = owner_and_admin(gateway)
     fake = _chat_server(fake_upstreams)

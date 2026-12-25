@@ -378,6 +378,8 @@ class OllamaConformanceTests(unittest.TestCase):
             show = self.client.post("/api/show", json={"model": "default"})
             validate("Show", show.json())
             self.assertTrue({"completion", "vision", "tools"} <= set(show.json()["capabilities"]))
+            # The field's older name, which some clients still send.
+            self.assertEqual(self.client.post("/api/show", json={"name": "default"}).json(), show.json())
             embed_show = self.client.post("/api/show", json={"model": "nomic-embed-text-v1.5"})
             self.assertEqual(embed_show.json()["capabilities"], ["embedding"])
             missing = self.client.post("/api/show", json={"model": "nope"})
