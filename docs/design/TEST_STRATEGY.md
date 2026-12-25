@@ -137,7 +137,8 @@ A `FAIL` opens or updates a `live-red` issue, triaged the same day. The fix is u
 
 ## 2. Affected-only selection
 
-`scripts/test-affected` (exists) stays the local selector and never feeds the gate. Slice L1 completes its contract:
+`scripts/test-affected` (exists) stays the local selector and never feeds the gate. For Python tests it reads the recorded test map
+(`docs/ops/CI.md`, "Affected tests for lanes"); web tests still go by imports. Slice L1 completes its contract:
 
 - **Input.** Committed changes only (`merge-base..HEAD`), as today. This is the documented contract. `--changed-path P` (repeatable) replaces the git diff for mutant replay.
 - **Output.** `--json` prints, per framework, `selected` (case or file IDs), `reason` per changed file, or `UNKNOWN` where the framework has no mapping.

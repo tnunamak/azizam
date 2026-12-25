@@ -33,8 +33,8 @@ if [[ ${1:-} == "--junit-xml-out" ]]; then
   junit_out=$2; shift 2
   [[ ! -e $junit_out ]] || { echo "error: --junit-xml-out $junit_out already exists" >&2; exit 2; }
 fi
-# --test-map-out DIR: also record which repository functions and files each test file used
-# (scripts/ci/testmap_record.py) and copy the per-process shards to the new directory DIR afterwards.
+# --test-map-out DIR [-n N] [FILE...]: record which repository functions and files each test file uses
+# (scripts/ci/testmap_record.py) and copy one shard per test file to the new directory DIR afterwards.
 test_map_out=
 if [[ ${1:-} == "--test-map-out" ]]; then
   (($# >= 2)) || { echo "error: --test-map-out requires a directory" >&2; exit 2; }
@@ -229,6 +229,14 @@ done
 bwrap_args+=(--bind "$tmpfs_source" "$state_dir/tmp")
 bwrap_args+=(--ro-bind "$state_dir/proxy_config.yml" "$state_dir/proxy_config.yml")
 add_read_only_bind "$checkout_root" "$checkout_root"
+if [[ -n $test_map_out ]]; then
+  # A hard-linked copy of the venv in which every Python process loads the recorder; the shared venv stays as it is.
+  cp -al -- "$test_env" "$state_dir/recording-venv"
+  mkdir -- "$tmpfs_source/test-map-records"
+  { printf 'ROOT, OUT = "%s", "%s"\n' "$checkout_root" "$state_dir/tmp/test-map-records"; cat -- "$checkout_root/scripts/ci/testmap_hook.py"; } \
+    > "$state_dir/recording-venv/lib/python$python_minor/site-packages/sitecustomize.py"
+  test_env="$state_dir/recording-venv"
+fi
 add_read_only_bind "$test_env" /venv
 bwrap_args+=(--bind "$state_dir/cache" "$checkout_root/cache")
 
@@ -242,11 +250,10 @@ exec "$@"'
 
 if [[ -n $junit_out ]]; then set -- --junitxml="$state_dir/tmp/junit.xml" "$@"; fi
 if [[ -n $test_map_out ]]; then
-  # `python -m pytest` puts the checkout on the import path, so the plugin loads as a namespace-package module.
-  bwrap_args+=(--setenv TEST_MAP_DIR "$state_dir/tmp/test-map")
-  set -- -p scripts.ci.testmap_record "$@"
-fi
-if [[ ${1:-} == "--python-script" ]]; then
+  # Every test file runs in a process of its own: the arguments are `[-n N] [FILE...]`, not pytest's.
+  bwrap_args+=(--setenv TEST_MAP_DIR "$state_dir/tmp/test-map" --setenv TEST_MAP_RECORDS "$state_dir/tmp/test-map-records")
+  test_command=(/bin/bash -c '"$0" scripts/hermetic_prewarm.py 4; exec "$0" scripts/ci/testmap_record.py run "$@"' "$python_bin" "$@")
+elif [[ ${1:-} == "--python-script" ]]; then
   # Test tooling that drives pytest itself (scripts/mutate) runs as one
   # repo-relative Python file inside the same namespace.
   (($# >= 2)) && [[ $2 == scripts/*.py && -f $checkout_root/$2 ]] || { echo "error: --python-script needs a scripts/*.py file" >&2; exit 2; }

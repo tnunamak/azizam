@@ -11,10 +11,12 @@ the job rows (``erase_prompt_derivatives`` rewrites them), so they have no envel
 from __future__ import annotations
 
 import ast
+import functools
 import re
 import sqlite3
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import NamedTuple
 
 import pytest
 
@@ -48,29 +50,46 @@ def text_of(node: ast.AST) -> str:
     return "".join(n.value for n in ast.walk(node) if isinstance(n, ast.Constant) and isinstance(n.value, str))
 
 
+class Summary(NamedTuple):
+    """What the scans below ask of one function's own code."""
+
+    name: str
+    calls: frozenset[str]  # the names it calls, without the object they are called on
+    sql: tuple[str, ...]  # its strings that hold the word DELETE
+
+
+@functools.lru_cache(maxsize=None)
+def summaries(path: Path) -> tuple[Summary, ...]:
+    """The functions of one file. Parsing the whole code is the cost of these tests, so each file is parsed once."""
+    found = []
+    for function in functions(path):
+        calls, texts = set(), []
+        for node in own_nodes(function):
+            if isinstance(node, ast.Call):
+                calls.add(node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", ""))
+            elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+                texts.append(node.value)
+            elif isinstance(node, ast.JoinedStr):
+                texts.append(text_of(node))
+        found.append(Summary(function.name, frozenset(calls), tuple(text for text in texts if "delete" in text.lower())))
+    return tuple(found)
+
+
+def deleters_matching(pattern: re.Pattern[str]) -> list[tuple[Path, str]]:
+    """(file, function name) for every function whose own code holds SQL that PATTERN finds."""
+    return [(path, function.name) for path in SCANNED for function in summaries(path)
+            if any(pattern.search(text) for text in function.sql)]
+
+
 def deleters() -> dict[str, Path]:
     """Function name -> file, for every function whose own code holds SQL that deletes from ``media_jobs``."""
-    found: dict[str, Path] = {}
-    for path in SCANNED:
-        for function in functions(path):
-            if any(isinstance(n, ast.Constant) and isinstance(n.value, str) and DELETE_JOBS.search(n.value)
-                   or isinstance(n, ast.JoinedStr) and DELETE_JOBS.search(text_of(n))
-                   for n in own_nodes(function)):
-                found[function.name] = path
-    return found
+    return {name: path for path, name in deleters_matching(DELETE_JOBS)}
 
 
 def callers_of(names: set[str]) -> dict[str, set[str]]:
     """For each name, the functions (file:name) that call it."""
-    found: dict[str, set[str]] = {name: set() for name in names}
-    for path in SCANNED:
-        for function in functions(path):
-            for node in own_nodes(function):
-                if isinstance(node, ast.Call):
-                    callee = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
-                    if callee in names:
-                        found[callee].add(f"{path.relative_to(ROOT)}:{function.name}")
-    return found
+    return {name: {f"{path.relative_to(ROOT)}:{function.name}" for path in SCANNED for function in summaries(path)
+                   if name in function.calls} for name in names}
 
 
 def test_the_paths_are_found_in_the_code():

@@ -338,20 +338,52 @@ the gate (Python tier) is unchanged.
 
 ## Affected tests for lanes
 
-`scripts/test-affected [--base REF] [--list] [--e2e]` runs only the tests that
-the commits since the merge base with REF (default `origin/main`) can reach:
+`scripts/test-affected [--base REF] [--list] [--e2e]` runs only the tests that a
+branch's commits can break. The selection runs through the hermetic runner with
+xdist, so commit first. It is a fast check while working, not a gate:
+`scripts/ci-local` still runs everything.
 
-- Python test modules whose static import closure contains a changed `.py`
-  file, changed test modules, and test modules that name a changed file by
-  path (or a changed non-Python file by name). A change to the shared harness
-  (conftest, runner, lock files, `proxy_config.yml`) selects the whole suite.
-  The selection runs through the hermetic runner with xdist, so commit first.
-- `vitest run --changed` when `web/` changed, and with `--e2e` the Playwright
-  specs that `--only-changed` selects (build `web/` first).
+### Python: the recorded test map
 
-Most gateway modules reach `proxy.py`, so a gateway change still selects most
-Python modules (145–231 of 324 on recent commits). It is a fast check
-while working, not a gate: `scripts/ci-local` still runs everything.
+The map says what each test file depends on. A recorded run gives every test file
+a process of its own and writes down the functions that ran, in that process and in
+every program it started, the files read and the directories listed. No list is
+kept by hand.
+
+`scripts/ci/testmap_select.py` compares the map's commit with `HEAD`:
+
+- A changed function selects the test files that ran it.
+- A changed name at the top of a module (a constant, a class body, an import)
+  selects the test files that ran the code that uses the name, in any module.
+- A changed data file selects the test files that read it; a new or deleted file
+  also those that listed its directory or looked for it.
+- A test file that changed, or that the map does not know, always runs. So does the
+  small core set in `tests/always_run.txt`.
+- Everything runs when the rule cannot tell: a change to a shared fixture
+  (`conftest.py`), a migration, a dependency file, the startup file or the runner; a
+  file that does not parse; a map whose commit is unknown here.
+
+```bash
+# Record everything (about as long as two full runs), then join the parts.
+scripts/run-hermetic-pytest.sh --test-map-out ~/.tmp/map -n 12
+python3 scripts/ci/testmap_record.py merge --base "$(git rev-parse HEAD)" \
+  --out ~/.cache/azizam/test-map.json ~/.tmp/map
+
+# Later: record only what the changes since then can have altered.
+python3 scripts/ci/testmap_select.py --map ~/.cache/azizam/test-map.json --head HEAD
+scripts/run-hermetic-pytest.sh --test-map-out ~/.tmp/map2 -n 12 FILE...
+python3 scripts/ci/testmap_record.py merge --previous ~/.cache/azizam/test-map.json \
+  --base "$(git rev-parse HEAD)" --out ~/.cache/azizam/test-map.json ~/.tmp/map2
+```
+
+`scripts/test-affected` reads the map from `AZIZAM_TEST_MAP`, default
+`~/.cache/azizam/test-map.json`. Without a map it falls back to static imports,
+which select most Python modules for most gateway changes.
+
+### Web
+
+`vitest run --changed` when `web/` changed, and with `--e2e` the Playwright specs
+that `--only-changed` selects (build `web/` first).
 
 ## Limits
 
