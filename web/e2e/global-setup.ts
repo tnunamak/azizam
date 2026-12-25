@@ -26,7 +26,7 @@ export default async function setup(config: FullConfig) {
   // Endpoints a probe cannot reach take their structure from a gateway of the
   // oracle's own (fixtures/oracle.ts); intercept.ts reads the file it writes.
   const port = Number(process.env.UI_E2E_PORT ?? "18180");
-  const stateRoot = process.env.UI_E2E_STATE_ROOT ?? path.resolve(__dirname, "../.ui-e2e-state");
+  const stateRoot = process.env.UI_E2E_STATE_ROOT ?? path.resolve(__dirname, "../../.ui-e2e-state");
   const oracleFile = path.resolve("test-results", `intercept-oracle-${port}.json`);
   process.env.INTERCEPT_ORACLE_FILE = oracleFile;
   await Promise.all([
