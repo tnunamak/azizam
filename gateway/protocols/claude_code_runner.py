@@ -410,6 +410,8 @@ def _conversation_key(scope: list[Any], turns: list[tuple[str, str]]) -> str:
 # leave at most 17 blocks, below the plan cache's 20-block lookback. Bound encoded image
 # bytes conservatively by the existing loopback body budget, not the stdout line limit.
 _MAX_REPLAY_PICTURES = 8
+# How many are read to find those eight: a broken picture costs as much to read as a good one.
+_MAX_PICTURES_READ = 16
 _MAX_REPLAY_IMAGE_BYTES = mcp_park.MAX_BODY_BYTES
 # One picture that the model service refuses fails the whole chat, so only a picture that it reads is sent again as one:
 # a whole file in one of its four formats, at most 8,000 pixels a side (its documented limit, 2026-12-25) and 5 MiB of
@@ -505,13 +507,15 @@ def _transcript_blocks(turns: list[tuple[str, str]], *, resumed: bool, pictures:
     # Keep the newest pictures which fit both budgets, without moving a picture away from its mark.
     selected: set[int] = set()
     broken: set[int] = set()
+    read = 0
     remaining = _MAX_REPLAY_IMAGE_BYTES if pictures else 0
     for group in reversed(groups):
         for fragment in reversed(group):
             if isinstance(fragment, tuple) and fragment[1] is not None:
                 block = fragment[1]
                 size = len(block["source"]["data"])
-                if len(selected) < _MAX_REPLAY_PICTURES and size <= remaining:
+                if len(selected) < _MAX_REPLAY_PICTURES and read < _MAX_PICTURES_READ and size <= remaining:
+                    read += 1
                     if _is_whole_picture(block):
                         selected.add(id(block))
                         remaining -= size
@@ -786,16 +790,15 @@ class _Run:
             return
         runner = self._kind.row["runner"]
         deadline = asyncio.get_running_loop().time() + float(runner.get("timeout_seconds") or 600)
-        plan = self._current_plan if self._continuation else self._runner._plan(
-            self._kind, self._payload, self._credential)
         try:
             if self._continuation:
-                async for item in self._read_run(plan, deadline):
+                async for item in self._read_run(self._current_plan, deadline):
                     if isinstance(item, bytes):
                         yield item
                 return
-            attempt, fresh, pictures = plan, False, True
+            fresh, pictures = False, True
             while True:
+                attempt = await self._runner._plan(self._kind, self._payload, self._credential, fresh=fresh, pictures=pictures)
                 outcome = None
                 self._note_start(attempt.resume)
                 self._attempted.append(attempt)
@@ -816,7 +819,6 @@ class _Run:
                     return
                 else:
                     return
-                attempt = self._runner._plan(self._kind, self._payload, self._credential, fresh=fresh, pictures=pictures)
         finally:
             if epoch == self._epoch:
                 if not self._parked or not self._handed_off:
@@ -1142,8 +1144,8 @@ class ClaudeCodeRunner:
     def continues_turn(self, items: list[Any], start: int) -> bool:
         return False
 
-    def _plan(self, kind: SubscriptionKind, payload: Mapping[str, Any], credential: "Credential", *,
-              fresh: bool = False, pictures: bool = True) -> _Plan:
+    async def _plan(self, kind: SubscriptionKind, payload: Mapping[str, Any], credential: "Credential", *,
+                    fresh: bool = False, pictures: bool = True) -> _Plan:
         turns = [(str(role), str(text)) for role, text in payload["turns"]]
         ttl = float(kind.row["runner"].get("session_ttl_seconds") or 0)
         if credential.value.home not in self._swept:
@@ -1161,7 +1163,8 @@ class ClaudeCodeRunner:
                 break
         new = turns[known:]
         if any(role != "user" for role, _ in new):
-            blocks = _transcript_blocks(new, resumed=resume is not None, pictures=pictures)
+            # Reading pictures takes up to seconds, and every other request waits for this event loop.
+            blocks = await asyncio.to_thread(_transcript_blocks, new, resumed=resume is not None, pictures=pictures)
         else:
             blocks = [{"type": "text", "text": text} for _, text in new]
         return _Plan(scope=scope, turns=turns, resume=resume, lookup_key=keys[known], blocks=blocks,
