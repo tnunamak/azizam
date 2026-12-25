@@ -155,6 +155,73 @@ class AnthropicRequestTranslationTests(unittest.TestCase):
                 with self.assertRaisesRegex(anthro.AnthropicTranslationError, r"output_config\.effort"):
                     anthro.messages_request_to_canonical(request)
 
+    def test_output_config_format_becomes_response_format(self) -> None:
+        schema = {"type": "object", "properties": {"answer": {"type": "string"}}, "required": ["answer"]}
+        body = {
+            "model": "m",
+            "max_tokens": 64,
+            "output_config": {"format": {"type": "json_schema", "schema": schema}},
+            "messages": [{"role": "user", "content": "q"}],
+        }
+        out = anthro.messages_request_to_canonical(body)
+        self.assertEqual(
+            out["response_format"],
+            {"type": "json_schema", "json_schema": {"name": "output_format", "schema": schema}},
+        )
+        self.assertNotIn("strict", out["response_format"]["json_schema"])
+        # Counting tokens goes through the same translation and still works.
+        self.assertGreaterEqual(anthro.estimate_count_tokens(body)["input_tokens"], 1)
+
+    def test_output_config_effort_and_format_together(self) -> None:
+        schema = {"type": "object", "properties": {}}
+        body = {
+            "model": "m",
+            "max_tokens": 64,
+            "thinking": {"type": "adaptive"},
+            "output_config": {"effort": "high", "format": {"type": "json_schema", "schema": schema}},
+            "messages": [{"role": "user", "content": "q"}],
+        }
+        out = anthro.messages_request_to_canonical(body)
+        self.assertEqual(out["reasoning_effort"], "high")
+        self.assertEqual(out["response_format"]["json_schema"]["schema"], schema)
+
+    def test_output_config_format_null_or_missing_changes_nothing(self) -> None:
+        base = {"model": "m", "max_tokens": 64, "messages": [{"role": "user", "content": "q"}]}
+        plain = anthro.messages_request_to_canonical(base)
+        self.assertNotIn("response_format", plain)
+        for output_config in ({"format": None}, {"effort": "high"}, {}):
+            with self.subTest(output_config=output_config):
+                out = anthro.messages_request_to_canonical({**base, "output_config": output_config})
+                self.assertNotIn("response_format", out)
+                self.assertEqual(out, plain)
+
+    def test_output_config_format_bad_shapes_are_refused(self) -> None:
+        base = {"model": "m", "max_tokens": 64, "messages": [{"role": "user", "content": "q"}]}
+        for fmt in (
+            "json_schema",
+            {"type": "json_object", "schema": {"type": "object"}},
+            {"type": "json_schema", "schema": "object"},
+            {"type": "json_schema"},
+        ):
+            with self.subTest(format=fmt):
+                with self.assertRaisesRegex(anthro.AnthropicTranslationError, r"output_config\.format"):
+                    anthro.messages_request_to_canonical({**base, "output_config": {"format": fmt}})
+
+    def test_text_only_plan_model_refuses_the_translated_format(self) -> None:
+        from gateway.protocols import claude_code_runner
+        from gateway.provider_protocols import RequestError
+
+        canonical = anthro.messages_request_to_canonical({
+            "model": "m",
+            "max_tokens": 64,
+            "output_config": {"format": {"type": "json_schema", "schema": {"type": "object"}}},
+            "messages": [{"role": "user", "content": "q"}],
+        })
+        # Plan dispatch drops max_tokens (the kind's dropped_fields) before the runner sees the request.
+        checked = {key: value for key, value in canonical.items() if key != "max_tokens"}
+        with self.assertRaisesRegex(RequestError, "Only text answers are supported for this plan model"):
+            claude_code_runner._chat_payload(checked)
+
     def test_prior_thinking_blocks_are_dropped_from_history(self) -> None:
         out = anthro.messages_request_to_canonical(
             {
