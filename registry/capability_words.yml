@@ -279,3 +279,13 @@ presentation:
     embeddings: embed
     workflow: workflow
     mesh: mesh
+    # Try runs these through a workflow: a link for one opens the workflows of that kind.
+    video: workflow
+    music: workflow
+    sfx: workflow
+    sound_effects: workflow
+    audio: workflow
+  # The workflow capabilities a word stands for, when they are not just the word itself.
+  kind_capabilities:
+    sound_effects: [sfx]
+    audio: [music, sfx, audio]

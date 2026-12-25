@@ -413,6 +413,7 @@ export interface CapabilityPresentation {
   text_image_intents: Array<string>;
   text_image_task: string;
   query_tabs?: Record<string, string>;
+  kind_capabilities?: Record<string, Array<string>>;
 }
 
 export interface CatalogJobFile {

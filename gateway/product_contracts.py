@@ -473,6 +473,7 @@ class CapabilityPresentation(TypedDict):
     text_image_intents: list[str]
     text_image_task: str
     query_tabs: NotRequired[dict[str, str]]
+    kind_capabilities: NotRequired[dict[str, list[str]]]
 
 
 class CatalogJobFile(TypedDict):

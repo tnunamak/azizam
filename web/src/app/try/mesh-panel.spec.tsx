@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { PICTURE_ITEM, stubbedLibrary } from "../../../tests/helpers/library-stub";
 import { MeshMode, type MeshModeProps } from "./mesh-panel";
+import { meshFormSpec } from "./mesh-fields";
 import {
   MESH_BUSY_MESSAGE,
   MESH_CANCELED_MESSAGE,
@@ -26,22 +27,24 @@ vi.mock("./mesh-mode", async (importOriginal) => ({
 
 const fetchMock = vi.fn();
 const PICTURE = new File(["png"], "mug.png", { type: "image/png" });
-const DETAIL: MeshModeProps["detail"] = {
-  choices: [
-    { value: 512, label: "512" },
-    { value: 1024, label: "1024" },
-    { value: 1536, label: "1536" },
+const WORKFLOW = {
+  id: "mesh.generate.owner-demo",
+  inputs: [
+    { name: "image", type: "string", required: true, asset: true, media_type: "image/*", label: "picture" },
+    { name: "resolution", type: "integer", enum: [512, 1024, 1536], default: 1024, label: "detail" },
+    { name: "seed", type: "integer", minimum: 0, maximum: 4294967295, label: "variation number" },
+    { name: "bg_removal", type: "string", enum: ["threshold", "birefnet"], label: "background removal" },
   ],
-  defaultValue: 1024,
 };
+const SPEC = meshFormSpec(WORKFLOW, WORKFLOW);
 
 function renderPanel(
   getSecret: MeshModeProps["getSecret"] = async () => "test-secret",
-  options: { busy?: boolean; active?: boolean; initialFile?: File | null } = {},
+  options: { busy?: boolean; active?: boolean; initialFile?: File | null; spec?: MeshModeProps["spec"] } = {},
 ) {
   const panel = (active: boolean) => (
     <MeshMode
-      detail={DETAIL}
+      spec={options.spec ?? SPEC}
       getSecret={getSecret}
       busy={options.busy ?? false}
       active={active}
@@ -172,6 +175,20 @@ test("sends the seed and background removal from the more-options fields", async
   await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
   expect(sent().form.get("seed")).toBe("42");
   expect(sent().form.get("bg_removal")).toBe("threshold");
+});
+
+test("with several number boxes the message says which one is wrong", async () => {
+  const workflow = {
+    id: "mesh.generate.invented",
+    inputs: [...WORKFLOW.inputs, { name: "salt", type: "integer", minimum: -5, maximum: 5 }],
+  };
+  const { container } = renderPanel(undefined, { spec: meshFormSpec(workflow, workflow) });
+  await choosePicture(container);
+  await userEvent.click(screen.getByText("More options"));
+  await userEvent.type(screen.getByLabelText(/^Salt/), "9");
+  await userEvent.click(screen.getByRole("button", { name: "Make 3D model" }));
+  expect(screen.getByRole("alert")).toHaveTextContent("Salt: Enter a whole number from -5 to 5, or leave it empty.");
+  expect(fetchMock).not.toHaveBeenCalled();
 });
 
 test("shows the gateway's own message for a 503 and offers no viewer", async () => {
