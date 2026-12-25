@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from gateway import admin_store, asset_claims, asset_types, media_jobs, receipt_store
-from gateway.app_expiry import Facts, Rule, dry_run
+from gateway.app_expiry import Facts, Rule, dry_run, is_time
 from gateway.directory_index import stored_digest
 
 AUDIO_SUFFIXES = frozenset(asset_types.asset_suffixes_by_prefix()["aud"])
@@ -104,8 +104,7 @@ def _facts(path: Path, origins: list[tuple[str, str | None, Mapping[str, Any], A
     claims = sidecar.get("claims")
     # Files from before claims existed have none. One that is there and cannot be read makes the age unknown.
     stored = [claim.get("at") if isinstance(claim, Mapping) else None for claim in claims.values()] if isinstance(claims, Mapping) else []
-    readable_age = all(type(at) in (int, float) for at in stored)
-    ended = [updated for *_, updated in origins if type(updated) in (int, float)]
+    times = [stat.st_mtime, *stored, *(updated for *_, updated in origins if updated is not None)]
     unfinished = any(status is not None and status not in media_jobs.TERMINAL_STATUSES for _, status, _, _ in origins)
     return Facts(
         asset_id=asset_id, is_audio=True, is_creation=bool(origins),
@@ -113,7 +112,7 @@ def _facts(path: Path, origins: list[tuple[str, str | None, Mapping[str, Any], A
         makers=frozenset(makers), provenance_known=known,
         kept=asset_claims.kept(sidecar) if claims is None or isinstance(claims, Mapping) else None,
         shared=False, held=asset_id in held or unfinished,
-        newest_store_time=max([stat.st_mtime, *stored, *ended]) if readable_age else None, size=stat.st_size,
+        newest_store_time=max(times) if all(map(is_time, times)) else None, size=stat.st_size,
     )
 
 

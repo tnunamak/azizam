@@ -12,7 +12,7 @@ _DAY = 86_400
 _LAST_TIME = 253402300800
 
 
-def _time(value: object) -> bool:
+def is_time(value: object) -> bool:
     return type(value) in (int, float) and 0 <= value < _LAST_TIME
 
 
@@ -22,7 +22,7 @@ class Rule:
     since: float
 
     def __post_init__(self) -> None:
-        if type(self.days) is not int or not 1 <= self.days <= 365 or not _time(self.since):
+        if type(self.days) is not int or not 1 <= self.days <= 365 or not is_time(self.since):
             raise ValueError("invalid expiry rule")
 
 
@@ -108,13 +108,13 @@ def decide(facts: Facts, rules: Mapping[str, Rule], now: float) -> Verdict:
         return _stay("shared")
     if facts.held is not False:
         return _stay("held")
-    if not _time(now) or not _time(facts.newest_store_time) or facts.newest_store_time > now:
+    if not is_time(now) or not is_time(facts.newest_store_time) or facts.newest_store_time > now:
         return _stay("age_unknown")
 
     applicable = [rules[owner[4:]] for owner in facts.owners]
     by_age = facts.newest_store_time + max(rule.days for rule in applicable) * _DAY
     by_grace = max(rule.since for rule in applicable) + _DAY
-    if not _time(by_age) or not _time(by_grace):
+    if not is_time(by_age) or not is_time(by_grace):
         return _stay("age_unknown")
     if now < by_age:
         return _stay("too_young")

@@ -82,6 +82,8 @@ def test_an_old_song_of_a_service_app_would_go(library):
     ({"sidecar": {"owner_key_hashes": ["app:robot"], "claims": "damaged"}}, "kept"),
     ({"sidecar": {"owner_key_hashes": ["app:robot"], "claims": {"app:robot": {"at": NOW - DAY}}}}, "too_young"),
     ({"sidecar": {"owner_key_hashes": ["app:robot"], "claims": {"app:robot": {"at": "yesterday"}}}}, "age_unknown"),
+    *[({"sidecar": {"owner_key_hashes": ["app:robot"], "claims": {"app:robot": {"at": at}}}}, "age_unknown")
+      for at in (float("nan"), float("inf"), -1, True, 1e18, None)],
     ({"sidecar": {"owner_key_hashes": ["app:robot"], "claims": {"app:robot": {"name": "Song"}}}}, "age_unknown"),
     ({"status": "running"}, "held"),
 ])
