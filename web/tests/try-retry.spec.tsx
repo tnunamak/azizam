@@ -57,8 +57,29 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-it("a failed result offers Edit and run again, which repeats nothing", async () => {
+it("a failure that can pass offers Try again, which sends the same request again", async () => {
   const user = userEvent.setup();
+  render(<TryPage />);
+  await waitFor(() =>
+    expect(screen.getByRole("combobox", { name: "Model" })).toHaveTextContent("Chat model"),
+  );
+  await user.click(screen.getByRole("button", { name: "Try an example" }));
+  await user.click(screen.getByRole("button", { name: "Run" }));
+  // The answer's own text is not a sentence for people, so it is not shown.
+  expect(await screen.findByText("Something went wrong and we don’t know what. Your words are still here. Try again.")).toBeVisible();
+  expect(screen.queryByText("Request failed")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Try again" }));
+  const sent = () => fetchMock.mock.calls.filter(([, init]) => init?.method === "POST");
+  await waitFor(() => expect(sent()).toHaveLength(2));
+  expect(sent()[1][1].body).toBe(sent()[0][1].body);
+});
+
+it("a request refused for what it asks offers Edit and run again, which repeats nothing", async () => {
+  const user = userEvent.setup();
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) =>
+    init?.method === "POST"
+      ? json({ error: { message: "This prompt is too long." } }, 422)
+      : json(url.includes("workflows") ? workflows : models));
   render(<TryPage />);
   await waitFor(() =>
     expect(screen.getByRole("combobox", { name: "Model" })).toHaveTextContent("Chat model"),
@@ -66,7 +87,7 @@ it("a failed result offers Edit and run again, which repeats nothing", async () 
   const promptBox = screen.queryByRole("textbox", { name: /^(Prompt|Question)$/ }) as HTMLTextAreaElement | null;
   if (promptBox && promptBox.value === "") await user.click(screen.getByRole("button", { name: "Try an example" }));
   await user.click(screen.getByRole("button", { name: "Run" }));
-  expect(await screen.findByText("Request failed")).toBeVisible();
+  expect(await screen.findByText("This prompt is too long.")).toBeVisible();
   // The old "Try again" reloaded the model list and left the failure in
   // place, which read as a retry that failed.
   expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
@@ -77,7 +98,7 @@ it("a failed result offers Edit and run again, which repeats nothing", async () 
     fetchMock.mock.calls.filter(([, init]) => init?.method === "POST"),
   ).toHaveLength(1);
   expect(screen.getByRole("textbox", { name: "Prompt" })).toHaveFocus();
-  expect(screen.getByText("Request failed")).toBeVisible();
+  expect(screen.getByText("This prompt is too long.")).toBeVisible();
   expect(account.tryKey).toHaveBeenCalledTimes(1);
   expect(account.revokeKey).not.toHaveBeenCalled();
 });
@@ -135,10 +156,10 @@ it.each([
       now += 42;
       const response = json(
         {
-          error: { message: "Provider unavailable" },
+          error: { message: "This prompt is too long." },
           ...(source === "payload" ? { request_id: requestId } : {}),
         },
-        503,
+        422,
       );
       if (source !== "payload" && source !== "missing")
         response.headers.set(source, requestId);
@@ -155,11 +176,11 @@ it.each([
     const promptBox = screen.queryByRole("textbox", { name: /^(Prompt|Question)$/ }) as HTMLTextAreaElement | null;
     if (promptBox && promptBox.value === "") await user.click(screen.getByRole("button", { name: "Try an example" }));
     await user.click(screen.getByRole("button", { name: "Run" }));
-    expect(await screen.findByText("Provider unavailable")).toBeVisible();
+    expect(await screen.findByText("This prompt is too long.")).toBeVisible();
     // Status and time are technical: folded, not in the card (PF-006).
-    expect(screen.getByText(/HTTP 503 · 42 ms/)).not.toBeVisible();
+    expect(screen.getByText(/HTTP 422 · 42 ms/)).not.toBeVisible();
     await user.click(screen.getByText("Technical details"));
-    expect(screen.getByText(/HTTP 503 · 42 ms/)).toBeVisible();
+    expect(screen.getByText(/HTTP 422 · 42 ms/)).toBeVisible();
     if (source === "missing") {
       expect(screen.queryByRole("link")).not.toBeInTheDocument();
     } else {
@@ -178,7 +199,7 @@ it.each([
     expect(
       fetchMock.mock.calls.filter(([, init]) => init?.method === "POST"),
     ).toHaveLength(1);
-    expect(screen.getByText(/HTTP 503 · 42 ms/)).toBeInTheDocument();
+    expect(screen.getByText(/HTTP 422 · 42 ms/)).toBeInTheDocument();
   } finally {
     clock.mockRestore();
   }

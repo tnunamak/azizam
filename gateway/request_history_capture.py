@@ -181,7 +181,7 @@ def _forget_requested(body: request_history.BodyCapture) -> bool:
     if not isinstance(source, dict):
         return False
     try:
-        return retention.requested_mode(source) == "forget"
+        return any(retention.requested_mode(part) == "forget" for part in request_history.control_bodies(source))
     except retention.PromptModeError:
         return True
 

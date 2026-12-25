@@ -183,7 +183,7 @@ def test_video_67_completed_status_has_terminal_fields(tmp_path):
     run(tmp_path, exercise)
 
 
-def test_video_68_running_status_exposes_progress(tmp_path):
+def test_video_68_running_status_shows_no_invented_progress(tmp_path):
     async def exercise(w):
         vid = await w.create()
         await drive(w, vid, "running")
@@ -191,7 +191,8 @@ def test_video_68_running_status_exposes_progress(tmp_path):
         assert response.status_code == 200
         body = response.json()
         assert body["status"] == "in_progress" and body["azizam_status"] == "running"
-        assert body["progress"] == 50  # the recorded history-running wire value
+        assert body["progress"] == 0       # the engine works, but has not said how far it is
+        assert body["phase"] == "making" and body["elapsed_seconds"] >= 0 and body["making_started_at"] > 0
         assert body["completed_at"] is None
     run(tmp_path, exercise)
 
@@ -207,6 +208,11 @@ def test_video_69_failed_status_carries_sanitized_error(tmp_path):
         assert body["error"] == {"code": "video_generation_failed",
                                  "message": "ComfyUI LTXVConcatAVLatent node 12: execution failed"}
         assert "oom" not in response.text
+        content = await w.content(vid)
+        assert content.status_code == 409 and "Retry-After" not in content.headers
+        assert content.json()["error"]["code"] == "video_failed"
+        assert content.json()["error"]["message"] == (
+            "This video failed: ComfyUI LTXVConcatAVLatent node 12: execution failed. Send the request again to make a new one.")
     run(tmp_path, exercise)
 
 
@@ -216,6 +222,7 @@ def test_video_70_unfinished_content_is_not_ready(tmp_path):
         response = await w.content(vid)
         assert response.status_code == 404
         assert response.json()["error"]["code"] == "video_not_ready"
+        assert 5 <= int(response.headers["Retry-After"]) <= 120
         assert "queued" in response.json()["error"]["message"]
         assert not w.engine.calls("GET", "/view")
         assert w.video_files() == {}

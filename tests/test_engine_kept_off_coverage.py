@@ -25,7 +25,7 @@ from tests.test_realtime_transcription_route import RealtimeTranscriptionCase
 
 WHY = "Reserved for the test"
 REAL_OVERRIDE_DOCS = proxy._operator_override_docs  # dispatch_env replaces it
-SAYS = "The owner has kept this out of use since "
+SAYS = " been paused since "
 
 
 def _all_ids() -> set[str]:
@@ -36,7 +36,7 @@ def _run_a_mode(monkeypatch) -> None:
     """A mode that names every engine is running, and the real overlay lays it over the marks (there are none)."""
     ids = tuple(sorted(_all_ids()))
     running = engine_modes.Running("test", "Test", WHY, ids, "run-1", int(proxy.time.time()) - 60)
-    monkeypatch.setattr(proxy, "CURRENT_MODE", SimpleNamespace(read=lambda: running, get=lambda: running))
+    monkeypatch.setattr(proxy, "CURRENT_MODE", SimpleNamespace(read=lambda: running, get=lambda: running, known=lambda: running))
     monkeypatch.setattr(proxy, "_operator_override_docs", REAL_OVERRIDE_DOCS)
     monkeypatch.setattr(proxy.ADMIN_STORE, "operator_overrides", lambda: {})
 
@@ -71,7 +71,7 @@ def test_a_direct_request_is_refused_with_the_owners_sentence_and_reaches_no_eng
                         lambda *_a, **_kw: SimpleNamespace(id="test-service", configured=True))
     response = client.post(path, json=body)
     assert response.status_code == 503, response.text
-    assert _said(response).startswith(SAYS) and WHY in _said(response), response.text
+    assert SAYS in _said(response) and WHY in _said(response), response.text
     assert int(response.headers["retry-after"]) > 0
     assert not calls
     assert all_off == []

@@ -29,7 +29,10 @@ export type ImageJobDeps<Content> = {
 
 export type ImageJobOutcome<Content> =
   | { kind: "done"; content: Content; jobId: string; requestId?: string }
-  | { kind: "failed"; message: string; requestId?: string }
+  /** `message` is the job's own text, which may not be written for people. */
+  | { kind: "failed"; message?: string; jobId: string; requestId?: string }
+  // The gateway answers and the job goes on; only this loop stops asking.
+  | { kind: "slow"; jobId: string }
   // The connection dropped and never came back in time. The job may well
   // have finished; this is not a failure.
   | { kind: "lost"; jobId?: string }
@@ -39,7 +42,7 @@ export const POLL_MS = 2000;
 export const SUBMIT_ATTEMPTS = 4;
 /** No answer from the gateway for this long: say it may still be finishing. */
 export const LOST_AFTER_MS = 90_000;
-/** A picture that takes longer than this is reported as still finishing. */
+/** A picture that takes longer than this is reported as still being made. */
 export const GIVE_UP_AFTER_MS = 10 * 60_000;
 
 const TERMINAL_OK = new Set(["succeeded", "completed"]);
@@ -71,7 +74,7 @@ export async function runImageJob<Content>(
   for (;;) {
     if (deps.stopped()) return { kind: "stopped" };
     if (TERMINAL_BAD.has(status)) {
-      return { kind: "failed", message: failureText(undefined), requestId };
+      return { kind: "failed", jobId: job.id, requestId };
     }
     if (TERMINAL_OK.has(status)) {
       try {
@@ -84,11 +87,11 @@ export async function runImageJob<Content>(
         // Fall through: wait, then try the content again.
       }
     }
-    if (deps.now() - started > GIVE_UP_AFTER_MS) {
-      return { kind: "lost", jobId: job.id };
-    }
     if (deps.now() - lastAnswer > LOST_AFTER_MS) {
       return { kind: "lost", jobId: job.id };
+    }
+    if (deps.now() - started > GIVE_UP_AFTER_MS) {
+      return { kind: "slow", jobId: job.id };
     }
     await deps.wait(POLL_MS);
     if (deps.stopped()) return { kind: "stopped" };
@@ -101,7 +104,8 @@ export async function runImageJob<Content>(
       if (TERMINAL_BAD.has(status)) {
         return {
           kind: "failed",
-          message: failureText(next.error),
+          message: next.error,
+          jobId: job.id,
           requestId,
         };
       }
@@ -110,8 +114,4 @@ export async function runImageJob<Content>(
       if (!deps.isNetworkFailure(error)) throw error;
     }
   }
-}
-
-function failureText(error: string | undefined) {
-  return error?.trim() || "The gateway could not make this picture.";
 }

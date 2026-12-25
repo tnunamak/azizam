@@ -970,7 +970,7 @@ test("a picture survives a dropped connection and never reports the browser's er
   await expect(page.getByText(/request failed/i)).toHaveCount(0);
 });
 
-test("a picture whose connection never returns says it may still be finishing", async ({
+test("a picture whose connection never returns says where to look", async ({
   page,
 }) => {
   await page.goto("/try/");
@@ -983,7 +983,7 @@ test("a picture whose connection never returns says it may still be finishing", 
   await takeExampleIfEmpty(page);
   await page.getByRole("button", { name: "Run", exact: true }).click();
   await expect(
-    page.getByText("Your picture may still be finishing"),
+    page.getByText("The connection dropped", { exact: true }),
   ).toBeVisible({ timeout: 30_000 });
   await expect(
     page.getByRole("link", { name: "Open Library" }),

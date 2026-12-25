@@ -24,11 +24,14 @@ from gateway.compat import get_env
 from gateway import engine_work, ui_routes
 
 import json
+import logging
 import os
 import threading
 import time
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Mapping
+
+_LOG = logging.getLogger("azizam.drain")
 
 DRAINING_ERROR_CODE = "gateway_draining"
 
@@ -138,7 +141,10 @@ class DrainState:
             try:
                 counts[name] = max(0, int(counter()))
             except Exception:  # noqa: BLE001 - a broken counter must not break status
-                counts[name] = 0
+                # Nobody knows whether such a job runs, so the restart waits as if one does. It gives up after its own
+                # time limit and names this kind, instead of cutting work off without a word.
+                _LOG.warning("the count of running %s jobs could not be read; it counts as one", name, exc_info=True)
+                counts[name] = 1
         return counts
 
     # -- request tracking ---------------------------------------------------

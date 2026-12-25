@@ -1,153 +1,756 @@
 #!/usr/bin/env python3
-"""Select tests reached by a git diff and a recorded test map."""
+"""Select the Python test files that a change can break, from a recorded test map.
+
+usage: testmap_select.py --map MAP [--repo DIR] [--base REV] [--head REV] [--json]
+
+MAP comes from scripts/ci/testmap_record.py: for each test file, the repository functions that ran, the files that were
+read and the directories that were listed, in the test process and in every process it started. The change is the
+difference between REV --base (default: the commit the map was recorded on) and --head (default HEAD). Prints one test
+file per line, or ALL; the reasons go to stderr, or everything as one JSON object with --json.
+
+The rule, for each changed file:
+
+- A test file that read it, or listed the directory that gained or lost it, is selected.
+- A Python file is compared as syntax trees, so a comment or a moved line changes nothing. A changed function body can
+  only matter to a test file that ran the function. A changed module or class level name matters to whoever ran a
+  function that uses the name, followed through imports and through other names made from it. Any other change of code
+  that runs at import (a decorator, a base class, a call) matters to every test file that imported the module.
+- Changed and new test files, tests/always_run.txt, and test files that did not pass when the map was made always run.
+- Shared fixtures, configuration, dependencies, migrations, the runner, this rule, and anything it cannot read select ALL.
+"""
 
 from __future__ import annotations
 
 import argparse
 import ast
+import builtins
+from collections.abc import Iterable, Iterator
+import functools
 import json
+from pathlib import Path, PurePosixPath
 import re
 import subprocess
 import sys
-from pathlib import Path
 
-HARNESS = {
-    "pytest.ini", "pyproject.toml", "requirements.txt", "tests/_hermetic.py",
-    "tests/requirements-hermetic.in", "tests/requirements-hermetic.lock",
-    "scripts/run-hermetic-pytest.sh", "scripts/hermetic_source_preflight.sh",
-    "scripts/ci/testmap_record.py", "scripts/ci/testmap_select.py",
-}
+VERSION = 2
+MODULE = "<module>"
+ALWAYS_RUN = "tests/always_run.txt"
+EVERYTHING = re.compile(
+    r"(^|/)conftest\.py$|^tests/_hermetic\.py$|^tests/registry_test_helpers\.py$"
+    r"|(^|/)(pytest\.ini|pyproject\.toml|setup\.cfg|tox\.ini)$|(^|/)requirements[^/]*\.(txt|in|lock)$"
+    r"|^proxy_config[^/]*\.ya?ml$|^tests/fixtures/config_homes/|(^|/)migrations?/|(^|/)[^/]*migrations?\.(py|sql)$"
+    r"|^scripts/(run-hermetic-pytest\.sh|hermetic_[^/]*|low-priority|lib/.*)$|^scripts/ci/testmap_[^/]*$")
+# Decorators that only wrap the function: nothing else learns of it when the module is imported.
+QUIET_DECORATORS = {"staticmethod", "classmethod", "property", "cache", "lru_cache", "cached_property", "wraps",
+                    "contextmanager", "asynccontextmanager", "override", "overload", "abstractmethod", "setter", "getter"}
+# Calls in a module-level value that only build the value.
+QUIET_CALLS = {"frozenset", "set", "tuple", "list", "dict", "len", "min", "max", "sum", "sorted", "range", "str", "int",
+               "float", "bool", "bytes", "compile", "Path", "MappingProxyType", "timedelta", "getLogger", "Lock", "RLock",
+               "TypeVar", "join", "split", "format", "strip", "lower", "upper", "items", "keys", "values", "union"}
+# A function that uses one of these can see a name without spelling it.
+REFLECTION = {"vars", "dir", "getmembers", "__dict__", "globals", "getattr()"}  # getattr(): of a computed name
+SPELLED = re.compile(r"(?:^|[.:])([^\W\d]\w*)$")
+FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
+
+
+class SelectAll(Exception):
+    """The rule cannot tell what the change reaches."""
+
+
+class Tree:
+    """The files of one commit."""
+
+    def __init__(self, repo: Path, revision: str):
+        self.repo = repo
+        self.revision = git(repo, "rev-parse", "--verify", f"{revision}^{{commit}}").strip()
+
+    @functools.cached_property
+    def blobs(self) -> dict[str, str]:
+        rows = git(self.repo, "ls-tree", "-r", "-z", self.revision).split("\0")
+        return {row.split("\t", 1)[1]: row.split()[2] for row in rows if row}
+
+    def files(self) -> Iterable[str]:
+        return self.blobs.keys()
+
+    @functools.cached_property
+    def python(self) -> dict[str, str]:
+        """The text of every Python file."""
+        paths = [path for path in self.blobs if path.endswith(".py")]
+        done = subprocess.run(["git", "-C", str(self.repo), "cat-file", "--batch"], check=True, capture_output=True,
+                              input="".join(f"{self.blobs[path]}\n" for path in paths).encode())
+        found, at = {}, 0
+        for path in paths:
+            line = done.stdout.index(b"\n", at)
+            size = int(done.stdout[at:line].split()[2])
+            found[path] = done.stdout[line + 1:line + 1 + size].decode(errors="surrogateescape")
+            at = line + size + 2
+        return found
+
+    def text(self, path: str) -> str:
+        return self.python[path] if path in self.python else git(self.repo, "cat-file", "blob", self.blobs[path])
+
+    def parsed(self, path: str) -> ast.Module:
+        try:
+            return parse(self.python[path])
+        except (SyntaxError, ValueError) as exc:
+            raise SelectAll(f"cannot parse {path}: {exc}") from exc
+
+    @functools.cached_property
+    def words(self) -> dict[str, list[str]]:
+        found: dict[str, list[str]] = {}
+        for path, words in self.words_of.items():
+            for word in words:
+                found.setdefault(word, []).append(path)
+        return found
+
+    @functools.cached_property
+    def words_of(self) -> dict[str, set[str]]:
+        return {path: set(re.findall(r"\w+", text)) for path, text in self.python.items()}
+
+    def python_files_with(self, word: str) -> list[str]:
+        return self.words.get(word, [])
+
+    @functools.cache
+    def uses(self, path: str) -> dict[str, list[Use]]:
+        self.parsed(path)  # says which file cannot be read
+        return uses_in(self.python[path])
+
+    @functools.cache
+    def module_file(self, user: str, dotted: str) -> str | None:
+        """The repository file that USER gets for the module DOTTED, if it is one of ours."""
+        relative = dotted.replace(".", "/")
+        for root in ("", "tests/", PurePosixPath(user).parent.as_posix() + "/"):
+            for name in (f"{root}{relative}.py", f"{root}{relative}/__init__.py"):
+                if name.removeprefix("./") in self.blobs:
+                    return name.removeprefix("./")
+        return None
+
+    def may_be(self, user: str, dotted: str, path: str) -> bool:
+        """Whether the module DOTTED, as USER says it, can be PATH. A name we cannot place counts by its last part."""
+        source = self.module_file(user, dotted)
+        return source == path if source else dotted.rsplit(".", 1)[-1] == module_word(path)
+
+    @functools.cache
+    def imports(self, user: str) -> dict[str, set[str]]:
+        """What each name that USER imports, anywhere in the file, stands for."""
+        found: dict[str, set[str]] = {}
+        for node in ast.walk(self.parsed(user)):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    found.setdefault(alias.asname or alias.name.split(".")[0], set()).add(
+                        alias.name if alias.asname else alias.name.split(".")[0])
+            elif isinstance(node, ast.ImportFrom):
+                for alias in node.names:
+                    found.setdefault(alias.asname or alias.name, set()).add(f"{absolute(user, node)}.{alias.name}")
+        return found
+
+    def other_module(self, user: str, base: str, path: str) -> bool:
+        """Whether BASE, in USER, is an imported module that is not PATH."""
+        meant = self.imports(user).get(base)
+        if not meant:
+            return False
+        for dotted in meant:
+            source = self.module_file(user, dotted)
+            if source == path:
+                return False
+            if source is None and self.module_file(user, dotted.rpartition(".")[0] or dotted):
+                return False  # an object out of one of our modules: it can be anything
+        return True
+
+    @functools.cached_property
+    def reflective(self) -> list[tuple[str, str, str, str, set[str]]]:
+        """Each use of code that can see a name without spelling it: file, scope, how, what it looks at (if that has a
+        name) and the words of the file."""
+        found = []
+        for word in REFLECTION:
+            for user in self.python_files_with(word.removesuffix("()")):
+                for use in self.uses(user).get(word, ()):
+                    if use.kind == "attribute" or use.kind == "name" and (use.called or word == "getattr()"):
+                        found.append((user, use.scope, word, use.source, self.words_of[user]))
+        return found
+
+
+@functools.cache
+def parse(text: str) -> ast.Module:
+    """By text, so that the two commits share the files that are the same in both."""
+    return ast.parse(text)
+
+
+@functools.cache
+def uses_in(text: str) -> dict[str, list[Use]]:
+    return uses(parse(text))
 
 
 def git(repo: Path, *args: str) -> str:
-    return subprocess.run(["git", "-C", str(repo), *args], check=True, text=True,
-                          capture_output=True).stdout
+    return subprocess.run(["git", "-C", str(repo), *args], check=True, text=True, capture_output=True).stdout
 
 
-def parent_dir(path: str) -> str:
-    """The directory a listing of which shows `path` (\".\" for the root)."""
-    return Path(path).parent.as_posix()
+# --- syntax ---
+
+def module_word(path: str) -> str:
+    file = PurePosixPath(path)
+    return file.parent.name if file.name == "__init__.py" else file.stem
 
 
-def lists_it(entry: dict, status: str, path: str) -> bool:
-    """A listing sees only additions and deletions in the directory it read."""
-    return status in ("A", "D") and parent_dir(path) in entry.get("listed", [])
+def absolute(user: str, node: ast.ImportFrom) -> str:
+    return absolute_name(user, "." * node.level + (node.module or ""))
 
 
-def changed_files(repo: Path, base: str) -> list[tuple[str, str]]:
-    rows = git(repo, "diff", "--name-status", "--no-renames", base, "HEAD").splitlines()
-    return [(row[0], row[2:]) for row in rows]
+def absolute_name(user: str, module: str) -> str:
+    """The module that `from MODULE import` means in the file USER."""
+    name = module.lstrip(".")
+    level = len(module) - len(name)
+    package = PurePosixPath(user).parents[level - 1].as_posix().replace("/", ".") if level else ""
+    return ".".join(part for part in (package.strip("."), name) if part)
 
 
-def changed_lines(repo: Path, base: str, path: str) -> tuple[set[int], set[int]]:
-    patch = git(repo, "diff", "--no-ext-diff", "--unified=0", base, "HEAD", "--", path)
-    old: set[int] = set()
-    new: set[int] = set()
-    for line in patch.splitlines():
-        match = re.match(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", line)
-        if match:
-            a, ac, b, bc = match.groups()
-            old.update(range(int(a), int(a) + int(ac or 1)))
-            new.update(range(int(b), int(b) + int(bc or 1)))
-    return old, new
+def last_name(node: ast.AST) -> str:
+    if isinstance(node, ast.Call):
+        return last_name(node.func)
+    return node.attr if isinstance(node, ast.Attribute) else node.id if isinstance(node, ast.Name) else ""
 
 
-def names_at(source: str, lines: set[int]) -> set[str]:
-    tree = ast.parse(source)
-    result: set[str] = set()
+def same(a: ast.AST | None, b: ast.AST | None) -> bool:
+    return (a is None) == (b is None) and (a is None or ast.dump(a) == ast.dump(b))
 
-    def visit(node: ast.AST, prefix: str = "") -> None:
-        for child in ast.iter_child_nodes(node):
-            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                qual = prefix + child.name
-                first_body = child.body[0].lineno if child.body else child.lineno
-                if any(first_body <= n <= child.end_lineno for n in lines):
-                    result.add(qual)
-                visit(child, qual + ".<locals>.")
-            elif isinstance(child, ast.ClassDef):
-                visit(child, prefix + child.name + ".")
-    visit(tree)
-    # Any changed line not inside a function (including def/decorator lines) is module scope.
-    covered = set()
-    def collect(node: ast.AST) -> None:
-        for child in ast.iter_child_nodes(node):
-            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                first = child.body[0].lineno if child.body else child.lineno
-                covered.update(n for n in lines if first <= n <= child.end_lineno)
-            collect(child)
-    collect(tree)
-    if lines - covered:
-        result.add("<module>")
-    return result
+
+def quiet(function: ast.AST) -> bool:
+    return all(last_name(decorator) in QUIET_DECORATORS for decorator in function.decorator_list)
+
+
+def nested_functions(node: ast.AST) -> Iterator[ast.AST]:
+    """Functions defined in NODE, not those defined in them."""
+    for child in ast.iter_child_nodes(node):
+        if isinstance(child, FUNCTIONS):
+            yield child
+        elif not isinstance(child, ast.ClassDef):
+            yield from nested_functions(child)
+
+
+class _Hollow(ast.NodeTransformer):
+    """Empties the bodies of functions, so the code around them can be compared."""
+
+    def visit_FunctionDef(self, node):
+        clone = type(node)(**{field: value for field, value in ast.iter_fields(node)})
+        clone.body = []
+        return clone
+
+    visit_AsyncFunctionDef = visit_FunctionDef
+
+    def visit_ClassDef(self, node):
+        return node  # a class made inside a function: its methods count as the function's own code
+
+    def generic_visit(self, node):
+        clone = type(node)(**{field: value for field, value in ast.iter_fields(node)})
+        return super().generic_visit(clone)
+
+    def hollow(self, statements: Iterable[ast.stmt]) -> str:
+        return ast.dump(ast.Module(body=[self.visit(copy_statement(node)) for node in statements], type_ignores=[]))
+
+
+def copy_statement(node: ast.AST) -> ast.AST:
+    # generic_visit edits lists in place, so the transformer must not see the cached tree's own lists.
+    values = {}
+    for field, value in ast.iter_fields(node):
+        if isinstance(value, list):
+            value = [copy_statement(item) if isinstance(item, ast.AST) else item for item in value]
+        elif isinstance(value, ast.AST):
+            value = copy_statement(value)
+        values[field] = value
+    return type(node)(**values)
+
+
+def without_docstring(body: list[ast.stmt]) -> list[ast.stmt]:
+    first = body[0] if body else None
+    if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) and isinstance(first.value.value, str):
+        return body[1:]
+    return body
+
+
+def bound_names(node: ast.stmt) -> list[str] | None:
+    """The names a plain module or class level statement binds; None when it can do more than bind names."""
+    if isinstance(node, (ast.Import, ast.ImportFrom)):
+        names = [alias.asname or alias.name.split(".")[0] for alias in node.names]
+        return None if "*" in names else names
+    if isinstance(node, ast.Assign):
+        targets = [element for target in node.targets
+                   for element in (target.elts if isinstance(target, (ast.Tuple, ast.List)) else [target])]
+    elif isinstance(node, ast.AnnAssign):
+        targets = [node.target]
+    elif isinstance(node, ast.TypeAlias):
+        targets = [node.name]
+    else:
+        return None
+    if not all(isinstance(target, ast.Name) for target in targets):
+        return None
+    if any(isinstance(part, ast.Call) and last_name(part) not in QUIET_CALLS for part in ast.walk(node)):
+        return None  # a call can register its value somewhere
+    return [target.id for target in targets]
+
+
+# --- the change, as what it reaches ---
+
+class Reach:
+    """Collects what a change of one file reaches: functions that must have run, and modules that must have been imported."""
+
+    def __init__(self, old: Tree, new: Tree):
+        self.old, self.new = old, new
+        self.ran: dict[tuple[str, str], str] = {}  # (path, qualname) -> why
+        self.followed: set[tuple[str, str, bool]] = set()
+
+    def runs(self, path: str, scope: str, why: str) -> None:
+        self.ran.setdefault((path, scope), why)
+
+    def python_file(self, path: str) -> None:
+        old, new = self.old.parsed(path), self.new.parsed(path)
+        if ast.dump(old) != ast.dump(new):
+            if ast.get_docstring(old, clean=False) != ast.get_docstring(new, clean=False):
+                self.name(path, "__doc__", f"{path}: module docstring")
+            self.block(path, "", without_docstring(old.body), without_docstring(new.body))
+
+    def block(self, path: str, prefix: str, old: list[ast.stmt], new: list[ast.stmt], *, inert: bool = True) -> None:
+        """Compare the statements of a module (PREFIX "") or a class. INERT: a name it gains or loses is only a name."""
+        def split(body):
+            functions, classes, rest = {}, {}, []
+            for node in body:
+                table = functions if isinstance(node, FUNCTIONS) else classes if isinstance(node, ast.ClassDef) else None
+                if table is None:
+                    rest.append(node)
+                elif node.name in functions or node.name in classes:
+                    rest.append(node)  # defined twice (a property and its setter): compared as a whole
+                else:
+                    table[node.name] = node
+            return functions, classes, rest
+
+        old_functions, old_classes, old_rest = split(old)
+        new_functions, new_classes, new_rest = split(new)
+        for name in {**old_functions, **new_functions}:
+            before, after = old_functions.get(name), new_functions.get(name)
+            if before and after:
+                self.function(path, prefix + name, before, after)
+            else:
+                self.definition(path, prefix, name, before or after, gone=after is None, inert=inert)
+        for name in {**old_classes, **new_classes}:
+            before, after = old_classes.get(name), new_classes.get(name)
+            if before and after:
+                self.class_(path, prefix + name, before, after)
+            else:
+                self.definition(path, prefix, name, before or after, gone=after is None, inert=inert)
+        self.statements(path, prefix, old_rest, new_rest, inert=inert)
+
+    def imported(self, path: str, why: str) -> None:
+        self.runs(path, MODULE, why)
+
+    def definition(self, path: str, prefix: str, name: str, node: ast.AST, *, gone: bool, inert: bool) -> None:
+        """A function or class that only one side has."""
+        why = f"{path}: {prefix}{name} {'removed' if gone else 'added'}"
+        special = name.startswith("__") and name.endswith("__")
+        plain = quiet(node) and (isinstance(node, FUNCTIONS) or not (node.bases or node.keywords))
+        if isinstance(node, ast.ClassDef) and plain:
+            plain = all(isinstance(part, FUNCTIONS) or bound_names(part) is not None or part in node.body[:1]
+                        for part in node.body)
+        if not plain or special or not inert:
+            self.imported(path, why)
+        elif gone:
+            self.gone(path, prefix, name, why)
+            for _, scope in self.scopes(path):
+                if f"{scope}.".startswith(f"{prefix}{name}."):
+                    self.runs(path, scope, why)
+        else:
+            self.added(path, name, why, member=bool(prefix))
+
+    def function(self, path: str, qualname: str, old: ast.AST, new: ast.AST) -> None:
+        if same(old, new):
+            return
+        why = f"{path}: {qualname}"
+        old_body, new_body = without_docstring(old.body), without_docstring(new.body)
+        header = [same(old.args, new.args), same(old.returns, new.returns), type(old) is type(new),
+                  ast.get_docstring(old, clean=False) == ast.get_docstring(new, clean=False)]
+        decorators = [ast.dump(node) for node in old.decorator_list] == [ast.dump(node) for node in new.decorator_list]
+        if not decorators or (not all(header) and not quiet(new)):
+            self.imported(path, why + " (decorator, or signature of a decorated function)")
+        elif not all(header):
+            # Calls run the function. Anything that is handed the function itself can read its signature.
+            self.name(path, qualname.rsplit(".", 1)[-1], why + " (signature)", member="." in qualname, calls=False)
+        inside_old, inside_new = list(nested_functions(old)), list(nested_functions(new))
+        shell = _Hollow()
+        if all(header) and [node.name for node in inside_old] == [node.name for node in inside_new] \
+                and shell.hollow(old_body) == shell.hollow(new_body):
+            for before, after in zip(inside_old, inside_new):
+                if not same(before, after):
+                    self.runs(path, f"{qualname}.<locals>.{before.name}", why)
+        else:
+            self.runs(path, qualname, why)
+
+    def class_(self, path: str, qualname: str, old: ast.ClassDef, new: ast.ClassDef) -> None:
+        if same(old, new):
+            return
+        def header(node):
+            return [ast.dump(part) for part in (*node.bases, *node.keywords, *node.decorator_list)]
+        why = f"{path}: class {qualname}"
+        if header(old) != header(new):
+            self.imported(path, why)
+        if ast.get_docstring(old, clean=False) != ast.get_docstring(new, clean=False):
+            self.name(path, qualname.rsplit(".", 1)[-1], why + " (docstring)", member="." in qualname, calls=False)
+        # A base class or a decorator can look at what the class defines (fields, handlers found by name).
+        self.block(path, qualname + ".", without_docstring(old.body), without_docstring(new.body), inert=not header(new))
+
+    def statements(self, path: str, prefix: str, old: list[ast.stmt], new: list[ast.stmt], *, inert: bool) -> None:
+        before, after = [ast.dump(node) for node in old], [ast.dump(node) for node in new]
+        if before == after:
+            return
+        removed = [node for node, text in zip(old, before) if text not in after]
+        added = [node for node, text in zip(new, after) if text not in before]
+        where = f"{path}: {prefix or 'module '}level code"
+        kept = [text for text in before if text in after]
+        if kept != [text for text in after if text in before]:
+            self.imported(path, where + " in another order")
+        old_names, new_names = self.bindings(removed), self.bindings(added)
+        if old_names is None or new_names is None or not self.same_modules(path, old, new):
+            self.imported(path, where)
+            return
+        if prefix and not inert:
+            self.name(path, prefix[:-1].rsplit(".", 1)[-1], f"{path}: field of class {prefix[:-1]}",
+                      member="." in prefix[:-1])
+            for scope in {qualname for source, qualname in self.scopes(path) if qualname.startswith(prefix)}:
+                self.runs(path, scope, f"{path}: field of class {prefix[:-1]}")
+        everywhere = {name for node in old for name in bound_names(node) or ()}
+        for name in {**old_names, **new_names}:
+            if old_names.get(name) == new_names.get(name):
+                continue  # an import list that only gained or lost other names
+            if name in everywhere:
+                self.gone(path, prefix, name, f"{path}: {prefix}{name}")
+            else:
+                self.added(path, name, f"{path}: {prefix}{name} added", member=bool(prefix))
+
+    @staticmethod
+    def bindings(nodes: list[ast.stmt]) -> dict[str, str] | None:
+        """Each bound name with the text that defines it."""
+        found: dict[str, str] = {}
+        for node in nodes:
+            names = bound_names(node)
+            if names is None:
+                return None
+            if isinstance(node, (ast.Import, ast.ImportFrom)):
+                source = f"{node.level}{node.module}" if isinstance(node, ast.ImportFrom) else "import"
+                found.update({name: f"{source}:{alias.name}" for name, alias in zip(names, node.names)})
+            else:
+                found.update(dict.fromkeys(names, ast.dump(node)))
+        return found
+
+    def same_modules(self, path: str, old: list[ast.stmt], new: list[ast.stmt]) -> bool:
+        """No module is newly imported here, or no longer: that runs its code, or runs it at another time.
+
+        The standard library is left out. A name that the imported file does not have counts as another module."""
+        def modules(tree: Tree, body: list[ast.stmt]) -> set[str]:
+            found = set()
+            for node in body:
+                if isinstance(node, ast.Import):
+                    found.update(alias.name for alias in node.names)
+                elif isinstance(node, ast.ImportFrom):
+                    base = absolute(path, node)
+                    source = tree.module_file(path, base)
+                    for alias in node.names:
+                        inner = f"{base}.{alias.name}"
+                        missing = source and source.endswith(".py") and tree is self.new and not self.binds(source, alias.name)
+                        found.add(inner if missing or tree.module_file(path, inner) else base)
+            return {name for name in found
+                    if tree.module_file(path, name) or name.split(".")[0] not in sys.stdlib_module_names}
+        return modules(self.old, old) == modules(self.new, new)
+
+    def scopes(self, path: str) -> list[tuple[str, str]]:
+        found = []
+
+        def walk(node, prefix):
+            for child in ast.iter_child_nodes(node):
+                if isinstance(child, FUNCTIONS):
+                    found.append((path, prefix + child.name))
+                    walk(child, f"{prefix}{child.name}.<locals>.")
+                elif isinstance(child, ast.ClassDef):
+                    walk(child, f"{prefix}{child.name}.")
+                else:
+                    walk(child, prefix)
+        walk(self.old.parsed(path), "")
+        return found
+
+    # --- who uses a name ---
+
+    def gone(self, path: str, prefix: str, name: str, why: str) -> None:
+        """A name that changed or went away. A module that still imports a name that went away cannot be imported."""
+        self.name(path, name, why, member=bool(prefix))
+        if prefix or self.binds(path, name):
+            return
+        for user in self.new.python_files_with(name):
+            if user in self.old.files():
+                for use in self.new.uses(user).get(name, ()):
+                    if use.scope == MODULE and (user == path if use.kind == "name" else use.kind == "import"
+                                                and self.new.may_be(user, absolute_name(user, use.source), path)):
+                        self.imported(user, f"{why} is gone")
+
+    def binds(self, path: str, name: str) -> bool:
+        """Whether PATH, as changed, has NAME in it as something it defines."""
+        for node in ast.walk(self.new.parsed(path)):
+            if isinstance(node, (*FUNCTIONS, ast.ClassDef)) and node.name == name:
+                return True
+            if isinstance(node, ast.Name) and node.id == name and isinstance(node.ctx, ast.Store):
+                return True
+            if isinstance(node, (ast.Import, ast.ImportFrom)) and any(
+                    (alias.asname or alias.name.split(".")[0]) == name for alias in node.names):
+                return True
+        return False
+
+    def added(self, path: str, name: str, why: str, *, member: bool) -> None:
+        """A name that did not exist: only code that asks whether it exists can notice, or code that got a builtin."""
+        if hasattr(builtins, name) and not member:
+            self.name(path, name, why)
+            return
+        for user in self.old.python_files_with(name):
+            for use in self.old.uses(user).get(name, ()):
+                if use.kind == "text" or use.kind == "import" and not member \
+                        and self.old.may_be(user, absolute_name(user, use.source), path):
+                    self.runs(user, use.scope, why)
+        self.reflective(path, why, member)
+
+    def reflective(self, path: str, why: str, member: bool) -> None:
+        """MEMBER: the name is one in a class of PATH, not one of the module."""
+        for user, scope, how, base, words in self.old.reflective:
+            if how == "globals":  # a module's own names; one it imports is followed as its own
+                seen = user == path and not member
+            elif base in ("self", "cls") and not member:
+                seen = False
+            else:
+                seen = user == path or module_word(path) in words and not self.old.other_module(user, base, path)
+            if seen:
+                self.runs(user, scope, f"{why}, seen by {how}")
+
+    def name(self, path: str, name: str, why: str, *, member: bool = False, calls: bool = True) -> None:
+        """NAME, bound in PATH, changed: reach every function that uses it. MEMBER: it is a name in a class.
+
+        CALLS False leaves out plain calls of it.
+        """
+        if (path, name, member) in self.followed:
+            return
+        self.followed.add((path, name, member))
+        self.reflective(path, why, member)
+        for user in self.old.python_files_with(name):
+            for use in self.old.uses(user).get(name, ()):
+                if use.called and not calls:
+                    continue
+                if use.kind == "import":
+                    if member or not self.old.may_be(user, absolute_name(user, use.source), path):
+                        continue
+                    if (user, use.alias) != (path, name):
+                        self.name(user, use.alias, why, calls=calls)
+                    if use.scope != MODULE:
+                        self.runs(user, use.scope, why)
+                    continue
+                if use.kind == "name" and user != path:
+                    continue  # another module's own name
+                if use.kind == "attribute" and not member and self.old.other_module(user, use.source, path):
+                    continue
+                if use.scope != MODULE:
+                    self.runs(user, use.scope, why)
+                elif use.binds is None:
+                    self.imported(user, f"{why}, used when {user} is imported")
+                else:
+                    for bound in use.binds:
+                        self.name(user, bound, why)
+
+
+class Use:
+    """One use. SOURCE: the module an import takes it from, or the name an attribute is taken of."""
+
+    __slots__ = ("kind", "scope", "binds", "called", "source", "alias")
+
+    def __init__(self, kind: str, scope: str, binds: list[str] | None, called: bool, source: str = "", alias: str = ""):
+        self.kind, self.scope, self.binds, self.called = kind, scope, binds, called
+        self.source, self.alias = source, alias
+
+
+def uses(tree: ast.Module) -> dict[str, list[Use]]:
+    """The uses of each name: as a name, an attribute, an imported name or a string that spells it (`"module.NAME"`).
+
+    `scope` is the innermost function that must run for the use to happen, or MODULE; `binds` is, at module level, the
+    names the statement gives the result to (None: something else happens with it).
+    """
+    found: dict[str, list[Use]] = {}
+    spelled_out: dict[str, set[str]] = {}  # function -> its variables that only ever hold strings written in it
+
+    def add(name: str, *use) -> None:
+        found.setdefault(name, []).append(Use(*use))
+
+    def walk(node: ast.AST, scope: str, prefix: str, binds: list[str] | None, called: bool = False, of: str = "") -> None:
+        # OF: for a function that is called, the name of its first argument.
+        if isinstance(node, ast.Name):
+            if not (isinstance(node.ctx, ast.Store) and scope == MODULE):
+                add(node.id, "name", scope, binds, called, of)
+        elif isinstance(node, ast.Attribute):
+            add(node.attr, "attribute", scope, binds, called, node.value.id if isinstance(node.value, ast.Name) else "")
+        elif isinstance(node, ast.Constant):
+            spelled = SPELLED.search(node.value) if isinstance(node.value, str) else None
+            if spelled:
+                add(spelled[1], "text", scope, binds, False)
+        elif isinstance(node, ast.keyword) and node.arg:
+            add(node.arg, "attribute", scope, binds, False)
+        elif isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                add(alias.name, "import", scope, binds, False, "." * node.level + (node.module or ""),
+                    alias.asname or alias.name)
+        if isinstance(node, FUNCTIONS):
+            for part in (*node.decorator_list, node.args, *([node.returns] if node.returns else [])):
+                walk(part, scope, prefix, None)
+            spelled_out[prefix + node.name] = literal_names(node)
+            for part in node.body:
+                walk(part, prefix + node.name, f"{prefix}{node.name}.<locals>.", None)
+        elif isinstance(node, ast.ClassDef):
+            for part in (*node.bases, *node.keywords, *node.decorator_list):
+                walk(part, scope, prefix, None)
+            for part in node.body:
+                walk(part, scope, f"{prefix}{node.name}.", None)
+        elif isinstance(node, ast.Call):
+            of = node.args[0].id if node.args and isinstance(node.args[0], ast.Name) else ""
+            if last_name(node) == "getattr" and len(node.args) > 1 and not isinstance(node.args[1], ast.Constant) \
+                    and not (isinstance(node.args[1], ast.Name) and node.args[1].id in spelled_out.get(scope, ())):
+                add("getattr()", "name", scope, binds, False, of)
+            walk(node.func, scope, prefix, binds, True, of)
+            for part in (*node.args, *node.keywords):
+                walk(part, scope, prefix, binds)
+        else:
+            if isinstance(node, ast.stmt) and scope == MODULE:
+                binds = bound_names(node)
+                if binds == ["__all__"]:
+                    return
+            for child in ast.iter_child_nodes(node):
+                walk(child, scope, prefix, binds)
+
+    for statement in tree.body:
+        walk(statement, MODULE, "", None)
+    return found
+
+
+def literal_names(function: ast.AST) -> set[str]:
+    """The loop variables of FUNCTION that only run over strings written out in it (`for name in ("A", "B")`)."""
+    def literal(node: ast.AST) -> bool:
+        return isinstance(node, (ast.Tuple, ast.List, ast.Set)) and all(isinstance(item, ast.Constant) for item in node.elts)
+
+    loops: dict[str, list[ast.AST]] = {}
+    lists: dict[str, list[ast.AST]] = {}
+    bound: dict[str, int] = {}
+    for node in ast.walk(function):
+        if isinstance(node, (ast.For, ast.comprehension)) and isinstance(node.target, ast.Name):
+            loops.setdefault(node.target.id, []).append(node.iter)
+        elif isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            lists.setdefault(node.targets[0].id, []).append(node.value)
+        elif isinstance(node, ast.arg):
+            bound[node.arg] = bound.get(node.arg, 0) + 1
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+            bound[node.id] = bound.get(node.id, 0) + 1
+
+    def written(node: ast.AST) -> bool:
+        if isinstance(node, ast.Name):
+            values = lists.get(node.id, [])
+            return bool(values) and len(values) == bound[node.id] and all(literal(value) for value in values)
+        return literal(node)
+
+    return {name for name, iters in loops.items() if len(iters) == bound[name] and all(map(written, iters))}
+
+
+# --- selection ---
+
+def changed_files(repo: Path, old: str, new: str) -> list[tuple[str, str]]:
+    fields = git(repo, "diff", "--name-status", "--no-renames", "-z", old, new).split("\0")
+    return [(status, path) for status, path in zip(fields[::2], fields[1::2])]
+
+
+def is_test(path: str) -> bool:
+    return path.startswith("tests/") and PurePosixPath(path).name.startswith("test_") and path.endswith(".py")
+
+
+def select(data: dict, repo: Path, base: str, head: str) -> dict[str, str]:
+    """Each selected test file with the first reason for it. Raises SelectAll."""
+    if data.get("version") != VERSION:
+        raise SelectAll(f"the map has version {data.get('version')}, not {VERSION}")
+    tests: dict[str, dict] = data["tests"]
+    old, new = Tree(repo, base), Tree(repo, head)
+    selected: dict[str, str] = {}
+    ran: dict[tuple[str, str], list[str]] = {}
+    for test, entry in tests.items():
+        for path, names in entry["functions"].items():
+            for name in names:
+                ran.setdefault((path, name), []).append(test)
+    for status, path in changed_files(repo, old.revision, new.revision):
+        if EVERYTHING.search(path):
+            raise SelectAll(f"{path} is shared by every test")
+        if status not in ("A", "M", "D"):
+            raise SelectAll(f"{path}: change of kind {status}")
+        if is_test(path) and status != "D":
+            selected.setdefault(path, "the test file changed")
+        parent = PurePosixPath(path).parent.as_posix()
+        for test, entry in tests.items():
+            if path in entry["opened"]:
+                selected.setdefault(test, f"reads {path}")
+            elif status != "M" and (parent in entry["listed"] or path in entry["looked"]):
+                selected.setdefault(test, f"looks for files where {path} was {'added' if status == 'A' else 'deleted'}")
+        if status != "M":
+            # A test can ask for a Python file in a way the record leaves out (Path.exists): it has to spell the name.
+            for test in tests:
+                if test in old.files() and PurePosixPath(path).name in old.text(test):
+                    selected.setdefault(test, f"names {path}")
+        if not path.endswith(".py"):
+            continue
+        reach = Reach(old, new)
+        if status == "M":
+            reach.python_file(path)
+        elif status == "D":
+            reach.imported(path, f"{path} deleted")
+        else:
+            shadowed = PurePosixPath(path).stem
+            if parent in (".", "tests") and (shadowed in sys.stdlib_module_names or f"{path[:-3]}/__init__.py" in old.files()):
+                raise SelectAll(f"{path} hides another module")
+        for point, why in reach.ran.items():
+            for test in ran.get(point, ()):
+                if path in tests[test]["functions"]:  # else it never loaded the file, so the names in it are not its own
+                    selected.setdefault(test, why)
+    always = new.text(ALWAYS_RUN).splitlines() if ALWAYS_RUN in new.files() else []
+    for line in always:
+        name = line.split("#", 1)[0].strip()
+        if name:
+            selected.setdefault(name, "in the core set")
+    for path in new.files():
+        if is_test(path) and path not in tests:
+            selected.setdefault(path, "not in the map")
+    for test, entry in tests.items():
+        if entry["exit"] not in (0, 5):
+            selected.setdefault(test, "did not pass alone when the map was made")
+    return {test: why for test, why in sorted(selected.items()) if test in new.files()}
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--map", required=True, type=Path)
-    parser.add_argument("--repo", required=True, type=Path)
-    parser.add_argument("--base")
+    parser.add_argument("--repo", type=Path, default=Path.cwd())
+    parser.add_argument("--base", help="default: the commit the map was recorded on")
+    parser.add_argument("--head", default="HEAD")
+    parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
+    selected: dict[str, str] = {}
+    everything = None
     try:
         data = json.loads(args.map.read_text())
-        if data.get("version") != 1:
-            raise ValueError("unsupported map version")
-        base = args.base or data["base"]
-        changes = changed_files(args.repo, base)
-    except Exception as exc:
-        print(f"test map version/input error: {exc}", file=sys.stderr)
-        return 2
-
-    tests = data.get("tests", {})
-    session = data.get("session", {})
-    changed_paths = {p for _, p in changes}
-    if any(p.endswith("conftest.py") or p in HARNESS for p in changed_paths):
-        print("ALL", file=sys.stdout); print(f"harness changed: {sorted(p for p in changed_paths if p.endswith('conftest.py') or p in HARNESS)}", file=sys.stderr); return 0
-    selected: set[str] = set()
-    for status, path in changes:
-        if path in session.get("opened", []) or lists_it(session, status, path):
-            print("ALL"); print(f"session work read {path}", file=sys.stderr); return 0
-        if path.endswith(".py"):
-            if status in ("A", "D"):
-                old_names = new_names = {"<module>"}
-            else:
-                old_lines, new_lines = changed_lines(args.repo, base, path)
-                try:
-                    old_names = names_at(git(args.repo, "show", f"{base}:{path}"), old_lines)
-                    new_names = names_at((args.repo / path).read_text(), new_lines)
-                except (SyntaxError, subprocess.CalledProcessError, OSError):
-                    old_names = new_names = {"<module>"}
-            names = old_names | new_names
-            session_ran = set(session.get("functions", {}).get(path, []))
-            if names & session_ran or ("<module>" in names and session_ran):
-                print("ALL"); print(f"session work ran changed code in {path}", file=sys.stderr); return 0
-            for test, entry in tests.items():
-                ran = set(entry.get("functions", {}).get(path, []))
-                if (names & ran) or ("<module>" in names and ran) or path in entry.get("opened", []) or entry.get("subprocess"):
-                    selected.add(test)
-                if lists_it(entry, status, path):
-                    selected.add(test)
-        else:
-            for test, entry in tests.items():
-                if path in entry.get("opened", []) or entry.get("subprocess") or lists_it(entry, status, path):
-                    selected.add(test)
-    for status, path in changes:
-        if path.startswith("tests/") and Path(path).name.startswith("test_") and path.endswith(".py") and status != "D":
-            selected.add(path)
-    for p in (args.repo / "tests").rglob("test_*.py"):
-        rel = p.relative_to(args.repo).as_posix()
-        if rel not in tests:
-            selected.add(rel)
-    always = args.repo / "tests/always_run.txt"
-    if always.exists():
-        for line in always.read_text().splitlines():
-            item = line.split("#", 1)[0].strip()
-            if item and (args.repo / item).is_file():
-                selected.add(item)
-    # A subprocess started outside any test file is background work of an earlier test; the test files that
-    # start subprocesses always run, so it adds no selection of its own.
-    selected.update(test for test, entry in tests.items() if entry.get("subprocess"))
-    if selected:
-        print("\n".join(sorted(selected)))
+        selected = select(data, args.repo, args.base or data["base"], args.head)
+    except SelectAll as exc:
+        everything = str(exc)
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as exc:
+        everything = f"cannot use the map: {exc!r}"
+    if args.json:
+        print(json.dumps({"all": everything, "tests": selected}, indent=1))
+    elif everything is not None:
+        print("ALL")
+        print(everything, file=sys.stderr)
+    else:
+        for test, why in selected.items():
+            print(test)
+            print(f"{test}: {why}", file=sys.stderr)
     return 0
 
 

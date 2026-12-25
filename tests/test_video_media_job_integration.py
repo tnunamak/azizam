@@ -241,6 +241,8 @@ class VideoMediaJobIntegrationTests(unittest.IsolatedAsyncioTestCase):
             self.assertLessEqual(len(status_calls), 2, "completion was not recognized")
             if len(status_calls) == 1:
                 payload = {"status": "in_progress", "progress": 44}
+                proxy._video_progress["prompt_123"] = {"status": "running", "percent": 44, "updated_at": 1}
+                self.addCleanup(proxy._video_progress.pop, "prompt_123", None)
             else:
                 running = media_jobs.get(job_id, audience="internal", path=self.db)
                 assert running is not None

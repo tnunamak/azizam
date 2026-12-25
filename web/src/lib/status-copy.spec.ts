@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { availabilityReason, stateReason, statusSummaryCopy } from "./status-copy";
 
 // Closed gateway vocabulary: gateway/availability_reasons.py, REASONS.
@@ -53,6 +53,22 @@ describe("availability reason copy", () => {
     ["policy_denied", "Unavailable under this access plan. Ask the owner about changing access."],
   ])("preserves existing wording for %s", (code, expected) => {
     expect(availabilityReason("unavailable", code)).toBe(expected);
+  });
+
+  it("says when a pause is planned to end, and asks the owner only when that is not known", () => {
+    vi.useFakeTimers({ now: new Date(2026, 11, 24, 14, 0) });
+    try {
+      const later = new Date(2026, 11, 24, 17, 30).toISOString();
+      expect(availabilityReason("unavailable", "unavailable_held", later)).toBe("Out of use until about 5:30 PM.");
+      expect(availabilityReason("unavailable", "service_maintenance", later))
+        .toBe("This model is down for maintenance until about 5:30 PM.");
+      for (const end of [undefined, null, "", "soon", new Date(2026, 11, 24, 13, 0).toISOString()]) {
+        expect(availabilityReason("unavailable", "unavailable_held", end)).toBe(stateReason.unavailable_held);
+      }
+      expect(availabilityReason("unavailable", "backend_unavailable", later)).toBe(stateReason.backend_unavailable);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("gives every unavailable state or reason punctuated copy with a next step", () => {

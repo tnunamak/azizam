@@ -1,0 +1,5 @@
+# Test files that scripts/ci/testmap_select.py always picks, whatever changed. One path a line. Keep it small.
+tests/test_route_graph_freeze.py  # imports the whole gateway and checks every route it answers
+tests/test_startup_config.py      # the startup file is accepted
+tests/test_mcp_server.py          # an assistant's tools, through the running app
+tests/test_sqlite_startup.py      # the databases open

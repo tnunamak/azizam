@@ -1463,6 +1463,32 @@ def test_run_reports_a_queued_sync_job_as_not_finished_when_the_wait_ends():
     assert out["status"] == "running" and out["job_id"] == "mj_9" and not out.get("assets")
 
 
+@pytest.mark.parametrize("tool", ["run", "job"])
+def test_a_running_answer_tells_waiting_from_making_and_how_long_it_usually_takes(env, tool):
+    env.core.routes[("POST", "/v1/videos")] = httpx.Response(200, json={"id": "video_9", "status": "queued"})
+    job = {"id": "video_9", "status": "queued", "progress": 0, "phase": "waiting", "queue_position": 2, "typical_seconds": 90}
+    env.core.polls["/v1/videos/video_9"] = [job]
+    ask = {"run": {"target": "video", "inputs": {"prompt": "waves"}, "wait_seconds": 0}, "job": {"job_id": "video_9"}}[tool]
+    out = call(env, tool, ask)["structuredContent"]
+    assert (out["phase"], out["queue_position"], out["typical_seconds"]) == ("waiting", 2, 90)
+    assert "progress" not in out and "elapsed_seconds" not in out        # 0 is no reading
+
+    env.core.polls["/v1/videos/video_9"] = [{**job, "status": "in_progress", "progress": 40, "phase": "making",
+                                             "making_started_at": 1000, "elapsed_seconds": 12, "queue_position": None}]
+    out = call(env, tool, ask)["structuredContent"]
+    assert (out["phase"], out["making_started_at"], out["elapsed_seconds"], out["progress"]) == ("making", 1000, 12, 40)
+
+
+def test_a_run_without_an_answer_says_to_look_before_it_is_started_again(env):
+    def no_answer(_kwargs):
+        raise asyncio.TimeoutError
+
+    env.core.routes[("POST", "/gateway/v1/media/jobs")] = no_answer
+    result = call(env, "run", {"target": "sfx", "inputs": {"prompt": "door", "duration": 3}})
+    assert result["isError"]
+    assert "No answer yet. The first run may still be going: check `requests` before you start it again." in json.dumps(result)
+
+
 
 # --------------------------------------------- row-compiled operation contracts
 

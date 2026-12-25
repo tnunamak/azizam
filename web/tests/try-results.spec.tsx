@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import TryPage from "@/app/try/page";
 
@@ -39,7 +40,7 @@ const json = (body: unknown, status = 200, headers: Record<string, string> = {})
     headers: { "content-type": "application/json", ...headers },
   });
 const fetchMock = vi.fn();
-type Answer = (url: string, init?: RequestInit) => Response | undefined;
+type Answer = (url: string, init?: RequestInit) => Response | Promise<Response> | undefined;
 let answer: Answer = () => undefined;
 
 beforeEach(() => {
@@ -63,7 +64,7 @@ afterEach(() => {
 async function run(capability = "chat", ready = "Chat model") {
   account.params = new URLSearchParams({ capability });
   const user = userEvent.setup();
-  render(<TryPage />);
+  render(<QueryClientProvider client={new QueryClient()}><TryPage /></QueryClientProvider>);
   await waitFor(() =>
     expect(screen.getByRole("combobox", { name: "Model" })).toHaveTextContent(ready),
   );
@@ -89,7 +90,7 @@ describe("PF-006 a failure names its layer, not an HTTP code", () => {
   it("says so when nothing shows where it stopped", async () => {
     answer = (_url, init) => (init?.method === "POST" ? json({}, 502) : undefined);
     await run();
-    expect(await screen.findByText("We couldn’t tell where this request stopped.")).toBeVisible();
+    expect(await screen.findByText("Something went wrong and we don’t know what. Your words are still here. Try again.")).toBeVisible();
     expect(screen.getByText("Chat request failed")).toBeVisible();
     expect(screen.queryByText("Request failed with HTTP 502.")).toBeNull();
   });
@@ -195,19 +196,23 @@ describe("PF-009 media and jobs have their own states", () => {
   });
 
   it("a job says its state in plain words and a finished empty job says so", async () => {
+    let finish = () => {};
+    const finished = new Promise<void>((resolve) => { finish = resolve; });
     answer = (url, init) => {
       if (init?.method === "POST")
         return json({ object: "media.job", id: "job-1", status: "queued" });
       if (url.endsWith("/job-1/content")) return json({});
-      if (url.endsWith("/job-1")) return json({ object: "media.job", id: "job-1", status: "succeeded" });
+      if (url.endsWith("/job-1"))
+        return finished.then(() => json({ object: "media.job", id: "job-1", status: "succeeded" }));
       return undefined;
     };
-    const user = await run("workflow", "Picture workflow");
-    expect(await screen.findByText("Waiting to start")).toBeVisible();
+    await run("workflow", "Picture workflow");
+    expect(await screen.findByRole("heading", { name: "Your picture" })).toBeVisible();
+    expect(screen.getByText("Waiting its turn.")).toBeVisible();
     expect(screen.queryByText(/Job status/)).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Check again" }));
-    expect(await screen.findByText(/The workflow finished but returned no creation/)).toBeVisible();
-    expect(screen.getByText("Ready")).toBeVisible();
     expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
+    finish();
+    expect(await screen.findByText(/The workflow finished but returned no creation/)).toBeVisible();
+    expect(screen.queryByText("Waiting its turn.")).toBeNull();
   });
 });

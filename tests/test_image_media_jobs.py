@@ -789,6 +789,25 @@ class ImageMediaJobExecutionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(payload["job_id"], job.job_id)
         self.assertEqual(payload["data"][0]["asset_id"], "img_" + "c" * 64)
 
+    async def test_content_of_a_job_that_ended_without_a_result_is_final_and_a_waiting_one_is_not(self) -> None:
+        cases = {
+            media_jobs.STATUS_QUEUED: ("media_job_not_ready", "media job is queued", None),
+            media_jobs.STATUS_FAILED: ("media_job_failed", "This job failed: Media generation failed (upstream HTTP 502). "
+                                       "Send the request again to make a new one.", "false"),
+            media_jobs.STATUS_CANCELED: ("media_job_canceled", "This job was cancelled.", "false"),
+        }
+        for number, (status, (code, message, should_retry)) in enumerate(cases.items()):
+            with request_source.acting_as(app_id="app_test", credential_id="sha256:test"):
+                job = media_jobs.create(media_jobs.MediaJob(
+                    app_id="app_test", intent="image.generate", request_id=f"req_ended_{number}", status=status,
+                    error="Media generation failed (upstream HTTP 502)." if status == media_jobs.STATUS_FAILED else None),
+                    path=self.db)
+            with authenticated():
+                response = await proxy.gateway_media_job_content(job.job_id, _StubJsonRequest({}))
+            error = json.loads(response.body)["error"]
+            self.assertEqual((response.status_code, error["code"], error["message"], error["status"]), (409, code, message, status))
+            self.assertEqual(response.headers.get("x-should-retry"), should_retry)
+
     async def test_content_route_reports_missing_outputs_instead_of_signing_broken_links(self) -> None:
         for number, (intent, prefix) in enumerate((("image.generate", "img"),
                                                  ("audio.generate", "aud"), ("video.generate", "vid"))):

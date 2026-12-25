@@ -12,10 +12,11 @@ import { ViewerContext } from "@/components/shell/session";
 import {
   JobNotice,
   JobNotices,
-  JobResult,
   jobPollInterval,
   type LongJob,
 } from "./job-notices";
+import { JobResult } from "./job-result";
+import { rememberSent } from "./sent-work";
 
 const job: LongJob = {
   job_id: "j1",
@@ -207,7 +208,7 @@ test("polls deltas and retains old active jobs through unchanged polls", async (
 });
 
 test("job detail opens an id-only result", async () => {
-  const { JobResult } = await import("./job-notices");
+  const { JobResult } = await import("./job-result");
   vi.stubGlobal(
     "fetch",
     vi.fn(
@@ -314,10 +315,10 @@ test("job result keeps one polite atomic status through state, error and unchang
   expect(status).toHaveAttribute("aria-atomic", "true");
   await waitFor(() => expect(status).toHaveTextContent("Video is waiting"));
   for (const state of ["running", "canceled", "failed", "succeeded"]) {
-    current = { ...job, status: state, error: state === "failed" ? "Provider unavailable" : undefined };
+    current = { ...job, status: state, error: state === "failed" ? "The provider is not available." : undefined };
     await act(() => client.refetchQueries({ queryKey: ["person-job"] }));
     await waitFor(() => expect(screen.getByRole("status")).toBe(status));
-    await waitFor(() => expect(status).toHaveTextContent(state === "running" ? "is being made" : state === "failed" ? "Provider unavailable" : state === "succeeded" ? "is ready" : "canceled"));
+    await waitFor(() => expect(status).toHaveTextContent(state === "running" ? "is being made" : state === "failed" ? "The provider is not available." : state === "succeeded" ? "is ready" : "canceled"));
   }
   const changes: MutationRecord[] = [];
   const observer = new MutationObserver((records) => changes.push(...records));
@@ -375,6 +376,19 @@ test("job fetch retry stays outside the same polite status", async () => {
   expect(screen.getByRole("status")).toBe(status);
 });
 
+test("a job that fails makes Home and the Library ask again for what did not finish", async () => {
+  let jobs: unknown[] = [job];
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ jobs })));
+  const { client } = mount();
+  await waitFor(() => expect(client.getQueryData(["person-jobs", "alice"])).toBeDefined());
+  const list = ["person-jobs", "alice", "unfinished"];
+  client.setQueryDefaults(list, { gcTime: Infinity });
+  client.setQueryData(list, { jobs: [] });
+  jobs = [{ ...job, status: "failed" }];
+  await act(() => client.refetchQueries({ queryKey: ["person-jobs", "alice"], exact: true }));
+  await waitFor(() => expect(client.getQueryState(list)?.isInvalidated).toBe(true));
+});
+
 function useToastClock() {
   // Replace the Date-only clock from beforeEach with a clock that also owns
   // timers; calling useFakeTimers twice keeps Vitest's already-installed clock.
@@ -410,10 +424,10 @@ test("keeps at most three fixed job toasts and promotes queued groups", async ()
   expect(region).toHaveAttribute("aria-live", "polite");
   expect(region).toHaveAttribute("aria-relevant", "additions text");
   expect(region.children).toHaveLength(3);
-  expect(screen.queryByText("Music is ready")).toBeNull();
+  expect(screen.queryByText("Song is ready")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Dismiss picture update" }));
   expect(region.children).toHaveLength(3);
-  expect(screen.getByText("Music is ready")).toBeVisible();
+  expect(screen.getByText("Song is ready")).toBeVisible();
 });
 
 test("collapses identical notices, retains every item link, and ignores repeated polls", async () => {
@@ -530,9 +544,9 @@ test("auto-dismissal is session scoped and queued notices receive a full lifetim
   expect(screen.getByRole("region", { name: "Job updates" }).children).toHaveLength(3);
   await act(() => vi.advanceTimersByTimeAsync(8_000));
   expect(screen.queryByText("Video is ready")).toBeNull();
-  expect(screen.getByText("Music is ready")).toBeVisible();
+  expect(screen.getByText("Song is ready")).toBeVisible();
   await act(() => vi.advanceTimersByTimeAsync(7_999));
-  expect(screen.getByText("Music is ready")).toBeVisible();
+  expect(screen.getByText("Song is ready")).toBeVisible();
   await act(() => vi.advanceTimersByTimeAsync(1));
   expect(screen.getByRole("region", { name: "Job updates" })).toBeEmptyDOMElement();
   first.unmount();
@@ -542,4 +556,19 @@ test("auto-dismissal is session scoped and queued notices receive a full lifetim
     await vi.advanceTimersByTimeAsync(0);
   });
   expect(screen.getByRole("region", { name: "Job updates" })).toBeEmptyDOMElement();
+});
+
+test("the notice calls a song a song, as the card in Try did, though its job only says audio", () => {
+  const song = { ...job, intent: "audio.generate", status: "succeeded" };
+  const show = (id: string) => render(
+    <ViewerContext.Provider value={{ authenticated: true, id, name: id, email: null, role: "member", admin: false }}>
+      <JobNotice job={song} onDismiss={() => {}} />
+    </ViewerContext.Provider>,
+  );
+  rememberSent("alice", { jobId: "j1", tab: "workflow", model: "tune", kind: "music", prompt: "x", forgotten: true });
+  show("alice");
+  expect(screen.getByText("Song is ready")).toBeVisible();
+  cleanup();
+  show("robin");
+  expect(screen.getByText("Audio is ready")).toBeVisible();
 });

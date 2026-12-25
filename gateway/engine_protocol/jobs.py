@@ -60,6 +60,8 @@ class _Progress:
         self.state = moved
         media_jobs.update_status(self.job_id, media_jobs.STATUS_RUNNING,
                                  metadata_patch={'protocol_state': moved.value}, path=media_jobs.DB_PATH)
+        if moved is JobState.running:
+            media_jobs.mark_making(self.job_id, path=media_jobs.DB_PATH)
 
 
 async def _follow(adapter, conn, ref, progress: _Progress, wake: asyncio.Event,
@@ -278,6 +280,9 @@ async def _run(runtime, op, body, *, job_id, follow_events: bool = False, caller
             if record_lifecycle:
                 media_jobs.update_status(job_id, media_jobs.STATUS_RUNNING,
                                          metadata_patch={'protocol_submitting':True}, path=media_jobs.DB_PATH)
+            answers_at_once = getattr(adapter, 'answers_at_once', None) if v2 else None
+            if answers_at_once is not None and answers_at_once(op):
+                media_jobs.mark_making(job_id, path=media_jobs.DB_PATH)     # no queue to wait in: the engine begins when it is asked
             try:
                 outcome = await adapter.start(conn, op, request) if v2 else await adapter.submit(conn, op, request)
             except TransitionUnavailable:

@@ -134,6 +134,7 @@ def create_me_media_router(
     prompt_memory_path: PathProvider = prompt_memory.DB_PATH,
     make_runtime: me_make.MakeRuntime | None = None,
     asset_granter: Callable[[str, str], None] | None = None,
+    typical_seconds: me_make.TypicalSeconds | None = None,
 ) -> APIRouter:
     router = APIRouter(prefix="/me/api", tags=["me"])
 
@@ -160,6 +161,7 @@ def create_me_media_router(
         receipts_path=receipts_path,
         runtime=make_runtime,
         asset_path_resolver=asset_path_resolver,
+        typical_seconds=typical_seconds,
     )
 
     @router.get("/jobs", include_in_schema=False)
@@ -204,7 +206,7 @@ def create_me_media_router(
                 rows.sort(key=lambda job: (job["updated_at"], job["job_id"]), reverse=True)
             page = rows[:100]
             next_cursor = _encode_cursor(page[-1]["updated_at"], page[-1]["job_id"]) if len(rows) > 100 else None
-            return _json({"jobs": [me_make._client_view(job, asset_path_resolver=asset_path_resolver) for job in page],
+            return _json({"jobs": [me_make._client_view(job, asset_path_resolver=asset_path_resolver, typical_seconds=typical_seconds) for job in page],
                           "next_cursor": next_cursor, **({"polled_at": polled_at} if watch else {})})
         except (PublicFailure, UserPortalError) as exc:
             return _error_response(exc)
@@ -220,7 +222,7 @@ def create_me_media_router(
                 raise PublicFailure("job_not_found", 404, job_id=job_id)
             if not _job_in_library(job, scope):
                 raise PublicFailure("job_not_found", 404, job_id=job_id)
-            return _json({"job": me_make._client_view(job, asset_path_resolver=asset_path_resolver)})
+            return _json({"job": me_make._client_view(job, asset_path_resolver=asset_path_resolver, typical_seconds=typical_seconds)})
         except (PublicFailure, UserPortalError) as exc:
             return _error_response(exc)
 

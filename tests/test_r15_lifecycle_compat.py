@@ -158,7 +158,8 @@ def test_raw_create_does_not_observe_caller_lifecycle(db, monkeypatch, created_a
     assert response.status_code == 201
     job = response.json()
     assert job["accepted_at"] == job["queued_at"] == 12345
-    assert job["status"] == "queued" and job["progress"] == 0 and job["assets"] == []
+    assert job["status"] == "queued" and job["phase"] == "waiting" and job["assets"] == []
+    assert not {"progress", "making_started_at", "elapsed_seconds"} & set(job)      # nothing was made, whatever the caller said
     assert job["started_at"] is job["first_output_at"] is job["finished_at"] is None
 
 

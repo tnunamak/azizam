@@ -182,3 +182,15 @@ export function formatResetTime(resetsAt: number | null, nowMs: number, timeZone
   }
   return at.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone });
 }
+
+export function isPositiveSeconds(seconds: number | null | undefined): seconds is number {
+  return typeof seconds === "number" && Number.isFinite(seconds) && seconds > 0;
+}
+
+/** "about 9 s", "about 3 min"; null when no data says how long. Never "unknown". */
+export function formatWait(seconds: number | null | undefined): string | null {
+  if (!isPositiveSeconds(seconds)) return null;
+  const rounded = Math.round(seconds);
+  if (rounded < 60) return `about ${Math.max(1, rounded)} s`;
+  return `about ${Math.round(rounded / 60)} min`;
+}

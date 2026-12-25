@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from datetime import datetime
 from types import SimpleNamespace
 
 import pytest
@@ -35,8 +36,9 @@ def active(run_id="run-1", **facts):
     return {"mode": "training", "run_id": run_id, "started_at": int(time.time()), "ends_at": None, **facts}
 
 
-def running(engines=("one", "two"), reason="Reserved for training"):
-    return Running("training", "Training", reason, tuple(engines), "run-1", int(time.time()))
+def running(engines=("one", "two"), reason="Reserved for training", **facts):
+    facts = {"kinds": {"one": ("chat",)}, **facts}
+    return Running("training", "Training", reason, tuple(engines), "run-1", int(time.time()), **facts)
 
 
 # -- the owner's data ---------------------------------------------------------------------------------------------------
@@ -73,7 +75,19 @@ def test_a_store_that_cannot_be_read_does_not_hand_the_engines_out(store, monkey
     ("Back soon!", ": Back soon!"), ("", ": Training.")])
 def test_the_sentence_says_why_and_since_when(reason, ending):
     sentence = running(reason=reason).sentence
-    assert sentence.startswith("The owner has kept this out of use since ") and sentence.endswith(ending)
+    assert sentence.startswith("Chat has been paused since ") and sentence.endswith(f"{ending} No end time is set.")
+
+
+def test_a_planned_end_is_said_and_given_to_programs_until_it_has_passed():
+    ends_at = int(time.time()) + 2 * 3600
+    mark = running(ends_at=ends_at).mark("one")
+    assert mark["reason"].startswith("Chat is paused until about ") and mark["reason"].endswith(": Reserved for training.")
+    assert mark["retry_after_seconds"] == 3600
+    assert datetime.fromisoformat(mark["resumes_at"]).timestamp() == ends_at and mark["resumes_at"].endswith("Z")
+    late = running(ends_at=int(time.time()) - 60).mark("one")
+    assert "resumes_at" not in late and "until" not in late["reason"] and "It was planned to end by " in late["reason"]
+    # An engine whose work is not known is still told truly, without a wrong name.
+    assert running().mark("two")["reason"].startswith("This has been paused since ")
 
 
 def test_a_mode_lies_over_the_owners_marks_and_never_changes_them():
@@ -94,9 +108,12 @@ def _projected(mark):
 
 
 def test_status_and_the_catalogs_say_the_same_sentence():
-    held = _projected(running().mark())
-    assert (held.status, held.held, held.message) == ("unavailable", True, running().sentence)
-    assert held.to_public_dict()["message"] == running().sentence
+    mode = running(ends_at=int(time.time()) + 7200)
+    held = _projected(mode.mark("one"))
+    assert (held.status, held.held, held.message) == ("unavailable", True, mode.sentence)
+    said = {"message": mode.sentence, "resumes_at": mode.mark("one")["resumes_at"]}
+    assert held.pause == said and said.items() <= held.to_public_dict().items()
+    assert said.items() <= availability.not_usable("unavailable", held).items()
     # The model list reads this code; a service row names no composed engine.
     assert held.to_public_dict()["reason_code"] == "unavailable_held"
     back = _projected(None)
@@ -108,7 +125,7 @@ def test_an_ordinary_mark_keeps_the_owners_note_private():
 
 
 def test_a_cached_hold_is_gone_as_soon_as_the_mode_is():
-    cached = availability.with_holds({"one": {"status": "up"}}, {"one": running().mark(), "two": running().mark()})
+    cached = availability.with_holds({"one": {"status": "up"}}, {"one": running().mark("one"), "two": running().mark("two")})
     assert availability.with_holds(cached, {}) == {"one": {"status": "up"}}
 
 

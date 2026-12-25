@@ -206,9 +206,9 @@ class EngineKeptOff(TransitionUnavailable):
     """The owner keeps this engine out of use, so it is not started. ``message`` is what the caller is told, and
     ``code`` the reason code of the owner's mark (for now, or for good)."""
 
-    def __init__(self, service: str, *, message: str, retry_after_s: int, code: str) -> None:
+    def __init__(self, service: str, *, message: str, retry_after_s: int, code: str, resumes_at: str | None = None) -> None:
         super().__init__(service, reason="kept_off", retry_after_s=retry_after_s, service=service)
-        self.message, self.code = message, code
+        self.message, self.code, self.resumes_at = message, code, resumes_at
 
 
 # The leases the current task minted. A tuple, replaced at each mint, so a task spawned later

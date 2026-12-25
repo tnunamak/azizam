@@ -420,6 +420,10 @@
           "content_url": {
             "type": "string"
           },
+          "elapsed_seconds": {
+            "description": "Seconds since the engine began, not since the request.",
+            "type": "integer"
+          },
           "error": {
             "type": [
               "string",
@@ -460,9 +464,21 @@
           "job_id": {
             "type": "string"
           },
+          "making_started_at": {
+            "description": "When the engine began (Unix seconds). Left out until then.",
+            "type": "integer"
+          },
           "object": {
             "enum": [
               "media.job"
+            ],
+            "type": "string"
+          },
+          "phase": {
+            "description": "Of an unfinished job: waiting for its turn, or being made.",
+            "enum": [
+              "waiting",
+              "making"
             ],
             "type": "string"
           },
@@ -470,9 +486,17 @@
             "type": "string"
           },
           "progress": {
+            "description": "Percent done, as the engine reports it. Left out while it has reported none.",
             "maximum": 100,
             "minimum": 0,
             "type": "integer"
+          },
+          "queue_position": {
+            "description": "Jobs before this one while it waits; null when not known.",
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "retryable": {
             "description": "Whether the same job may succeed later.",
@@ -490,6 +514,10 @@
               "canceled"
             ],
             "type": "string"
+          },
+          "typical_seconds": {
+            "description": "How long the making usually takes. Left out when not known.",
+            "type": "integer"
           },
           "upstream_http_status": {
             "description": "The HTTP status of an upstream failure; null when the gateway refused.",
@@ -21495,7 +21523,7 @@
                 }
               }
             },
-            "description": "Job not finished yet (`media_job_not_ready`)."
+            "description": "Job not finished yet (`media_job_not_ready`), or it ended without a result (`media_job_failed`, `media_job_canceled`)."
           },
           "410": {
             "content": {

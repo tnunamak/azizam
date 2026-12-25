@@ -7,10 +7,12 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import TryPage from "./page";
 import { ViewerContext } from "@/components/shell/session";
+import { readSent } from "@/components/jobs/sent-work";
 const mocks = vi.hoisted(() => ({
   params: new URLSearchParams(),
   session: vi.fn(),
@@ -769,6 +771,10 @@ async function takeExampleIfEmpty() {
     fireEvent.click(screen.getByRole("button", { name: "Try an example" }));
   }
 }
+/** The example's prompt is an illustration: a workflow gets only what the person writes. */
+async function writeWorkflowPrompt(words: string) {
+  fireEvent.change(await screen.findByRole("textbox", { name: /^(prompt|Describe the .+)$/i }), { target: { value: words } });
+}
 async function pressRun() {
   await takeExampleIfEmpty();
   const run = await screen.findByRole("button", { name: "Run" });
@@ -1067,22 +1073,144 @@ test("a model blocked by the plan shows the returned plan reason", async () => {
   expect(screen.getByRole("button", { name: "Run" })).toBeEnabled();
 });
 
-test("a cancelled workflow job is terminal and cannot be polled again", async () => {
+/** Try with a workflow whose runs are jobs. `next` answers each look at the job, first the one that accepts it. */
+function serveWorkflowJob(next: () => { status: string; error?: { message: string } }, personId?: string) {
   mocks.params = new URLSearchParams("capability=workflow");
-  fetchMock.mockImplementation(async (url: string) => {
+  const seen: string[] = [];
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
     if (url === "/me/api/models/catalog?for=try") return response(models);
     if (url === "/me/api/workflows") return response({ workflows: [{
-      id: "wf-cancel", title: "Cancellable workflow", inputs: [], outputs: [],
-      example_request: { path: "/v1/workflows/cancel", body: {} },
+      id: "wf-clip", title: "Clip maker", capability: "video", typical_seconds: 120,
+      inputs: [{ name: "prompt", type: "string" }],
+      outputs: [{ kind: "video" }], example_request: { path: "/v1/videos", body: { prompt: "A red fox" } },
     }] });
-    return tryJson({ object: "media.job", id: "job-cancel", status: "cancelled" });
+    if (url.startsWith("/v1/videos")) seen.push(`${init?.method} ${url}`);
+    if (url.endsWith("/content")) return tryJson({ data: [{ url: "/clips/made.mp4", kind: "video" }] });
+    if (url.startsWith("/me/api/receipts/") || url.startsWith("/me/api/jobs/")) return tryJson({}, 404);
+    return tryJson({ object: "video", id: "video_mj_1", ...next() });
   });
-  render(<TryPage />);
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ViewerContext.Provider value={{ authenticated: Boolean(personId), id: personId, name: "", email: null, role: "member", admin: false }}>
+        <TryPage />
+      </ViewerContext.Provider>
+    </QueryClientProvider>,
+  );
+  return seen;
+}
+
+test("a cancelled workflow job is over: it is not asked for again and can be tried again", async () => {
+  const seen = serveWorkflowJob(() => ({ status: "cancelled" }));
   await pressRun();
-  expect(await screen.findByText("Couldn’t finish")).toBeVisible();
-  expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
-  expect(screen.queryByText("The gateway is still making this. Check again to load it.")).toBeNull();
+  expect(await screen.findByRole("heading", { name: "This was canceled" })).toBeVisible();
+  expect(seen).toEqual(["POST /v1/videos"]);
   expect(screen.getByRole("button", { name: "Run" })).toBeEnabled();
+});
+
+test("a video that was accepted appears by itself, under a heading that says what it is", async () => {
+  let look = 0;
+  const seen = serveWorkflowJob(() => ({ status: look++ < 1 ? "queued" : "completed" }));
+  await pressRun();
+  expect(await screen.findByRole("heading", { name: "Your video" })).toBeVisible();
+  const download = await screen.findByRole("link", { name: "Download video" });
+  expect(download).toHaveAttribute("href", "/clips/made.mp4");
+  expect(screen.queryByText(/Waiting its turn|Loading it here/)).toBeNull();
+  expect(seen).toEqual([
+    "POST /v1/videos", "GET /v1/videos/video_mj_1", "GET /v1/videos/video_mj_1/content",
+  ]);
+});
+
+test("a finished video that does not load says that it is ready, and loads when asked again", async () => {
+  serveWorkflowJob(() => ({ status: "completed" }));
+  const serve = fetchMock.getMockImplementation()!;
+  let down = true;
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) =>
+    down && url.endsWith("/content") ? tryJson({ error: { message: "x" } }, 502) : serve(url, init));
+  await pressRun();
+  expect(await screen.findByRole("heading", { name: "Your video is ready" })).toBeVisible();
+  down = false;
+  fireEvent.click(screen.getByRole("button", { name: "Load it again" }));
+  expect(await screen.findByRole("link", { name: "Download video" })).toHaveAttribute("href", "/clips/made.mp4");
+});
+
+test("a video that failed gives the reason, and Try again sends the same request", async () => {
+  let look = 0;
+  const seen = serveWorkflowJob(() => look++ % 2 === 0
+    ? { status: "queued" }
+    : { status: "failed", error: { message: "The photo is too small." } });
+  await pressRun();
+  expect(await screen.findByText("The photo is too small.")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(seen.filter((call) => call.startsWith("POST"))).toHaveLength(2));
+});
+
+test.each([false, true])("accepted work is remembered for Home and the Library; words not to be kept (%s) are not", async (forgotten) => {
+  sessionStorage.setItem("azizam.try.forget", forgotten ? "1" : "0");
+  // Words are kept only when the person's settings could be read and say so.
+  mocks.promptMemory.mockResolvedValue({ prompt_memory: {
+    remember: true, retention: "7_days", effective_remember: true, effective_retention: "7_days",
+    household: { default_remember: true, never_keep: false, retention_cap: "1_year" },
+  } });
+  serveWorkflowJob(() => ({ status: "queued" }), "alice");
+  await writeWorkflowPrompt("A red fox");
+  await pressRun();
+  expect(await screen.findByText(/Waiting its turn/)).toBeVisible();
+  // The person's own list of jobs has the id without the video route's prefix.
+  expect(readSent("alice", "mj_1")).toEqual(forgotten
+    ? { jobId: "mj_1", tab: "workflow", model: "wf-clip", kind: "video", prompt: "", forgotten: true }
+    : { jobId: "mj_1", tab: "workflow", model: "wf-clip", kind: "video", prompt: "A red fox", values: { prompt: "A red fox" } });
+  sessionStorage.clear();
+  mocks.promptMemory.mockResolvedValue({ prompt_memory: null });
+});
+
+function serveSong(submit: () => Response) {
+  mocks.params = new URLSearchParams("capability=workflow");
+  const sent: Array<{ url: string; key: string | null; body: unknown }> = [];
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+    if (url === "/me/api/models/catalog?for=try") return response(models);
+    if (url === "/me/api/workflows") return response({ workflows: [{
+      id: "wf-song", title: "Song maker", capability: "music", typical_seconds: 30,
+      inputs: [{ name: "prompt", type: "string" }],
+      outputs: [{ kind: "audio" }],
+      example_request: { path: "/v1/audio/generate", body: { model: "tune", prompt: "Gentle piano" } },
+    }] });
+    if (init?.method === "POST") {
+      sent.push({ url, key: new Headers(init.headers).get("idempotency-key"), body: JSON.parse(String(init.body)) });
+      return submit();
+    }
+    if (url.endsWith("/content")) return tryJson({ object: "audio.generation", data: [{ asset_id: "aud_1", media_type: "audio/wav", url: "/songs/made.wav" }] });
+    if (url === "/gateway/v1/media/jobs/mj_song") return tryJson({ object: "media.job", id: "mj_song", status: "succeeded" });
+    return tryJson({}, 404);
+  });
+  render(
+    <QueryClientProvider client={new QueryClient()}><TryPage /></QueryClientProvider>,
+  );
+  return sent;
+}
+
+test("a song is kept work: its job is followed and the song appears by itself", async () => {
+  const sent = serveSong(() => tryJson({ object: "media.job", id: "mj_song", job_id: "mj_song", status: "queued" }, 202));
+  await writeWorkflowPrompt("Gentle piano");
+  await pressRun();
+  expect(await screen.findByRole("heading", { name: "Your song" })).toBeVisible();
+  // The player holds a second link, for browsers that cannot play it.
+  const links = await screen.findAllByRole("link", { name: "Download audio" });
+  expect(links.find((link) => link.hasAttribute("download"))).toHaveAttribute("href", "/songs/made.wav");
+  expect(sent).toEqual([{
+    url: "/gateway/v1/media/jobs",
+    key: expect.stringMatching(/^try-/),
+    body: { intent: "audio.generate", request: { model: "tune", prompt: "Gentle piano" } },
+  }]);
+});
+
+test("a song whose connection drops is asked for again with the same key, then says where to look", async () => {
+  const sent = serveSong(() => { throw new TypeError("Failed to fetch"); });
+  await pressRun();
+  expect(await screen.findByRole("heading", { name: "The connection dropped" })).toBeVisible();
+  expect(screen.getByText("Look in your Library in a minute. If it isn’t there, try again.")).toBeVisible();
+  expect(screen.getByRole("link", { name: "Open Library" })).toBeVisible();
+  expect(sent).toHaveLength(2);
+  expect(sent[1].key).toBe(sent[0].key);
 });
 
 test("a long completed chat keeps every character including the tail", async () => {
@@ -1136,12 +1264,27 @@ test.each(["http", "job"])("image %s failure uses plain recovery copy", async (k
     : tryJson({ object: "media.job", id: "picture-job", status: "failed" }));
   render(<TryPage />);
   await pressRun();
-  expect(await screen.findByText(kind === "http"
-    ? "We couldn’t make this picture. Try again, or choose another model."
-    : "The gateway could not make this picture.")).toBeVisible();
+  expect(await screen.findByText("Something went wrong and we don’t know what. Your words are still here. Try again.")).toBeVisible();
+  expect(screen.getByRole("heading", { name: "We couldn’t make this" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
   expect(screen.queryByRole("link", { name: "Download picture" })).toBeNull();
   expect(screen.queryByRole("heading", { name: "Image result" })).toBeNull();
   expect(screen.getByRole("button", { name: "Run" })).toBeEnabled();
+});
+
+test("a failed picture gives the reason from the person's own jobs, never the engine's text", async () => {
+  let submitted = 0;
+  serveImageRun((url) => {
+    if (url === "/me/api/jobs/mj_1") return tryJson({ job: { job_id: "mj_1", intent: "image.generate", status: "failed", error: "There was not enough room to make this picture. Try again in a minute." } });
+    if (url.endsWith("/image-generations")) submitted += 1;
+    return tryJson({ object: "media.job", id: "mj_1", status: "failed", error: "media job executor error: sampler_node" });
+  });
+  render(<TryPage />);
+  await pressRun();
+  expect(await screen.findByText("There was not enough room to make this picture. Try again in a minute.")).toBeVisible();
+  expect(screen.queryByText(/sampler_node/)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(submitted).toBe(2));
 });
 
 test("image blocked by a plan keeps its explanation and offers another run", async () => {
@@ -1150,7 +1293,10 @@ test("image blocked by a plan keeps its explanation and offers another run", asy
   render(<TryPage />);
   await pressRun();
   expect(await screen.findByText(reason)).toBeVisible();
-  expect(screen.getByRole("heading", { name: "Your account stopped this request" })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "We couldn’t make this" })).toBeVisible();
+  // The same request would be refused again.
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Edit and run again" })).toBeVisible();
   expect(screen.queryByRole("link", { name: "Download picture" })).toBeNull();
   expect(screen.getByRole("button", { name: "Run" })).toBeEnabled();
 });

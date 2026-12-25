@@ -106,8 +106,8 @@ def test_the_engine_takes_no_new_work_finishes_what_it_does_and_works_again_afte
         _until(lambda: engine.submits)
 
         on = send(client, "POST", "/reserved-for-training/start")["running"]
-        assert on["sentence"].startswith("The owner has kept this out of use since ")
-        assert on["sentence"].endswith(": The card is reserved for training.")
+        assert " been paused since " in on["sentence"]
+        assert on["sentence"].endswith(": The card is reserved for training. No end time is set.")
         assert [row["state"] for row in on["engines"]] == ["finishing"]
 
         refused = submit(public, key, separate(song))

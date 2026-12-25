@@ -23,7 +23,7 @@ import pytest
 
 from gateway import media_jobs, result_bundle
 from gateway.result_bundle import Reader, ResultLimits
-from tests.test_job_envelope_release import SCANNED, ROOT, callers_of, functions, own_nodes, text_of
+from tests.test_job_envelope_release import ROOT, callers_of, deleters_matching, functions, own_nodes
 
 CANARY = "canary-value-erase-9d2e"
 RESULT_DELETE = re.compile(r"\bDELETE\s+FROM\s+result_(stage|json|bundle)\b", re.IGNORECASE)
@@ -61,12 +61,8 @@ def test_the_paths_are_found_in_the_code():
     # 3. Retention: the sweep runs from the maintenance loop.
     assert callers_of({"sweep"})["sweep"] >= {"proxy.py:_collect_definition_garbage"}
     # 4. Nothing outside the result module deletes result rows: a second delete path would need its own release.
-    outside = sorted(
-        f"{path.relative_to(ROOT)}:{function.name}"
-        for path in SCANNED if path.name != "result_bundle.py"
-        for function in functions(path)
-        if any(isinstance(n, ast.Constant) and isinstance(n.value, str) and RESULT_DELETE.search(n.value)
-               or isinstance(n, ast.JoinedStr) and RESULT_DELETE.search(text_of(n)) for n in own_nodes(function)))
+    outside = sorted(f"{path.relative_to(ROOT)}:{name}" for path, name in deleters_matching(RESULT_DELETE)
+                     if path.name != "result_bundle.py")
     assert outside == []
 
 

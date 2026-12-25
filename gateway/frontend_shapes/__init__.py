@@ -15,6 +15,7 @@ from typing import Any
 import yaml
 
 from gateway.frontend_shapes._base import Shape
+from gateway.frontend_shapes._wire import ended_response as ended_response
 from gateway.frontend_shapes.mesh import LocalAI3D, RawGlb
 from gateway.frontend_shapes.shapes import (
     AudioGenerate,

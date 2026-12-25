@@ -70,6 +70,14 @@ class AvailabilityProjection:
         """The sentence the owner's mode gives everyone: why, and since when. The other reasons are not for callers."""
         return self.reason if self.status == "unavailable" and "since" in self.evidence else None
 
+    @property
+    def pause(self) -> dict[str, str]:
+        """``message`` and, when an end is planned, ``resumes_at`` (ISO 8601, UTC). Empty when no mode keeps it out of use."""
+        if not self.message:
+            return {}
+        resumes_at = self.evidence.get("resumes_at")
+        return {"message": self.message, **({"resumes_at": resumes_at} if resumes_at else {})}
+
     def to_public_dict(self) -> dict[str, Any]:
         return {
             "available": self.available,
@@ -81,7 +89,7 @@ class AvailabilityProjection:
             "up": self.up,
             "idle_startable": self.idle_startable,
             "evidence": _public_evidence(self.evidence),
-            **({"message": self.message} if self.message else {}),
+            **self.pause,
             **({"engine": self.engine} if self.engine else {}),
             **({"reason_code": composed_reason_code(self.status, self.enabled, self.configured, self.held)}
                if self.engine or self.held else {}),
@@ -168,8 +176,7 @@ def _project_required_dependencies(
     status = limiting.status
     composed_evidence: dict[str, Any] = {"source": "dependencies", "kind": "required",
                                          "services": list(dependencies)}
-    if "since" in limiting.evidence:
-        composed_evidence["since"] = limiting.evidence["since"]
+    composed_evidence.update({key: limiting.evidence[key] for key in ("since", "resumes_at") if key in limiting.evidence})
     # The composed state is only as fresh as its oldest dependency check.
     for field in EVIDENCE_TIME_FIELDS:
         values = [item.evidence.get(field) for item in projected]
@@ -395,7 +402,7 @@ def not_usable(state: str, item: AvailabilityProjection) -> dict[str, Any]:
     """The listing value for a name whose limiting service is ``item``: the state, the reason code, a known delay."""
     reason, retry_after_s = reason_of(item)
     return {"state": state, "reason": reason, **({"retry_after_s": retry_after_s} if retry_after_s else {}),
-            **({"message": item.message} if item.message else {})}
+            **item.pause}
 
 
 def reason_of(item: AvailabilityProjection) -> tuple[str, int | None]:
@@ -502,7 +509,8 @@ def project_service(
             availability_reasons.public_sentence(override) or "The service is out of use for now.", True,
             {"source": "operator", "kind": "maintenance",
              "retry_after_s": availability_reasons.override_retry_after_s(override),
-             **({"since": override["since"]} if override.get("public") is True else {})},
+             **({"since": override["since"]} if override.get("public") is True else {}),
+             **({"resumes_at": end} if (end := availability_reasons.public_end(override)) else {})},
         )
     if picked and not (idle_startable and _evidence_unknown(picked)):
         projected = _from_evidence(service_id, enabled, configured, idle_startable, picked)

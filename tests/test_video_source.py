@@ -46,3 +46,11 @@ def test_an_unknown_unfinished_or_clipless_job_is_refused() -> None:
     assert (unfinished.http_status, unfinished.message, unfinished.code) == (
         400, "Source video is not completed (status=in_progress)", "video_not_ready")      # the old loader's words
     assert _resolve(Jobs(_view(asset=None))).http_status == 404
+
+
+def test_a_source_that_failed_or_was_cancelled_is_not_called_unfinished() -> None:
+    failed, canceled = _resolve(Jobs(_view("failed", asset=None))), _resolve(Jobs(_view("canceled", asset=None)))
+    assert (failed.http_status, failed.code) == (400, "video_failed")
+    assert failed.message == "The source video failed, so there is no video to start from. Choose another one."
+    assert (canceled.http_status, canceled.code) == (400, "video_canceled")
+    assert canceled.message == "The source video was cancelled, so there is no video to start from. Choose another one."

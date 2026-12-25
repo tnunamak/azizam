@@ -444,6 +444,7 @@ export const REGISTRY: Endpoint[] = [
   executed("POST", "/v1/systemone"),
   executed("POST", "/openai/v1/embeddings"),
   executed("DELETE", "/me/api/media/{id}", { path: /^\/me\/api\/media\/[^/]+$/ }),
+  executed("GET", "/me/api/jobs/{id}", { path: /^\/me\/api\/jobs\/[^/]+$/, required: ["/job", "/job/job_id", "/job/status"] }),
   executed("GET", "/me/api/receipts/{id}", { path: /^\/me\/api\/receipts\/[^/]+$/ }),
   executed("GET", "/admin/api/invites/{id}/link", {
     path: /^\/admin\/api\/invites\/[^/]+\/link$/,

@@ -15,7 +15,7 @@ from typing import Any
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from gateway import media_jobs, request_source  # noqa: E402
+from gateway import job_times, media_jobs, request_source  # noqa: E402
 from gateway.media_jobs import (  # noqa: E402
     ADMIN_ONLY_FIELDS,
     ALL_STATUSES,
@@ -176,8 +176,8 @@ def test_audience_contract_is_independent_of_implementation_tables():
         creating_receipt_id="receipt-sentinel",
         app_id="app-sentinel",
     )
-    client_keys = {
-        "request_id", "job_id", "intent", "status", "progress", "assets", "error",
+    client_keys = {      # a waiting job: no ``progress``, because no engine has said how far it is
+        "request_id", "job_id", "intent", "status", "phase", "assets", "error",
         "created_at", "updated_at", "parent_request_id", "accepted_at", "queued_at",
         "started_at", "first_output_at", "finished_at", "attempt_number",
         "previous_attempts", "cancel_requested",
@@ -332,7 +332,7 @@ class TestAudienceFiltering(unittest.TestCase):
         view = job.to_dict("client")
         for name in ADMIN_ONLY_FIELDS | INTERNAL_ONLY_FIELDS:
             self.assertNotIn(name, view, f"client view leaked {name}")
-        for name in ("job_id", "status", "progress", "intent"):
+        for name in ("job_id", "status", "phase", "intent"):
             self.assertIn(name, view)
 
     def test_admin_view_includes_admin_fields_excludes_metadata(self) -> None:
@@ -346,8 +346,8 @@ class TestAudienceFiltering(unittest.TestCase):
     def test_internal_view_includes_everything(self) -> None:
         job = _make_job()
         view = job.to_dict("internal")
-        for name in CLIENT_VISIBLE_FIELDS | ADMIN_ONLY_FIELDS | INTERNAL_ONLY_FIELDS:
-            self.assertIn(name, view)
+        for name in (CLIENT_VISIBLE_FIELDS - set(job_times.TIME_FIELDS)) | ADMIN_ONLY_FIELDS | INTERNAL_ONLY_FIELDS:
+            self.assertIn(name, view)       # the times are made from the metadata, for callers
         self.assertEqual(view["metadata"], {"prompt_id": "c_001", "queue_pos": 2})
 
     def test_invalid_audience_raises(self) -> None:
@@ -940,7 +940,7 @@ def test_audience_contract_is_independent_of_implementation_tables():
         app_id="app-sentinel",
     )
     client_keys = {
-        "request_id", "job_id", "intent", "status", "progress", "assets",
+        "request_id", "job_id", "intent", "status", "phase", "assets",
         "error", "created_at", "updated_at", "parent_request_id",
         "accepted_at", "queued_at", "started_at", "first_output_at",
         "finished_at", "attempt_number", "previous_attempts",
@@ -955,7 +955,8 @@ def test_audience_contract_is_independent_of_implementation_tables():
 
     assert set(job.to_dict("client")) == client_keys
     assert set(job.to_dict("admin")) == client_keys | admin_keys
-    assert set(job.to_dict("internal")) == client_keys | admin_keys | internal_keys
+    # Inside the gateway: the store's own progress column, which callers never see. The times are made for callers only.
+    assert set(job.to_dict("internal")) == (client_keys - {"phase"}) | {"progress"} | admin_keys | internal_keys
     assert job.to_dict("internal")["owner_key_hash"] == "owner-sentinel"
     assert job.to_dict("internal")["creating_receipt_id"] == "receipt-sentinel"
     assert job.to_dict("admin")["app_id"] == "app-sentinel"
@@ -1100,8 +1101,8 @@ def test_retry_timeline_distinguishes_zero_from_unknown_and_missing():
     assert "finished_at" not in previous
 
 
-def test_numeric_string_progress_is_a_number_in_client_payload():
-    job = _make_job(progress="42")
+def test_a_reading_of_the_engine_is_a_number_in_client_payload():
+    job = _make_job(status=STATUS_RUNNING, metadata={"progress_reading": 42, "making_started_at": 100})
 
     progress = job.to_dict("client")["progress"]
     assert type(progress) is int

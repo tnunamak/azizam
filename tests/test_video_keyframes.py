@@ -928,6 +928,7 @@ class KeyframeJobRecordTests(KeyframeRouteBase):
             "updated_at": retrieved["updated_at"],
             "model": "video-minimax-h3-keyframes", "size": "960x544", "seconds": "5",
             "actual_seconds": 5.1667, "azizam_resolved_model": "video-minimax-h3-keyframes",
+            "phase": "waiting", "queue_position": 0, "typical_seconds": 120,
         })
 
     def test_finished_clip_lands_in_the_library_as_a_video(self) -> None:

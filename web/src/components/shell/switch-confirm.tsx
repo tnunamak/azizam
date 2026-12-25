@@ -8,6 +8,8 @@ import { unsavedWorkLines, type UnsavedWork } from "@/lib/unsaved-work";
 export interface LeaveRequest {
   end: "switch" | "sign-out";
   lost: readonly UnsavedWork[];
+  /** What goes on without the person, in whole sentences. */
+  kept?: readonly string[];
   opener: HTMLElement | null;
   proceed?: () => void;
 }
@@ -33,6 +35,11 @@ export function SwitchConfirm({ request, onClose }: { request: LeaveRequest | nu
               <li key={line}>{line}</li>
             ))}
           </ul>
+          {request.kept?.map((line) => (
+            <span key={line} className="mt-2 block">
+              {line}
+            </span>
+          ))}
         </>
       }
       confirmLabel={switching ? "Discard and switch" : "Discard and sign out"}

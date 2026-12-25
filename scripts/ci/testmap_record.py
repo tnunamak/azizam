@@ -1,242 +1,237 @@
-"""Record per-test repository dependencies for diff-selected pytest runs."""
+"""Record what each Python test file depends on, for scripts/ci/testmap_select.py.
+
+`scripts/run-hermetic-pytest.sh --test-map-out DIR [-n N] [FILE...]` runs every test file in a process of its own
+(`run` below), so work that happens once per process (imports, caches, start-up, session fixtures) is recorded for
+every file that depends on it and not only for the file that came first. Two sources make one record:
+
+- every Python process of the run, the test process and its children, records the repository functions it ran, the
+  files it read as text and the directories it listed (scripts/ci/testmap_hook.py);
+- strace shows every repository file that anything else opened, listed or looked for: C code, node, bash, git, and a
+  Python process that did not load the hook. For those a file counts as a whole.
+
+`merge` joins the records into one map, stamped with the commit they were recorded on. With `--previous MAP` it brings
+that map up to the new commit: only the test files that testmap_select.py picks for the changes in between have to be
+recorded again, because the record of every other file would come out the same.
+"""
 
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
+import re
+import shutil
+import subprocess
 import sys
+import time
 
-import pytest
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from testmap_hook import relative  # noqa: E402
+import testmap_select  # noqa: E402
 
-
-def _entry() -> dict:
-    return {"functions": {}, "opened": set(), "listed": set(), "subprocess": False}
-
-
-def _json_entry(entry: dict) -> dict:
-    return {
-        "functions": {path: sorted(names) for path, names in sorted(entry["functions"].items())},
-        "opened": sorted(entry["opened"]),
-        "listed": sorted(entry["listed"]),
-        "subprocess": entry["subprocess"],
-    }
+VERSION = 2
+TRACE = ("--seccomp-bpf", "-f", "-y", "-qq", "-e", "signal=none", "-e",
+         "trace=open,openat,openat2,execve,execveat,clone,clone3,fork,vfork,getdents64,stat,lstat,newfstatat,statx,"
+         "access,faccessat,faccessat2,readlink,readlinkat")
+_CALL = re.compile(r"^(\w+)\((.*)$", re.S)
+_CWD = re.compile(r'^(?:AT_FDCWD|\d+)<([^>]*)>, (?=")')
+_STRING = re.compile(r'"((?:[^"\\]|\\.)*)"')
 
 
-# Imports, pytest's collection and assertion rewriting and traceback source lookups open and list files too. Those
-# reads are not dependencies (the function record covers code that ran). A read counts only when the nearest caller
-# that is either such machinery or repository code is repository code, as in a test that reads a file as text.
-_MACHINERY = ("<frozen importlib", "/_pytest/", "/linecache.py", "/tokenize.py", "/pluggy/", "/xdist/", "/execnet/")
+def _unescape(text: str) -> str:
+    if "\\" not in text:
+        return text
+    return text.encode("latin-1", "replace").decode("unicode_escape").encode("latin-1", "replace").decode("utf-8", "replace")
 
 
-def _machinery_read(root: str) -> bool:
-    frame = sys._getframe(2)
-    while frame is not None:
-        name = frame.f_code.co_filename
-        if any(part in name for part in _MACHINERY):
-            return True
-        if name.startswith(root):
-            return False
-        frame = frame.f_back
-    return True
+class Trace:
+    """Repository paths in one strace log. A process counts as recorded from the moment it opens its hook record."""
+
+    def __init__(self, root: str, records: str, bytecode_root: str):
+        self.root, self.records, self.bytecode_root = root, records + "/", bytecode_root
+        self.process: dict[str, str] = {}  # thread id -> process id
+        self.own_program: set[str] = set()  # started a program; strace may show that before the fork returns
+        self.recorded: set[str] = set()
+        self.record_files: set[str] = set()
+        self.opened: set[str] = set()
+        self.listed: set[str] = set()
+        self.looked: set[str] = set()  # paths whose existence was tested, present or not
+        self.pending: dict[str, str] = {}
+
+    def path(self, value: str) -> str | None:
+        value = _unescape(value)
+        if value.endswith(".pyc") and value.startswith(self.bytecode_root):
+            # The runner compiles the sources into its own directory: a .pyc read there is a read of its source.
+            value = value[len(self.bytecode_root):].rsplit(".cpython-", 1)[0] + ".py"
+        return relative(value, self.root)
+
+    def line(self, text: str) -> None:
+        tid, _, rest = text.partition(" ")
+        rest = rest.strip()
+        if rest.endswith("<unfinished ...>"):
+            self.pending[tid] = rest[: -len("<unfinished ...>")]
+            return
+        resumed = re.match(r"<\.\.\. \w+ resumed>(.*)", rest, re.S)
+        if resumed:
+            rest = self.pending.pop(tid, "") + resumed.group(1)
+        call = _CALL.match(rest)
+        if call is None:
+            return
+        name, body = call.groups()
+        arguments, _, result = body.rpartition(" = ")
+        process = self.process.get(tid, tid)
+        if name in ("clone", "clone3", "fork", "vfork"):
+            child = re.match(r"\d+", result)
+            if child and "CLONE_THREAD" in arguments:
+                self.process[child[0]] = process
+            elif child and process in self.recorded and child[0] not in self.own_program:
+                self.recorded.add(child[0])  # a copy of a recorded process writes to the same record
+            return
+        failed = result.startswith("-1")
+        if name.startswith("execve") and not failed:
+            self.own_program.add(process)
+            self.recorded.discard(process)
+        recorded = process in self.recorded
+        if name == "getdents64":
+            found = re.match(r"\d+<([^>]*)>", arguments)
+            path = self.path(found[1]) if found else None
+            if path and not recorded:
+                self.listed.add(path)
+            return
+        string, base = _STRING.search(arguments), _CWD.match(arguments)
+        value = string[1] if string else ""
+        opened = name.startswith(("open", "execve")) and not failed
+        if name.startswith("open") and opened:
+            target = re.match(r"\d+<(.*)>", result)
+            if target and target[1].startswith(self.records):
+                self.recorded.add(process)
+                self.record_files.add(target[1])
+                return
+            path = self.path(target[1]) if target else None
+        else:
+            path = self.path(os.path.normpath(os.path.join(base[1] if base else self.root, value)))
+        if path is None or "O_DIRECTORY" in arguments:
+            return
+        # A recorded process says itself which source it ran or read; its import system tries many more names.
+        if recorded and path.endswith((".py", ".pyc", ".so")):
+            return
+        (self.opened if opened else self.looked).add(path)
+
+    def read(self, log: Path) -> None:
+        with log.open(encoding="utf-8", errors="replace") as lines:
+            for text in lines:
+                self.line(text.rstrip("\n"))
 
 
-class Recorder:
-    def __init__(self, root: Path, out: Path):
-        self.root = root.resolve()
-        self.root_prefix = str(self.root) + os.sep
-        self.out = out
-        self.owner = "session"
-        self.session = _entry()
-        self.tests: dict[str, dict] = {}
-        self.tool = None
-
-    def entry(self):
-        return self.session if self.owner == "session" else self.tests.setdefault(self.owner, _entry())
-
-    def repo_path(self, value):
-        if not isinstance(value, (str, bytes, os.PathLike)):
-            return None
-        try:
-            path = Path(os.fsdecode(value)).resolve()
-            rel = path.relative_to(self.root)
-        except (OSError, ValueError, TypeError):
-            return None
-        if any(part in {".git", "site-packages", "dist-packages"} for part in rel.parts):
-            return None
-        if any(part in {"venv", ".venv"} for part in rel.parts):
-            return None
-        return rel.as_posix() or "."
-
-    def code_path(self, filename: str):
-        if not filename.startswith(self.root_prefix):
-            return None
-        parts = filename[len(self.root_prefix):].split(os.sep)
-        if any(part in {".git", "site-packages", "dist-packages", "venv", ".venv"} for part in parts):
-            return None
-        return "/".join(parts)
-
-    def on_start(self, code, offset):
-        if code.co_filename.startswith("<"):  # frozen modules, exec'd strings
-            return sys.monitoring.DISABLE
-        # No filesystem calls here: this runs inside the code under test, which may have replaced os.stat.
-        # (repo_path resolves, so a test that forbids disk access would crash its worker and lose its records.)
-        name = self.code_path(code.co_filename)
-        if name is not None:
-            self.entry()["functions"].setdefault(name, set()).add(code.co_qualname)
-        return sys.monitoring.DISABLE
-
-    def audit(self, event, args):
-        if event == "open":
-            rel = self.repo_path(args[0]) if args else None
-            if rel and not rel.endswith(".pyc") and not _machinery_read(self.root_prefix):
-                self.entry()["opened"].add(rel)
-        elif event in ("os.listdir", "os.scandir"):
-            rel = self.repo_path(args[0] if args else ".")
-            if rel is not None and not _machinery_read(self.root_prefix):
-                self.entry()["listed"].add(rel)
-        elif event == "subprocess.Popen":
-            self.entry()["subprocess"] = True
-
-    def start(self, config):
-        for candidate in (3, 4):
-            try:
-                sys.monitoring.use_tool_id(candidate, "testmap_record")
-                self.tool = candidate
-                break
-            except ValueError:
-                continue
-        if self.tool is None:
-            raise RuntimeError("no free sys.monitoring tool id (3 or 4)")
-        sys.monitoring.register_callback(self.tool, sys.monitoring.events.PY_START, self.on_start)
-        sys.monitoring.set_events(self.tool, sys.monitoring.events.PY_START)
-        sys.addaudithook(self.audit)
-        # An empty shard until finish() replaces it: a process that dies leaves one, and the merge then fails.
-        self.out.mkdir(parents=True, exist_ok=True)
-        (self.out / f"shard-{os.getpid()}.json").touch()
-
-    def set_owner(self, owner):
-        if owner != self.owner:
-            self.owner = owner
-            sys.monitoring.restart_events()
-
-    def finish(self):
-        self.out.mkdir(parents=True, exist_ok=True)
-        data = {"version": 1, "session": _json_entry(self.session),
-                "tests": {name: _json_entry(entry) for name, entry in sorted(self.tests.items())}}
-        target = self.out / f"shard-{os.getpid()}.json"
-        temp = target.with_suffix(".json.tmp")
-        temp.write_text(json.dumps(data, sort_keys=True) + "\n")
-        temp.replace(target)
+def record_entry(trace: Trace) -> dict:
+    functions: dict[str, set[str]] = {}
+    opened, listed = set(trace.opened), set(trace.listed)
+    for name in trace.record_files:
+        for line in Path(name).read_text(encoding="utf-8", errors="replace").splitlines():
+            kind, path, *rest = line.split("\t")
+            if kind == "F":
+                functions.setdefault(path, set()).add(rest[0])
+            else:
+                (opened if kind == "O" else listed).add(path)
+    return {"functions": {path: sorted(names) for path, names in sorted(functions.items())},
+            "opened": sorted(opened), "listed": sorted(listed), "looked": sorted(trace.looked - opened)}
 
 
-def pytest_configure(config):
-    path = os.environ.get("TEST_MAP_DIR")
-    if path:
-        recorder = Recorder(Path(str(config.rootpath)), Path(path))
-        config._testmap_recorder = recorder
-        recorder.start(config)
+def record_file(test: str, index: int, out: Path) -> dict:
+    state = Path(os.environ["HERMETIC_STATE_DIR"])
+    scratch = state / "tmp" / f"testmap-{index}"
+    scratch.mkdir(parents=True)
+    log = scratch / "strace.log"
+    worker = f"map{index}"  # tests/conftest.py gives each named worker its own state directory
+    started = time.monotonic()
+    command = ["strace", *TRACE, "-o", str(log), sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "xdist",
+               "--basetemp", str(scratch / "pytest"), "-o", "faulthandler_timeout=420", test]
+    with (scratch / "output").open("w+") as output:
+        child = subprocess.Popen(command, env={**os.environ, "PYTEST_XDIST_WORKER": worker}, stdin=subprocess.DEVNULL,
+                                 stdout=output, stderr=subprocess.STDOUT)
+        _, status, usage = os.wait4(child.pid, 0)
+        child.returncode = os.waitstatus_to_exitcode(status)
+        if child.returncode not in (0, 5):
+            output.seek(0)
+            print(f"--- {test} exit {child.returncode}\n{output.read()[-3000:]}", flush=True)
+    trace = Trace(os.getcwd(), os.environ["TEST_MAP_RECORDS"], os.environ.get("PYTHONPYCACHEPREFIX", "/nonexistent"))
+    trace.read(log)
+    if not trace.record_files:
+        raise SystemExit(f"{test}: the test process left no record, so the map would be incomplete")
+    entry = {**record_entry(trace), "exit": child.returncode, "wall_s": round(time.monotonic() - started, 2),
+             "cpu_s": round(usage.ru_utime + usage.ru_stime, 2)}
+    (out / f"shard-{index:04d}.json").write_text(json.dumps({"version": VERSION, "test": test, "entry": entry}))
+    for name in trace.record_files:
+        os.unlink(name)
+    shutil.rmtree(scratch, ignore_errors=True)
+    shutil.rmtree(state / f"xdist-{worker}", ignore_errors=True)
+    return entry
 
 
-@pytest.hookimpl(hookwrapper=True)
-def pytest_make_collect_report(collector):
-    recorder = getattr(collector.config, "_testmap_recorder", None)
-    if recorder is not None and isinstance(collector, pytest.Module):
-        previous = recorder.owner
-        recorder.set_owner(recorder.repo_path(collector.path) or "session")
-        yield
-        recorder.set_owner(previous)
-    else:
-        yield
+def run(arguments: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="testmap_record.py run")
+    parser.add_argument("-n", type=int, default=4)
+    parser.add_argument("files", nargs="*")
+    args = parser.parse_args(arguments)
+    out = Path(os.environ["TEST_MAP_DIR"])
+    out.mkdir(parents=True)
+    files = args.files or sorted(str(path) for path in Path("tests").rglob("test_*.py"))
+    failed = 0
+    with ThreadPoolExecutor(args.n) as pool:
+        jobs = [pool.submit(record_file, test, index, out) for index, test in enumerate(files)]
+        for count, (test, job) in enumerate(zip(files, jobs), 1):
+            entry = job.result()
+            failed += entry["exit"] not in (0, 5)
+            print(f"{count}/{len(files)} {test} exit={entry['exit']} wall={entry['wall_s']} cpu={entry['cpu_s']}", flush=True)
+    print(f"recorded {len(files)} test files, {failed} failed on their own")
+    return 0
 
 
-@pytest.hookimpl(hookwrapper=True)
-def pytest_runtest_protocol(item):
-    recorder = getattr(item.config, "_testmap_recorder", None)
-    if recorder is not None:
-        previous = recorder.owner
-        recorder.set_owner(recorder.repo_path(item.path) or "session")
-        yield
-        recorder.set_owner(previous)
-    else:
-        yield
-
-
-@pytest.hookimpl(hookwrapper=True)
-def pytest_fixture_setup(fixturedef, request):
-    recorder = getattr(request.config, "_testmap_recorder", None)
-    if recorder is None or fixturedef.scope not in {"session", "package"}:
-        yield
-        return
-    previous = recorder.owner
-    recorder.set_owner("session")
-    yield
-    recorder.set_owner(previous)
-    finalizers = fixturedef._finalizers
-    if finalizers:
-        original = finalizers[-1]
-
-        def finalize_in_session():
-            prior = recorder.owner
-            recorder.set_owner("session")
-            try:
-                return original()
-            finally:
-                recorder.set_owner(prior)
-
-        finalizers[-1] = finalize_in_session
-
-
-def pytest_sessionfinish(session, exitstatus):
-    recorder = getattr(session.config, "_testmap_recorder", None)
-    if recorder is not None:
-        recorder.finish()
-        sys.monitoring.set_events(recorder.tool, 0)
-        sys.monitoring.free_tool_id(recorder.tool)
-
-
-def _merge(directory: Path, base: str, output: Path):
-    shards = sorted(directory.glob("shard-*.json"))
+def merge(directories: list[Path], base: str, output: Path, previous: Path | None = None) -> None:
+    shards = [shard for directory in directories for shard in sorted(directory.glob("shard-*.json"))]
     if not shards:
         raise SystemExit("no shard-*.json files")
-    session = _entry()
     tests = {}
     for shard in shards:
-        if not shard.stat().st_size:
-            raise SystemExit(f"{shard.name} is empty: its test process died, so the map would be incomplete")
-        data = json.loads(shard.read_text())
-        for key, dest in [("session", session)]:
-            _merge_entry(dest, data[key])
-        for name, source in data["tests"].items():
-            _merge_entry(tests.setdefault(name, _entry()), source)
-    result = {"version": 1, "base": base, "session": _json_entry(session),
-              "tests": {name: _json_entry(value) for name, value in sorted(tests.items())}}
+        data = json.loads(shard.read_text() or "{}")
+        if data.get("version") != VERSION:
+            raise SystemExit(f"{shard}: not a version {VERSION} record")
+        if data["test"] in tests:
+            raise SystemExit(f"{shard}: {data['test']} was recorded twice")
+        tests[data["test"]] = data["entry"]
+    if previous:
+        old = json.loads(previous.read_text())
+        try:
+            chosen = testmap_select.select(old, Path.cwd(), old["base"], base)
+        except testmap_select.SelectAll as exc:
+            raise SystemExit(f"record every test file: {exc}") from exc
+        missing = sorted(chosen.keys() - tests.keys())
+        if missing:
+            raise SystemExit(f"{len(missing)} selected test files have no new record: {' '.join(missing)}")
+        present = testmap_select.Tree(Path.cwd(), base).files()
+        tests = {test: entry for test, entry in {**old["tests"], **tests}.items() if test in present}
     output.parent.mkdir(parents=True, exist_ok=True)
     temp = output.with_name(output.name + ".tmp")
-    temp.write_text(json.dumps(result, sort_keys=True) + "\n")
+    temp.write_text(json.dumps({"version": VERSION, "base": base, "tests": tests}, sort_keys=True) + "\n")
     temp.replace(output)
 
 
-def _merge_entry(dest, source):
-    for path, names in source["functions"].items():
-        dest["functions"].setdefault(path, set()).update(names)
-    dest["opened"].update(source["opened"])
-    dest["listed"].update(source["listed"])
-    dest["subprocess"] |= source["subprocess"]
-
-
-def main():
+def main() -> int:
+    if sys.argv[1:2] == ["run"]:
+        return run(sys.argv[2:])
     parser = argparse.ArgumentParser()
-    sub = parser.add_subparsers(dest="command", required=True)
-    merge = sub.add_parser("merge")
-    merge.add_argument("--base", required=True)
-    merge.add_argument("--out", required=True, type=Path)
-    merge.add_argument("directory", type=Path)
+    commands = parser.add_subparsers(dest="command", required=True)
+    joined = commands.add_parser("merge")
+    joined.add_argument("--base", required=True)
+    joined.add_argument("--out", required=True, type=Path)
+    joined.add_argument("--previous", type=Path)
+    joined.add_argument("directories", nargs="+", type=Path)
     args = parser.parse_args()
-    if args.command == "merge":
-        _merge(args.directory, args.base, args.out)
+    merge(args.directories, args.base, args.out, args.previous)
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

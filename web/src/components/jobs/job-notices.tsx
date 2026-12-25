@@ -2,11 +2,12 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, CircleAlert, X } from "lucide-react";
 import { useViewer } from "@/components/shell/session";
 import { networkFetch } from "@/lib/network-error";
 import { CREATION_OPENED, openedCreations } from "./opened-creations";
+import { workNoun } from "./sent-work";
 
 export type LongJob = {
   job_id: string;
@@ -16,6 +17,17 @@ export type LongJob = {
   created_at: number;
   updated_at: number;
   error?: string;
+  error_category?: string | null;
+  error_details?: { layer?: string | null } | null;
+  progress?: number | null;
+  /** Jobs ahead of this one while it waits. */
+  queue_position?: number | null;
+  /** Whether its turn has come. Without it, the status and the progress tell. */
+  phase?: string | null;
+  /** When the making itself began (epoch seconds), not when the job was handed over. */
+  making_started_at?: number | null;
+  typical_seconds?: number | null;
+  request_id?: string | null;
   assets: { asset_id?: string; id?: string }[];
 };
 
@@ -27,20 +39,9 @@ const resultKey = (personId: string | undefined | null, jobId: string) =>
 export const terminalJob = (job: LongJob) =>
   ["succeeded", "failed", "canceled"].includes(job.status);
 
-export function jobLabel(job: LongJob) {
-  const kind = job.intent.split(".")[0];
-  return (
-    (
-      {
-        image: "Picture",
-        video: "Video",
-        audio: "Audio",
-        music: "Music",
-        sfx: "Sound",
-        mesh: "3D model",
-      } as Record<string, string>
-    )[kind] ?? "Creation"
-  );
+export function jobLabel(job: LongJob, personId: string | null | undefined) {
+  const noun = workNoun(personId, job);
+  return noun.charAt(0).toUpperCase() + noun.slice(1);
 }
 
 export function jobAssetId(job: LongJob) {
@@ -88,6 +89,7 @@ export function JobNotices() {
 }
 
 function PersonJobNotices({ personId }: { personId: string }) {
+  const queryClient = useQueryClient();
   const [startedAt] = useState(() => Math.floor(Date.now() / 1000));
   const seen = useRef(new Map<string, string>());
   const activeJobs = useRef(new Map<string, LongJob>());
@@ -143,6 +145,9 @@ function PersonJobNotices({ personId }: { personId: string }) {
       else activeJobs.current.set(job.job_id, job);
     }
     unchanged.current = changed ? 0 : unchanged.current + 1;
+    // The list of what did not finish, on Home and in the Library, learns of it now.
+    if (completed.some((job) => job.status === "failed"))
+      void queryClient.invalidateQueries({ queryKey: ["person-jobs", personId, "unfinished"] });
     if (completed.length)
       setNotices((current) => [
         ...current.filter(
@@ -215,7 +220,7 @@ function PersonJobNotices({ personId }: { personId: string }) {
   // they become visible. Replayed polls never add a second copy of a job.
   const groups = new Map<string, LongJob[]>();
   for (const job of notices) {
-    const key = `${jobLabel(job)}:${job.status}`;
+    const key = `${jobLabel(job, personId)}:${job.status}`;
     const group = groups.get(key) ?? [];
     group.push(job);
     groups.set(key, group);
@@ -282,12 +287,12 @@ export function JobNotice({
       remaining.current = Math.max(0, remaining.current - (Date.now() - started));
     };
   }, [identity, hovered, focused]);
-  const label = jobLabel(job);
+  const label = jobLabel(job, useViewer().id);
   const plural = ({
     Picture: "pictures",
     Video: "videos",
     Audio: "audio creations",
-    Music: "music creations",
+    Song: "songs",
     Sound: "sounds",
     Creation: "creations",
   } as Record<string, string>)[label];
@@ -368,75 +373,4 @@ export function useJobOnScreen(jobId: string | null) {
       else activeResults.delete(key);
     };
   }, [viewer.id, jobId]);
-}
-
-export function JobResult({ jobId }: { jobId: string }) {
-  const viewer = useViewer();
-  useJobOnScreen(jobId);
-  const { data, isError, refetch } = useQuery({
-    queryKey: ["person-job", viewer.id, jobId],
-    queryFn: ({ signal }) =>
-      jobRequest<{ job: LongJob }>(
-        `/me/api/jobs/${encodeURIComponent(jobId)}`,
-        signal,
-      ),
-    retry: false,
-    refetchInterval: (query) =>
-      query.state.data && !terminalJob(query.state.data.job) ? 30_000 : false,
-  });
-  const job = data?.job;
-  const heading = job
-    ? `${jobLabel(job)} ${job.cancel_requested
-        ? "cancel requested"
-        : ({
-            succeeded: "is ready",
-            failed: "couldn’t finish",
-            canceled: "canceled",
-            queued: "is waiting",
-            running: "is being made",
-          } as Record<string, string>)[job.status] ?? job.status}`
-    : "";
-  const status = isError
-    ? "Couldn’t load this job."
-    : job
-      ? [heading, job.error].filter(Boolean).join(". ")
-      : "Checking your job…";
-  return (
-    <>
-      <p role="status" aria-live="polite" aria-atomic="true" className={job && !isError ? "sr-only" : undefined}>
-        {status}
-      </p>
-      {isError ? (
-        <button
-          className="text-link min-h-11 min-w-11 px-3 underline"
-          onClick={() => void refetch()}
-        >
-          Try again
-        </button>
-      ) : job ? (
-        <section
-          className="border-border mb-6 border-b pb-4"
-          aria-label="Job result"
-        >
-          <h2 className="text-lg font-semibold">{heading}</h2>
-          {job.error ? <p>{job.error}</p> : null}
-          {job.status === "succeeded" && jobAssetId(job) ? (
-            <Link prefetch={false}
-              className="text-link inline-flex min-h-11 min-w-11 items-center underline"
-              href={jobLink(job)}
-            >
-              Open result
-            </Link>
-          ) : (
-            <Link prefetch={false}
-              className="text-link inline-flex min-h-11 min-w-11 items-center underline"
-              href="/try/"
-            >
-              Back to Try
-            </Link>
-          )}
-        </section>
-      ) : null}
-    </>
-  );
 }

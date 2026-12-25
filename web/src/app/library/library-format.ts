@@ -88,6 +88,7 @@ export interface InProgressItem {
   kind: InProgressKind;
   /** Epoch seconds, or null when the receipt has no start time. */
   startedAt: number | null;
+  jobId?: string;
 }
 
 const RUNNING = new Set([
@@ -127,6 +128,7 @@ export function inProgressMedia(
         : typeof receipt._stored_at === "number" && Number.isFinite(receipt._stored_at)
           ? receipt._stored_at
           : null,
+      jobId: receipt.job_id ?? undefined,
     });
   }
   return items;

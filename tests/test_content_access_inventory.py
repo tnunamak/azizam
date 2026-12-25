@@ -107,7 +107,7 @@ _REVIEWED_WRITER_BODIES = {('proxy.py', '_run_identity_job'): ('_run_identity_jo
  ('gateway/declared_operation_job.py', 'run'): ('_complete',
                                                 '461de5adfcb2aee581c0de0f1c65c49f2b7ff79846fca935cdbdfbd1dd0b6a43'),
  ('proxy.py', '_run_audio_media_job'): ('_run_audio_media_job',
-                                        '1e05170dddaab9d1aebf2ef890c62fba6d18d5f375c8dd115df5df38a4ea669f'),
+                                        '555055546c3b4a8dc2dc31238b441de05235f261227091a58dec10f2156c7090'),
  ('gateway/multipart_adapter.py', '_tell_gpu_ready'): ('_tell_gpu_ready',
                                                       '90550cad10a8ee52b3db8426d756c15455717592860abd38f9b537b5be0c8418')}
 

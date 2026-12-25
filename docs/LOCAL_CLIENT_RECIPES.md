@@ -464,7 +464,9 @@ curl -s http://127.0.0.1:5000/v1/videos \
 Request fields map as follows: `prompt` to the text encoder; `seconds` to frame count at 24 fps;
 `size` to width x height; `input_reference` to the first frame; `seed` and `negative_prompt`
 (LTX only); `image_strength` (LTX i2v, 0-1, default 0.7). `GET /v1/videos/{id}` polls and
-`GET /v1/videos/{id}/content` returns the MP4 (with audio). The create response reports the
+`GET /v1/videos/{id}/content` returns the MP4 (with audio). While the video waits or is being made,
+content answers 404 `video_not_ready` with `Retry-After`; ask again then. 409 `video_failed` or
+`video_canceled` is final: stop polling and send the request again if you still want the video. The create response reports the
 `size` and `actual_seconds` that were really used.
 
 | Model | seconds | size | Frames | Measured (3090) |
@@ -596,7 +598,11 @@ never returned as the result). The error says where it stopped:
 `{"code": "video_generation_failed", "message": "segment 3 of 4 failed (2 finished); ...",
 "failed_segment": 3, "segments_completed": 2, "segments_total": 4, "completed_seconds": 14.04}`.
 While running, `segments_completed` and `segments_total` are on the resource and `progress`
-spans all segments. To keep finished work, send shorter chains and extend (each is its own video).
+spans all segments. `progress` is what the engine reports: 0 means that it has reported nothing
+yet, not that nothing happens. `phase` says `waiting` or `making`; `making_started_at`,
+`elapsed_seconds` (from the engine's start), `typical_seconds` and, while it waits,
+`queue_position` are there when they are known. A media job has the same fields, and leaves
+`progress` out instead of showing 0. To keep finished work, send shorter chains and extend (each is its own video).
 
 Strategy that works with these limits:
 

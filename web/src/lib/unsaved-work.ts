@@ -53,6 +53,30 @@ export function unsavedWorkNow(): readonly UnsavedWork[] {
   return registrations.map((item) => item.work);
 }
 
+/**
+ * Work the gateway already accepted. Leaving the page loses nothing of it, so it is not unsaved work: the confirm
+ * says that it goes on.
+ */
+let keptWork: Array<{ id: number; noun: string }> = [];
+
+/** What goes on after a person leaves, one line per kind. */
+export function keptWorkLines(): string[] {
+  const nouns = [...new Set(keptWork.map((item) => item.noun))];
+  return nouns.map((noun) => `Your ${noun} will keep going and will be in your Library.`);
+}
+
+/** Registers accepted work, by what it makes ("video"), while the calling component is mounted. Null is no work. */
+export function useKeptWork(noun: string | null): void {
+  useEffect(() => {
+    if (!noun) return;
+    const id = ++nextId;
+    keptWork = [...keptWork, { id, noun }];
+    return () => {
+      keptWork = keptWork.filter((item) => item.id !== id);
+    };
+  }, [noun]);
+}
+
 /** The entry of the newest unsaved secret, or null when no secret is on screen unsaved. */
 export function unsavedSecretEntry(): HistoryEntry | null {
   const secrets = registrations.filter((item) => item.work.kind === "new-key");

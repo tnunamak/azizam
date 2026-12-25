@@ -119,7 +119,7 @@ describe("Make a picture", () => {
     expect(polls).toBe(2);
     expect(calls(SUBMIT)).toHaveLength(1);
     expect(screen.queryByText(/Failed to fetch/i)).toBeNull();
-    expect(screen.queryByText(/request failed/i)).toBeNull();
+    expect(screen.queryByText("We couldn’t make this")).toBeNull();
   }, 15000);
 
   it("polls again the moment the page is shown again", async () => {
@@ -151,7 +151,7 @@ describe("Make a picture", () => {
   });
 
   describe("when the connection never comes back", () => {
-    it("says the picture may still be finishing and points to the Library", async () => {
+    it("says that the connection dropped and points to the Library", async () => {
       vi.useFakeTimers({ shouldAdvanceTime: true });
       const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
       routes[SUBMIT] = () => {
@@ -160,14 +160,15 @@ describe("Make a picture", () => {
       await startRun(user);
       await vi.advanceTimersByTimeAsync(20_000);
       expect(
-        await screen.findByText("Your picture may still be finishing"),
+        await screen.findByText("The connection dropped"),
       ).toBeVisible();
+      expect(screen.getByText("Look in your Library in a minute. If it isn’t there, try again.")).toBeVisible();
       expect(screen.getByRole("link", { name: "Open Library" })).toHaveAttribute(
         "href",
         "/library/",
       );
       expect(screen.queryByText(/Failed to fetch/i)).toBeNull();
-      expect(screen.queryByText("Make a picture request failed")).toBeNull();
+      expect(screen.queryByText("We couldn’t make this")).toBeNull();
       // The same key was sent each time, so no second picture was made.
       const keys = new Set(
         calls(SUBMIT).map(
@@ -215,7 +216,7 @@ describe("Make a picture", () => {
         "src",
         downloadUrl,
       );
-      expect(screen.queryByText(/may still be finishing/)).toBeNull();
+      expect(screen.queryByText("The connection dropped")).toBeNull();
     });
 
     it("never loads the download route as a picture when the Library gives no address for it", async () => {
@@ -245,7 +246,7 @@ describe("Make a picture", () => {
       });
       await startRun(user);
       await vi.advanceTimersByTimeAsync(20_000);
-      expect(await screen.findByText(/may still be finishing/)).toBeVisible();
+      expect(await screen.findByText("The connection dropped")).toBeVisible();
       expect(screen.queryByAltText("Generated result")).toBeNull();
       expect(calls(`/me/api/media/${assetId}/download`)).toHaveLength(1);
     });
@@ -258,13 +259,13 @@ describe("Make a picture", () => {
         object: "media.job",
         id: "job_1",
         status: "failed",
-        error: { message: "The engine ran out of memory." },
+        error: { message: "There was not enough room to make this picture." },
       });
     await startRun(user);
     expect(
-      await screen.findByText("The engine ran out of memory.", {}, { timeout: 15000 }),
+      await screen.findByText("There was not enough room to make this picture.", {}, { timeout: 15000 }),
     ).toBeVisible();
-    expect(screen.getByText("Make a picture request failed")).toBeVisible();
+    expect(screen.getByText("We couldn’t make this")).toBeVisible();
   });
 });
 

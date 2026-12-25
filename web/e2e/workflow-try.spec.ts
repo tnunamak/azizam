@@ -253,6 +253,7 @@ const workflowsCatalog = {
       description: "Workflow returning a queued job.",
       engine_binding: "comfyui",
       native_route: "/gateway/v1/workflows/async/run",
+      outputs: [{ kind: "video", media_type: "video/mp4" }],
       inputs: [
         { name: "prompt", type: "string", required: true, accepted: true },
       ],
@@ -345,7 +346,7 @@ test("successive video runs poll their own jobs and never reuse old output", asy
   const secondId = "job_async_failed";
   const firstPrompt = "First recorded video.";
   const secondPrompt = "Second video must use a new job.";
-  const failure = "The second renderer ran out of memory.";
+  const failure = "There was not enough room to make this video.";
   let submissions = 0;
   const seen: string[] = [];
   const posted: unknown[] = [];
@@ -392,8 +393,7 @@ test("successive video runs poll their own jobs and never reuse old output", asy
   await fillRequiredPrompt(page, firstPrompt);
   await takeExampleIfEmpty(page);
   await page.getByRole("button", { name: "Run", exact: true }).click();
-  await expect(page.getByText("Waiting to start", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Check again", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Your video" })).toBeVisible();
 
   await expect(page.getByRole("link", { name: "Download video", exact: true }))
     .toHaveAttribute("href", /^blob:/);
@@ -407,10 +407,8 @@ test("successive video runs poll their own jobs and never reuse old output", asy
   await fillRequiredPrompt(page, secondPrompt);
   await takeExampleIfEmpty(page);
   await page.getByRole("button", { name: "Run", exact: true }).click();
-  await expect(page.getByText("Waiting to start", { exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "Download video", exact: true }))
     .toHaveCount(0);
-  await page.getByRole("button", { name: "Check again", exact: true }).click();
   await expect(page.getByText(failure, { exact: true })).toBeVisible();
   await expect(page.getByText("WRONG: polled the previous job", { exact: true }))
     .toHaveCount(0);
@@ -467,7 +465,7 @@ test("workflow multipart run sends a browser-encoded file part without a JSON co
   });
   await takeExampleIfEmpty(page);
   await page.getByRole("button", { name: "Run", exact: true }).click();
-  await expect(page.getByText("Workflow result", { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /^Your (picture|video)$/ })).toBeVisible();
 
   expect(method).toBe("POST");
   expect(contentType).toMatch(/^multipart\/form-data; boundary=/);

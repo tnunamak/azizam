@@ -1,7 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { JobResult } from "@/components/jobs/job-notices";
+import { JobResult } from "@/components/jobs/job-result";
+import { jobView, openJobHref } from "@/components/jobs/job-view";
+import { workNoun } from "@/components/jobs/sent-work";
+import { useActiveJobs } from "@/components/jobs/use-active-jobs";
+import { UnfinishedWork } from "@/components/jobs/unfinished-work";
 
 import {
   memo,
@@ -2668,6 +2672,12 @@ export default function LibraryPage() {
     () => inProgressMedia(home?.receipts),
     [home?.receipts],
   );
+  const activeJobs = useActiveJobs();
+  const workOf = (jobId?: string) => {
+    if (!jobId) return null;
+    const job = activeJobs.get(jobId);
+    return { href: openJobHref(jobId), ...(job ? { view: jobView(job), noun: workNoun(viewer.id, job) } : {}) };
+  };
   // Only the kinds that occur: the gateway names those in the whole Library, and the loaded items and the chosen
   // kind cover an older gateway that does not.
   const kindOptions = useMemo(
@@ -2902,7 +2912,8 @@ export default function LibraryPage() {
           switch, a search button and Filters, so the controls stay under a
           fifth of the screen (D1.5); the search field opens below it. The
           heading keeps a ref so the viewer can return focus to it. */}
-      {linkedJobId ? <JobResult jobId={linkedJobId} /> : null}
+      {linkedJobId ? <JobResult key={linkedJobId} jobId={linkedJobId} /> : null}
+      <UnfinishedWork except={linkedJobId} className="mb-6" />
       <header className="mb-(--space-title) flex min-h-8 flex-wrap items-center gap-y-2">
         <div>
           <h1 ref={headingRef} tabIndex={-1} className="text-title">
@@ -3113,7 +3124,12 @@ export default function LibraryPage() {
               className={libraryGridLayout}
             >
               {inProgress.map((item) => (
-                <MakingTile key={item.id} kind={item.kind} startedAt={item.startedAt} />
+                <MakingTile
+                  key={item.id}
+                  kind={item.kind}
+                  askedAt={item.startedAt}
+                  {...workOf(item.jobId)}
+                />
               ))}
               {storedTiles}
             </div>
