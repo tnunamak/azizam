@@ -26,10 +26,11 @@ import io
 import logging
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from types import MappingProxyType
-from typing import Any, AsyncIterator, Awaitable, Callable, Mapping, Protocol
+from typing import Any, AsyncIterator, Awaitable, Callable, Mapping, Protocol, Sequence
 
-from gateway import asset_types, card_jobs, generated_defaults, host_memory_admission, media_delivery, media_jobs, media_metadata, memory_failure_words, pinned_runtime, result_bundle
+from gateway import asset_types, card_jobs, generated_defaults, generated_media_retention, host_memory_admission, media_delivery, media_jobs, media_metadata, memory_failure_words, pinned_runtime, result_bundle
 from gateway.gpu_admission import AdmissionScope, AdmissionPlan, AdmissionExpired, AdmissionWithdrawn, pin_plan
 from gateway.frontend_shapes.media_job import GPU_BUSY_COPY
 from gateway.engine_protocol import graph_round
@@ -197,6 +198,13 @@ class GraphHost:
     variant: Callable[[RunContext], Awaitable["Variant | None"]] | None = None
     submitted: Callable[[RunContext, str, Mapping[str, Any]], None] = lambda ctx, prompt_id, graph: None
     observed: Callable[[RunContext, Any, Mapping[str, Any]], Any] = lambda ctx, status, graph: status
+    # The folder on this machine where the engine at this connection writes its files: ``(adapter, connection) -> Path``. None: not known, so its
+    # files are left alone.
+    output_root: Callable[[Any, Any], Path | None] = lambda adapter, conn: None
+    # Note which Library assets were made of the engine's files: ``(copies, asset ids)``. It runs before the commit and never raises.
+    record_copies: Callable[[Sequence[generated_media_retention.EngineCopy], Sequence[str]], None] = lambda copies, asset_ids: None
+    # Remove the engine's copy of each file these Library assets hold: ``(copies, asset ids)``. It runs after the commit and never raises.
+    release_copies: Callable[[Sequence[generated_media_retention.EngineCopy], Sequence[str]], None] = lambda copies, asset_ids: None
 
 
 def retry_reason_of(kind: str, binding_key: str) -> str | None:
@@ -353,14 +361,15 @@ class NodeGraphRunner:
         outputs = ctx.pin.contract.get("outputs") or {result_bundle.DEFAULT_NAME: {}}
         variant = await host.variant(ctx) if host.variant is not None else None
         facts: Mapping[str, Any] = variant.facts if variant is not None else {}
+        copies: list[generated_media_retention.EngineCopy] = []
         try:
-            made = await self._collect(ctx, adapter, runtime, op, staged, variant.edit if variant is not None else None, resume)
+            made = await self._collect(ctx, adapter, runtime, op, staged, variant.edit if variant is not None else None, resume, copies)
         except RunFailed as failed:
             if failed.category == "invalid_input" or variant is None or not variant.fallback_facts or resume is not None:
                 raise
             # The second graph failed: the same request is made again once, with the cutout turned off in the graph explicitly.
             facts = variant.fallback_facts
-            made = await self._collect(ctx, adapter, runtime, op, staged, variant.fallback_edit, None)
+            made = await self._collect(ctx, adapter, runtime, op, staged, variant.fallback_edit, None, copies)
         collected, result_name, rounds, models_freed, plan = made
         # From here the engine holds the files under the prompt id the job saved: a restart collects them again (``resume``) and
         # goes through the same stages and commit below.
@@ -376,15 +385,22 @@ class NodeGraphRunner:
                    **({"kind": asset_types.kind_for_media_type(asset.content_type)} if record_kind else {})}
                   for result in bundle.results.values() for asset in getattr(result, "assets", ())]
         current = media_jobs.get(ctx.job_id, audience="internal", path=media_jobs.DB_PATH) or {}
+        made_of = [item["asset_id"] for item in listed]
+        if copies:      # before the commit: from then on a person can delete the result, and the engine's file goes with it
+            await asyncio.to_thread(host.record_copies, copies, made_of)
         protocol_jobs._commit_bundle(
             runtime, ctx.job_id, bundle, clear_marker=True, progress=100, add_assets=listed or None,
             metadata={"attempts": int(current.get("attempt_number") or 1), "last_http_status": 200, "completed_at": int(time.time())})
+        if copies:      # only now: a run that stops before this line still finds its files with the engine
+            await asyncio.to_thread(host.release_copies, copies, made_of)
 
     async def _collect(self, ctx: RunContext, adapter: Any, runtime: Any, op: str, staged: Mapping[str, str],
                        edit: Callable[[dict[str, Any]], None] | None,
-                       resume: str | None = None) -> tuple[list[bytes], str | None, int, bool, Plan]:
+                       resume: str | None = None, copies: list[generated_media_retention.EngineCopy] | None = None,
+                       ) -> tuple[list[bytes], str | None, int, bool, Plan]:
         """The files of all rounds of one graph, the name the engine gave them, the rounds run, and the plan. With ``resume``
-        the one round is the saved prompt, waited for and harvested; nothing is submitted."""
+        the one round is the saved prompt, waited for and harvested; nothing is submitted. ``copies`` receives what is known of
+        the engine's own files."""
         host = self.host
         poll = adapter.poll_for(op)
         manifest_inputs = (ctx.pin.contract.get("inputs") or {})
@@ -418,13 +434,13 @@ class NodeGraphRunner:
                 files = await self._one_round(
                     ctx, adapter, session, runtime, op, template_request, manifest_inputs, offset, batching, plan, target,
                     probe, headers, binding, outputs, limits, poll, f"round {rounds}/{plan.max_rounds} (target={target})",
-                    failure_binding, conn, retry_freed=lambda: models_freed, staged=staged, edit=edit, resume=resume)
+                    failure_binding, conn, retry_freed=lambda: models_freed, staged=staged, edit=edit, resume=resume, copies=copies)
                 if files is None:       # one retry after the engine's models were freed
                     models_freed = True
                     files = await self._one_round(
                         ctx, adapter, session, runtime, op, template_request, manifest_inputs, offset, batching, plan, 1,
                         None, headers, binding, outputs, limits, poll, f"round {rounds}/{plan.max_rounds} after model unload",
-                        failure_binding, conn, retry_freed=lambda: True, staged=staged, edit=edit)
+                        failure_binding, conn, retry_freed=lambda: True, staged=staged, edit=edit, copies=copies)
                 names, round_files = files
                 result_name = names or result_name
                 offset += max(1, len(round_files))
@@ -447,8 +463,9 @@ class NodeGraphRunner:
         return collected[:plan.total], result_name, rounds, models_freed, plan
 
     async def _one_round(self, ctx, adapter, session, runtime, op, template_request, manifest_inputs, offset, batching, plan, target,
-                         probe, headers, binding, outputs, limits, poll, label, failure_binding, conn, *, retry_freed, staged, edit=None, resume=None):
+                         probe, headers, binding, outputs, limits, poll, label, failure_binding, conn, *, retry_freed, staged, edit=None, resume=None, copies=None):
         host = self.host
+        output_root = host.output_root(adapter, conn)
         values = generated_defaults.offset_values(manifest_inputs, dict(ctx.generated), offset)
         batch_inputs = dict(batching.round_inputs(plan, target)) if batching is not None else {}
         round_body = {**dict(ctx.inputs), **staged, **values, **batch_inputs}
@@ -456,16 +473,20 @@ class NodeGraphRunner:
         supplied_inputs = (((frozenset(ctx.inputs) | media_inputs) & frozenset(round_body))
                            - frozenset(values) - frozenset(batch_inputs) - (frozenset(staged) - media_inputs))
         input_bindings = dict(_input_bindings(binding))
+        own_folder = output_root is not None and resume is None     # a saved prompt already has its folder
 
         def edit_with_provenance(graph: dict[str, Any]) -> None:
-            before = {node: copy.deepcopy(graph.get(node)) for node, _field in input_bindings}
-            edit(graph)
-            for target in tuple(input_bindings):
-                if graph.get(target[0]) != before[target[0]]:
-                    del input_bindings[target]
+            if edit is not None:
+                before = {node: copy.deepcopy(graph.get(node)) for node, _field in input_bindings}
+                edit(graph)
+                for target in tuple(input_bindings):
+                    if graph.get(target[0]) != before[target[0]]:
+                        del input_bindings[target]
+            if own_folder:
+                graph.update(generated_media_retention.private_outputs(output_root, graph, binding))
 
         request = CanonicalRequest(op=op, body=copy.deepcopy(round_body), params=template_request.params)
-        graph, payload = adapter.compile(op, request, edit=edit_with_provenance if edit is not None else None)
+        graph, payload = adapter.compile(op, request, edit=edit_with_provenance if edit is not None or own_folder else None)
         # Only an unchanged caller value at the mapped target is evidence. The map and presence set stay fixed while
         # the round awaits the engine; generated values, batching overrides and edited nodes cannot blame the caller.
         verified_bindings: dict[tuple[str, str], str] = {}
@@ -558,8 +579,11 @@ class NodeGraphRunner:
         media_jobs.update_status(ctx.job_id, media_jobs.STATUS_RUNNING, metadata_patch={"protocol_job": result.prompt_id,
                                  "protocol_submitting": False}, path=media_jobs.DB_PATH)
         files = [raw for group in result.files.values() for raw in group]
-        if result.names and result.names[0]:        # the first file's name: what a content route names its download by
-            ctx.record_result_metadata({"filename": result.names[0]})
+        entries = result.entries
+        if entries and entries[0].get("filename"):  # the first file's name: what a content route names its download by
+            ctx.record_result_metadata({"filename": str(entries[0]["filename"])})
+        if copies is not None and output_root is not None:
+            copies.extend(generated_media_retention.EngineCopy(output_root, entry, raw) for entry, raw in zip(entries, files))
         name = next(iter(result.files)) if len(result.files) == 1 else None
         return name, files
 
