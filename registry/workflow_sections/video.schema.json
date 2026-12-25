@@ -44,6 +44,11 @@
           "type": "string",
           "pattern": "^[a-z][a-z0-9_]{0,63}$"
         },
+        "source_duration": {
+          "type": "string",
+          "description": "The number input that takes how many seconds of the source clip the run reads: the run's own length and half a frame of slack.",
+          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+        },
         "last_image": {
           "type": "string",
           "pattern": "^[a-z][a-z0-9_]{0,63}$"
@@ -162,24 +167,46 @@
       }
     },
     "select_subject": {
+      "description": "The older switch for picking a person. `graph_roles.subject` of a binding names the nodes that pick one, and that is enough. A workflow saved with this switch alone keeps loading, and a request that picks a person in it is refused.",
       "type": "boolean"
     },
     "chain": {
-      "type": "boolean"
+      "type": [
+        "object",
+        "boolean"
+      ],
+      "additionalProperties": false,
+      "required": [
+        "template"
+      ],
+      "description": "This workflow joins segments into one long clip: the chain template (a file of workflows/videos/chains, by its id) that builds the graph, and the longest segment it takes when that is not the deployment's `videos.chain_segment_seconds`. The older form `true` names no template: such a workflow loads, and joins segments when its row in the video settings names one with `builder`.",
+      "properties": {
+        "template": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+        },
+        "segment_seconds": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 86400
+        }
+      }
     }
   },
   "allOf": [
     {
       "if": {
         "not": {
-          "properties": {
-            "chain": {
-              "const": true
-            }
-          },
           "required": [
             "chain"
-          ]
+          ],
+          "properties": {
+            "chain": {
+              "not": {
+                "const": false
+              }
+            }
+          }
         }
       },
       "then": {
@@ -199,14 +226,16 @@
     },
     {
       "if": {
-        "properties": {
-          "chain": {
-            "const": true
-          }
-        },
         "required": [
           "chain"
-        ]
+        ],
+        "properties": {
+          "chain": {
+            "not": {
+              "const": false
+            }
+          }
+        }
       },
       "then": {
         "properties": {

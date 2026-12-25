@@ -50,7 +50,6 @@ def _document(relations):
             "config_mapping": "mapping",
         },
         "legacy_alias_tables": {},
-        "limit_key_aliases": {},
         "legacy_audio_result_keys": ["payload"],
         "alias_operation_intents": relations,
     }

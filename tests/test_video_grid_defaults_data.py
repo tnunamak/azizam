@@ -54,7 +54,6 @@ def test_synthetic_registry_controls_all_defaults(monkeypatch, tmp_path):
     assert module.DEFAULT_SIZE_WHEN_UNPARSED == (512, 512)
     assert module.MINIMUM_SIDE == 32
     assert module.SEED_FIELDS == ("noise_seed", "seed")
-    assert module.role_fields("length") == tuple(document()["workflow_fact_source"]["roles"]["length"]["fields"])
     assert module.parse_size("wide") == (512, 512)
     assert module.resolve_size("40x40", module.SizeSpec(default="512x512", max="1024x1024", multiple=32)) == (32, 32)
     assert module.stride_reason(4) == "selected_stride"
@@ -160,36 +159,13 @@ def test_a_size_the_reader_cannot_use_takes_the_registry_fallback_not_the_workfl
     assert video_grid.resolve_size("512X768", spec) == (512, 768)
 
 
-@pytest.mark.parametrize("case", ["missing-default", "missing-fields", "string-index", "float-index"])
-def test_workflow_fact_rules_are_refused_at_load(tmp_path, case):
+def test_workflow_fact_rules_are_refused_at_load(tmp_path):
     data = document()
-    source = data["workflow_fact_source"]
-    if case == "missing-default":
-        del source["facts"]["grid"]["fps"]["default"]
-    elif case == "missing-fields":
-        del source["roles"]["height"]["fields"]
-    else:
-        source["roles"]["height"]["index"] = "1" if case == "string-index" else 1.0
+    del data["workflow_fact_source"]["facts"]["grid"]["fps"]["default"]
     path = tmp_path / "bad-fact-rules.yml"
     path.write_text(yaml.safe_dump(data))
     with pytest.raises(ValueError, match="workflow_fact_source"):
         video_grid.load_stride_reasons(path)
-
-
-def test_dedicated_singleton_height_does_not_take_the_pair_index():
-    contract = {"bindings": {"graph": {"map": {"canvas_height": [{"node": "H", "input": "value"}]}}}}
-    facts = video_grid.configured_facts({"node_roles": {"height_node": ["H"]}}, contract)
-    assert facts.roles["height"] == "canvas_height"
-
-
-def test_paired_size_nodes_select_width_and_height_by_position():
-    contract = {"bindings": {"graph": {"map": {
-        "canvas_width": [{"node": "W", "input": "value"}],
-        "canvas_height": [{"node": "H", "input": "value"}],
-    }}}}
-    facts = video_grid.configured_facts({"node_roles": {"size_node": ["W", "H"]}}, contract)
-    assert facts.roles["width"] == "canvas_width"
-    assert facts.roles["height"] == "canvas_height"
 
 
 @pytest.mark.parametrize("case,path_name", [("empty", "size"), ("size", "max"), ("grid", "fps"), ("length", "max_seconds")])
@@ -212,7 +188,7 @@ def test_fact_groups_and_keys_fail_at_load_even_without_schema_validation(tmp_pa
         video_grid.load_stride_reasons(path)
     monkeypatch.setattr(video_grid, "_DOCUMENT", data)
     with pytest.raises(ValueError, match=path_name):
-        video_grid.configured_facts({}, {})
+        video_grid.configured_facts({})
 
 
 def test_zero_workflow_step_default_is_rejected_at_load(tmp_path, monkeypatch):
@@ -227,4 +203,4 @@ def test_zero_workflow_step_default_is_rejected_at_load(tmp_path, monkeypatch):
         video_grid.load_stride_reasons(path)
     monkeypatch.setattr(video_grid, "_DOCUMENT", data)
     with pytest.raises(ValueError, match="workflow_fact_source.facts.grid.step.default"):
-        video_grid.configured_facts({}, {})
+        video_grid.configured_facts({})

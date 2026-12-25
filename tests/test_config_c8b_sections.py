@@ -15,7 +15,7 @@ import pytest
 import yaml
 
 import proxy
-from gateway import admin_store, config_layers as layers, config_legacy_import
+from gateway import admin_store, config_layers as layers, config_legacy_import, video_grid
 from tests.config_homes_golden import effective_config, raw_config
 from tests.registry_test_helpers import import_blocks
 from tests.support.config_snapshot import section_key_published, section_published
@@ -64,7 +64,9 @@ def test_the_release_files_hold_no_host_path_and_no_address():
 @pytest.mark.parametrize("name,graph_dir", [("videos", "workflows/videos"), ("audio", "workflows/audio")])
 def test_the_release_names_only_workflows_and_graph_files_it_ships(name, graph_dir):
     release = _release(name)
-    workflows = release["workflows"]
+    # A video workflow's own facts are in its manifest; the release writes no row for it.
+    workflows = video_grid.workflow_rows(proxy.GATEWAY_WORKFLOW_REGISTRY.records()) if name == "videos" else release["workflows"]
+    assert ("workflows" in release) == (name == "audio")
     assert release["default_workflow"] in workflows
     for workflow_id, entry in workflows.items():
         assert (ROOT / entry["file"]).is_file(), (workflow_id, entry["file"])
@@ -100,7 +102,7 @@ def test_the_legacy_import_gives_each_section_its_startup_block(tmp_path, name, 
 def test_an_install_whose_workflows_differ_keeps_them_through_the_import(tmp_path):
     startup = copy.deepcopy(raw_config("tracked"))
     startup["videos"]["max_total_seconds"] = 12
-    startup["videos"]["workflows"]["owner-clip"] = {"file": "workflows/videos/video-ltx-2.5-t2v.json", "max_seconds": 3}
+    startup["videos"]["workflows"] = {"owner-clip": {"file": "workflows/videos/video-ltx-2.5-t2v.json", "max_seconds": 3}}
     startup["audio"]["workflows"]["owner-sfx"] = {"file": "workflows/audio/sa3-small-sfx.json", "max_seconds": 5}
     db = tmp_path / "admin.db"
     report = _import(db, startup)
@@ -147,11 +149,11 @@ def test_the_video_readers_follow_the_snapshot():
         assert proxy._video_max_total_seconds() == 9.0
         assert proxy._video_chain_segment_seconds() == 3.0
         assert proxy._video_allow_untracked_ids() is True
-        assert dict(proxy._video_workflow_table()) == {"w": {"file": "w.json"}}
+        assert proxy._video_workflow_table()["w"] == {"file": "w.json"}
         assert proxy._resolve_video_workflow("")[0] == "w"
     with section_published("videos", {}):
         assert proxy._video_remix_workflow() is None and proxy._video_extend_workflow() is None
-        assert dict(proxy._video_workflow_table()) == {}
+        assert "w" not in proxy._video_workflow_table()           # the workflows of the registry stay; the row is gone
 
 
 def test_the_audio_readers_follow_the_snapshot():

@@ -579,6 +579,10 @@ class VideoHooks:
         from gateway.frontend_shapes.video_create import _reference_input
         return _reference_input(chosen)
 
+    def refuse_person_pick(self, body, chosen) -> Response | None:
+        """Refuse a request that picks a person in a workflow (``chosen``, the one that runs) that cannot pick one."""
+        return None
+
     async def prepare_inputs(self, request, body, chosen):
         return {"body": body, "probe": None, "assets": {}, "config": {}}
 

@@ -78,8 +78,7 @@ ENTRIES_CHANGED_ON_PURPOSE = {
     # section: the deployment's block is the same, a first run gains the empty release section. routing was read by no
     # code and is gone. admin.brand.product is the instance section's name, not a startup key. workflow_execution
     # (tracked and live_like) lost compile_from_pin and shows the release defaults of the S4 to S8 train (I7).
-    # videos: each workflow entry gained its node_roles (S7 parity M9, builder V2), the roles that were the graph file's
-    # _meta block before.
+    # videos: the release ships no workflow row; each workflow's manifest holds its limits and names its nodes.
     # backends: the deployment fixture's graph engine record declares audio.generate, so the audio family selects it
     # by capability (train 47, 0764cb8b6); the golden is not regenerated.
     # images: graph_roles holds the non-input graph roles (image metadata migration step 2).

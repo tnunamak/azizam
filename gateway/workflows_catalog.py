@@ -17,7 +17,7 @@ from typing import Any
 from fastapi import APIRouter, Request, status
 from fastapi.responses import JSONResponse, Response
 
-from gateway import asset_types
+from gateway import asset_types, video_subject
 from gateway.capabilities import Capability, summarize_capability
 from gateway.discovery import WorkflowRecord, summarize_workflow
 from gateway.manifests import choice_key
@@ -162,7 +162,10 @@ def _workflow_row(
     # The OpenAPI projection owns alias resolution; an empty list there is a decision, not a gap.
     stable_aliases = list(openapi_row["aliases"])
     effective_inputs = _input_rows(record, routes)
+    no_person_pick = video_subject.pick_unserved(record.contract)      # the video routes refuse these inputs here
     for input_row in effective_inputs:
+        if no_person_pick and input_row["name"] in video_subject.PERSON_INPUTS:
+            input_row["accepted"] = False
         shown = (adapter_inputs or {}).get(input_row["name"])
         if shown is None:
             continue

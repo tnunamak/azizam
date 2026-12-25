@@ -213,7 +213,7 @@ class ShippedConfigTests(unittest.TestCase):
 
     def test_video_and_audio_targets_are_declared_workflows(self):
         for alias, target in sa.concrete_targets(ALIASES, "videos").items():
-            self.assertIn(target, SHIPPED["videos"]["workflows"], alias)
+            self.assertTrue((ROOT / "manifests" / "workflows" / f"{target}.yml").exists(), alias)
         self.assertEqual(sa.concrete_targets(ALIASES, "videos")["video"], SHIPPED["videos"]["default_workflow"])
         for alias, target in sa.concrete_targets(ALIASES, "audio_generate").items():
             self.assertIn(target, SHIPPED["audio"]["workflows"], alias)

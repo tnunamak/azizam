@@ -195,11 +195,15 @@ def _freeze(value: Any) -> Any:
 def check_binding_roles(value: Any, graph: str, nodes: Mapping[str, Any] | None,
                         manifest: Mapping[str, Any], binding: Mapping[str, Any]) -> None:
     """Check the edge roles a graph binding carries beside its map and selectors."""
-    roles = _object(value, graph, "graph_roles", {"background", "reference_order"})
+    roles = _object(value, graph, "graph_roles", {"background", "reference_order", "subject"})
     if "background" in roles:
         _background(roles["background"], graph, nodes, manifest, binding)
     if "reference_order" in roles:
         _references(roles["reference_order"], graph, nodes, manifest, binding.get("map") or {})
+    if "subject" in roles:
+        from gateway import video_subject
+
+        video_subject.check_binding(manifest, binding, nodes)
 
 
 def load(images_section: Mapping[str, Any], registry: WorkflowRegistry, binding_key: str) -> Mapping[str, Any]:

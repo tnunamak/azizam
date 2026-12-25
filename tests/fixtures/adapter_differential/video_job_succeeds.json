@@ -225,12 +225,12 @@
       {
         "body": {
           "kind": "binary",
-          "len": 425,
+          "len": 285,
           "magic": "7b22776f726b666c",
-          "sha256": "3e4b838457abfe892390659efd4c8f0352f34243d426a26037b4750b31bcb4f9"
+          "sha256": "4c11d465feb14620075355fac339e092afef0e93b9253973a08ece43695fe308"
         },
         "created": "<time>",
-        "sha": "sha256:3e4b838457abfe892390659efd4c8f0352f34243d426a26037b4750b31bcb4f9"
+        "sha": "sha256:4c11d465feb14620075355fac339e092afef0e93b9253973a08ece43695fe308"
       },
       {
         "body": {
@@ -255,7 +255,7 @@
     ],
     "definition_ref": [
       {
-        "blob_sha": "sha256:3e4b838457abfe892390659efd4c8f0352f34243d426a26037b4750b31bcb4f9",
+        "blob_sha": "sha256:4c11d465feb14620075355fac339e092afef0e93b9253973a08ece43695fe308",
         "holder_kind": "job",
         "job_id": "<job:1>"
       },
@@ -276,7 +276,7 @@
         "envelope_json": {
           "definitions": {
             "binding": "sha256:4d9d5205117826bfc0210336160ed00090314ea332d1ef8d9e5b88576ee1b701",
-            "contract": "sha256:3e4b838457abfe892390659efd4c8f0352f34243d426a26037b4750b31bcb4f9",
+            "contract": "sha256:4c11d465feb14620075355fac339e092afef0e93b9253973a08ece43695fe308",
             "protocol": {
               "id": "node-graph",
               "revision": "sha256:74ba3a05d7af71265f2e9d6622cd6490d14c5ee33df594f697a96154a07f8d52"
@@ -298,7 +298,7 @@
             "incarnation": "untracked",
             "kind": "workflow",
             "record_revision": null,
-            "revision": "sha256:f64499c0c0b8701068df56a17be4fb0b358f763010df851f0ae4b1a0a1b21fef"
+            "revision": "sha256:179dc5858314f6da9df0cafe5ecfdbb851a5fab5de7104cb7bb5f8a64858a4d3"
           },
           "upstream": {
             "origin_digest": "sha256:1e234fab60fcadd9d9362e437c5366d789d810a656c59ce14ecf27b6b48859d2",
@@ -476,11 +476,11 @@
           "envelope": {
             "adapter_id": "node-graph",
             "binding": "sha256:4d9d5205117826bfc0210336160ed00090314ea332d1ef8d9e5b88576ee1b701",
-            "contract": "sha256:3e4b838457abfe892390659efd4c8f0352f34243d426a26037b4750b31bcb4f9",
+            "contract": "sha256:4c11d465feb14620075355fac339e092afef0e93b9253973a08ece43695fe308",
             "interface_version": 2,
             "source_id": "video-ltx-2.5-t2v",
             "source_kind": "workflow",
-            "source_revision": "sha256:f64499c0c0b8701068df56a17be4fb0b358f763010df851f0ae4b1a0a1b21fef",
+            "source_revision": "sha256:179dc5858314f6da9df0cafe5ecfdbb851a5fab5de7104cb7bb5f8a64858a4d3",
             "template": "sha256:4e9a7a59f24ddbad6d85f007a7cd67c266986bfd69be0f09acb6174618a23f2f"
           },
           "results": [
@@ -833,11 +833,11 @@
               "envelope": {
                 "adapter_id": "node-graph",
                 "binding": "sha256:4d9d5205117826bfc0210336160ed00090314ea332d1ef8d9e5b88576ee1b701",
-                "contract": "sha256:3e4b838457abfe892390659efd4c8f0352f34243d426a26037b4750b31bcb4f9",
+                "contract": "sha256:4c11d465feb14620075355fac339e092afef0e93b9253973a08ece43695fe308",
                 "interface_version": 2,
                 "source_id": "video-ltx-2.5-t2v",
                 "source_kind": "workflow",
-                "source_revision": "sha256:f64499c0c0b8701068df56a17be4fb0b358f763010df851f0ae4b1a0a1b21fef",
+                "source_revision": "sha256:179dc5858314f6da9df0cafe5ecfdbb851a5fab5de7104cb7bb5f8a64858a4d3",
                 "template": "sha256:4e9a7a59f24ddbad6d85f007a7cd67c266986bfd69be0f09acb6174618a23f2f"
               },
               "results": [

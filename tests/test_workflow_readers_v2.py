@@ -16,6 +16,9 @@ Save WORKFLOW_READERS_JSON as compact JSON with sorted keys (json.dumps(..., sor
 newline), compressed with gzip mtime=0. The committed file has this form.
 Review every existing entry that changes before replacing it.
 
+Re-captured 2026-12-24 for the two long-video workflows: ``video.chain`` now names the template that joins the segments, so
+their manifest hashes move. No other value changed.
+
 Re-captured 2026-12-23 for ACE Music V1 Flash: its description and purpose now say that it makes instrumentals too, and its
 manifest hash moves with them. No other value changed.
 

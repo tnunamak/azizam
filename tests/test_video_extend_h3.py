@@ -71,7 +71,7 @@ class ContextWindowTests(unittest.TestCase):
 
 class ConfigTests(unittest.TestCase):
     def test_h3_long_workflow_is_built_in_code_and_h3_models_lead_to_it(self) -> None:
-        workflows = proxy.config["videos"]["workflows"]
+        workflows = proxy._video_workflow_table()
         self.assertEqual(workflows["video-minimax-h3-long"]["builder"], "h3_chain")
         for name in ("video-minimax-h3-t2v", "video-minimax-h3-i2v"):
             self.assertEqual(workflows[name]["chain_workflow"], "video-minimax-h3-long")
@@ -91,7 +91,7 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(stored, H3.build(spec).graph)
 
     def test_segment_length_cap_is_a_workflow_key(self) -> None:
-        self.assertEqual(proxy.config["videos"]["workflows"]["video-minimax-h3-long"]["chain_segment_seconds"], 10)
+        self.assertEqual(proxy._video_workflow_table()["video-minimax-h3-long"]["chain_segment_seconds"], 10)
 
 
 class PlanTests(unittest.TestCase):

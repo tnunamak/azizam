@@ -967,7 +967,7 @@
         },
         "identity": {
           "id": "video.generate.ltx-2.5-long",
-          "manifest_hash": "47bf121b1abd8d56795b3ff8831ef28267cab20135e4bd23adf535bc1444370d",
+          "manifest_hash": "b5a65ef945b548584e440c4261974d2280d0452d30655f3a3b0b8fde1c176aae",
           "source": null,
           "trusted": false,
           "version": "0.1.0"
@@ -1406,7 +1406,7 @@
         },
         "identity": {
           "id": "video.generate.minimax-h3-long",
-          "manifest_hash": "5e4e97cbcce3662498542d574fa29303969822578ae4429cb457dd62a0e4a7c0",
+          "manifest_hash": "7adf790aedcb7b354d7bce1434e0072fd715437ffa4c5f80447583c18f860907",
           "source": null,
           "trusted": false,
           "version": "0.1.0"

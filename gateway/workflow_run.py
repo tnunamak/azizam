@@ -341,6 +341,9 @@ class RunPort(Protocol):
     def target_refusal(self, entry: WorkflowEntry, caller: CallerContext) -> RunRefused | None:
         """Exposure and plan for a new run (``published`` is checked by the core)."""
         ...
+    def input_refusal(self, entry: WorkflowEntry, inputs: Mapping[str, Any]) -> RunRefused | None:
+        """A declared input that this workflow cannot carry out, which the contract alone does not show."""
+        ...
     def dispatch_target_problem(self, entry: WorkflowEntry, caller: CallerContext) -> str | None:
         """The same decision at dispatch; a stable code or None. ``published`` is not asked again."""
         ...
@@ -773,6 +776,9 @@ class WorkflowRunCore:
             first = problems[0]
             status = 422 if first == BINDING_UNKNOWN else 409 if first == NEEDS_POLICY else 503
             return RunRefused(status, first, f"workflow {entry.id} cannot start a run: {', '.join(problems)}")
+        refused = port.input_refusal(entry, req.inputs)
+        if refused is not None:
+            return refused
         binding_key = req.binding_key or next(iter(entry.bindings))
         profile = self._projections.execution_profile(entry, binding_key, limits=port.result_limits())
         try:

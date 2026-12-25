@@ -4,7 +4,6 @@ from typing import get_args
 from gateway import owner_projection as projection
 from gateway import stt_chunk_transform_migration as migration
 from gateway.stable_aliases import LEGACY_ALIAS_TABLES, fold_workflow_aliases, resolve_alias
-from gateway.video_limits import limits_for_workflow, workflow_id_for_video_key
 from gateway.workflow_openapi import short_id
 from tests.support.c2d_parity import shipped_registry
 
@@ -29,6 +28,3 @@ def test_shipped_storage_and_compatibility_golden():
     assert cfg["videos"]["aliases"] == {"clip": "video-ltx-2.5-long"}
     assert cfg["audio"]["aliases"] == {"sound": "sa3-small-sfx"}
     assert resolve_alias(cfg["model_aliases"], "videos", "clip").target == cfg["videos"]["aliases"]["clip"]
-    limits = {"video-ltx-2.5-long": {"max_total_seconds": 40}, "video-minimax-h3-keyframes": {"max_seconds": 10}}
-    assert limits_for_workflow(limits, "video.generate.ltx-2.5-long") == {"max_total_seconds": 40}
-    assert limits_for_workflow(limits, "video.generate.minimax-h3-keyframes") == {"max_seconds": 10}
