@@ -125,7 +125,7 @@ from gateway import (
     voice_design,
 )
 from gateway import secret_store, runtime_secrets, projection, sqlite_startup
-from gateway import directory_index, loop_watchdog, request_connections, run_slots, video_extend
+from gateway import directory_index, idle_connections, loop_watchdog, request_connections, run_slots, video_extend
 from gateway import held_recordings, request_history, request_history_api, request_history_capture, request_history_slot
 from gateway.http_tls import tls_context
 from gateway import asset_claims, asset_types, declared_job_files, declared_operation_job, domain_rows, policy_protocol, media_delivery, media_job_intents, media_fetch, media_metadata, provenance
@@ -15311,7 +15311,7 @@ async def lifespan(app: FastAPI):
         acquisition.add_done_callback(lambda done: _release_late_hold(done, path))
         raise
     try:
-        async with _serve(app):
+        async with _serve(app), idle_connections.held_open((receipt_store.DB_PATH, media_jobs.DB_PATH)):
             yield
     finally:
         gateway_lifetime.release(path)
