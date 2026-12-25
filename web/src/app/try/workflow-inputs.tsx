@@ -24,6 +24,7 @@ import {
   type OutputKind,
 } from "./workflow-input-meta";
 import { MediaInput } from "@/components/media-input/media-input";
+import { hasRemovedPart, withoutRemovedParts } from "@/lib/request-history";
 import { isMediaInput, mediaKindOf } from "@/lib/workflow-media-input";
 
 type WorkflowItemProperty = {
@@ -177,6 +178,41 @@ export function workflowDefaults(
     }
   }
   return values;
+}
+
+/**
+ * Puts a request that was sent before into a form's values: each input is read from the place where a run writes it. A
+ * form sends text only, so numbers and switches are read back by the input's type. Files, fixed values and what the
+ * history removed (keys, parts of links) are not filled in.
+ */
+export function fillFromRequest(
+  values: JsonObject,
+  inputs: WorkflowInput[],
+  request: JsonObject,
+  mapping: WorkflowInputMapping = {},
+) {
+  for (const input of inputs) {
+    if (isFileInput(input, mapping) || input.ignored || input.accepted === false || input.enum?.length === 1) continue;
+    let sent: unknown;
+    try {
+      sent = sentValue(input, readWorkflowInputValue(request, inputs, input, mapping));
+    } catch {
+      continue; // A part of the request that cannot be read leaves this input as the form starts it.
+    }
+    if (sent !== undefined) setWorkflowInputValue(values, inputs, input, sent, mapping);
+  }
+}
+
+function sentValue(input: WorkflowInput, value: unknown): unknown {
+  if (value === null || value === undefined) return undefined;
+  if (typeof value !== "string") return hasRemovedPart(value) ? undefined : value;
+  const type = normalizedType(input);
+  const text = withoutRemovedParts(value).trim();
+  if (!text) return undefined;
+  if (type === "number" || type === "integer") return Number.isFinite(Number(text)) ? Number(text) : undefined;
+  if (type === "boolean") return text === "true" ? true : text === "false" ? false : undefined;
+  if (type === "array" || type === "object") return JSON.parse(text);
+  return hasRemovedPart(value) ? text : value;
 }
 
 /**

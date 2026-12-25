@@ -392,12 +392,14 @@ def create_home_router(*, store, receipts_path: Callable[[], Path], require_sess
                        spend_ledger_path: Callable[[], Path | None] = lambda: None,
                        availability_services: Callable[[Mapping[str, Any]], Mapping[str, Any]] = lambda registry: registry,
                        workflow_records: Callable[[], Any] = lambda: (),
+                       usual_seconds: Callable[[str], float | None] = lambda workflow: None,
                        recent_chats: Callable[[str], list[dict[str, Any]]] = lambda person_id: []) -> APIRouter:
     """Register session discovery, connection checks and owner setup evidence.
 
     ``availability_services`` adds engines that only composed workflows use
     (such as the face sidecar) to the registry view availability reads;
     ``workflow_records`` lets those workflows project from their engines.
+    ``usual_seconds`` says how long a workflow whose data names no time usually takes, from its own last runs.
     ``recent_chats`` returns the person's kept chats with titles read at read time.
 
     ``spend_ledger_path`` returns the provider spend ledger that cap
@@ -456,6 +458,9 @@ def create_home_router(*, store, receipts_path: Callable[[], Path], require_sess
             new_identity = _new_app_identity(store.path, person_id=session.subject)
             new_caps = _resolved_capabilities(new_identity, capabilities, registry)
             rows = _capability_rows(new_caps, availability_evidence, rows_registry, alias_views, records)
+            for row in rows:
+                if row["typical_seconds"] is None and row.get("workflow"):
+                    row["typical_seconds"] = usual_seconds(row["workflow"])
             places = {record.id: workflow_policy.rank_of(record.facts) for record in records}
             rows = group_product_capabilities(rows, selection_rank=lambda name: places.get(name, workflow_policy.UNRANKED))
             summary = product_status_summary(rows)

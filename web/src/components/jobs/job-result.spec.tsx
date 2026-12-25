@@ -6,9 +6,11 @@ import type { LongJob } from "./job-notices";
 import { JobResult } from "./job-result";
 import { rememberSent } from "./sent-work";
 
-const mocks = vi.hoisted(() => ({ tryKey: vi.fn(), dismissFailures: vi.fn() }));
+const mocks = vi.hoisted(() => ({ tryKey: vi.fn(), dismissFailures: vi.fn(), requestHistoryRecord: vi.fn() }));
 vi.mock("@/lib/account-api", () => ({
-  accountApi: { tryKey: mocks.tryKey, dismissFailures: mocks.dismissFailures },
+  accountApi: {
+    tryKey: mocks.tryKey, dismissFailures: mocks.dismissFailures, requestHistoryRecord: mocks.requestHistoryRecord,
+  },
 }));
 
 const now = Math.floor(Date.now() / 1000);
@@ -134,4 +136,14 @@ test("a job that is not there any more says where to look", async () => {
   open();
   await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("This is not here any more. If it finished, it is in your Library."));
   expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+});
+
+test("work opened on another device shows its words from the history and links to it", async () => {
+  job = { ...job, history_id: "kr_1" };
+  mocks.requestHistoryRecord.mockResolvedValue({
+    record_id: "kr_1", parts: { accepted: { body: { model: "wf-video", prompt: "a red fox" } } }, omissions: [], summary: { route: "/v1/videos" },
+  });
+  open();
+  expect(await screen.findByText("“a red fox”")).toBeVisible();
+  expect(screen.getByRole("link", { name: "See what you sent" })).toHaveAttribute("href", "/history?request=kr_1");
 });

@@ -17,7 +17,7 @@ Features:
 
 from gateway.capability_ids import INNER_HOP_ADMISSION, INNER_HOP_ENDPOINTS, INTENT_CAPABILITIES, inner_hop_endpoints_for
 from gateway.service_priority import service_priority
-from gateway import caller_watch, card_host, card_jobs, card_rules, job_retry_hint, job_wake, gpu_admission, engine_egress, engine_inventory, engine_record_defaults, engine_unavailable, status_words, workflow_prompts, memory_failure_words, job_times
+from gateway import caller_watch, card_host, card_jobs, card_rules, job_retry_hint, job_wake, gpu_admission, engine_egress, engine_inventory, engine_record_defaults, engine_unavailable, status_words, workflow_prompts, memory_failure_words, job_times, usual_times
 from gateway.image_size import SIZE_REFUSAL, read_size
 
 _GRAPH_WORDS = status_words.words("images")
@@ -19885,6 +19885,7 @@ app.include_router(create_home_router(
     spend_ledger_path=lambda: ADMIN_DB_PATH.parent / "provider_spend.db",
     availability_services=_workflow_availability_services,
     workflow_records=GATEWAY_WORKFLOW_REGISTRY.records,
+    usual_seconds=lambda workflow: _workflow_typical_seconds(workflow),
     recent_chats=lambda person_id: request_history_api.recent_chats(
         person_id, admin_path=ADMIN_STORE.path, media_path=media_jobs.DB_PATH, limit=6),
 ))
@@ -31263,14 +31264,20 @@ async def _video_job_view(shape, video_id: str, auth_context: AuthContext):
 
 
 def _workflow_typical_seconds(workflow: Any) -> int | None:
-    """How long the making usually takes, as the workflow's own data says; None when it says nothing."""
+    """How long the making usually takes: as the workflow's own data says, else as its last runs took; None when neither
+    says."""
     snapshot = WORKFLOW_SNAPSHOTS.current() if WORKFLOW_SNAPSHOTS is not None and workflow else None
     if snapshot is None:
         return None
     entry = snapshot.get(str(workflow)) or next(
         (item for item in snapshot.workflows.values() if matches_name(item.contract, str(workflow))), None)
     typical = entry.contract.get("typical_seconds") if entry is not None else None
-    return max(1, round(typical)) if isinstance(typical, (int, float)) and typical > 0 else None
+    if isinstance(typical, (int, float)) and typical > 0:
+        return max(1, round(typical))
+    return _USUAL_TIMES.of(str(workflow), entry.id) if entry is not None else None
+
+
+_USUAL_TIMES = usual_times.UsualTimes(lambda: media_jobs.DB_PATH)
 
 
 def _job_ask_again_s(view: Any) -> int | None:

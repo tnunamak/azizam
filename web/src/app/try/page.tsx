@@ -30,6 +30,7 @@ import {
 import {
   WorkflowInputs,
   fileFieldOf,
+  fillFromRequest,
   isFileInput,
   parseWorkflowInputs,
   workflowDefaults,
@@ -1618,7 +1619,7 @@ export default function TryPage() {
     }
     if (requestedTab === "workflow") handoffFiles.current = files;
     // Nothing to send (a hand-off to record in Try, say): the tab opens ready and the person presses Run.
-    if (!taken.prompt && !files.length) {
+    if (!taken.prompt && !files.length && !taken.request) {
       homeHandoff.current = null;
       return;
     }
@@ -1744,6 +1745,8 @@ export default function TryPage() {
     const example = JSON.stringify(inputs, null, 2);
     // Keep the example's other fields, but never replace the person's prompt with its sample words.
     if (takesHandoff && handoff?.values) Object.assign(inputs, handoff.values);
+    else if (takesHandoff && handoff?.request)
+      fillFromRequest(inputs, selectedWorkflow.inputs, handoff.request, selectedWorkflow.inputMapping);
     else if (takesHandoff && handoff?.prompt) inputs.prompt = handoff.prompt;
     setPrompt((current) => ({
       ...current,

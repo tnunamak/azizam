@@ -10,7 +10,8 @@ import { Button } from "@/components/ui/button";
 import { unfinishedKey, useDismissFailures } from "./dismissed-failures";
 import { jobRequest, type LongJob } from "./job-notices";
 import { jobView } from "./job-view";
-import { againLink, filesAreGone, handOver, readSent, workNoun } from "./sent-work";
+import { againLink, filesAreGone, handOver, workNoun } from "./sent-work";
+import { useSentWork } from "./use-sent-work";
 
 const SHOWN = 3;
 /** A failure older than a week is old news: it stays in the history and is not brought up again. */
@@ -103,7 +104,7 @@ export function UnfinishedCard({
 }) {
   const noun = workNoun(personId, job);
   const { reason, sameCanWork } = jobView(job);
-  const sent = readSent(personId, job.job_id);
+  const sent = useSentWork(personId, job);
   const edit = !sameCanWork && reason !== null;
   const lostFiles = sent !== null && !sent.forgotten && filesAreGone(sent);
   return (

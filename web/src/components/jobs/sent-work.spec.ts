@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { takeHomeHandoff } from "@/app/_home/handoff";
-import { againLink, filesAreGone, handOver, readSent, rememberSent, type SentWork } from "./sent-work";
+import type { RequestHistoryRecord } from "@/lib/request-history";
+import { againLink, filesAreGone, handOver, readSent, rememberSent, sentFromHistory, type SentWork } from "./sent-work";
 
 const photo = new File(["p"], "fox.png", { type: "image/png" });
 const video: SentWork = {
@@ -72,4 +73,37 @@ test("a browser that refuses storage loses the words and nothing else", () => {
   vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("refused"); });
   expect(() => rememberSent("alice", video)).not.toThrow();
   expect(readSent("alice", "mj_1")).toBeNull();
+});
+
+const kept = (body: unknown, summary: Partial<RequestHistoryRecord["summary"]> = {}): RequestHistoryRecord => ({
+  record_id: "kr_1", kind: "request_history", created_at: 1, kept_until: null, origin_kind: null, request_id: null,
+  parts: { accepted: { headers: {}, body } }, omissions: [], summary: { route: "/gateway/v1/media/jobs", ...summary },
+});
+
+test("on another device the words come from the history, fill the form in and are not sent by themselves", () => {
+  const request = { model: "a-song", prompt: "about the sea", lyrics: "waves" };
+  const sent = sentFromHistory("mj_1", kept({ intent: "audio.generate", request }));
+  expect(sent).toEqual({ jobId: "mj_1", tab: "workflow", model: "a-song", prompt: "about the sea", request });
+  expect(againLink(sent, "audio.generate")).toBe("/try/?capability=workflow&workflow=a-song");
+  expect(handOver(sent, false)).toBe(false);
+  expect(takeHomeHandoff("workflow")).toMatchObject({ request, hold: true });
+});
+
+test("a kept picture request opens the picture form, and a form's photo is said to be missing", () => {
+  const picture = sentFromHistory("mj_1", kept({ model: "p", prompt: "a fox" }, { route: "/gateway/v1/media/jobs/image-generations" }));
+  expect(picture).toMatchObject({ tab: "image", model: "p", prompt: "a fox" });
+  const video = sentFromHistory("mj_2", kept({
+    fields: { model: "v", prompt: "it runs" }, files: [{ field: "input_reference", media_type: "image/png", bytes: 9 }],
+  }, { route: "/v1/videos" }));
+  expect(video).toMatchObject({ tab: "workflow", model: "v", prompt: "it runs", fileInputs: ["input_reference"], pictures: true });
+  expect(filesAreGone(video!)).toBe(true);
+});
+
+test("a workflow with a route of its own is named by the record; a body that was not kept gives nothing", () => {
+  expect(sentFromHistory("mj_1", kept({ prompt: "x" }, { run: { workflow: "wf-own" } }))?.model).toBe("wf-own");
+  expect(sentFromHistory("mj_1", kept({ omitted: "record_size", bytes: 9 }))).toBeNull();
+  const nameless = sentFromHistory("mj_1", kept({ prompt: "keep [removed] me" }));
+  expect(nameless?.prompt).toBe("keep me");
+  expect(againLink(nameless, "video.generate")).toBe("/try/?capability=video");
+  expect(handOver(nameless, false)).toBe(false);
 });

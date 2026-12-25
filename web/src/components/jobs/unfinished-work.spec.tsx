@@ -7,8 +7,10 @@ import type { LongJob } from "./job-notices";
 import { rememberSent } from "./sent-work";
 import { UnfinishedWork } from "./unfinished-work";
 
-const mocks = vi.hoisted(() => ({ dismissFailures: vi.fn() }));
-vi.mock("@/lib/account-api", () => ({ accountApi: { dismissFailures: mocks.dismissFailures } }));
+const mocks = vi.hoisted(() => ({ dismissFailures: vi.fn(), requestHistoryRecord: vi.fn() }));
+vi.mock("@/lib/account-api", () => ({
+  accountApi: { dismissFailures: mocks.dismissFailures, requestHistoryRecord: mocks.requestHistoryRecord },
+}));
 
 const HOUR = 3600;
 const now = Math.floor(Date.now() / 1000);
@@ -27,6 +29,7 @@ beforeEach(() => {
   sessionStorage.clear();
   jobs = [];
   kept.clear();
+  mocks.requestHistoryRecord.mockReset();
   mocks.dismissFailures.mockReset().mockImplementation(async (ids: string[]) => {
     ids.forEach((id) => kept.add(`${signedIn} ${id}`));
     return { dismissed: ids };
@@ -162,4 +165,34 @@ test("old failures, the one opened on this page, and a visitor's page show nothi
   vi.mocked(fetch).mockClear();
   show(null);
   expect(fetch).not.toHaveBeenCalled();
+});
+
+test("on another device the words come from the person's history, and Try again fills them in", async () => {
+  jobs = [failed("mj_1", { history_id: "kr_1" })];
+  const request = { model: "wf-video", prompt: "a red fox" };
+  mocks.requestHistoryRecord.mockResolvedValue({
+    record_id: "kr_1", parts: { accepted: { body: request } }, omissions: [], summary: { route: "/v1/videos" },
+  });
+  show();
+  expect(await screen.findByText("“a red fox”")).toBeVisible();
+  fireEvent.click(screen.getByRole("link", { name: "Try again" }));
+  expect(takeHomeHandoff("workflow")).toMatchObject({ request, hold: true });
+  expect(screen.getByText("Your video didn’t finish:")).toBeVisible();
+});
+
+test("the tab that sent it does not ask the history, and words it was told to forget stay away", async () => {
+  jobs = [failed("mj_1", { history_id: "kr_1" })];
+  rememberSent("alice", { jobId: "mj_1", tab: "workflow", model: "wf-video", prompt: "", forgotten: true });
+  show();
+  expect(await screen.findByText("You chose not to keep the words, so you need to write them again.")).toBeVisible();
+  expect(mocks.requestHistoryRecord).not.toHaveBeenCalled();
+});
+
+test("a history that cannot be read leaves the failure, its reason and Try again", async () => {
+  jobs = [failed("mj_1", { history_id: "kr_1" })];
+  mocks.requestHistoryRecord.mockRejectedValue(new Error("gone"));
+  show();
+  expect(await screen.findByText(/There was not enough room to make this video\./)).toBeVisible();
+  await waitFor(() => expect(mocks.requestHistoryRecord).toHaveBeenCalledWith("kr_1"));
+  expect(screen.getByRole("link", { name: "Try again" })).toHaveAttribute("href", "/try?capability=video");
 });

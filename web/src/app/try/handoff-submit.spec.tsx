@@ -198,3 +198,16 @@ test("a request to be changed first is filled in and not sent", async () => {
   expect(submitted).not.toHaveBeenCalled();
   expect(posts()).toHaveLength(0);
 });
+
+test("a request from the history fills in the form as it was sent, and waits for its photo and for Run", async () => {
+  mocks.params = new URLSearchParams("capability=workflow&workflow=wf-picture");
+  storeHomeHandoff({
+    capability: "workflow", model: "wf-picture", prompt: "a red fox", hold: true,
+    request: { model: "wf-picture", prompt: "a red fox" },
+  });
+  render(<TryPage />);
+  expect(await screen.findByDisplayValue("a red fox")).toBeVisible();
+  await act(async () => { await Promise.resolve(); });
+  expect(submitted).not.toHaveBeenCalled();
+  expect(posts()).toHaveLength(0);
+});

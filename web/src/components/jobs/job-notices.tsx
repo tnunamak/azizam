@@ -31,6 +31,8 @@ export type LongJob = {
   request_id?: string | null;
   /** The person put this failure away, on this device or another. */
   dismissed?: boolean;
+  /** The person's history record of the request that made this job, while it is kept. */
+  history_id?: string | null;
   assets: { asset_id?: string; id?: string }[];
 };
 

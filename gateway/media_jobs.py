@@ -27,7 +27,7 @@ see the workstream note for suggested integration points.
 
 from __future__ import annotations
 
-from gateway import job_times, job_wake, media_input_leases, request_connections, request_source
+from gateway import job_times, job_wake, media_input_leases, request_connections, request_history_slot, request_source
 from gateway.compat import get_env
 from gateway.sqlite_startup import connect, store_startup
 
@@ -1045,6 +1045,7 @@ def create(
                         or (previous.maker_person_id or None) != (record.maker_person_id or None)):
                     raise IdempotencyConflict()
                 conn.rollback()
+                request_history_slot.observe_job(previous.job_id)
                 return _coerce_to_job(data)
         for limit in outstanding_limits:
             states = sorted(s for s in ALL_STATUSES if holds_resources(s))
@@ -1092,6 +1093,7 @@ def create(
                 conn.rollback()
                 raise ClaimLost("the idempotency claim could not name the job")
         conn.commit()
+    request_history_slot.observe_job(record.job_id)
     return record
 
 
@@ -1348,6 +1350,19 @@ def dismissed_failures(person_id: str, job_ids: Iterable[str], *, path: Path = D
             f"SELECT job_id FROM media_job_dismissals WHERE person_id=? AND job_id IN ({','.join('?' for _ in ids)})",
             (person_id, *ids)).fetchall()
     return {str(row[0]) for row in rows}
+
+
+def recent_making_seconds(names: Iterable[str], *, limit: int = 20, path: Path = DB_PATH) -> list[float]:
+    """How long the last finished runs of one workflow took, from the engine's start to the end. ``names`` are the names
+    its jobs may carry. A run whose start nobody saw is left out."""
+    wanted = sorted(set(names))
+    started = f"json_extract(job_json, '$.metadata.{job_times.MAKING_STARTED_KEY}')"
+    with _conn(path) as conn:
+        rows = conn.execute(
+            f"SELECT json_extract(job_json, '$.finished_at') - {started} FROM media_jobs "
+            f"WHERE status=? AND workflow IN ({','.join('?' for _ in wanted)}) AND {started} IS NOT NULL AND json_extract(job_json, '$.finished_at') IS NOT NULL "
+            "ORDER BY updated_at DESC LIMIT ?", (STATUS_SUCCEEDED, *wanted, limit)).fetchall()
+    return [float(row[0]) for row in rows if row[0] is not None and row[0] >= 0]
 
 
 def jobs_with_asset(asset_id: str, *, path: Path = DB_PATH) -> list[str]:

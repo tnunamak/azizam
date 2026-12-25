@@ -161,6 +161,22 @@ class MeMediaRouterTests(unittest.TestCase):
                                         headers={"x-azizam-user-action": "1", "x-azizam-csrf": "valid-csrf"})
             self.assertEqual(response.status_code, 400, response.text)
 
+    def test_a_job_names_the_persons_own_history_record_and_nobody_elses(self) -> None:
+        now = int(time.time())
+        for person, job_id in ((self.alice, "a_kept"), (self.alice, "a_not_kept"), (self.alice, "a_other_record")):
+            with request_source.acting_as(app_id=self.app_a["id"], person_id=person["id"]):
+                media_jobs.create(media_jobs.MediaJob(job_id=job_id, intent="audio.generate", app_id=self.app_a["id"],
+                                                      status="failed"), path=self.jobs_db)
+        for person, job_id in ((self.alice, "a_kept"), (self.bob, "a_other_record")):
+            request_history.insert({
+                "record_id": f"rec_{job_id}", "person_id": person["id"], "origin_kind": "app_key", "created_at": now,
+                "kept_until": now + 60, "parts": {}, "omissions": [], "policy_version": 1, "summary": {}, "job_id": job_id,
+            }, path=self.jobs_db)
+        listed = {job["job_id"]: job.get("history_id") for job in self.client.get("/me/api/jobs").json()["jobs"]}
+        self.assertEqual(listed, {"a_kept": "rec_a_kept", "a_not_kept": None, "a_other_record": None})
+        self.assertEqual(self.client.get("/me/api/jobs/a_kept").json()["job"]["history_id"], "rec_a_kept")
+        self.assertNotIn("history_id", self.client.get("/me/api/jobs/a_other_record").json()["job"])
+
     def test_a_store_without_the_dismissals_opens_and_a_deleted_job_takes_its_own(self) -> None:
         with sqlite3.connect(self.jobs_db) as conn:
             conn.execute("DROP TABLE media_job_dismissals")

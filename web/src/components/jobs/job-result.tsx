@@ -8,12 +8,14 @@ import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { cancelJob, runKey } from "@/lib/file-jobs";
 import { sentenceForPeople } from "@/lib/failure-words";
+import { historyRecordHref } from "@/lib/request-history";
 import { useDismissFailures } from "./dismissed-failures";
 import { JobProgress } from "./job-card";
 import { jobAssetId, jobLabel, jobLink, type LongJob } from "./job-notices";
 import { jobView } from "./job-view";
-import { againLink, handOver, readSent } from "./sent-work";
+import { againLink, handOver } from "./sent-work";
 import { focusPageHeading, UnfinishedCard } from "./unfinished-work";
+import { useSentWork } from "./use-sent-work";
 import { useWatchedJob } from "./use-watched-job";
 
 const STATE_WORDS = {
@@ -41,7 +43,7 @@ export function JobResult({ jobId }: { jobId: string }) {
     : known
       ? [heading, view.state === "failed" ? view.reason : null].filter(Boolean).join(". ")
       : "Checking your job…";
-  const sent = known ? readSent(viewer.id, jobId) : null;
+  const sent = useSentWork(known ? viewer.id : null, job);
   if (hidden.includes(jobId)) return null;
   return (
     <>
@@ -99,6 +101,11 @@ export function JobResult({ jobId }: { jobId: string }) {
               ) : null}
             </>
           )}
+          {job.history_id ? (
+            <Link prefetch={false} className="text-link text-meta inline-flex min-h-11 items-center underline" href={historyRecordHref(job.history_id)}>
+              See what you sent
+            </Link>
+          ) : null}
         </section>
       ) : null}
     </>
