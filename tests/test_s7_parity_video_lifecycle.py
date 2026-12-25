@@ -560,6 +560,35 @@ def test_deleting_a_video_keeps_a_file_that_another_video_also_shows(tmp_path, o
     run(tmp_path, exercise)
 
 
+def test_deleting_a_video_keeps_the_words_of_somebody_else_who_holds_the_same_file(tmp_path):
+    import proxy
+    from gateway import admin_store, prompt_memory
+    async def exercise(w):
+        admin_db = w.rig.tmp / "admin.db"
+        admin_store.init_db(admin_db)
+        w.rig.set(proxy.ADMIN_STORE, "path", admin_db)
+        ann_id, ben_id = (admin_store.upsert_oidc_user("issuer", n, path=admin_db)["id"] for n in ("ann", "ben"))
+        ann, ben = (identity(PLAN, name=n, app_id=f"app_{n}", key_hash=f"sha256:{n}", person_id=person)
+                    for n, person in (("ann", ann_id), ("ben", ben_id)))
+        first, second = await w.create(owner=ann), await w.create(owner=ben)
+        await drive(w, first, "completed")
+        asset_id = (await drive(w, second, "completed")).results[0].asset_id
+        assert len(w.video_files()) == 1
+        with prompt_memory._connect(None) as conn:
+            for person in (ann_id, ben_id):
+                conn.execute("DELETE FROM asset_prompts WHERE asset_id=? AND person_id=?", (asset_id, person))
+                prompt_memory.insert_prompt_in(conn, {"asset_id": asset_id, "person_id": person, "prompt_text": f"words of {person}",
+                                                      "metadata": None, "created_at": 1, "kept_until": None})
+        assert (await w.delete(first, owner=ann)).status_code == 200
+        assert prompt_memory.get(asset_id, ann_id) is None
+        assert prompt_memory.get(asset_id, ben_id)["prompt_text"] == f"words of {ben_id}"
+        assert len(w.video_files()) == 1
+        assert (await w.delete(second, owner=ben)).status_code == 200
+        assert prompt_memory.get(asset_id, ben_id) is None
+        assert w.video_files() == {}
+    run(tmp_path, exercise)
+
+
 def test_video_121_id_is_video_prefix_and_job_id(tmp_path):
     async def exercise(w):
         vid = await w.create()

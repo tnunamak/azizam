@@ -31375,7 +31375,9 @@ def _delete_video_file(asset_id: str, auth_context: AuthContext) -> None:
     jobs = _workflow_job_service()
     if any(jobs.get(job_id, auth_context) for job_id in media_jobs.jobs_with_asset(asset_id, path=media_jobs.DB_PATH)):
         return
-    prompt_memory.delete_asset(asset_id)
+    person_id = getattr(auth_context.identity, "person_id", None)
+    if person_id:  # only the caller's words: somebody else who holds the same file keeps theirs
+        prompt_memory.delete_asset_for_person(asset_id, person_id)
     _delete_owned_asset(asset_id, auth_context)
 
 
