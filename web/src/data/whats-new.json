@@ -1,6 +1,11 @@
 {
   "entries": [
     {
+      "date": "2026-12-25",
+      "title": "Split songs have their voice again",
+      "detail": "Songs that were split into parts between 22 and 25 December could come back with almost no voice. That is repaired. To get the full parts of such a song, delete its old parts in the Library and split it again. If a split ever loses part of a song again, it now fails and says so."
+    },
+    {
       "date": "2026-12-24",
       "title": "Long chats stay whole, and a cut answer says so",
       "detail": "An agent that works on one task for more than a hundred turns keeps its first messages. If an answer stops halfway, the app now gets an error instead of half an answer that looks finished. An answer that reaches its length limit keeps the text that was written. More Ollama apps get an answer. When an app stops waiting, the work for it stops too."
