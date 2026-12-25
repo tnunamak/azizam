@@ -280,7 +280,7 @@ from gateway.api import create_gateway_router, create_request_retention_router
 from gateway.request_source import job_maker, note_connection, note_maker, note_trusted_address
 from gateway import availability
 from gateway import availability_reasons, engine_absence
-from gateway.availability import availability_evidence_snapshot, evidence_with_current_receipts, missing_files_state, model_availability, project_capabilities, required_files_missing, unknown_state, with_holds
+from gateway.availability import availability_evidence_snapshot, evidence_with_current_receipts, lacking_files, missing_files_state, model_availability, project_capabilities, required_files_missing, unknown_state, with_holds
 from gateway.availability import services_mapping as availability_services_mapping
 from gateway.model_presentation import health_base, join_health, service_health_endpoint
 from gateway.models_catalog import (
@@ -32169,14 +32169,17 @@ async def audio_generate(request: Request, *, intents: frontend_mount.ExecutionI
 
 
 def _audio_models_for_caller(auth_context: AuthContext) -> list[dict[str, Any]]:
-    """Audio workflows this caller may see; runs category reads, so call it off the loop."""
+    """Audio workflows this caller may see and the engine has the files for; runs category reads, so call it off the loop."""
     models = []
     rows = _audio_workflow_table()
+    inventories = engine_inventory.fresh_all()
     for name in dict.fromkeys((*_audio_workflow_names(), *rows)):
         manifest, row = _load_audio_workflow_manifest(name) or {}, rows.get(name) or {}
         workflow_id = manifest.get("id")
         length = (manifest.get("inputs") or {}).get("duration") or {}
-        if workflow_id is None or _closed_workflow_reason(workflow_id) or not discovery_allows(auth_context.identity, make_policy_request(
+        if workflow_id is None or _closed_workflow_reason(workflow_id) or lacking_files(manifest, inventories):
+            continue
+        if not discovery_allows(auth_context.identity, make_policy_request(
             protocol="openai.audio", intent=INTENT_AUDIO_GENERATE,
             model=name, workflow=workflow_id,
         )):

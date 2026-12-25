@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import tempfile
+import time
 from pathlib import Path
 
 import httpx
@@ -18,7 +19,7 @@ import pytest
 import yaml
 
 import proxy
-from gateway import generated_defaults, service_registry
+from gateway import engine_inventory, generated_defaults, service_registry
 from tests.registry_test_helpers import write_service_registry_for_test
 from tests.support.adapter_differential_rig import GatewayRig, comfy_exchanges, history_done
 from tests.support.config_snapshot import publish_section
@@ -144,6 +145,20 @@ def test_a_new_workflow_is_listed_with_its_lengths(paper_kite):
     listed = asyncio.run(paper_kite.call("GET", "/v1/audio/models")).json()["data"]
     row = next(row for row in listed if row["id"] == "paper-kite")
     assert (row["min_seconds"], row["max_seconds"]) == (2, 9)
+
+
+@pytest.mark.parametrize("missing", [False, True], ids=["ready", "model-missing"])
+def test_a_workflow_is_listed_only_while_the_engine_has_its_model_files(paper_kite, missing):
+    wanted = _paper_kite()["bindings"]["comfyui"]["requires"]["models"]
+    held = [Path(model["path"]).name for model in wanted][int(missing):]
+    engine_inventory.store(GRAPH_SERVICE_ID, engine_inventory.from_node_list(
+        {"Loader": {"input": {"required": {"name": [held, {}]}}}}, fetched_at=time.time()))
+    try:
+        listed = asyncio.run(paper_kite.call("GET", "/v1/audio/models")).json()["data"]
+    finally:
+        engine_inventory.reset()
+    # ``sa3-small-sfx`` needs the same files; the other shipped workflows need files this engine does not have.
+    assert {row["id"] for row in listed} == (set() if missing else {"paper-kite", "sa3-small-sfx"})
 
 
 @pytest.mark.parametrize("intent", ["audio.generate", "sfx.generate", "music.generate", "audio.separate"])
