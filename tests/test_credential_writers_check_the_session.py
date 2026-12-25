@@ -1082,3 +1082,56 @@ def test_a_plan_token_refresh_with_no_browser_writes(world, tmp_path):
                       origin="https://api.example.test", session=None)
 
     assert store.load_tokens("chatgpt", origin="https://api.example.test")["refresh_token"] == "refresh-2"
+
+
+# -- the check works on any caller's connection ------------------------------------------------------
+
+def _pairs(cursor, row):
+    return ("custom", *row)
+
+
+@pytest.mark.parametrize("rows", [None, sqlite3.Row, _pairs], ids=["plain tuples", "named rows", "a custom factory"])
+@pytest.mark.parametrize("live", [True, False], ids=["live", "ended"])
+def test_the_check_does_not_depend_on_or_change_the_callers_rows(world, rows, live):
+    session = world.sign_in("any-connection")
+    if not live:
+        world.end(session)
+    with closing(sqlite3.connect(world.db)) as conn, closing(sqlite3.connect(world.db)) as other:
+        conn.row_factory = rows
+        opened = conn.execute("SELECT 1 UNION ALL SELECT 2")   # a cursor the caller is still reading
+        first = tuple(opened.fetchone())
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute("CREATE TABLE callers_write(x)")
+        if live:
+            session_guard.require_live(conn, session)
+        else:
+            with pytest.raises(SessionEnded):
+                session_guard.require_live(conn, session)
+        assert conn.row_factory is rows
+        assert (first[-1], tuple(opened.fetchone())[-1]) == (1, 2)
+        assert conn.in_transaction   # the check neither commits nor rolls back what the caller has open
+        assert other.execute("SELECT count(*) FROM sqlite_master WHERE name='callers_write'").fetchone() == (0,)
+        conn.rollback()
+
+
+def test_begin_write_on_plain_rows_opens_for_a_live_session_and_closes_for_an_ended_one(world):
+    session = world.sign_in("plain-rows")
+    with closing(sqlite3.connect(world.db)) as conn:
+        session_guard.begin_write(conn, session)
+        assert conn.in_transaction and conn.row_factory is None
+        conn.rollback()
+        world.end(session)
+        with pytest.raises(SessionEnded):
+            session_guard.begin_write(conn, session)
+        assert not conn.in_transaction and conn.row_factory is None
+
+
+def test_an_unexpected_failure_in_the_check_gives_the_connection_back(world, monkeypatch):
+    session = world.sign_in("broken")
+    def broken(*args, **kwargs):
+        raise RuntimeError("the check broke")
+    monkeypatch.setattr(accounts, "require_live_session_in", broken)
+    with closing(sqlite3.connect(world.db)) as conn:
+        with pytest.raises(RuntimeError):
+            session_guard.begin_write(conn, session)
+        assert not conn.in_transaction and conn.row_factory is None
