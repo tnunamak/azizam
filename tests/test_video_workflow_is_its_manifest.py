@@ -72,7 +72,7 @@ def test_the_manifest_gives_the_engine_what_the_old_row_gave_it(world, model, ca
     body = {"model": model, "prompt": "a lantern on dark water", "seed": 7, **case}
     caller = access_context(everything(media_metadata="none", receipt_detail="full"))
 
-    async def answer(create):
+    async def answer(create, body=body):
         prompts, calls = len(world.engine.prompts), len(world.engine.calls)
         response = await create(json_request(body), caller, body_override=body)
         payload = json.loads(response.body)
@@ -83,8 +83,10 @@ def test_the_manifest_gives_the_engine_what_the_old_row_gave_it(world, model, ca
                 "calls": [(method, path) for method, path, _ in world.engine.calls[calls:]]}
 
     async def drive():
-        old = await answer(main_video.create)
-        assert await answer(proxy.proxy_graph_video_create) == old
+        new = await answer(proxy.proxy_graph_video_create)
+        # The old route cut each side of a size alone; it is asked for the size that keeps the shape.
+        old = await answer(main_video.create, {**body, "size": new["body"]["size"]} if "size" in case else body)
+        assert new == old
         assert (old["status"] == 200) == (old["prompts"] != "[]"), old
 
     asyncio.run(drive())
@@ -142,7 +144,7 @@ def family(saved_family, request):
     ({}, [640, 384], 121, 0),
     ({"input_reference": PICTURE}, [640, 384], 121, 0),
     ({"seconds": 12}, [640, 384], None, 3),
-    ({"size": "4000x4000"}, [768, 448], 121, 0),
+    ({"size": "4000x4000"}, [448, 448], 121, 0),
 ], ids=["text", "picture", "long", "size"])
 def test_a_new_workflow_family_runs_from_its_manifests_alone(family, route, asked, size, frames, segments):
     world = family  # noqa: F811
@@ -202,11 +204,11 @@ async def _graph(world, route, **asked) -> dict:  # noqa: F811
     ({"max_seconds": 3}, {"seconds": 5}, [640, 384], None),             # beyond it now, so the long variant runs
     ({"max_seconds": 3}, {"seconds": None}, [640, 384], 73),
     ({"default_seconds": 2}, {"seconds": None}, [640, 384], 49),
-    ({"max_size": "512x320"}, {"size": "4000x4000"}, [512, 320], 121),
+    ({"max_size": "512x320"}, {"size": "4000x4000"}, [320, 320], 121),
     ({"default_size": "512x320"}, {}, [512, 320], 121),
     ({"max_seconds": 10}, {"seconds": 10}, [640, 384], 241),            # more than the manifest's 6
     ({"max_seconds": 900}, {"seconds": 12}, [640, 384], None),          # more than the length input takes
-    ({"max_size": "9000x9000"}, {"size": "9000x9000"}, [1280, 704], 121),
+    ({"max_size": "9000x9000"}, {"size": "9000x9000"}, [704, 704], 121),
 ], ids=["shorter", "shorter-long", "shorter-default", "default-seconds", "smaller", "default-size", "longer", "beyond", "beyond-size"])
 def test_the_limit_an_owner_sets_wins_on_both_routes(family, route, row, asked, size, frames):
     async def drive():

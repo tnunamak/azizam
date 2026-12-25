@@ -276,7 +276,7 @@ def _add_record(owner, name, fake, public, upstream, *, capabilities=TRANSCRIPTI
     assert added.status_code == 201, added.text
 
 
-def _rig(gateway, fake_upstreams, monkeypatch, tmp_path):
+def _rig(gateway, fake_upstreams, monkeypatch, tmp_path, *, second_does=TRANSCRIPTION_WORDS):
     """Two transcription records, each with one model row. Returns (owner client, App key, first fake, second fake)."""
     for module in (receipt_store, media_jobs):
         db = tmp_path / f"{module.__name__}.db"
@@ -288,7 +288,7 @@ def _rig(gateway, fake_upstreams, monkeypatch, tmp_path):
     owner, owner_id, *_ = owner_and_admin(gateway)
     key = _app_key(gateway, owner_id)
     _add_record(owner, "a-stt", first, FIRST_MODEL, "fake-first-1")
-    _add_record(owner, "garage-stt", second, ADDED_MODEL, "fake-stt-2")
+    _add_record(owner, "garage-stt", second, ADDED_MODEL, "fake-stt-2", capabilities=second_does)
     return owner, key, first, second
 
 
@@ -372,7 +372,8 @@ def test_the_first_record_is_reached_by_its_own_model_name_too(gateway, fake_ups
 
 def test_a_derived_transcription_engine_serves_translations_through_its_own_record(gateway, fake_upstreams, monkeypatch, tmp_path):
     """Translations share the transcriptions alias table (registry/local_capability_rows.yml, shared_operations)."""
-    owner, key, first, second = _rig(gateway, fake_upstreams, monkeypatch, tmp_path)
+    owner, key, first, second = _rig(gateway, fake_upstreams, monkeypatch, tmp_path,
+                                     second_does=[*TRANSCRIPTION_WORDS, "translations"])
     first.waive("transcription")
     second.waive("transcription")
 

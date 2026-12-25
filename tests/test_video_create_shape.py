@@ -206,13 +206,12 @@ def test_a_frame_rate_that_is_not_a_positive_number_is_refused() -> None:
         assert refused["param"] == "frame_rate"
 
 
-def test_size_auto_reads_as_the_old_route_read_it_and_the_clamp_comes_before_the_floor() -> None:
-    """Pin of main's ``parse_size`` + ``_parse_size_clamped``: "auto" (any text that is not WxH) is 1024x1024, not the
-    manifest default; the side is cut to the maximum first and floored to the multiple after, so an unaligned maximum is
-    floored too."""
+def test_size_auto_reads_as_the_old_route_read_it_and_an_unaligned_maximum_is_floored() -> None:
+    """"auto" (any text that is not WxH) is 1024x1024 with each side cut to the maximum, not the manifest default. A size over
+    an unaligned maximum takes the largest multiple inside it, and the other side follows in the shape asked for."""
     assert read({"prompt": "x", "model": "ltx-2.5-t2v", "size": "auto"}).facts["size"] == "1024x704"
     unaligned = snap(video_contract("odd", size={"default": "960x512", "max": "1280x700", "multiple": 64}))
-    assert read({"prompt": "x", "model": "odd", "size": "1920x1080"}, unaligned).facts["size"] == "1280x640"
+    assert read({"prompt": "x", "model": "odd", "size": "1920x1080"}, unaligned).facts["size"] == "1152x640"
 
 
 def test_the_seconds_string_is_the_old_one_and_the_frame_count_follows_the_grid_bounds() -> None:

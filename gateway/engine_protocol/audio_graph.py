@@ -182,8 +182,14 @@ def _place_text(inputs: dict[str, Any], declared: Mapping[str, Any], *, prompt: 
         inputs["lyrics"] = lyrics
 
 
+def sound_kind(body: Mapping[str, Any], intent: str = "") -> str:
+    """The kind of sound a request asks for: its ``type``, else the kind its job intent names (``sfx.generate``), else music."""
+    named = intent.partition(".")[0]
+    return body.get("type") or (named if named in AUDIO_TYPES else AUDIO_TYPES[0])
+
+
 def _check_type(body: Mapping[str, Any]) -> None:
-    audio_type = body.get("type", "music")
+    audio_type = body.get("type", AUDIO_TYPES[0])
     if not isinstance(audio_type, str) or audio_type not in AUDIO_TYPES:
         raise InvalidAudioRequest("type must be music, sfx, or ambient", param="type")
 
@@ -224,7 +230,7 @@ def _duration(body: Mapping[str, Any], declared: Mapping[str, Any]) -> float:
 
 
 __all__ = ["AUDIO_TYPES", "AudioLimits", "InvalidAudioRequest", "check_request", "effective_manifest", "manifest_inputs",
-           "text_inputs"]
+           "sound_kind", "text_inputs"]
 
 
 PREVIEW_MEDIA_TYPE = "application/vnd.azizam.preview+json"

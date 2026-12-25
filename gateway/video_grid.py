@@ -265,28 +265,47 @@ def frame_count(seconds: float, frame_rate: float | None, grid: GridSpec) -> int
     return length
 
 
+def _named_size(text: str) -> tuple[int, int] | None:
+    """The (width, height) that ``WxH`` text names, with the x in either case; None for any other text."""
+    try:
+        width, height = (int(side) for side in (text or "").lower().split("x"))
+    except ValueError:
+        return None
+    return (width, height) if min(width, height) > 0 else None
+
+
 def parse_size(text: str) -> tuple[int, int]:
     """``WxH`` to (width, height), with the x in either case. Anything else, or a side of zero or less, is not a size: it
     gives the registry's ``size_when_unparsed``, not the workflow's own default."""
-    if not text or "x" not in text.lower():
-        return DEFAULT_SIZE_WHEN_UNPARSED
-    try:
-        width, height = text.lower().split("x")
-        parsed = int(width), int(height)
-    except ValueError:
-        return DEFAULT_SIZE_WHEN_UNPARSED
-    if min(parsed) <= 0:
-        return DEFAULT_SIZE_WHEN_UNPARSED
-    return parsed
+    return _named_size(text) or DEFAULT_SIZE_WHEN_UNPARSED
+
+
+def _nearest(numerator: int, denominator: int) -> int:
+    """The whole number nearest to the fraction, the smaller one on a tie. Integers only, so no side depends on rounding error."""
+    return -((denominator - 2 * numerator) // (2 * denominator))
 
 
 def resolve_size(requested: str | None, size: SizeSpec) -> tuple[int, int]:
-    """The size a run uses: the request's (or the default when it sends none), clamped to the largest, then each side
-    floored to the multiple with the registry minimum-side floor. A size is adjusted, never refused."""
-    width, height = parse_size(requested or size.default)
+    """The size a run uses: the request's (or the default when it sends none), each side floored to the multiple with the
+    registry minimum-side floor. A size is adjusted, never refused.
+
+    The largest size bounds the pixels, which cost the same either way up, so an upright request gets it turned upright.
+    A size over the largest keeps its shape: the side that is furthest over takes the limit, and the other follows at the
+    nearest multiple (the smaller of two equally near). Text that names no size has no shape to keep, so each side is cut."""
+    text = requested or size.default
+    width, height = parse_size(text)
     largest = parse_size(size.max)
-    width, height = min(width, largest[0]), min(height, largest[1])
+    if _named_size(text) and height > width:
+        largest = min(largest), max(largest)
     multiple = max(1, int(size.multiple))
+    if _named_size(text) and (width > largest[0] or height > largest[1]):
+        most = [max(1, side // multiple) for side in largest]      # the largest sides, counted in multiples
+        if width * largest[1] >= height * largest[0]:              # wider than the limit's own shape
+            columns, rows = most[0], min(most[1], _nearest(most[0] * height, width))
+        else:
+            columns, rows = min(most[0], _nearest(most[1] * width, height)), most[1]
+        width, height = columns * multiple, rows * multiple
+    width, height = min(width, largest[0]), min(height, largest[1])
     return max(MINIMUM_SIDE, (width // multiple) * multiple), max(MINIMUM_SIDE, (height // multiple) * multiple)
 
 

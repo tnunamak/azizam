@@ -115,15 +115,15 @@ class VideoViews:
         return body
 
     def list_item(self, view: RunJobView, facts: Mapping[str, Any] | None = None) -> dict[str, Any]:
-        """One job as the list route has always shown an item: the job store's own status word (a canceled job is failed),
-        not the status body's wire word, the error as its text, and only the fields a list shows."""
+        """One job as the list route shows an item: the status word of the job's own status body, the error as its text, and
+        only the fields a list shows."""
         body = self.status_body(view, facts)
         item: dict[str, Any] = {"id": body["id"], "object": body["object"], "model": body.get("model"), "size": body.get("size"),
                                 "seconds": body.get("seconds"), "created_at": body["created_at"], "completed_at": body["completed_at"],
                                 "prompt": body["prompt"]}
         if view.failure is not None:
             item["error"] = public_failure_message(view.failure)
-        item["status"] = body["azizam_status"]
+        item["status"] = body["status"]
         item["progress"] = body["progress"]
         return item
 

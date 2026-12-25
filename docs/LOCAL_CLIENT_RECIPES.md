@@ -430,7 +430,7 @@ markers. `duration` is a MAXIMUM in seconds (10-240, default 120), not an exact 
 model decides the real length and it is usually shorter. Output is MP3. A 2-minute song takes
 about 1 minute. Aliases: `yue2`, `song`.
 
-Stable Audio 3 small-sfx (default for `model: "sfx"` and `"ambient"`):
+Stable Audio 3 small-sfx (default for `model: "sfx"` and `"ambient"`, and for `type: "sfx"` or `"ambient"` without a model):
 
 ```bash
 export AZIZAM_API_KEY='opk_...'
