@@ -79,11 +79,11 @@ def test_incomplete_utf8_at_eof_fails_once_and_keeps_complete_prefix():
     assert tr.feed(wire({"content": "ignored"}, "stop")) == []
 
 
-# T5: kills stale instruction replay, shallow-copy mutation, token-precedence
+# T5: kills stale instruction replay, loss of the caller's own earlier system message, shallow-copy mutation, token-precedence
 # reversal, dropping zero-valued sampling, and losing no-think hints.
 @pytest.mark.parametrize("effort", ["none", "minimal"])
 def test_request_and_history_are_preserved_while_new_controls_take_effect(effort):
-    previous = [{"role": "system", "content": "stale"},
+    previous = [{"role": "system", "content": "the caller's own earlier message"},
                 {"role": "user", "content": "earlier"}]
     request = {"input": "next", "instructions": "current",
                "reasoning": {"effort": effort},
@@ -94,6 +94,7 @@ def test_request_and_history_are_preserved_while_new_controls_take_effect(effort
     result = rt.to_chat_completions(request, prior_messages=previous)
     assert result["messages"] == [
         {"role": "system", "content": "current"},
+        {"role": "system", "content": "the caller's own earlier message"},
         {"role": "user", "content": "earlier"},
         {"role": "user", "content": "next"},
     ]
