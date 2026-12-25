@@ -23,6 +23,8 @@ turn starts a new session.
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import contextlib
 import hashlib
 import json
@@ -402,14 +404,108 @@ def _conversation_key(scope: list[Any], turns: list[tuple[str, str]]) -> str:
     return _conversation_keys(scope, turns)[-1]
 
 
-def _transcript_blocks(turns: list[tuple[str, str]], *, resumed: bool) -> list[dict[str, str]]:
-    """Turns the session does not hold, as text: one block per turn, so the next transcript shares the blocks before it.
+# A resumed transcript has at most one text block between images. Eight replayed pictures
+# leave at most 17 blocks, below the plan cache's 20-block lookback. Bound encoded image
+# bytes conservatively by the existing loopback body budget, not the stdout line limit.
+_MAX_REPLAY_PICTURES = 8
+_MAX_REPLAY_IMAGE_BYTES = mcp_park.MAX_BODY_BYTES
+# One picture that the model service refuses would fail the whole chat, so only what it reads is sent again as a picture.
+_REPLAY_IMAGE_TYPES = frozenset({"image/jpeg", "image/png", "image/gif", "image/webp"})
+_MAX_ONE_REPLAY_IMAGE_BYTES = 5 * 1024 * 1024
 
-    After a resume it is one block: the plan's cache looks back only 20 blocks for what the session already sent."""
+
+def _replay_picture(part: dict[str, Any]) -> dict[str, Any] | None:
+    # Use precisely the parked-tool content conversion. Its lexical data-URL match is
+    # not a base64 decoder: a broken payload must become a mark, not text on replay.
+    image = mcp_park._result([part])["content"][0]
+    if image["type"] != "image" or image["mimeType"].lower() not in _REPLAY_IMAGE_TYPES:
+        return None
+    data = "".join(image["data"].split())
+    if not data or len(data) > _MAX_ONE_REPLAY_IMAGE_BYTES:
+        return None
+    try:
+        base64.b64decode(data, validate=True)
+    except (ValueError, binascii.Error):
+        return None
+    return {"type": "image", "source": {"type": "base64", "media_type": image["mimeType"].lower(), "data": data}}
+
+
+def _result_replay_fragments(text: str) -> list[str | tuple[int, dict[str, Any] | None]]:
+    """Keep the original JSON text except for typed data-URL pictures, which become numbered marks."""
+    try:
+        call_id, content = json.loads(text)
+    except (ValueError, TypeError):
+        return [text]
+    is_list = isinstance(content, list)
+    parts = content if is_list else [content]
+    fragments: list[str | tuple[int, dict[str, Any] | None]] = ["[" + json.dumps(call_id, sort_keys=True) + ", " + ("[" if is_list else "")]
+    pictures = 0
+    for i, part in enumerate(parts):
+        if i:
+            fragments.append(", ")
+        image_part = part
+        if isinstance(part, dict) and part.get("type") == "input_image":
+            image_part = {"type": "image_url", "image_url": {"url": part.get("image_url")}}
+        url = None
+        if isinstance(image_part, dict) and image_part.get("type") == "image_url":
+            image_url = image_part.get("image_url")
+            url = image_url.get("url") if isinstance(image_url, dict) else image_url
+        if isinstance(url, str) and url.strip().lower().startswith("data:"):
+            pictures += 1
+            # A very long data URL is already too large to replay; do not decode it.
+            block = _replay_picture(image_part) if len(url) <= _MAX_ONE_REPLAY_IMAGE_BYTES + 128 else None
+            fragments.append((pictures, block))
+        else:
+            fragments.append(json.dumps(part, sort_keys=True))
+    fragments.append("]]" if is_list else "]")
+    # Plain addresses, non-image data, and even formatting stay byte-for-byte as before.
+    return fragments if pictures else [text]
+
+
+def _transcript_blocks(turns: list[tuple[str, str]], *, resumed: bool) -> list[dict[str, Any]]:
+    """Rebuild only unheld turns; text-only block boundaries stay unchanged for cache reuse."""
     start = "The conversation went on" if resumed else "The conversation so far"
     ask = "Go on from the last result." if turns[-1][0] == "result" else "Answer the last user turn."
-    texts = [f"{start}, oldest turn first. {ask}", *(f"[{role}]\n{text}" for role, text in turns)]
-    return [{"type": "text", "text": text} for text in (["\n\n".join(texts)] if resumed else texts)]
+    groups: list[list[str | tuple[int, dict[str, Any] | None]]] = [[f"{start}, oldest turn first. {ask}"]]
+    for role, text in turns:
+        groups.append([f"[{role}]\n", *(_result_replay_fragments(text) if role == "result" else [text])])
+    # Keep the newest pictures which fit both budgets, without moving a picture away from its mark.
+    selected: set[int] = set()
+    remaining = _MAX_REPLAY_IMAGE_BYTES
+    for group in reversed(groups):
+        for fragment in reversed(group):
+            if isinstance(fragment, tuple) and fragment[1] is not None:
+                block = fragment[1]
+                size = len(block["source"]["data"])
+                if len(selected) < _MAX_REPLAY_PICTURES and size <= remaining:
+                    selected.add(id(block))
+                    remaining -= size
+    blocks: list[dict[str, Any]] = []
+    pending: list[str] = []
+
+    def flush() -> None:
+        if pending:
+            blocks.append({"type": "text", "text": "".join(pending)})
+            pending.clear()
+
+    for index, group in enumerate(groups):
+        if resumed and index:
+            pending.append("\n\n")
+        for fragment in group:
+            if isinstance(fragment, str):
+                pending.append(fragment)
+            else:
+                number, block = fragment
+                included = block is not None and id(block) in selected
+                mark = f"[picture {number}]" if included else f"[picture {number} unavailable]" if block is None else f"[picture {number} not replayed]"
+                pending.append(json.dumps(mark))
+                if included and block is not None:
+                    flush()
+                    blocks.append(block)
+        if not resumed:
+            flush()
+    flush()
+    return blocks
 
 
 # --------------------------------------------------------------------------------------------- one run
@@ -883,7 +979,7 @@ class _Plan:
     """How one request runs: the session to resume (or none), the new session's id and the first message's blocks."""
 
     def __init__(self, *, scope: list[Any], turns: list[tuple[str, str]], resume: str | None, lookup_key: str,
-                 blocks: list[dict[str, str]], system: str, effort: str | None, ttl: float, home: Path | None,
+                 blocks: list[dict[str, Any]], system: str, effort: str | None, ttl: float, home: Path | None,
                  resume_at: str | None) -> None:
         self.scope, self.turns, self.resume, self.lookup_key = scope, turns, resume, lookup_key
         self.resume_at = resume_at  # the last message of the resumed session to keep (none: all of it)
