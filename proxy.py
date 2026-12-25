@@ -38521,13 +38521,13 @@ class _ChatCompletionSseRepair:
         if not end:
             return b""
         # An error event inside the stream carries the engine's own words; it goes out without them (decision D44).
-        self.failed = self.failed or client_errors.has_stream_error(data[:end])
+        self.failed = self.failed or client_errors.stream_went_wrong(data[:end])
         whole = client_errors.rewrite_stream_errors(data[:end], request_fields=self._request_fields)
         return _normalize_chat_completion_sse_chunk(whole, self._answered) if self._repair else whole
 
     def flush(self) -> bytes:
         rest, self._pending = self._pending, b""
-        self.failed = self.failed or client_errors.has_stream_error(rest)
+        self.failed = self.failed or client_errors.stream_went_wrong(rest)
         return client_errors.rewrite_stream_errors(rest, request_fields=self._request_fields)
 
 

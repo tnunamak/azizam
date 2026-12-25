@@ -754,7 +754,7 @@ async def execute_paid_litellm(
                                 if not isinstance(event, Mapping):
                                     assembly_failed = True
                                     continue
-                                failed = failed or client_errors.event_error(event) is not None
+                                failed = failed or client_errors.went_wrong(event)
                                 if isinstance(event.get("id"), str):
                                     generation_id = event["id"]
                                 assembled_bytes += len(data)
@@ -790,7 +790,7 @@ async def execute_paid_litellm(
                             final_body = assembled
                     await finish(final_body, generation_id)
                     finished = True
-                    failed = failed or client_errors.has_stream_error(pending)
+                    failed = failed or client_errors.stream_went_wrong(pending)
                     owner.report(status="failed" if failed else "succeeded", reason="failed" if failed else "completed")
                 finally:
                     if not finished:

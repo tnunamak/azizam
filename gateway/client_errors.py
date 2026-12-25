@@ -383,18 +383,18 @@ def stream_error(error: Any, *, request_fields: Collection[str] | None = None, l
     return error_fields(error, None, request_fields=request_fields, limits=limits)
 
 
-def event_error(payload: Any) -> Any:
-    """What went wrong according to one stream event, or None for an event that reports no failure.
+def went_wrong(payload: Any) -> bool:
+    """Whether one stream event says that the answer went wrong.
 
     Three shapes carry an error: {"error": {...}}, a flat {"type": "error", ...} and {"object": "error", ...}."""
     if not isinstance(payload, Mapping):
-        return None
-    if "error" not in payload and "error" in (payload.get("type"), payload.get("object")):
-        return payload
-    return payload.get("error")
+        return False
+    if "error" in payload:
+        return payload["error"] is not None
+    return "error" in (payload.get("type"), payload.get("object"))
 
 
-def has_stream_error(data: bytes) -> bool:
+def stream_went_wrong(data: bytes) -> bool:
     """Whether ``data``, whole server-sent events, holds an event that reports a failure."""
     if b"error" not in data:
         return False
@@ -402,7 +402,7 @@ def has_stream_error(data: bytes) -> bool:
         text = line.strip()
         if text.startswith("data:") and '"error"' in text:
             try:
-                if event_error(json.loads(text.removeprefix("data:"))) is not None:
+                if went_wrong(json.loads(text.removeprefix("data:"))):
                     return True
             except ValueError:
                 continue
@@ -444,10 +444,9 @@ def rewrite_stream_errors(data: bytes, *, request_fields: Collection[str] | None
         except ValueError:
             out.append(line)
             continue
-        error = event_error(payload)
-        if error is not None:
+        if went_wrong(payload):
             payload = {**{key: value for key, value in payload.items() if key == "type" and value == "error"},
-                       "error": stream_error(error, request_fields=request_fields, limits=limits)}
+                       "error": stream_error(payload.get("error", payload), request_fields=request_fields, limits=limits)}
             newline = line[len(line.rstrip("\r\n")):]
             out.append("data: " + json.dumps(payload, separators=(",", ":")) + newline)
             changed = True
