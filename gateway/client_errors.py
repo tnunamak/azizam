@@ -64,7 +64,7 @@ GATEWAY_CODES = frozenset({
     "invalid_gateway_extensions", "invalid_instance", "invalid_mask_dimensions", "invalid_native_path", "invalid_prompt_memory",
     "invalid_privacy_permission", "invalid_prompt_memory_settings", "invalid_prompt_mode", "invalid_report", "invalid_request", "invalid_request_error", "invalid_retention", "invalid_sessions",
     "invalid_shots", "invalid_source", "invalid_stt_chunk_response", "invalid_stt_stream_response", "invalid_video_control",
-    "invalid_workflow_extension",
+    "invalid_workflow_extension", "item_not_found",
     "generation_mismatch", "job_canceled", "job_deleted", "keep_needs_confirmation", "keep_not_provable", "litellm_unconfigured", "login_required", "long_video_not_supported", "malformed_response",
     "media_job_assets_missing", "media_job_canceled", "media_job_failed", "media_job_not_found", "media_job_not_ready", "media_job_outputs_missing", "media_job_outputs_unavailable", "media_payload_capacity", "measurement_engine_offline", "method_not_allowed",
     "missing_file", "missing_required_image", "model_policy_schema_unavailable", "model_switch_deferred", "native_ambiguous_path",

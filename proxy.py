@@ -14338,7 +14338,7 @@ async def proxy_graph_video_content(
                     _video_job_records.get(prompt_id), job,
                     _graph_error_message(job, _video_workflows.get(prompt_id), capability=_VIDEO_GRAPH_CAPABILITY) or "",
                 )
-                return frontend_shapes.ended_response("video", "video", "failed", failure["message"])
+                return frontend_shapes.ended_response(_VIDEO_OBJECT, _VIDEO_OBJECT, "failed", failure["message"])
             if sora_status != "succeeded":
                 return Response(
                     content=json.dumps({
