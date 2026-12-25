@@ -37,6 +37,15 @@ def _object(value: Any, graph: str, key: str, allowed: set[str],
     return value
 
 
+def _mapping(value: Any) -> Mapping[str, Any]:
+    """``value``, or an empty mapping where a malformed manifest or graph holds something else."""
+    return value if isinstance(value, Mapping) else {}
+
+
+def _inputs(node: Any) -> Mapping[str, Any]:
+    return _mapping(_mapping(node).get("inputs"))
+
+
 def _node(nodes: Mapping[str, Any], node_id: Any, graph: str, key: str) -> Mapping[str, Any]:
     if not isinstance(node_id, str) or not node_id or node_id.startswith("_"):
         _fail(graph, key, "must name a graph node")
@@ -60,7 +69,7 @@ def _background(value: Any, graph: str, nodes: Mapping[str, Any] | None,
     value = _object(value, graph, "background", {"input", "output", "processor", "slot"},
                     {"output", "processor", "slot"})
     output = value["output"]
-    outputs, selectors = manifest.get("outputs", {}), binding.get("selectors", {})
+    outputs, selectors = _mapping(manifest.get("outputs")), _mapping(binding.get("selectors"))
     if (not isinstance(output, str) or not output or output not in outputs or output not in selectors):
         _fail(graph, "background.output", "must name a declared manifest output and selector")
     selector = selectors[output]
@@ -75,11 +84,11 @@ def _background(value: Any, graph: str, nodes: Mapping[str, Any] | None,
         return
     sink = _node(nodes, selector.get("node"), graph, "background.output")
     processor = _node(nodes, value["processor"], graph, "background.processor")
-    plain = sink.get("inputs", {}).get(background_sink_input(nodes, str(selector.get("node")), value))
+    plain = _inputs(sink).get(background_sink_input(nodes, str(selector.get("node")), value))
     if not isinstance(plain, list) or len(plain) != 2:
         _fail(graph, "background.output", "selector node must consume an image link")
     _node(nodes, plain[0], graph, "background.output")
-    if plain not in processor.get("inputs", {}).values():
+    if plain not in _inputs(processor).values():
         _fail(graph, "background.processor", "must process the selected output's plain image")
 
 
@@ -87,7 +96,7 @@ def _references(value: Any, graph: str, nodes: Mapping[str, Any] | None,
                 manifest: Mapping[str, Any], binding_map: Mapping[str, Any]) -> None:
     if not isinstance(value, (list, tuple)) or not value:
         _fail(graph, "reference_order", "must list reference input names")
-    inputs = manifest.get("inputs", {})
+    inputs = _mapping(manifest.get("inputs"))
     seen = set()
     for index, name in enumerate(value):
         key = f"reference_order[{index}]"
@@ -96,7 +105,7 @@ def _references(value: Any, graph: str, nodes: Mapping[str, Any] | None,
         if name in seen:
             _fail(graph, key, f"input {name!r} is repeated")
         seen.add(name)
-        if inputs[name].get("type") != "asset":
+        if _mapping(inputs[name]).get("type") != "asset":
             _fail(graph, key, "must name an asset input")
         targets = binding_map[name]
         if not isinstance(targets, (list, tuple)) or not targets:
@@ -107,18 +116,19 @@ def _references(value: Any, graph: str, nodes: Mapping[str, Any] | None,
             if nodes is None:
                 continue
             node = _node(nodes, target.get("node"), graph, key)
-            if target.get("input") not in node.get("inputs", {}):
+            if not isinstance(target.get("input"), str) or target["input"] not in _inputs(node):
                 _fail(graph, key, "reference target input is missing from its node")
 
 
 def check_binding_roles(value: Any, graph: str, nodes: Mapping[str, Any] | None,
                         manifest: Mapping[str, Any], binding: Mapping[str, Any]) -> None:
-    """Check the edge roles a graph binding carries beside its map and selectors."""
+    """Check the edge roles a graph binding carries beside its map and selectors. ``nodes`` is None when the graph is not
+    at hand: then only the roles' own form is checked."""
     roles = _object(value, graph, "graph_roles", {"background", "reference_order"})
     if "background" in roles:
         _background(roles["background"], graph, nodes, manifest, binding)
     if "reference_order" in roles:
-        _references(roles["reference_order"], graph, nodes, manifest, binding.get("map") or {})
+        _references(roles["reference_order"], graph, nodes, manifest, _mapping(binding.get("map")))
 
 
 def check_registry(registry: WorkflowRegistry, binding_key: str) -> None:
@@ -144,8 +154,7 @@ def background_sink_input(nodes: Mapping[str, Any], sink_id: str, role: Mapping[
     """A declared input wins; legacy roles identify the unique link shared with the processor."""
     if isinstance(role.get("input"), str):
         return role["input"]
-    sink = nodes.get(sink_id, {}).get("inputs", {})
-    processor = nodes.get(str(role.get("processor")), {}).get("inputs", {})
+    sink, processor = _inputs(nodes.get(sink_id)), _inputs(nodes.get(str(role.get("processor"))))
     matches = [name for name, value in sink.items()
                if isinstance(value, list) and len(value) == 2 and value in processor.values()]
     return matches[0] if len(matches) == 1 else None

@@ -6,8 +6,9 @@ from pathlib import Path
 
 import pytest
 
-from gateway import image_graph_roles
+from gateway import binding_descriptors, image_graph_roles
 from gateway.discovery import WorkflowRegistry
+from gateway.manifests import ErrorCollector
 
 BINDING = "comfyui"  # every shipped image graph's binding key
 ROOT = Path(__file__).resolve().parents[1]
@@ -132,6 +133,35 @@ def test_an_unknown_role_is_refused(corpus):
     registry, _ = corpus
     _binding(registry, KREA)["graph_roles"]["surprise"] = {}
     _refuses(registry, KREA, "graph_roles.surprise")
+
+
+@pytest.mark.parametrize("spoil", [
+    lambda contract, binding, graph: 7,
+    lambda contract, binding, graph: ["11"],
+    lambda contract, binding, graph: {},
+    lambda contract, binding, graph: {node: 7 for node in graph},
+    lambda contract, binding, graph: {node: {**step, "inputs": 7} for node, step in graph.items() if node != "_meta"},
+    lambda contract, binding, graph: {node: {**step, "inputs": []} for node, step in graph.items() if node != "_meta"},
+    lambda contract, binding, graph: contract.update(inputs=7) or graph,
+    lambda contract, binding, graph: contract["inputs"].update(source_image=7) or graph,
+    lambda contract, binding, graph: contract.update(outputs=7) or graph,
+    lambda contract, binding, graph: binding.update(selectors=7) or graph,
+    lambda contract, binding, graph: binding.update(map=7) or graph,
+    lambda contract, binding, graph: binding["map"].update(source_image=[{"node": "1", "input": ["image"]}]) or graph,
+], ids=["graph is a number", "graph is a list", "graph is empty", "steps are numbers", "step inputs are a number",
+        "step inputs are a list", "inputs", "one input", "outputs", "selectors", "map", "a target's input"])
+@pytest.mark.parametrize("inline", [False, True], ids=["file", "inline"])
+def test_a_save_of_a_malformed_workflow_is_refused_with_errors_and_never_crashes(corpus, spoil, inline):
+    registry, root = corpus
+    contract = json.loads(json.dumps(next(r for r in registry.records() if r.id == MULTI).contract))
+    binding = contract["bindings"][BINDING]
+    graph = spoil(contract, binding, json.loads((root / binding["workflow"]).read_text()))
+    if inline:
+        binding["workflow"] = {"inline": graph}
+    errors = ErrorCollector()
+    binding_descriptors.collect_binding_errors(contract, errors, templates=None if inline else {BINDING: graph})
+    if not (inline and not isinstance(graph, dict)):  # an inline graph that is no object is the contract check's error
+        assert errors.errors
 
 
 def test_the_check_does_not_need_the_graphs_meta_block(corpus):

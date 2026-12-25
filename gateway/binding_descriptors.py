@@ -269,8 +269,9 @@ def collect_binding_errors(
                 from gateway.image_graph_roles import check_binding_roles
 
                 carried = inline_template(descriptor, block)
-                try:
-                    check_binding_roles(block[spec.name], "binding", carried[1] if carried else template, manifest, block)
+                nodes = carried[1] if carried else template
+                try:   # a graph that is no mapping is the target check's error; the roles are then checked without it
+                    check_binding_roles(block[spec.name], "binding", nodes if isinstance(nodes, Mapping) else None, manifest, block)
                 except ValueError as exc:
                     errors.add(at + (spec.name,), "graph_roles_invalid", str(exc))
 
