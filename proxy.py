@@ -1473,9 +1473,8 @@ def _video_workflow_table() -> Mapping[str, Any]:
 
 
 def _video_workflow_row(entry: Any) -> Mapping[str, Any] | None:
-    """A registry entry's row in that table. A saved workflow has no file, so its row has the public name alone."""
-    table = _video_workflow_table()
-    return table.get(frontend_video_create.short_name(entry)) or table.get(compatibility_name(entry.contract))
+    """The same row for one registry entry, also when another workflow has its public name."""
+    return video_grid.configured_row(entry.contract, runtime().config) or None
 
 
 def _video_remix_workflow() -> str | None:
@@ -13208,27 +13207,34 @@ async def _proxy_graph_video_create(
         return _policy_denied_response(target_decision)
 
     live_record = _video_record(workflow_name)
+    if live_record is None:             # an owner's row of this name sets limits; it is not a workflow
+        return model_compatibility_error(ModelCompatibilityError(
+            f"Model '{requested_model}' is not available for video generation.", code="model_not_found"))
     workflow_template = None
-    if live_record is not None:
-        try:
-            workflow_template = json.loads(_workflow_template_bytes(
-                _graph_template_ref(live_record.contract["bindings"][DERIVED._GRAPH_BINDING]), live_record) or b"null")
-        except (OSError, ValueError):
-            pass
-        errors = validate_workflow_graph(workflow_template) if workflow_template is not None else []
-        if errors:
-            print(f"[proxy] invalid video workflow {live_record.id}: {'; '.join(errors)}", flush=True)
-            workflow_template = None
+    try:
+        workflow_template = json.loads(_workflow_template_bytes(
+            _graph_template_ref(live_record.contract["bindings"][DERIVED._GRAPH_BINDING]), live_record) or b"null")
+    except (OSError, ValueError):
+        pass
+    errors = validate_workflow_graph(workflow_template) if workflow_template is not None else []
+    if errors:
+        print(f"[proxy] invalid video workflow {live_record.id}: {'; '.join(errors)}", flush=True)
+        workflow_template = None
     if workflow_template is None:
         return Response(
             content=json.dumps({"error": {"message": f"Workflow file missing for {workflow_name}", "type": "api_error"}}),
             status_code=500,
             media_type="application/json"
         )
-    # The manifest says which input takes what and which nodes that input fills. A row an owner wrote for it holds limits.
+    # The manifest says which input takes what and which nodes that input fills; ``workflow_cfg`` holds the limits.
     video_manifest = copy.deepcopy(live_record.contract)
     graph_map = video_manifest["bindings"][DERIVED._GRAPH_BINDING]["map"]
-    workflow_cfg = {**workflow_cfg, **video_grid.workflow_row(video_manifest)}
+    facts = video_grid.video_facts(video_manifest)
+    if facts and facts.chain:           # it joins segments, and neither its manifest nor its row names a template that does
+        return _gateway_input_error(
+            gateway_messages.GATEWAY_MESSAGES["long_video_not_supported"].format(
+                model=workflow_name, max_seconds=f"{workflow_cfg.get('max_seconds', 8):g}"),
+            param="seconds", code="long_video_not_supported")
 
     receipt.backend = _graph_service_id(_VIDEO_GRAPH_CAPABILITY)
     _capture_retention_facts(receipt)
@@ -13278,7 +13284,7 @@ async def _proxy_graph_video_create(
                 source_seconds,
             )
         else:
-            seconds_val = min(5.0, max_seconds)
+            seconds_val = min(float(workflow_cfg.get("default_seconds") or frontend_video_create.DEFAULT_SECONDS), max_seconds)
     except (TypeError, ValueError):
         return _gateway_input_error("seconds must be a number")
     if seconds_val < min_seconds or seconds_val > max_seconds:
@@ -13344,8 +13350,6 @@ async def _proxy_graph_video_create(
             return _video_asset_error_response(exc)
 
     # The input that plays each part; a manifest without a section calls it by the part's own name.
-    facts = video_grid.video_facts(video_manifest)
-
     def input_of(role: str) -> str | None:
         name = facts.roles.get(role) if facts else role
         return name if name in graph_map else None
@@ -30581,26 +30585,13 @@ class _DeploymentVideoHooks(frontend_wire_shapes.VideoHooks):
     async def prepare_inputs(self, request, body, chosen):
         caller = request.state.caller
         manifest = workflow_run.plain(chosen.contract)
-        cfg = _video_workflow_row(chosen)
-        manifest_facts = self.facts(chosen)
+        cfg = _video_workflow_row(chosen) or {}
+        manifest_facts = self.facts(chosen)         # never None: ``select`` refused a workflow without facts and without a row
         extended = video_grid.video_facts(chosen) is None or frontend_video_create.needs_resolution(
             chosen, body, manifest_facts, frontend_video_create._reference_input(chosen)) or bool(
             video_subject.asked_pick(frontend_video_create._workflow_block(body)) and video_subject.route_picks(manifest))
         if not extended:
-            return {"body": body, "probe": None, "assets": {}, "config": cfg or {}}
-        if cfg is None and body.get("inputs"):
-            requested = body.get("model") or _video_default_workflow()
-            return model_compatibility_error(ModelCompatibilityError(
-                f"Model '{requested}' is not available for video generation.", code="model_not_found"))
-        if manifest_facts is not None:
-            cfg = {**(cfg or {}), **video_grid.workflow_row(manifest)}
-        else:
-            requested = body.get("model") or _video_default_workflow()
-            resolution = resolve_model_for_operation("videos", requested)
-            effective = resolution.effective_model if resolution.is_openai_alias else requested
-            if cfg is None or _resolve_video_workflow(effective)[1] is None:
-                return model_compatibility_error(ModelCompatibilityError(
-                    f"Model '{effective}' is not available for video generation.", code="model_not_found"))
+            return {"body": body, "probe": None, "assets": {}, "config": cfg}
         prepared = await _prepare_video_workflow_inputs(request, body, manifest, cfg, caller)
         if isinstance(prepared, Response):
             return prepared
@@ -30638,24 +30629,7 @@ class _DeploymentVideoHooks(frontend_wire_shapes.VideoHooks):
             for name, (data, filename, mime) in assets.items()], {name: name for name in assets})
 
     def facts(self, chosen):
-        found = video_grid.video_facts(chosen)
-        if found is not None:
-            return found
-        from dataclasses import replace
-        cfg = _video_workflow_table().get(frontend_video_create.short_name(chosen))
-        if cfg is None:
-            return None
-        found = video_grid.configured_facts(cfg)
-        variants = {role: _video_workflow_id(cfg[key]) for role, key in
-                    ((domain_rows.IMAGE, "i2v_workflow"), ("long", "chain_workflow")) if cfg.get(key)}
-        requires = {domain_rows.IMAGE} if cfg.get("requires_input_reference") else set()
-        if cfg.get("requires_extensions"):
-            requires.add("extensions")
-        if cfg.get("source_video_input"):
-            requires.add("source")
-        return replace(found, variants=variants, requires=frozenset(requires),
-                       select_subject=video_subject.subject_roles(chosen.contract) is not None,
-                       chain=video_grid.ChainFacts(cfg["builder"], cfg.get("chain_segment_seconds")) if cfg.get("builder") else None)
+        return video_grid.configured_manifest(chosen.contract, runtime().config, _video_workflow_id)
 
     async def chain_request(self, request, body, row, chosen, public_model, snapshot):
         from dataclasses import asdict

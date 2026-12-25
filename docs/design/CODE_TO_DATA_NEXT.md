@@ -44,11 +44,14 @@ A new video workflow now needs its manifest and its graph. No Python, no setting
    could: `graph_roles.subject` (the nodes that pick a person; the two size nodes come from the map, first target of the width
    and height inputs, so bind those first to the node whose first output is the number) and the role `source_duration` (the
    seconds read of a source clip). A link that only a picture turns on, and a strength used when none is sent, are said by the
-   picture **variant**, which has a graph of its own. A stored row with `node_roles` or `subject_select` is dropped with a
-   sentence that says where the facts go; the other rows and the workflow itself keep working. A saved manifest may still
+   picture **variant**, which has a graph of its own. A stored row that says `node_roles` or `subject_select` keeps its limits;
+   those two keys are not read, and Settings says where the facts go. A row is not a workflow: one that existed only as a row
+   answers "not available" until its owner saves it under Workflows with its graph and manifest, and Settings says that too. A saved manifest may still
    say `video.select_subject`: it loads and runs, but a request that picks a person gets a 400, and the page does not offer
-   the pick, until its binding has `graph_roles.subject`. Still open: an
-   owner's row holds only limits now, and the manifest's own `video` section wins over them, so the table itself can go next.
+   the pick, until its binding has `graph_roles.subject`. An
+   owner's row holds only limits, and each limit it names wins over the manifest's, in one place
+   (`video_grid.configured_row`) that both create routes, remix, edit and the published limits read. A raised limit ends at
+   the `maximum` of the graph's own inputs. Still open: put those limits on the workflow's own record, and the table can go.
 4. **Rank 4**: move the four roles into the manifests' `graph_roles`, review the four digests again.
 5. **Rank 7**, one route at a time: submit first (validate and store a run of the core), then the runner, then delete the
    old create. Rank 8 gets smaller with each family that uses the core.

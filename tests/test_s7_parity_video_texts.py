@@ -185,7 +185,7 @@ def test_the_refusal_is_exactly_the_row(tmp_path, case):
         if "no_chain" in needs:
             videos = main_video.owner_videos()
             for entry in videos["workflows"].values():
-                entry.pop("chain_workflow", None)
+                entry["chain_workflow"] = "not-installed"      # a row that leaves it out keeps the manifest's
             publish_section(w.rig.monkeypatch, "videos", videos)
         if "view_error" in needs:
             w.engine.view_error = True

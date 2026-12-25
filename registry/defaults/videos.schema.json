@@ -66,7 +66,7 @@
         "minLength": 1
       },
       "additionalProperties": {
-        "description": "One video workflow: the graph file and the limits it was built for. Replaced whole by an owner edit.",
+        "description": "The limits an owner sets for a workflow: each one named here wins over the workflow's own, and the rest stays. The workflow itself is its manifest and its graph.",
         "x-azizam-entry": "atomic",
         "type": "object",
         "additionalProperties": false,
@@ -87,6 +87,14 @@
             "description": "Names a chain builder: the workflow joins segments of a longer video.",
             "type": "string",
             "minLength": 1
+          },
+          "node_roles": {
+            "description": "Not read any more. The workflow's manifest binds each input to its nodes; a row that still says it keeps its limits.",
+            "type": "object"
+          },
+          "subject_select": {
+            "description": "Not read any more. `graph_roles.subject` in the workflow's manifest names the nodes that pick a person.",
+            "type": "boolean"
           },
           "i2v_workflow": {
             "description": "Workflow that runs when the request has an input image.",

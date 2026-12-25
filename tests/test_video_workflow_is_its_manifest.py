@@ -20,6 +20,7 @@ from tests.media_test_bytes import png_bytes
 from tests.registry_test_helpers import deployment_config, seed_registry_from_backends
 from tests.support import video_main_oracle as main_video
 from tests.support.access import access_context, authenticated, everything, identity, plan_for
+from tests.support.config_snapshot import publish_section
 from tests.test_frontend_mount_reload import live  # noqa: F401 - the fixture ``client`` asks for
 from tests.test_frontend_shapes import json_request
 from tests.test_s7_parity_video_create import await_status, submit_job, submitted, terminal_job, world  # noqa: F401
@@ -91,8 +92,9 @@ def test_the_manifest_gives_the_engine_what_the_old_row_gave_it(world, model, ca
 # ------------------------------------------------------------------------------------------- a new family, as data only
 
 
-def _family() -> list[dict]:
-    """Three new workflows as an owner writes them: a text one, the one it uses for a picture, and the one for long clips."""
+def _family(chain=None) -> list[dict]:
+    """Three new workflows as an owner writes them: a text one, the one it uses for a picture, and the one for long clips.
+    ``chain`` replaces what the last one says about joining segments."""
     contracts = []
     for role, source in (("text", "ltx-2.5-t2v"), ("picture", "ltx-2.5-i2v"), ("long", "ltx-2.5-long")):
         contract = yaml.safe_load((ROOT / f"manifests/workflows/video-{source}.yml").read_text(encoding="utf-8"))
@@ -101,7 +103,7 @@ def _family() -> list[dict]:
         contract.update(id=f"video.generate.paper-kite-{role}", display_name=f"Paper Kite {role}")
         contract["video"]["size"] = {"default": "640x384", "max": "768x448", "multiple": 64}
         if role == "long":
-            contract["video"]["chain"]["segment_seconds"] = 5
+            contract["video"]["chain"] = chain or {**contract["video"]["chain"], "segment_seconds": 5}
         else:
             contract["video"]["length"] = {"min_seconds": 1, "max_seconds": 6}
             contract["video"]["variants"] = {"long": "video.generate.paper-kite-long"}
@@ -118,10 +120,10 @@ def _run_control(live, client, workflow_id, action, body):  # noqa: F811
 
 
 @pytest.fixture
-def saved_family(live, client):  # noqa: F811
+def saved_family(live, client, request):  # noqa: F811
     seed_registry_from_backends(live, deployment_config())      # a gateway with the suite's engines, and no workflow of its own
     proxy.reload_runtime_config()
-    for contract in reversed(_family()):            # a variant is saved before the workflow that names it
+    for contract in reversed(_family(getattr(request, "param", None))):     # a variant is saved before the workflow that names it
         saved = client.post("/admin/api/workflows", json={"contract": contract, "facts": FACTS})
         assert saved.status_code == 201, saved.text
         _run_control(live, client, contract["id"], "publish", {"published": True})
@@ -173,6 +175,99 @@ def test_a_new_family_publishes_its_limits_and_its_long_variant(family, client):
     limits = catalog["video.generate.paper-kite-text"]["limits"]
     assert (limits["max_seconds"], limits["max_size"], limits["chain_workflow"]) == (6, "768x448", "paper-kite-long")
     assert (limits["segment_seconds"], limits["max_total_seconds"]) == (5, proxy._video_max_total_seconds())
+
+
+# ------------------------------------------------------------------------------------------------- the limits of its owner
+
+
+def _limit(world, **rows):  # noqa: F811
+    """The rows an owner wrote in the video settings, by the name of a workflow."""
+    publish_section(world.rig.monkeypatch, "videos", {
+        **proxy.config["videos"], "workflows": {name: {"file": "paper-kite.json", **row} for name, row in rows.items()}})
+
+
+async def _graph(world, route, **asked) -> dict:  # noqa: F811
+    """The graph that reached the engine for one request."""
+    before = len(world.engine.prompts)
+    assert (await _outcome(world, route, "paper-kite-text", **asked))[0] in (200, "succeeded")
+    return list(world.engine.prompts.values())[before]["prompt"]
+
+
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize("row,asked,size,frames", [
+    ({"max_seconds": 3}, {"seconds": 3}, [640, 384], 73),
+    ({"max_seconds": 3}, {"seconds": 5}, [640, 384], None),             # beyond it now, so the long variant runs
+    ({"max_seconds": 3}, {"seconds": None}, [640, 384], 73),
+    ({"default_seconds": 2}, {"seconds": None}, [640, 384], 49),
+    ({"max_size": "512x320"}, {"size": "4000x4000"}, [512, 320], 121),
+    ({"default_size": "512x320"}, {}, [512, 320], 121),
+    ({"max_seconds": 10}, {"seconds": 10}, [640, 384], 241),            # more than the manifest's 6
+    ({"max_seconds": 900}, {"seconds": 12}, [640, 384], None),          # more than the length input takes
+    ({"max_size": "9000x9000"}, {"size": "9000x9000"}, [1280, 704], 121),
+], ids=["shorter", "shorter-long", "shorter-default", "default-seconds", "smaller", "default-size", "longer", "beyond", "beyond-size"])
+def test_the_limit_an_owner_sets_wins_on_both_routes(family, route, row, asked, size, frames):
+    asked = {key: value for key, value in {"seconds": 5, **asked}.items() if value is not None}
+
+    async def drive():
+        _limit(family, **{"paper-kite-text": row})
+        graph = await _graph(family, route, **asked)
+        if frames is None:
+            assert [graph["s0_vlat"]["inputs"][side] for side in ("width", "height")] == size
+        else:
+            assert [graph[node]["inputs"]["value"] for node in ("20", "21", "22")] == [*size, frames]
+
+    asyncio.run(drive())
+
+
+@pytest.mark.parametrize("name", ["paper-kite-text", "video-paper-kite-text", "video.generate.paper-kite-text"])
+def test_the_limits_an_owner_sets_are_the_published_ones(family, client, name):  # noqa: F811
+    from gateway.workflow_openapi import ROOT_EXTENSION
+
+    _limit(family, **{name: {"max_seconds": 900, "max_size": "512x320", "node_roles": {"prompt_node": "9"}}})
+    limits, = (row["limits"] for row in client.get("/openapi.json").json()[ROOT_EXTENSION] if row["id"] == "video.generate.paper-kite-text")
+    assert (limits["max_size"], limits["chain_workflow"]) == ("512x320", "paper-kite-long")
+    assert limits["max_seconds"] == 10.04                               # 241 frames, the most the length input takes, at 24 a second
+
+
+def test_settings_say_which_part_of_a_row_does_not_count():
+    from gateway import config_layers, config_rules
+
+    section = config_rules.config_home().sections["videos"]
+    contract, = (contract for contract in _family() if contract["id"].endswith("text"))
+    rows = {"paper-kite-text": {"file": "a.json", "max_seconds": 900, "size_multiple": 8, "max_size": "512x320"},
+            "paper-ghost": {"file": "a.json", "max_seconds": 4}}
+    stored = [config_layers.Override(f"/workflows/{name}", config_layers.OP_SET, row) for name, row in rows.items()]
+    built = config_layers.build_section(section, stored, {"registry": {"workflows": {contract["id"]: {"manifest": contract}}}})
+    assert built.rejected == () and set(built.effective["workflows"]) == set(rows)
+    told = {(problem.code, problem.pointer): problem.message for problem in built.problems}
+    assert {problem.severity for problem in built.problems} == {config_layers.DANGLING}
+    assert len(built.problems) == 3 and set(told) == {("workflow_decides", "/workflows/paper-kite-text"),
+                                                      ("workflow_gone", "/workflows/paper-ghost")}
+    assert "max_seconds is 900 here, but 10.04 counts" in built.problems[0].message
+    assert "size_multiple is 8 here, but 64 counts" in built.problems[1].message
+    assert "under Workflows" in told["workflow_gone", "/workflows/paper-ghost"]
+
+
+@pytest.mark.parametrize("route", ROUTES)
+def test_a_row_that_belongs_to_no_workflow_runs_nothing(family, route):
+    _limit(family, **{"paper-ghost": {"max_seconds": 4}})
+    assert asyncio.run(_outcome(family, route, "paper-ghost", seconds=3)) == (404, "model_not_found", False)
+
+
+@pytest.mark.parametrize("saved_family", [True], indirect=True)
+@pytest.mark.parametrize("route", ROUTES)
+def test_a_long_workflow_saved_in_the_older_form_loads_and_runs_once_its_row_names_a_template(family, route):
+    """``chain: true`` names no template. It spoils nothing: the short clips run, and a long one says it cannot."""
+    template = yaml.safe_load((ROOT / "manifests/workflows/video-ltx-2.5-long.yml").read_text(encoding="utf-8"))["video"]["chain"]["template"]
+
+    async def drive():
+        assert (await _graph(family, route, seconds=5))["22"]["inputs"]["value"] == 121
+        for model in ("paper-kite-text", "paper-kite-long"):
+            assert await _outcome(family, route, model, seconds=12) == (400, "long_video_not_supported", False), model
+        _limit(family, **{"paper-kite-long": {"builder": template}})
+        assert "s0_vlat" in await _graph(family, route, seconds=12)
+
+    asyncio.run(drive())
 
 
 # --------------------------------------------------------------------------------------------------- who may run it

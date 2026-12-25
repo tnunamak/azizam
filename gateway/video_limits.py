@@ -84,7 +84,7 @@ def workflow_video_limits(
     """The limits of every video workflow, by its public name and by its registry id."""
     records = list(records)
     cfg = videos_cfg or {}
-    published = video_limits({**cfg, "workflows": {**video_grid.workflow_rows(records), **(cfg.get("workflows") or {})}})
+    published = video_limits({**cfg, "workflows": video_grid.workflow_table(records, {"videos": cfg})})
     for record in records:
         limits = published.get(record.id) or published.get(compatibility_name(record.contract))
         if limits and video_grid.video_facts(record) is not None:

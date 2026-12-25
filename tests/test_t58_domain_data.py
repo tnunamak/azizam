@@ -148,7 +148,7 @@ def test_recommendation_copy_reaches_both_video_routes(tmp_path, monkeypatch):
     async def exercise(world):
         videos = main_video.owner_videos()
         for entry in videos["workflows"].values():
-            entry.pop("chain_workflow", None)
+            entry["chain_workflow"] = "not-installed"      # a row that leaves it out keeps the manifest's
         publish_section(world.rig.monkeypatch, "videos", videos)
         response = await world.call("POST", "/v1/videos", json_body={
             "model": MODEL, "prompt": "waves", "shots": [{"prompt": "waves", "seconds": 5}]})

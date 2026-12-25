@@ -1207,16 +1207,20 @@ if __name__ == "__main__":
 
 
 @pytest.mark.parametrize("key, value", [("node_roles", {"prompt_node": "9"}), ("subject_select", True)])
-def test_an_owner_row_that_names_graph_nodes_is_refused_and_told_where_they_belong(key, value):
+def test_an_owner_row_that_names_graph_nodes_keeps_its_limits_and_is_told_where_the_nodes_belong(key, value):
     from gateway import config_layers, config_rules
 
-    home = config_rules.config_home()
+    section = config_rules.config_home().sections["videos"]
     row = {"file": "owner-clip.json", "max_seconds": 4}
-    assert config_layers.validate_section(home.sections["videos"], {"workflows": {"owner-clip": row}}) == []
-    problems = config_layers.validate_section(home.sections["videos"], {"workflows": {"owner-clip": {**row, key: value}}})
-    told = [problem for problem in problems if problem.code == "belongs_in_manifest"]
-    assert [problem.pointer for problem in told] == ["/workflows/owner-clip"]
-    assert key in told[0].message and "manifest" in told[0].message
+    assert config_layers.validate_section(section, {"workflows": {"owner-clip": row}}) == []
+    stored = [config_layers.Override("/workflows/owner-clip", config_layers.OP_SET, {**row, key: value}),
+              config_layers.Override("/max_total_seconds", config_layers.OP_SET, 12)]
+    built = config_layers.build_section(section, stored, {})
+    assert built.rejected == () and built.effective["workflows"]["owner-clip"]["max_seconds"] == 4
+    assert built.effective["max_total_seconds"] == 12
+    told, = built.problems
+    assert (told.code, told.severity, told.pointer) == ("belongs_in_manifest", config_layers.DANGLING, "/workflows/owner-clip")
+    assert key in told.message and "manifest" in told.message
 
 
 def test_no_video_graph_file_carries_its_own_node_roles():
