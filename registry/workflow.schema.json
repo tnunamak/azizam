@@ -689,42 +689,24 @@
           "$ref": "#/$defs/annotations"
         },
         "peak_db": {
-          "description": "Peak level, in dB, the gateway brings a graph engine's audio file to before it is delivered. For a model that plays quietly.",
+          "description": "Peak level, in dB, the gateway brings each file of this output to before it is delivered. For a model that plays quietly. A file without a level to change is delivered as it is.",
           "type": "number",
           "minimum": -60,
           "maximum": 0
         }
       },
-      "allOf": [
-        {
-          "if": {
-            "required": [
-              "schema"
-            ]
-          },
-          "then": {
-            "properties": {
-              "media_type": {
-                "const": "application/json"
-              }
-            }
-          }
-        },
-        {
-          "if": {
-            "required": [
-              "peak_db"
-            ]
-          },
-          "then": {
-            "properties": {
-              "media_type": {
-                "pattern": "^audio/"
-              }
-            }
+      "if": {
+        "required": [
+          "schema"
+        ]
+      },
+      "then": {
+        "properties": {
+          "media_type": {
+            "const": "application/json"
           }
         }
-      ]
+      }
     }
   }
 }

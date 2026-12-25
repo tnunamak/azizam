@@ -498,28 +498,28 @@
         "full": {
           "example_request": {
             "body": {
-              "duration": 180,
+              "duration": 120,
               "lyrics": "value",
               "model": "yue2-song",
               "seed": 0,
               "tags": "value"
             },
             "content_type": "application/json",
-            "curl": "curl 'https://gateway.example.test/v1/audio/generate' \\\n  -H 'Authorization: Bearer '$AZIZAM_API_KEY \\\n  -H 'Content-Type: application/json' \\\n  -d '{\"model\":\"yue2-song\",\"tags\":\"value\",\"lyrics\":\"value\",\"duration\":180,\"seed\":0}' \\\n  --output workflow-output.bin",
+            "curl": "curl 'https://gateway.example.test/v1/audio/generate' \\\n  -H 'Authorization: Bearer '$AZIZAM_API_KEY \\\n  -H 'Content-Type: application/json' \\\n  -d '{\"model\":\"yue2-song\",\"tags\":\"value\",\"lyrics\":\"value\",\"duration\":120,\"seed\":0}' \\\n  --output workflow-output.bin",
             "files": {},
             "form": {},
-            "javascript": "import { writeFile } from 'node:fs/promises';\nconst response = await fetch(\"https://gateway.example.test/v1/audio/generate\", {\n  method: \"POST\",\n  headers: { authorization: `Bearer ${process.env.AZIZAM_API_KEY}`, 'content-type': 'application/json' },\n  body: JSON.stringify({\n  \"model\": \"yue2-song\",\n  \"tags\": \"value\",\n  \"lyrics\": \"value\",\n  \"duration\": 180,\n  \"seed\": 0\n}),\n});\nif (!response.ok) throw new Error(await response.text());\nawait writeFile('workflow-output.bin', Buffer.from(await response.arrayBuffer()));",
+            "javascript": "import { writeFile } from 'node:fs/promises';\nconst response = await fetch(\"https://gateway.example.test/v1/audio/generate\", {\n  method: \"POST\",\n  headers: { authorization: `Bearer ${process.env.AZIZAM_API_KEY}`, 'content-type': 'application/json' },\n  body: JSON.stringify({\n  \"model\": \"yue2-song\",\n  \"tags\": \"value\",\n  \"lyrics\": \"value\",\n  \"duration\": 120,\n  \"seed\": 0\n}),\n});\nif (!response.ok) throw new Error(await response.text());\nawait writeFile('workflow-output.bin', Buffer.from(await response.arrayBuffer()));",
             "method": "POST",
             "path": "/v1/audio/generate",
-            "python": "import os\nimport requests\n\nresponse = requests.request('POST', 'https://gateway.example.test/v1/audio/generate',\n    headers={'Authorization': f\"Bearer {os.environ.get('AZIZAM_API_KEY') or ''}\"},\n    json={'model': 'yue2-song', 'tags': 'value', 'lyrics': 'value', 'duration': 180, 'seed': 0}, timeout=300)\nresponse.raise_for_status()\nopen('workflow-output.bin', 'wb').write(response.content)\n"
+            "python": "import os\nimport requests\n\nresponse = requests.request('POST', 'https://gateway.example.test/v1/audio/generate',\n    headers={'Authorization': f\"Bearer {os.environ.get('AZIZAM_API_KEY') or ''}\"},\n    json={'model': 'yue2-song', 'tags': 'value', 'lyrics': 'value', 'duration': 120, 'seed': 0}, timeout=300)\nresponse.raise_for_status()\nopen('workflow-output.bin', 'wb').write(response.content)\n"
           },
           "examples": {
-            "curl": "curl 'https://gateway.example.test/v1/audio/generate' \\\n  -H 'Authorization: Bearer '$AZIZAM_API_KEY \\\n  -H 'Content-Type: application/json' \\\n  -d '{\"model\":\"yue2-song\",\"tags\":\"value\",\"lyrics\":\"value\",\"duration\":180,\"seed\":0}' \\\n  --output workflow-output.bin",
-            "javascript": "import { writeFile } from 'node:fs/promises';\nconst response = await fetch(\"https://gateway.example.test/v1/audio/generate\", {\n  method: \"POST\",\n  headers: { authorization: `Bearer ${process.env.AZIZAM_API_KEY}`, 'content-type': 'application/json' },\n  body: JSON.stringify({\n  \"model\": \"yue2-song\",\n  \"tags\": \"value\",\n  \"lyrics\": \"value\",\n  \"duration\": 180,\n  \"seed\": 0\n}),\n});\nif (!response.ok) throw new Error(await response.text());\nawait writeFile('workflow-output.bin', Buffer.from(await response.arrayBuffer()));",
-            "python": "import os\nimport requests\n\nresponse = requests.request('POST', 'https://gateway.example.test/v1/audio/generate',\n    headers={'Authorization': f\"Bearer {os.environ.get('AZIZAM_API_KEY') or ''}\"},\n    json={'model': 'yue2-song', 'tags': 'value', 'lyrics': 'value', 'duration': 180, 'seed': 0}, timeout=300)\nresponse.raise_for_status()\nopen('workflow-output.bin', 'wb').write(response.content)\n"
+            "curl": "curl 'https://gateway.example.test/v1/audio/generate' \\\n  -H 'Authorization: Bearer '$AZIZAM_API_KEY \\\n  -H 'Content-Type: application/json' \\\n  -d '{\"model\":\"yue2-song\",\"tags\":\"value\",\"lyrics\":\"value\",\"duration\":120,\"seed\":0}' \\\n  --output workflow-output.bin",
+            "javascript": "import { writeFile } from 'node:fs/promises';\nconst response = await fetch(\"https://gateway.example.test/v1/audio/generate\", {\n  method: \"POST\",\n  headers: { authorization: `Bearer ${process.env.AZIZAM_API_KEY}`, 'content-type': 'application/json' },\n  body: JSON.stringify({\n  \"model\": \"yue2-song\",\n  \"tags\": \"value\",\n  \"lyrics\": \"value\",\n  \"duration\": 120,\n  \"seed\": 0\n}),\n});\nif (!response.ok) throw new Error(await response.text());\nawait writeFile('workflow-output.bin', Buffer.from(await response.arrayBuffer()));",
+            "python": "import os\nimport requests\n\nresponse = requests.request('POST', 'https://gateway.example.test/v1/audio/generate',\n    headers={'Authorization': f\"Bearer {os.environ.get('AZIZAM_API_KEY') or ''}\"},\n    json={'model': 'yue2-song', 'tags': 'value', 'lyrics': 'value', 'duration': 120, 'seed': 0}, timeout=300)\nresponse.raise_for_status()\nopen('workflow-output.bin', 'wb').write(response.content)\n"
           }
         },
-        "sha256": "1ae7aafa5648a647c953345b1817ba167c2f15196e001cad14dc99b0f9987a0e"
+        "sha256": "b21899488dd12b00c396359268901c6a1b64796e668c4ff5ed93963281fce23e"
       },
       "row": {
         "bytes": 9192,
@@ -590,25 +590,25 @@
           },
           "example_request": {
             "body": {
-              "duration": 180,
+              "duration": 120,
               "lyrics": "value",
               "model": "yue2-song",
               "seed": 0,
               "tags": "value"
             },
             "content_type": "application/json",
-            "curl": "curl 'https://gateway.example.test/v1/audio/generate' \\\n  -H 'Authorization: Bearer '$AZIZAM_API_KEY \\\n  -H 'Content-Type: application/json' \\\n  -d '{\"model\":\"yue2-song\",\"tags\":\"value\",\"lyrics\":\"value\",\"duration\":180,\"seed\":0}' \\\n  --output workflow-output.bin",
+            "curl": "curl 'https://gateway.example.test/v1/audio/generate' \\\n  -H 'Authorization: Bearer '$AZIZAM_API_KEY \\\n  -H 'Content-Type: application/json' \\\n  -d '{\"model\":\"yue2-song\",\"tags\":\"value\",\"lyrics\":\"value\",\"duration\":120,\"seed\":0}' \\\n  --output workflow-output.bin",
             "files": {},
             "form": {},
-            "javascript": "import { writeFile } from 'node:fs/promises';\nconst response = await fetch(\"https://gateway.example.test/v1/audio/generate\", {\n  method: \"POST\",\n  headers: { authorization: `Bearer ${process.env.AZIZAM_API_KEY}`, 'content-type': 'application/json' },\n  body: JSON.stringify({\n  \"model\": \"yue2-song\",\n  \"tags\": \"value\",\n  \"lyrics\": \"value\",\n  \"duration\": 180,\n  \"seed\": 0\n}),\n});\nif (!response.ok) throw new Error(await response.text());\nawait writeFile('workflow-output.bin', Buffer.from(await response.arrayBuffer()));",
+            "javascript": "import { writeFile } from 'node:fs/promises';\nconst response = await fetch(\"https://gateway.example.test/v1/audio/generate\", {\n  method: \"POST\",\n  headers: { authorization: `Bearer ${process.env.AZIZAM_API_KEY}`, 'content-type': 'application/json' },\n  body: JSON.stringify({\n  \"model\": \"yue2-song\",\n  \"tags\": \"value\",\n  \"lyrics\": \"value\",\n  \"duration\": 120,\n  \"seed\": 0\n}),\n});\nif (!response.ok) throw new Error(await response.text());\nawait writeFile('workflow-output.bin', Buffer.from(await response.arrayBuffer()));",
             "method": "POST",
             "path": "/v1/audio/generate",
-            "python": "import os\nimport requests\n\nresponse = requests.request('POST', 'https://gateway.example.test/v1/audio/generate',\n    headers={'Authorization': f\"Bearer {os.environ.get('AZIZAM_API_KEY') or ''}\"},\n    json={'model': 'yue2-song', 'tags': 'value', 'lyrics': 'value', 'duration': 180, 'seed': 0}, timeout=300)\nresponse.raise_for_status()\nopen('workflow-output.bin', 'wb').write(response.content)\n"
+            "python": "import os\nimport requests\n\nresponse = requests.request('POST', 'https://gateway.example.test/v1/audio/generate',\n    headers={'Authorization': f\"Bearer {os.environ.get('AZIZAM_API_KEY') or ''}\"},\n    json={'model': 'yue2-song', 'tags': 'value', 'lyrics': 'value', 'duration': 120, 'seed': 0}, timeout=300)\nresponse.raise_for_status()\nopen('workflow-output.bin', 'wb').write(response.content)\n"
           },
           "examples": {
-            "curl": "curl 'https://gateway.example.test/v1/audio/generate' \\\n  -H 'Authorization: Bearer '$AZIZAM_API_KEY \\\n  -H 'Content-Type: application/json' \\\n  -d '{\"model\":\"yue2-song\",\"tags\":\"value\",\"lyrics\":\"value\",\"duration\":180,\"seed\":0}' \\\n  --output workflow-output.bin",
-            "javascript": "import { writeFile } from 'node:fs/promises';\nconst response = await fetch(\"https://gateway.example.test/v1/audio/generate\", {\n  method: \"POST\",\n  headers: { authorization: `Bearer ${process.env.AZIZAM_API_KEY}`, 'content-type': 'application/json' },\n  body: JSON.stringify({\n  \"model\": \"yue2-song\",\n  \"tags\": \"value\",\n  \"lyrics\": \"value\",\n  \"duration\": 180,\n  \"seed\": 0\n}),\n});\nif (!response.ok) throw new Error(await response.text());\nawait writeFile('workflow-output.bin', Buffer.from(await response.arrayBuffer()));",
-            "python": "import os\nimport requests\n\nresponse = requests.request('POST', 'https://gateway.example.test/v1/audio/generate',\n    headers={'Authorization': f\"Bearer {os.environ.get('AZIZAM_API_KEY') or ''}\"},\n    json={'model': 'yue2-song', 'tags': 'value', 'lyrics': 'value', 'duration': 180, 'seed': 0}, timeout=300)\nresponse.raise_for_status()\nopen('workflow-output.bin', 'wb').write(response.content)\n"
+            "curl": "curl 'https://gateway.example.test/v1/audio/generate' \\\n  -H 'Authorization: Bearer '$AZIZAM_API_KEY \\\n  -H 'Content-Type: application/json' \\\n  -d '{\"model\":\"yue2-song\",\"tags\":\"value\",\"lyrics\":\"value\",\"duration\":120,\"seed\":0}' \\\n  --output workflow-output.bin",
+            "javascript": "import { writeFile } from 'node:fs/promises';\nconst response = await fetch(\"https://gateway.example.test/v1/audio/generate\", {\n  method: \"POST\",\n  headers: { authorization: `Bearer ${process.env.AZIZAM_API_KEY}`, 'content-type': 'application/json' },\n  body: JSON.stringify({\n  \"model\": \"yue2-song\",\n  \"tags\": \"value\",\n  \"lyrics\": \"value\",\n  \"duration\": 120,\n  \"seed\": 0\n}),\n});\nif (!response.ok) throw new Error(await response.text());\nawait writeFile('workflow-output.bin', Buffer.from(await response.arrayBuffer()));",
+            "python": "import os\nimport requests\n\nresponse = requests.request('POST', 'https://gateway.example.test/v1/audio/generate',\n    headers={'Authorization': f\"Bearer {os.environ.get('AZIZAM_API_KEY') or ''}\"},\n    json={'model': 'yue2-song', 'tags': 'value', 'lyrics': 'value', 'duration': 120, 'seed': 0}, timeout=300)\nresponse.raise_for_status()\nopen('workflow-output.bin', 'wb').write(response.content)\n"
           },
           "id": "audio.generate.yue2-song",
           "inputs": [
@@ -778,7 +778,7 @@
           "try_url": "/try/?workflow=audio.generate.yue2-song",
           "typical_seconds": 30
         },
-        "sha256": "b27d8aaa1d061ce369e17d6a9cfb852d3dcd7c8aed125cfb3ab72d13d74daca5"
+        "sha256": "fa20fa8cfa020f98dbba028ac1b3d1da71627de2eca35576742539a37e9ab354"
       }
     },
     "image.edit.qwen-image-2.1-edit": {
