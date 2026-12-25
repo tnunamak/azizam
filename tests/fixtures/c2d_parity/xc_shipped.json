@@ -1619,7 +1619,7 @@
           },
           "5": {
             "inputs": {
-              "max_duration": 180
+              "max_duration": 120
             }
           }
         }
@@ -1628,7 +1628,7 @@
       "unknown_top_level": {},
       "validation": {
         "accepted": {
-          "duration": 180,
+          "duration": 120,
           "lyrics": "sample",
           "tags": "sample"
         },

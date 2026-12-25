@@ -2722,7 +2722,7 @@
         "extension_ref": "#/components/schemas/WorkflowInputs_audio_generate_yue2_song",
         "run_path": null
       },
-      "sha256": "405c2c4cb765139589c673d6ee14ce7e0faf9eaa3ba27dde2e120a52fa76f063"
+      "sha256": "9270b88e2a6296999e04c8e435ae78e49e18c8e851feb183e2f80e732dcdb8a2"
     },
     "image.edit.qwen-image-2.1-edit": {
       "bytes": 7722,
