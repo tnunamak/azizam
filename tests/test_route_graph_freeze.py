@@ -249,7 +249,8 @@ def test_the_openapi_document_is_unchanged(monkeypatch) -> None:
         # Re-captured 2026-12-25: the help of GET /admin/api/audit says that commas separate several action prefixes; nothing
         # else moved. Before, 468d80ec274539bfeb32cfb927eadcfbc999298b76f71a504adf8ec6aadf79c4.
             # Re-captured 2026-12-25: the width and height of LTX 2.5's two one-clip workflows have defaults (960 and 512), and
-            # the height goes up to 1280; nothing else moved. Before, a6b3a46ec9f848ef2011628ac359e72ff73c6cdbb5fee6aff62dc28598f46205.
+            # the height goes up to 1280, and their limits say may_turn; nothing else moved.
+            # Before, a6b3a46ec9f848ef2011628ac359e72ff73c6cdbb5fee6aff62dc28598f46205.
         assert route_graph.openapi_digest(proxy.app) == "def8c1a22e8c547d3909cd9269a7224df8ba7f36db52ec24452a6233c9f75a21"
     # Re-captured 2026-12-11: the frozen digest moved from a8de91f3... to 1c0ca46d... in commit 37c671b1f, which changed the
     # Ideogram 4.6 width and height help text that this document publishes. The reduced-set assertion above is unchanged.
