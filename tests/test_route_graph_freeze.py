@@ -253,7 +253,9 @@ def test_the_openapi_document_is_unchanged(monkeypatch) -> None:
             # Re-captured 2026-12-25: the width and height of LTX 2.5's two one-clip workflows have defaults (960 and 512), and
             # the height goes up to 1280, and their limits say may_turn; nothing else moved.
             # Before, a6b3a46ec9f848ef2011628ac359e72ff73c6cdbb5fee6aff62dc28598f46205.
-        assert route_graph.openapi_digest(proxy.app) == "def8c1a22e8c547d3909cd9269a7224df8ba7f36db52ec24452a6233c9f75a21"
+            # Re-captured 2026-12-25: POST /me/api/jobs/dismiss is new, and nothing else moved. Before,
+            # def8c1a22e8c547d3909cd9269a7224df8ba7f36db52ec24452a6233c9f75a21.
+        assert route_graph.openapi_digest(proxy.app) == "357929a6d62f9cb38e580ec51bcfba0b84d4d9673b7c5aacb643551a2091156e"
     # Re-captured 2026-12-11: the frozen digest moved from a8de91f3... to 1c0ca46d... in commit 37c671b1f, which changed the
     # Ideogram 4.6 width and height help text that this document publishes. The reduced-set assertion above is unchanged.
     # Re-captured 2026-12-11: the frozen digest moved from 1c0ca46d... to 73202a89... in commit 491cbcb82, which makes the
@@ -275,5 +277,6 @@ def test_the_openapi_document_is_unchanged(monkeypatch) -> None:
     # elapsed and typical seconds, and the 409 of its content names the two final codes; nothing else moved.
     # Re-captured 2026-12-25: 1738fcee... to 28c17904... for the same sentence in the help of GET /admin/api/audit.
     # Re-captured 2026-12-25: 28c17904... to 6ff735a3... for the same LTX 2.5 size changes; nothing else moved.
+    # Re-captured 2026-12-25: 6ff735a3... to b9b4ffce... for POST /me/api/jobs/dismiss.
     proxy.app.openapi_schema = None
     assert route_graph.openapi_digest(proxy.app) == _frozen()["openapi_sha256"]
