@@ -275,21 +275,17 @@ def _delete_person_rows(person_id: str, cutoff: int | None, path: Path) -> int:
         return cur.rowcount
 
 
-def walk_chain(
-    response_id: str,
-    *,
-    max_depth: int = 100,
-    path: Path = DB_PATH,
-) -> list[dict]:
+def walk_chain(response_id: str, *, path: Path = DB_PATH) -> list[dict]:
     """Walk previous_response_id pointers oldest-first.
 
-    Returns list of stored rows ordered from earliest ancestor to the
-    given id (inclusive). Stops at max_depth or when a pointer dangles.
+    Returns every stored row from the earliest ancestor to the given id
+    (inclusive). Stops when a pointer dangles: the oldest row then still names
+    a previous response, which tells the caller that the chain is not whole.
     """
     chain: list[dict] = []
     cur_id: Optional[str] = response_id
     seen: set[str] = set()
-    while cur_id and cur_id not in seen and len(chain) < max_depth:
+    while cur_id and cur_id not in seen:
         seen.add(cur_id)
         row = get(cur_id, path=path)
         if row is None:

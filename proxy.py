@@ -33963,12 +33963,12 @@ async def _build_prior_messages(previous_response_id: Optional[str], auth_contex
     """Walk the stored chain for previous_response_id and rebuild messages.
 
     A chain the caller cannot see (unknown, expired, deleted, or created by
-    another key) is an error. Continuing without the context would answer a
-    different question than the caller asked."""
+    another key), also only its oldest part, is an error. Continuing without
+    the context would answer a different question than the caller asked."""
     if not previous_response_id:
         return []
-    chain = responses_store.walk_chain(previous_response_id)
-    if not chain or not all(_responses_row_visible(row, auth_context) for row in chain):
+    chain = await asyncio.to_thread(responses_store.walk_chain, previous_response_id)
+    if not chain or chain[0].get("previous_response_id") or not all(_responses_row_visible(row, auth_context) for row in chain):
         raise _PreviousResponseNotFound(previous_response_id)
     return responses_translator.stored_chain_to_messages(chain)
 
