@@ -8,6 +8,7 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Profiler, useState } from "react";
 import TryPage from "@/app/try/page";
@@ -203,8 +204,17 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
+/** A run that is accepted shows the card of the job, which needs the app's query client. */
+function renderTry() {
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <TryPage />
+    </QueryClientProvider>,
+  );
+}
+
 async function openWorkflow() {
-  render(<TryPage />);
+  renderTry();
   await waitFor(() =>
     expect(screen.getByRole("combobox", { name: "Model" })).toHaveTextContent(
       "LTX 2.5 Distilled I2V",
@@ -437,7 +447,7 @@ describe("a workflow catalog that failed to load", () => {
       url.includes("workflows") ? json({}, 500) : json(models),
     );
     const user = userEvent.setup();
-    render(<TryPage />);
+    renderTry();
     await user.click(screen.getByRole("tab", { name: "Workflow" }));
     expect(
       await screen.findByRole("button", { name: /^Try again/ }),
@@ -449,7 +459,7 @@ describe("a workflow catalog that failed to load", () => {
 it("keeps the Try key out of the normal view, under Key details", async () => {
   account.params = new URLSearchParams();
   const user = userEvent.setup();
-  render(<TryPage />);
+  renderTry();
   await waitFor(() =>
     expect(screen.getByRole("combobox", { name: "Model" })).toHaveTextContent("Chat model"),
   );
@@ -670,7 +680,7 @@ describe("readable Try model choices", () => {
       }
       return json(catalog);
     });
-    render(<TryPage />);
+    renderTry();
     await waitFor(() => expect(screen.getByRole("combobox", { name: "Model" })).toHaveTextContent("Example Model"));
     expect(screen.getByRole("combobox", { name: "Model" })).not.toHaveTextContent("/private/");
     expect(screen.getByRole("combobox", { name: "Model" })).not.toHaveTextContent(".gguf");

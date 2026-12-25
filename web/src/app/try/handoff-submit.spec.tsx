@@ -174,3 +174,27 @@ test("a matching transcribe hand-off still submits its named audio file exactly 
   expect(submitted).toHaveBeenCalledTimes(1);
   expect(screen.queryByText(/Could not attach/)).toBeNull();
 });
+
+test("a request sent again brings back every field and its picture", async () => {
+  mocks.params = new URLSearchParams("capability=workflow&workflow=wf-picture");
+  storeHomeHandoff({
+    capability: "workflow", model: null, prompt: "a red fox", values: { prompt: "a red fox", seconds: 5 },
+    files: [new File(["p"], "fox.png", { type: "image/png" })], file_inputs: ["image"],
+  });
+  render(<TryPage />);
+  await waitFor(() => expect(posts()).toHaveLength(1));
+  const body = posts()[0][1].body as FormData;
+  expect(body.get("prompt")).toBe("a red fox");
+  expect(body.get("seconds")).toBe("5");
+  expect((body.get("image") as File).name).toBe("fox.png");
+});
+
+test("a request to be changed first is filled in and not sent", async () => {
+  mocks.params = new URLSearchParams("capability=workflow&workflow=wf-other");
+  storeHomeHandoff({ capability: "workflow", model: null, prompt: "a red fox", values: { prompt: "a red fox" }, hold: true });
+  render(<TryPage />);
+  expect(await screen.findByDisplayValue("a red fox")).toBeVisible();
+  await act(async () => { await Promise.resolve(); });
+  expect(submitted).not.toHaveBeenCalled();
+  expect(posts()).toHaveLength(0);
+});

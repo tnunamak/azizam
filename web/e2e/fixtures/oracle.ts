@@ -402,6 +402,8 @@ export async function exerciseOracle(origin: string, manifest: Json, engineOrigi
     );
     record("GET /gateway/v1/media/jobs/{id}", finished);
     record("GET /gateway/v1/media/jobs/{id}/content", await client.call("GET", `/gateway/v1/media/jobs/${job.id}/content`));
+    // The same job, as the person who made it reads it on the website.
+    record("GET /me/api/jobs/{id}", await member.call("GET", `/me/api/jobs/${job.id}`));
 
     // --- The member's library and receipts.
     const library = (await member.call("GET", "/me/api/media?limit=5")).body.assets as Json[];

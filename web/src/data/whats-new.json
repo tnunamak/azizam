@@ -2,6 +2,11 @@
   "entries": [
     {
       "date": "2026-12-24",
+      "title": "See how your video or song is doing",
+      "detail": "What you make in Try now shows whether it is waiting its turn or being made, and appears by itself when it is ready. You can close the page: videos, songs and pictures keep going and come to your Library. When something can’t be made, Home and the Library tell you why until you dismiss it, and you can try again with the same words and photo. Open work in progress to see how long it has taken or to cancel it."
+    },
+    {
+      "date": "2026-12-24",
       "title": "Let an agent set up a new app, and nothing more",
       "detail": "The owner can now make a management key that only sets up new apps: choose Set up new apps under Management keys on the Account page. An agent with that key makes an app, its access plan and its key, without anyone clicking. It can’t see your Library, chats, people or settings, or change anything it didn’t make. Revoke the key at any time: the apps it made keep working."
     },

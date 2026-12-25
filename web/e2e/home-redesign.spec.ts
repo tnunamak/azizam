@@ -35,7 +35,7 @@ function watchApi(page: Page) {
 
 const primary = (page: Page) => page.locator("main [data-variant='default']");
 
-test("H1 H12 a member's cold load makes at most five Home requests, and typing waits for none of them", async ({ isolated }) => {
+test("H1 H12 a member's cold load makes at most six Home requests, and typing waits for none of them", async ({ isolated }) => {
   const member = await isolated.member();
   const { page } = member;
   const paths = watchApi(page);
@@ -54,9 +54,10 @@ test("H1 H12 a member's cold load makes at most five Home requests, and typing w
   await expect(page.getByRole("button", { name: /^(Make|Send)$/ })).toBeEnabled();
   await expect(box).toHaveValue("A lake at dawn");
   const counted = paths.filter((item) => item.startsWith("/me/api/") || item.startsWith("/gateway/v1/"));
-  // Four for Home itself, and the request history notice's own read of /me/api/retention (r103). The automatic avatar
-  // asks only while its picture is due (the session says so), so a load that is not due adds nothing.
-  expect(counted.length).toBeLessThanOrEqual(5);
+  // Four for Home itself, the request history notice's own read of /me/api/retention (r103), and /me/api/jobs for what
+  // did not finish before this visit: the shell's look at the jobs has only what is not finished or changed since. The
+  // automatic avatar asks only while its picture is due (the session says so), so a load that is not due adds nothing.
+  expect(counted.length).toBeLessThanOrEqual(6);
   expect(counted.filter((item) => item.startsWith("/me/api/home")).length).toBe(1);
   expect(counted.filter((item) => item.startsWith("/me/api/profile/avatar/default")).length).toBeLessThanOrEqual(1);
   expect(counted.filter((item) => item.startsWith("/gateway/v1/"))).toEqual([]);
@@ -122,7 +123,9 @@ test("H6 a make in progress is first in Recent, and a finished picture opens Lib
   await page.goto("/");
   const recent = page.getByRole("list", { name: "Recent work" });
   await expect(recent.getByRole("listitem").first()).toHaveAttribute("data-making", "true");
-  await expect(recent.getByText(/about \d+ s left/i)).toBeVisible();
+  // Its real start is not known here, so there is no countdown and no bar.
+  await expect(recent.getByText("Usually about 9 s")).toBeVisible();
+  await expect(recent.getByRole("progressbar")).toHaveCount(0);
   const finished = page.getByRole("link", { name: /Raised bed, late afternoon/ });
   await expect(finished).toHaveAttribute("href", /\/library\/?\?asset=asset-finished/);
 });

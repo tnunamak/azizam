@@ -6,7 +6,7 @@ afterEach(cleanup);
 
 describe("running creation tile", () => {
   it("keeps its words visible on a phone", () => {
-    render(<MakingTile kind="video" startedAt={Math.floor(Date.now() / 1000) - 60} />);
+    render(<MakingTile kind="video" askedAt={Math.floor(Date.now() / 1000) - 60} />);
     const words = screen.getByText("Making your video");
     expect(words.className).not.toContain("sr-only");
   });

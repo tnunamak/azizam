@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vitest";
-import { runImageJob, SUBMIT_ATTEMPTS, type ImageJobDeps } from "./image-job";
+import { GIVE_UP_AFTER_MS, LOST_AFTER_MS, runImageJob, SUBMIT_ATTEMPTS, type ImageJobDeps } from "./image-job";
 
 function deferred<T>() {
   let resolve!: (value: T | PromiseLike<T>) => void;
@@ -82,6 +82,32 @@ test("without a stop, submits, waits, polls and returns the content", async () =
   expect(deps.poll).toHaveBeenCalledWith("job");
   expect(deps.content).toHaveBeenCalledTimes(1);
   expect(deps.content).toHaveBeenCalledWith("job");
+});
+
+test("a gateway that still answers after ten minutes means slow, not lost", async () => {
+  const { deps } = fixture();
+  let clock = 0;
+  deps.now.mockImplementation(() => clock);
+  deps.wait.mockImplementation(async () => { clock += 60_000; });
+  deps.poll.mockResolvedValue({ status: "running" });
+  await expect(runImageJob(deps)).resolves.toEqual({ kind: "slow", jobId: "job" });
+  expect(clock).toBeGreaterThan(GIVE_UP_AFTER_MS);
+});
+
+test("no answer for a while means lost, also after ten minutes", async () => {
+  const { deps } = fixture();
+  let clock = 0;
+  deps.now.mockImplementation(() => clock);
+  deps.wait.mockImplementation(async () => { clock += GIVE_UP_AFTER_MS + LOST_AFTER_MS; });
+  deps.isNetworkFailure.mockReturnValue(true);
+  deps.poll.mockRejectedValue(new Error("offline"));
+  await expect(runImageJob(deps)).resolves.toEqual({ kind: "lost", jobId: "job" });
+});
+
+test("a failed job hands over its own text and its id", async () => {
+  const { deps } = fixture();
+  deps.poll.mockResolvedValueOnce({ status: "failed", error: "The size is not right." } as never);
+  await expect(runImageJob(deps)).resolves.toMatchObject({ kind: "failed", jobId: "job", message: "The size is not right." });
 });
 
 for (const network of [false, true]) {

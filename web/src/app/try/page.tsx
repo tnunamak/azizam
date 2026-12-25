@@ -83,7 +83,16 @@ import { periodWords, type RequestHistoryChoice } from "@/lib/request-history";
 import { taskNames } from "@/lib/terms";
 import { capabilityTryHelp, capabilityUiPresentation } from "@/lib/capability-words";
 import { modelDisplayName } from "@/lib/model-name";
-import { useUnsavedWork, type UnsavedKind } from "@/lib/unsaved-work";
+import { useKeptWork, useUnsavedWork, type UnsavedKind } from "@/lib/unsaved-work";
+import { JobCard } from "@/components/jobs/job-card";
+import { intentKind, jobView, madeNoun } from "@/components/jobs/job-view";
+import { jobRequest, type LongJob } from "@/components/jobs/job-notices";
+import { MUCH_LONGER, sentenceForPeople } from "@/lib/failure-words";
+import { JobFailedError, noAnswerYet, runFailure, StillMakingError } from "./run-failure";
+import { rememberSent } from "@/components/jobs/sent-work";
+import { personJobId } from "@/components/jobs/use-watched-job";
+import { acceptedJob } from "./accepted-job";
+import { keptRequest, sendKept } from "./kept-request";
 import { Button } from "@/components/ui/button";
 import { useCopied } from "@/components/ui/copy-button";
 import { MediaInput } from "@/components/media-input/media-input";
@@ -121,6 +130,8 @@ type TryError = {
   lost?: boolean;
   /** Offer the Library, where a finished creation appears. */
   library?: boolean;
+  /** The same request can work the next time: offer to send it again. */
+  again?: boolean;
   /** Where the request stopped, when the gateway said (P3). */
   layer?: string;
   receiptId?: string | null;
@@ -177,6 +188,8 @@ type WorkflowOption = {
   inputMapping?: WorkflowInputMapping;
   jobRoutes?: { poll?: { path?: string }; content?: { path?: string } };
   outputs?: Array<{ kind?: string; type?: string; media_type?: string }>;
+  /** How long it usually takes, as its description says. */
+  typicalSeconds?: number;
   engine_binding?: string;
   /** The data's place among rival workflows for one route (lower is first); absent when unranked. */
   selectionRank?: number;
@@ -226,6 +239,10 @@ type Result = {
   embedding?: unknown;
   media?: WorkflowMedia[];
   job?: WorkflowJob;
+  /** What the workflow behind `job` makes and how long that usually takes. */
+  making?: { workflowId?: string; noun: string; kind: string; typicalSeconds?: number };
+  /** The finished job's files were asked for; without any media, it returned none. */
+  jobLoaded?: boolean;
   technical?: string;
   probabilities?: Array<{ option: string; probability: number | null }>;
   /** The run asked the gateway not to keep its words, or memory was off. */
@@ -494,18 +511,10 @@ const IMAGE_JOB_PATH = "/gateway/v1/media/jobs/image-generations";
 function lostCopy(
   tab: TryTab,
 ): Pick<TryError, "heading" | "message" | "library"> {
-  if (tab === "image")
+  if (tab === "image" || tab === "speech" || tab === "workflow")
     return {
-      heading: "Your picture may still be finishing",
-      message:
-        "The connection dropped, but the gateway may still be making it. If it finishes, it will appear in your Library.",
-      library: true,
-    };
-  if (tab === "speech" || tab === "workflow")
-    return {
-      heading: `Your ${tab === "speech" ? "audio" : "result"} may still be finishing`,
-      message:
-        "The connection dropped, but the gateway may still be working. If it finishes, it will appear in your Library.",
+      heading: "The connection dropped",
+      message: "Look in your Library in a minute. If it isn’t there, try again.",
       library: true,
     };
   return {
@@ -575,6 +584,13 @@ async function recentCreation(
   } catch {
     return null;
   }
+}
+
+/** Why a picture's job failed. The person's own list of jobs has the sentence for people; the job may hold other text. */
+async function pictureFailure(jobId: string, message: string | undefined) {
+  const own = await jobRequest<{ job: LongJob }>(`/me/api/jobs/${encodeURIComponent(jobId)}`).catch(() => null);
+  const view = own?.job ? jobView(own.job) : null;
+  return new JobFailedError(view ? view.reason : sentenceForPeople(message), view?.sameCanWork ?? true);
 }
 
 /**
@@ -752,22 +768,6 @@ async function timedReceipt(
     clearTimeout(timer);
   }
 }
-
-/** A media job's state in plain words (PF-006); the raw status is technical. */
-function jobPhase(status: string) {
-  const value = status.toLowerCase();
-  if (["queued", "pending", "waiting", "submitted"].includes(value))
-    return "Waiting to start";
-  if (["running", "processing", "in_progress", "started"].includes(value))
-    return "Being made";
-  if (["succeeded", "completed"].includes(value)) return "Ready";
-  if (["failed", "cancelled", "canceled", "expired", "error"].includes(value))
-    return "Couldn’t finish";
-  return "The gateway sent a state Try doesn’t know";
-}
-
-const FINISHED_JOB = ["succeeded", "completed"];
-const ENDED_JOB = [...FINISHED_JOB, "failed", "cancelled", "canceled", "expired", "error"];
 
 function codeSnippets(request: RequestInfo) {
   const origin = typeof window === "undefined" ? "" : window.location.origin;
@@ -1041,6 +1041,7 @@ function groupWorkflows(payload: unknown): CatalogOption[] {
       inputs: Array.isArray(record.inputs)
         ? (record.inputs as WorkflowInput[])
         : [],
+      typicalSeconds: typeof record.typical_seconds === "number" ? record.typical_seconds : undefined,
       engine_binding: stringValue(record.engine_binding) ?? undefined,
       selectionRank: typeof record.selection_rank === "number" ? record.selection_rank : undefined,
       native_route:
@@ -1415,8 +1416,10 @@ export default function TryPage() {
   // Run was pressed with something missing: show each field's message.
   const [workflowChecked, setWorkflowChecked] = useState(false);
   const formRefs = useRef<Partial<Record<TryTab, HTMLFormElement | null>>>({});
-  const [checkingJob, setCheckingJob] = useState(false);
-  const [jobError, setJobError] = useState<string | null>(null);
+  // The finished work could not be loaded into the page. It is made, and in the Library.
+  const [jobNotLoaded, setJobNotLoaded] = useState(false);
+  // The gateway took the picture on: it goes on being made without this page.
+  const [pictureAccepted, setPictureAccepted] = useState(false);
   const [recordingError, setRecordingError] = useState<string | null>(null);
   const [recording, setRecording] = useState(false);
   const recorder = useRef<MediaRecorder | null>(null);
@@ -1485,8 +1488,9 @@ export default function TryPage() {
   useUnsavedWork({ kind: "try-draft", count: unsentTabs.length, active: unsentTabs.length > 0 });
   useUnsavedWork({
     kind: madeKind(running, selectedWorkflow?.capability),
-    active: running !== null,
+    active: running !== null && !pictureAccepted,
   });
+  useKeptWork(pictureAccepted ? "picture" : null);
   const owner = viewer.admin;
   // The Photo to 3D tab exists only while the catalog lists its workflow as runnable for this viewer. It runs the data's
   // first choice, or the workflow a link names when that one can run.
@@ -1622,10 +1626,11 @@ export default function TryPage() {
     if (panel && !hasRequiredHandoffFiles(panel.slots, panelFiles)) return;
     const form = formRefs.current[requestedTab];
     if (!form) return;
+    const { hold } = homeHandoff.current;
     homeHandoff.current = null;
     handoffWorkflowId.current = null;
     setHandoffPending(false);
-    form.requestSubmit();
+    if (!hold) form.requestSubmit();
   }, [handoffPending, activeTab, requestedTab, openedForm, catalogState, prompt, selectedWorkflow, workflowFiles, panelFiles]);
 
   useEffect(() => {
@@ -1723,7 +1728,8 @@ export default function TryPage() {
     );
     const example = JSON.stringify(inputs, null, 2);
     // Keep the example's other fields, but never replace the person's prompt with its sample words.
-    if (takesHandoff && handoff?.prompt) inputs.prompt = handoff.prompt;
+    if (takesHandoff && handoff?.values) Object.assign(inputs, handoff.values);
+    else if (takesHandoff && handoff?.prompt) inputs.prompt = handoff.prompt;
     setPrompt((current) => ({
       ...current,
       workflow: JSON.stringify(inputs, null, 2),
@@ -2264,7 +2270,7 @@ export default function TryPage() {
     if (tab === "workflow" && runWorkflow) {
       setLastRunFiles((current) => ({ ...current, [runWorkflow.id]: workflowFiles }));
     }
-    if (tab === "workflow") setJobError(null);
+    if (tab === "workflow") setJobNotLoaded(false);
     setErrors((current) => ({ ...current, [tab]: undefined }));
     try {
       const built = buildRequest(tab, selectedModel, runCatalog, runWorkflow);
@@ -2318,7 +2324,8 @@ export default function TryPage() {
         requestId?: string;
       };
       if (tab === "image") {
-        const finished = await runImageAsJob(request, runKey.secret);
+        const finished = await runImageAsJob(request, runKey.secret, (jobId) =>
+          rememberRun(jobId, { tab, model: selectedModel.image, prompt: prompt.image, forgotten: forgetRun }));
         if (!finished) return;
         result = finished;
       } else if (request.multipart) {
@@ -2360,15 +2367,21 @@ export default function TryPage() {
           body: form,
         });
       } else {
-        result = await publicRequest(request.path, runKey.secret, {
+        const kept = tab === "workflow" ? keptRequest(request.path, request.body) : null;
+        const init = {
           method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(request.body),
-        });
+          headers: { "content-type": "application/json", ...(kept ? { "idempotency-key": newIdempotencyKey() } : {}) },
+          body: JSON.stringify(kept ? kept.body : request.body),
+        };
+        const send = () => publicRequest(kept?.path ?? request.path, runKey.secret, init);
+        result = await (kept ? sendKept(send, isNetworkFailure) : send());
       }
       if (superseded()) return;
       const lookup = receiptLookup(result.response, result.payload, result.requestId);
       if (superseded()) return;
+      const accepted = tab === "workflow" ? workflowJob(result.payload) : null;
+      if (accepted)
+        rememberRun(accepted.id, { tab: "workflow", model: selectedModel.workflow, kind: runWorkflow?.capability, prompt: prompt.workflow, forgotten: forgetRun });
       const oldUrls = [
         results[tab]?.audioUrl,
         ...(results[tab]?.media?.map((item) => item.url) ?? []),
@@ -2416,28 +2429,16 @@ export default function TryPage() {
       });
     } catch (error) {
       if (superseded()) return;
-      const lost =
-        error instanceof LostRequestError || isNetworkFailure(error)
-          ? lostCopy(tab)
-          : null;
+      const told =
+        error instanceof StillMakingError
+          ? { heading: "Your picture is still being made", message: MUCH_LONGER, library: true, lost: true }
+          : error instanceof LostRequestError || isNetworkFailure(error)
+            ? { ...lostCopy(tab), lost: true }
+            : runFailure(tab, error);
       setErrors((current) => ({
         ...current,
         [tab]: {
-          ...(lost ? { ...lost, lost: true } : {}),
-          message:
-            lost?.message ??
-            (tab === "image" && error instanceof PublicRequestError
-              ? error.status === 403 && error.message !== UNKNOWN_FAILURE
-                ? error.message
-                : "We couldn’t make this picture. Try again, or choose another model."
-              :
-            (error instanceof ApiError &&
-            tab === "decide" &&
-            error.status === 404
-              ? "Decisions not enabled on this gateway"
-              : error instanceof Error
-                ? error.message
-                : "This request could not be completed.")),
+          ...told,
           ...(error instanceof PublicRequestError
             ? {
                 layer: error.layer,
@@ -2463,7 +2464,7 @@ export default function TryPage() {
    * polling resumes the moment the page is shown again. Returns null when
    * the page went away.
    */
-  async function runImageAsJob(request: RequestInfo, secret: string) {
+  async function runImageAsJob(request: RequestInfo, secret: string, accepted: (jobId: string) => void) {
     const idempotencyKey = newIdempotencyKey();
     const startedAt = Date.now();
     const clock = performance.now();
@@ -2489,6 +2490,8 @@ export default function TryPage() {
           if (!job) {
             throw new Error("The gateway did not start a picture job.");
           }
+          setPictureAccepted(true);
+          accepted(job.id);
           return { id: job.id, status: job.status, requestId: job.requestId };
         },
         poll: async (id) => {
@@ -2496,7 +2499,7 @@ export default function TryPage() {
             `/gateway/v1/media/jobs/${encodeURIComponent(id)}`,
             secret,
             { method: "GET" },
-          );
+          ).catch(noAnswerYet);
           const job = workflowJob(response.payload);
           if (!job) throw new Error("The gateway did not return a job status.");
           return {
@@ -2510,7 +2513,7 @@ export default function TryPage() {
             `/gateway/v1/media/jobs/${encodeURIComponent(id)}/content`,
             secret,
             { method: "GET" },
-          ),
+          ).catch(noAnswerYet),
         wait: (ms) =>
           new Promise<void>((resolve) => {
             const finish = () => {
@@ -2527,7 +2530,8 @@ export default function TryPage() {
         stopped: () => !mounted.current || sessionIsClosed(),
       });
       if (outcome.kind === "stopped") return null;
-      if (outcome.kind === "failed") throw new Error(outcome.message);
+      if (outcome.kind === "failed") throw await pictureFailure(outcome.jobId, outcome.message);
+      if (outcome.kind === "slow") throw new StillMakingError();
       if (outcome.kind === "lost") {
         const assetId = await recentCreation(
           (request.body as { prompt?: unknown }).prompt,
@@ -2549,6 +2553,7 @@ export default function TryPage() {
         requestId: outcome.requestId,
       };
     } finally {
+      setPictureAccepted(false);
       document.removeEventListener("visibilitychange", onShown);
       window.removeEventListener("online", onShown);
       window.removeEventListener("pageshow", onShown);
@@ -2609,64 +2614,71 @@ export default function TryPage() {
     target?.focus({ preventScroll: true });
   }
 
-  async function checkWorkflowJob() {
+  /** What was sent, so Home and the Library can show its words and send it again. */
+  function rememberRun(jobId: string, run: { tab: "image" | "workflow"; model: string; kind?: string; prompt: string; forgotten: boolean }) {
+    if (!viewer.id) return;
+    const { tab, model: ran, forgotten } = run;
+    const values = tab === "workflow" ? (JSON.parse(run.prompt) as Record<string, unknown>) : undefined;
+    const words = values ? [values.prompt, values.lyrics].find((text) => typeof text === "string" && text.trim()) : run.prompt;
+    rememberSent(
+      viewer.id,
+      {
+        jobId: personJobId(jobId),
+        tab,
+        model: ran,
+        ...(run.kind ? { kind: run.kind } : {}),
+        prompt: typeof words === "string" ? words : "",
+        ...(values ? { values } : {}),
+        ...(forgotten ? { forgotten: true } : {}),
+      },
+      tab === "workflow" ? workflowFiles : {},
+    );
+  }
+
+  /** The job behind the workflow result has ended: load what it made, and look its receipt up. */
+  async function settleWorkflowJob(ended: LongJob, done: boolean) {
     const previous = results.workflow;
-    if (!previous?.job || !key?.secret) return;
-    setCheckingJob(true);
-    setJobError(null);
-    try {
-      const status = await publicRequest(previous.job.pollPath, key.secret, {
-        method: "GET",
-      });
-      const job = workflowJob(status.payload, {
-        poll: { path: previous.job.pollPath },
-        content: { path: previous.job.contentPath },
-      });
-      if (!job)
-        throw new Error(
-          "The gateway did not return a job status. Check again.",
-        );
-      let payload = status.payload;
-      if (["succeeded", "completed"].includes(job.status)) {
-        const content = await publicRequest(job.contentPath, key.secret, {
-          method: "GET",
-        });
-        payload = content.payload;
-      }
-      const requestId =
-        previous.receiptId ?? job.requestId ?? previous.job.requestId;
-      const lookup: ReceiptLookup = { requestId: requestId ?? null, assetIds: [] };
-      // The output is on screen before its receipt is looked up, as for a run.
-      setResults((current) => ({
-        ...current,
-        workflow: {
-          ...previous,
-          job,
+    if (!previous?.job) return;
+    const update = (patch: Partial<Result>) =>
+      setResults((current) => current.workflow?.runId === previous.runId
+        ? { ...current, workflow: { ...current.workflow!, ...patch } }
+        : current);
+    setJobNotLoaded(false);
+    if (done) {
+      try {
+        if (!key?.secret) throw new Error("There is no key to load it with.");
+        const { payload } = await publicRequest(previous.job.contentPath, key.secret, { method: "GET" });
+        if (!mounted.current) return;
+        update({
+          jobLoaded: true,
           media: workflowOutputMedia(payload),
           technical:
             payload instanceof Blob
               ? `${payload.type ? `${payload.type} · ` : ""}${payload.size} bytes`
               : JSON.stringify(payload, null, 2),
-          receiptId: previous.receiptId,
-          receiptLookup: lookup,
-          checkingReceipt: true,
-        },
-      }));
-      lookUpReceipt("workflow", lookup, (checked) => {
-        setResults((current) => current.workflow?.runId === previous.runId
-          ? { ...current, workflow: { ...current.workflow!, ...checked,
-              receiptLookup: checked.receiptLookup, checkingReceipt: false } }
-          : current);
-      });
-    } catch (error) {
-      setJobError(
-        error instanceof Error
-          ? error.message
-          : "Could not check the job. Try again.",
-      );
-    } finally {
-      setCheckingJob(false);
+        });
+      } catch {
+        if (!mounted.current) return;
+        setJobNotLoaded(true);
+      }
     }
+    const requestId = previous.receiptId ?? ended.request_id ?? previous.job.requestId;
+    const lookup: ReceiptLookup = { requestId: requestId ?? null, assetIds: [] };
+    // The output is on screen before its receipt is looked up, as for a run.
+    update({ receiptLookup: lookup, checkingReceipt: true });
+    lookUpReceipt("workflow", lookup, (checked) =>
+      update({ ...checked, receiptLookup: checked.receiptLookup, checkingReceipt: false }));
+  }
+
+  /** The same words and pictures once more. They are still in the form of the workflow that ran. */
+  function runWorkflowAgain() {
+    const ran = results.workflow?.making?.workflowId;
+    if (ran && ran !== selectedWorkflow?.id) {
+      setModel((current) => ({ ...current, workflow: ran }));
+      editFailedRun("workflow");
+      return;
+    }
+    formRefs.current.workflow?.requestSubmit();
   }
 
   function workflowOutputMedia(payload: unknown): WorkflowMedia[] {
@@ -2755,11 +2767,14 @@ export default function TryPage() {
       const media = workflowOutputMedia(payload);
       const job =
         workflowJob(payload, selectedWorkflow?.jobRoutes) ?? undefined;
+      const kind = selectedWorkflow?.capability ?? "";
+      const noun = madeNoun(kind, outputKindOf(selectedWorkflow?.outputs), media[0]?.kind);
       return {
-        title: "Workflow result",
-        body: job
-          ? `${jobPhase(job.status)}.`
-          : media.length
+        title: job || media.length ? `Your ${noun}` : "Workflow result",
+        making: {
+          workflowId: selectedWorkflow?.id, noun, kind, typicalSeconds: selectedWorkflow?.typicalSeconds,
+        },
+        body: media.length
             ? `${media.length} output${media.length === 1 ? "" : "s"} returned.`
             : "Workflow returned a response. Open Technical details to inspect it.",
         media,
@@ -3224,7 +3239,6 @@ export default function TryPage() {
                     disabled={
                       running !== null ||
                       keyBusy ||
-                      checkingJob ||
                       runBlocked ||
                       (tab.value === "workflow" &&
                         (!workflowAvailability ||
@@ -3281,9 +3295,10 @@ export default function TryPage() {
                     <div className="space-y-5">
                       {/* A failed run says what failed (it was titled
                           "Couldn't load this"; D1.5b). It never repeats a
-                          generation by itself: it takes the person back to the
-                          form with their values kept. A catalog that failed
-                          to load has its own retry button above the form. */}
+                          generation by itself: the person sends it again, or
+                          goes back to the form when the same request cannot
+                          work. A catalog that failed to load has its own
+                          button above the form. */}
                       <ErrorState
                         heading={
                           currentError.heading ??
@@ -3296,10 +3311,15 @@ export default function TryPage() {
                         action={
                           currentError.library
                             ? { label: "Open Library", href: "/library/" }
-                            : {
-                                label: "Edit and run again",
-                                onClick: () => editFailedRun(tab.value),
-                              }
+                            : currentError.again
+                              ? {
+                                  label: "Try again",
+                                  onClick: () => formRefs.current[tab.value]?.requestSubmit(),
+                                }
+                              : {
+                                  label: "Edit and run again",
+                                  onClick: () => editFailedRun(tab.value),
+                                }
                         }
                       />
                       {currentError.receiptId && (
@@ -3313,9 +3333,18 @@ export default function TryPage() {
                     <ResultView
                       result={currentResult}
                       onCheckReceipt={() => void recheckReceipt(tab.value)}
-                      onCheckJob={() => void checkWorkflowJob()}
-                      checkingJob={checkingJob}
-                      jobError={jobError}
+                      readJob={async (job, signal) => {
+                        const answer = await publicRequest(job.pollPath, key?.secret ?? "", { method: "GET", signal });
+                        const next = workflowJob(answer.payload);
+                        if (!next) throw new Error("The gateway did not return a job status.");
+                        return next;
+                      }}
+                      onJobEnded={(job, done) => void settleWorkflowJob(job, done)}
+                      onTryAgain={runWorkflowAgain}
+                      onEdit={() => editFailedRun("workflow")}
+                      jobNotLoaded={jobNotLoaded}
+                      // The card is shown again, sees the end again and asks for the files again.
+                      onLoadAgain={() => setJobNotLoaded(false)}
                     />
                   ) : (
                     <EmptyState
@@ -3336,15 +3365,22 @@ export default function TryPage() {
 function ResultView({
   result,
   onCheckReceipt,
-  onCheckJob,
-  checkingJob,
-  jobError,
+  readJob,
+  onJobEnded,
+  onTryAgain,
+  onEdit,
+  jobNotLoaded,
+  onLoadAgain,
 }: {
   result: Result;
   onCheckReceipt: () => void;
-  onCheckJob: () => void;
-  checkingJob: boolean;
-  jobError: string | null;
+  /** Asks how the job is with the Try key. */
+  readJob: (job: WorkflowJob, signal?: AbortSignal) => Promise<WorkflowJob>;
+  onJobEnded: (job: LongJob, done: boolean) => void;
+  onTryAgain: () => void;
+  onEdit: () => void;
+  jobNotLoaded: boolean;
+  onLoadAgain: () => void;
 }) {
   const { copied, failed, copy } = useCopied(JSON.stringify([result.runId, result.body]));
   const probabilityRows = result.probabilities?.filter(
@@ -3352,8 +3388,8 @@ function ResultView({
       row.probability !== null,
   );
   const job = result.job;
-  const jobStatus = job?.status.toLowerCase() ?? "";
-  const noMedia = !result.media?.length;
+  const noun = result.making?.noun ?? "creation";
+  const accepted = useMemo(() => job && acceptedJob(job, result.making?.kind ?? ""), [job, result.making?.kind]);
   return (
     <div className="min-w-0 space-y-5">
       <div className="space-y-2">
@@ -3446,36 +3482,32 @@ function ResultView({
             </a>
           </div>
         ))}
-        {job && (
-          <div className="space-y-2">
-            <p className="text-sm">{jobPhase(job.status)}</p>
-            {jobError && <ErrorState message={jobError} onRetry={onCheckJob} />}
-            {job.error && (
-              <p className="text-destructive text-sm">{job.error}</p>
-            )}
-            {noMedia && FINISHED_JOB.includes(jobStatus) ? (
-              <p className="text-sm">
-                The workflow finished but returned no creation.
-                {result.receiptId ? " Open its receipt." : ""}
-              </p>
-            ) : null}
-            {noMedia && !ENDED_JOB.includes(jobStatus) && (
-              <>
-                <p className="text-muted-foreground text-sm">
-                  The gateway is still making this. Check again to load it.
-                </p>
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={checkingJob}
-                  onClick={onCheckJob}
-                >
-                  {checkingJob ? "Checking…" : "Check again"}
-                </Button>
-              </>
-            )}
-          </div>
-        )}
+        {job && accepted && !result.media?.length ? (
+          jobNotLoaded ? (
+            <ErrorState
+              heading={`Your ${noun} is ready`}
+              message="It didn’t load here. You can also find it in your Library."
+              severity="attention"
+              action={{ label: "Load it again", onClick: onLoadAgain }}
+            />
+          ) : result.jobLoaded ? (
+            <p className="text-sm">
+              The workflow finished but returned no creation.
+              {result.receiptId ? " Open its receipt." : ""}
+            </p>
+          ) : (
+            <JobCard
+              key={job.id}
+              job={accepted}
+              noun={noun}
+              typicalSeconds={result.making?.typicalSeconds}
+              readWithKey={async (signal) => acceptedJob(await readJob(job, signal), intentKind(accepted.intent))}
+              onEnded={onJobEnded}
+              onTryAgain={onTryAgain}
+              onEdit={onEdit}
+            />
+          )
+        ) : null}
         {!result.imageUrl &&
           !result.audioUrl &&
           !result.media?.length &&

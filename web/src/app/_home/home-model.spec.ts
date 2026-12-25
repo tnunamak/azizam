@@ -16,7 +16,6 @@ import {
   wordsToMediaRow,
   makingPrompt,
   makingRisk,
-  makingTimeLeft,
   offeredRows,
   orderChooser,
   promptPlaceholder,
@@ -50,6 +49,14 @@ const NOW = 1_800_000_000;
 describe("H4 facts under the composer", () => {
   it("reads a local model as no charge with its time", () => {
     expect(runFacts(row({ icon_key: "image", typical_seconds: 9 }))).toBe("No charge · about 9 s");
+  });
+
+  it("names the wait before its turn when it is known", () => {
+    expect(runFacts(row({ icon_key: "video", typical_seconds: 150, wait_seconds: 300 })))
+      .toBe("No charge · about 3 min, after a wait of about 5 min");
+    expect(runFacts(row({ icon_key: "video", wait_seconds: 300 }))).toBe("No charge · after a wait of about 5 min");
+    for (const nothing of [0, null, undefined])
+      expect(runFacts(row({ icon_key: "video", typical_seconds: 150, wait_seconds: nothing }))).toBe("No charge · about 3 min");
   });
 
   it("reads a long wait in minutes", () => {
@@ -144,13 +151,6 @@ describe("H6 Recent is the person's own work, makes first", () => {
     } finally {
       spy.mockRestore();
     }
-  });
-
-  it("shows a make in progress with the time left, and reads Taking longer than usual past the typical time", () => {
-    const [making] = recentItems({ receipts, media, chats, rows, mediaOutputKinds: MEDIA_KINDS });
-    if (making.kind !== "making") throw new Error("expected a making item");
-    expect(makingTimeLeft(making, NOW)).toBe("about 5 s left");
-    expect(makingTimeLeft(making, NOW + 60)).toBe("Taking longer than usual");
   });
 
   it("never lists a chat that request history did not keep (no title means no row)", () => {
@@ -348,7 +348,9 @@ describe("a make on a capability that is not working says so", () => {
   it("warns that a running make may not finish, and only when its capability is down", () => {
     const item = { kind: "making" as const, key: "making:j", making: "image" as const, startedAt: NOW - 3, typicalSeconds: 9, capability: "image" };
     const view = (state: string, word: string) => ({ key: "image", label: "Images", state, word }) as never;
-    expect(makingRisk(item, [view("down", "Down")])).toBe("Images down: it may not finish");
+    expect(makingRisk(item, [view("down", "Down")])).toBe("Images are down right now, so this may not finish.");
+    expect(makingRisk(item, [view("off", "Off")])).toBe("Images are off right now, so this may not finish.");
+    expect(makingRisk(item, [view("unknown", "Unknown")])).toBe("Images may not be working right now, so this may not finish.");
     expect(makingRisk(item, [view("ready", "Ready")])).toBeNull();
     expect(makingRisk(item, [])).toBeNull();
   });

@@ -1,0 +1,159 @@
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { takeHomeHandoff } from "@/app/_home/handoff";
+import { ViewerContext } from "@/components/shell/session";
+import type { LongJob } from "./job-notices";
+import { rememberSent } from "./sent-work";
+import { UnfinishedWork } from "./unfinished-work";
+
+const HOUR = 3600;
+const now = Math.floor(Date.now() / 1000);
+const failed = (id: string, more: Partial<LongJob> = {}): LongJob => ({
+  job_id: id, intent: "video.generate", status: "failed", created_at: now - 2 * HOUR, updated_at: now - HOUR,
+  assets: [], error: "There was not enough room to make this video.", ...more,
+});
+let jobs: LongJob[] = [];
+const clients: QueryClient[] = [];
+
+beforeEach(() => {
+  localStorage.clear();
+  sessionStorage.clear();
+  jobs = [];
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ jobs })));
+});
+afterEach(() => {
+  cleanup();
+  clients.splice(0).forEach((client) => client.clear());
+  vi.unstubAllGlobals();
+  takeHomeHandoff(null);
+});
+
+function show(person: string | null = "alice", except?: string) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  clients.push(client);
+  const viewer = { authenticated: person !== null, id: person ?? undefined, name: "", email: null, role: "member" as const, admin: false };
+  const view = render(
+    <QueryClientProvider client={client}>
+      <ViewerContext.Provider value={viewer}>
+        <main>
+          <h1>Library</h1>
+          <UnfinishedWork except={except} />
+        </main>
+      </ViewerContext.Provider>
+    </QueryClientProvider>,
+  );
+  // A link in jsdom goes nowhere; the click handlers still run.
+  view.container.addEventListener("click", (event) => event.preventDefault());
+  return { ...view, client };
+}
+const answered = (client: QueryClient) =>
+  waitFor(() => expect(client.getQueryData(["person-jobs", "alice", "unfinished"])).toBeDefined());
+
+test("a failure stays, with its reason, until it is dismissed, also after the page is opened again", async () => {
+  jobs = [failed("mj_1"), failed("mj_2", { status: "succeeded" }), failed("mj_3", { status: "running" }), failed("mj_4", { status: "canceled" })];
+  const first = show();
+  expect(await screen.findByText("Your video didn’t finish:")).toBeVisible();
+  expect(screen.getAllByRole("listitem")).toHaveLength(1);
+  expect(screen.getByText(/There was not enough room to make this video\./)).toBeVisible();
+  first.unmount();
+  const second = show();
+  fireEvent.click(await screen.findByRole("button", { name: "Dismiss: your video didn’t finish" }));
+  expect(screen.queryByText(/didn’t finish/)).toBeNull();
+  expect(screen.getByRole("heading", { name: "Library" })).toHaveFocus();
+  second.unmount();
+  const third = show();
+  await answered(third.client);
+  expect(screen.queryByText(/didn’t finish/)).toBeNull();
+});
+
+test("the text of the program behind the gateway is not shown", async () => {
+  jobs = [failed("mj_1", { error: "media job executor error: KeyError 'latent'" })];
+  show();
+  expect(await screen.findByText(/Something went wrong and we don’t know what\./)).toBeVisible();
+  expect(document.body).not.toHaveTextContent("KeyError");
+});
+
+test("Try again hands over the same words and photo, and the failure is dealt with", async () => {
+  jobs = [failed("mj_1")];
+  const photo = new File(["p"], "fox.png", { type: "image/png" });
+  rememberSent("alice", { jobId: "mj_1", tab: "workflow", model: "wf-video", prompt: "a red fox", values: { prompt: "a red fox" } }, { image: photo });
+  show();
+  expect(await screen.findByText("“a red fox”")).toBeVisible();
+  const again = screen.getByRole("link", { name: "Try again" });
+  expect(again).toHaveAttribute("href", "/try?capability=workflow&workflow=wf-video");
+  fireEvent.click(again);
+  expect(takeHomeHandoff("workflow")).toMatchObject({ values: { prompt: "a red fox" }, files: [photo] });
+  expect(screen.queryByText(/didn’t finish/)).toBeNull();
+});
+
+test("a request refused for what it asks is changed first, so its failure stays until something is sent", async () => {
+  jobs = [failed("mj_1", { error: "This photo is too small.", error_category: "client" })];
+  rememberSent("alice", { jobId: "mj_1", tab: "workflow", model: "wf-video", prompt: "a red fox", values: { prompt: "a red fox" } });
+  show();
+  fireEvent.click(await screen.findByRole("link", { name: "Edit and run again" }));
+  expect(takeHomeHandoff("workflow")).toMatchObject({ hold: true });
+  expect(screen.getByText("Your video didn’t finish:")).toBeVisible();
+});
+
+test("words that were not kept are not offered again, and the card says so", async () => {
+  jobs = [failed("mj_1")];
+  rememberSent("alice", { jobId: "mj_1", tab: "workflow", model: "wf-video", prompt: "a secret", forgotten: true });
+  show();
+  expect(await screen.findByText("You chose not to keep the words, so you need to write them again.")).toBeVisible();
+  expect(document.body).not.toHaveTextContent("a secret");
+});
+
+test("three are shown at a time, all can be dismissed at once, and focus moves to the next card", async () => {
+  jobs = ["mj_1", "mj_2", "mj_3", "mj_4"].map((id) => failed(id));
+  show();
+  const buttons = await screen.findAllByRole("button", { name: /^Dismiss: / });
+  expect(buttons).toHaveLength(3);
+  act(() => buttons[0].focus());
+  fireEvent.click(buttons[0]);
+  expect(document.activeElement?.closest("[data-failed-job]")).toHaveAttribute("data-failed-job", "mj_2");
+  expect(screen.getAllByRole("listitem")).toHaveLength(3);
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss all 3" }));
+  expect(screen.queryByText(/didn’t finish/)).toBeNull();
+});
+
+test("one person's dismissals are not another's", async () => {
+  jobs = [failed("mj_1")];
+  const first = show("alice");
+  fireEvent.click(await screen.findByRole("button", { name: /^Dismiss: / }));
+  first.unmount();
+  show("bob");
+  expect(await screen.findByText("Your video didn’t finish:")).toBeVisible();
+});
+
+test("clearing the browser's storage clears the dismissals too, without a new page", async () => {
+  jobs = [failed("mj_1")];
+  const first = show();
+  fireEvent.click(await screen.findByRole("button", { name: /^Dismiss: / }));
+  first.unmount();
+  localStorage.clear();
+  show();
+  expect(await screen.findByText("Your video didn’t finish:")).toBeVisible();
+});
+
+test("old failures, the one opened on this page, and a visitor's page show nothing", async () => {
+  jobs = [failed("mj_old", { updated_at: now - 30 * HOUR }), failed("mj_open")];
+  const { client, unmount } = show("alice", "mj_open");
+  await answered(client);
+  expect(screen.queryByText(/didn’t finish/)).toBeNull();
+  unmount();
+  vi.mocked(fetch).mockClear();
+  show(null);
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+test("a browser that refuses storage still dismisses for as long as the page is open", async () => {
+  jobs = [failed("mj_refused")];
+  const refused = () => { throw new Error("refused"); };
+  const spies = [vi.spyOn(Storage.prototype, "setItem"), vi.spyOn(Storage.prototype, "getItem")];
+  spies.forEach((spy) => spy.mockImplementation(refused));
+  show("carol");
+  fireEvent.click(await screen.findByRole("button", { name: /^Dismiss: / }));
+  expect(screen.queryByText(/didn’t finish/)).toBeNull();
+  spies.forEach((spy) => spy.mockRestore());
+});
