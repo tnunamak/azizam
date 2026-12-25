@@ -8,9 +8,10 @@ const seconds = () => Math.floor(Date.now() / 1000);
 const failed = (id: string, error: string) => ({
   job_id: id, intent: "video.generate", status: "failed", created_at: seconds() - 7200, updated_at: seconds() - 3600, assets: [], error,
 });
+// The time so far needs `making_started_at`, which the gateway does not send yet: job-card.spec.tsx has it.
 const making = () => ({
   job_id: "mj_making", intent: "video.generate", status: "running", phase: "making", created_at: seconds() - 90,
-  updated_at: seconds(), making_started_at: seconds() - 40, typical_seconds: 120, assets: [],
+  updated_at: seconds(), typical_seconds: 120, assets: [],
 });
 
 async function serve(page: Page, width: number, scheme: "light" | "dark") {
@@ -62,7 +63,7 @@ for (const [width, scheme] of [[390, "light"], [390, "dark"], [1440, "light"], [
     await page.goto("/library/?job=mj_making");
     const job = page.getByRole("region", { name: "Job result" });
     await expect(job.getByRole("heading", { name: "Your video" })).toBeVisible();
-    await expect(job.getByText(/Usually about 2 min; \d+ s so far\./)).toBeVisible();
+    await expect(job.getByText("Making your video. Usually about 2 min.")).toBeVisible();
     await job.getByRole("button", { name: "Cancel" }).click();
     const question = page.getByRole("dialog", { name: "Cancel this video?" });
     await expect(question).toBeVisible();
@@ -75,7 +76,7 @@ for (const [width, scheme] of [[390, "light"], [390, "dark"], [1440, "light"], [
   test(`work that waits its turn says so, with no bar, on Home and in the Library at ${width} ${scheme}`, async ({ page }) => {
     await serve(page, width, scheme);
     const jobs = [
-      { ...making(), job_id: "mj_waiting", phase: "waiting", queue_position: 2, making_started_at: undefined },
+      { ...making(), job_id: "mj_waiting", phase: "waiting", queue_position: 2 },
       making(),
     ];
     await page.route(/\/me\/api\/jobs\?.*watch=1/, (route) => fulfilJson(route, { jobs, next_cursor: null, polled_at: seconds() }));
@@ -92,7 +93,7 @@ for (const [width, scheme] of [[390, "light"], [390, "dark"], [1440, "light"], [
     await page.goto("/");
     const recent = page.getByRole("list", { name: "Recent work" });
     await expect(recent.getByText("Waiting its turn. 2 ahead of you.")).toBeVisible();
-    await expect(recent.getByText(/^About \d+ (s|min) left$/)).toBeVisible();
+    await expect(recent.getByText("Usually about 2 min", { exact: true })).toBeVisible();
     await expect(recent.getByRole("progressbar")).toHaveCount(0);
     await page.screenshot({ path: test.info().outputPath(`home-waiting-${width}-${scheme}.png`) });
 
