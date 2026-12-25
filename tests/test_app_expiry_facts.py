@@ -23,7 +23,7 @@ class Library:
         media_jobs.init_db(self.jobs)
         receipt_store.init_db(self.receipts)
         self.write(self.admin, "PRAGMA foreign_keys=OFF")
-        for app, kind, owner in (("robot", "service", None), ("mine", "personal", "ann")):
+        for app, kind, owner in (("robot", "service", "ann"), ("mine", "personal", "ann")):
             self.write(self.admin, "INSERT INTO apps(id, kind, name, owner_user_id, created_at) VALUES (?,?,?,?,1)",
                        app, kind, app, owner)
 
@@ -48,8 +48,8 @@ class Library:
             self.write(self.jobs, "INSERT INTO media_job_asset_origins VALUES (?, ?, ?)", f"aud_{digest}", f"job{number}", f"req{number}")
         return f"aud_{digest}"
 
-    def facts(self):
-        return reader.read_facts(self.folder, admin_db=self.admin, jobs_db=self.jobs, receipts_db=self.receipts)
+    def facts(self, only=None):
+        return reader.read_facts(self.folder, admin_db=self.admin, jobs_db=self.jobs, receipts_db=self.receipts, only=only)
 
     def reason(self):
         (fact,) = self.facts()
@@ -170,3 +170,11 @@ def test_more_songs_need_no_more_queries(library, monkeypatch):
     monkeypatch.setattr(reader.sqlite3, "connect", counting)
     assert len(library.facts()) == 11
     assert len(seen) == one
+
+
+def test_one_song_reads_as_it_does_among_all(library):
+    first, second = library.song(1), library.song(2, job={"app_id": "robot", "maker_person_id": "ann"})
+    everything = {fact.asset_id: fact for fact in library.facts()}
+    assert library.facts(first) == [everything[first]]
+    assert library.facts(second) == [everything[second]]
+    assert library.facts("aud_" + "f" * 64) == []

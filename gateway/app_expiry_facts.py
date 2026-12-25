@@ -16,11 +16,11 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from gateway import admin_store, asset_claims, media_jobs, receipt_store
+from gateway import admin_store, asset_claims, asset_types, media_jobs, receipt_store
 from gateway.app_expiry import Facts, Rule, dry_run
 from gateway.directory_index import stored_digest
 
-AUDIO_SUFFIXES = frozenset({".aac", ".flac", ".m4a", ".mp3", ".ogg", ".opus", ".wav"})
+AUDIO_SUFFIXES = frozenset(asset_types.asset_suffixes_by_prefix()["aud"])
 
 
 @contextmanager
@@ -47,10 +47,12 @@ def _refuse_a_share_store(conn: sqlite3.Connection) -> None:
         raise RuntimeError(f"{found[0]} may hold shares, and expiry does not read it yet")
 
 
-def read_facts(library: Path, *, admin_db: Path, jobs_db: Path, receipts_db: Path) -> list[Facts]:
-    """One row for each stored audio file. The number of queries does not grow with the number of files."""
+def read_facts(library: Path, *, admin_db: Path, jobs_db: Path, receipts_db: Path, only: str | None = None) -> list[Facts]:
+    """One row for each stored audio file, or for the one with the asset id ``only``. The number of queries does not grow
+    with the number of files."""
     songs = [path for path in library.iterdir()
-             if path.suffix.lower() in AUDIO_SUFFIXES and stored_digest(path.name) is not None]
+             if path.suffix.lower() in AUDIO_SUFFIXES and stored_digest(path.name) is not None
+             and only in (None, f"aud_{path.stem}")]
 
     with _reader(admin_db) as conn:
         _refuse_a_share_store(conn)
@@ -66,12 +68,15 @@ def read_facts(library: Path, *, admin_db: Path, jobs_db: Path, receipts_db: Pat
             "UNION SELECT asset_id FROM media_input_effect UNION SELECT asset_id FROM media_input_created")}
         for asset, origin, status, job, updated in conn.execute(
                 "SELECT o.asset_id, o.origin_id, j.status, j.job_json, j.updated_at FROM media_job_asset_origins o "
-                "LEFT JOIN media_jobs j ON j.job_id = o.job_id WHERE o.asset_id LIKE 'aud\\_%' ESCAPE '\\'"):
+                "LEFT JOIN media_jobs j ON j.job_id = o.job_id WHERE o.asset_id LIKE 'aud\\_%' ESCAPE '\\' "
+                "AND (?1 IS NULL OR o.asset_id = ?1)", (only,)):
             origins[asset].append((origin, status, _object(job), updated))
     with _reader(receipts_db) as conn:
         wanted = {origin for rows in origins.values() for origin, *_ in rows}
         receipts = {request: _object(receipt) for request, receipt in conn.execute(
-            "SELECT request_id, receipt_json FROM receipts WHERE intent LIKE 'audio%'") if request in wanted}
+            "SELECT request_id, receipt_json FROM receipts WHERE intent LIKE 'audio%'" if only is None else
+            f"SELECT request_id, receipt_json FROM receipts WHERE request_id IN ({','.join('?' * len(wanted))})",
+            () if only is None else tuple(wanted)) if request in wanted}
 
     return [_facts(path, origins.get(f"aud_{path.stem}", []), receipts, apps, service_owners, held)
             for path in sorted(songs)]
