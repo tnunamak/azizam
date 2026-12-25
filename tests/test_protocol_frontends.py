@@ -1285,6 +1285,14 @@ class OllamaChatTranslationTests(unittest.TestCase):
         out = oll.chat_request_to_canonical(body)
         self.assertEqual(out["response_format"], {"type": "json_object"})
 
+    def test_an_empty_format_is_no_format(self) -> None:
+        chat = {"model": "llama3", "messages": [{"role": "user", "content": "hi"}]}
+        generate = {"model": "llama3", "prompt": "hi"}
+        for translate, body in ((oll.chat_request_to_canonical, chat), (oll.generate_request_to_canonical, generate)):
+            self.assertEqual(translate({**body, "format": ""}), translate(body))
+            with self.assertRaises(oll.OllamaTranslationError):
+                translate({**body, "format": "xml"})
+
     def test_chat_images_translate_to_openai_multimodal_content(self) -> None:
         body = {
             "model": "llava",
