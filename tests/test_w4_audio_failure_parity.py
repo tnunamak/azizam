@@ -17,10 +17,20 @@ from tests.support.config_snapshot import publish_section
 
 SOURCE = Path(__file__).parent / 'fixtures/w4_audio_fd30cbfca.py'
 BODY = {'prompt': 'a door creaks', 'model': 'sa3-small-sfx', 'duration': 4}
+# The settings row the frozen handler was written for, as the release shipped it at cc607f3d5. Only that handler sees it:
+# the gateway reads the same facts from the workflow's manifest.
+OLD_ROWS = {'sa3-small-sfx': {'file': 'workflows/audio/sa3-small-sfx.json', 'max_seconds': 120, 'min_seconds': 1,
+                              'default_duration': 10, 'normalize_peak_db': -1.0}}
 
 
 def old_handlers(route_handler=None):
     namespace = dict(vars(proxy))
+
+    def resolve_with_old_row(model):
+        name, _ = proxy._resolve_audio_workflow(model)
+        return name, OLD_ROWS[name]
+
+    namespace['_resolve_audio_workflow'] = resolve_with_old_row
     exec(compile(SOURCE.read_text(), str(SOURCE), 'exec'), namespace)
     if route_handler is not None:
         namespace['proxy_audio_generate'] = route_handler
