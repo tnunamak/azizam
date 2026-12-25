@@ -5,7 +5,7 @@ import {
   type CapabilityView,
 } from "@/lib/capability-state";
 import { capabilityTryHelp } from "@/lib/capability-words";
-import { formatWait, isPositiveSeconds } from "@/lib/format";
+import { formatWait } from "@/lib/format";
 import { fileFitsTypes } from "@/lib/media-pick";
 import { knownCapabilityLabel } from "@/components/product/readiness";
 import { appPlumbingCapabilities } from "@/lib/terms";
@@ -80,12 +80,14 @@ function costParts(row: HomeCapability): string[] {
 }
 
 /**
- * The facts line under the composer: cost, then wait. A chat starts in about a second, so its
- * wait reads "starts in". The first word is capitalised; a missing fact is left out.
+ * The facts line under the composer: cost, then how long it takes, with the wait before its turn when one is known. A
+ * chat starts in about a second, so its time reads "starts in". The first word is capitalised; a missing fact is left out.
  */
 export function runFacts(row: HomeCapability): string {
   const wait = formatWait(row.typical_seconds);
-  const waitText = wait && kindOf(row) === "chat" ? `starts in ${wait}` : wait;
+  const makes = wait && kindOf(row) === "chat" ? `starts in ${wait}` : wait;
+  const queue = formatWait(row.wait_seconds);
+  const waitText = queue ? [makes, `after a wait of ${queue}`].filter(Boolean).join(", ") : makes;
   const line = [...costParts(row), ...(waitText ? [waitText] : [])].join(" · ");
   return line.charAt(0).toUpperCase() + line.slice(1);
 }
@@ -376,20 +378,6 @@ export function makingPrompt(
     (entry) => entry.capability === item.capability && entry.at <= startedAt + 5 && startedAt - entry.at <= 600,
   );
   return match?.prompt.trim() || null;
-}
-
-/** How far through a making run the time is, 0 to 1, or null when no typical time is known. */
-export function makingProgress(item: Extract<RecentItem, { kind: "making" }>, now: number): number | null {
-  if (!isPositiveSeconds(item.typicalSeconds) || item.startedAt == null) return null;
-  return Math.min(0.95, Math.max(0, (now - item.startedAt) / item.typicalSeconds));
-}
-
-/** "about 6 s left", or "Taking longer than usual" once the typical time has passed. */
-export function makingTimeLeft(item: Extract<RecentItem, { kind: "making" }>, now: number): string | null {
-  if (!isPositiveSeconds(item.typicalSeconds) || item.startedAt == null) return null;
-  const left = item.typicalSeconds - Math.max(0, now - item.startedAt);
-  if (left <= 0) return "Taking longer than usual";
-  return `${formatWait(left)} left`;
 }
 
 export interface GatewayNeed {

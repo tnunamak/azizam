@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useReducer, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronRight, Pause, Play, Video } from "lucide-react";
 import { useViewer } from "@/components/shell/session";
@@ -51,16 +51,6 @@ const recentMediaQuery = {
 };
 const OWNER_ROLES = ["owner", "superadmin", "admin"];
 const DEFAULT_VIEWER_NAME = "Your account";
-
-/** The time as a number of seconds, re-read on each render; the page re-renders while work is in progress. */
-function useTicking(active: boolean) {
-  const [, tick] = useReducer((count: number) => count + 1, 0);
-  useEffect(() => {
-    if (!active) return;
-    const id = window.setInterval(tick, 15_000);
-    return () => window.clearInterval(id);
-  }, [active]);
-}
 
 function lastUsed(app: HomeSnapshot["apps"][number]): number | null {
   const times = app.credentials
@@ -442,9 +432,6 @@ export default function HomePage() {
   const firstVisit = signedIn && mediaState === "ready" && items.length === 0;
   const refusal = activeCapRefusal(model.requests);
   const ownerName = home?.authenticated ? (home.gateway?.owner_name?.trim() || null) : null;
-  const hasMaking = items.some((item) => item.kind === "making");
-  useTicking(hasMaking);
-  const now = Date.now() / 1000;
   const viewerName = viewer.name && viewer.name !== DEFAULT_VIEWER_NAME ? viewer.name : null;
   const firstName = firstNameOf(home?.authenticated ? home.user.name : viewerName);
   const greeting = greetingParts(new Date(), firstName, firstVisit);
@@ -579,7 +566,6 @@ export default function HomePage() {
           ) : (
             <Recent
               items={items}
-              now={now}
               views={model.views}
               owner={isOwner}
               mediaState={mediaState}

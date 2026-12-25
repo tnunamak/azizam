@@ -2,7 +2,9 @@
 
 import Link from "next/link";
 import { JobResult } from "@/components/jobs/job-result";
-import { openJobHref } from "@/components/jobs/job-view";
+import { jobView, openJobHref } from "@/components/jobs/job-view";
+import { workNoun } from "@/components/jobs/sent-work";
+import { useActiveJobs } from "@/components/jobs/use-active-jobs";
 import { UnfinishedWork } from "@/components/jobs/unfinished-work";
 
 import {
@@ -2670,6 +2672,12 @@ export default function LibraryPage() {
     () => inProgressMedia(home?.receipts),
     [home?.receipts],
   );
+  const activeJobs = useActiveJobs();
+  const workOf = (jobId?: string) => {
+    if (!jobId) return null;
+    const job = activeJobs.get(jobId);
+    return { href: openJobHref(jobId), ...(job ? { view: jobView(job), noun: workNoun(viewer.id, job) } : {}) };
+  };
   // Only the kinds that occur: the gateway names those in the whole Library, and the loaded items and the chosen
   // kind cover an older gateway that does not.
   const kindOptions = useMemo(
@@ -3116,7 +3124,12 @@ export default function LibraryPage() {
               className={libraryGridLayout}
             >
               {inProgress.map((item) => (
-                <MakingTile key={item.id} kind={item.kind} startedAt={item.startedAt} href={item.jobId ? openJobHref(item.jobId) : null} />
+                <MakingTile
+                  key={item.id}
+                  kind={item.kind}
+                  askedAt={item.startedAt}
+                  {...workOf(item.jobId)}
+                />
               ))}
               {storedTiles}
             </div>

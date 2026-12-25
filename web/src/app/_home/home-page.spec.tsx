@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import HomePage from "@/app/_home/home-page";
 import { takeHomeHandoff } from "@/app/_home/handoff";
 import { firstNameOf, formatWait, greetingFor, orderChooser, parseEpochSeconds } from "@/app/_home/home-model";
+import type { LongJob } from "@/components/jobs/job-notices";
 import { ViewerContext } from "@/components/shell/session";
 import { PICTURE_ITEM, RECORDING_ITEM, stubbedLibrary, type StubbedItem } from "../../../tests/helpers/library-stub";
 
@@ -88,38 +89,10 @@ describe("Home running time estimates", () => {
     ])).toBeNull();
   });
 
-  it("does not add the server/browser clock difference to the expected wait", async () => {
-    const { makingTimeLeft } = await import("./home-model");
-    const item = {
-      kind: "making",
-      key: "test",
-      making: "image",
-      capability: "image",
-      startedAt: 120,
-      typicalSeconds: 30,
-    } as const;
-    expect(makingTimeLeft(item, 100)).toBe("about 30 s left");
-    expect(makingTimeLeft(item, 130)).toBe("about 20 s left");
-    expect(makingTimeLeft(item, 150)).toBe("Taking longer than usual");
-  });
-
-  it("does not invent progress or an ETA for invalid gateway duration estimates", async () => {
-    const { makingProgress, makingTimeLeft } = await import("./home-model");
-    const item = { kind: "making", key: "fixture", making: "image", capability: "image", startedAt: 120 } as const;
-    for (const typicalSeconds of [-5, Number.NaN, Number.POSITIVE_INFINITY]) {
-      expect(makingProgress({ ...item, typicalSeconds }, 130)).toBeNull();
-      expect(makingTimeLeft({ ...item, typicalSeconds }, 130)).toBeNull();
-    }
-    expect(makingProgress({ ...item, typicalSeconds: 40 }, 130)).toBe(0.25);
-    expect(makingTimeLeft({ ...item, typicalSeconds: 40 }, 130)).toBe("about 30 s left");
-  });
-
   it("never shows 60 seconds once a minute has passed", async () => {
-    const { formatWait, makingTimeLeft } = await import("./home-model");
+    const { formatWait } = await import("./home-model");
     expect(formatWait(59.6)).toBe("about 1 min");
     expect(formatWait(59.4)).toBe("about 59 s");
-    const item = { kind: "making", key: "test", making: "image", capability: "image", startedAt: 120, typicalSeconds: 90 } as const;
-    expect(makingTimeLeft(item, 150.4)).toBe("about 1 min left");
   });
 });
 
@@ -217,8 +190,10 @@ function stubFetch(routes: Routes = {}) {
   return calls;
 }
 
-function renderHome(viewer: { id?: string; name?: string; role?: string; admin?: boolean } = {}) {
+function renderHome(viewer: { id?: string; name?: string; role?: string; admin?: boolean } = {}, jobs?: LongJob[]) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  // What the shell last read about the person's jobs.
+  if (jobs) client.setQueryData(["person-jobs", viewer.id], jobs);
   return render(
     <QueryClientProvider client={client}>
       <ViewerContext.Provider
@@ -463,7 +438,7 @@ describe("H5 Make hands the work to Try without the prompt in the address", () =
 });
 
 describe("H6 Recent is the person's own work, and a make in progress comes first", () => {
-  it("puts a running make first with its time left, then results with links to Library", async () => {
+  it("puts a running make first with its usual time, then results with links to Library", async () => {
     const now = Date.now() / 1000;
     stubFetch({
       "/me/api/home": () =>
@@ -476,7 +451,9 @@ describe("H6 Recent is the person's own work, and a make in progress comes first
     const list = await screen.findByRole("list", { name: "Recent work" });
     const tiles = within(list).getAllByRole("listitem");
     expect(tiles[0]).toHaveAttribute("data-making", "true");
-    expect(within(tiles[0]).getByText(/about \d+ s left/i)).toBeVisible();
+    // Nobody has said when the making began, so there is no countdown and no bar.
+    expect(within(tiles[0]).getByText("Usually about 9 s")).toBeVisible();
+    expect(within(tiles[0]).queryByRole("progressbar")).toBeNull();
     const picture = await screen.findByRole("link", { name: /Garden/ });
     expect(picture.getAttribute("href")).toMatch(/^\/library\/?\?asset=asset-1$/);
   });
@@ -509,17 +486,33 @@ describe("H6 Recent is the person's own work, and a make in progress comes first
     expect(screen.queryByText("Your video didn’t finish:")).toBeNull();
   });
 
-  it("reads Taking longer than usual once the typical time has passed", async () => {
-    const now = Date.now() / 1000;
-    stubFetch({
-      "/me/api/home": () =>
-        homePayload({
-          receipts: [{ request_id: "job-2", intent: "image.generate", path: "/gateway/v1/media/jobs/image-generations", status: "running", accepted_at_ms: (now - 120) * 1000 }],
-        }),
-      "/me/api/media": () => ({ assets: [] }),
+  it("says that a make waits its turn, and shows time and a bar only once it is really being made", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const job = (over: Partial<LongJob>): LongJob => ({
+      job_id: "mj_1", intent: "video.generate", status: "running", created_at: now - 600, updated_at: now, assets: [], typical_seconds: 120, ...over,
     });
-    renderHome();
-    expect(await screen.findByText("Taking longer than usual")).toBeVisible();
+    const show = async (jobs: LongJob[]) => {
+      stubFetch({
+        "/me/api/home": () => homePayload({
+          receipts: [{ request_id: "r-1", job_id: "mj_1", intent: "video.generate", path: "/v1/videos", status: "running", accepted_at_ms: (now - 600) * 1000 }],
+        }),
+        "/me/api/media": () => ({ assets: [] }),
+      });
+      renderHome({ id: "alice" }, jobs);
+      return within(await screen.findByRole("list", { name: "Recent work" })).getByRole("listitem");
+    };
+    const waiting = await show([job({ phase: "waiting", queue_position: 2, progress: 5 })]);
+    expect(within(waiting).getByText("Waiting its turn. 2 ahead of you.")).toBeVisible();
+    expect(within(waiting).getByRole("status", { name: "Your video: waiting its turn" })).toBeVisible();
+    expect(within(waiting).queryByRole("progressbar")).toBeNull();
+    cleanup();
+    const started = await show([job({ phase: "making", making_started_at: now - 55 })]);
+    expect(within(started).getByText("About 1 min left")).toBeVisible();
+    expect(within(started).queryByRole("progressbar")).toBeNull();
+    cleanup();
+    const read = await show([job({ phase: "making", making_started_at: now - 200, progress: 80 })]);
+    expect(within(read).getByText("Taking longer than usual")).toBeVisible();
+    expect(within(read).getByRole("progressbar")).toHaveAttribute("aria-valuenow", "80");
   });
 
   it("keeps a running request visible without inventing a countdown when its start time is absent", async () => {
@@ -1802,18 +1795,6 @@ describe("Home presentation copy for incomplete metadata", () => {
 
 
 describe("Home progress and greeting boundaries", () => {
-  it("keeps estimated progress between zero and 95% until the result arrives", async () => {
-    const { makingProgress } = await import("./home-model");
-    const run = { kind: "making" as const, key: "fixture", making: "picture",
-      capability: "fixture", startedAt: 100, typicalSeconds: 20 };
-    expect(makingProgress(run, 95)).toBe(0);
-    expect(makingProgress(run, 110)).toBe(0.5);
-    expect(makingProgress(run, 120)).toBe(0.95);
-    expect(makingProgress(run, 1_000)).toBe(0.95);
-    expect(makingProgress({ ...run, startedAt: null }, 110)).toBeNull();
-    expect(makingProgress({ ...run, typicalSeconds: 0 }, 110)).toBeNull();
-  });
-
   it("changes returning greetings at noon and 6 p.m. local time", () => {
     const date = (hour: number, minute: number) => new Date(2026, 0, 12, hour, minute);
     expect(greetingFor(date(11, 59), "  Sam ", false)).toBe("Good morning, Sam");

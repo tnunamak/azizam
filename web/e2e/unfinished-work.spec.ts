@@ -71,4 +71,38 @@ for (const [width, scheme] of [[390, "light"], [390, "dark"], [1440, "light"], [
     await expect(question).toHaveCount(0);
     await expect(job.getByRole("button", { name: "Cancel" })).toBeVisible();
   });
+
+  test(`work that waits its turn says so, with no bar, on Home and in the Library at ${width} ${scheme}`, async ({ page }) => {
+    await serve(page, width, scheme);
+    const jobs = [
+      { ...making(), job_id: "mj_waiting", phase: "waiting", queue_position: 2, making_started_at: undefined },
+      making(),
+    ];
+    await page.route(/\/me\/api\/jobs\?.*watch=1/, (route) => fulfilJson(route, { jobs, next_cursor: null, polled_at: seconds() }));
+    await page.route("**/me/api/home", async (route) => {
+      const response = await route.fetch();
+      await fulfilJson(route, {
+        ...(await response.json()),
+        receipts: jobs.map((job) => ({
+          request_id: `r_${job.job_id}`, job_id: job.job_id, intent: job.intent, path: "/v1/videos", status: "running",
+          accepted_at_ms: (seconds() - 90) * 1000,
+        })),
+      }, { response });
+    });
+    await page.goto("/");
+    const recent = page.getByRole("list", { name: "Recent work" });
+    await expect(recent.getByText("Waiting its turn. 2 ahead of you.")).toBeVisible();
+    await expect(recent.getByText(/^About \d+ (s|min) left$/)).toBeVisible();
+    await expect(recent.getByRole("progressbar")).toHaveCount(0);
+    await page.screenshot({ path: test.info().outputPath(`home-waiting-${width}-${scheme}.png`) });
+
+    await page.goto("/library/");
+    const waiting = page.getByRole("link", { name: "Your video: Waiting its turn" });
+    await expect(waiting).toBeVisible();
+    await expect(page.getByRole("link", { name: "Making your video" })).toBeVisible();
+    const tile = page.locator("div.aspect-square", { has: waiting }).first();
+    const fits = await tile.evaluate((node) => node.scrollHeight <= node.clientHeight + 1 && node.scrollWidth <= node.clientWidth + 1);
+    expect(fits, "the words fit the tile").toBe(true);
+    await page.screenshot({ path: test.info().outputPath(`library-waiting-${width}-${scheme}.png`) });
+  });
 }

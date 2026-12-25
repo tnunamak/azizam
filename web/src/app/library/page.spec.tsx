@@ -1486,7 +1486,7 @@ describe("Library honesty and access", () => {
     renderLibrary();
     expect(await screen.findByText("Making your picture")).toBeVisible();
     expect(screen.getByText("Making your video")).toBeVisible();
-    expect(screen.getByText(/^Started/)).toBeVisible();
+    expect(screen.getByText(/^Asked for/)).toBeVisible();
     expect(screen.queryByText("No creations yet")).toBeNull();
     expect(screen.queryByRole("button", { name: /Making/ })).toBeNull();
     expect(screen.getByText("Making your picture").closest("button")).toBeNull();

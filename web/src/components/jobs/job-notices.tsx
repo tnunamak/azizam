@@ -6,8 +6,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, CircleAlert, X } from "lucide-react";
 import { useViewer } from "@/components/shell/session";
 import { networkFetch } from "@/lib/network-error";
-import { intentKind, madeNoun } from "./job-view";
 import { CREATION_OPENED, openedCreations } from "./opened-creations";
+import { workNoun } from "./sent-work";
 
 export type LongJob = {
   job_id: string;
@@ -39,8 +39,8 @@ const resultKey = (personId: string | undefined | null, jobId: string) =>
 export const terminalJob = (job: LongJob) =>
   ["succeeded", "failed", "canceled"].includes(job.status);
 
-export function jobLabel(job: LongJob) {
-  const noun = madeNoun(intentKind(job.intent));
+export function jobLabel(job: LongJob, personId: string | null | undefined) {
+  const noun = workNoun(personId, job);
   return noun.charAt(0).toUpperCase() + noun.slice(1);
 }
 
@@ -220,7 +220,7 @@ function PersonJobNotices({ personId }: { personId: string }) {
   // they become visible. Replayed polls never add a second copy of a job.
   const groups = new Map<string, LongJob[]>();
   for (const job of notices) {
-    const key = `${jobLabel(job)}:${job.status}`;
+    const key = `${jobLabel(job, personId)}:${job.status}`;
     const group = groups.get(key) ?? [];
     group.push(job);
     groups.set(key, group);
@@ -287,7 +287,7 @@ export function JobNotice({
       remaining.current = Math.max(0, remaining.current - (Date.now() - started));
     };
   }, [identity, hovered, focused]);
-  const label = jobLabel(job);
+  const label = jobLabel(job, useViewer().id);
   const plural = ({
     Picture: "pictures",
     Video: "videos",

@@ -18,7 +18,8 @@ export type SetupProgress = SharedSetupProgress & {
     observed_external_client?: { recorded: boolean; source: string };
   };
 };
-export type HomeCapability = SharedHomeCapability;
+/** `wait_seconds`: how long a new request waits before its turn. Absent when nobody knows. */
+export type HomeCapability = SharedHomeCapability & { wait_seconds?: number | null };
 export type HomeSnapshot = SharedHomeSnapshot & {
   user: NonNullable<SharedHomeSnapshot["user"]>;
 };

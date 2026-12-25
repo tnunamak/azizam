@@ -1,34 +1,38 @@
+"use client";
+
 import Link from "next/link";
 import { AudioLines, File, ImageIcon, Video } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { RelativeTime } from "@/components/product/relative-time";
+import { type JobView, madeNoun, placeWords, tileWords } from "@/components/jobs/job-view";
+import { useNow } from "@/components/jobs/job-card";
 
 export type MakingKind = string;
-
-export const MAKING_COPY: Record<MakingKind, string> = {
-  image: "Making your picture",
-  video: "Making your video",
-  audio: "Making your audio",
-};
 
 const ICONS: Readonly<Record<string, typeof ImageIcon>> = { image: ImageIcon, video: Video, audio: AudioLines };
 
 /**
- * Work the gateway accepted and is still making: calm. `href` opens it. The
+ * Work the gateway accepted and has not finished: calm. `href` opens it. The
  * words stay visible at every width, because a bare icon on a phone does not
  * say what is happening or that it may not finish. `risk` is the one warning
- * the viewer needs; the start time is secondary and may be dropped on a phone.
+ * the viewer needs; the time is secondary and may be dropped on a phone.
  */
 export function MakingTile({
   kind,
-  startedAt,
+  noun = madeNoun(kind),
+  view,
+  askedAt,
   risk,
   href,
   className,
 }: {
   kind: MakingKind;
-  /** Epoch seconds. */
-  startedAt?: number | null;
+  /** What it makes, when its job says more than its kind: "song". */
+  noun?: string;
+  /** How its job is doing. Without it, nobody knows whether its turn has come. */
+  view?: JobView | null;
+  /** Epoch seconds. When it was asked for, which is not when the making began. */
+  askedAt?: number | null;
   risk?: string | null;
   /** The page that shows its words, its time and Cancel. */
   href?: string | null;
@@ -36,7 +40,11 @@ export function MakingTile({
 }) {
   const knownKind = Object.prototype.hasOwnProperty.call(ICONS, kind);
   const Icon = (knownKind ? ICONS[kind] : undefined) ?? File;
-  const words = (knownKind ? MAKING_COPY[kind] : undefined) ?? "Making your item";
+  const now = useNow(view?.makingSince != null);
+  const waiting = view?.state === "waiting" && !view.stopping;
+  const { title, line } = tileWords(view ?? null, noun, now);
+  const words = view?.stopping ? `Stopping your ${noun}` : waiting ? <><span className="sr-only">Your {noun}: </span>Waiting its turn</> : title;
+  const detail = waiting ? placeWords(view.ahead) : view?.makingSince != null ? line : null;
   return (
     <div
       className={cn(
@@ -47,7 +55,8 @@ export function MakingTile({
       <Icon
         aria-hidden="true"
         className={cn(
-          "size-5 shrink-0 motion-safe:animate-pulse",
+          "size-5 shrink-0",
+          !waiting && "motion-safe:animate-pulse",
           // A phone tile is about 86 px wide: with a warning the words need the room.
           risk && "max-sm:hidden",
         )}
@@ -57,9 +66,11 @@ export function MakingTile({
           <Link prefetch={false} href={href} className="group-hover:underline after:absolute after:inset-0">{words}</Link>
         ) : words}
       </p>
-      {startedAt != null ? (
+      {detail ? (
+        <p className="text-badge font-normal max-sm:sr-only">{detail}</p>
+      ) : askedAt != null ? (
         <p className="text-badge font-normal max-sm:sr-only">
-          Started <RelativeTime ts={startedAt} fallback="" />
+          Asked for <RelativeTime ts={askedAt} fallback="" />
         </p>
       ) : null}
       {risk ? (

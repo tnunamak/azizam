@@ -11,7 +11,7 @@ import { jobView, type JobView, KEEPS_GOING, soFarWords, usualWords, waitingWord
 import { useWatchedJob } from "./use-watched-job";
 
 /** Now, in epoch seconds, each second while `active`. */
-function useNow(active: boolean) {
+export function useNow(active: boolean) {
   const [now, setNow] = useState(() => Date.now() / 1000);
   useEffect(() => {
     if (!active) return;

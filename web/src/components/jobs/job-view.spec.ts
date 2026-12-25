@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { LongJob } from "./job-notices";
-import { jobView, madeNoun, soFarWords, usualWords, waitingWords } from "./job-view";
+import { jobView, madeNoun, soFarWords, tileWords, usualWords, waitingWords } from "./job-view";
 
 const job = (patch: Partial<LongJob>): LongJob => ({
   job_id: "mj_1", intent: "video.generate", status: "running", created_at: 1, updated_at: 1, assets: [], ...patch,
@@ -54,4 +54,28 @@ test("what is made is named by the most exact kind that has a word", () => {
   expect(madeNoun("video")).toBe("video");
   expect(madeNoun("upscale", "image")).toBe("picture");
   expect(madeNoun("constructor", undefined, "other")).toBe("creation");
+});
+
+test("a bar needs a real reading: not a step the gateway counts, and not while it waits", () => {
+  expect(jobView(job({ phase: "making", progress: 40 })).progress).toBe(40);
+  expect(jobView(job({ progress: 40 })).progress).toBeNull();
+  expect(jobView(job({ phase: "waiting", progress: 5 })).progress).toBeNull();
+  expect(jobView(job({ phase: "making", progress: 0 })).progress).toBeNull();
+  expect(jobView(job({ phase: "making" })).progress).toBeNull();
+});
+
+test("a tile counts down only from the real start", () => {
+  const tile = (over: Partial<LongJob>, now: number) => tileWords(jobView(job(over)), "video", now);
+  const making = { phase: "making", making_started_at: 100, typical_seconds: 120 };
+  expect(tile({ phase: "waiting", queue_position: 2, typical_seconds: 120 }, 900))
+    .toEqual({ title: "Your video", line: "Waiting its turn. 2 ahead of you." });
+  expect(tile(making, 140)).toEqual({ title: "Making your video", line: "About 1 min left" });
+  // A gateway clock ahead of this one never adds time.
+  expect(tile(making, 90).line).toBe("About 2 min left");
+  expect(tile(making, 230).line).toBe("Taking longer than usual");
+  expect(tile({ phase: "making", making_started_at: 100 }, 140).line).toBe("40 s so far");
+  expect(tile({ phase: "making", typical_seconds: 120 }, 900).line).toBe("Usually about 2 min");
+  expect(tile({ phase: "making", making_started_at: 100, cancel_requested: true }, 140))
+    .toEqual({ title: "Your video", line: "Stopping" });
+  expect(tileWords(null, "song", 900)).toEqual({ title: "Making your song", line: "Not finished yet" });
 });

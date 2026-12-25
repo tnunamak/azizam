@@ -15,6 +15,8 @@ export interface JobView {
   /** When the making itself began, in epoch seconds; null when no answer says. */
   makingSince: number | null;
   typicalSeconds: number | null;
+  /** How far the making is, 1 to 100, only from a real reading. */
+  progress: number | null;
   /** Why it stopped, as the gateway tells the person; null when it does not say. */
   reason: string | null;
   /** The same request can work the next time. A request refused for what it asks, or for who asks, cannot. */
@@ -45,6 +47,8 @@ function stateOf(job: LongJob): JobState {
 export function jobView(job: LongJob, typicalSeconds?: number | null): JobView {
   const state = stateOf(job);
   const typical = job.typical_seconds ?? typicalSeconds;
+  // Without `phase`, the number is a step the gateway counts itself, such as 5 for handed over: no reading.
+  const reading = state === "making" && job.phase === "making" ? job.progress : null;
   return {
     state,
     ahead: state === "waiting" && typeof job.queue_position === "number" && job.queue_position >= 0
@@ -52,6 +56,7 @@ export function jobView(job: LongJob, typicalSeconds?: number | null): JobView {
       : null,
     makingSince: state === "making" && isPositiveSeconds(job.making_started_at) ? job.making_started_at : null,
     typicalSeconds: isPositiveSeconds(typical) ? typical : null,
+    progress: typeof reading === "number" && reading >= 1 && reading <= 100 ? reading : null,
     reason: job.error_details?.layer === "unknown" ? null : sentenceForPeople(job.error),
     sameCanWork: job.error_category !== "client" && job.error_category !== "policy",
     stopping: !hasEnded(state) && (job.cancel_requested === true || job.status === "cancel_requested"),
@@ -86,9 +91,15 @@ export const intentKind = (intent: string) => intent.split(".")[0];
 
 export const KEEPS_GOING = "You can close this. The result will be in your Library.";
 
+/** Its place in the queue: "You are next", "2 ahead of you", or null when it is not known. */
+export function placeWords(ahead: number | null): string | null {
+  if (ahead === null) return null;
+  return ahead === 0 ? "You are next" : `${ahead} ahead of you`;
+}
+
 export function waitingWords(ahead: number | null): string {
-  if (ahead === null) return "Waiting its turn.";
-  return ahead === 0 ? "Waiting its turn. You are next." : `Waiting its turn. ${ahead} ahead of you.`;
+  const place = placeWords(ahead);
+  return place ? `Waiting its turn. ${place}.` : "Waiting its turn.";
 }
 
 /** "Usually about 2 min", or null when nobody knows. */
@@ -105,4 +116,23 @@ export function soFarWords(makingSince: number | null, now: number): string | nu
   const minutes = Math.floor(seconds / 60);
   if (minutes < 60) return `${minutes} min so far`;
   return `${Math.floor(minutes / 60)} h ${minutes % 60} min so far`;
+}
+
+/**
+ * What a small tile says: what it is, and one line on how it is doing. The time left counts from when the making
+ * began. When nobody knows that, the line gives the usual time and never a countdown.
+ */
+export function tileWords(view: JobView | null, noun: string, now: number): { title: string; line: string } {
+  if (view?.stopping) return { title: `Your ${noun}`, line: "Stopping" };
+  if (view?.state === "waiting") return { title: `Your ${noun}`, line: waitingWords(view.ahead) };
+  return { title: `Making your ${noun}`, line: makingLine(view, now) };
+}
+
+function makingLine(view: JobView | null, now: number): string {
+  if (!view) return "Not finished yet";
+  const { makingSince, typicalSeconds } = view;
+  if (makingSince === null) return usualWords(typicalSeconds) ?? "Not finished yet";
+  if (typicalSeconds === null) return soFarWords(makingSince, now) ?? "Not finished yet";
+  const left = formatWait(typicalSeconds - Math.max(0, now - makingSince));
+  return left ? `${left.charAt(0).toUpperCase()}${left.slice(1)} left` : "Taking longer than usual";
 }

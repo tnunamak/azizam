@@ -32,7 +32,7 @@ export function JobResult({ jobId }: { jobId: string }) {
   });
   const [closed, setClosed] = useState(false);
   const view = jobView(job);
-  const label = jobLabel(job);
+  const label = jobLabel(job, viewer.id);
   const noun = label === "3D model" ? label : label.toLowerCase();
   const heading = `${label} ${view.stopping ? "is stopping" : STATE_WORDS[view.state]}`;
   const lost = !known && (gone || unreachable);

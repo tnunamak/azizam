@@ -1147,9 +1147,56 @@ test.each([false, true])("accepted work is remembered for Home and the Library; 
   expect(await screen.findByText(/Waiting its turn/)).toBeVisible();
   // The person's own list of jobs has the id without the video route's prefix.
   expect(readSent("alice", "mj_1")).toEqual(forgotten
-    ? { jobId: "mj_1", tab: "workflow", model: "wf-clip", prompt: "", forgotten: true }
-    : { jobId: "mj_1", tab: "workflow", model: "wf-clip", prompt: "A red fox", values: { prompt: "A red fox" } });
+    ? { jobId: "mj_1", tab: "workflow", model: "wf-clip", kind: "video", prompt: "", forgotten: true }
+    : { jobId: "mj_1", tab: "workflow", model: "wf-clip", kind: "video", prompt: "A red fox", values: { prompt: "A red fox" } });
   sessionStorage.clear();
+});
+
+function serveSong(submit: () => Response) {
+  mocks.params = new URLSearchParams("capability=workflow");
+  const sent: Array<{ url: string; key: string | null; body: unknown }> = [];
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+    if (url === "/me/api/models/catalog?for=try") return response(models);
+    if (url === "/me/api/workflows") return response({ workflows: [{
+      id: "wf-song", title: "Song maker", capability: "music", typical_seconds: 30,
+      inputs: [{ name: "prompt", type: "string" }],
+      outputs: [{ kind: "audio" }],
+      example_request: { path: "/v1/audio/generate", body: { model: "tune", prompt: "Gentle piano" } },
+    }] });
+    if (init?.method === "POST") {
+      sent.push({ url, key: new Headers(init.headers).get("idempotency-key"), body: JSON.parse(String(init.body)) });
+      return submit();
+    }
+    if (url.endsWith("/content")) return tryJson({ object: "audio.generation", data: [{ asset_id: "aud_1", media_type: "audio/wav", url: "/songs/made.wav" }] });
+    if (url === "/gateway/v1/media/jobs/mj_song") return tryJson({ object: "media.job", id: "mj_song", status: "succeeded" });
+    return tryJson({}, 404);
+  });
+  render(
+    <QueryClientProvider client={new QueryClient()}><TryPage /></QueryClientProvider>,
+  );
+  return sent;
+}
+
+test("a song is kept work: its job is followed and the song appears by itself", async () => {
+  const sent = serveSong(() => tryJson({ object: "media.job", id: "mj_song", job_id: "mj_song", status: "queued" }, 202));
+  await pressRun();
+  expect(await screen.findByRole("heading", { name: "Your song" })).toBeVisible();
+  expect(await screen.findByRole("link", { name: "Download audio" })).toHaveAttribute("href", "/songs/made.wav");
+  expect(sent).toEqual([{
+    url: "/gateway/v1/media/jobs",
+    key: expect.stringMatching(/^try-/),
+    body: { intent: "audio.generate", request: { model: "tune", prompt: "Gentle piano" } },
+  }]);
+});
+
+test("a song whose connection drops is asked for again with the same key, then says where to look", async () => {
+  const sent = serveSong(() => { throw new TypeError("Failed to fetch"); });
+  await pressRun();
+  expect(await screen.findByRole("heading", { name: "The connection dropped" })).toBeVisible();
+  expect(screen.getByText("Look in your Library in a minute. If it isn’t there, try again.")).toBeVisible();
+  expect(screen.getByRole("link", { name: "Open Library" })).toBeVisible();
+  expect(sent).toHaveLength(2);
+  expect(sent[1].key).toBe(sent[0].key);
 });
 
 test("a long completed chat keeps every character including the tail", async () => {

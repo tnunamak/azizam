@@ -122,7 +122,9 @@ test("H6 a make in progress is first in Recent, and a finished picture opens Lib
   await page.goto("/");
   const recent = page.getByRole("list", { name: "Recent work" });
   await expect(recent.getByRole("listitem").first()).toHaveAttribute("data-making", "true");
-  await expect(recent.getByText(/about \d+ s left/i)).toBeVisible();
+  // Its real start is not known here, so there is no countdown and no bar.
+  await expect(recent.getByText("Usually about 9 s")).toBeVisible();
+  await expect(recent.getByRole("progressbar")).toHaveCount(0);
   const finished = page.getByRole("link", { name: /Raised bed, late afternoon/ });
   await expect(finished).toHaveAttribute("href", /\/library\/?\?asset=asset-finished/);
 });

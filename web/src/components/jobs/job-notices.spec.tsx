@@ -16,6 +16,7 @@ import {
   type LongJob,
 } from "./job-notices";
 import { JobResult } from "./job-result";
+import { rememberSent } from "./sent-work";
 
 const job: LongJob = {
   job_id: "j1",
@@ -555,4 +556,19 @@ test("auto-dismissal is session scoped and queued notices receive a full lifetim
     await vi.advanceTimersByTimeAsync(0);
   });
   expect(screen.getByRole("region", { name: "Job updates" })).toBeEmptyDOMElement();
+});
+
+test("the notice calls a song a song, as the card in Try did, though its job only says audio", () => {
+  const song = { ...job, intent: "audio.generate", status: "succeeded" };
+  const show = (id: string) => render(
+    <ViewerContext.Provider value={{ authenticated: true, id, name: id, email: null, role: "member", admin: false }}>
+      <JobNotice job={song} onDismiss={() => {}} />
+    </ViewerContext.Provider>,
+  );
+  rememberSent("alice", { jobId: "j1", tab: "workflow", model: "tune", kind: "music", prompt: "x", forgotten: true });
+  show("alice");
+  expect(screen.getByText("Song is ready")).toBeVisible();
+  cleanup();
+  show("robin");
+  expect(screen.getByText("Audio is ready")).toBeVisible();
 });

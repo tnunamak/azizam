@@ -4,7 +4,7 @@
  * The words stay in sessionStorage, as Home's do, and leave with the tab. Files are held in memory only.
  */
 import { storeHomeHandoff } from "@/app/_home/handoff";
-import { intentKind } from "./job-view";
+import { intentKind, madeNoun } from "./job-view";
 
 const KEPT = 20;
 const storageKey = (personId: string) => `azizam:sent-work:v1:${personId}`;
@@ -14,6 +14,8 @@ export interface SentWork {
   /** The Try tab that sent it. */
   tab: "image" | "workflow";
   model: string;
+  /** What it makes, in the catalog's word ("music"). A job may only say "audio". */
+  kind?: string;
   prompt: string;
   /** Every field of a workflow's form, for a request that has more than one box of words. */
   values?: Record<string, unknown>;
@@ -27,10 +29,10 @@ export interface SentWork {
 const filesOf = new Map<string, File[]>();
 
 export function rememberSent(personId: string, sent: SentWork, files: Record<string, File | null | undefined> = {}): void {
-  const { jobId, tab, model } = sent;
+  const { jobId, tab, model, kind } = sent;
   const chosen = sent.forgotten ? [] : Object.entries(files).filter((entry): entry is [string, File] => Boolean(entry[1]));
   const row: SentWork = sent.forgotten
-    ? { jobId, tab, model, prompt: "", forgotten: true }
+    ? { jobId, tab, model, ...(kind ? { kind } : {}), prompt: "", forgotten: true }
     : {
         ...sent,
         ...(chosen.length
@@ -61,6 +63,10 @@ function readAll(personId: string): SentWork[] {
 export function readSent(personId: string | null | undefined, jobId: string): SentWork | null {
   return personId ? (readAll(personId).find((item) => item.jobId === jobId) ?? null) : null;
 }
+
+/** The word for what a job makes. The tab that sent it knows it best, so the card, the notice and the tiles agree. */
+export const workNoun = (personId: string | null | undefined, job: { job_id: string; intent: string }) =>
+  madeNoun(readSent(personId, job.job_id)?.kind, intentKind(job.intent));
 
 /** Files this request had that are gone, since a reload drops them. */
 export const filesAreGone = (sent: SentWork) => Boolean(sent.fileInputs?.length) && !filesOf.has(sent.jobId);

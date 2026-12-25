@@ -90,6 +90,7 @@ import { JobFailedError, noAnswerYet, runFailure, StillMakingError } from "./run
 import { rememberSent } from "@/components/jobs/sent-work";
 import { personJobId } from "@/components/jobs/use-watched-job";
 import { acceptedJob } from "./accepted-job";
+import { keptRequest, sendKept } from "./kept-request";
 import { Button } from "@/components/ui/button";
 import { useCopied } from "@/components/ui/copy-button";
 import { MediaInput } from "@/components/media-input/media-input";
@@ -528,18 +529,10 @@ const IMAGE_JOB_PATH = "/gateway/v1/media/jobs/image-generations";
 function lostCopy(
   tab: TryTab,
 ): Pick<TryError, "heading" | "message" | "library"> {
-  if (tab === "image")
+  if (tab === "image" || tab === "speech" || tab === "workflow")
     return {
-      heading: "Your picture may still be finishing",
-      message:
-        "The connection dropped, but the gateway may still be making it. If it finishes, it will appear in your Library.",
-      library: true,
-    };
-  if (tab === "speech" || tab === "workflow")
-    return {
-      heading: `Your ${tab === "speech" ? "audio" : "result"} may still be finishing`,
-      message:
-        "The connection dropped, but the gateway may still be working. If it finishes, it will appear in your Library.",
+      heading: "The connection dropped",
+      message: "Look in your Library in a minute. If it isn’t there, try again.",
       library: true,
     };
   return {
@@ -2381,18 +2374,21 @@ export default function TryPage() {
           body: form,
         });
       } else {
-        result = await publicRequest(request.path, runKey.secret, {
+        const kept = tab === "workflow" ? keptRequest(request.path, request.body) : null;
+        const init = {
           method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(request.body),
-        });
+          headers: { "content-type": "application/json", ...(kept ? { "idempotency-key": newIdempotencyKey() } : {}) },
+          body: JSON.stringify(kept ? kept.body : request.body),
+        };
+        const send = () => publicRequest(kept?.path ?? request.path, runKey.secret, init);
+        result = await (kept ? sendKept(send, isNetworkFailure) : send());
       }
       if (superseded()) return;
       const lookup = receiptLookup(result.response, result.payload, result.requestId);
       if (superseded()) return;
       const accepted = tab === "workflow" ? workflowJob(result.payload) : null;
       if (accepted)
-        rememberRun(accepted.id, { tab: "workflow", model: selectedModel.workflow, prompt: prompt.workflow, forgotten: forgetRun });
+        rememberRun(accepted.id, { tab: "workflow", model: selectedModel.workflow, kind: runWorkflow?.capability, prompt: prompt.workflow, forgotten: forgetRun });
       const oldUrls = [
         results[tab]?.audioUrl,
         ...(results[tab]?.media?.map((item) => item.url) ?? []),
@@ -2626,7 +2622,7 @@ export default function TryPage() {
   }
 
   /** What was sent, so Home and the Library can show its words and send it again. */
-  function rememberRun(jobId: string, run: { tab: "image" | "workflow"; model: string; prompt: string; forgotten: boolean }) {
+  function rememberRun(jobId: string, run: { tab: "image" | "workflow"; model: string; kind?: string; prompt: string; forgotten: boolean }) {
     if (!viewer.id) return;
     const { tab, model: ran, forgotten } = run;
     const values = tab === "workflow" ? (JSON.parse(run.prompt) as Record<string, unknown>) : undefined;
@@ -2637,6 +2633,7 @@ export default function TryPage() {
         jobId: personJobId(jobId),
         tab,
         model: ran,
+        ...(run.kind ? { kind: run.kind } : {}),
         prompt: typeof words === "string" ? words : "",
         ...(values ? { values } : {}),
         ...(forgotten ? { forgotten: true } : {}),

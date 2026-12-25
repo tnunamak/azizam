@@ -9,8 +9,8 @@ import { useViewer } from "@/components/shell/session";
 import { Button } from "@/components/ui/button";
 import { dismissFailures, useDismissedFailures } from "./dismissed-failures";
 import { jobRequest, type LongJob } from "./job-notices";
-import { intentKind, jobView, madeNoun } from "./job-view";
-import { againLink, filesAreGone, handOver, readSent } from "./sent-work";
+import { jobView } from "./job-view";
+import { againLink, filesAreGone, handOver, readSent, workNoun } from "./sent-work";
 
 const SHOWN = 3;
 
@@ -83,7 +83,7 @@ export function focusPageHeading() {
 }
 
 export function UnfinishedCard({ job, personId, onDismiss }: { job: LongJob; personId: string; onDismiss: () => void }) {
-  const noun = madeNoun(intentKind(job.intent));
+  const noun = workNoun(personId, job);
   const { reason, sameCanWork } = jobView(job);
   const sent = readSent(personId, job.job_id);
   const edit = !sameCanWork && reason !== null;

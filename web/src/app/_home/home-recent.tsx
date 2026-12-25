@@ -6,13 +6,17 @@ import { cn } from "@/lib/cn";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { RelativeTime } from "@/components/product/relative-time";
-import { MAKING_COPY } from "@/components/product/making-tile";
 import { capabilityMeta, SectionHeading } from "@/components/product/readiness";
 import { CAPTION_META, CAPTION_TITLE, MediaTile } from "./home-media-tile";
 import { useEffect, useState } from "react";
-import { makingProgress, makingPrompt, makingRisk, makingTimeLeft, type MakingKind as HomeMakingKind, type RecentItem } from "./home-model";
+import { makingPrompt, makingRisk, type MakingKind as HomeMakingKind, type RecentItem } from "./home-model";
 import { readMade, type HomeMade } from "./handoff";
-import { openJobHref } from "@/components/jobs/job-view";
+import { useViewer } from "@/components/shell/session";
+import { useNow } from "@/components/jobs/job-card";
+import type { LongJob } from "@/components/jobs/job-notices";
+import { jobView, madeNoun, openJobHref, tileWords, usualWords } from "@/components/jobs/job-view";
+import { workNoun } from "@/components/jobs/sent-work";
+import { useActiveJobs } from "@/components/jobs/use-active-jobs";
 import type { CapabilityView } from "@/lib/capability-state";
 
 /** Six tiles on a wide screen and four beside the owner's panel. A phone shows the first four. */
@@ -48,33 +52,37 @@ export function RecentLoading() {
 const MAKING_CAPABILITY: Record<HomeMakingKind, string> = { image: "image", video: "video", audio: "speech" };
 
 /**
- * A make that is still running: its tile first, with the words it was started with (when this tab started
- * it) and the time left, then the result.
+ * A make that is not finished: its tile first, with the words it was started with (when this tab started it) and how
+ * it is doing, then the result. The bar is there only for a real reading of how far it is.
  */
 function MakingTileView({
   item,
-  now,
+  job,
   risk,
   prompt,
   className,
 }: {
   item: Making;
-  now: number;
+  /** Its job, when the shell has seen it. */
+  job: LongJob | undefined;
   risk: string | null;
   prompt: string | null;
   className?: string;
 }) {
-  const progress = makingProgress(item, now);
-  const timeLeft = makingTimeLeft(item, now);
-  const overdue = timeLeft === "Taking longer than usual";
+  const viewer = useViewer();
+  const view = job ? jobView(job, item.typicalSeconds) : null;
+  const now = useNow(view?.makingSince != null);
   const making = item.making as HomeMakingKind;
-  const copy = MAKING_COPY[making];
+  const { title: copy, line } = tileWords(view, job ? workNoun(viewer.id, job) : madeNoun(making), now);
+  const progress = view?.progress ?? null;
+  const state = view?.stopping ? "stopping" : view?.state === "waiting" ? "waiting its turn" : null;
+  const moving = view?.state !== "waiting" && "animate-pulse motion-reduce:animate-none";
   const { icon: Icon, tone, tint } = capabilityMeta(MAKING_CAPABILITY[making]);
   return (
     <li className={cn("group relative flex min-w-0 flex-col", className)} data-slot="recent-tile" data-making="true">
       <div
         role="status"
-        aria-label={copy}
+        aria-label={state ? `${copy}: ${state}` : copy}
         className={cn(
           "bg-muted rounded-media relative flex aspect-square w-full overflow-hidden",
           prompt ? "flex-col p-4" : "items-center justify-center",
@@ -82,24 +90,24 @@ function MakingTileView({
       >
         {prompt ? (
           <>
-            <Icon aria-hidden="true" className={cn("size-4 shrink-0 animate-pulse motion-reduce:animate-none", tone)} />
+            <Icon aria-hidden="true" className={cn("size-4 shrink-0", moving, tone)} />
             <p className="text-foreground text-label mt-3 line-clamp-3 font-normal">{prompt}</p>
           </>
         ) : (
           <span className={cn("flex size-12 items-center justify-center rounded-full", tint)}>
-            <Icon aria-hidden="true" className={cn("size-6 animate-pulse motion-reduce:animate-none", tone)} />
+            <Icon aria-hidden="true" className={cn("size-6", moving, tone)} />
           </span>
         )}
-        {progress != null ? (
+        {progress !== null ? (
           <div
             role="progressbar"
             aria-label={`${copy} progress`}
             aria-valuemin={0}
             aria-valuemax={100}
-            aria-valuenow={Math.round(progress * 100)}
+            aria-valuenow={Math.round(progress)}
             className="bg-border absolute inset-x-3 bottom-3 h-1 overflow-hidden rounded-full"
           >
-            <div className="bg-foreground/70 h-full rounded-full" style={{ width: `${Math.round(progress * 100)}%` }} />
+            <div className="bg-foreground/70 h-full rounded-full" style={{ width: `${Math.round(progress)}%` }} />
           </div>
         ) : null}
       </div>
@@ -112,13 +120,9 @@ function MakingTileView({
         ) : copy}
       </p>
       {risk ? <p className="text-warning text-badge mt-0.5">{risk}</p> : null}
-      <p className={CAPTION_META}>{overdue ? timeLeft : timeLeft ? capitalise(timeLeft) : "Making"}</p>
+      <p className={CAPTION_META}>{view ? line : (usualWords(item.typicalSeconds) ?? line)}</p>
     </li>
   );
-}
-
-function capitalise(text: string): string {
-  return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
 /**
@@ -156,7 +160,6 @@ function ChatTileView({ item, className }: { item: Extract<RecentItem, { kind: "
  */
 export function Recent({
   items,
-  now,
   views,
   owner,
   mediaState,
@@ -164,7 +167,6 @@ export function Recent({
   retrying,
 }: {
   items: RecentItem[];
-  now: number;
   /** Each capability's state, so a make on a capability that is not working says so. */
   views: CapabilityView[];
   owner: boolean;
@@ -176,6 +178,7 @@ export function Recent({
   // Read after mount: sessionStorage is the browser's, and the first render must match the server's.
   const [made, setMade] = useState<HomeMade[]>([]);
   useEffect(() => setMade(readMade()), []);
+  const jobs = useActiveJobs();
   return (
     <section aria-labelledby="recent-heading">
       <SectionHeading
@@ -221,7 +224,7 @@ export function Recent({
                   <MakingTileView
                     key={item.key}
                     item={item}
-                    now={now}
+                    job={item.jobId ? jobs.get(item.jobId) : undefined}
                     risk={makingRisk(item, views)}
                     prompt={makingPrompt(item, made)}
                     className={className}
