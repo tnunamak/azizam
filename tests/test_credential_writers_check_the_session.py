@@ -409,6 +409,9 @@ REVIEWED_UNGUARDED_TABLES = {
     "service_accounts": "a name for an admin key's owner; the key itself is in `credentials`, guarded",
     "account_access": "a person's plan and state, not a secret",
     "session_apps": "the App a sign-in acts through; it cannot hold keys or trusted addresses",
+    "setup_key_objects": "which Apps and plans a setup key made, so which it may manage. No browser sign-in writes a row: only "
+                         "record_made does, in the write a setup key itself asked for, after that transaction checked that the "
+                         "key is live and its person is still the owner (gateway/management_keys.py)",
     "operator_settings": "settings; the ones that hold a secret keep it in provider_secrets, and the registry and OIDC writers are guarded",
 }
 NOT_CREDENTIAL_TABLES = {
