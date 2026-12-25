@@ -65,12 +65,12 @@
       {
         "body": {
           "kind": "binary",
-          "len": 3405,
+          "len": 3384,
           "magic": "7b2262696e64696e",
-          "sha256": "48e79753a22d39ea28cf72a65da674c0dc89c8c119e7661e70a365cea0613d5a"
+          "sha256": "5bc612e106741ec30458c3e2b46faf4ee2d5383016fa9f6ebd923b143144f969"
         },
         "created": "<time>",
-        "sha": "sha256:48e79753a22d39ea28cf72a65da674c0dc89c8c119e7661e70a365cea0613d5a"
+        "sha": "sha256:5bc612e106741ec30458c3e2b46faf4ee2d5383016fa9f6ebd923b143144f969"
       },
       {
         "body": {
@@ -100,12 +100,12 @@
         "job_id": "<job:1>"
       },
       {
-        "blob_sha": "sha256:48e79753a22d39ea28cf72a65da674c0dc89c8c119e7661e70a365cea0613d5a",
+        "blob_sha": "sha256:4e9a7a59f24ddbad6d85f007a7cd67c266986bfd69be0f09acb6174618a23f2f",
         "holder_kind": "job",
         "job_id": "<job:1>"
       },
       {
-        "blob_sha": "sha256:4e9a7a59f24ddbad6d85f007a7cd67c266986bfd69be0f09acb6174618a23f2f",
+        "blob_sha": "sha256:5bc612e106741ec30458c3e2b46faf4ee2d5383016fa9f6ebd923b143144f969",
         "holder_kind": "job",
         "job_id": "<job:1>"
       }
@@ -116,7 +116,7 @@
         "envelope_json": {
           "definitions": {
             "binding": "sha256:25c2400f35618320b9a13c78a29157f3ef234dd81c7ea6e35cdbdba177da9732",
-            "contract": "sha256:48e79753a22d39ea28cf72a65da674c0dc89c8c119e7661e70a365cea0613d5a",
+            "contract": "sha256:5bc612e106741ec30458c3e2b46faf4ee2d5383016fa9f6ebd923b143144f969",
             "protocol": {
               "id": "node-graph",
               "revision": "sha256:74ba3a05d7af71265f2e9d6622cd6490d14c5ee33df594f697a96154a07f8d52"
@@ -143,7 +143,7 @@
             "incarnation": "bundled",
             "kind": "workflow",
             "record_revision": 1,
-            "revision": "sha256:47c3e4ca7762d3b79f3f5ed8220343d853b6a6e2f0e56351a3f13af44dfb4394"
+            "revision": "sha256:1e2a970422e3d27c9dbdb11860023a61cc573ad7b7ed8b9a59cf4de1c69ba2a6"
           },
           "upstream": {
             "origin_digest": "sha256:fd47323ed65e7a4a38a5ae6b27f4f882b131e0ffe3ca43e6496ad9650efcd371",
