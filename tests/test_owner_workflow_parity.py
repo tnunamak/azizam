@@ -23,6 +23,7 @@ from tests.support.config_snapshot import publish_section
 from tests.test_s7_parity_video_create import await_status
 
 from gateway.video_limits import video_limits
+from gateway.workflow_identity import compatibility_name
 from gateway.workflow_openapi import short_id, workflow_catalog
 from tests.support.c2d_parity import shipped_registry
 
@@ -161,6 +162,7 @@ def test_bundled_video_catalog_does_not_change():
     from gateway.video_limits import workflow_video_limits
     records = shipped_registry().records()
     old = video_limits(main_video.owner_videos())
+    old |= {record.id: old[name] for record in records if (name := compatibility_name(record.contract)) in old}
     new = workflow_video_limits(records, proxy.config.get("videos"))
     assert workflow_catalog(records, limits=old) == workflow_catalog(records, limits=new)
 

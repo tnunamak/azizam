@@ -272,6 +272,13 @@ def test_valid_reference_variant_matches_old_submission_without_a_handoff(world)
     asyncio.run(drive())
 
 
+def _old_rate_reaches_both_nodes(graph, rate):
+    """The one intended difference. The old row named the graph's whole-number rate node only, so a rate other than the
+    graph's own 24 gave a clip of the right frames that played at 24. The manifest binds the rate to both nodes."""
+    assert graph["24"]["inputs"]["value"] == 24.0
+    graph["24"]["inputs"]["value"] = rate
+
+
 def test_missing_video_section_reads_the_same_configured_facts_as_the_old_handler(world):
     from dataclasses import replace
     from tests.support.config_snapshot import publish_section
@@ -316,6 +323,7 @@ def test_missing_video_section_reads_the_same_configured_facts_as_the_old_handle
         assert response.json()["id"].startswith("video_mj_")
         await submitted(world, 2)
         left, right = (world.engine.prompts[key]["prompt"] for key in ("p1", "p2"))
+        _old_rate_reaches_both_nodes(left, 12.0)
         assert json.dumps(left, sort_keys=True) == json.dumps(right, sort_keys=True), {key: (left.get(key), right.get(key)) for key in left.keys() | right.keys() if left.get(key) != right.get(key)}
         assert response.json()["size"] == "640x384"
         assert world.engine.prompts["p2"]["prompt"]["23"]["inputs"]["value"] == 12
@@ -582,6 +590,7 @@ def test_missing_config_row_is_not_a_present_row_with_optional_facts_omitted(wor
         else:
             assert new.status_code == 200
             await submitted(world, 2)
+            _old_rate_reaches_both_nodes(world.engine.prompts["p1"]["prompt"], 25.0)
             assert json.dumps(world.engine.prompts["p1"], sort_keys=True) == json.dumps(world.engine.prompts["p2"], sort_keys=True)
     asyncio.run(drive())
 
@@ -703,6 +712,10 @@ def test_main_video_oracle_function_bytes_are_pinned():
 def test_a_workflow_without_an_owner_row_matches_the_main_public_route(world, case):
     expected = json.loads((ROOT / "tests/fixtures/video_public_rows_fd30cbfca.json").read_text())[case]
     assert not proxy.config["videos"].get("workflows")
+    if case == "row-resolution":        # main said the model is not there when its row was gone; with a row, it named the input
+        assert expected["status"] == 404
+        expected.update(status=400, body={"error": {"message": "unknown input", "type": "invalid_request_error", "param": "steps",
+                                                    "code": "invalid_workflow_extension"}})
     world.rig.set(proxy, "_WORKFLOW_JOB_SPOOL", None)
     async def drive():
         response = await world.rig.call("POST", "/v1/videos", json_body=expected["request"])

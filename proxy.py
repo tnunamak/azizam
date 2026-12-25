@@ -30628,6 +30628,15 @@ class _DeploymentVideoHooks(frontend_wire_shapes.VideoHooks):
             (name, frontend_video_create._BytesUpload(data, filename, mime))
             for name, (data, filename, mime) in assets.items()], {name: name for name in assets})
 
+    def reference_input(self, chosen):
+        """The input the wire's mapping gives the picture, or the one the workflow's own ``video.roles`` names."""
+        target = frontend_video_create._reference_input(chosen)
+        facts = video_grid.video_facts(chosen)
+        if target is not None or facts is None:
+            return target
+        name = facts.roles.get(domain_rows.IMAGE)
+        return name if name in chosen.contract["bindings"][DERIVED._GRAPH_BINDING]["map"] else None
+
     def facts(self, chosen):
         return video_grid.configured_manifest(chosen.contract, runtime().config, _video_workflow_id)
 

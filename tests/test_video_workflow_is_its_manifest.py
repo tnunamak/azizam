@@ -131,7 +131,9 @@ def saved_family(live, client, request):  # noqa: F811
 
 @pytest.fixture
 def family(saved_family, request):
-    return request.getfixturevalue("world")         # the engine rig goes on top of the settings the saves published
+    made = request.getfixturevalue("world")         # the engine rig goes on top of the settings the saves published
+    made.rig.set(proxy, "_WORKFLOW_JOB_SPOOL", None)
+    return made
 
 
 @pytest.mark.parametrize("route", ROUTES)
@@ -285,7 +287,7 @@ async def _outcome(world, route, model, **asked):  # noqa: F811
         made = await world.rig.call("POST", route, json_body={"intent": "video.generate", "request": body}, unordered_json=True)
         if made.status_code == 202:
             done = await terminal_job(world, made.json()["job_id"])
-            return done["status"], (done.get("error") or {}).get("code"), len(world.engine.calls) > before
+            return done["status"], done.get("error"), len(world.engine.calls) > before
     return made.status_code, (made.json().get("error") or {}).get("code"), len(world.engine.calls) > before
 
 

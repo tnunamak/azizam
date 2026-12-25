@@ -324,7 +324,7 @@ class WorkflowRegistryTests(unittest.TestCase):
             if "workflow" in binding
         }
 
-        for section in ("audio", "videos"):
+        for section in ("audio",):          # a video workflow has no row in the settings
             with self.subTest(section=section):
                 configured = {
                     workflow["file"]

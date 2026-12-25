@@ -603,7 +603,8 @@ def capture_openapi() -> dict[str, Any]:
 
     registry = c2d_parity.shipped_registry()
     records = registry.records()
-    spec = wo.augment_openapi(_base_openapi(), records, copy.deepcopy(ALIASES), copy.deepcopy(VIDEO_LIMITS))
+    spec = wo.augment_openapi(_base_openapi(), records, copy.deepcopy(ALIASES),
+                              {**copy.deepcopy(VIDEO_LIMITS), "video.generate.ltx-2.5-long": VIDEO_LIMITS["video-ltx-2.5-long"]})
     schemas = spec["components"]["schemas"]
     extension_routes = ["/v1/images/generations", "/openai/v1/images/generations", "/v1/videos", "/openai/v1/videos",
                         "/v1/audio/generate", "/openai/v1/audio/generate"]

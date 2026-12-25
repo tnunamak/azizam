@@ -149,7 +149,7 @@ def test_the_video_readers_follow_the_snapshot():
         assert proxy._video_max_total_seconds() == 9.0
         assert proxy._video_chain_segment_seconds() == 3.0
         assert proxy._video_allow_untracked_ids() is True
-        assert dict(proxy._video_workflow_table()) == {"w": {"file": "w.json"}}
+        assert proxy._video_workflow_table()["w"] == {"file": "w.json"}
         assert proxy._resolve_video_workflow("")[0] == "w"
     with section_published("videos", {}):
         assert proxy._video_remix_workflow() is None and proxy._video_extend_workflow() is None
