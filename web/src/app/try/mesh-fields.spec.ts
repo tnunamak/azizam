@@ -36,11 +36,11 @@ describe("the form of a workflow", () => {
         minimum: undefined, maximum: undefined, initial: "fast",
       },
     ]);
-    expect(entries(meshForm(spec, file, { salt: " -3 " }))).toEqual([["source", "mug.png"], ["salt", "-3"], ["mode", "fast"]]);
+    expect(entries(meshForm(spec, file, { salt: " -3 " }))).toEqual([["source", "mug.png"], ["salt", "-3"], ["mode", "fast"], ["model", "mesh.generate.invented"]]);
   });
 
-  test("the first choice is not named in the request, any other workflow is", () => {
-    expect(entries(meshForm(meshFormSpec(first, first), file, {}))).toEqual([["image", "mug.png"], ["resolution", "1024"]]);
+  test("the request names the workflow whose form it is, the first choice too", () => {
+    expect(entries(meshForm(meshFormSpec(first, first), file, {}))).toEqual([["image", "mug.png"], ["resolution", "1024"], ["model", "mesh.generate.one"]]);
     expect(entries(meshForm(meshFormSpec(invented, first), file, {})).at(-1)).toEqual(["model", "mesh.generate.invented"]);
   });
 
@@ -50,11 +50,11 @@ describe("the form of a workflow", () => {
   });
 
   test("a pick that the workflow does not offer gives way to its default", () => {
-    expect(entries(meshForm(meshFormSpec(first, first), file, { resolution: "2048" }))).toEqual([["image", "mug.png"], ["resolution", "1024"]]);
+    expect(entries(meshForm(meshFormSpec(first, first), file, { resolution: "2048" }))).toEqual([["image", "mug.png"], ["resolution", "1024"], ["model", "mesh.generate.one"]]);
   });
 
   test("a setting a person empties is left out", () => {
-    expect(entries(meshForm(meshFormSpec(first, first), file, { resolution: "" }))).toEqual([["image", "mug.png"]]);
+    expect(entries(meshForm(meshFormSpec(first, first), file, { resolution: "" }))).toEqual([["image", "mug.png"], ["model", "mesh.generate.one"]]);
   });
 });
 
