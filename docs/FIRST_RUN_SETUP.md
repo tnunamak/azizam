@@ -53,7 +53,7 @@ a fresh install, and it holds only startup keys:
   setting live in the admin database and are added in the web app.
 
 Compose overrides only the container listener with
-`python3 -m uvicorn proxy:app --host 0.0.0.0 --port 5000`, then publishes that
+`python3 -m uvicorn proxy:server_app --host 0.0.0.0 --port 5000`, then publishes that
 container port only on host loopback.
 
 `cookie.secure: false` is only for localhost HTTP first-run. Before exposing

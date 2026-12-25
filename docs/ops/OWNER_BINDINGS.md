@@ -193,7 +193,7 @@ Do this once per database, in this order.
 3. **Stop the gateway.** Check first with `scripts/safe-restart --dry-run`, then stop the
    service. Apply refuses while a gateway runs. A gateway takes `admin.db.running`, beside
    `admin.db`, shared when its app starts, and keeps it until the app shuts down. The app
-   takes it whichever way it is launched: `python proxy.py`, `uvicorn proxy:app`, or
+   takes it whichever way it is launched: `python proxy.py`, `uvicorn proxy:server_app`, or
    `scripts/ui/serve.py`. Apply takes that file exclusively. Apply also checks the
    gateway's private directory lock (`private-tmp/.owner.lock`, or `AZIZAM_PRIVATE_TMPDIR`)
    where it can see it.

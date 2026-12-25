@@ -270,6 +270,24 @@ def test_which_get_paths_get_a_request_scope(path: str, scoped: bool) -> None:
     assert seen == [scoped], path
 
 
+def test_a_write_started_in_the_context_of_a_read_does_not_get_the_answers_the_read_remembered() -> None:
+    import asyncio
+
+    from gateway import request_connections
+
+    seen: list[str] = []
+
+    async def app(scope, receive, send):
+        seen.append(request_connections.memo("rules", lambda: scope["method"]))
+        if scope["method"] == "GET":
+            await asyncio.create_task(middleware({**scope, "method": "POST"}, None, None))
+            seen.append(request_connections.memo("rules", lambda: "asked again"))
+
+    middleware = request_connections.RequestConnectionsMiddleware(app)
+    asyncio.run(middleware({"type": "http", "method": "GET", "path": "/v1/models"}, None, None))
+    assert seen == ["GET", "POST", "GET"]
+
+
 # -- PNG provenance: the text chunks are found without reading the picture -----------
 
 def _png_with(text_before: dict[str, str], text_after: dict[str, str], idat: int = 1000) -> bytes:  # idat: noise bytes

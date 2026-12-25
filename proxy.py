@@ -15268,7 +15268,7 @@ def _release_late_hold(acquisition: asyncio.Future, path: Path) -> None:
 async def lifespan(app: FastAPI):
     """The gateway's run, with the lifetime lock on its database held around the start-up and the shutdown.
 
-    Every launcher passes through here: ``python proxy.py``, ``uvicorn proxy:app`` and a test gateway that enters it.
+    Every launcher passes through here: ``python proxy.py``, ``uvicorn proxy:server_app`` and a test gateway that enters it.
     The lock is re-entrant per process, and it is released when the last lifespan on this database exits (owner
     visibility step 2, design §8.1).
     """
@@ -39505,6 +39505,9 @@ app.add_middleware(HostHeaderMiddleware)
 # Outermost: whatever answers with a web page, the app, its 404 or an error, says "do not index".
 from gateway.noindex import NoIndexHeaderMiddleware
 app.add_middleware(NoIndexHeaderMiddleware)
+# What a web server serves: ``app``, with context variables of its own for each request. Code in this process calls ``app``.
+from gateway.fresh_context import FreshContext
+server_app = FreshContext(app)
 
 
 # =============================================================================
@@ -39628,7 +39631,7 @@ if __name__ == "__main__":
         graceful_s = 120
 
     uvicorn.run(
-        app,
+        server_app,
         host=PROXY_HOST,
         port=PROXY_PORT,
         log_level="warning",
