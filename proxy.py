@@ -182,7 +182,7 @@ from gateway import custom_voices
 from gateway import voice_audio
 from gateway import voices_api
 from gateway import a1111_api
-from gateway import mcp_oauth, mcp_oauth_store, mcp_server, session_guard
+from gateway import management_keys, mcp_oauth, mcp_oauth_store, mcp_server, session_guard
 from gateway.workflow_call import CallError
 from gateway.workflow_view import requirements_of
 from gateway import binding_descriptors, binding_registry, identity_api, identity_scene
@@ -19086,11 +19086,12 @@ def _csrf_token_for_oidc_session(session) -> str:
 
 
 def _management_key_session_from_request(request: Request):
-    """The person a bearer management key stands for, or None (no bearer, an App key, an ended key)."""
+    """The person a bearer management key stands for, or None (no bearer, an App key, an ended key). A live key whose
+    access does not allow this request raises ``KeyRefused``, which ``_key_refused_handler`` answers."""
     token = _authorization_bearer(request)
     if not token:
         return None
-    session = session_for_management_key(token, path=ADMIN_STORE.path)
+    session = session_for_management_key(token, request, path=ADMIN_STORE.path)
     if session is not None:
         admin_store.note_acting_key(session.subject, session.key_label, session.credential_id)
     return session
@@ -19142,11 +19143,8 @@ def _confirms_administrators(body: Any) -> bool:
 
 def _require_user_action_header(request: Request, session) -> JSONResponse | None:
     # A person acting by management key sent no cookie, so there is nothing a page on another site could ride on:
-    # no origin or CSRF check. A read key still may not write.
+    # no origin or CSRF check. What the key's access allows was decided when it was read (gateway/management_keys.py).
     if getattr(session, "key_access", None):
-        if session.key_access == "read" and request.method not in {"GET", "HEAD", "OPTIONS"}:
-            return _user_action_response_error(UserPortalError(
-                "read_only_key", "This management key can only read.", status_code=403))
         return None
     if request.method not in {"GET", "HEAD", "OPTIONS"} and not browser_origin.sent_from_this_gateway(
         request, _pinned_base_url(ADMIN_AUTH)
@@ -19885,6 +19883,16 @@ def _reauth_required_response(subject: str) -> Response:
 @app.exception_handler(session_guard.SessionEnded)
 async def _session_ended_handler(request: Request, exc: session_guard.SessionEnded) -> Response:
     """A write whose browser sign-in ended before it committed (decision D41): nothing was written."""
+    from gateway.egress import SafeErrorResponse  # proxy imports the egress module near its end
+
+    return SafeErrorResponse(
+        {"error": {"code": exc.code, "message": exc.message}},
+        status_code=exc.status_code, headers={"Cache-Control": "no-store"})
+
+
+@app.exception_handler(management_keys.KeyRefused)
+async def _key_refused_handler(request: Request, exc: management_keys.KeyRefused) -> Response:
+    """A management key asked for something its access does not allow (gateway/management_keys.py)."""
     from gateway.egress import SafeErrorResponse  # proxy imports the egress module near its end
 
     return SafeErrorResponse(

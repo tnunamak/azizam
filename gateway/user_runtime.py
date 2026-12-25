@@ -28,16 +28,17 @@ from typing import Any, Mapping
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from fastapi import Request
 
 from gateway import accounts, admin_store, avatars, provider_connections, retention, session_guard, session_policy, trusted_addresses
 from gateway import receipt_store
 from gateway.content_access import Own, ReceiptRecord, Viewer, decide
-from gateway import content_makers
+from gateway import content_makers, management_keys
 from gateway.receipt_context import person_label, receipt_context
 from gateway.admin_oidc import AdminSession
 from gateway.admin_api import AdminContext
 from gateway.admin_runtime import (
-    MANAGEMENT_KEY_ACCESS, AdminSQLiteStore, app_key_prompt_memory, generate_admin_api_key,
+    AdminSQLiteStore, app_key_prompt_memory, generate_admin_api_key,
     generate_app_api_key,
 )
 from gateway.access_plans import CategoryLabels
@@ -1354,7 +1355,7 @@ class KeySession(AdminSession):
     """A person acting by management key: the same person a browser session names, with no browser sign-in.
 
     ``BrowserSession.of`` gives None for it (no sign-in to check), the way an admin key writes. ``key_access``
-    is "manage" or "read"; a read key may only read (``proxy._require_user_action_header``).
+    is its level; what that allows was decided before this was made (``management_keys.authorize``).
     """
 
     key_access: str = "manage"
@@ -1362,9 +1363,12 @@ class KeySession(AdminSession):
     key_label: str = ""   # "<person> · key <name>": the actor label the admin plane writes for the same key
 
 
-def session_for_management_key(token: str, *, now: int | None = None, path: Path = admin_store.DB_PATH) -> KeySession | None:
+def session_for_management_key(
+    token: str, request: Request, *, now: int | None = None, path: Path = admin_store.DB_PATH,
+) -> KeySession | None:
     """The person a live management key stands for, or None for anything else (an App key, an ended key, a
-    key whose person is disabled or gone). The key's own expiry and revocation are checked here, every time."""
+    key whose person is disabled or gone). The key's own expiry and revocation are checked here, every time.
+    ``KeyRefused`` when the key is live but its access does not allow ``request``."""
     if not token:
         return None
     credential = admin_store.find_credential_by_hash(hash_api_key(token), path=path)
@@ -1373,14 +1377,14 @@ def session_for_management_key(token: str, *, now: int | None = None, path: Path
         return None
     if credential.get("expires_at") is not None and int(credential["expires_at"]) <= ts:
         return None
-    scopes = credential.get("scopes") or ()
-    access = next((level for level in MANAGEMENT_KEY_ACCESS if level in scopes), None)
+    access = management_keys.access_of(credential)
     user = admin_store.get_user(str(credential["subject_id"]), path=path)
     if access is None or user is None:
         return None
     state = accounts.access(str(user["id"]), path=path)
     if state and (state["disabled_at"] is not None or state["removed_at"] is not None):
         return None
+    management_keys.authorize(credential, request, path=path)
     expires_at = credential.get("expires_at")
     try:
         admin_store.touch_credential_last_used(str(credential["id"]), path=path)
@@ -1398,8 +1402,7 @@ def session_for_management_key(token: str, *, now: int | None = None, path: Path
 
 def _management_key_view(record: Mapping[str, Any]) -> dict[str, Any]:
     out = _sanitize_credential(record)
-    scopes = record.get("scopes") or []
-    out["access"] = next((level for level in MANAGEMENT_KEY_ACCESS if level in scopes), None)
+    out["access"] = management_keys.access_of(record)
     return out
 
 
@@ -1423,8 +1426,11 @@ def mint_management_key(
     label = str(name or "").strip()[:80]
     if not label:
         raise UserPortalError("invalid_management_key", "Give the key a name.", status_code=400)
-    if access not in MANAGEMENT_KEY_ACCESS:
-        raise UserPortalError("invalid_management_key", "Access must be manage or read.", status_code=400)
+    if access not in management_keys.ACCESS_LEVELS:
+        raise UserPortalError("invalid_management_key", "Access must be manage, read or apps.", status_code=400)
+    if access == management_keys.SETUP and "owner" not in admin_store.effective_admin_roles("user", person_id, path=path):
+        # It makes access plans, which only the owner may; for anyone else the key could do nothing.
+        raise UserPortalError("owner_required", "Only the owner can make a key that sets up apps.", status_code=403)
     days = MANAGEMENT_KEY_DEFAULT_DAYS if expires_in_days in (None, "") else expires_in_days
     if isinstance(days, bool) or not isinstance(days, int) or not 1 <= days <= MANAGEMENT_KEY_MAX_DAYS:
         raise UserPortalError("invalid_management_key",
@@ -1465,7 +1471,7 @@ def mint_management_key(
 def _own_management_keys(person_id: str, *, path: Path) -> list[dict[str, Any]]:
     return [record for record in admin_store.list_credentials(path=path)
             if record.get("subject_kind") == "user" and str(record.get("subject_id")) == person_id
-            and set(record.get("scopes") or ()) & set(MANAGEMENT_KEY_ACCESS)]
+            and management_keys.access_of(record) is not None]
 
 
 def list_management_keys(session: AdminSession, *, path: Path = admin_store.DB_PATH) -> list[dict[str, Any]]:

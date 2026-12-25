@@ -1,5 +1,6 @@
 import { networkFetch } from "./network-error";
 import { ApiError, type AdministratorsOnRecord, type Credential, type MintedCredential } from "./api";
+import type { KeyAccess } from "./management-keys";
 import { parseReauth, requestReauth } from "./reauth";
 import {
   REQUEST_HISTORY_PAGE_SIZE,
@@ -181,8 +182,8 @@ export type ManagementKey = {
   id: string;
   display_name: string;
   prefix: string;
-  /** "manage" does everything the person can; "read" only looks. */
-  access: "manage" | "read" | null;
+  /** "manage" does everything the person can; "read" only looks; "apps" sets up new apps. */
+  access: KeyAccess | null;
   created_at: number;
   expires_at: number | null;
   revoked_at: number | null;
@@ -324,7 +325,7 @@ export const accountApi = {
   /** A recent sign-in is needed: an old one gets the shared confirm-it's-you prompt, then the request runs again. */
   mintManagementKey: (body: {
     name: string;
-    access: "manage" | "read";
+    access: KeyAccess;
     expires_in_days: number;
   }) =>
     accountRequest<{ credential: MintedManagementKey }>(
