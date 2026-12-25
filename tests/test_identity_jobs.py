@@ -86,6 +86,8 @@ class IdentityJobTests(unittest.TestCase):
         self.assertTrue(body["content_url"].endswith("/content"))
         self.assertEqual(seen["job"]["status"], "running")
         self.assertEqual(seen["job"]["progress"], 40)
+        shown = media_jobs.for_audience(seen["job"], "client")
+        self.assertEqual((shown["phase"], shown["progress"]), ("making", 40))
         job = media_jobs.get(body["id"], audience="internal", path=self.db)
         self.assertEqual(job["status"], "succeeded")
         self.assertEqual(job["progress"], 100)

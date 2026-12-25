@@ -38,10 +38,6 @@ ORPHANED = "orphaned"                # the engine reported the prompt in neither
 # The first look at the queue comes after this much waiting, the second this much later: a prompt a fast engine finishes
 # is never looked up, and one answer that does not name the prompt is not enough.
 ORPHAN_GRACE_S = 15.0
-# What the progress of a run shows for each thing the engine reports (the values the old status route showed): the prompt
-# is running in the queue, and the history has an entry that is not finished.
-PROGRESS_IN_QUEUE = 25
-PROGRESS_IN_HISTORY = 50
 
 class RoundFailure(Exception):
     """A round that produced no files. ``kind`` is one of the constants above."""
@@ -82,24 +78,34 @@ async def queue_position(adapter: Any, session: Any, prompt_id: str, headers: Ma
     return node_graph.queue_position(queue, prompt_id) if isinstance(queue, Mapping) else None
 
 
-async def prompt_in_queue(adapter: Any, session: Any, prompt_id: str, headers: Mapping[str, str], *, timeout: Any) -> Optional[str]:
-    """``"running"``, ``"pending"`` or ``"absent"`` for a prompt in the engine's queue; None when the answer says nothing (no
-    answer, an error status, a body that is not the queue's shape). Only a usable answer may count towards an orphan."""
+async def queue_place(adapter: Any, session: Any, prompt_id: str, headers: Mapping[str, str], *,
+                      timeout: Any) -> tuple[Optional[str], Optional[int]]:
+    """Where the engine's queue has a prompt: ``"running"``, ``"pending"`` or ``"absent"``, and for a pending one the number
+    of prompts before it (the running ones count). ``(None, None)`` when the answer says nothing (no answer, an error
+    status, a body that is not the queue's shape). Only a usable answer may count towards an orphan."""
     try:
         reply = await session.queue(headers=dict(headers), timeout=timeout)
         if reply.status != 200:
-            return None
+            return None, None
         queue = reply.json()
     except Exception:  # noqa: BLE001 - any failure to read the queue is "no answer"
-        return None
+        return None, None
     if not isinstance(queue, Mapping):
-        return None
+        return None, None
     running, pending = queue.get("queue_running"), queue.get("queue_pending")
     if not isinstance(running, list) or not isinstance(pending, list):
-        return None
+        return None, None
     if prompt_id in node_graph.queue_prompt_ids(running):
-        return "running"
-    return "pending" if prompt_id in node_graph.queue_prompt_ids(pending) else "absent"
+        return "running", None
+    if prompt_id not in node_graph.queue_prompt_ids(pending):
+        return "absent", None
+    place = node_graph.queue_position(queue, prompt_id)
+    return "pending", len(running) + place - 1 if place is not None else None
+
+
+async def prompt_in_queue(adapter: Any, session: Any, prompt_id: str, headers: Mapping[str, str], *, timeout: Any) -> Optional[str]:
+    """The first half of ``queue_place``."""
+    return (await queue_place(adapter, session, prompt_id, headers, timeout=timeout))[0]
 
 
 async def cancel(adapter: Any, connection: Callable[[], Any], session: Any, prompt_id: str, headers: Mapping[str, str], *,
@@ -161,7 +167,8 @@ async def run_round(
     limits: Any,
     cadence: Poll,
     say: Callable[[str], None] = lambda _text: None,
-    on_progress: Callable[[int], None] = lambda _percent: None,
+    on_running: Callable[[Optional[float]], None] = lambda _since: None,
+    on_waiting: Callable[[int], None] = lambda _ahead: None,
     resume_prompt_id: str | None = None,
     on_submitted: Callable[[str], None] = lambda _prompt_id: None,
     on_completed: Callable[[], None] = lambda: None,
@@ -169,9 +176,13 @@ async def run_round(
 ) -> RoundResult:
     """Submit ``payload`` and wait for its files. Raises ``RoundFailure``; a cancelled task cancels the engine's prompt first.
 
-    ``on_progress`` hears how far the engine has got (a value below 100). A prompt that the history does not show and that
-    two looks at the queue, ``ORPHAN_GRACE_S`` of waiting apart, also do not show, ends the round as ``ORPHANED``. A look
-    that fails or answers in a shape that is not the queue's counts for nothing and ends the streak.
+    ``on_running`` hears each time the engine is seen at work on the prompt, with None, and once with the engine's own start
+    time (Unix seconds) when its history tells it. ``on_waiting`` hears how many prompts are before it while it waits in the
+    engine's queue. Neither says how far the engine has got: these answers do not tell.
+
+    A prompt that the history does not show and that two looks at the queue, ``ORPHAN_GRACE_S`` of waiting apart, also do not
+    show, ends the round as ``ORPHANED``. A look that fails or answers in a shape that is not the queue's counts for nothing
+    and ends the streak.
 
     With ``resume_prompt_id`` nothing is submitted: the prompt a restarted run saved is waited for and harvested."""
     prompt_id: Optional[str] = None
@@ -223,6 +234,9 @@ async def run_round(
                 unseen = 0
                 continue
             status = observe(status)
+            began = node_graph.execution_started_at(getattr(status.record, "job", None))
+            if began is not None:
+                on_running(began)
             if status.state is JobState.failed:
                 if scope is not None:
                     scope.completed("protocol job observed failed")
@@ -235,13 +249,15 @@ async def run_round(
                 break
             if status.state is JobState.running:
                 unseen = 0
-                on_progress(PROGRESS_IN_HISTORY)
+                on_running(None)
             elif float(max_wait_s) - remaining >= next_look_s:
                 next_look_s = float(max_wait_s) - remaining + ORPHAN_GRACE_S
-                where = await prompt_in_queue(adapter, session, prompt_id, headers, timeout=control_timeout)
+                where, ahead = await queue_place(adapter, session, prompt_id, headers, timeout=control_timeout)
                 unseen = unseen + 1 if where == "absent" else 0
                 if where == "running":
-                    on_progress(PROGRESS_IN_QUEUE)
+                    on_running(None)
+                elif ahead is not None:
+                    on_waiting(ahead)
                 if unseen >= 2:
                     if scope is not None:
                         scope.completed("prompt absent from history and queue in two observations")

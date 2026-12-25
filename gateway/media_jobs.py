@@ -27,7 +27,7 @@ see the workstream note for suggested integration points.
 
 from __future__ import annotations
 
-from gateway import job_wake, media_input_leases, request_connections, request_source
+from gateway import job_times, job_wake, media_input_leases, request_connections, request_source
 from gateway.compat import get_env
 from gateway.sqlite_startup import connect, store_startup
 
@@ -140,6 +140,7 @@ CLIENT_VISIBLE_FIELDS = frozenset(
         "cancel_requested",
         "queue_position",
         LAST_HEALTHY_KEY,
+        *job_times.TIME_FIELDS,
     }
 )
 
@@ -336,6 +337,12 @@ def _filter_for_audience(data: Mapping[str, Any], audience: str) -> dict[str, An
     )
     if audience == "internal":
         return dict(data)
+    # Outside the gateway a job tells what was seen, not what the store's own progress column holds (``gateway.job_times``).
+    if "metadata" in data:      # absent only from a job that was filtered before
+        data.update(job_times.public_facts(data, _now()))
+        data["progress"] = job_times.progress_reading(data)
+        if data["progress"] is None:
+            del data["progress"]
     # OWNER_VISIBILITY_STEP3: admin job content needs Own or a closed owner operational projection.
     if audience == "admin":
         return {k: data[k] for k in ADMIN_VISIBLE_FIELDS if k in data}
@@ -1517,11 +1524,16 @@ def queue_position(job_id: str, *, path: Path = DB_PATH) -> int | None:
 
 
 def _with_read_facts(conn: sqlite3.Connection, data: Mapping[str, Any]) -> Mapping[str, Any]:
-    """The stored job plus its read-time facts: ``queue_position``, and ``last_healthy_at`` of a failed job whose engine
+    """The stored job plus its read-time facts: ``queue_position`` (in the gateway's queue, or in the engine's own while it
+    has not begun), and ``last_healthy_at`` of a failed job whose engine
     could not be reached. Never the stored values, which were only defaults."""
     if not data.get("job_id"):
         return data
-    position = queue_position_in(conn, str(data["job_id"])) if data.get("status") == STATUS_QUEUED else None
+    position = None
+    if data.get("status") == STATUS_QUEUED:
+        position = queue_position_in(conn, str(data["job_id"]))
+    elif data.get("status") == STATUS_RUNNING and job_times.making_since(data) is None:
+        position = (data.get("metadata") or {}).get(job_times.ENGINE_QUEUE_KEY)
     healthy = (data.get("metadata") or {}).get(LAST_HEALTHY_KEY) if data.get("status") == STATUS_FAILED else None
     return {**data, "queue_position": position, LAST_HEALTHY_KEY: healthy}
 
@@ -1920,6 +1932,52 @@ def unfinished(*, path: Path = DB_PATH) -> list[dict[str, Any]]:
     return [data for (raw,) in rows if isinstance(data := _safe_loads(raw), dict)]
 
 
+def _note_running(job_id: str, patch: Mapping[str, Any], *, remove: Iterable[str] = (), progress: int | None = None,
+                  path: Path) -> None:
+    """Add facts to a job that is still running. A job that has ended, or ends meanwhile, is left as it is."""
+    try:
+        update_status(job_id, STATUS_RUNNING, expected_status=STATUS_RUNNING, progress=progress, metadata_patch=patch,
+                      metadata_remove=remove, path=path)
+    except ValueError:
+        _log.debug("job %s had ended before the note was kept", job_id)
+
+
+def mark_making(job_id: str, since: float | None = None, *, path: Path = DB_PATH) -> None:
+    """The engine was seen at work on this job; the first sighting of an attempt counts. ``since`` is the engine's own word
+    for when it began: it may correct a later sighting, but never lies before the attempt's start or in the future."""
+    job = get(job_id, audience="internal", include_deleted=True, path=path)
+    if job is None or job["status"] != STATUS_RUNNING:
+        return
+    known, now = job_times.making_since(job), _now()
+    began = now if since is None else max(int(job.get("started_at") or 0), min(now, int(since)))
+    if known is not None and (since is None or known <= began):
+        return
+    _note_running(job_id, {job_times.MAKING_STARTED_KEY: began}, remove=(job_times.ENGINE_QUEUE_KEY,), path=path)
+
+
+def mark_waiting(job_id: str, ahead: int, *, path: Path = DB_PATH) -> None:
+    """The engine has the job in its own queue behind ``ahead`` others. Nothing is written once it has begun."""
+    job = get(job_id, audience="internal", include_deleted=True, path=path)
+    if (job is None or job["status"] != STATUS_RUNNING or job_times.making_since(job) is not None
+            or (job.get("metadata") or {}).get(job_times.ENGINE_QUEUE_KEY) == ahead):
+        return
+    _note_running(job_id, {job_times.ENGINE_QUEUE_KEY: max(0, int(ahead))}, path=path)
+
+
+def record_reading(job_id: str, percent: int, *, path: Path = DB_PATH) -> None:
+    """Keep a percent the engine itself reported (at most 99: only success shows 100). It never goes down within an attempt,
+    and a first reading also says that the engine has begun."""
+    value = max(0, min(99, int(percent)))
+    job = get(job_id, audience="internal", include_deleted=True, path=path)
+    if job is None or job["status"] != STATUS_RUNNING or value <= (job_times.progress_reading(job) or 0):
+        return
+    patch = {job_times.PROGRESS_READING_KEY: value}
+    if job_times.making_since(job) is None:
+        patch[job_times.MAKING_STARTED_KEY] = _now()
+    _note_running(job_id, patch, remove=(job_times.ENGINE_QUEUE_KEY,),
+                  progress=max(value, int(job.get("progress") or 0)), path=path)
+
+
 def begin_attempt(job_id: str, *, now: int | None = None, path: Path = DB_PATH) -> dict[str, Any] | None:
     """Trusted worker retry: retain prior facts and start a new running attempt.
 
@@ -1941,6 +1999,8 @@ def begin_attempt(job_id: str, *, now: int | None = None, path: Path = DB_PATH) 
         job.previous_attempts.append({"attempt_number": job.attempt_number,
                                       **{name: getattr(job, name) for name in PHASE_FIELDS}})
         job.attempt_number += 1
+        for key in job_times.ATTEMPT_KEYS:
+            (job.metadata or {}).pop(key, None)
         job.queued_at = None
         job.started_at = int(now if now is not None else _now())
         job.first_output_at = None
@@ -2086,6 +2146,11 @@ def events(
 _CLIENT_EVENT_PAYLOAD_KEYS = frozenset({"progress", "step", "total", "phase", "status", "needed_gb", "available_gb"})
 
 
+# These events mark a step of the gateway's own work. The number kept with them is a fixed mark, not how far the engine got.
+_EVENTS_WITHOUT_A_READING = frozenset({"started", "submitted", "attempt", "retry", "failed", "canceled", "cancel_requested",
+                                       "waiting_for_gpu", "gpu_ready"})
+
+
 def _filter_event_for_audience(event: Mapping[str, Any], audience: str) -> dict[str, Any]:
     base = {
         "id": event.get("id"),
@@ -2110,6 +2175,8 @@ def _filter_event_for_audience(event: Mapping[str, Any], audience: str) -> dict[
     if not isinstance(payload, Mapping):
         return base
     filtered = {k: payload[k] for k in _CLIENT_EVENT_PAYLOAD_KEYS if k in payload}
+    if event.get("event_type") in _EVENTS_WITHOUT_A_READING:
+        filtered.pop("progress", None)
     out = dict(base)
     if filtered:
         out["payload"] = filtered

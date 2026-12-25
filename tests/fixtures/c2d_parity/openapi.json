@@ -1090,7 +1090,7 @@
     }
   },
   "shared": {
-    "bytes": 8962,
+    "bytes": 9951,
     "full": {
       "info": {
         "description": "OpenAI-compatible gateway plus native workflow routes. Discover with `GET /gateway/v1/workflows` and the `x-azizam-workflows` list in this document: each workflow names its sync route, its async route, and where every input goes. Slow work (video, long music) goes through an async route: submit, poll, then fetch the content.",
@@ -1230,6 +1230,10 @@
             "content_url": {
               "type": "string"
             },
+            "elapsed_seconds": {
+              "description": "Seconds since the engine began, not since the request.",
+              "type": "integer"
+            },
             "error": {
               "type": [
                 "string",
@@ -1270,9 +1274,21 @@
             "job_id": {
               "type": "string"
             },
+            "making_started_at": {
+              "description": "When the engine began (Unix seconds). Left out until then.",
+              "type": "integer"
+            },
             "object": {
               "enum": [
                 "media.job"
+              ],
+              "type": "string"
+            },
+            "phase": {
+              "description": "Of an unfinished job: waiting for its turn, or being made.",
+              "enum": [
+                "waiting",
+                "making"
               ],
               "type": "string"
             },
@@ -1280,9 +1296,17 @@
               "type": "string"
             },
             "progress": {
+              "description": "Percent done, as the engine reports it. Left out while it has reported none.",
               "maximum": 100,
               "minimum": 0,
               "type": "integer"
+            },
+            "queue_position": {
+              "description": "Jobs before this one while it waits; null when not known.",
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "retryable": {
               "description": "Whether the same job may succeed later.",
@@ -1300,6 +1324,10 @@
                 "canceled"
               ],
               "type": "string"
+            },
+            "typical_seconds": {
+              "description": "How long the making usually takes. Left out when not known.",
+              "type": "integer"
             },
             "upstream_http_status": {
               "description": "The HTTP status of an upstream failure; null when the gateway refused.",
@@ -1408,7 +1436,7 @@
         "video.generate.minimax-h3-t2v"
       ]
     },
-    "sha256": "e832c325ffb5453190d6ba1d4e3a0af9f2a37d40e3964385dfefb0424285157f"
+    "sha256": "e83a84ef79a9b42128447150c172ce186b6886646859bf3854c145c0e8c213ab"
   },
   "workflows": {
     "audio.generate.ace-music-v1-flash": {

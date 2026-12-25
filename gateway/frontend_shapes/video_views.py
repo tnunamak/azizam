@@ -14,19 +14,19 @@ from typing import Any
 
 from starlette.responses import JSONResponse, Response
 
-from gateway import asset_types, client_errors, media_delivery, media_metadata, provenance
+from gateway import asset_types, client_errors, job_times, media_delivery, media_metadata, provenance
 from gateway.openai_media_schemas import VIDEO_DELETED_OBJECT
 from gateway.frontend_shapes import _wire
 from gateway.frontend_shapes._base import TERMINAL
-from gateway.workflow_runtime_types import RESULT_REFUSED_MESSAGE, RUN_STARTED_PROGRESS, CallerContext, JobService, RequestFacts, RunJobView
+from gateway.workflow_runtime_types import RESULT_REFUSED_MESSAGE, CallerContext, JobService, RequestFacts, RunJobView
 
 WIRE_STATUS = {"queued": "queued", "running": "in_progress", "succeeded": "completed", "failed": "failed", "canceled": "failed"}
 
 
 def effective_status(view: RunJobView) -> str:
-    """The job store's status word, except that a run the engine has not reported on yet is still queued: the store marks a
-    run ``running`` when it hands the prompt over, and the wire says ``in_progress`` only once the engine reports it running."""
-    return "queued" if view.status == "running" and (view.progress or 0) <= RUN_STARTED_PROGRESS else view.status
+    """The job store's status word, except that a run the engine has not begun yet is still queued: the store marks a run
+    ``running`` when it hands the prompt over, and the wire says ``in_progress`` only once the engine was seen at work."""
+    return "queued" if view.status == "running" and view.times.get("phase") == job_times.WAITING else view.status
 
 
 _ADDRESS = re.compile(r"\s+at\s+\S+://\S+")      # " at http://host:port": where the engine runs, which no caller of a job needs
@@ -78,7 +78,10 @@ class VideoViews:
         return _wire.error_response(404, f"{self.wire_name}_id not found", kind="not_found")
 
     def status_body(self, view: RunJobView, facts: Mapping[str, Any] | None = None) -> dict[str, Any]:
-        """The video object of one job: the wire's status word beside the job store's own, and the facts its request kept."""
+        """The video object of one job: the wire's status word beside the job store's own, and the facts its request kept.
+
+        ``progress`` is always a number, because the OpenAI object requires one: 0 means that the engine has not said how far
+        it is. The time facts (``view.times``) say whether the job waits or is being made, and since when."""
         state = effective_status(view)
         status = WIRE_STATUS.get(state, "queued")
         own = "failed" if state == "canceled" else state
@@ -96,6 +99,7 @@ class VideoViews:
             for name in LEGACY_VIEW_FACTS:
                 if view.result_metadata.get(name) is not None:
                     body[name] = view.result_metadata[name]
+        body.update(view.times)
         if facts is not None and facts.get("segments") is not None:
             body["extended_from_video_id"] = facts.get("extended_from_video_id")
         for key in ("segments_total", "segments_completed"):

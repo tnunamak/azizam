@@ -198,6 +198,14 @@ def test_status_progress_is_the_views_while_running_and_100_when_done(shape):
     assert body(shape.render_status(view(status="succeeded", progress=7)))["progress"] == 100
 
 
+def test_a_job_the_engine_has_not_begun_is_queued_and_the_time_facts_are_told(shape):
+    waiting = body(shape.render_status(view(status="running", times={"phase": "waiting", "queue_position": 1, "typical_seconds": 90})))
+    assert (waiting["status"], waiting["progress"]) == ("queued", 0)
+    assert (waiting["phase"], waiting["queue_position"], waiting["typical_seconds"]) == ("waiting", 1, 90)
+    making = body(shape.render_status(view(status="running", times={"phase": "making", "making_started_at": 100, "elapsed_seconds": 7})))
+    assert (making["status"], making["progress"], making["elapsed_seconds"]) == ("in_progress", 0, 7)
+
+
 def test_a_listing_renders_ready_bodies_beside_views_in_the_given_order(shape):
     older = {"id": "video_p9", "object": "video", "status": "queued"}
     page = body(shape.render_listing([view("mj_b"), older], False, {"mj_b": RequestFacts({"model": "m"})}))

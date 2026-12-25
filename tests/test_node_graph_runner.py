@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 
 from gateway import media_delivery, media_jobs, media_metadata
-from gateway.engine_protocol import graph_round, node_validation
+from gateway.engine_protocol import graph_round, node_graph, node_validation
 from gateway.engine_protocol.description import Poll
 from gateway.engine_protocol.errors import TransportFailure, UpstreamError
 from gateway.engine_protocol.types import JobRef, JobState, JobStatus
@@ -77,14 +77,14 @@ class Adapter:
         self.cancelled += 1
 
 
-def run_round(monkeypatch, adapter, session, *, max_wait_s=100, on_progress=None):
+def run_round(monkeypatch, adapter, session, *, max_wait_s=100, waiting=None):
     sleeps: list[float] = []
 
     async def sleep(delay: float) -> None:
         sleeps.append(delay)
 
     monkeypatch.setattr(graph_round.asyncio, "sleep", sleep)
-    seen: list[int] = []
+    seen: list[float | None] = []
 
     async def connected() -> bool:
         return False
@@ -93,7 +93,7 @@ def run_round(monkeypatch, adapter, session, *, max_wait_s=100, on_progress=None
         return await graph_round.run_round(
             adapter, session, {}, {}, graph={}, label="t", max_wait_s=max_wait_s, control_timeout=1, cancel_connection=lambda: None,
             is_disconnected=connected, binding={}, contract_outputs={}, limits=None, cadence=CADENCE,
-            on_progress=on_progress or seen.append)
+            on_running=seen.append, on_waiting=(waiting if waiting is not None else []).append)
 
     return sleeps, seen, go
 
@@ -119,19 +119,21 @@ def test_a_fast_engine_is_never_asked_for_its_queue(monkeypatch):
     assert outcome(go).files == {"out": (b"file",)} and session.asked == 0
 
 
-def test_a_prompt_the_queue_lists_is_not_orphaned_and_a_running_one_shows_progress(monkeypatch):
+def test_a_prompt_the_queue_lists_is_not_orphaned_and_a_running_one_is_seen_at_work(monkeypatch):
     adapter = Adapter([JobState.pending] * 8 + [JobState.succeeded])
     session = Session([queue_with(running=["p1"])])
     _, seen, go = run_round(monkeypatch, adapter, session)
     assert outcome(go).prompt_id == "p1"
-    assert session.asked >= 2 and set(seen) == {graph_round.PROGRESS_IN_QUEUE}
+    assert session.asked >= 2 and set(seen) == {None}
 
 
-def test_a_queued_prompt_is_not_orphaned_and_shows_no_progress(monkeypatch):
-    adapter, session = Adapter([JobState.pending]), Session([queue_with(pending=["p1"])])
-    _, seen, go = run_round(monkeypatch, adapter, session, max_wait_s=60)
+def test_a_queued_prompt_is_not_orphaned_and_tells_how_many_are_before_it(monkeypatch):
+    adapter, waiting = Adapter([JobState.pending]), []
+    session = Session([queue_with(running=["r"], pending=["p0", "p1"]), queue_with(running=["p0"], pending=["p1"])])
+    _, seen, go = run_round(monkeypatch, adapter, session, max_wait_s=40, waiting=waiting)
     failed = outcome(go)
     assert failed.kind == graph_round.WAIT_EXCEEDED and seen == []
+    assert waiting[:2] == [2, 1]
 
 
 @pytest.mark.parametrize("look", [Reply(503, {}), Reply(200, [1, 2]), Reply(200, "text"), Reply(200, {"queue_running": 5, "queue_pending": []}),
@@ -158,11 +160,30 @@ def test_a_history_that_cannot_be_read_is_polled_past_and_never_orphans(monkeypa
     assert outcome(go).prompt_id == "p1" and session.asked == 0
 
 
-def test_a_history_entry_that_is_not_finished_shows_the_old_running_value(monkeypatch):
+def test_a_history_entry_that_is_not_finished_shows_the_engine_at_work_and_no_percent(monkeypatch):
     adapter, session = Adapter([JobState.running, JobState.running, JobState.succeeded]), Session([queue_with()])
     _, seen, go = run_round(monkeypatch, adapter, session)
     outcome(go)
-    assert seen == [graph_round.PROGRESS_IN_HISTORY] * 2 and (graph_round.PROGRESS_IN_QUEUE, graph_round.PROGRESS_IN_HISTORY) == (25, 50)
+    assert seen == [None] * 2
+
+
+def test_the_start_the_engine_wrote_in_its_history_is_told(monkeypatch):
+    entry = {"status": {"completed": False, "messages": [["execution_start", {"prompt_id": "p1", "timestamp": 1_700_000_000_500}]]}}
+
+    class Telling(Adapter):
+        async def poll(self, conn, ref, **kw):
+            status = await super().poll(conn, ref, **kw)
+            return JobStatus(ref, status.state, record=SimpleNamespace(job=entry))
+
+    _, seen, go = run_round(monkeypatch, Telling([JobState.running, JobState.succeeded]), Session([queue_with()]))
+    outcome(go)
+    assert seen[0] == 1_700_000_000.5
+
+
+@pytest.mark.parametrize("job", [None, {}, {"status": {"messages": None}}, {"status": {"messages": [["execution_start"]]}},
+                                 {"status": {"messages": [["execution_start", {"timestamp": "soon"}]]}}])
+def test_a_history_without_a_start_time_tells_none(job):
+    assert node_graph.execution_started_at(job) is None
 
 
 def test_a_history_that_shows_the_prompt_again_clears_a_streak(monkeypatch):

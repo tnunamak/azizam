@@ -598,7 +598,11 @@ never returned as the result). The error says where it stopped:
 `{"code": "video_generation_failed", "message": "segment 3 of 4 failed (2 finished); ...",
 "failed_segment": 3, "segments_completed": 2, "segments_total": 4, "completed_seconds": 14.04}`.
 While running, `segments_completed` and `segments_total` are on the resource and `progress`
-spans all segments. To keep finished work, send shorter chains and extend (each is its own video).
+spans all segments. `progress` is what the engine reports: 0 means that it has reported nothing
+yet, not that nothing happens. `phase` says `waiting` or `making`; `making_started_at`,
+`elapsed_seconds` (from the engine's start), `typical_seconds` and, while it waits,
+`queue_position` are there when they are known. A media job has the same fields, and leaves
+`progress` out instead of showing 0. To keep finished work, send shorter chains and extend (each is its own video).
 
 Strategy that works with these limits:
 

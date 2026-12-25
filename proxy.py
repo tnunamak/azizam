@@ -7406,6 +7406,26 @@ def _graph_job_envelope(
 # route reads the value a retry or a restart must reuse instead of drawing another (gateway/generated_defaults.py).
 _JOB_GENERATED: contextvars.ContextVar[Mapping[str, Mapping[str, Any]] | None] = contextvars.ContextVar(
     "job_generated", default=None)
+# The kept job the route call works for. A job runner sets it, so the shared graph round can note on the job when the engine
+# began (``gateway/job_times.py``). None: no kept job.
+_JOB_AT_WORK: contextvars.ContextVar[str | None] = contextvars.ContextVar("job_at_work", default=None)
+
+
+def _note_job_time(write: Callable[..., None], job_id: str, *args: Any) -> None:
+    """Keep a fact about a job's time. A note that cannot be kept never ends the work."""
+    try:
+        write(job_id, *args, path=media_jobs.DB_PATH)
+    except Exception as exc:  # noqa: BLE001 - the answer is only less exact without it
+        print(f"[proxy] job {job_id} kept no note of its time: {type(exc).__name__}", flush=True)
+
+
+def _job_time_hooks() -> dict[str, Callable[..., None]]:
+    """What a graph round tells the job at work: that the engine makes it, or how many are before it."""
+    job_id = _JOB_AT_WORK.get()
+    if job_id is None:
+        return {}
+    return {"on_running": lambda since: _note_job_time(media_jobs.mark_making, job_id, since),
+            "on_waiting": lambda ahead: _note_job_time(media_jobs.mark_waiting, job_id, ahead)}
 
 
 def _stored_generated(job_id: str) -> dict[str, dict[str, Any]]:
@@ -9417,7 +9437,7 @@ async def _graph_run_round(
             binding=binding or {}, contract_outputs=contract_outputs or {result_bundle.DEFAULT_NAME: {}},
             limits=result_bundle.limits_from_config(runtime().config),
             cadence=adapter.poll_for(intent or _image_admission_intent("images.generate")),
-            say=lambda text: print(f"[proxy] {text}", flush=True))
+            say=lambda text: print(f"[proxy] {text}", flush=True), **_job_time_hooks())
         succeeded = True
     except host_memory_admission.HostMemoryBusy:
         return host_memory_admission.busy_response(), []
@@ -11612,6 +11632,8 @@ async def _record_event(event: dict) -> None:
 
         wf = _video_workflows.get(prompt_id)
         units = _video_chain_units.get(prompt_id)
+        if entry.get("status") == "queued":      # the engine sends events only about a prompt it works on
+            entry["status"] = "running"
         event_node = data.get("node") if etype == "executing" else data.get("node") or data.get("node_id")
         if units and event_node is not None and video_extend.segment_of_node(units, str(event_node), progress_only=True) is not None:
             entry["unit_node"] = str(event_node)
@@ -11937,6 +11959,30 @@ def _video_progress_snapshot(prompt_id: str) -> Optional[dict]:
     if entry is None:
         return None
     return dict(entry)
+
+
+# A phase before the sampling counts for this many percent (``_phase_percent``). It says that the work began, not how far it is.
+_START_MARK_PERCENT = 5
+
+
+def _live_video_percent(prompt_id: str) -> int | None:
+    """How far the engine says it is with a prompt (above the start mark, below 100); None while it has not said."""
+    live = _video_progress_snapshot(prompt_id) or {}
+    percent = int(live.get("percent") or 0)
+    return percent if live.get("status") in ("queued", "running") and _START_MARK_PERCENT < percent < 100 else None
+
+
+def _with_engine_progress(prompt_id: str, response: Response) -> Response:
+    """The status answer of an older video with the engine's own reading as ``progress``: 0 without one (the field is a
+    number in OpenAI's shape), and never lower than an earlier answer."""
+    body = _image_response_json(response)
+    if response.status_code != 200 or body.get("azizam_status") not in ("queued", "running"):
+        return response
+    entry = _video_progress.get(prompt_id)
+    body["progress"] = 0
+    if entry is not None:
+        body["progress"] = entry["highest_reading"] = max(int(entry.get("highest_reading") or 0), _live_video_percent(prompt_id) or 0)
+    return Response(content=json.dumps(body), status_code=200, media_type="application/json")
 
 
 def _video_record(name: str) -> Any:
@@ -14759,11 +14805,12 @@ async def proxy_graph_video_list(request: Request, auth_context: AuthContext) ->
                     live = _video_progress_snapshot(prompt_id)
                     if live and live.get("status") in ("queued", "running"):
                         status = "running" if live.get("percent", 0) > 0 or live.get("node") else live.get("status", "running")
-                        progress = int(live.get("percent") or 0)
                     else:
                         queue_status = await _graph_queue_status(client, prompt_id, headers)
                         status = queue_status if queue_status != "unknown" else "queued"
-                        progress = 25 if status == "running" else 0
+                    progress = 0
+                if status in ("queued", "running"):       # only what the engine said itself; 0 when it has said nothing
+                    progress = _live_video_percent(prompt_id) or 0
                 entry["status"] = status
                 entry["progress"] = progress
                 data.append(entry)
@@ -17346,6 +17393,7 @@ class _SessionMakeRuntime:
             # Erasure fences compare against when the person asked, not when it ran.
             token = _MEDIA_JOB_PROMPT_STARTED_AT.set(int(payload.get("created_at") or time.time()))
             gate_token = _MAKE_PUBLISH_GATE.set(gate)
+            job_token = _JOB_AT_WORK.set(receipt.job_id)
             try:
                 worker_token = _ADMISSION_WORKER.set(True)
                 try:
@@ -17353,6 +17401,7 @@ class _SessionMakeRuntime:
                 finally:
                     _ADMISSION_WORKER.reset(worker_token)
             finally:
+                _JOB_AT_WORK.reset(job_token)
                 _MAKE_PUBLISH_GATE.reset(gate_token)
                 _MEDIA_JOB_PROMPT_STARTED_AT.reset(token)
                 # Canceled or failed work may still have reached the backend.
@@ -17511,6 +17560,7 @@ app.include_router(
         make_runtime=_SESSION_MAKE_RUNTIME,
         asset_granter=_grant_asset_to_app,
         asset_storage_provider=lambda: me_media.create_storage_snapshot_provider(IMAGE_CACHE_DIR)(),
+        typical_seconds=lambda workflow: _workflow_typical_seconds(workflow),
         **_PERSON_LIBRARY,
     )
 )
@@ -18697,12 +18747,17 @@ def _identity_job_progress(job_id: str) -> Callable[[str, float, dict[str, Any]]
             media_jobs.update_status(
                 job_id, media_jobs.STATUS_RUNNING, progress=percent, metadata_patch=patch, path=media_jobs.DB_PATH
             )
+            counted = percent > _START_MARK_PERCENT      # pictures done of the pictures asked for; before that a fixed mark
             media_jobs.append_event(
-                job_id, "progress", {"phase": phase, "status": media_jobs.STATUS_RUNNING, "progress": percent, **patch},
+                job_id, "progress", {"phase": phase, "status": media_jobs.STATUS_RUNNING,
+                                     **({"progress": percent} if counted else {}), **patch},
                 path=media_jobs.DB_PATH,
             )
         except ValueError:
-            pass  # the job was cancelled or finished; a late callback is not an error
+            return  # the job was cancelled or finished; a late callback is not an error
+        _note_job_time(media_jobs.mark_making, job_id)
+        if counted:
+            _note_job_time(media_jobs.record_reading, job_id, percent)
 
     return report
 
@@ -26166,15 +26221,20 @@ def _image_media_job_client_payload(
     request: Request,
 ) -> dict[str, Any]:
     job_id = str(job.get("job_id") or "")
+    shown = {**job, **job_times.public_facts(job, time.time()), "progress": job_times.progress_reading(job)}
+    if shown["progress"] is None:
+        del shown["progress"]
     client_job = {
-        key: job[key]
+        key: shown[key]
         for key in media_jobs.CLIENT_VISIBLE_FIELDS
-        if key in job
+        if key in shown
     }
+    typical = _workflow_typical_seconds(job.get("workflow"))
     return {
         "object": "media.job",
         "id": job_id,
         **client_job,
+        **({"typical_seconds": typical} if typical is not None else {}),
         "poll_url": f"/gateway/v1/media/jobs/{job_id}",
         "content_url": f"/gateway/v1/media/jobs/{job_id}/content",
     }
@@ -26761,6 +26821,7 @@ async def _run_image_media_job(job_id: str) -> None:
                 token = _MEDIA_JOB_PROMPT_STARTED_AT.set(int(payload.get("created_at") or job["created_at"]))
                 stored_generated = await asyncio.to_thread(_stored_generated, job_id)
                 generated_token = _JOB_GENERATED.set(stored_generated)
+                job_token = _JOB_AT_WORK.set(job_id)
                 try:
                     worker_token = _ADMISSION_WORKER.set(True)
                     try:
@@ -26768,6 +26829,7 @@ async def _run_image_media_job(job_id: str) -> None:
                     finally:
                         _ADMISSION_WORKER.reset(worker_token)
                 finally:
+                    _JOB_AT_WORK.reset(job_token)
                     _JOB_GENERATED.reset(generated_token)
                     _MEDIA_JOB_PROMPT_STARTED_AT.reset(token)
                 await run_receipt_write(finish_image_route_receipt, receipt, response)
@@ -27516,6 +27578,7 @@ async def _run_audio_media_job(job_id: str) -> None:
                     request_id=str(job["request_id"]), job_id=job_id, route_path="/gateway/v1/media/jobs",
                 )
                 generated_token = _JOB_GENERATED.set(stored_generated)
+                job_token = _JOB_AT_WORK.set(job_id)
                 try:
                     response = await proxy_audio_generate(
                         request_shim, auth_context, store_full=True, receipt=receipt, **pinned_args)
@@ -27530,6 +27593,7 @@ async def _run_audio_media_job(job_id: str) -> None:
                     await run_receipt_write(media_ingestion.finish_receipt, receipt, status_code=499 if isinstance(error, asyncio.CancelledError) else 500)
                     raise
                 finally:
+                    _JOB_AT_WORK.reset(job_token)
                     _JOB_GENERATED.reset(generated_token)
                 await run_receipt_write(media_ingestion.finish_response, receipt, response)
             finally:
@@ -28218,7 +28282,8 @@ async def _run_video_media_job(job_id: str) -> None:
             )
 
         deadline = time.monotonic() + max(1, DERIVED.GRAPH_VIDEO_TIMEOUT)
-        last_progress = 5
+        last_progress = 0
+        engine_prompt = _prompt_id_from_video_id(video_id) or ""
         while time.monotonic() < deadline:
             await asyncio.sleep(_VIDEO_MEDIA_JOB_POLL_INTERVAL_SECONDS)
             current_job = media_jobs.get(job_id, audience="internal", path=media_jobs.DB_PATH)
@@ -28236,17 +28301,15 @@ async def _run_video_media_job(job_id: str) -> None:
                 message, error_info = _media_job_failure(status_response)
                 _mark_video_media_job_failed(job_id, message, http_status=status_code, error_info=error_info)
                 return
-            status_value, progress = _video_response_status(status_response)
+            status_value, _reported = _video_response_status(status_response)
             if status_value in {"queued", "running"}:
-                progress = max(last_progress, min(progress or last_progress, 95))
+                if status_value == "running":
+                    _note_job_time(media_jobs.mark_making, job_id)
+                # Only the engine's own reading counts: the status answer also carries fixed marks.
+                progress = max(last_progress, min(_live_video_percent(engine_prompt) or 0, 95))
                 if progress != last_progress:
                     last_progress = progress
-                    media_jobs.update_status(
-                        job_id,
-                        media_jobs.STATUS_RUNNING,
-                        progress=progress,
-                        path=media_jobs.DB_PATH,
-                    )
+                    _note_job_time(media_jobs.record_reading, job_id, progress)
                     media_jobs.append_event(
                         job_id,
                         "progress",
@@ -30325,6 +30388,9 @@ def _graph_runner_host() -> node_graph_runner.GraphHost:
             assets=GatewayAssetStore(store=store_asset_bytes, path_for=asset_cache_path, owner=owner,
                                      origin={**origin, "sources": [dict(item) for item in sources]} if sources else origin))
         embed = getattr(built, "embed_workflow_with", None)
+        push_to = getattr(built, "push_to", None)
+        if push_to is not None:     # the engine's live events about the run come to the gateway's one listener
+            push_to(GRAPH_CLIENT_ID)
         if embed is not None:       # the output carries the graph that made it, as the first-party routes' outputs do
             twin = _binding_ui_twin(ctx.pin.binding)
             address = _backend_address(record) or ""
@@ -30362,17 +30428,20 @@ def _graph_runner_host() -> node_graph_runner.GraphHost:
             protocol_id=protocol.id, protocol_revision=protocol.revision, adapter_id=pinned_runtime.adapter_identity(protocol),
             interface_version=adapter_.interface_version, service_id=service_id, origin=_backend_address(record) or "")
 
-    def chain_record(ctx):
-        return ((media_jobs.get(ctx.job_id, audience="internal", path=media_jobs.DB_PATH) or {}).get("metadata") or {}).get("chain")
+    def job_record(ctx):
+        return (media_jobs.get(ctx.job_id, audience="internal", path=media_jobs.DB_PATH) or {}).get("metadata") or {}
 
     def submitted(ctx, prompt_id, graph):
-        chain = chain_record(ctx)
-        if not isinstance(chain, Mapping):
+        record = job_record(ctx)
+        chain = record.get("chain")
+        if isinstance(chain, Mapping):
+            _video_chain_units[prompt_id] = copy.deepcopy(chain["units"])
+        elif not record.get(node_graph_runner.ENGINE_PROGRESS_FLAG):
             return
-        _video_chain_units[prompt_id] = copy.deepcopy(chain["units"])
         _video_workflows[prompt_id] = copy.deepcopy(dict(graph))
-        _video_progress[prompt_id] = {"status": "queued", "percent": 0, "step": 0, "total": 0,
-                                      "phase": "encoding", "updated_at": time.time()}
+        # An event may come before the engine's answer to the submit does: what it told is kept.
+        _video_progress.setdefault(prompt_id, {"status": "queued", "percent": 0, "step": 0, "total": 0,
+                                               "phase": "encoding", "updated_at": time.time()})
 
     def observed(ctx, status, graph):
         from dataclasses import replace
@@ -30387,10 +30456,16 @@ def _graph_runner_host() -> node_graph_runner.GraphHost:
             warnings = _video_job_warnings(record, getattr(status.record, "job", None))
             if warnings:
                 ctx.record_result_metadata({"azizam_warnings": warnings})
-        chain = chain_record(ctx)
+        live = _video_progress_snapshot(status.ref.id) or {}
+        if live.get("status") == "running":
+            ctx.record_making()
+        record = job_record(ctx)
+        chain = record.get("chain")
+        percent = _live_video_percent(status.ref.id)
+        if percent is not None and (isinstance(chain, Mapping) or record.get(node_graph_runner.ENGINE_PROGRESS_FLAG)):
+            ctx.record_progress(percent)
         if not isinstance(chain, Mapping):
             return status
-        live = _video_progress_snapshot(status.ref.id) or {}
         done = video_extend.segment_of_node(chain["units"], str(live.get("unit_node") or ""), progress_only=True)
         counts = {"segments_total": chain["segments"], "segments_completed": done or 0}
         if status.state.value == "succeeded":
@@ -30400,7 +30475,6 @@ def _graph_runner_host() -> node_graph_runner.GraphHost:
             counts["segments_completed"] = error.get("segments_completed", counts["segments_completed"])
             ctx.record_result_metadata({**counts, "chain_error": error})
             return replace(status, detail=error["message"])
-        ctx.record_progress(int(live.get("percent") or 0))
         ctx.record_result_metadata(counts)
         return status
 
@@ -31270,9 +31344,13 @@ async def _video_job_view(shape, video_id: str, auth_context: AuthContext):
     job = media_jobs.get(view.job_id, audience="internal", path=media_jobs.DB_PATH) or {}
     metadata = job.get("metadata") or {}
     chain = metadata.get("chain")
+    typical = _workflow_typical_seconds(view.workflow_id)
+    if typical is not None:
+        view = replace(view, times={**view.times, "typical_seconds": typical})
     if not isinstance(chain, Mapping):
         return view
-    live = _video_progress_snapshot(str(metadata.get(node_graph_runner.ENGINE_PROMPT_KEY) or "")) or {}
+    prompt_id = str(metadata.get(node_graph_runner.ENGINE_PROMPT_KEY) or "")
+    live = _video_progress_snapshot(prompt_id) or {}
     counts = {"segments_total": chain["segments"],
               "segments_completed": view.result_metadata.get("segments_completed", 0)}
     if view.status == "succeeded":
@@ -31281,18 +31359,27 @@ async def _video_job_view(shape, video_id: str, auth_context: AuthContext):
         index = video_extend.segment_of_node(chain["units"], str(live.get("unit_node") or ""), progress_only=True)
         if index is not None:
             counts["segments_completed"] = index
-    return replace(view, progress=max(view.progress or 0, int(live.get("percent") or 0)),
+    return replace(view, progress=max(view.progress or 0, _live_video_percent(prompt_id) or 0),
                    result_metadata={**view.result_metadata, **counts})
+
+
+def _workflow_typical_seconds(workflow: Any) -> int | None:
+    """How long the making usually takes, as the workflow's own data says; None when it says nothing."""
+    snapshot = WORKFLOW_SNAPSHOTS.current() if WORKFLOW_SNAPSHOTS is not None and workflow else None
+    if snapshot is None:
+        return None
+    entry = snapshot.get(str(workflow)) or next(
+        (item for item in snapshot.workflows.values() if matches_name(item.contract, str(workflow))), None)
+    typical = entry.contract.get("typical_seconds") if entry is not None else None
+    return max(1, round(typical)) if isinstance(typical, (int, float)) and typical > 0 else None
 
 
 def _job_ask_again_s(view: Any) -> int | None:
     """Seconds until a job that is waiting or being made is likely done; None once it has ended."""
     if view.status not in ("queued", "running"):
         return None
-    entry = WORKFLOW_SNAPSHOTS.current().get(view.workflow_id) if WORKFLOW_SNAPSHOTS is not None else None
     job = media_jobs.get(view.job_id, audience="internal", path=media_jobs.DB_PATH) or {}
-    return job_times.ask_again_after_s((entry.contract if entry is not None else {}).get("typical_seconds"),
-                                       job.get("started_at"), time.time())
+    return job_times.ask_again_after_s(_workflow_typical_seconds(view.workflow_id), job_times.making_since(job), time.time())
 
 
 def _names_a_video_job(shape, video_id: str) -> bool:
@@ -31321,7 +31408,9 @@ async def videos_status(video_id: str, request: Request):
         return shape.render_status(view, facts)
     if _names_a_video_job(shape, video_id):
         return shape.unknown_id()
-    return await proxy_graph_video_status(video_id, auth_context)
+    response = await proxy_graph_video_status(video_id, auth_context)
+    prompt_id = _prompt_id_from_video_id(video_id)
+    return _with_engine_progress(prompt_id, response) if prompt_id else response
 
 
 async def videos_content(video_id: str, request: Request):
@@ -31836,8 +31925,13 @@ class _PreparedAudioGeneration:
         except ProtocolUpstreamError as error:
             raise _AudioWireResponse(client_errors.client_error(502, "audio_failed", error_type="api_error")) from error
         if response.status != 200 or ref.id not in response.json():
+            if not self.owns_job and (_video_progress_snapshot(ref.id) or {}).get("status") == "running":
+                _note_job_time(media_jobs.mark_making, self.job_id)
             return JobStatus(ref, JobState.pending)
         job = response.json()[ref.id]
+        began = node_graph.execution_started_at(job)
+        if not self.owns_job and began is not None:
+            _note_job_time(media_jobs.mark_making, self.job_id, began)
         status = job.get("status", {}) or {}
         state = status.get("status_str") or status.get("status") or ""
         if state == "error":
@@ -37570,6 +37664,7 @@ async def _protocol_image_result(runtime, body, request, auth_context, receipt, 
         if operation.job is not None:
             refs = await protocol_jobs.run(runtime, "images", body, job_id=job_id, caller=auth_context)
         else:
+            _note_job_time(media_jobs.mark_making, job_id)      # one request, one answer: the engine begins when it is asked
             reply = await runtime.invoke("images", body)
             if isinstance(reply, ProtocolStreamReply):
                 await reply.aclose()

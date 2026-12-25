@@ -110,12 +110,16 @@ class HttpV1Adapter:
 
     # --- interface version 2: one start outcome ----------------------------------------------------------------
 
+    def answers_at_once(self, op: str) -> bool:
+        """Whether ``start`` waits for the whole answer: the description gives the operation no job to poll."""
+        described = self._executor.description.operations.get(op)
+        return described is None or described.job is None
+
     async def start(self, conn: Connection, op: str, request: CanonicalRequest) -> Pending | Completed:
         """Start one operation. An operation the description gives a job pattern is submitted, and the engine's job id is
         ``Pending``. Any other operation is one request and one answer: its answer is read through the binding's selectors
         into a ``ResultBundle``, and that is ``Completed``. The description decides which; no name is looked at."""
-        described = self._executor.description.operations.get(op)
-        if described is not None and described.job is not None:
+        if not self.answers_at_once(op):
             return Pending(await self.submit(conn, op, request))
         self._read_binding(request)   # an unreadable binding is refused before any request is sent
         reply = await self._executor.invoke(conn, dataclasses.replace(request, op=op))

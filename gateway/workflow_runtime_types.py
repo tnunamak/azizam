@@ -42,7 +42,7 @@ CallerContext = Any
 
 # Refusal and failure codes the store, the run core and the frontends share (the error vocabulary of this design).
 RESULT_REFUSED_MESSAGE = "The result could not be read within the deployment's limits"   # the text of a run whose result a limit refused
-RUN_STARTED_PROGRESS = 5            # the progress a run is given when it starts, before its engine has reported anything
+RUN_STARTED_PROGRESS = 5            # kept on a run when it starts; never shown, because its engine has reported nothing
 WORKFLOW_DISABLED = "workflow_disabled"
 WORKFLOW_DELETED = "workflow_deleted"
 WORKFLOW_EXISTS = "workflow_exists"
@@ -576,8 +576,12 @@ class RunJobView:
     # Facts the adapter returned with its result (S7 parity M5): a plain mapping the core stores on the job and never
     # interprets. Shapes render headers from it and the receipt writer copies fields from it. Empty until the job succeeds.
     result_metadata: Mapping[str, Any] = field(default_factory=dict)
-    # How far the run is, 0 to 100, from the job row. It never goes down; a succeeded job shows 100.
+    # The last percent the engine itself reported, 0 when it reported none. It never goes down within an attempt; a succeeded
+    # job shows 100.
     progress: int = 0
+    # What the job's record says about its time (``gateway.job_times.public_facts``): ``phase``, ``making_started_at`` and
+    # ``elapsed_seconds``, plus ``queue_position``; each is left out when it is not known.
+    times: Mapping[str, Any] = field(default_factory=dict)
     # The intent the job row is filed under (the route's ``runtime_policy.intent``; empty for a job made without one), so a
     # wire that serves one kind of job can tell its own jobs from any other readable job of the run core.
     intent: str = ""

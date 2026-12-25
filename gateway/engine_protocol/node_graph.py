@@ -202,6 +202,18 @@ def history_state(job: Mapping[str, Any] | None, label: str = _DEFAULT_LABEL,
     return ("succeeded", None)
 
 
+def execution_started_at(job: Mapping[str, Any] | None) -> float | None:
+    """When the engine began the prompt, in Unix seconds, when its history entry says so (it keeps milliseconds)."""
+    status_block = job.get("status") if isinstance(job, Mapping) else None
+    messages = status_block.get("messages") if isinstance(status_block, Mapping) else None
+    for msg in messages if isinstance(messages, (list, tuple)) else ():
+        if isinstance(msg, (list, tuple)) and len(msg) > 1 and msg[0] == "execution_start" and isinstance(msg[1], Mapping):
+            stamp = msg[1].get("timestamp")
+            if isinstance(stamp, (int, float)) and not isinstance(stamp, bool) and stamp > 0:
+                return stamp / 1000
+    return None
+
+
 def queue_prompt_ids(queue_block: Any) -> set[str]:
     """The prompt ids in one half of a queue answer. Entries are lists: ``[priority, prompt_id, ...]``."""
     out: set[str] = set()
@@ -542,6 +554,10 @@ class NodeGraphAdapter:
         self.client_id = client_id or uuid.uuid4().hex
         # The UI-format twin embedded in outputs. None means the outputs carry no embedded graph.
         self._derive_ui = derive_ui or (lambda _graph: None)
+
+    def push_to(self, client_id: str) -> None:
+        """Name the listener that hears the engine's push messages about the prompts this adapter submits."""
+        self.client_id = client_id
 
     @property
     def admission(self) -> host_memory_admission.HostMemoryAdmission:

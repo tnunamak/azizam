@@ -183,7 +183,7 @@ def test_video_67_completed_status_has_terminal_fields(tmp_path):
     run(tmp_path, exercise)
 
 
-def test_video_68_running_status_exposes_progress(tmp_path):
+def test_video_68_running_status_shows_no_invented_progress(tmp_path):
     async def exercise(w):
         vid = await w.create()
         await drive(w, vid, "running")
@@ -191,7 +191,8 @@ def test_video_68_running_status_exposes_progress(tmp_path):
         assert response.status_code == 200
         body = response.json()
         assert body["status"] == "in_progress" and body["azizam_status"] == "running"
-        assert body["progress"] == 50  # the recorded history-running wire value
+        assert body["progress"] == 0       # the engine works, but has not said how far it is
+        assert body["phase"] == "making" and body["elapsed_seconds"] >= 0 and body["making_started_at"] > 0
         assert body["completed_at"] is None
     run(tmp_path, exercise)
 

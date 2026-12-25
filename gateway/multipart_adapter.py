@@ -606,6 +606,9 @@ class _MultipartRun:
     def poll_timing(self, op: str) -> tuple[float, float]:
         return 0, self.timeout  # This adapter always completes in start.
 
+    def answers_at_once(self, op: str) -> bool:
+        return True
+
     def result_context(self) -> ResultContext:
         return ResultContext(self.runner._host.limits())
 

@@ -30,7 +30,7 @@ from typing import Any, Protocol
 
 import yaml
 
-from gateway import adapter_choices, engine_unavailable, generated_defaults, job_wake, log_scrub, media_jobs, result_bundle
+from gateway import adapter_choices, engine_unavailable, generated_defaults, job_times, job_wake, log_scrub, media_jobs, result_bundle
 from gateway import config_runtime, release_policy
 from gateway.definition_store import DefinitionUnavailable
 from gateway.gpu_admission import AdmissionScheduler
@@ -312,9 +312,14 @@ class RunContext:
     request_id: str | None = None      # the request the job answers (the Library asset origin names it)
     # The adapter calls it once, with its result metadata, before it commits the bundle (S7 parity M5).
     record_result_metadata: Callable[[Mapping[str, Any]], None] = lambda metadata: None
-    # The adapter calls it with how far the engine has got (0 to 99). The job's progress never goes down, so a smaller
-    # value than an earlier one changes nothing.
+    # The adapter calls it with a percent the engine itself reported (0 to 99), never with a guess. The job's progress never
+    # goes down, so a smaller value than an earlier one changes nothing.
     record_progress: Callable[[int], None] = lambda percent: None
+    # The adapter calls ``record_making`` when it sees the engine at work on this job (every sighting may be told; the first
+    # counts), with the engine's own start time in Unix seconds when it knows it. It calls ``record_waiting`` with the number
+    # of jobs before this one while the engine still has it in its own queue.
+    record_making: Callable[[float | None], None] = lambda since=None: None
+    record_waiting: Callable[[int], None] = lambda ahead: None
 
 
 class RunPort(Protocol):
@@ -542,6 +547,14 @@ def pin_problem(conn: sqlite3.Connection, job_id: str) -> str | None:
     return ENVELOPE_VERSION_UNSUPPORTED if found == ENVELOPE_VERSION_UNSUPPORTED else None
 
 
+def job_time_facts(job: Mapping[str, Any]) -> dict[str, Any]:
+    """The job's time facts for a caller, with its place in the queue while it waits and the place is known."""
+    facts = job_times.public_facts(job, time.time())
+    if facts.get("phase") == job_times.WAITING and job.get("queue_position") is not None:
+        facts["queue_position"] = int(job["queue_position"])
+    return facts
+
+
 def job_view(job: Mapping[str, Any], path: Path, *, disposition: str = "new") -> RunJobView:
     """A job row as a ``RunJobView``: references only, never a value or bytes."""
     status = str(job["status"])
@@ -559,7 +572,7 @@ def job_view(job: Mapping[str, Any], path: Path, *, disposition: str = "new") ->
         workflow_id=str(job.get("workflow") or ""), record_revision=revision, binding_key=binding_key,
         created_at_s=int(job.get("created_at") or 0), updated_at_s=int(job.get("updated_at") or 0),
         failure=failure, results=results, result_metadata=dict((job.get("metadata") or {}).get(RESULT_METADATA_KEY) or {}),
-        progress=100 if status == media_jobs.STATUS_SUCCEEDED else int(job.get("progress") or 0),
+        progress=job_times.progress_reading(job) or 0, times=job_time_facts(job),
         intent=str(job.get("intent") or ""),
         finished_at_s=int(job["finished_at"]) if media_jobs.is_terminal(status) and job.get("finished_at") is not None else None)
 
@@ -1100,7 +1113,9 @@ class WorkflowRunCore:
                 sources={name: tuple(MediaRef(**item) for item in items) for name, items in (payload.get("sources") or {}).items()},
                 request_id=request_id,
                 record_result_metadata=lambda metadata: self._record_result_metadata(job_id, metadata),
-                record_progress=lambda percent: self._record_progress(job_id, percent))
+                record_progress=lambda percent: self._record_progress(job_id, percent),
+                record_making=lambda since=None: self._note(media_jobs.mark_making, job_id, since),
+                record_waiting=lambda ahead: self._note(media_jobs.mark_waiting, job_id, ahead))
             media_jobs.append_event(
                 job_id, "attempt", {"phase": "running", "status": media_jobs.STATUS_RUNNING, "progress": min(95, 5 + (attempt - 1) * 10),
                                     "attempt": attempt, "total": policy.max_attempts}, path=self._path)
@@ -1234,17 +1249,18 @@ class WorkflowRunCore:
             log.warning("job %s result metadata was not stored", job_id, exc_info=True)
 
     def _record_progress(self, job_id: str, percent: int) -> None:
-        """Raise the running job's progress to ``percent`` (at most 99: only success shows 100). It never lowers it and does
-        nothing once the job is terminal."""
+        """Keep a percent the engine reported (``media_jobs.record_reading``: it never lowers one)."""
         try:
-            value = max(0, min(99, int(percent)))
-            job = media_jobs.get(job_id, audience="internal", path=self._path)
-            if job is None or job["status"] != media_jobs.STATUS_RUNNING or value <= int(job.get("progress") or 0):
-                return
-            media_jobs.update_status(job_id, media_jobs.STATUS_RUNNING, progress=value, expected_status=media_jobs.STATUS_RUNNING,
-                                     path=self._path)
+            media_jobs.record_reading(job_id, percent, path=self._path)
         except (ValueError, TypeError):
             log.warning("job %s progress was not stored", job_id, exc_info=True)
+
+    def _note(self, write: Callable[..., None], job_id: str, *args: Any) -> None:
+        """A fact about the run's time. A note that cannot be kept never ends the run."""
+        try:
+            write(job_id, *args, path=self._path)
+        except Exception:  # noqa: BLE001 - the answer is only less exact without it
+            log.warning("job %s kept no note of its time", job_id, exc_info=True)
 
     def _dispatch_problem(self, job: Mapping[str, Any], pin: PinnedDefinitions,
                           caller: CallerContext | None) -> tuple[str, str, str] | None:
