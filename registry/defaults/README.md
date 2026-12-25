@@ -27,7 +27,7 @@ sections. The existing `adapter_uploads` owner setting remains the sole home for
 | `audio` | the audio workflows (graph file and length limits), the default workflow, the older exact workflow names | the config API |
 | `models` | per-model configuration entries | the config API |
 | `metrics` | how long the fine-grained metrics history is kept | the config API |
-| `client_programs` | the client programs a receipt can name, by text in their User-Agent | the config API |
+| `client_programs` | the client programs a receipt can name, by text in their User-Agent, and the header in which a chat app names the answer a request belongs to | the config API |
 | `workflow_execution` | workflow save/run bounds, wait and history settings | the config API |
 
 Each settings route keeps its request and response shape. A write is a revision-checked change of the section: a missing
