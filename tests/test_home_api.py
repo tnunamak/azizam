@@ -8,7 +8,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 
-from gateway import accounts, admin_store, asset_types, receipt_store
+from gateway import accounts, admin_store, asset_types, media_jobs, receipt_store
 from tests.support.access import access, plan_for, service_app, store_plan  # noqa: E402
 from gateway.admin_api import AdminAuthError, AdminContext
 from gateway.admin_oidc import AdminSession
@@ -218,6 +218,22 @@ def test_owner_cannot_open_instance_receipts_and_the_owner_bypass_is_gone(home_c
     with pytest.raises(UserPortalError) as service_error:
         get_user_receipt(member_session, "service", path=c.db, receipts_path=c.receipts)
     assert service_error.value.status_code == 404
+
+
+@pytest.mark.parametrize(("receipt", "job", "shown"), [
+    ("accepted", media_jobs.STATUS_SUCCEEDED, "succeeded"),  # Make from Home, or the first portrait: finished
+    ("accepted", media_jobs.STATUS_CANCELED, "canceled"),
+    ("succeeded", media_jobs.STATUS_RUNNING, "running"),  # a video: its request ended when it was accepted
+    ("succeeded", None, "succeeded"),  # no job is kept: the request speaks for itself
+])
+def test_home_tells_how_the_work_is_doing_not_how_its_request_ended(home_case, tmp_path, monkeypatch, receipt, job, shown):
+    c = home_case
+    monkeypatch.setattr(media_jobs, "DB_PATH", tmp_path / "media_jobs.db")
+    if job:
+        media_jobs.create({"job_id": "mj_one", "intent": "video.generate", "status": job}, path=media_jobs.DB_PATH)
+    receipt_store.record({"request_id": "mine", "app_id": c.client_app["id"], "status": receipt, "job_id": "mj_one"},
+                         path=c.receipts)
+    assert [row["status"] for row in c.http.get("/me/api/home").json()["receipts"]] == [shown]
 
 
 def test_home_unknown_health_is_not_green(home_case):

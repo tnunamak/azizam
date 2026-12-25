@@ -19,7 +19,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from gateway.workflow_view import settable_inputs
-from gateway import admin_store, asset_types, providers, sqlite_startup, workflow_policy
+from gateway import admin_store, asset_types, media_jobs, providers, sqlite_startup, workflow_policy
 from gateway.admin_api import AdminAuthError
 from gateway.admin_runtime import access_for_person, identity_from_access_row, person_for_app_credential
 from gateway.alias_policy import service_model_records
@@ -461,6 +461,11 @@ def create_home_router(*, store, receipts_path: Callable[[], Path], require_sess
             summary = product_status_summary(rows)
             base = (public_base_url(request) or "").rstrip("/")
             activity = build_user_activity_snapshot(session, limit=5, path=store.path, receipts_path=receipts_path())
+            # A request that starts a job ends when the job is accepted. How the work is doing is the job's to say.
+            jobs = media_jobs.get_many([row.get("job_id") for row in activity["receipts"]], include_deleted=True,
+                                       path=media_jobs.DB_PATH)
+            recent = [{**row, "status": jobs[row["job_id"]]["status"]} if row.get("job_id") in jobs else row
+                      for row in activity["receipts"]]
             gateway = {"owner_name": admin_store.owner_display_name(path=store.path)}
             # The person's own spending against their plan's caps (their total
             # across every App they answer for); null when they have no plan.
@@ -472,7 +477,7 @@ def create_home_router(*, store, receipts_path: Callable[[], Path], require_sess
                           "has_access_plan": new_identity.access.complete,
                           "csrf_token": csrf_token(session), "public_base_url": base,
                           "api_base_url": f"{base}/v1" if base else "/v1", "capabilities": rows,
-                          "status": summary, "receipts": activity["receipts"],
+                          "status": summary, "receipts": recent,
                           "media_output_kinds": asset_types.making_kinds(),
                           "recent_chats": recent_chats(session.subject)})
 
