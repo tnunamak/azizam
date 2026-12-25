@@ -45,6 +45,7 @@ async function show(props: Partial<React.ComponentProps<typeof JobCard>> = {}, s
   clients.push(client);
   const onEnded = vi.fn();
   const onTryAgain = vi.fn();
+  const onEdit = vi.fn();
   const viewer = signedIn
     ? { authenticated: true, id: "alice", name: "Alice", email: null, role: "member" as const, admin: false }
     : { authenticated: false, name: "", email: null, role: "member" as const, admin: false };
@@ -52,13 +53,13 @@ async function show(props: Partial<React.ComponentProps<typeof JobCard>> = {}, s
     <QueryClientProvider client={client}>
       <ViewerContext.Provider value={viewer}>
         <section aria-live="polite">
-          <JobCard job={first} noun="video" onEnded={onEnded} onTryAgain={onTryAgain} {...props} />
+          <JobCard job={first} noun="video" onEnded={onEnded} onTryAgain={onTryAgain} onEdit={onEdit} {...props} />
         </section>
       </ViewerContext.Provider>
     </QueryClientProvider>,
   );
   await look(0);
-  return { onEnded, onTryAgain, view };
+  return { onEnded, onTryAgain, onEdit, view };
 }
 
 test("it asks by itself: after 5 s, then less often up to 30 s, and at once after a change", async () => {
@@ -136,6 +137,34 @@ test("a failure gives its reason and Try again", async () => {
   expect(onEnded).toHaveBeenCalledWith(expect.anything(), false);
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   expect(onTryAgain).toHaveBeenCalledTimes(1);
+});
+
+test("a request that was refused for what it asks goes back to the form", async () => {
+  answer = { status: "failed", error: "This workflow does not make videos that long.", error_category: "client" };
+  const { onEdit } = await show();
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Edit and run again" }));
+  expect(onEdit).toHaveBeenCalledTimes(1);
+});
+
+test.each([
+  { error: "media job executor error: The run stopped." },
+  { error: "We couldn’t tell where this request stopped. Try again.", error_details: { layer: "unknown" } },
+])("a failure without a sentence for people says that nobody knows (%o)", async (failure) => {
+  answer = { status: "failed", ...failure };
+  await show();
+  expect(screen.getByText("Something went wrong and we don’t know what. Your words are still here. Try again.")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Try again" })).toBeVisible();
+});
+
+test("work that goes on past ten minutes says so, unless that is usual for it", async () => {
+  const long = /^This is taking much longer than usual\. It is still being made/;
+  answer = { status: "running", phase: "making", making_started_at: START - 700, typical_seconds: 600 };
+  await show();
+  expect(screen.queryByText(long)).toBeNull();
+  answer = { ...answer, typical_seconds: 120 };
+  await look(5_000);
+  expect(screen.getByText(long)).toBeVisible();
 });
 
 test("a look that fails keeps the last words, says so, and looks again", async () => {

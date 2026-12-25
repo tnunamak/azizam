@@ -83,8 +83,10 @@ import { capabilityTryHelp, capabilityUiPresentation } from "@/lib/capability-wo
 import { modelDisplayName } from "@/lib/model-name";
 import { useKeptWork, useUnsavedWork, type UnsavedKind } from "@/lib/unsaved-work";
 import { JobCard } from "@/components/jobs/job-card";
-import { intentKind, madeNoun } from "@/components/jobs/job-view";
-import type { LongJob } from "@/components/jobs/job-notices";
+import { intentKind, jobView, madeNoun } from "@/components/jobs/job-view";
+import { jobRequest, type LongJob } from "@/components/jobs/job-notices";
+import { MUCH_LONGER, sentenceForPeople } from "@/lib/failure-words";
+import { JobFailedError, noAnswerYet, runFailure, StillMakingError } from "./run-failure";
 import { acceptedJob } from "./accepted-job";
 import { Button } from "@/components/ui/button";
 import { useCopied } from "@/components/ui/copy-button";
@@ -123,6 +125,8 @@ type TryError = {
   lost?: boolean;
   /** Offer the Library, where a finished creation appears. */
   library?: boolean;
+  /** The same request can work the next time: offer to send it again. */
+  again?: boolean;
   /** Where the request stopped, when the gateway said (P3). */
   layer?: string;
   receiptId?: string | null;
@@ -603,6 +607,13 @@ async function recentCreation(
   } catch {
     return null;
   }
+}
+
+/** Why a picture's job failed. The person's own list of jobs has the sentence for people; the job may hold other text. */
+async function pictureFailure(jobId: string, message: string | undefined) {
+  const own = await jobRequest<{ job: LongJob }>(`/me/api/jobs/${encodeURIComponent(jobId)}`).catch(() => null);
+  const view = own?.job ? jobView(own.job) : null;
+  return new JobFailedError(view ? view.reason : sentenceForPeople(message), view?.sameCanWork ?? true);
 }
 
 /**
@@ -2421,28 +2432,16 @@ export default function TryPage() {
       });
     } catch (error) {
       if (superseded()) return;
-      const lost =
-        error instanceof LostRequestError || isNetworkFailure(error)
-          ? lostCopy(tab)
-          : null;
+      const told =
+        error instanceof StillMakingError
+          ? { heading: "Your picture is still being made", message: MUCH_LONGER, library: true, lost: true }
+          : error instanceof LostRequestError || isNetworkFailure(error)
+            ? { ...lostCopy(tab), lost: true }
+            : runFailure(tab, error);
       setErrors((current) => ({
         ...current,
         [tab]: {
-          ...(lost ? { ...lost, lost: true } : {}),
-          message:
-            lost?.message ??
-            (tab === "image" && error instanceof PublicRequestError
-              ? error.status === 403 && error.message !== UNKNOWN_FAILURE
-                ? error.message
-                : "We couldn’t make this picture. Try again, or choose another model."
-              :
-            (error instanceof ApiError &&
-            tab === "decide" &&
-            error.status === 404
-              ? "Decisions not enabled on this gateway"
-              : error instanceof Error
-                ? error.message
-                : "This request could not be completed.")),
+          ...told,
           ...(error instanceof PublicRequestError
             ? {
                 layer: error.layer,
@@ -2502,7 +2501,7 @@ export default function TryPage() {
             `/gateway/v1/media/jobs/${encodeURIComponent(id)}`,
             secret,
             { method: "GET" },
-          );
+          ).catch(noAnswerYet);
           const job = workflowJob(response.payload);
           if (!job) throw new Error("The gateway did not return a job status.");
           return {
@@ -2516,7 +2515,7 @@ export default function TryPage() {
             `/gateway/v1/media/jobs/${encodeURIComponent(id)}/content`,
             secret,
             { method: "GET" },
-          ),
+          ).catch(noAnswerYet),
         wait: (ms) =>
           new Promise<void>((resolve) => {
             const finish = () => {
@@ -2533,7 +2532,8 @@ export default function TryPage() {
         stopped: () => !mounted.current || sessionIsClosed(),
       });
       if (outcome.kind === "stopped") return null;
-      if (outcome.kind === "failed") throw new Error(outcome.message);
+      if (outcome.kind === "failed") throw await pictureFailure(outcome.jobId, outcome.message);
+      if (outcome.kind === "slow") throw new StillMakingError();
       if (outcome.kind === "lost") {
         const assetId = await recentCreation(
           (request.body as { prompt?: unknown }).prompt,
@@ -3274,9 +3274,10 @@ export default function TryPage() {
                     <div className="space-y-5">
                       {/* A failed run says what failed (it was titled
                           "Couldn't load this"; D1.5b). It never repeats a
-                          generation by itself: it takes the person back to the
-                          form with their values kept. A catalog that failed
-                          to load has its own retry button above the form. */}
+                          generation by itself: the person sends it again, or
+                          goes back to the form when the same request cannot
+                          work. A catalog that failed to load has its own
+                          button above the form. */}
                       <ErrorState
                         heading={
                           currentError.heading ??
@@ -3289,10 +3290,15 @@ export default function TryPage() {
                         action={
                           currentError.library
                             ? { label: "Open Library", href: "/library/" }
-                            : {
-                                label: "Edit and run again",
-                                onClick: () => editFailedRun(tab.value),
-                              }
+                            : currentError.again
+                              ? {
+                                  label: "Try again",
+                                  onClick: () => formRefs.current[tab.value]?.requestSubmit(),
+                                }
+                              : {
+                                  label: "Edit and run again",
+                                  onClick: () => editFailedRun(tab.value),
+                                }
                         }
                       />
                       {currentError.receiptId && (
@@ -3314,6 +3320,7 @@ export default function TryPage() {
                       }}
                       onJobEnded={(job, done) => void settleWorkflowJob(job, done)}
                       onTryAgain={runWorkflowAgain}
+                      onEdit={() => editFailedRun("workflow")}
                       jobNotLoaded={jobNotLoaded}
                       // The card is shown again, sees the end again and asks for the files again.
                       onLoadAgain={() => setJobNotLoaded(false)}
@@ -3340,6 +3347,7 @@ function ResultView({
   readJob,
   onJobEnded,
   onTryAgain,
+  onEdit,
   jobNotLoaded,
   onLoadAgain,
 }: {
@@ -3349,6 +3357,7 @@ function ResultView({
   readJob: (job: WorkflowJob, signal?: AbortSignal) => Promise<WorkflowJob>;
   onJobEnded: (job: LongJob, done: boolean) => void;
   onTryAgain: () => void;
+  onEdit: () => void;
   jobNotLoaded: boolean;
   onLoadAgain: () => void;
 }) {
@@ -3474,6 +3483,7 @@ function ResultView({
               readWithKey={async (signal) => acceptedJob(await readJob(job, signal), intentKind(accepted.intent))}
               onEnded={onJobEnded}
               onTryAgain={onTryAgain}
+              onEdit={onEdit}
             />
           )
         ) : null}

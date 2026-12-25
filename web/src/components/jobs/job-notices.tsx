@@ -17,6 +17,8 @@ export type LongJob = {
   created_at: number;
   updated_at: number;
   error?: string;
+  error_category?: string | null;
+  error_details?: { layer?: string | null } | null;
   progress?: number | null;
   /** Jobs ahead of this one while it waits. */
   queue_position?: number | null;

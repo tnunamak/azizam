@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Clock3 } from "lucide-react";
 import { ErrorState } from "@/components/product/error-state";
+import { COULD_NOT_MAKE, MUCH_LONGER, MUCH_LONGER_AFTER_S, UNKNOWN_REASON } from "@/lib/failure-words";
 import { Spinner } from "@/components/ui/spinner";
 import { useKeptWork } from "@/lib/unsaved-work";
 import type { LongJob } from "./job-notices";
@@ -32,6 +33,7 @@ export function JobCard({
   readWithKey,
   onEnded,
   onTryAgain,
+  onEdit,
 }: {
   /** The answer that accepted the work. */
   job: LongJob;
@@ -40,7 +42,10 @@ export function JobCard({
   typicalSeconds?: number | null;
   readWithKey?: (signal?: AbortSignal) => Promise<LongJob>;
   onEnded: (job: LongJob, done: boolean) => void;
+  /** Sends the same request again. */
   onTryAgain: () => void;
+  /** Takes the person to the form, when the same request cannot work. */
+  onEdit: () => void;
 }) {
   const { job, ended, gone, unreachable } = useWatchedJob(first, readWithKey);
   const view = jobView(job, typicalSeconds);
@@ -60,14 +65,18 @@ export function JobCard({
   if (view.state === "failed" || view.state === "canceled") {
     return (
       <ErrorState
-        heading={view.state === "failed" ? "We couldn’t make this" : "This was canceled"}
+        heading={view.state === "failed" ? COULD_NOT_MAKE : "This was canceled"}
         message={
           view.state === "failed"
-            ? (view.reason ?? "Something went wrong and we don’t know what. Your words are still here. Try again.")
+            ? (view.reason ?? UNKNOWN_REASON)
             : "Your words are still here."
         }
         severity={view.state === "failed" ? "critical" : "info"}
-        action={{ label: "Try again", onClick: onTryAgain }}
+        action={
+          view.sameCanWork || !view.reason
+            ? { label: "Try again", onClick: onTryAgain }
+            : { label: "Edit and run again", onClick: onEdit }
+        }
       />
     );
   }
@@ -83,6 +92,10 @@ export function JobCard({
   }
   if (view.state === "done") {
     return <Line icon={<Spinner className="mt-0.5 size-4 shrink-0" />} words={`Your ${noun} is ready. Loading it here.`} />;
+  }
+  const soFarSeconds = view.makingSince === null ? 0 : now - view.makingSince;
+  if (soFarSeconds > Math.max(MUCH_LONGER_AFTER_S, 2 * (view.typicalSeconds ?? 0))) {
+    return <Line icon={<Spinner className="mt-0.5 size-4 shrink-0" />} words={MUCH_LONGER} />;
   }
   const waiting = view.state === "waiting";
   const usual = usualWords(view.typicalSeconds);

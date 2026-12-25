@@ -1187,12 +1187,27 @@ test.each(["http", "job"])("image %s failure uses plain recovery copy", async (k
     : tryJson({ object: "media.job", id: "picture-job", status: "failed" }));
   render(<TryPage />);
   await pressRun();
-  expect(await screen.findByText(kind === "http"
-    ? "We couldn’t make this picture. Try again, or choose another model."
-    : "The gateway could not make this picture.")).toBeVisible();
+  expect(await screen.findByText("Something went wrong and we don’t know what. Your words are still here. Try again.")).toBeVisible();
+  expect(screen.getByRole("heading", { name: "We couldn’t make this" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
   expect(screen.queryByRole("link", { name: "Download picture" })).toBeNull();
   expect(screen.queryByRole("heading", { name: "Image result" })).toBeNull();
   expect(screen.getByRole("button", { name: "Run" })).toBeEnabled();
+});
+
+test("a failed picture gives the reason from the person's own jobs, never the engine's text", async () => {
+  let submitted = 0;
+  serveImageRun((url) => {
+    if (url === "/me/api/jobs/mj_1") return tryJson({ job: { job_id: "mj_1", intent: "image.generate", status: "failed", error: "There was not enough room to make this picture. Try again in a minute." } });
+    if (url.endsWith("/image-generations")) submitted += 1;
+    return tryJson({ object: "media.job", id: "mj_1", status: "failed", error: "media job executor error: sampler_node" });
+  });
+  render(<TryPage />);
+  await pressRun();
+  expect(await screen.findByText("There was not enough room to make this picture. Try again in a minute.")).toBeVisible();
+  expect(screen.queryByText(/sampler_node/)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(submitted).toBe(2));
 });
 
 test("image blocked by a plan keeps its explanation and offers another run", async () => {
@@ -1201,7 +1216,10 @@ test("image blocked by a plan keeps its explanation and offers another run", asy
   render(<TryPage />);
   await pressRun();
   expect(await screen.findByText(reason)).toBeVisible();
-  expect(screen.getByRole("heading", { name: "Your account stopped this request" })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "We couldn’t make this" })).toBeVisible();
+  // The same request would be refused again.
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Edit and run again" })).toBeVisible();
   expect(screen.queryByRole("link", { name: "Download picture" })).toBeNull();
   expect(screen.getByRole("button", { name: "Run" })).toBeEnabled();
 });

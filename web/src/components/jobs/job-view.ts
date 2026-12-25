@@ -3,6 +3,7 @@
  * notice, Home, the Library) reads a job through here, so they use the same words and never disagree.
  */
 import { formatWait, isPositiveSeconds } from "@/lib/format";
+import { sentenceForPeople } from "@/lib/failure-words";
 import type { LongJob } from "./job-notices";
 
 export type JobState = "waiting" | "making" | "done" | "failed" | "canceled";
@@ -16,6 +17,8 @@ export interface JobView {
   typicalSeconds: number | null;
   /** Why it stopped, as the gateway tells the person; null when it does not say. */
   reason: string | null;
+  /** The same request can work the next time. A request refused for what it asks, or for who asks, cannot. */
+  sameCanWork: boolean;
 }
 
 const WAITING = ["queued", "pending", "waiting", "submitted"];
@@ -47,7 +50,8 @@ export function jobView(job: LongJob, typicalSeconds?: number | null): JobView {
       : null,
     makingSince: state === "making" && isPositiveSeconds(job.making_started_at) ? job.making_started_at : null,
     typicalSeconds: isPositiveSeconds(typical) ? typical : null,
-    reason: job.error?.trim() || null,
+    reason: job.error_details?.layer === "unknown" ? null : sentenceForPeople(job.error),
+    sameCanWork: job.error_category !== "client" && job.error_category !== "policy",
   };
 }
 

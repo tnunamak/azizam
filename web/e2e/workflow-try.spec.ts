@@ -345,7 +345,7 @@ test("successive video runs poll their own jobs and never reuse old output", asy
   const secondId = "job_async_failed";
   const firstPrompt = "First recorded video.";
   const secondPrompt = "Second video must use a new job.";
-  const failure = "The second renderer ran out of memory.";
+  const failure = "There was not enough room to make this video.";
   let submissions = 0;
   const seen: string[] = [];
   const posted: unknown[] = [];
