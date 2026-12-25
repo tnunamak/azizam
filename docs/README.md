@@ -27,7 +27,7 @@ Run a gateway, connect engines and providers, and give people access.
 
 ## Member
 
-You have an invite or an account on someone else's gateway. Use the [member guide](guides/FOR_MEMBERS.md) to sign in, save your key and connect an app.
+You have an invite or an account on someone else's gateway. Use [Make things with Azizam](guides/FOR_MEMBERS.md) for pictures, videos and songs on the website, and [Connect your own app](guides/CONNECT_YOUR_APP.md) to save your key and connect an app.
 
 ## App or agent integrator
 

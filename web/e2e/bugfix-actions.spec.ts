@@ -91,7 +91,7 @@ test("audio capability never selects an image-only workflow", async ({
   );
   await page.goto("/try/?capability=audio&model=audio");
   await expect(
-    page.getByRole("tab", { name: "Workflow", exact: true }),
+    page.getByRole("tab", { name: "More", exact: true }),
   ).toHaveAttribute("aria-selected", "true");
   // No audio workflow: say so with the owner's next step, never another task.
   await expect(page.getByText("No audio engine is set up.")).toBeVisible();

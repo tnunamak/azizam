@@ -372,7 +372,7 @@ test.each(["http", "transport"])(
     await waitFor(() =>
       expect(screen.getByRole("combobox", { name: "Model" })).toHaveTextContent("Chat model"),
     );
-    await userEvent.click(screen.getByRole("tab", { name: "Workflow" }));
+    await userEvent.click(screen.getByRole("tab", { name: "More" }));
     expect(
       await screen.findByText("We couldn’t load the workflows. Nothing was changed. Try again."),
     ).toBeVisible();
@@ -593,7 +593,7 @@ test("pending receipts do not hide answers or attach to a newer run", async () =
   render(<TryPage />);
   await pressRun();
   expect(await screen.findByText("Answer old")).toBeVisible();
-  expect(screen.getByText("Checking receipt...")).toBeVisible();
+  expect(screen.getByText("Checking details...")).toBeVisible();
   await pressRun();
   expect(await screen.findByText("Answer new")).toBeVisible();
   await waitFor(() => expect(screen.getByRole("link", { name: /receipt/i })).toHaveAttribute("href", expect.stringContaining("new")));
@@ -674,7 +674,7 @@ test("a finished audio result shows before its receipt is looked up", async () =
   fireEvent.click(screen.getByRole("button", { name: "Run" }));
   expect(await screen.findByRole("heading", { name: "Voice result" })).toBeVisible();
   expect(screen.getByLabelText("Generated audio")).toBeInTheDocument();
-  expect(screen.getByText("Checking receipt...")).toBeVisible();
+  expect(screen.getByText("Checking details...")).toBeVisible();
   restoreUrls();
 });
 test("a receipt check gives up after ten seconds, aborts its request, and offers Check again", async () => {
@@ -688,7 +688,7 @@ test("a receipt check gives up after ten seconds, aborts its request, and offers
     await takeExampleIfEmpty();
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Run" })));
     await act(async () => vi.advanceTimersByTimeAsync(0));
-    expect(screen.getByText("Checking receipt...")).toBeVisible();
+    expect(screen.getByText("Checking details...")).toBeVisible();
     await act(async () => vi.advanceTimersByTimeAsync(10_000));
     expect(screen.getByText("Receipt couldn’t be checked.")).toBeVisible();
     expect(signals.length).toBeGreaterThan(0);
@@ -843,7 +843,7 @@ test.each([
   serveKinds();
   render(<TryPage />);
   await screen.findByText(line);
-  expect(screen.getByRole("tab", { name: "Workflow" })).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByRole("tab", { name: "More" })).toHaveAttribute("aria-selected", "true");
   const picker = screen.getByRole("combobox", { name: "Model" });
   expect(picker).toHaveTextContent(shown);
   await userEvent.click(picker);
@@ -865,7 +865,7 @@ test("a video link with no video workflow says so and does not open Chat", async
     await screen.findByText("No video is available to you right now. Ask the owner about video."),
   ).toBeVisible();
   expect(screen.getByRole("tab", { name: "Chat" })).toHaveAttribute("aria-selected", "false");
-  expect(screen.getByRole("tab", { name: "Workflow" })).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByRole("tab", { name: "More" })).toHaveAttribute("aria-selected", "true");
   expect(screen.getByRole("button", { name: "Run" })).toBeDisabled();
 });
 test("a link to work Try cannot run says so", async () => {

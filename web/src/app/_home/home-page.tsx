@@ -459,7 +459,7 @@ export default function HomePage() {
       <>
         <PageHeader title="Home" />
         <ErrorState
-          heading="The gateway didn’t answer."
+          heading="Azizam didn’t answer. Try again in a minute."
           message="Your work is safe. Try again."
           onRetry={() => void refetchHome()}
           retrying={homeFetching}

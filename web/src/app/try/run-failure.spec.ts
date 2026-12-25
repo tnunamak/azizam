@@ -30,8 +30,8 @@ test("a job's own reason is shown", () => {
 });
 
 test("a sentence of this page is shown as it is", () => {
-  expect(runFailure("workflow", new Error("Choose every picture this workflow needs first.")))
-    .toMatchObject({ message: "Choose every picture this workflow needs first.", again: false });
+  expect(runFailure("workflow", new Error("Add the picture first.")))
+    .toMatchObject({ message: "Add the picture first.", again: false });
   expect(runFailure("chat", new Error("The gateway sent a reply we could not read. Try again."))).toMatchObject({ again: true });
 });
 

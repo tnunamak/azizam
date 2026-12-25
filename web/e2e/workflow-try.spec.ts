@@ -328,7 +328,7 @@ async function routeCatalogs(page: Page) {
 async function prepareTryKey(page: Page, workflowId: string) {
   await routeCatalogs(page);
   await page.goto(`/try/?workflow=${encodeURIComponent(workflowId)}`);
-  await expect(page.getByRole("tab", { name: "Workflow" })).toHaveAttribute(
+  await expect(page.getByRole("tab", { name: "More" })).toHaveAttribute(
     "aria-selected",
     "true",
   );

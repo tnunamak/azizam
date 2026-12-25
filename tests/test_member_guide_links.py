@@ -1,9 +1,9 @@
-"""Keep member image help reachable from the member guide."""
+"""Keep member image help reachable from the guide for people who connect an app."""
 import re
 from pathlib import Path
 
 
-GUIDE = Path(__file__).resolve().parents[1] / "docs/guides/FOR_MEMBERS.md"
+GUIDE = Path(__file__).resolve().parents[1] / "docs/guides/CONNECT_YOUR_APP.md"
 
 
 def assert_guide_link(guide, target):
