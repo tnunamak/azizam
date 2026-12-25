@@ -495,7 +495,7 @@ H3_SIZE = SizeSpec(default="960x544", max="1344x768", multiple=32)
     (None, (960, 512)), ("", (960, 512)),
     ("1280x720", (1280, 704)),        # clamped to the largest, then floored
     ("2000x2000", (704, 704)),         # a square stays a square
-    ("720x1280", (704, 1280)),        # a portrait gets the largest size turned upright
+    ("720x1280", (384, 704)),         # a portrait stays a portrait
     ("100x100", (64, 64)),            # floor of 64
     ("1000x600", (960, 576)),
     ("auto", (1024, 704)),            # the old reader takes anything it cannot parse as 1024x1024, then clamps
@@ -507,16 +507,15 @@ def test_ltx_size(requested: str | None, expected: tuple[int, int]) -> None:
 def test_h3_size() -> None:
     assert resolve_size("1920x1080", H3_SIZE) == (1344, 768)
     assert resolve_size(None, H3_SIZE) == (960, 544)
-    assert resolve_size("720x1280", H3_SIZE) == (704, 1280)
-    assert resolve_size("1080x1920", H3_SIZE) == (768, 1344)
+    assert resolve_size("720x1280", H3_SIZE) == (416, 768)     # 432 is halfway between two multiples: the smaller one
 
 
 def test_a_size_over_the_limit_keeps_its_shape() -> None:
     """Each side is off by at most half a multiple from the exact shape inside the limit, whichever side is over."""
     for spec in (LTX_SIZE, H3_SIZE, SizeSpec(default="960x512", max="1280x720", multiple=32)):
+        largest = parse_size(spec.max)
         for width, height in ((720, 1280), (1024, 1792), (1080, 1920), (1280, 720), (1920, 1080), (1024, 1024), (4000, 3000),
                               (3000, 4000), (2000, 500), (500, 2000)):
-            largest = parse_size(spec.max) if width >= height else parse_size(spec.max)[::-1]      # upright: turned
             if width <= largest[0] and height <= largest[1]:
                 continue
             made = resolve_size(f"{width}x{height}", spec)
@@ -530,7 +529,7 @@ def test_the_size_sweep() -> None:
         for requested in ("", "auto", "junk", "1x1", "63x63", "640x360", "1280x720", "4000x3000", "720x1280", "9000x10", "10x9000", "960x512", "833x449"):
             width, height = resolve_size(requested, spec)
             assert width % spec.multiple == 0 and height % spec.multiple == 0 and min(width, height) >= 64, (requested, spec)
-            assert max(width, height) <= parse_size(spec.max)[0] and min(width, height) <= parse_size(spec.max)[1], (requested, spec)
+            assert width <= parse_size(spec.max)[0] and height <= parse_size(spec.max)[1], (requested, spec)
 
 
 def test_the_used_size_string() -> None:

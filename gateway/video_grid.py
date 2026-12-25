@@ -289,14 +289,11 @@ def resolve_size(requested: str | None, size: SizeSpec) -> tuple[int, int]:
     """The size a run uses: the request's (or the default when it sends none), each side floored to the multiple with the
     registry minimum-side floor. A size is adjusted, never refused.
 
-    The largest size bounds the pixels, which cost the same either way up, so an upright request gets it turned upright.
     A size over the largest keeps its shape: the side that is furthest over takes the limit, and the other follows at the
     nearest multiple (the smaller of two equally near). Text that names no size has no shape to keep, so each side is cut."""
     text = requested or size.default
     width, height = parse_size(text)
     largest = parse_size(size.max)
-    if _named_size(text) and height > width:
-        largest = min(largest), max(largest)
     multiple = max(1, int(size.multiple))
     if _named_size(text) and (width > largest[0] or height > largest[1]):
         most = [max(1, side // multiple) for side in largest]      # the largest sides, counted in multiples

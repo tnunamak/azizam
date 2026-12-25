@@ -13,6 +13,7 @@ import yaml
 
 import proxy
 from gateway import frontend_shapes, media_jobs, video_grid
+from gateway.manifests import validate_input_value
 from tests.support.adapter_differential_rig import GatewayRig, comfy_exchanges, history_done
 from tests.support.graph_service import set_derived
 from tests.support.s7_parity_images_facts import doc, engine_without_probes, failure, header, status
@@ -37,6 +38,18 @@ def test_a_shipped_video_workflow_makes_the_shape_that_was_asked_for(contract):
     assert tall[0] / tall[1] == pytest.approx(1024 / 1792, rel=0.05)
     assert wide == (1280, 704)
     assert square[0] == square[1]
+
+
+@pytest.mark.parametrize("contract", SHIPPED_VIDEO, ids=lambda contract: contract["id"])
+def test_a_shipped_video_workflow_accepts_every_size_it_is_given(contract):
+    """The size rule and the input limits of a workflow are two pieces of data. A size the rule gives must pass the limits,
+    or the public video route refuses a request that it adjusted itself."""
+    size, roles = video_grid.SizeSpec(**contract["video"]["size"]), contract["video"].get("roles") or {}
+    for text in (None, "auto", "720x1280", "1080x1920", "1024x1792", "600x960", "512x704", "1280x720", "1920x1080", "1024x1024",
+                 "9000x10", "10x9000", "1x1"):
+        for role, side in zip(("width", "height"), video_grid.resolve_size(text, size)):
+            name = roles.get(role, role)
+            assert validate_input_value(name, side, contract["inputs"][name]) is None, (text, role, side)
 
 
 # ------------------------------------------------------------------------------------------------------------ pictures
