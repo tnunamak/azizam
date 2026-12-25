@@ -16,6 +16,7 @@ import pytest
 import yaml
 
 import proxy
+from gateway.frontend_shapes.media_job import JOB_FAILURE_COPY
 from tests.media_test_bytes import png_bytes
 from tests.registry_test_helpers import deployment_config, seed_registry_from_backends
 from tests.support import video_main_oracle as main_video
@@ -208,8 +209,6 @@ async def _graph(world, route, **asked) -> dict:  # noqa: F811
     ({"max_size": "9000x9000"}, {"size": "9000x9000"}, [1280, 704], 121),
 ], ids=["shorter", "shorter-long", "shorter-default", "default-seconds", "smaller", "default-size", "longer", "beyond", "beyond-size"])
 def test_the_limit_an_owner_sets_wins_on_both_routes(family, route, row, asked, size, frames):
-    asked = {key: value for key, value in {"seconds": 5, **asked}.items() if value is not None}
-
     async def drive():
         _limit(family, **{"paper-kite-text": row})
         graph = await _graph(family, route, **asked)
@@ -242,30 +241,35 @@ def test_settings_say_which_part_of_a_row_does_not_count():
     built = config_layers.build_section(section, stored, {"registry": {"workflows": {contract["id"]: {"manifest": contract}}}})
     assert built.rejected == () and set(built.effective["workflows"]) == set(rows)
     told = {(problem.code, problem.pointer): problem.message for problem in built.problems}
+    decided = " ".join(problem.message for problem in built.problems if problem.code == "workflow_decides")
     assert {problem.severity for problem in built.problems} == {config_layers.DANGLING}
     assert len(built.problems) == 3 and set(told) == {("workflow_decides", "/workflows/paper-kite-text"),
                                                       ("workflow_gone", "/workflows/paper-ghost")}
-    assert "max_seconds is 900 here, but 10.04 counts" in built.problems[0].message
-    assert "size_multiple is 8 here, but 64 counts" in built.problems[1].message
+    assert "max_seconds is 900 here, but 10.04 counts" in decided
+    assert "size_multiple is 8 here, but 64 counts" in decided
     assert "under Workflows" in told["workflow_gone", "/workflows/paper-ghost"]
 
 
 @pytest.mark.parametrize("route", ROUTES)
 def test_a_row_that_belongs_to_no_workflow_runs_nothing(family, route):
     _limit(family, **{"paper-ghost": {"max_seconds": 4}})
-    assert asyncio.run(_outcome(family, route, "paper-ghost", seconds=3)) == (404, "model_not_found", False)
+    refused = {"/v1/videos": (404, "model_not_found", False)}.get(route, ("failed", JOB_FAILURE_COPY["invalid_input"][1], False))
+    assert asyncio.run(_outcome(family, route, "paper-ghost", seconds=3)) == refused
 
 
 @pytest.mark.parametrize("saved_family", [True], indirect=True)
 @pytest.mark.parametrize("route", ROUTES)
 def test_a_long_workflow_saved_in_the_older_form_loads_and_runs_once_its_row_names_a_template(family, route):
     """``chain: true`` names no template. It spoils nothing: the short clips run, and a long one says it cannot."""
+    words = {"paper-kite-text": "This model cannot render shots or clips longer than 6 s",
+             "paper-kite-long": "This model makes one clip from several segments, but its manifest does not name the template that joins them"}
     template = yaml.safe_load((ROOT / "manifests/workflows/video-ltx-2.5-long.yml").read_text(encoding="utf-8"))["video"]["chain"]["template"]
 
     async def drive():
         assert (await _graph(family, route, seconds=5))["22"]["inputs"]["value"] == 121
-        for model in ("paper-kite-text", "paper-kite-long"):
-            assert await _outcome(family, route, model, seconds=12) == (400, "long_video_not_supported", False), model
+        for model, message in words.items():
+            refused = (400, "long_video_not_supported", False) if route == "/v1/videos" else ("failed", message, False)
+            assert await _outcome(family, route, model, seconds=12) == refused, model
         _limit(family, **{"paper-kite-long": {"builder": template}})
         assert "s0_vlat" in await _graph(family, route, seconds=12)
 
@@ -279,6 +283,7 @@ async def _outcome(world, route, model, **asked):  # noqa: F811
     """What the caller gets, and whether the engine was asked for anything."""
     before = len(world.engine.calls)
     body = {"model": model, "prompt": "a paper kite", "seconds": 5, **asked}
+    body = {key: value for key, value in body.items() if value is not None}
     if route == "/v1/videos":
         made = await world.rig.call("POST", route, json_body=body)
         if made.status_code == 200:

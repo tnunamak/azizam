@@ -13231,10 +13231,9 @@ async def _proxy_graph_video_create(
     graph_map = video_manifest["bindings"][DERIVED._GRAPH_BINDING]["map"]
     facts = video_grid.video_facts(video_manifest)
     if facts and facts.chain:           # it joins segments, and neither its manifest nor its row names a template that does
-        return _gateway_input_error(
-            gateway_messages.GATEWAY_MESSAGES["long_video_not_supported"].format(
-                model=workflow_name, max_seconds=f"{workflow_cfg.get('max_seconds', 8):g}"),
-            param="seconds", code="long_video_not_supported")
+        no_template = "makes one clip from several segments, but its manifest does not name the template that joins them"
+        return _gateway_input_error(f"Model {workflow_name} {no_template}", param="model", code="long_video_not_supported",
+                                    job_message=f"This model {no_template}")
 
     receipt.backend = _graph_service_id(_VIDEO_GRAPH_CAPABILITY)
     _capture_retention_facts(receipt)

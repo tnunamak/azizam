@@ -153,7 +153,7 @@ def test_the_video_readers_follow_the_snapshot():
         assert proxy._resolve_video_workflow("")[0] == "w"
     with section_published("videos", {}):
         assert proxy._video_remix_workflow() is None and proxy._video_extend_workflow() is None
-        assert dict(proxy._video_workflow_table()) == {}
+        assert "w" not in proxy._video_workflow_table()           # the workflows of the registry stay; the row is gone
 
 
 def test_the_audio_readers_follow_the_snapshot():
