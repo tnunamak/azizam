@@ -12,11 +12,15 @@ or as a fake that cuts the connection; no scenario waits on the real clock.
 """
 from __future__ import annotations
 
+import array
 import struct
+import subprocess
+from pathlib import Path
 
 import httpx
 import pytest
 
+import proxy
 from gateway import custom_voices, stt_chunking
 
 from tests.speech_tier_helpers import HAVE_FFMPEG, _wav_bytes
@@ -32,6 +36,30 @@ STT_HOST = "127.0.0.1:5092"      # the default transcription engine
 STT_STREAM_HOST = "127.0.0.1:8012"  # a transcription engine that streams SSE
 WAV = _wav_bytes(24000, 1)
 SPEECH = {"model": "tts-fast", "voice": "shimmer", "input": "hello"}
+
+
+REFERENCE_MP3 = Path(__file__).parent / "fixtures" / "reference_tone.mp3"  # WAV, encoded once
+
+
+def _samples(sound: bytes) -> array.array:
+    decoded = subprocess.run(["ffmpeg", "-v", "error", "-i", "pipe:0", "-f", "s16le", "-"], input=sound, capture_output=True,
+                             check=True, timeout=30).stdout
+    return array.array("h", decoded)
+
+
+def _pin_mp3_encoder(rig):
+    """The real conversion runs and must sound like the reference; the scenario then goes on with the reference's bytes.
+    An mp3 encoder rounds differently from one processor to the next, so its bytes cannot be compared across machines."""
+    real = proxy.convert_wav_to_mp3
+
+    def convert(wav: bytes) -> bytes:
+        assert wav == WAV
+        made, reference = _samples(real(wav)), _samples(REFERENCE_MP3.read_bytes())
+        assert len(made) == len(reference)
+        assert max(abs(a - b) for a, b in zip(made, reference)) <= 50
+        return REFERENCE_MP3.read_bytes()
+
+    rig.set(proxy, "convert_wav_to_mp3", convert)
 
 
 def _speech_engine(rig, response, *, host=TTS_HOST, name="tts", required=True):
@@ -72,6 +100,7 @@ def test_tts_buffered_mp3(tmp_path, record_testsuite_property):
     def setup(rig):
         _setup_config(rig)
         _speech_engine(rig, hex_body(WAV, "audio/wav"))
+        _pin_mp3_encoder(rig)
 
     async def drive(rig):
         await rig.call("POST", "/v1/audio/speech", label="default format is mp3", json_body=SPEECH)
@@ -112,10 +141,12 @@ def test_tts_stream_sse(tmp_path, record_testsuite_property):
          description="Streamed speech as SSE: speech.audio.delta events then speech.audio.done")
 
 
+@pytest.mark.skipif(not HAVE_FFMPEG, reason="ffmpeg is needed to convert the engine wav to mp3")
 def test_tts_sse_from_buffered_engine(tmp_path, record_testsuite_property):
     def setup(rig):
         _setup_config(rig)
         _speech_engine(rig, hex_body(WAV, "audio/wav"), host=TTS_SECOND, name="tts-second")
+        _pin_mp3_encoder(rig)
 
     async def drive(rig):
         await rig.call("POST", "/v1/audio/speech", label="stream_format sse, engine cannot stream",

@@ -118,7 +118,9 @@ def _check_usage_read(spec: Any, *, source: Any) -> None:
                 and type(row["window_minutes"]) is int and 1 <= row["window_minutes"] <= 527040)
 
     fields = {"request", "every_seconds", "at", "used_field", "reset_field", "windows", "model_windows"}
-    if (not isinstance(spec, Mapping) or set(spec) != fields
+    if (not isinstance(spec, Mapping) or set(spec) - {"env"} != fields
+            or not isinstance(spec.get("env", {}), Mapping)
+            or not all(isinstance(item, str) for pair in spec.get("env", {}).items() for item in pair)
             or not isinstance(spec["request"], Mapping) or not words(spec["request"].get("subtype"))
             or type(spec["every_seconds"]) is not int or spec["every_seconds"] < 60
             or not isinstance(spec["at"], list) or not spec["at"] or not words(*spec["at"])
@@ -1150,15 +1152,16 @@ class ClaudeCodeRunner:
     def usage_facts(self, usage: Mapping[str, Any]) -> dict[str, int]:
         return responses_plan.usage_facts(usage)
 
-    async def _ask(self, kind: SubscriptionKind, credential: "Credential", request: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    async def _ask(self, kind: SubscriptionKind, credential: "Credential", request: Mapping[str, Any], *,
+                   env: Mapping[str, str] | None = None) -> Mapping[str, Any] | None:
         """One control request to the binary and its answer; None when it gave none. No message is sent, so no inference
-        is run and no session is made. The binary is ended after its answer."""
+        is run and no session is made. ``env`` is added to the run's own. The binary is ended after its answer."""
         handle, runner = credential.value, kind.row["runner"]
         request_id = "ask-" + secrets.token_hex(6)
         line = json.dumps({"type": "control_request", "request_id": request_id, "request": dict(request)}) + "\n"
         try:
             process = await asyncio.create_subprocess_exec(
-                *handle.command(*_PRINT_FLAGS, *_LOCKDOWN_FLAGS), cwd=str(handle.workdir), env=dict(handle.env),
+                *handle.command(*_PRINT_FLAGS, *_LOCKDOWN_FLAGS), cwd=str(handle.workdir), env={**handle.env, **(env or {})},
                 stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
                 start_new_session=True, limit=transport_budgets.runner_budget(runner, "line_limit_bytes"))
         except Exception:  # noqa: BLE001 - not installed or not startable
@@ -1196,7 +1199,7 @@ class ClaudeCodeRunner:
     async def read_usage(self, kind: SubscriptionKind, credential: "Credential", *, now: int) -> dict[str, Any] | None:
         """Every limit of the plan as the binary itself reads it now; None when it has no numbers to give."""
         spec = kind.row["runner"]["usage_read"]
-        return _usage_reading(await self._ask(kind, credential, spec["request"]), now=now, spec=spec)
+        return _usage_reading(await self._ask(kind, credential, spec["request"], env=spec.get("env")), now=now, spec=spec)
 
     async def discover_models(self, kind: SubscriptionKind, credential: "Credential", client_context) -> dict[str, list[str]]:
         """The binary's own model list (its initialize answer): model id -> the efforts it takes. No inference is run."""
