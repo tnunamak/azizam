@@ -47,22 +47,19 @@ A pass runs once a day at a quiet hour, at most 200 songs, so a wrong setting is
 the recorded one before the pass and before each song (`_require_media_folder`, which never adopts a folder). A folder that is missing, empty or
 another one ends the pass. **A drive that is away never makes an entry look missing, and never makes one expire.**
 
-For one song:
+For one song (`gateway/app_expiry_pass.py`):
 
-1. **Intend.** In one write transaction of the jobs database: no lease, ingest marker or unfinished job holds the file, and the rule is on and past its
-   24 hours. Then write a row in `asset_expiry` (asset id, the newest store time that was judged, state `removing`). From here
-   on a new lease on this file is refused as "not there" by the same transaction rule that `discard_unheld` relies on.
-2. **Decide again and remove.** Under `CACHE_MUTATION_LOCK`: read the sidecar and the rule again. If a mark, an owner, a maker or a newer store time has appeared,
-   remove nothing and delete the row. Otherwise remove through `me_media.remove_asset` for exactly the owners just read, inside the same hold of
-   the lock, with the actor "Azizam" and the reason "expired" in the audit list.
-3. **Finish.** Delete the words and request history linked to the file (`prompt_memory.delete_asset`, safe to repeat), then set the row to `done`.
+1. **Intend.** Commit a row in `asset_expiry` (asset id, size, state `removing`).
+2. **Decide again and remove**, in one write transaction on the jobs database and under `CACHE_MUTATION_LOCK`: read the facts and the rule again. If the song
+   no longer expires, drop the row and remove nothing. Otherwise remove the file, then its sidecar and thumbnail. A new hold on a file needs the same write lock,
+   so it lands before the decision, which sees it, or after the file is gone. This is the pattern of `MediaInputLedger.discard_unheld`, and holds need no new rule.
+3. **Finish.** Delete the words and request history linked to the file (`prompt_memory.delete_asset`), write the audit line, set the row to `done`.
 
-The order "database first, then the file lock" is the one the input leases already use. The transaction of step 1 is committed before the lock is
-taken, because the removal opens its own transaction on the same database.
+A person's own delete takes the file lock first and the database second. The pass holds the database first, so it never waits for the file lock:
+if the lock is taken it lets go of the database and tries again for a few seconds, and otherwise leaves the song for the next day.
 
-After a stop, the next start takes each row that says `removing` and repeats step 2 and 3. Both can be repeated: a file that is already gone
-only needs step 3; a file that was made again has a newer store time, so its row is dropped and it stays. Rows that are `done` are
-deleted after 30 days; until then they are what the owner's page counts.
+After a stop, the next pass takes each row that says `removing` and repeats steps 2 and 3. A file that is already gone only needs the rest; one that was
+made again or saved stays, and its row is dropped. Rows that are `done` are deleted after 30 days; until then they are what the owner's page counts.
 
 ## Settings
 

@@ -25,6 +25,7 @@ class World:
         self.words, self.audit = set(), []
         self.present = True
         self.now = NOW
+        self.lock = threading.RLock()
         self.before = {}  # step name -> what happens just before it
 
     def step(self, name):
@@ -69,9 +70,10 @@ class World:
 
         return app_expiry_pass.run_pass(app_expiry_pass.Library(
             jobs_db=self.stores.jobs, rules=lambda: self.rules, facts=facts, require_folder=require_folder,
-            lock=self.lock, remove=remove, finish=finish, now=lambda: self.now), **options)
+            lock=self.lock, remove=remove, finish=finish, now=lambda: self.now, pause=self.pause), **options)
 
-    lock = threading.RLock()
+    def pause(self, seconds):
+        self.step("pause")
 
     def sidecar(self, asset, change):
         path = self.stores.folder / f"{asset[4:]}.meta.json"
@@ -234,3 +236,25 @@ def test_finished_rows_go_after_a_month(world):
     world.now += 31 * DAY
     world.run()
     assert world.rows() == {}
+
+
+def in_a_thread(action):
+    thread = threading.Thread(target=action)
+    thread.start()
+    thread.join()
+
+
+def test_a_delete_in_progress_can_write_to_the_database_while_the_pass_waits(world):
+    asset = world.song()
+    in_a_thread(world.lock.acquire)  # a person's delete holds the files
+    wrote = []
+
+    def the_delete_ends():
+        hold(world, "aud_other")
+        wrote.append(True)
+        world.lock = threading.RLock()
+
+    world.before["pause"] = the_delete_ends
+    assert world.run()["failed"] == 1  # the pass keeps the lock it was given: it gives up on this song for today
+    assert wrote and len(world.files(asset)) == 2
+    assert world.run()["removed"] == 1
