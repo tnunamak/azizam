@@ -3,6 +3,8 @@
 import pytest
 
 from gateway import me_make, media_jobs
+from gateway.engine_protocol.jobs import _Progress
+from gateway.engine_protocol.types import JobState
 from gateway.job_times import (
     ENGINE_QUEUE_KEY, MAKING_STARTED_KEY, POLL_MAX_S, POLL_MIN_S, POLL_S, PROGRESS_READING_KEY, ask_again_after_s, public_facts)
 
@@ -69,6 +71,30 @@ def test_a_job_handed_over_shows_no_progress_until_the_engine_says_one(running):
     assert shown()["progress"] == 48
     media_jobs.update_status(job_id, "succeeded", path=db)
     assert shown()["progress"] == 100 and "phase" not in shown()
+
+
+def test_protocol_running_and_making_start_are_kept_together(running, monkeypatch):
+    job_id, db, clock, shown = running
+    monkeypatch.setattr(media_jobs, "DB_PATH", db)
+    media_jobs.mark_waiting(job_id, 2, path=db)
+    clock["now"] = 1040
+    writes = []
+    update = media_jobs.update_status
+
+    def observe_write(*args, **kwargs):
+        result = update(*args, **kwargs)
+        writes.append(media_jobs.get(job_id, audience="internal", path=db)["metadata"])
+        return result
+
+    monkeypatch.setattr(media_jobs, "update_status", observe_write)
+    _Progress(job_id).observe(JobState.running)
+    assert len(writes) == 1
+    assert writes[0]["protocol_state"] == "running"
+    assert writes[0][MAKING_STARTED_KEY] == 1040
+    assert ENGINE_QUEUE_KEY not in writes[0]
+    clock["now"] = 1100
+    _Progress(job_id).observe(JobState.running)
+    assert shown()["making_started_at"] == 1040
 
 
 def test_the_engines_own_start_corrects_a_later_sighting_but_never_leaves_the_attempt(running):

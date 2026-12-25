@@ -57,11 +57,10 @@ class _Progress:
         moved = advance(self.state, observed)
         if moved is self.state:
             return
-        self.state = moved
         media_jobs.update_status(self.job_id, media_jobs.STATUS_RUNNING,
-                                 metadata_patch={'protocol_state': moved.value}, path=media_jobs.DB_PATH)
-        if moved is JobState.running:
-            media_jobs.mark_making(self.job_id, path=media_jobs.DB_PATH)
+                                 metadata_patch={'protocol_state': moved.value},
+                                 making_observed=moved is JobState.running, path=media_jobs.DB_PATH)
+        self.state = moved
 
 
 async def _follow(adapter, conn, ref, progress: _Progress, wake: asyncio.Event,

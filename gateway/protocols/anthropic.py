@@ -394,7 +394,7 @@ def canonical_response_to_messages(
     content = message.get("content")
     text = splitter.feed(content) + splitter.finish() if isinstance(content, str) else None
     if splitter.opened:
-        text = text.strip()
+        text = text.lstrip()  # the empty lines after a think block are not part of the answer
     if (
         not text
         and not splitter.opened
@@ -506,8 +506,8 @@ class MessagesStreamTranslator:
         self._emitted_text = False
         self._emitted_tool = False
         self._reasoning_buffer: list[str] = []
-        # Text and thinking that arrived while a tool block was open, in order.
-        self._held: list[tuple[str, str]] = []
+        # Hold text and thinking just after the tools already seen.
+        self._held: dict[int, list[tuple[str, str]]] = {}
         self._finish_reason: Any = None
         self._usage: dict[str, Any] = {}
 
@@ -559,9 +559,26 @@ class MessagesStreamTranslator:
         self._open_kind = None
         return frames
 
+    def _hold(self, kind: str, content: str) -> None:
+        self._held.setdefault(len(self._pending_tools), []).append((kind, content))
+
+    def _held_frames(self, pieces: list[tuple[str, str]]) -> list[str]:
+        frames: list[str] = []
+        for kind, content in pieces:
+            frames.extend(
+                self._thinking_frames(content)
+                if kind == "thinking"
+                else self._text_frames(content)
+            )
+        return frames
+
     def _close_and_flush_tools(self) -> list[str]:
         frames = self._close_block()
-        for key, pending in self._pending_tools.items():
+        # Detach the queues before opening held content, which closes blocks too.
+        pending_tools, self._pending_tools = self._pending_tools, {}
+        held, self._held = self._held, {}
+        for position, (key, pending) in enumerate(pending_tools.items()):
+            frames.extend(self._held_frames(held.get(position, [])))
             frames.extend(self._open_block("tool_use", pending["block"]))
             if pending["arguments"]:
                 frames.append(
@@ -574,7 +591,8 @@ class MessagesStreamTranslator:
                 )
             self._live_tool_key = key
             frames.extend(self._close_block())
-        self._pending_tools.clear()
+        frames.extend(self._held_frames(held.get(len(pending_tools), [])))
+        frames.extend(self._close_block())
         return frames
 
     def _open_block(self, kind: str, block: dict[str, Any]) -> list[str]:
@@ -656,7 +674,7 @@ class MessagesStreamTranslator:
             if not self.thinking:
                 self._reasoning_buffer.append(reasoning)
             elif holding:
-                self._held.append(("thinking", reasoning))
+                self._hold("thinking", reasoning)
             else:
                 frames.extend(self._thinking_frames(reasoning))
 
@@ -664,7 +682,7 @@ class MessagesStreamTranslator:
         text = self._splitter.feed(content) if isinstance(content, str) else ""
         if text:
             if holding:
-                self._held.append(("text", text))
+                self._hold("text", text)
             else:
                 frames.extend(self._text_frames(text))
 
@@ -741,14 +759,14 @@ class MessagesStreamTranslator:
         held = self._splitter.finish()
         if held:
             if self._open_kind == "tool_use":
-                self._held.append(("text", held))
+                self._hold("text", held)
             else:
                 frames.extend(self._text_frames(held))
         if self._splitter.unclosed:
             # Same rule as the non-streaming path.
             if self.thinking and self._splitter.reasoning.strip():
                 if self._open_kind == "tool_use":
-                    self._held.append(("thinking", self._splitter.reasoning))
+                    self._hold("thinking", self._splitter.reasoning)
                 else:
                     frames.extend(self._thinking_frames(self._splitter.reasoning))
             elif self._finish_reason in (None, "stop") and not self._emitted_tool:
@@ -772,13 +790,6 @@ class MessagesStreamTranslator:
                 frames.extend(self._text_frames(fallback))
 
         frames.extend(self._close_and_flush_tools())
-        for kind, content in self._held:
-            frames.extend(
-                self._thinking_frames(content)
-                if kind == "thinking"
-                else self._text_frames(content)
-            )
-        frames.extend(self._close_block())
         stop_reason = _finish_reason_to_stop_reason(
             self._finish_reason,
             [{"type": "tool_use"}] if self._emitted_tool else [],

@@ -85,7 +85,7 @@ def test_other_tags_are_answer_text(answer):
 def test_a_leading_think_block_is_taken_out(content, answer):
     assert whole(content)["content"] == [{"type": "text", "text": answer}]
     for pieces in cuts(content):
-        assert joined(streamed(pieces)).strip() == answer, pieces
+        assert joined(streamed(pieces)).lstrip() == answer, pieces
 
 
 @pytest.mark.parametrize("answer", ORDINARY + [a for _, a in LEAKED])
