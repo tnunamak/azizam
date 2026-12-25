@@ -24,7 +24,7 @@ from gateway import engine_inventory, generated_defaults
 from tests.registry_test_helpers import seed_registry_document, write_service_registry_for_test
 from tests.support.adapter_differential_rig import GatewayRig, comfy_exchanges, history_done
 from tests.support.config_snapshot import publish_section
-from tests.support.graph_service import GRAPH_SERVICE_ID
+from tests.support.graph_service import GRAPH_SERVICE_ID, graph_record
 from tests.support.stems_engine import stem_wav
 from tests.test_adapter_differential import GRAPH_HOST, _comfy, _wav
 from tests.test_frontend_mount_reload import live  # noqa: F401 - the fixture ``client`` asks for
@@ -118,7 +118,7 @@ def _paper_kite(intent: str = "audio.generate") -> dict:
 @pytest.fixture
 def paper_kite(live, client, tmp_path):  # noqa: F811
     contract = _paper_kite()
-    engine = {"name": "Engine", "host": GRAPH_HOST, "port": 80, "protocol": "node-graph"}
+    engine = graph_record(name="Engine", host=GRAPH_HOST, port=80)
     write_service_registry_for_test(seed_registry_document({"backends": {GRAPH_SERVICE_ID: engine}}), path=live)
     facts = {"exposure": "default", "trust_tier": "stable", "resource_tier": "batch", "resource_class": "audio", "tags": []}
     saved = client.post("/admin/api/workflows", json={"contract": contract, "facts": facts})
