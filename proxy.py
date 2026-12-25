@@ -34129,6 +34129,36 @@ async def _forward_chat_completions(
             await client.aclose()
 
 
+async def _forward_while_caller_waits(
+    request: Request, auth_context, cc_body: dict, *, stream: bool,
+) -> httpx.Response | tuple[httpx.AsyncClient, httpx.Response] | None:
+    """``_forward_chat_completions``, stopped when the caller leaves before it returns; then None.
+
+    Until then the caller has no response id, so nobody could fetch the answer later. The watcher is closed
+    before a stream is handed on: from there Starlette's own listener is the only reader of ``receive``.
+    """
+    watcher = RequestDisconnectWatcher(request.receive)
+    waiting = asyncio.timeout(None)
+
+    async def stop_when_caller_leaves() -> None:
+        await watcher.wait()
+        waiting.reschedule(asyncio.get_running_loop().time())
+
+    guard: asyncio.Task[None] | None = None
+    try:
+        async with waiting:
+            guard = asyncio.create_task(stop_when_caller_leaves())
+            return await _forward_chat_completions(request, auth_context, cc_body, stream=stream)
+    except TimeoutError:
+        if waiting.expired():
+            return None
+        raise
+    finally:
+        if guard is not None:
+            guard.cancel()
+        await watcher.aclose()
+
+
 async def _forward_embeddings(
     request: Request,
     auth_context,
@@ -35597,7 +35627,11 @@ async def create_response(request: Request):
             if stream:
                 # Open upstream stream, translate chunks, emit Responses SSE.
                 request.state.route_receipt_parent_request_id = outer_receipt.request_id
-                client, upstream = await _forward_chat_completions(request, auth_context, cc_body, stream=True)
+                opened = await _forward_while_caller_waits(request, auth_context, cc_body, stream=True)
+                if opened is None:
+                    owner.report(status="cancelled", reason="cancelled")
+                    return Response(status_code=499)
+                client, upstream = opened
                 if upstream.status_code >= 400:
                     # Drain the body for a useful error.
                     body_bytes = b""
@@ -35688,7 +35722,10 @@ async def create_response(request: Request):
 
             # Non-streaming
             request.state.route_receipt_parent_request_id = outer_receipt.request_id
-            upstream = await _forward_chat_completions(request, auth_context, cc_body, stream=False)
+            upstream = await _forward_while_caller_waits(request, auth_context, cc_body, stream=False)
+            if upstream is None:
+                owner.report(status="cancelled", reason="cancelled")
+                return Response(status_code=499)
             if upstream.status_code >= 400:
                 try:
                     upstream_json = upstream.json()

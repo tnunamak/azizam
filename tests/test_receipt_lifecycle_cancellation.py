@@ -269,6 +269,39 @@ class ReceiptLifecycleCancellationTests(IsolatedAsyncioTestCase):
         self.assertEqual(finalized, began)
         self.assertEqual(finalized[0].status, "cancelled")
 
+    async def test_responses_work_stops_when_the_caller_leaves(self) -> None:
+        for stream in (False, True):
+            with self.subTest(stream=stream):
+                finalized = []
+                entered, stopped = asyncio.Event(), asyncio.Event()
+                body = json.dumps({"model": "m", "input": "hi", "stream": stream}).encode()
+                messages = [{"type": "http.request", "body": body, "more_body": False}]
+
+                async def receive():
+                    if messages:
+                        return messages.pop()
+                    await entered.wait()
+                    return {"type": "http.disconnect"}
+
+                async def endless_forward(*_args, **_kwargs):
+                    entered.set()
+                    try:
+                        await asyncio.Future()
+                    finally:
+                        stopped.set()
+
+                request = Request({"type": "http", "method": "POST", "path": "/v1/responses", "headers": []}, receive)
+                route_auth = SimpleNamespace(auth_context=access_context(), delegated_to_litellm=True)
+                with patch.object(proxy, "authenticate_runtime_request", return_value=route_auth), patch.object(
+                    proxy, "_forward_chat_completions", endless_forward
+                ), patch.object(proxy.receipt_store, "begin", side_effect=lambda r: r.request_id), patch.object(
+                    proxy.receipt_store, "finalize", side_effect=lambda r: finalized.append(r) or True
+                ):
+                    response = await asyncio.wait_for(proxy.create_response(request), 10)
+                self.assertEqual(response.status_code, 499)
+                self.assertTrue(stopped.is_set())
+                self.assertEqual([receipt.status for receipt in finalized], ["cancelled"])
+
     async def test_provider_preheader_asgi_cancellation_finalizes_same_receipt(self) -> None:
         began, finalized = [], []
         entered = asyncio.Event()
