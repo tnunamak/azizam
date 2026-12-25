@@ -110,7 +110,7 @@ def authorize(credential: Mapping[str, Any], request: "Request", *, path: Path) 
 # -- for every request, and again inside the write's transaction --------------------------------------
 
 def require_live(conn: sqlite3.Connection, key: SetupKey | None, *, now: float | None = None) -> None:
-    """Refuse when the key ended, or its person was turned off or stopped being the owner, since the request began."""
+    """Refuse when the key ended, or its person was turned off or is not the owner any more."""
     if key is None:
         return
     from gateway import admin_store
