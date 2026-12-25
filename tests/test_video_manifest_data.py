@@ -92,6 +92,7 @@ def test_a_manifest_of_another_capability_may_not_carry_the_section() -> None:
 
 @pytest.mark.parametrize("path,value", [
     (("size", "multiple"), 0),
+    (("size", "may_turn"), "true"),
     (("grid", "step"), 0),
     (("grid", "offset"), -1),
     (("grid", "fps"), 0),
@@ -329,6 +330,8 @@ def test_the_rows_the_manifests_give_are_the_old_rows() -> None:
     records = WorkflowRegistry.from_directory(ROOT / "manifests" / "workflows").records()
     defaults = {"size_multiple": 32, "length_step": 8, "length_offset": 1}
     old = {name: {**defaults, **{key: value for key, value in row.items() if key != "node_roles"}} for name, row in OLD.items()}
+    for name in ("video-ltx-2.5-t2v", "video-ltx-2.5-i2v"):
+        old[name]["may_turn"] = True  # the intentional extension beyond the frozen rows
     assert workflow_rows(records) == old
 
 
@@ -344,7 +347,10 @@ def test_the_section_holds_the_values_videos_yml_holds(path: Path) -> None:
     manifest = load(path)
     video = manifest["video"]
     old = OLD[old_key(manifest)]
-    assert video["size"] == {"default": old["default_size"], "max": old["max_size"], "multiple": old.get("size_multiple", 32)}
+    expected_size = {"default": old["default_size"], "max": old["max_size"], "multiple": old.get("size_multiple", 32)}
+    if old_key(manifest) in ("video-ltx-2.5-t2v", "video-ltx-2.5-i2v"):
+        expected_size["may_turn"] = True
+    assert video["size"] == expected_size
     assert video["length"]["min_seconds"] == old["min_seconds"]
     assert video["length"]["max_seconds"] == old["max_seconds"]
     assert video["length"].get("default_seconds") == old.get("default_seconds")
@@ -504,6 +510,30 @@ def test_ltx_size(requested: str | None, expected: tuple[int, int]) -> None:
     assert resolve_size(requested, LTX_SIZE) == expected
 
 
+@pytest.mark.parametrize("requested,expected", [
+    ("720x1280", (704, 1280)), ("1080x1920", (704, 1280)),
+    ("1280x720", (1280, 704)), ("1280x1280", (704, 704)),
+    ("auto", (1024, 704)), (None, (960, 512)),
+])
+def test_a_size_spec_can_offer_the_turned_maximum(requested, expected) -> None:
+    size = SizeSpec(default="960x512", max="1280x704", multiple=64, may_turn=True)
+    assert resolve_size(requested, size) == expected
+
+
+@pytest.mark.parametrize("requested,expected", [("720x1280", (704, 1280)), ("1280x720", (1280, 704))])
+def test_an_upright_maximum_can_be_turned_too(requested, expected) -> None:
+    assert resolve_size(requested, SizeSpec(default="512x960", max="704x1280", multiple=64, may_turn=True)) == expected
+
+
+def test_an_owner_cannot_widen_the_turned_maximum_into_a_square() -> None:
+    from gateway.video_grid import configured_row
+    contract = load(T2V)
+    config = {"videos": {"workflows": {old_key(contract): {"max_size": "1280x1280", "may_turn": False}}}}
+    row = configured_row(contract, config)
+    assert row["max_size"] == "1280x704"
+    assert row["may_turn"] is True
+
+
 def test_h3_size() -> None:
     assert resolve_size("1920x1080", H3_SIZE) == (1344, 768)
     assert resolve_size(None, H3_SIZE) == (960, 544)
@@ -546,7 +576,7 @@ def entry_of(contract: dict) -> SimpleNamespace:
 def test_video_facts_reads_the_typed_section() -> None:
     manifest = video_facts(entry_of(load(T2V)))
     assert isinstance(manifest, VideoManifest)
-    assert manifest.size == SizeSpec(default="960x512", max="1280x704", multiple=64)
+    assert manifest.size == SizeSpec(default="960x512", max="1280x704", multiple=64, may_turn=True)
     assert manifest.grid == GridSpec(fps=24, step=8, offset=1)
     assert manifest.length.min_seconds == 1 and manifest.length.max_seconds == 10
     assert manifest.roles["width"] and manifest.variants["image"] == "video.generate.ltx-2.5-i2v"

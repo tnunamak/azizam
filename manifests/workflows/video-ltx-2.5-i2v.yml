@@ -25,7 +25,7 @@ video:
     frame_rate: frame_rate
     image: image
     image_strength: image_strength
-  size: {default: 960x512, max: 1280x704, multiple: 64}
+  size: {default: 960x512, max: 1280x704, multiple: 64, may_turn: true}
   length: {min_seconds: 1, max_seconds: 10}
   grid: {fps: 24, step: 8, offset: 1}
   variants:
@@ -77,12 +77,14 @@ inputs:
     type: integer
     minimum: 64
     maximum: 1280
+    default: 960
   height:
     label: Height
     help: Video height in pixels.
     type: integer
     minimum: 64
-    maximum: 704
+    maximum: 1280
+    default: 512
   length:
     label: Length in frames
     help: Frame count on the 8N+1 grid.

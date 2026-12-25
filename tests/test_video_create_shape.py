@@ -164,6 +164,13 @@ def test_a_plain_create_fills_size_frames_rate_and_seed_from_the_manifest_grid()
     assert facts["actual_seconds"] == round(73 / 24, 4)
 
 
+def test_opted_in_create_carries_the_turned_size_in_inputs_options_and_facts() -> None:
+    snapshot = snap(video_contract(size={"default": "960x512", "max": "1280x704", "multiple": 64, "may_turn": True}))
+    request = read({"prompt": "fixture", "model": "ltx-2.5-t2v", "size": "720x1280", "seconds": 3, "seed": 7}, snapshot)
+    assert (request.inputs["width"], request.inputs["height"]) == (704, 1280)
+    assert request.options["size"] == request.facts["size"] == "704x1280"
+
+
 def test_a_request_without_size_seconds_or_seed_uses_the_manifest_defaults_and_draws_a_seed() -> None:
     run_request = read({"prompt": "x", "model": "ltx-2.5-t2v"})
     assert (run_request.inputs["width"], run_request.inputs["height"]) == (960, 512)

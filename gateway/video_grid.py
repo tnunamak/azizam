@@ -39,7 +39,7 @@ def _checked_fact_rules(document: Mapping[str, Any]) -> Mapping[str, Any]:
     """Reject an incomplete projection before it can produce missing video facts."""
     source = document.get("workflow_fact_source") or {}
     facts = source.get("facts") or {}
-    required = {"size": ("default", "max", "multiple"),
+    required = {"size": ("default", "max", "multiple", "may_turn"),
                 "length": ("min_seconds", "max_seconds"), "grid": ("fps", "step", "offset")}
     for group, names in required.items():
         fields = facts.get(group)
@@ -126,6 +126,7 @@ class SizeSpec:
     default: str        # "WxH", used when the request sends no size
     max: str            # "WxH", a larger request is clamped to it, never refused
     multiple: int = DEFAULT_SIZE_MULTIPLE
+    may_turn: bool = False
 
 
 @dataclass(frozen=True)
@@ -180,7 +181,8 @@ def video_facts(entry: Any) -> VideoManifest | None:
     joined = chain if isinstance(chain, Mapping) else {}
     return VideoManifest(
         roles=MappingProxyType(dict(raw.get("roles") or {})),
-        size=SizeSpec(default=size["default"], max=size["max"], multiple=int(size.get("multiple", DEFAULT_SIZE_MULTIPLE))) if size else None,
+        size=SizeSpec(default=size["default"], max=size["max"], multiple=int(size.get("multiple", DEFAULT_SIZE_MULTIPLE)),
+                      may_turn=size.get("may_turn") is True) if size else None,
         length=LengthSpec(
             min_seconds=length["min_seconds"], max_seconds=length["max_seconds"],
             default_seconds=length.get("default_seconds")) if length else None,
@@ -285,6 +287,12 @@ def _nearest(numerator: int, denominator: int) -> int:
     return -((denominator - 2 * numerator) // (2 * denominator))
 
 
+def size_fits(width: int | float, height: int | float, largest: tuple[int, int], *, may_turn: bool = False) -> bool:
+    """A rectangle fits either the declared bounds or, when offered, their turned counterpart."""
+    mw, mh = largest
+    return (width <= mw and height <= mh) or (may_turn and width <= mh and height <= mw)
+
+
 def resolve_size(requested: str | None, size: SizeSpec) -> tuple[int, int]:
     """The size a run uses: the request's (or the default when it sends none), each side floored to the multiple with the
     registry minimum-side floor. A size is adjusted, never refused.
@@ -294,8 +302,11 @@ def resolve_size(requested: str | None, size: SizeSpec) -> tuple[int, int]:
     text = requested or size.default
     width, height = parse_size(text)
     largest = parse_size(size.max)
+    named = _named_size(text)
+    if size.may_turn and named and (height - width) * (largest[1] - largest[0]) < 0:  # the other way up than the limit
+        largest = largest[::-1]
     multiple = max(1, int(size.multiple))
-    if _named_size(text) and (width > largest[0] or height > largest[1]):
+    if named and (width > largest[0] or height > largest[1]):
         most = [max(1, side // multiple) for side in largest]      # the largest sides, counted in multiples
         if width * largest[1] >= height * largest[0]:              # wider than the limit's own shape
             columns, rows = most[0], min(most[1], _nearest(most[0] * height, width))
@@ -321,6 +332,8 @@ def workflow_row(contract: Mapping[str, Any]) -> dict[str, Any]:
     row: dict[str, Any] = {"file": next((binding["workflow"] for binding in bindings if binding.get("workflow")), None)}
     if facts.size:
         row.update(default_size=facts.size.default, max_size=facts.size.max, size_multiple=facts.size.multiple)
+        if facts.size.may_turn:
+            row["may_turn"] = True
     if facts.length:
         row.update(min_seconds=facts.length.min_seconds, max_seconds=facts.length.max_seconds)
         if facts.length.default_seconds is not None:
@@ -345,7 +358,7 @@ def workflow_row(contract: Mapping[str, Any]) -> dict[str, Any]:
 
 # What the graph is and what the model takes. A manifest that says one of these has the last word on it.
 _MANIFEST_DECIDES = ("file", "requires_input_reference", "requires_extensions", "source_video_input",
-                     "size_multiple", "length_step", "length_offset")
+                     "size_multiple", "may_turn", "length_step", "length_offset")
 _VARIANT_KEYS = ((domain_rows.IMAGE, "i2v_workflow"), ("long", "chain_workflow"))
 
 
@@ -367,8 +380,13 @@ def _over(contract: Mapping[str, Any], owner: Mapping[str, Any]) -> dict[str, An
     A raised limit ends where the inputs of the graph end (their ``maximum``), because a run checks those again."""
     row = workflow_row(contract)
     if not row or not owner:
-        return {**row, **owner}
+        final = {**row, **owner}
+        if "may_turn" in owner and not row.get("may_turn"):
+            final["may_turn"] = False
+        return final
     final = {**row, **owner, **{key: row[key] for key in _MANIFEST_DECIDES if key in row}}
+    if "may_turn" in owner and not row.get("may_turn"):
+        final["may_turn"] = False
     roles, inputs = video_facts(contract).roles, contract.get("inputs") or {}
     width, height, frames, rate = ((inputs.get(roles.get(role, role)) or {}).get("maximum", math.inf)
                                    for role in ("width", "height", "length", "frame_rate"))
@@ -379,6 +397,9 @@ def _over(contract: Mapping[str, Any], owner: Mapping[str, Any]) -> dict[str, An
     elif "max_seconds" in final and frames < final["max_seconds"] * final.get("frame_rate", 0):
         final["max_seconds"] = math.floor(100 * frames / final["frame_rate"]) / 100
     if "max_size" in final:
+        if final.get("may_turn"):
+            bound_width, bound_height = parse_size(row["max_size"])
+            width, height = min(width, bound_width), min(height, bound_height)
         asked = parse_size(final["max_size"])
         if asked[0] > width or asked[1] > height:
             final["max_size"] = f"{min(asked[0], width)}x{min(asked[1], height)}"

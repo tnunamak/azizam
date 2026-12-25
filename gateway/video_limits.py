@@ -74,6 +74,8 @@ def video_limits(videos_cfg: Mapping[str, Any] | None) -> dict[str, dict[str, An
         for key in ("default_size", "max_size"):
             if isinstance(raw.get(key), str):
                 limits[key] = raw[key]
+        if raw.get("may_turn") is True:
+            limits["may_turn"] = True
         out[workflow_id] = limits
     return out
 

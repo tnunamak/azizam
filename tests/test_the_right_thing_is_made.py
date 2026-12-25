@@ -13,7 +13,7 @@ import yaml
 
 import proxy
 from gateway import frontend_shapes, media_jobs, video_grid
-from gateway.manifests import validate_input_value
+from gateway.manifests import validate_inputs
 from tests.support.adapter_differential_rig import GatewayRig, comfy_exchanges, history_done
 from tests.support.graph_service import set_derived
 from tests.support.s7_parity_images_facts import doc, engine_without_probes, failure, header, status
@@ -38,6 +38,10 @@ def test_a_shipped_video_workflow_makes_the_shape_that_was_asked_for(contract):
     assert tall[0] / tall[1] == pytest.approx(1024 / 1792, rel=0.05)
     assert wide == (1280, 704)
     assert square[0] == square[1]
+    if size.may_turn:
+        assert portrait == (704, 1280)
+        assert video_grid.resolve_size("1080x1920", size) == (704, 1280)
+        assert square == (704, 704)
 
 
 @pytest.mark.parametrize("contract", SHIPPED_VIDEO, ids=lambda contract: contract["id"])
@@ -47,9 +51,29 @@ def test_a_shipped_video_workflow_accepts_every_size_it_is_given(contract):
     size, roles = video_grid.SizeSpec(**contract["video"]["size"]), contract["video"].get("roles") or {}
     for text in (None, "auto", "720x1280", "1080x1920", "1024x1792", "600x960", "512x704", "1280x720", "1920x1080", "1024x1024",
                  "9000x10", "10x9000", "1x1"):
-        for role, side in zip(("width", "height"), video_grid.resolve_size(text, size)):
-            name = roles.get(role, role)
-            assert validate_input_value(name, side, contract["inputs"][name]) is None, (text, role, side)
+        supplied = {roles.get(role, role): side
+                    for role, side in zip(("width", "height"), video_grid.resolve_size(text, size))}
+        checked = validate_inputs(contract, supplied)
+        # The complete validator checks the pair together; unrelated required inputs are not part of this size test.
+        assert all(checked.accepted.get(name) == side and name not in checked.rejected
+                   for name, side in supplied.items()), (text, supplied, checked.rejected)
+
+
+@pytest.mark.parametrize("contract", [c for c in SHIPPED_VIDEO if c["video"]["size"].get("may_turn")],
+                         ids=lambda contract: contract["id"])
+@pytest.mark.parametrize("supplied,allowed", [
+    ({"width": 704, "height": 1280}, True),
+    ({"width": 1280, "height": 704}, True),
+    ({"width": 1280, "height": 1280}, False),
+    ({"width": 1280}, True),  # declared height default is 512
+    ({"height": 1280}, False),  # declared width default is 960
+])
+def test_turned_video_dimensions_are_validated_together(contract, supplied, allowed):
+    result = validate_inputs(contract, supplied)
+    rejected = {"width", "height"} & result.rejected.keys()
+    assert bool(rejected) is not allowed
+    if not allowed:
+        assert any("1280x704 or 704x1280" in result.rejected[name] for name in rejected)
 
 
 # ------------------------------------------------------------------------------------------------------------ pictures

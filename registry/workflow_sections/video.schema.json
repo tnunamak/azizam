@@ -75,6 +75,11 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 1024
+        },
+        "may_turn": {
+          "description": "The largest size may also be used upright.",
+          "type": "boolean",
+          "default": false
         }
       }
     },

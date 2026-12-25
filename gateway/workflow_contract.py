@@ -416,7 +416,7 @@ class _Semantic:
                 (dw, dh), (mw, mh) = ([int(side) for side in text.split("x")] for text in (default, largest))
             except ValueError:
                 return
-            if dw > mw or dh > mh:
+            if (dw > mw or dh > mh) and not (group.get("may_turn") is True and dw <= mh and dh <= mw):
                 self.errors.add(at + ("default",), "default_over_max", "the default is larger than the largest allowed")
 
     # -- outputs
