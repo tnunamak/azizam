@@ -299,7 +299,7 @@ def test_video_74_content_serves_the_stored_mp4_with_delivery_headers(tmp_path):
         assert response.content[4:8] == b"ftyp" and b"Lavf" not in response.content
         assert response.content != w.engine.clip
         assert response.headers["content-type"] == "video/mp4"
-        assert response.headers["content-disposition"] == 'inline; filename="clip.mp4"'
+        assert response.headers["content-disposition"] == f'inline; filename="{vid}.mp4"'
         assert int(response.headers["content-length"]) == len(response.content)
         views = w.engine.calls("GET", "/view")
         assert len(views) == 1
@@ -754,7 +754,7 @@ def test_video_73_content_keeps_the_decoded_frames_and_the_exact_library_identit
         response = await asyncio.wait_for(w.content(vid), timeout=40)
         assert response.status_code == 200
         assert response.headers["content-type"] == "video/mp4"
-        assert response.headers["content-disposition"] == 'inline; filename="clip.mp4"'
+        assert response.headers["content-disposition"] == f'inline; filename="{vid}.mp4"'
         assert "x-request-id" not in response.headers
         assert int(response.headers["content-length"]) == len(response.content)
         assert decoded_video(response.content) == source_frames

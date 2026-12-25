@@ -218,5 +218,5 @@ class VideoViews:
             return self.unknown_id()
         if on_delivered is not None and facts is not None and facts.maker_person_id is not None and ref.asset_id:
             on_delivered(self.wire_id(view.job_id), ref.asset_id, filename if isinstance(filename, str) else "", media_type, facts)
-        headers = {"Content-Disposition": f'inline; filename="{posixpath.basename(filename)}"'} if isinstance(filename, str) and filename else {}
+        headers = {"Content-Disposition": f'inline; filename="{self.wire_id(view.job_id)}{suffix}"'} if isinstance(filename, str) and filename else {}
         return Response(content=content, media_type=media_type, headers=headers)

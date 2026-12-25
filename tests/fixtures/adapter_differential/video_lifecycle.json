@@ -95,7 +95,7 @@
           "sha256": "45f2e3d6c8dda0f3f5ab716d09ceb4c6e3f9720ba4f00b4412b05c708de0e853"
         },
         "headers": {
-          "content-disposition": "inline; filename=\"clip.mp4\"",
+          "content-disposition": "inline; filename=\"video_<job:1>.mp4\"",
           "content-length": "799",
           "content-type": "video/mp4"
         },
