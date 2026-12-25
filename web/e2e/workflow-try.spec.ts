@@ -253,6 +253,7 @@ const workflowsCatalog = {
       description: "Workflow returning a queued job.",
       engine_binding: "comfyui",
       native_route: "/gateway/v1/workflows/async/run",
+      outputs: [{ kind: "video", media_type: "video/mp4" }],
       inputs: [
         { name: "prompt", type: "string", required: true, accepted: true },
       ],
