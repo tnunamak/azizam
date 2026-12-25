@@ -24,6 +24,7 @@ from tests.support.adapter_differential_rig import GatewayRig, comfy_exchanges, 
 SENSOR = (4032, 3024)   # a phone held upright stores the picture lying down
 UPRIGHT = (3024, 4032)
 PLACE = b"taken at the lake"
+REAL_TO_THREAD = asyncio.to_thread   # the rig runs such work on the loop, to keep the order of the calls
 
 
 def _photo(colour: tuple[int, int, int], mode: str = "RGB") -> bytes:
@@ -142,7 +143,7 @@ def test_a_new_picture_on_a_dead_engine_is_tried_once_per_answer_too(tmp_path):
 
     async def drive(chat):
         for prompt in ("a lake", "a calm lake"):
-            outs.append(await chat.make("krea2-turbo", {"prompt": prompt}, **{header: "m-1"}))
+            outs.append(await chat.make("krea2-turbo", {"prompt": prompt}, **{header: "new-1"}))
         video.append(proxy._graph_video_unavailable_response())
 
     _run(tmp_path, drive, engine_up=False)
@@ -182,6 +183,7 @@ def test_a_big_masked_photo_does_not_hold_up_other_requests(tmp_path, monkeypatc
     monkeypatch.setattr(proxy, "_manifest_uses_source_alpha_mask", lambda _manifest: in_the_workflow)
 
     async def drive(chat):
+        chat.rig.monkeypatch.setattr(asyncio, "to_thread", REAL_TO_THREAD)
         loop.append(threading.get_ident())
         response = await chat.rig.call("POST", "/v1/images/edits", data={"prompt": "evening", "response_format": "b64_json"}, files={
             "image": ("in.png", base._png(), "image/png"), "mask": ("mask.png", base._png((255, 255, 255)), "image/png")})
