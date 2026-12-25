@@ -2,6 +2,11 @@
   "entries": [
     {
       "date": "2026-12-25",
+      "title": "Home shows only what is really being made",
+      "detail": "A finished picture no longer stays on Home as “Making your picture”. A video that an app started now appears there while it is being made, and you can open it to cancel it. An app that asks about a cancelled video is told that it was cancelled. Deleting a video no longer makes Azizam stop for a moment."
+    },
+    {
+      "date": "2026-12-25",
       "title": "A split song is whole, or it says that it failed",
       "detail": "Azizam can now check that the parts of a split song add up to the song. If the voice or an instrument got lost, the split fails and says so, instead of giving you parts with something missing. If a song you split before lost its voice, delete its old parts in the Library and split it again."
     },
