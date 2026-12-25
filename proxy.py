@@ -22386,6 +22386,10 @@ _DRAIN_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "::ffff:127.0.0.1", "loca
 DRAIN_STATE.register_job_counter(domain_rows.IMAGE, lambda: len(_image_media_job_tasks))
 DRAIN_STATE.register_job_counter(domain_rows.AUDIO, lambda: len(_audio_media_job_tasks))
 DRAIN_STATE.register_job_counter(domain_rows.VIDEO, lambda: len(_video_media_job_tasks))
+# Work of these kinds keeps no open request either, so the restart waits for it only because it is counted here.
+DRAIN_STATE.register_job_counter("identity", lambda: len(_identity_job_tasks))
+DRAIN_STATE.register_job_counter("declared_operation", lambda: len(_declared_operation_job_tasks))
+DRAIN_STATE.register_job_counter("workflow_run", lambda: len(_workflow_run_tasks))
 
 
 def _unfinished_openai_video_jobs(max_age_s: int = 2 * 3600) -> int:
@@ -22426,13 +22430,7 @@ def _unfinished_openai_video_jobs(max_age_s: int = 2 * 3600) -> int:
         if now - int(last_progress) > stall_after:
             continue
         count += 1
-    return count + _running_video_run_jobs()
-
-
-def _running_video_run_jobs() -> int:
-    """Jobs of the run core on the video wire's intents that are still running: a restart would cut them off too."""
-    intents = set(_video_intents())
-    return sum(1 for job in media_jobs.unfinished() if job.get("intent") in intents and job.get("status") == media_jobs.STATUS_RUNNING)
+    return count
 
 
 DRAIN_STATE.register_job_counter("openai_video", _unfinished_openai_video_jobs)
