@@ -183,6 +183,7 @@ def left(tmp_path: Path) -> Saved:
     """A result of a built-in workflow that is still in the engine's marked folder when its grace ends."""
     saved = Saved(tmp_path)
     saved.file.unlink()
+    saved.note().unlink()
     saved.file.parent.rmdir()
     graph, spill = retention.tag_spill(saved.root, GRAPH, BINDING, output="picture")
     spill.close()
@@ -664,10 +665,12 @@ def goes_with_its_result(root: Path, file: Path, library: Path) -> None:
     digest, = results_of(file)
     result = next(path for path in library.rglob(f"{digest}.*") if not path.name.endswith(".meta.json"))
     assert hashlib.sha256(result.read_bytes()).hexdigest() == digest
-    made, later = file.stat().st_mtime, {"finished_before": math.inf, "now": time.time() + 8 * 86400}
-    retention.OutputSpillSweep().prune(root, library={digest: result}.get, deleted={digest: made + 60}, **later)
+    # The deletion comes after the note, by the clock the run had.
+    when = json.loads(file.with_name(".azizam-results").read_text())["stored"] + 60
+    later = {"finished_before": math.inf, "now": time.time() + 8 * 86400}
+    retention.OutputSpillSweep().prune(root, library={digest: result}.get, deleted={digest: when}, **later)
     assert file.exists()
-    retention.OutputSpillSweep().prune(root, deleted={digest: made + 60}, **later)
+    retention.OutputSpillSweep().prune(root, deleted={digest: when}, **later)
     assert not file.exists()
 
 
