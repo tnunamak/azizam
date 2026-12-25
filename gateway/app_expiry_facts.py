@@ -101,7 +101,7 @@ def _facts(path: Path, origins: list[tuple[str, str | None, Mapping[str, Any], A
     # A creating record that names neither a person nor an app we know leaves the maker unknown.
     known = readable and bool(origins) and all(str(record.get("app_id")) in apps for record in records)
 
-    claims = sidecar.get("claims")
+    claims = sidecar.get("claims", {})
     # Files from before claims existed have none. One that is there and cannot be read makes the age unknown.
     stored = [claim.get("at") if isinstance(claim, Mapping) else None for claim in claims.values()] if isinstance(claims, Mapping) else []
     times = [stat.st_mtime, *stored, *(updated for *_, updated in origins if updated is not None)]
@@ -110,7 +110,7 @@ def _facts(path: Path, origins: list[tuple[str, str | None, Mapping[str, Any], A
         asset_id=asset_id, is_audio=True, is_creation=bool(origins),
         owners=frozenset(owners) if readable else None, service_owners=service_owners,
         makers=frozenset(makers), provenance_known=known,
-        kept=asset_claims.kept(sidecar) if claims is None or isinstance(claims, Mapping) else None,
+        kept=asset_claims.kept(sidecar) if isinstance(claims, Mapping) else None,
         shared=False, held=asset_id in held or unfinished,
         newest_store_time=max(times) if all(map(is_time, times)) else None, size=stat.st_size,
     )

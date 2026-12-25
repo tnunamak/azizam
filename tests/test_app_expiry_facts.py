@@ -80,6 +80,8 @@ def test_an_old_song_of_a_service_app_would_go(library):
     ({"job": {"other": 1}}, "maker_unknown"),
     ({"sidecar": {"owner_key_hashes": ["app:robot"], "claims": {"app:robot": {"at": 1, "keep": True}}}}, "kept"),
     ({"sidecar": {"owner_key_hashes": ["app:robot"], "claims": "damaged"}}, "kept"),
+    ({"sidecar": {"owner_key_hashes": ["app:robot"], "claims": None}}, "kept"),
+    ({"sidecar": {"owner_key_hashes": ["app:robot"]}}, "expires"),  # stored before claims existed
     ({"sidecar": {"owner_key_hashes": ["app:robot"], "claims": {"app:robot": {"at": NOW - DAY}}}}, "too_young"),
     ({"sidecar": {"owner_key_hashes": ["app:robot"], "claims": {"app:robot": {"at": "yesterday"}}}}, "age_unknown"),
     *[({"sidecar": {"owner_key_hashes": ["app:robot"], "claims": {"app:robot": {"at": at}}}}, "age_unknown")
