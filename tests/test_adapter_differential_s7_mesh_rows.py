@@ -653,8 +653,8 @@ def _seeds(engine_requests: list[dict[str, Any]]) -> list[str]:
 
 def test_jobs_on_a_held_pool_wait_their_turn_and_run_in_order(rig):
     """Two runs allowed at once, so the jobs do not queue for a run slot: they meet the held pool. Each waits its turn
-    (one ``waiting_for_gpu`` event, and no progress: the engine has said nothing yet), gives its run slot back while it
-    waits, and runs once the jobs before it end. No job fails, none uses a retry, and the engine sees one call per job in the order they came."""
+    (one ``waiting_for_gpu`` event, told as waiting, without a percent), gives its run slot back while it waits, and runs once the jobs
+    before it end. No job fails, none uses a retry, and the engine sees one call per job in the order they came."""
     rig.run_slots(2)
     gate = Gate(rig)
 
@@ -666,11 +666,11 @@ def test_jobs_on_a_held_pool_wait_their_turn_and_run_in_order(rig):
             waiting.append(job_id_of(await c.post(SYNC, headers=ASYNC, **form(seed))))
             assert waiting[-1] in await gpu_waits(len(waiting))
         free_slots = proxy._workflow_run_semaphore._value  # the waiters gave theirs back; the first still holds one
-        progress = {job_id: _providers()[0](job_id, audience="client").get("progress") for job_id in waiting}
+        shown = [_providers()[0](job_id, audience="client") for job_id in waiting]
         gate.release.set()
         jobs = [await settle(c, job_id) for job_id in (job_id_of(first), *waiting)]
         events = {job_id: (gpu_events(job_id, "waiting_for_gpu"), gpu_events(job_id, "gpu_ready")) for job_id in waiting}
-        return {"jobs": jobs, "free_slots": free_slots, "progress": progress, "events": events,
+        return {"jobs": jobs, "free_slots": free_slots, "shown": shown, "events": events,
                 "slots_after": await free_slots_after_runs()}
 
     got = run(rig, go)
@@ -678,11 +678,14 @@ def test_jobs_on_a_held_pool_wait_their_turn_and_run_in_order(rig):
     assert _seeds(got["engine_requests"]) == ["1", "2", "3", "4"]
     assert rig.retry_delays == []
     assert (got["free_slots"], got["slots_after"]) == (1, 2)
-    for job_id, (waits, readies) in got["events"].items():
+    # The engine has not begun, so a caller sees a waiting job: no start, no time spent and no percent.
+    assert [job["phase"] for job in got["shown"]] == ["waiting"] * 3
+    assert not any({"progress", "making_started_at", "elapsed_seconds"} & set(job) for job in got["shown"])
+    for waits, readies in got["events"].values():
         assert len(waits) == 1 and len(readies) == 1
-        # A client reads the event's type, its phase and its status (the store keeps reason, wait_s and its own step inside).
+        # A client reads the event's type, phase and status (the store keeps reason, wait_s and its own progress mark inside).
         assert waits[0]["payload"] == {"phase": "waiting_for_gpu", "status": "running"}
-        assert "progress" not in readies[0]["payload"] and got["progress"][job_id] is None
+        assert "progress" not in readies[0]["payload"]
     assert not got["claims_left"]
 
 
