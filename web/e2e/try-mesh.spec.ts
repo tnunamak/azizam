@@ -324,7 +324,6 @@ for (const { name, size } of viewports) {
           type: "string",
           enum: ["matte", "gloss"],
           default: "gloss",
-          choice_labels: { gloss: "Shiny" },
           accepted: true,
           help: "How the surface looks.",
         },
