@@ -335,6 +335,9 @@ class AdapterAvailability(Protocol):
     def held_message(self, binding: BindingDef) -> str | None:
         """What the owner's running mode says about the engine behind the binding, or None when no mode keeps it out of use."""
         ...
+    def held_refusal(self, binding: BindingDef) -> tuple[str | None, str | None]:
+        """The same for a refusal: the sentence with what still works for the caller, and the planned end (ISO 8601)."""
+        ...
 
 
 class Projections(Protocol):
@@ -594,6 +597,7 @@ class RunRefused:
     problems: tuple[ContractError, ...] = ()
     retry_after_s: int | None = None
     refusal_body: Mapping[str, Any] | None = None
+    resumes_at: str | None = None       # the planned end of a pause (ISO 8601, UTC), when it is known
 
 
 RecoveryOutcome = Literal["terminal", "replay", "poll", "submission_unknown", "resume", "interrupted_before_submit",

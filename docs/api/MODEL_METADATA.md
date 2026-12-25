@@ -31,7 +31,7 @@ The new fields are additive; OpenAI clients ignore unknown keys (checked against
 | `context_window` | int | total tokens | Already emitted before this contract; unchanged. Omitted if unknown. |
 | `max_tokens` | int | max output tokens per request | Only when an operator declares it. Never guessed. |
 | `tags` | string[] | subset of <!-- model-metadata:tags:start --> `tool-use`, `reasoning`, `vision`, `file-input` <!-- model-metadata:tags:end --> | `language` entries only, and only declared or derivable facts. Omitted when empty. |
-| `azizam_availability` | object | `{"state": "available" \| "unavailable" \| "unknown", "reason"?: string, "retry_after_s"?: integer, "message"?: string, "missing"?: [{"kind": string, "name": string}]}` | Every entry the gateway can map to the service or services that serve it. `reason` (a code, see [Reason codes](#reason-codes)) is present whenever the state is not `available`. `retry_after_s` only when the gateway knows a delay. `message` only while a mode of the owner keeps the model out of use: one sentence for people that says why and since when. `missing` only with the reason `required_file_missing`: the model files and nodes the engine does not list. |
+| `azizam_availability` | object | `{"state": "available" \| "unavailable" \| "unknown", "reason"?: string, "retry_after_s"?: integer, "message"?: string, "resumes_at"?: string, "missing"?: [{"kind": string, "name": string}]}` | Every entry the gateway can map to the service or services that serve it. `reason` (a code, see [Reason codes](#reason-codes)) is present whenever the state is not `available`. `retry_after_s` only when the gateway knows a delay. `message` only while a mode of the owner keeps the model out of use: one sentence for people that says what is paused, why, and until when or since when. `resumes_at` is the planned end of that pause (ISO 8601, UTC), only when the owner set one and it is still ahead. `missing` only with the reason `required_file_missing`: the model files and nodes the engine does not list. |
 
 Semantics:
 
@@ -126,7 +126,7 @@ example `required_file_missing`. In `/v1/models`, the machine-readable code is `
 | `model_not_deployed` | `unavailable` | Choose a deployed model or ask the owner to deploy this one. | no |
 | `current_model_unavailable` | `unavailable` | Choose an explicitly named model or wait for a backend to load one. | no |
 | `service_disabled` | `unavailable`, `unknown` | Choose another model or ask the owner to enable this service. | no |
-| `service_maintenance` | `unavailable`, `unknown` | Wait for `retry_after_s` before retrying or choose another model. | yes: the owner's delay, 10 when none |
+| `service_maintenance` | `unavailable`, `unknown` | Wait for `retry_after_s` before retrying or choose another model. | yes: until the planned end of a pause, but at most 3600; else the owner's delay, 10 when none |
 | `health_unknown` | `unknown` | Treat readiness as unconfirmed and handle a possible refusal if you try the model. | no |
 | `required_file_missing` | `unavailable` | Ask the owner to install the model files or custom nodes named in `missing` before retrying. | no |
 

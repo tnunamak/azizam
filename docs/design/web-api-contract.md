@@ -941,7 +941,7 @@ Nothing ends a mode but the owner. An admin may read; only the owner may write. 
 | `POST /admin/api/engine-modes` | `{ "name", "engines": ["<service_id>"], "reason"? }` | make a mode (`201`) |
 | `PUT /admin/api/engine-modes/{mode_id}` | the same | change it; a running mode takes the change at once |
 | `DELETE /admin/api/engine-modes/{mode_id}` | | delete it (`409 mode_running` while it runs) |
-| `POST /admin/api/engine-modes/{mode_id}/start` | `{ "ends_at"?: Unix seconds }` | start it in place of the running one; `ends_at` is only a reminder |
+| `POST /admin/api/engine-modes/{mode_id}/start` | `{ "ends_at"?: Unix seconds }` | start it in place of the running one; `ends_at` is what people and apps are told and what their wait follows; it ends nothing by itself |
 | `POST /admin/api/engine-modes/normal` | | go back to normal; engines start again when they are asked for |
 
 Every call answers `{ "modes": [{ "id", "name", "engines", "reason" }], "running": null | { "id", "name", "sentence",

@@ -136,6 +136,8 @@ def refused_response(refused: RunRefused, words: Mapping[str, str] | None = None
     extra: dict[str, Any] = {}
     if refused.problems:
         extra["problems"] = [problem.as_dict() for problem in refused.problems]
+    if refused.resumes_at is not None:
+        extra["resumes_at"] = refused.resumes_at
     wait_s = words.get("retry_after_s") if words and refused.retry_after_s is None else refused.retry_after_s
     seconds = client_errors.retry_after(str(wait_s))  # None when neither the core nor the row names a time
     headers = {"Retry-After": seconds} if seconds else None

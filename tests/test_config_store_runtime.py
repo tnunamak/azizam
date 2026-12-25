@@ -711,15 +711,14 @@ def test_proxy_runtime_in_a_real_request_keeps_the_snapshot_it_started_with_whil
     assert first.config[SECTION]["timeout"] == 30
     seen: dict[str, Any] = {}
 
-    def credential_count_while_a_reload_lands():  # runs in the request's worker thread, as a sync admin route's reload does
+    def key_check_while_a_reload_lands(_path):  # runs in the request's worker thread, as a sync admin route's reload does
         seen["before"] = proxy.runtime()
         committed = edit(live, [item("/timeout", 60, base=30)], validate=h.write_validator({}))
         h.note_commit(committed["change_id"], [(SECTION, "/timeout")])
         proxy.reload_runtime_config()
         seen["after"] = proxy.runtime()
-        return 1
 
-    monkeypatch.setattr(proxy, "active_app_credential_count", credential_count_while_a_reload_lands)
+    monkeypatch.setattr(proxy, "session_view_key_problem", key_check_while_a_reload_lands)
 
     async def call() -> int:
         async with gateway_client() as client:
@@ -732,7 +731,7 @@ def test_proxy_runtime_in_a_real_request_keeps_the_snapshot_it_started_with_whil
     assert latest is not first and latest.config[SECTION]["timeout"] == 60, "a request that starts now binds the new one"
 
     later: dict[str, Any] = {}
-    monkeypatch.setattr(proxy, "active_app_credential_count", lambda: later.setdefault("seen", proxy.runtime()) and 1)
+    monkeypatch.setattr(proxy, "session_view_key_problem", lambda _path: later.update(seen=proxy.runtime()))
     assert asyncio.run(call()) == 200
     assert later["seen"] is latest
 

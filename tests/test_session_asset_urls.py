@@ -783,7 +783,7 @@ def test_health_says_degraded_with_the_reason_when_the_session_view_key_is_broke
 
 def test_health_is_plainly_healthy_while_the_session_view_key_works(media):
     body = media.client().get("/health").json()
-    assert body["status"] == "healthy" and "reasons" not in body
+    assert body == {"status": "healthy"}
 
 
 def test_a_broken_session_view_key_is_reported_once_at_start(media, monkeypatch, caplog):

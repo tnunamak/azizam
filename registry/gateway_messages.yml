@@ -22,8 +22,12 @@ current_loaded_model_description: "Use the currently loaded local LLM without ac
 current_loaded_fast_model_description: "Use the currently loaded local LLM with Qwen thinking off; do not activate a backend or swap models."
 transition_unsupported: This engine's residency domain enables transitions, and this gateway does not lease this kind of request for it yet.
 engine_transitioning: The engine is changing state and is not admitting requests now. Retry after the stated delay.
-chat_engine_off: Local chat has been off since at least {since}. It may be paused while another job uses the graphics card. Try again in about {wait}.
-engine_kept_off: 'The owner has kept this out of use since {since}: {reason}'
+chat_engine_off: Chat has been off since {since}. We don't know when it will be back.
+paused_until: '{kinds} {be} paused until about {end}: {reason}'
+paused_no_end: '{kinds} {have} been paused since {since}: {reason} No end time is set.'
+paused_past_end: '{kinds} {have} been paused since {since}: {reason} It was planned to end by {end}.'
+paused_still_work: '{kinds} still {work}.'
+paused_unknown_kind: this
 result_failed: 'This {thing} failed: {reason}. Send the request again to make a new one.'
 result_canceled: This {thing} was cancelled.
 result_no_reason: it stopped unexpectedly
@@ -42,6 +46,34 @@ protocol_upstream_refused: The engine refused the request. Check its status and 
 stt_chunking_defaults_note: Some of these values are Azizam's defaults, not saved on this engine, so a later version can change them. Save a value to keep it.
 stt_chunking_all_saved_note: All values are saved on this engine.
 tables:
+  # What people call a kind of work in a sentence, by capability id, in the order the kinds are named.
+  kind_words:
+    chat: chat
+    image: pictures
+    video: video
+    speech: speech
+    music: music
+    sfx: sound effects
+    mesh: 3D models
+    audio: audio
+    transcribe: transcription
+    decide: decisions
+    embed: document search
+    rerank: sorting search results
+  # The verb each of these words takes.
+  kind_verbs:
+    chat: is
+    image: are
+    video: is
+    speech: is
+    music: is
+    sfx: are
+    mesh: are
+    audio: is
+    transcribe: is
+    decide: are
+    embed: is
+    rerank: is
   removed_auth_settings:
     enabled: Auth is always on. Remove auth.enabled.
     lan_bypass_enabled: Keyless LAN access is removed. Give each device an app and a key in Apps.

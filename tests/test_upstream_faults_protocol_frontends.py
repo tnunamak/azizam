@@ -267,8 +267,9 @@ def test_every_chat_route_says_since_when_local_chat_is_off(
         {"id": served, "model_group": served}, {"id": "current", "model_group": "current", "base_model_id": served}]}}
     monkeypatch.setitem(proxy.config, "backends", backends)
     now = time.mktime((2026, 12, 20, 21, 4, 0, 0, 0, -1))
-    monkeypatch.setattr(proxy.engine_absence, "time", SimpleNamespace(
-        time=lambda: now, localtime=time.localtime, strftime=time.strftime))
+    clock = SimpleNamespace(time=lambda: now, localtime=time.localtime, strftime=time.strftime)
+    monkeypatch.setattr(proxy.engine_absence, "time", clock)
+    monkeypatch.setattr(proxy.pause_words, "time", clock)   # says "8:54 PM" today and adds the date on another day
     monkeypatch.setattr(proxy.engine_absence, "_since", {"unused": now - 60, "local": now - 600})
     monkeypatch.setattr(proxy.engine_absence, "_seen", {"local"})
 
@@ -292,8 +293,7 @@ def test_every_chat_route_says_since_when_local_chat_is_off(
     error = response.json()["error"]
     message = error if isinstance(error, str) else error["message"]
     assert (response.status_code, response.headers.get("retry-after"), message) == ((503, None, ENGINE_FAILED) if asked == "remote" else (
-        503, "300", "Local chat has been off since at least 8:54 PM. It may be paused while another job uses the graphics card. "
-                    "Try again in about 5 minutes."))
+        503, "300", "Chat has been off since 8:54 PM. We don't know when it will be back."))
     if asked == "named" and path == "/v1/chat/completions":
         assert response.headers["x-azizam-request-id"] and error["code"] == "backend_unavailable"
 

@@ -388,11 +388,15 @@ class BindingAvailability:
     def __init__(self, check: Callable[[BindingDef], str | None],
                  retry_after: Callable[[BindingDef], int | None] | None = None,
                  unreachable: Callable[[BindingDef], str] | None = None,
-                 held: Callable[[BindingDef], str | None] | None = None) -> None:
+                 held: Callable[[BindingDef], str | None] | None = None,
+                 resumes_at: Callable[[BindingDef], str | None] | None = None,
+                 still_works: Callable[[], str] | None = None) -> None:
         self._check = check
         self._retry_after = retry_after
         self._unreachable = unreachable
         self._held = held
+        self._resumes_at = resumes_at
+        self._still_works = still_works
 
     def binding_problem(self, binding: BindingDef) -> str | None:
         return self._check(binding)
@@ -405,6 +409,15 @@ class BindingAvailability:
 
     def held_message(self, binding: BindingDef) -> str | None:
         return self._held(binding) if self._held is not None else None
+
+    def held_refusal(self, binding: BindingDef) -> tuple[str | None, str | None]:
+        """What a caller is told now about an engine the owner's mode keeps out of use: the sentence, with what still
+        works for this caller, and the planned end."""
+        held = self.held_message(binding)
+        if held is None:
+            return None, None
+        also = self._still_works() if self._still_works is not None else ""
+        return f"{held} {also}".strip(), self._resumes_at(binding) if self._resumes_at is not None else None
 
 
 # ---------------------------------------------------------------------------------------------------- helpers
@@ -753,9 +766,10 @@ class WorkflowRunCore:
         binding = entry.bindings.get(binding_key) if binding_key else next(iter(entry.bindings.values()), None)
         reason = port.available.binding_problem(binding) if binding is not None else None
         if reason in SERVICE_REASONS:
-            return RunRefused(503, str(reason), port.available.held_message(binding)
-                              or f"the service behind workflow {entry.id} cannot take a run now ({reason})",
-                              retry_after_s=port.available.binding_retry_after_s(binding))
+            held, resumes_at = port.available.held_refusal(binding)
+            return RunRefused(503, str(reason),
+                              held or f"the service behind workflow {entry.id} cannot take a run now ({reason})",
+                              retry_after_s=port.available.binding_retry_after_s(binding), resumes_at=resumes_at)
         if reason == SERVICE_UNREACHABLE:        # a 502 that names the engine; no job exists (S7 video move 4.3)
             return RunRefused(502, SERVICE_UNREACHABLE, port.available.unreachable_message(binding))
         return None
@@ -1432,6 +1446,8 @@ def refusal_body(refused: RunRefused) -> dict[str, Any]:
         error["problems"] = [{"path": e.pointer, "code": e.code, "message": _wire_text(e.message)} for e in refused.problems]
     if refused.retry_after_s is not None:
         error["retry_after_s"] = refused.retry_after_s
+    if refused.resumes_at is not None:
+        error["resumes_at"] = refused.resumes_at
     return {"error": error}
 
 

@@ -84,7 +84,7 @@ def create_engine_modes_router(*, auth: AdminAuth, admin_path: Callable[[], Path
 
     def view() -> dict[str, Any]:
         state = config_fold.engine_modes(admin_path())
-        running = engine_modes.running_in(state.effective)
+        running = keeper.named(engine_modes.running_in(state.effective))
         return {
             "modes": [{"id": mode_id, **mode} for mode_id, mode in
                       sorted(state.effective["modes"].items(), key=lambda item: item[1]["name"].casefold())],
