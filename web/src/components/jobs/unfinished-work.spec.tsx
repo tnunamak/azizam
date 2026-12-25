@@ -81,7 +81,7 @@ test("Try again hands over the same words and photo, and the failure is dealt wi
   show();
   expect(await screen.findByText("“a red fox”")).toBeVisible();
   const again = screen.getByRole("link", { name: "Try again" });
-  expect(again).toHaveAttribute("href", "/try/?capability=workflow&workflow=wf-video");
+  expect(again).toHaveAttribute("href", "/try?capability=workflow&workflow=wf-video");
   fireEvent.click(again);
   expect(takeHomeHandoff("workflow")).toMatchObject({ values: { prompt: "a red fox" }, files: [photo] });
   expect(screen.queryByText(/didn’t finish/)).toBeNull();
@@ -123,6 +123,16 @@ test("one person's dismissals are not another's", async () => {
   fireEvent.click(await screen.findByRole("button", { name: /^Dismiss: / }));
   first.unmount();
   show("bob");
+  expect(await screen.findByText("Your video didn’t finish:")).toBeVisible();
+});
+
+test("clearing the browser's storage clears the dismissals too, without a new page", async () => {
+  jobs = [failed("mj_1")];
+  const first = show();
+  fireEvent.click(await screen.findByRole("button", { name: /^Dismiss: / }));
+  first.unmount();
+  localStorage.clear();
+  show();
   expect(await screen.findByText("Your video didn’t finish:")).toBeVisible();
 });
 

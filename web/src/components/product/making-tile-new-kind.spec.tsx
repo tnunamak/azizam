@@ -36,7 +36,7 @@ describe("making tiles for a new capability kind", () => {
 
   it("opens the work it stands for, and is plain words without a page to open", () => {
     const html = renderToStaticMarkup(createElement(MakingTile, { kind: "video", href: "/library/?job=mj_1" }));
-    expect(html).toMatch(/<a [^>]*href="\/library\/\?job=mj_1"[^>]*>Making your video<\/a>/);
+    expect(html).toMatch(/<a [^>]*href="\/library\?job=mj_1"[^>]*>Making your video<\/a>/);
     expect(renderToStaticMarkup(createElement(MakingTile, { kind: "video" }))).not.toContain("<a ");
   });
 

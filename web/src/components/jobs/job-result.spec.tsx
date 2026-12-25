@@ -57,7 +57,7 @@ test("work in progress shows its words, its time and Cancel", async () => {
   open();
   expect(await screen.findByRole("heading", { name: "Your video" })).toBeVisible();
   expect(screen.getByText("“a red fox”")).toBeVisible();
-  expect(screen.getByText(/Usually about 2 min; 4\d s so far\./)).toBeVisible();
+  expect(screen.getByRole("region", { name: "Job result" })).toHaveTextContent(/Usually about 2 min; 4\d s so far\./);
   expect(screen.getByRole("button", { name: "Cancel" })).toBeVisible();
   // The part that is read out holds no time, so it is heard once.
   expect(screen.getByRole("status")).toHaveTextContent(/^Video is being made$/);
@@ -86,7 +86,7 @@ test("after a confirmed cancel it says that it is stopping, then that it was can
   cleanup();
   open();
   expect(await screen.findByRole("heading", { name: "Video was canceled" })).toBeVisible();
-  expect(screen.getByRole("link", { name: "Make it again" })).toHaveAttribute("href", "/try/?capability=video");
+  expect(screen.getByRole("link", { name: "Make it again" })).toHaveAttribute("href", "/try?capability=video");
 });
 
 test("work from another app cannot be canceled here, and the question says so and stays open", async () => {

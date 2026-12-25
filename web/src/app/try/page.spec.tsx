@@ -1142,6 +1142,11 @@ test("a video that failed gives the reason, and Try again sends the same request
 
 test.each([false, true])("accepted work is remembered for Home and the Library; words not to be kept (%s) are not", async (forgotten) => {
   sessionStorage.setItem("azizam.try.forget", forgotten ? "1" : "0");
+  // Words are kept only when the person's settings could be read and say so.
+  mocks.promptMemory.mockResolvedValue({ prompt_memory: {
+    remember: true, retention: "7_days", effective_remember: true, effective_retention: "7_days",
+    household: { default_remember: true, never_keep: false, retention_cap: "1_year" },
+  } });
   serveWorkflowJob(() => ({ status: "queued" }), "alice");
   await pressRun();
   expect(await screen.findByText(/Waiting its turn/)).toBeVisible();
@@ -1150,6 +1155,7 @@ test.each([false, true])("accepted work is remembered for Home and the Library; 
     ? { jobId: "mj_1", tab: "workflow", model: "wf-clip", kind: "video", prompt: "", forgotten: true }
     : { jobId: "mj_1", tab: "workflow", model: "wf-clip", kind: "video", prompt: "A red fox", values: { prompt: "A red fox" } });
   sessionStorage.clear();
+  mocks.promptMemory.mockResolvedValue({ prompt_memory: null });
 });
 
 function serveSong(submit: () => Response) {
@@ -1181,7 +1187,9 @@ test("a song is kept work: its job is followed and the song appears by itself", 
   const sent = serveSong(() => tryJson({ object: "media.job", id: "mj_song", job_id: "mj_song", status: "queued" }, 202));
   await pressRun();
   expect(await screen.findByRole("heading", { name: "Your song" })).toBeVisible();
-  expect(await screen.findByRole("link", { name: "Download audio" })).toHaveAttribute("href", "/songs/made.wav");
+  // The player holds a second link, for browsers that cannot play it.
+  const links = await screen.findAllByRole("link", { name: "Download audio" });
+  expect(links.find((link) => link.hasAttribute("download"))).toHaveAttribute("href", "/songs/made.wav");
   expect(sent).toEqual([{
     url: "/gateway/v1/media/jobs",
     key: expect.stringMatching(/^try-/),

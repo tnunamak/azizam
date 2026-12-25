@@ -315,10 +315,10 @@ test("job result keeps one polite atomic status through state, error and unchang
   expect(status).toHaveAttribute("aria-atomic", "true");
   await waitFor(() => expect(status).toHaveTextContent("Video is waiting"));
   for (const state of ["running", "canceled", "failed", "succeeded"]) {
-    current = { ...job, status: state, error: state === "failed" ? "Provider unavailable" : undefined };
+    current = { ...job, status: state, error: state === "failed" ? "The provider is not available." : undefined };
     await act(() => client.refetchQueries({ queryKey: ["person-job"] }));
     await waitFor(() => expect(screen.getByRole("status")).toBe(status));
-    await waitFor(() => expect(status).toHaveTextContent(state === "running" ? "is being made" : state === "failed" ? "Provider unavailable" : state === "succeeded" ? "is ready" : "canceled"));
+    await waitFor(() => expect(status).toHaveTextContent(state === "running" ? "is being made" : state === "failed" ? "The provider is not available." : state === "succeeded" ? "is ready" : "canceled"));
   }
   const changes: MutationRecord[] = [];
   const observer = new MutationObserver((records) => changes.push(...records));

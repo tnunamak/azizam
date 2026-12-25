@@ -9,18 +9,18 @@ type Dismissed = { since: number; ids: string[] };
 const DAY_S = 86_400;
 const KEPT = 300;
 const storageKey = (personId: string) => `azizam:dismissed-failures:v1:${personId}`;
-/** Also the store of a browser that refuses storage: a dismissal then lasts as long as the page. */
+/** Only what the browser refused to store: such a dismissal lasts as long as the page. */
 const inMemory = new Map<string, string>();
 const listeners = new Set<() => void>();
 
 function readRaw(personId: string): string {
+  const refused = inMemory.get(personId);
+  if (refused !== undefined) return refused;
   try {
-    const stored = localStorage.getItem(storageKey(personId));
-    if (stored !== null) return stored;
+    return localStorage.getItem(storageKey(personId)) ?? "";
   } catch {
-    // Refused: the copy in memory answers.
+    return "";
   }
-  return inMemory.get(personId) ?? "";
 }
 
 function parse(raw: string): Dismissed | null {
@@ -34,11 +34,11 @@ function parse(raw: string): Dismissed | null {
 
 function write(personId: string, value: Dismissed) {
   const raw = JSON.stringify({ ...value, ids: value.ids.slice(-KEPT) });
-  inMemory.set(personId, raw);
   try {
     localStorage.setItem(storageKey(personId), raw);
+    inMemory.delete(personId);
   } catch {
-    // Refused: kept in memory.
+    inMemory.set(personId, raw);
   }
   listeners.forEach((listener) => listener());
 }

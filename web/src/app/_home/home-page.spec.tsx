@@ -466,7 +466,7 @@ describe("H6 Recent is the person's own work, and a make in progress comes first
       "/me/api/media": () => ({ assets: [] }),
     });
     renderHome();
-    expect(await screen.findByRole("link", { name: "Making your picture" })).toHaveAttribute("href", "/library/?job=mj_1");
+    expect(await screen.findByRole("link", { name: "Making your picture" })).toHaveAttribute("href", "/library?job=mj_1");
   });
 
   it("shows what did not finish until it is dismissed, also to a person with nothing else yet", async () => {
