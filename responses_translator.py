@@ -55,7 +55,7 @@ import hashlib
 import json
 import secrets
 import time
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from gateway import client_errors
 from gateway.reasoning_efforts import EFFORTS
@@ -88,11 +88,13 @@ class UpstreamShapeError(ValueError):
 class ResponsesTranslationError(Exception):
     """400-class error raised during translation."""
 
-    def __init__(self, message: str, code: str = "invalid_request_error", param: Optional[str] = None):
+    def __init__(self, message: str, code: str = "invalid_request_error", param: Optional[str] = None,
+                 status: int = 400):
         super().__init__(message)
         self.message = message
         self.code = code
         self.param = param
+        self.status = status
 
 
 UPSTREAM_UNREADABLE = "The upstream's reply could not be read."
@@ -275,6 +277,39 @@ def _input_item_to_messages(item: dict, *, param: str = "input") -> list[dict]:
     # Reasoning / refusal / hosted-tool calls / hosted-tool outputs are not
     # useful when replaying through Chat Completions. Skip them.
     return []
+
+
+def _is_item_reference(item: dict) -> bool:
+    # The API lets a reference leave out its type: then it is an id and nothing else.
+    kind = item.get("type")
+    return kind == "item_reference" or (kind is None and set(item) <= {"id", "type"} and "id" in item)
+
+
+def resolve_item_references(input_value: Any, find: Callable[[str], Optional[dict]]) -> Any:
+    """Put the saved item in the place of every ``item_reference`` in *input_value*.
+
+    ``find`` answers only with the caller's own items. A reference it cannot
+    answer is an error: leaving it out would drop part of the conversation.
+    """
+    if not isinstance(input_value, list):
+        return input_value
+    resolved: list = []
+    for index, item in enumerate(input_value):
+        if not isinstance(item, dict) or not _is_item_reference(item):
+            resolved.append(item)
+            continue
+        item_id = item.get("id")
+        if not isinstance(item_id, str) or not item_id:
+            raise ResponsesTranslationError("An item reference needs an id.", param=f"input[{index}].id")
+        found = find(item_id)
+        if found is None:
+            raise ResponsesTranslationError(
+                f"Item with id '{item_id}' not found. An item can be referenced only while its response "
+                "is stored. Send the item itself instead (in the Vercel AI SDK, set `store` to false).",
+                code="item_not_found", param=f"input[{index}].id", status=404,
+            )
+        resolved.append(found)
+    return resolved
 
 
 def _input_to_messages(input_value: Any) -> list[dict]:
@@ -995,6 +1030,20 @@ def input_items_from_request(req: dict, *, response_id: str = "") -> list[dict]:
         item.setdefault("id", "item_" + hashlib.sha256(identity.encode("utf-8")).hexdigest()[:24])
         items.append(item)
     return items
+
+
+def stored_items(request_json: Any, response_json: Any, *, response_id: str) -> list[dict]:
+    """Every item of one saved response that a later request may reference: input, then output."""
+    request = request_json if isinstance(request_json, dict) else {}
+    output = response_json.get("output") if isinstance(response_json, dict) else None
+    items = input_items_from_request(request, response_id=response_id)
+    items += output if isinstance(output, list) else []
+    # A saved reference (older rows kept them) is not the item itself.
+    return [
+        item for item in items
+        if isinstance(item, dict) and isinstance(item.get("id"), str) and item["id"]
+        and item.get("type") != "item_reference" and (item.get("type") != "message" or "content" in item)
+    ]
 
 
 def stored_chain_to_messages(chain: list[dict]) -> list[dict]:

@@ -238,8 +238,9 @@ def test_a_leaked_close_tag_in_a_message_is_promoted_to_reasoning_content():
     assert normalize_chat_completion_payload(payload) is True
     assert payload["choices"][0]["message"] == {"content": "answer", "reasoning_content": "why"}
     keeps = _chat(message={"content": "x</think>answer", "reasoning_content": "mine"})
-    assert normalize_chat_completion_payload(keeps) is True
-    assert keeps["choices"][0]["message"] == {"content": "answer", "reasoning_content": "mine"}
+    # A close tag with no opening tag cannot be told from the same words in an answer: it stays.
+    assert normalize_chat_completion_payload(keeps) is False
+    assert keeps["choices"][0]["message"] == {"content": "x</think>answer", "reasoning_content": "mine"}
     only_reasoning_leak = _chat(message={"content": "</think>"})
     assert normalize_chat_completion_payload(only_reasoning_leak) is False
 
@@ -255,8 +256,8 @@ def test_reasoning_content_that_carries_the_visible_suffix_is_split_and_private_
     assert normalize_chat_completion_payload(visible) is False
 
 
-def test_a_delta_with_a_leaked_close_tag_keeps_only_the_visible_text():
-    payload = _chat(delta={"content": "why</think>answer"})
+def test_a_delta_with_a_leaked_leading_block_keeps_only_the_visible_text():
+    payload = _chat(delta={"content": "<think>why</think>answer"})
     assert normalize_chat_completion_payload(payload) is True
     assert payload["choices"][0]["delta"] == {"content": "answer"}
     assert normalize_chat_completion_payload(_chat(delta={"reasoning_content": "r"})) is False
@@ -372,7 +373,7 @@ def test_the_on_response_shims_leave_payloads_alone():
     assert StreamingThinkSplitTransform().on_response(payload, CTX) is payload
     assert StreamingThinkSplitTransform().on_request(payload, CTX) is payload
     assert t.ReasoningFieldNormalizeTransform().on_request(payload, CTX) is payload
-    leaked = _chat(message={"content": "w</think>v"})
+    leaked = _chat(message={"content": "<think>w</think>v"})
     assert t.ReasoningFieldNormalizeTransform().on_response(leaked, CTX)["choices"][0]["message"]["content"] == "v"
 
 
