@@ -6,6 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Check, CircleAlert, X } from "lucide-react";
 import { useViewer } from "@/components/shell/session";
 import { networkFetch } from "@/lib/network-error";
+import { intentKind, madeNoun } from "./job-view";
 import { CREATION_OPENED, openedCreations } from "./opened-creations";
 
 export type LongJob = {
@@ -16,6 +17,15 @@ export type LongJob = {
   created_at: number;
   updated_at: number;
   error?: string;
+  progress?: number | null;
+  /** Jobs ahead of this one while it waits. */
+  queue_position?: number | null;
+  /** Whether its turn has come. Without it, the status and the progress tell. */
+  phase?: string | null;
+  /** When the making itself began (epoch seconds), not when the job was handed over. */
+  making_started_at?: number | null;
+  typical_seconds?: number | null;
+  request_id?: string | null;
   assets: { asset_id?: string; id?: string }[];
 };
 
@@ -28,19 +38,8 @@ export const terminalJob = (job: LongJob) =>
   ["succeeded", "failed", "canceled"].includes(job.status);
 
 export function jobLabel(job: LongJob) {
-  const kind = job.intent.split(".")[0];
-  return (
-    (
-      {
-        image: "Picture",
-        video: "Video",
-        audio: "Audio",
-        music: "Music",
-        sfx: "Sound",
-        mesh: "3D model",
-      } as Record<string, string>
-    )[kind] ?? "Creation"
-  );
+  const noun = madeNoun(intentKind(job.intent));
+  return noun.charAt(0).toUpperCase() + noun.slice(1);
 }
 
 export function jobAssetId(job: LongJob) {
@@ -287,7 +286,7 @@ export function JobNotice({
     Picture: "pictures",
     Video: "videos",
     Audio: "audio creations",
-    Music: "music creations",
+    Song: "songs",
     Sound: "sounds",
     Creation: "creations",
   } as Record<string, string>)[label];

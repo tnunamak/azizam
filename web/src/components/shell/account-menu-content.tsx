@@ -13,7 +13,7 @@ import {
   UserRoundCog,
 } from "lucide-react";
 import { changeBrowserPerson, endSession } from "@/lib/session-end";
-import { unsavedWorkNow } from "@/lib/unsaved-work";
+import { keptWorkLines, unsavedWorkNow } from "@/lib/unsaved-work";
 import {
   PersonAvatar,
   type AvatarSelection,
@@ -106,7 +106,7 @@ export function AccountMenuContent({
       return;
     }
     leaveRequested.current = true;
-    setLeaving({ end, lost, opener: accountTriggerRef.current, proceed });
+    setLeaving({ end, lost, kept: keptWorkLines(), opener: accountTriggerRef.current, proceed });
   }
 
   return (

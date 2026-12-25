@@ -105,3 +105,11 @@ it("Sign out asks the same way, with its own title, lead line and discard button
   expect(within(dialog).queryByText(/Switching signs you out/)).toBeNull();
   expect(within(dialog).getByRole("button", { name: "Discard and sign out" })).toBeInTheDocument();
 });
+
+it("says apart from the list what goes on after the person leaves", async () => {
+  const line = "Your video will keep going and will be in your Library.";
+  render(<SwitchConfirm request={{ end: "sign-out", lost, kept: [line], opener: null }} onClose={() => {}} />);
+  const dialog = await screen.findByRole("dialog", { name: "Sign out?" });
+  expect(within(dialog).getByText(line)).toBeInTheDocument();
+  expect(within(dialog).getAllByRole("listitem").map((item) => item.textContent)).not.toContain(line);
+});

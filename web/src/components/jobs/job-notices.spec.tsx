@@ -410,10 +410,10 @@ test("keeps at most three fixed job toasts and promotes queued groups", async ()
   expect(region).toHaveAttribute("aria-live", "polite");
   expect(region).toHaveAttribute("aria-relevant", "additions text");
   expect(region.children).toHaveLength(3);
-  expect(screen.queryByText("Music is ready")).toBeNull();
+  expect(screen.queryByText("Song is ready")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Dismiss picture update" }));
   expect(region.children).toHaveLength(3);
-  expect(screen.getByText("Music is ready")).toBeVisible();
+  expect(screen.getByText("Song is ready")).toBeVisible();
 });
 
 test("collapses identical notices, retains every item link, and ignores repeated polls", async () => {
@@ -530,9 +530,9 @@ test("auto-dismissal is session scoped and queued notices receive a full lifetim
   expect(screen.getByRole("region", { name: "Job updates" }).children).toHaveLength(3);
   await act(() => vi.advanceTimersByTimeAsync(8_000));
   expect(screen.queryByText("Video is ready")).toBeNull();
-  expect(screen.getByText("Music is ready")).toBeVisible();
+  expect(screen.getByText("Song is ready")).toBeVisible();
   await act(() => vi.advanceTimersByTimeAsync(7_999));
-  expect(screen.getByText("Music is ready")).toBeVisible();
+  expect(screen.getByText("Song is ready")).toBeVisible();
   await act(() => vi.advanceTimersByTimeAsync(1));
   expect(screen.getByRole("region", { name: "Job updates" })).toBeEmptyDOMElement();
   first.unmount();

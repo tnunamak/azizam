@@ -7,6 +7,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import TryPage from "./page";
@@ -1067,22 +1068,72 @@ test("a model blocked by the plan shows the returned plan reason", async () => {
   expect(screen.getByRole("button", { name: "Run" })).toBeEnabled();
 });
 
-test("a cancelled workflow job is terminal and cannot be polled again", async () => {
+/** Try with a workflow whose runs are jobs. `next` answers each look at the job, first the one that accepts it. */
+function serveWorkflowJob(next: () => { status: string; error?: { message: string } }) {
   mocks.params = new URLSearchParams("capability=workflow");
-  fetchMock.mockImplementation(async (url: string) => {
+  const seen: string[] = [];
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
     if (url === "/me/api/models/catalog?for=try") return response(models);
     if (url === "/me/api/workflows") return response({ workflows: [{
-      id: "wf-cancel", title: "Cancellable workflow", inputs: [], outputs: [],
-      example_request: { path: "/v1/workflows/cancel", body: {} },
+      id: "wf-clip", title: "Clip maker", capability: "video", typical_seconds: 120, inputs: [],
+      outputs: [{ kind: "video" }], example_request: { path: "/v1/videos", body: {} },
     }] });
-    return tryJson({ object: "media.job", id: "job-cancel", status: "cancelled" });
+    if (url.startsWith("/v1/videos")) seen.push(`${init?.method} ${url}`);
+    if (url.endsWith("/content")) return tryJson({ data: [{ url: "/clips/made.mp4", kind: "video" }] });
+    if (url.startsWith("/me/api/receipts/")) return tryJson({}, 404);
+    return tryJson({ object: "video", id: "video_mj_1", ...next() });
   });
-  render(<TryPage />);
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <TryPage />
+    </QueryClientProvider>,
+  );
+  return seen;
+}
+
+test("a cancelled workflow job is over: it is not asked for again and can be tried again", async () => {
+  const seen = serveWorkflowJob(() => ({ status: "cancelled" }));
   await pressRun();
-  expect(await screen.findByText("Couldn’t finish")).toBeVisible();
-  expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
-  expect(screen.queryByText("The gateway is still making this. Check again to load it.")).toBeNull();
+  expect(await screen.findByRole("heading", { name: "This was canceled" })).toBeVisible();
+  expect(seen).toEqual(["POST /v1/videos"]);
   expect(screen.getByRole("button", { name: "Run" })).toBeEnabled();
+});
+
+test("a video that was accepted appears by itself, under a heading that says what it is", async () => {
+  let look = 0;
+  const seen = serveWorkflowJob(() => ({ status: look++ < 1 ? "queued" : "completed" }));
+  await pressRun();
+  expect(await screen.findByRole("heading", { name: "Your video" })).toBeVisible();
+  const download = await screen.findByRole("link", { name: "Download video" });
+  expect(download).toHaveAttribute("href", "/clips/made.mp4");
+  expect(screen.queryByText(/Waiting its turn|Loading it here/)).toBeNull();
+  expect(seen).toEqual([
+    "POST /v1/videos", "GET /v1/videos/video_mj_1", "GET /v1/videos/video_mj_1/content",
+  ]);
+});
+
+test("a finished video that does not load says that it is ready, and loads when asked again", async () => {
+  serveWorkflowJob(() => ({ status: "completed" }));
+  const serve = fetchMock.getMockImplementation()!;
+  let down = true;
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) =>
+    down && url.endsWith("/content") ? tryJson({ error: { message: "x" } }, 502) : serve(url, init));
+  await pressRun();
+  expect(await screen.findByRole("heading", { name: "Your video is ready" })).toBeVisible();
+  down = false;
+  fireEvent.click(screen.getByRole("button", { name: "Load it again" }));
+  expect(await screen.findByRole("link", { name: "Download video" })).toHaveAttribute("href", "/clips/made.mp4");
+});
+
+test("a video that failed gives the reason, and Try again sends the same request", async () => {
+  let look = 0;
+  const seen = serveWorkflowJob(() => look++ % 2 === 0
+    ? { status: "queued" }
+    : { status: "failed", error: { message: "The photo is too small." } });
+  await pressRun();
+  expect(await screen.findByText("The photo is too small.")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(seen.filter((call) => call.startsWith("POST"))).toHaveLength(2));
 });
 
 test("a long completed chat keeps every character including the tail", async () => {

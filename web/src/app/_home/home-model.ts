@@ -5,6 +5,7 @@ import {
   type CapabilityView,
 } from "@/lib/capability-state";
 import { capabilityTryHelp } from "@/lib/capability-words";
+import { formatWait, isPositiveSeconds } from "@/lib/format";
 import { fileFitsTypes } from "@/lib/media-pick";
 import { knownCapabilityLabel } from "@/components/product/readiness";
 import { appPlumbingCapabilities } from "@/lib/terms";
@@ -63,17 +64,7 @@ export function orderChooser(rows: HomeCapability[], receipts: HomeReceipt[]): H
     .map(({ row }) => row);
 }
 
-function isPositiveSeconds(seconds: number | null | undefined): seconds is number {
-  return typeof seconds === "number" && Number.isFinite(seconds) && seconds > 0;
-}
-
-/** "about 9 s", "about 3 min"; null when no data says how long. Never "unknown". */
-export function formatWait(seconds: number | null | undefined): string | null {
-  if (!isPositiveSeconds(seconds)) return null;
-  const rounded = Math.round(seconds);
-  if (rounded < 60) return `about ${Math.max(1, rounded)} s`;
-  return `about ${Math.round(rounded / 60)} min`;
-}
+export { formatWait };
 
 function formatUsd(amount: number): string {
   return amount < 0.01 ? amount.toFixed(3) : amount.toFixed(2);
