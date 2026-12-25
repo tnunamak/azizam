@@ -729,6 +729,7 @@ async def execute_paid_litellm(
                 assembled_chunks: list[dict[str, Any]] = []
                 saw_done = False
                 done_event_complete = False
+                failed = False  # an event said that the answer went wrong
                 assembly_failed = False
                 assembled_bytes = 0
                 generation_id = None
@@ -753,6 +754,7 @@ async def execute_paid_litellm(
                                 if not isinstance(event, Mapping):
                                     assembly_failed = True
                                     continue
+                                failed = failed or client_errors.event_error(event) is not None
                                 if isinstance(event.get("id"), str):
                                     generation_id = event["id"]
                                 assembled_bytes += len(data)
@@ -788,7 +790,8 @@ async def execute_paid_litellm(
                             final_body = assembled
                     await finish(final_body, generation_id)
                     finished = True
-                    owner.report(status="succeeded", reason="completed")
+                    failed = failed or client_errors.has_stream_error(pending)
+                    owner.report(status="failed" if failed else "succeeded", reason="failed" if failed else "completed")
                 finally:
                     if not finished:
                         providers.settle_provider_spend(reservation, None, path=ledger_path)

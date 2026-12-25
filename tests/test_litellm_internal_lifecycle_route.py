@@ -640,6 +640,30 @@ class InternalCurrentLoadedCancellationTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(client.closed)
 
 
+    async def test_a_current_loaded_stream_that_reports_an_error_is_not_a_success(self) -> None:
+        for last, status in ((b'{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}', "succeeded"),
+                             (b'{"error":{"message":"engine stopped"}}', "failed")):
+            with self.subTest(status=status):
+                receiver = _BodyThenDisconnect(
+                    {"model": "current", "stream": True, "messages": [{"role": "user", "content": "hi"}]}
+                )
+                wire = b'data: {"choices":[{"index":0,"delta":{"content":"Half"}}]}\n\ndata: ' + last + b"\n\n"
+                finalized = []
+
+                async def fake_send(_execution_request, *, disconnect_watcher=None, cancellation_token=None, on_signal=None):
+                    return _FakeExecutionClient(), httpx.Response(
+                        200, content=wire, headers={"content-type": "text/event-stream"})
+
+                patches = self._patches(fake_send)
+                with patches[0], patches[1], patches[2], patches[3], patch.object(
+                    proxy.receipt_store, "finalize", side_effect=lambda receipt: finalized.append(receipt) or True
+                ):
+                    response = await proxy.internal_litellm_current_chat_completions(_internal_current_request(receiver))
+                    sent = b"".join([chunk async for chunk in response.body_iterator])
+                self.assertIn(b"Half", sent)
+                self.assertEqual([receipt.status for receipt in finalized], [status])
+
+
 # The slot key of a backend whose inner hop goes to the fake upstream the tests below patch in.
 _FAKE_UPSTREAM_KEY = proxy._internal_llm_request_key("any", "http://upstream.test/v1/chat/completions")
 

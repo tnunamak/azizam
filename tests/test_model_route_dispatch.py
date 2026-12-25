@@ -622,6 +622,21 @@ async def test_a_stream_that_goes_silent_says_that_the_answer_was_interrupted(ha
     assert harness.receipts[0]["metadata"]["terminal_reason"] == "idle_timeout"
 
 
+@async_test
+async def test_a_paid_stream_that_reports_an_error_is_not_a_success(harness, monkeypatch):
+    async def send(execution, **kwargs):
+        client = httpx.AsyncClient(transport=httpx.MockTransport(lambda req: httpx.Response(200)))
+        return client, httpx.Response(200, headers={"content-type": "text/event-stream"}, stream=EventStream([
+            event(id="paid-generation", choices=[{"index": 0, "delta": {"content": "Half"}, "finish_reason": None}]),
+            event(error={"message": "engine stopped", "code": "server_error"}), b"data: [DONE]\n\n"]))
+    monkeypatch.setattr(provider_execution, "send_llm_execution_request", send)
+    harness.identity = acc.identity(acc.plan_for(paid=["cloud"]))
+    response = await harness.call(surface="chat", body={"model": "logical-test", "messages": [{"role": "user", "content": "hi"}], "stream": True})
+    output = await consume(response)
+    assert b"Half" in output and b'"error"' in output
+    assert harness.receipts[0]["status"] == "failed"
+
+
 def paid_first(services):
     record = services["plan-source"]["config"]["models"][0]
     record["routes"] = list(reversed(record["routes"]))

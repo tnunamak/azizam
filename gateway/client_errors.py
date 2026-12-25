@@ -383,6 +383,32 @@ def stream_error(error: Any, *, request_fields: Collection[str] | None = None, l
     return error_fields(error, None, request_fields=request_fields, limits=limits)
 
 
+def event_error(payload: Any) -> Any:
+    """What went wrong according to one stream event, or None for an event that reports no failure.
+
+    Three shapes carry an error: {"error": {...}}, a flat {"type": "error", ...} and {"object": "error", ...}."""
+    if not isinstance(payload, Mapping):
+        return None
+    if "error" not in payload and "error" in (payload.get("type"), payload.get("object")):
+        return payload
+    return payload.get("error")
+
+
+def has_stream_error(data: bytes) -> bool:
+    """Whether ``data``, whole server-sent events, holds an event that reports a failure."""
+    if b"error" not in data:
+        return False
+    for line in data.decode("utf-8", errors="replace").splitlines():
+        text = line.strip()
+        if text.startswith("data:") and '"error"' in text:
+            try:
+                if event_error(json.loads(text.removeprefix("data:"))) is not None:
+                    return True
+            except ValueError:
+                continue
+    return False
+
+
 def stream_interrupted_event(surface: str = "chat", *, sequence_number: int = 0) -> bytes:
     """The event for a stream that stopped before its answer was whole. Ending the body cleanly would make a cut answer
     look complete. ``surface`` is the caller's format: ``chat``, or ``responses``, whose error events are flat."""
@@ -418,11 +444,10 @@ def rewrite_stream_errors(data: bytes, *, request_fields: Collection[str] | None
         except ValueError:
             out.append(line)
             continue
-        # Three shapes carry an error: {"error": {...}}, a flat {"type": "error", ...} and {"object": "error", ...}.
-        flat = isinstance(payload, dict) and "error" not in payload and "error" in (payload.get("type"), payload.get("object"))
-        if isinstance(payload, dict) and (payload.get("error") is not None or flat):
+        error = event_error(payload)
+        if error is not None:
             payload = {**{key: value for key, value in payload.items() if key == "type" and value == "error"},
-                       "error": stream_error(payload if flat else payload["error"], request_fields=request_fields, limits=limits)}
+                       "error": stream_error(error, request_fields=request_fields, limits=limits)}
             newline = line[len(line.rstrip("\r\n")):]
             out.append("data: " + json.dumps(payload, separators=(",", ":")) + newline)
             changed = True

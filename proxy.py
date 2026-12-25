@@ -36939,10 +36939,8 @@ async def _forward_current_loaded_openai_request(
                         cancellation_span.mark_stream_cancelled()
                         raise
                     else:
-                        owner.report(
-                            status="succeeded" if 200 <= resp.status_code < 400 else "failed",
-                            reason="completed" if 200 <= resp.status_code < 400 else "failed",
-                        )
+                        answered = resp.status_code < 400 and not sse_repair.failed
+                        owner.report(status="succeeded" if answered else "failed", reason="completed" if answered else "failed")
                     finally:
                         _tc_advisory = _tc_detector.advisory()
                         if _tc_advisory:
@@ -37341,10 +37339,8 @@ async def _forward_litellm_proxy_request(
                     owner.report(status="failed", reason="read_error")
                     yield client_errors.stream_interrupted_event()
                 else:
-                    owner.report(
-                        status="succeeded" if 200 <= resp.status_code < 400 else "failed",
-                        reason="completed" if 200 <= resp.status_code < 400 else "failed",
-                    )
+                    answered = resp.status_code < 400 and not sse_repair.failed
+                    owner.report(status="succeeded" if answered else "failed", reason="completed" if answered else "failed")
                 finally:
                     # Emit toolcall advisory via log at stream close.
                     _tc_advisory = _tc_detector.advisory()
@@ -38514,6 +38510,7 @@ class _ChatCompletionSseRepair:
         self._repair = repair
         self._request_fields = request_fields
         self._answered: set[Any] = set()  # choices whose answer text has started
+        self.failed = False  # an event said that the answer went wrong, so the request did not succeed
 
     def feed(self, chunk: bytes) -> bytes:
         data = self._pending + chunk
@@ -38524,11 +38521,13 @@ class _ChatCompletionSseRepair:
         if not end:
             return b""
         # An error event inside the stream carries the engine's own words; it goes out without them (decision D44).
+        self.failed = self.failed or client_errors.has_stream_error(data[:end])
         whole = client_errors.rewrite_stream_errors(data[:end], request_fields=self._request_fields)
         return _normalize_chat_completion_sse_chunk(whole, self._answered) if self._repair else whole
 
     def flush(self) -> bytes:
         rest, self._pending = self._pending, b""
+        self.failed = self.failed or client_errors.has_stream_error(rest)
         return client_errors.rewrite_stream_errors(rest, request_fields=self._request_fields)
 
 

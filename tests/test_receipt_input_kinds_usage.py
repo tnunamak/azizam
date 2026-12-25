@@ -19,7 +19,7 @@ import pytest
 
 import proxy
 from gateway import receipt_store, receipt_telemetry
-from tests.support.fake_upstream import FakeUpstream, fake_upstreams, load_scenario  # noqa: F401 - fixture
+from tests.support.fake_upstream import FakeUpstream, fake_upstreams, load_scenario, scenario_from_data  # noqa: F401 - fixture
 from tests.support.gateway import gateway_client, register_litellm, use_admin_db
 
 MODEL = "fk-model"
@@ -58,6 +58,21 @@ def test_the_outer_reply_is_not_the_engines_word_so_it_never_lands_as_usage(fake
     response, receipt = _post({"model": MODEL, "messages": MESSAGES})
     assert response.status_code == 200 and response.json()["usage"]["prompt_tokens"] == 7
     assert receipt["usage"] is None
+
+
+def test_a_stream_that_reports_an_error_is_not_a_success(fake_upstreams, monkeypatch, tmp_path) -> None:
+    said = {"event": {"id": "c1", **CHUNK, "choices": [{"index": 0, "delta": {"role": "assistant", "content": "Half"}, "finish_reason": None}]}}
+    broke = {"event": {"error": {"message": "engine stopped", "type": "server_error", "param": None, "code": "500"}}}
+    fake = fake_upstreams.asgi(scenario_from_data({
+        "protocol": "openai-compatible", "name": "stream-error-event",
+        "provenance": {"source": "hand-written", "reference": "OpenAI API streaming errors"},
+        "exchanges": [{"id": "chat", "match": {"method": "POST", "path": "/v1/chat/completions", "json": {"model": MODEL, "stream": True}},
+                       "response": {"status": 200, "body": [said, broke]}}]}), host="litellm.fk.test")
+    register_litellm(monkeypatch, use_admin_db(monkeypatch, tmp_path), fake.base_url)
+    receipt_store.init_db()
+    response, receipt = _post({"model": MODEL, "messages": MESSAGES, "stream": True})
+    assert response.status_code == 200 and b"Half" in response.content and b'"error"' in response.content
+    assert receipt["status"] == "failed"
 
 
 def test_a_stream_to_a_model_that_is_not_a_local_group_is_not_given_the_ask(fake_upstreams, monkeypatch, tmp_path) -> None:
