@@ -20,7 +20,7 @@ Add your photo, describe what should happen, and press **Run**.
 
 ## Make a song
 
-1. On Home, choose **More**, then **Music**.
+1. On Home, choose **Music**. If you don't see it, look under **More**.
 2. Describe the music: the style, the mood, the instruments.
 3. Press **Make**.
 
@@ -33,7 +33,8 @@ how long it usually takes when that is known. You can close the page: the work g
 
 ## Where it goes
 
-Everything you make goes to your **Library**. You can open, download and delete it there. Only you see it.
+Everything you make goes to your **Library**. You can open, download and delete it there. Nobody else sees it
+unless you share it.
 
 Turn off **Keep request history** before you start if your words should not be kept. The result still goes to your
 Library, without the words. If Azizam restarts while it is being made, you have to start it again.

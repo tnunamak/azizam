@@ -1311,6 +1311,14 @@ def delete_person_hides_in(conn: sqlite3.Connection, person_id: str) -> int:
     return conn.execute("DELETE FROM media_hidden_assets WHERE person_id=?", (person_id,)).rowcount
 
 
+def jobs_with_asset(asset_id: str, *, path: Path = DB_PATH) -> list[str]:
+    """The jobs that are not deleted and gave this file. Equal results are one file, so there can be several."""
+    with _conn(path) as conn:
+        return [str(row[0]) for row in conn.execute(
+            "SELECT DISTINCT job_id FROM media_job_asset_origins WHERE asset_id=? "
+            "AND job_id NOT IN (SELECT job_id FROM workflow_job_tombstone)", (asset_id,))]
+
+
 def request_ids_for_assets_in(conn: sqlite3.Connection, asset_ids: Iterable[str]) -> set[str]:
     """The creating receipt IDs of jobs that produced these assets, inside the caller's transaction."""
     ids = sorted({str(asset_id) for asset_id in asset_ids if asset_id})

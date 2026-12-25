@@ -540,6 +540,26 @@ def test_video_91_delete_removes_the_library_file(tmp_path):
     run(tmp_path, exercise)
 
 
+@pytest.mark.parametrize("other_owner", ["the same person", "somebody else"])
+def test_deleting_a_video_keeps_a_file_that_another_video_also_shows(tmp_path, other_owner):
+    """The engine makes equal bytes for both videos, so the Library holds them as one file."""
+    owner = {} if other_owner == "the same person" else {"owner": BOB}
+
+    async def exercise(w):
+        first, second = await w.create(), await w.create(**owner)
+        await drive(w, first, "completed")
+        await drive(w, second, "completed")
+        assert (await w.content(first)).status_code == (await w.content(second, **owner)).status_code == 200
+        assert len(w.video_files()) == 1
+        assert (await w.delete(first)).status_code == 200
+        assert len(w.video_files()) == 1
+        assert (await w.content(first)).status_code == 404
+        assert (await w.content(second, **owner)).status_code == 200
+        assert (await w.delete(second, **owner)).status_code == 200
+        assert w.video_files() == {}
+    run(tmp_path, exercise)
+
+
 def test_video_121_id_is_video_prefix_and_job_id(tmp_path):
     async def exercise(w):
         vid = await w.create()

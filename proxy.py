@@ -31366,7 +31366,11 @@ async def videos_list(request: Request):
 
 def _delete_video_file(asset_id: str, auth_context: AuthContext) -> None:
     """A deleted video is gone: its words, its place in the Library and its file. The file goes by the rule of
-    ``DELETE /v1/assets/{asset_id}``, so a file that somebody else also holds stays for them."""
+    ``DELETE /v1/assets/{asset_id}``, so a file that somebody else also holds stays for them. It runs after the job is
+    deleted: when another job of the same caller gave the very same file, that job still shows it, so nothing goes."""
+    jobs = _workflow_job_service()
+    if any(jobs.get(job_id, auth_context) for job_id in media_jobs.jobs_with_asset(asset_id, path=media_jobs.DB_PATH)):
+        return
     prompt_memory.delete_asset(asset_id)
     _delete_owned_asset(asset_id, auth_context)
 
