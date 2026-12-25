@@ -20,7 +20,7 @@ from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 from starlette.testclient import WebSocketDenialResponse
 
-from gateway import accounts, admin_store, management_keys, receipt_store, user_runtime
+from gateway import accounts, admin_store, management_keys, receipt_store, signed_names, user_runtime
 from gateway.admin_api import AdminAuthError
 from gateway.runtime_auth import hash_api_key
 from gateway.user_runtime import UserPortalError
@@ -479,6 +479,10 @@ def _turn_app_off_and_on(world, app_id):
     admin_store.enable_app(app_id, path=world.path)
 
 
+def _turn_signed_names_on(world, app_id):
+    signed_names.turn_on(app_id, next(iter(signed_names.programs())), created_by=world.owner["id"], path=world.path)
+
+
 def _widen_plan(world, app_id):
     plan_id = admin_store.get_app(app_id, path=world.path)["access_plan"]
     admin_store.update_access_plan(plan_id, _plan("Widened by hand", usd_per_day="4"), path=world.path)
@@ -498,7 +502,7 @@ def _hand_over(world, app_id):
     admin_store.reassign_service_app(app_id, member, path=world.path)
 
 
-APP_CHANGES = [_move_app, _move_app_and_back, _rename_app, _turn_app_off_and_on, _hand_over]
+APP_CHANGES = [_move_app, _move_app_and_back, _rename_app, _turn_app_off_and_on, _turn_signed_names_on, _hand_over]
 PLAN_CHANGES = [_widen_plan, _widen_plan_past_the_store]
 
 
@@ -565,6 +569,22 @@ def _restored(world):
         live.backup(copy)
         yield
         copy.backup(live)
+
+
+@pytest.mark.parametrize("now", ["admin", "member"])
+def test_a_key_reads_nothing_once_its_person_is_no_longer_the_owner(world, now):
+    plan_id = world.make_plan()
+    app_id = world.make_app(plan_id)
+    ids = {"plan_id": plan_id, "app_id": app_id}
+    reads = [path.format(**ids) for method, path in sorted(management_keys.SETUP_KEY_ROUTES) if method == "GET"]
+    assert len(reads) == 5
+    for path in reads:
+        world.ok("GET", path)
+    _demote_person(world, app_id)
+    if now == "admin":
+        admin_store.assign_admin_role(role="admin", subject_kind="user", subject_id=world.owner["id"], path=world.path)
+    for path in reads:
+        assert _refusal(world.call("GET", path)) == (401, "management_key_ended"), path
 
 
 KEY_CHANGES = [_end_key, _expire_key, _disable_person, _demote_person]

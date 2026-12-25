@@ -2426,6 +2426,12 @@ class AdminAuthenticator:
             minted_by=str(credential.get("created_by") or "") or None,
             path=self.store.path, oidc_max_age=self.cookie.max_age_seconds,
         )
+        key_access = setup_key = None
+        if credential.get("subject_kind") == "user":
+            try:
+                setup_key = management_keys.authorize(credential, request, path=self.store.path)
+            except management_keys.KeyRefused as refused:
+                raise AdminAuthError(refused.message, status_code=refused.status_code, code=refused.code) from None
         if not (ADMIN_CONTROL_ROLES & role_names):
             raise AdminAuthError(
                 "admin role required",
@@ -2433,12 +2439,7 @@ class AdminAuthenticator:
                 code="admin_forbidden",
             )
         label = self._principal_label(str(credential["subject_kind"]), str(credential["subject_id"]), None)
-        key_access = setup_key = None
         if credential.get("subject_kind") == "user":
-            try:
-                setup_key = management_keys.authorize(credential, request, path=self.store.path)
-            except management_keys.KeyRefused as refused:
-                raise AdminAuthError(refused.message, status_code=refused.status_code, code=refused.code) from None
             key_access = management_keys.access_of(credential)
             label = f"{label or credential['subject_id']} · key {credential.get('display_name') or credential.get('prefix')}"
             _touch_key_last_used(str(credential["id"]), path=self.store.path)

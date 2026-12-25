@@ -89,15 +89,17 @@ manage only what it made. The calls and refusals are in `docs/ops/HEADLESS_ACCES
   made. Nothing else recorded it: an App names only its accountable person, and the audit log is history, not
   authority. `authorize` checks each id in the address against the record, and answers a thing the key did not
   make as it answers a thing that does not exist.
-- **Checked again in the write.** Each writer takes `key=` and checks, in its own transaction, that the key is
-  live, that its person is still the owner, and that the object is still the key's (`management_keys.require_*`).
+- **The owner's, on every call.** `authorize` first asks whether the key is live and its person is still the owner.
+  If not, reads and writes alike answer `401 management_key_ended`.
+- **Checked again in the write.** Each writer takes `key=` and asks the same in its own transaction, and that the
+  object is still the key's (`management_keys.require_*`).
 - **Never wider than its person.** A plan is refused if it allows anything the person's own plan does not. A
   request is held to both plans anyway (`policy.EffectiveAccess`); refusing the plan also stops it from starting
   to work on the day the person's plan grows. Direct engine access is always refused.
 - **A person has the last word.** Any change to an App or plan drops its row in `setup_key_objects`. Database
   triggers do that (`setup_key_*`), so it holds for every writer; only the key's own change writes the row again, in
   the same transaction. An App is in reach only while its plan is too. So after a person moves or changes the App, or
-  widens its plan, the key adds no App key and no trusted address there: those give what the plan gives. A plan that
+  widens its plan, or lets the App name people, the key adds no App key and no trusted address there: those give what the plan gives. A plan that
   a person, an invitation, a setting or another App uses cannot be changed by the key.
 - **An App in reach, with all its keys.** The key can revoke any App key and remove any trusted address of an App in
   its reach, also one that the owner added by hand. The record names Apps, not their keys.

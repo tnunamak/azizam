@@ -90,22 +90,24 @@ def authorize(credential: Mapping[str, Any], request: "Request", *, path: Path) 
         raise KeyRefused("read_only_key", "This management key can only read.")
     if access != SETUP:
         return None
-    # The route as the router matched it, never the text of the address. No matched route (a middleware asks) is refused.
-    route = getattr(request.scope.get("route"), "path", None)
-    if (request.method, route) not in SETUP_KEY_ROUTES:
-        raise KeyRefused("setup_key_only", "This key can only set up apps: it makes service apps and access plans, and "
-                                           "manages the ones it made.")
     from gateway import admin_store  # admin_store imports this module
 
     key = SetupKey(str(credential["id"]), str(credential["subject_id"]))
     with admin_store._conn(path) as conn:
+        require_live(conn, key)
+        # The route as the router matched it, never the text of the address. No matched route (a middleware asks) is
+        # refused.
+        route = getattr(request.scope.get("route"), "path", None)
+        if (request.method, route) not in SETUP_KEY_ROUTES:
+            raise KeyRefused("setup_key_only", "This key can only set up apps: it makes service apps and access plans, "
+                                               "and manages the ones it made.")
         for name, value in request.path_params.items():
             if name in _REACH:
                 _REACH[name](conn, key, value)
     return key
 
 
-# -- inside the write's transaction -----------------------------------------------------------------
+# -- for every request, and again inside the write's transaction --------------------------------------
 
 def require_live(conn: sqlite3.Connection, key: SetupKey | None, *, now: float | None = None) -> None:
     """Refuse when the key ended, or its person was turned off or stopped being the owner, since the request began."""

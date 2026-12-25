@@ -78,6 +78,8 @@ These are all the calls a setup key can make. Each works only on what this key m
 | `POST /admin/api/apps/{app_id}/keys`; `GET /admin/api/credentials`; `DELETE /admin/api/credentials/{credential_id}` | The keys of its apps. To rotate a key, make a new one, then delete the old one |
 | `GET`, `POST /admin/api/apps/{app_id}/trusted-addresses`; `DELETE .../trusted-addresses/{entry_id}` | Devices that use its apps without a key |
 
+It can make a new key for its apps at any time, and read what those apps made. Revoke it when setup is done.
+
 While an app is still in the key's hands, the setup key manages all of its keys and trusted addresses, also those
 that the owner added by hand: it can see them, and revoke or remove them. It never sees the secret of a key that it
 did not make. Adding a key or an address by hand does not take the app from the setup key; the changes below do.
@@ -95,8 +97,9 @@ What a refusal means:
 | `401 management_key_ended` | The key was revoked or expired, or its person stopped being the owner |
 
 When anyone else changes an app, the app leaves the key for good: a new name, another plan
-(even if it is moved back), other request history settings, another person, or turned off. When
-anyone else changes a plan that the key made, the plan and every app on it leave the key too.
+(even if it is moved back), other request history settings, signed names turned on, another person,
+or turned off. When anyone else changes a plan that the key made, the plan and every app on it leave
+the key too.
 The key can then add no app key or trusted address to that app, change nothing on it, and no longer
 sees it or revokes its keys. The owner does that under Apps & keys, or with a management key.
 The app keeps working. App keys and trusted addresses that the app already has get whatever its plan

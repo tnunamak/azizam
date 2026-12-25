@@ -203,7 +203,9 @@ describe("Management keys on your settings", () => {
     expect(cannot).toHaveTextContent("See your Library, chats, people, settings or other apps");
     expect(cannot).toHaveTextContent("Add keys or addresses to an app after you change that app or its access plan");
     expect(cannot).toHaveTextContent("Make another management key");
-    expect(within(form).getByText(/Before you give that app more access, revoke those keys/)).toBeVisible();
+    const note = within(form).getByText(/Before you give that app more access, revoke those keys/);
+    expect(note).toHaveTextContent("It can make a new key for its apps at any time, and read what those apps made.");
+    expect(note).toHaveTextContent("Revoke it when setup is done.");
     await user.click(within(form).getByRole("button", { name: "Make key" }));
     expect(await screen.findByRole("dialog", { name: "Your new key" })).toHaveTextContent("Set up new apps");
     expect(mintCalls()[0].body).toEqual({ name: "Setup agent", access: "apps", expires_in_days: 90 });

@@ -508,6 +508,11 @@ AFTER UPDATE ON apps
 BEGIN
   DELETE FROM setup_key_objects WHERE object_id = OLD.id;
 END;
+CREATE TRIGGER IF NOT EXISTS setup_key_app_names_people
+AFTER INSERT ON app_signed_names
+BEGIN
+  DELETE FROM setup_key_objects WHERE object_id = NEW.app_id;
+END;
 CREATE TRIGGER IF NOT EXISTS setup_key_plan_changed
 AFTER UPDATE ON access_plans
 BEGIN

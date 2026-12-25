@@ -41,6 +41,7 @@ export const ACCESS_CHOICES: readonly AccessChoice[] = [
         "Make another management key",
       ],
       note:
+        "It can make a new key for its apps at any time, and read what those apps made. Revoke it when setup is done. " +
         "Keys and trusted addresses the agent already made keep working, and get whatever the app’s access plan " +
         "allows. Before you give that app more access, revoke those keys and remove those addresses.",
     },
