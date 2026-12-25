@@ -27,5 +27,5 @@ def test_the_published_workflow_input_follows_the_owners_limit(monkeypatch):
     publish_section(monkeypatch, "workflow_execution", {"max_images_per_request": 3})
     monkeypatch.setattr(proxy.app, "openapi_schema", None)
     workflows = TestClient(proxy.app).get("/openapi.json").json()["x-azizam-workflows"]
-    limits = {row["maximum"] for entry in workflows.values() for row in entry["route_inputs"] if row["name"] == "n"}
+    limits = {row["maximum"] for entry in workflows for row in entry["route_inputs"] if row["name"] == "n"}
     assert limits == {3}

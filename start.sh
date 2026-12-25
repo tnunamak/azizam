@@ -176,7 +176,7 @@ if [ "$AZIZAM_MANAGE_LITELLM" != "false" ]; then
     watch_litellm_config() {
         # Remove the files first: the child is being stopped, and systemd may SIGKILL us while we wait for it.
         # The trap clears itself first: its own "exit 0" would otherwise run it again as the EXIT trap.
-        trap 'trap - EXIT INT TERM; rm -f "$LITELLM_RUNTIME_HASH_FILE" "${LITELLM_LAUNCH_CONFIG_PATH:-}"; if [ -n "$LITELLM_PID" ]; then kill "$LITELLM_PID" >/dev/null 2>&1 || true; wait "$LITELLM_PID" >/dev/null 2>&1 || true; fi; exit 0' EXIT INT TERM
+        trap 'trap - EXIT INT TERM; rm -f "$LITELLM_RUNTIME_HASH_FILE" "${LITELLM_LAUNCH_CONFIG_PATH:-}"; if [ -n "$LITELLM_PID" ]; then kill "$LITELLM_PID" >/dev/null 2>&1 || true; wait "$LITELLM_PID" >/dev/null 2>&1 || true; fi; exit "${WATCH_STATUS:-0}"' EXIT INT TERM
         # Launch files left by earlier runs (killed before their trap ran); mktemp makes exactly 8 suffix characters,
         # and the NAME.launch.* names are reserved for these files. No earlier child still needs one: the gateway
         # runs once (the private-tmp lock), and its service manager kills every process of a stopped run first.
@@ -201,6 +201,7 @@ if [ "$AZIZAM_MANAGE_LITELLM" != "false" ]; then
                 # A LiteLLM that already runs does not need the file; only a start that waits for it ends here.
                 if [ "$CONFIG_WAITED" -ge 600 ] && { [ -z "$LITELLM_PID" ] || ! kill -0 "$LITELLM_PID" >/dev/null 2>&1; }; then
                     echo "[start] Chat is off: $LITELLM_CONFIG_PATH did not appear in 600 s. Read the gateway's messages above, then restart it." >&2
+                    WATCH_STATUS=1     # the trap ends the watcher with it
                     exit 1
                 fi
                 sleep 1

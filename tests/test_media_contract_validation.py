@@ -60,7 +60,7 @@ class MediaContractValidationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(_FakeAsyncClient.uploads, 0)
 
     async def test_http3_02_generation_n_is_a_bounded_integer(self):
-        for value in (True, False, 1.9, 1.0, float("inf"), float("nan"), "1", None, 0, 11):
+        for value in (True, False, 1.9, 1.0, float("inf"), float("nan"), "1", 0, 11):
             generate = AsyncMock(return_value=proxy.Response(status_code=200))
             with self.subTest(n=value), patch.object(
                 proxy, "_generate_images_with_adaptive_batching", generate,
@@ -77,13 +77,13 @@ class MediaContractValidationTests(unittest.IsolatedAsyncioTestCase):
             proxy, "resolve_image_background_decision",
             AsyncMock(return_value=proxy.ImageBackgroundRemovalDecision(False)),
         ):
-            for value in (1, 10):
+            for value, made in ((1, 1), (10, 10), (None, 1)):      # null is "not set"
                 response = await proxy.proxy_graph_image_request(
                     _StubJsonRequest({"model": "krea2-turbo", "prompt": "a tree", "n": value}),
                     access_context(),
                 )
                 self.assertEqual(response.status_code, 200, response.body)
-                self.assertEqual(generate.call_args.kwargs["n_requested"], value)
+                self.assertEqual(generate.call_args.kwargs["n_requested"], made)
 
     async def edit(self, *, size=None, count=1, variations=False):
         items = [("model", "qwen-image-2.1-edit")]
