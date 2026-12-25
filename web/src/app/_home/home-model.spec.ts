@@ -143,6 +143,12 @@ describe("H6 Recent is the person's own work, makes first", () => {
     expect(items).toHaveLength(1);
   });
 
+  it("shows a job of a kind that the person's own plan does not offer", () => {
+    const jobs = [{ job_id: "mj_song", intent: "music.generate", status: "running", created_at: NOW, updated_at: NOW, assets: [] }];
+    expect(recentItems({ receipts: [], media: [], chats: [], jobs, rows, mediaOutputKinds: MEDIA_KINDS }))
+      .toMatchObject([{ kind: "making", making: "item", jobId: "mj_song" }]);
+  });
+
   it("uses UTC for offset-free creation times while respecting explicit offsets", () => {
     const bare = "2026-11-23T12:00:00";
     const parse = Date.parse;

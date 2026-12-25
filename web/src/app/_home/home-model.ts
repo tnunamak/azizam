@@ -325,7 +325,8 @@ export function recentItems(input: {
   ];
   for (const receipt of unfinished) {
     const row = receiptRow(receipt, input.rows);
-    const kind = inFlightKind(receipt, row, input.mediaOutputKinds);
+    // A job is always work of this person's, also when their own plan does not offer that kind, such as an app's song.
+    const kind = inFlightKind(receipt, row, input.mediaOutputKinds) ?? (receipt.job_id ? "item" : null);
     if (!kind) continue;
     const capability = row?.capability ?? requestCapability(receipt.intent, receipt.path);
     const startedAt = receipt.accepted_at_ms
