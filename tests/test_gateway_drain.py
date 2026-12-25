@@ -87,9 +87,14 @@ class DrainStateTests(unittest.TestCase):
         state.register_job_counter("video", lambda: 2)
         state.register_job_counter("broken", lambda: 1 / 0)
         snap = state.snapshot()
-        self.assertEqual(snap["active"]["async_media_jobs"], {"video": 2, "broken": 0})
-        self.assertEqual(snap["active"]["total"], 2)
+        self.assertEqual(snap["active"]["async_media_jobs"], {"video": 2, "broken": 1})
+        self.assertEqual(snap["active"]["total"], 3)
         self.assertFalse(snap["idle"])
+
+    def test_a_count_that_cannot_be_read_is_not_idle(self) -> None:
+        state = drain.DrainState()
+        state.register_job_counter("broken", lambda: 1 / 0)
+        self.assertFalse(state.snapshot()["idle"])
 
     def test_flag_expires_by_ttl(self) -> None:
         clock = FakeClock()

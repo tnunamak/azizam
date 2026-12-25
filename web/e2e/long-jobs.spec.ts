@@ -60,7 +60,8 @@ test("a long picture finishes elsewhere in the app and opens with a fresh URL", 
     /\/me\/api\/jobs(?:\?.*)?$/,
     (route) => {
       const params = new URL(route.request().url()).searchParams;
-      expect(params.get("watch")).toBe("1");
+      // The list of what did not finish (Home and the Library) asks without watch. Only the shell's polls are counted.
+      if (params.get("watch") !== "1") return fulfilJson(route, { jobs: started ? [job()] : [], next_cursor: null });
       const polledAt = Math.floor(Date.now() / 1000);
       polls.push({ since: params.get("since"), polledAt });
       return fulfilJson(route, {

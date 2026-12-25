@@ -109,7 +109,9 @@ The key is never printed.
   face pictures, the file jobs an engine declares (such as separating a song)
   and workflow runs. A restart makes some of them start again from the beginning
   and ends the others, so all count as in flight. A new kind of job needs a
-  counter too: `tests/test_drain_job_counters.py` fails without one.
+  counter too: `tests/test_drain_job_counters.py` fails without one. A count
+  that cannot be read counts as one job, so the restart waits instead of
+  cutting off work it cannot see.
 - `GET/POST /admin/api/drain` shows and sets the flag. It needs an admin bearer
   key and a loopback socket peer (`X-Forwarded-For` is ignored). The flag lives
   in memory, so a restart clears it, and it expires after `ttl_s` (default
