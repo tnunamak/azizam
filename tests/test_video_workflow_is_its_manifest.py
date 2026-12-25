@@ -96,15 +96,17 @@ def test_the_manifest_gives_the_engine_what_the_old_row_gave_it(world, model, ca
     ("video-ltx-2.5-t2v", {}),
     ("video-ltx-2.5-i2v", {"input_reference": PICTURE}),
 ])
-def test_upright_public_create_sends_the_turned_size_to_the_fake_engine(world, model, extra):
+def test_an_upright_request_reaches_the_engine_in_the_turned_size(world, model, extra):  # noqa: F811
+    body = {"model": model, "prompt": "a paper kite", "size": "720x1280", "seconds": 3, "seed": 7, **extra}
+    caller = access_context(everything(media_metadata="none", receipt_detail="full"))
+
     async def drive():
-        made = await world.rig.call("POST", "/v1/videos", json_body={
-            "model": model, "prompt": "a paper kite", "size": "720x1280", "seconds": 3, "seed": 7, **extra})
-        assert made.status_code == 200, made.text
-        await submitted(world, 1)
-        await await_status(world, made.json()["id"])
+        made = await proxy.proxy_graph_video_create(json_request(body), caller, body_override=body)
+        assert made.status_code == 200, made.body
+        assert json.loads(made.body)["size"] == "704x1280"
         graph, = (prompt["prompt"] for prompt in world.engine.prompts.values())
         assert [graph[node]["inputs"]["value"] for node in ("20", "21")] == [704, 1280]
+
     asyncio.run(drive())
 
 

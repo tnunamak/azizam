@@ -2047,8 +2047,9 @@
         "description": "Make a video with sound from a starting picture and a description.",
         "properties": {
           "height": {
+            "default": 512,
             "description": "Video height in pixels.",
-            "maximum": 704,
+            "maximum": 1280,
             "minimum": 64,
             "type": "integer"
           },
@@ -2078,6 +2079,7 @@
             "type": "integer"
           },
           "width": {
+            "default": 960,
             "description": "Video width in pixels.",
             "maximum": 1280,
             "minimum": 64,
@@ -2306,8 +2308,9 @@
         "description": "Make a video with sound from a description or picture.",
         "properties": {
           "height": {
+            "default": 512,
             "description": "Video height in pixels.",
-            "maximum": 704,
+            "maximum": 1280,
             "minimum": 64,
             "type": "integer"
           },
@@ -2325,6 +2328,7 @@
             "type": "integer"
           },
           "width": {
+            "default": 960,
             "description": "Video width in pixels.",
             "maximum": 1280,
             "minimum": 64,
@@ -42245,6 +42249,7 @@
         "max_seconds": 10,
         "max_size": "1280x704",
         "max_total_seconds": 40,
+        "may_turn": true,
         "min_seconds": 1,
         "segment_seconds": 8
       },
@@ -42737,6 +42742,7 @@
         "max_seconds": 10,
         "max_size": "1280x704",
         "max_total_seconds": 40,
+        "may_turn": true,
         "min_seconds": 1,
         "segment_seconds": 8
       },
