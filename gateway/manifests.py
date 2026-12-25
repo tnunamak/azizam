@@ -719,6 +719,7 @@ def validate_inputs(
     budget = manifest.get("text_budget")
     if budget is not None:
         _check_text_budget(budget, specs, supplied, result)
+    _check_turned_video_size(manifest, specs, supplied, result)
 
     for name, spec in specs.items():
         if spec.get("required") and name not in supplied:
@@ -726,6 +727,32 @@ def validate_inputs(
             result.errors.append(ContractError(("inputs", name), "required_missing", "required input missing"))
 
     return result
+
+
+def _check_turned_video_size(manifest: Mapping[str, Any], specs: Mapping[str, Any],
+                             supplied: Mapping[str, Any], result: InputValidationResult) -> None:
+    section = manifest.get(manifest.get("capability"))
+    if not isinstance(section, Mapping) or not (section.get("size") or {}).get("may_turn"):
+        return
+    from gateway import video_grid
+
+    facts = video_grid.video_facts(manifest)
+    names = [facts.roles.get(role, role) for role in ("width", "height")]
+    if any(name in result.rejected for name in names):
+        return  # the scalar check already explains the refusal
+    if not any(name in supplied for name in names):
+        return  # the workflow's own size is used
+    width, height = (supplied.get(name, specs.get(name, {}).get("default")) for name in names)
+    largest = video_grid.parse_size(facts.size.max)
+    if (all(exact_number(side) is not None and side > 0 for side in (width, height))
+            and video_grid.size_fits(width, height, largest, may_turn=True)):
+        return
+    mw, mh = largest
+    message = f"{_listed(names)} together must fit within {mw}x{mh} or {mh}x{mw}"
+    for name in dict.fromkeys(names):
+        result.accepted.pop(name, None)
+        result.rejected.setdefault(name, message)
+        result.errors.append(ContractError(("inputs", name), "value_invalid", message))
 
 
 def text_budget_errors(budget: Mapping[str, Any], specs: Mapping[str, Any],

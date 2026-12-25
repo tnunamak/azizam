@@ -119,6 +119,11 @@ class VideoLimitsDiscoveryTests(unittest.TestCase):
         self.assertEqual(catalog["video.generate.ltx-2.5-long"]["limits"]["max_total_seconds"], 33)
         self.assertEqual(catalog["video.generate.minimax-h3-long"]["limits"]["segment_seconds"], 10)
         self.assertEqual(catalog["video.generate.ltx-2.5-t2v"]["limits"]["chain_workflow"], "video-ltx-2.5-long")
+        for name in ("ltx-2.5-t2v", "ltx-2.5-i2v"):
+            limits = catalog[f"video.generate.{name}"]["limits"]
+            self.assertEqual(limits["max_size"], "1280x704")
+            self.assertIs(limits["may_turn"], True)
+        self.assertNotIn("may_turn", catalog["video.generate.ltx-2.5-long"]["limits"])
         self.assertTrue(all("limits" not in w for w in catalog.values() if not w["intent"].startswith("video.")))
 
 

@@ -233,9 +233,21 @@ def test_the_maker_gets_full_metadata_with_the_files_headers_and_the_library_is_
     told = []
     answer = shape.render_bytes(done, jobs, None, caller_person_id="p1", on_delivered=lambda *a: told.append(a))
     assert (answer.status_code, answer.body, answer.media_type) == (200, b"mp4-bytes", "video/mp4")
-    assert answer.headers["content-disposition"] == 'inline; filename="clip.mp4"'
+    assert answer.headers["content-disposition"] == 'inline; filename="video_mj_a.mp4"'
     (wire, asset, filename, media_type, facts), = told
     assert (wire, asset, filename, media_type, facts.maker_person_id) == ("video_mj_a", "asset-1", "clip.mp4", "video/mp4", "p1")
+
+
+def test_two_finished_jobs_with_the_same_stored_name_get_different_download_names(shape, served):
+    core, jobs = served
+    told = []
+    names = []
+    for job_id in ("mj_a", "mj_b"):
+        done = finished(core, jobs, job_id=job_id)
+        answer = shape.render_bytes(done, jobs, None, caller_person_id="p1", on_delivered=lambda *a: told.append(a))
+        names.append(answer.headers["content-disposition"])
+    assert names == ['inline; filename="video_mj_a.mp4"', 'inline; filename="video_mj_b.mp4"']
+    assert [filename for _wire, _asset, filename, _media_type, _facts in told] == ["clip.mp4", "clip.mp4"]
 
 
 @pytest.mark.parametrize(("facts", "person", "never_keep"), [

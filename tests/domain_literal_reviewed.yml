@@ -50,6 +50,11 @@ sites:
     count: 4
     category: wire_enum
     reason: Names the image discriminator defined by the Anthropic Messages API in messages[].content[].type, read in a user message, in a tool_result's content list and in a document's content source.
+  - file: gateway/protocols/claude_code_runner.py
+    literal: image
+    count: 3
+    category: wire_enum
+    reason: Names the image discriminator defined by the Anthropic Messages API in messages[].content[].type, for a picture of an earlier tool result that a rebuilt session gets again.
   - file: gateway/protocols/mcp_park.py
     literal: image
     count: 1

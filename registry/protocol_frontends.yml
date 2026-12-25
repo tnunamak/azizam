@@ -796,6 +796,7 @@ records:
           - "thinking.type"
           - "thinking.budget_tokens"
           - "output_config.effort"
+          - "output_config.format"
           - "metadata.user_id"
       - methods: [POST]
         translator: anthropic
@@ -817,6 +818,7 @@ records:
           - "thinking.type"
           - "thinking.budget_tokens"
           - "output_config.effort"
+          - "output_config.format"
       - methods: [GET]
         canonical: /anthropic/v1/models
         translator: anthropic

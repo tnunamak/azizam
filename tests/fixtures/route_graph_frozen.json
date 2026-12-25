@@ -3682,7 +3682,7 @@
    "PUT": "/{path:path} unmatched_route"
   }
  },
- "openapi_sha256": "28c17904743182a96a584238e5d064800edd1e8c35648a172bf990b688043cad",
+ "openapi_sha256": "6ff735a359c5343aaf2c3f6d83c42e9c381660f96f7943bdf4009b6cae0e4653",
  "policy": {
   "aliases": [
    {

@@ -92,6 +92,24 @@ def test_the_manifest_gives_the_engine_what_the_old_row_gave_it(world, model, ca
     asyncio.run(drive())
 
 
+@pytest.mark.parametrize("model,extra", [
+    ("video-ltx-2.5-t2v", {}),
+    ("video-ltx-2.5-i2v", {"input_reference": PICTURE}),
+])
+def test_an_upright_request_reaches_the_engine_in_the_turned_size(world, model, extra):  # noqa: F811
+    body = {"model": model, "prompt": "a paper kite", "size": "720x1280", "seconds": 3, "seed": 7, **extra}
+    caller = access_context(everything(media_metadata="none", receipt_detail="full"))
+
+    async def drive():
+        made = await proxy.proxy_graph_video_create(json_request(body), caller, body_override=body)
+        assert made.status_code == 200, made.body
+        assert json.loads(made.body)["size"] == "704x1280"
+        graph, = (prompt["prompt"] for prompt in world.engine.prompts.values())
+        assert [graph[node]["inputs"]["value"] for node in ("20", "21")] == [704, 1280]
+
+    asyncio.run(drive())
+
+
 # ------------------------------------------------------------------------------------------- a new family, as data only
 
 
@@ -108,6 +126,10 @@ def _family(chain=None) -> list[dict]:
         if role == "long":
             contract["video"]["chain"] = chain or {**contract["video"]["chain"], "segment_seconds": 5}
         else:
+            # The unrelated synthetic family retains its pre-turn input constraints.
+            contract["inputs"]["height"]["maximum"] = 704
+            for side in ("width", "height"):
+                contract["inputs"][side].pop("default", None)
             contract["video"]["length"] = {"min_seconds": 1, "max_seconds": 6}
             contract["video"]["variants"] = {"long": "video.generate.paper-kite-long"}
         if role == "text":

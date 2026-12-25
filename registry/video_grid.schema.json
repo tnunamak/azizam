@@ -94,7 +94,8 @@
               "required": [
                 "default",
                 "max",
-                "multiple"
+                "multiple",
+                "may_turn"
               ],
               "additionalProperties": false,
               "properties": {
@@ -119,6 +120,14 @@
                   "properties": {
                     "default": {
                       "type": "integer"
+                    }
+                  }
+                },
+                "may_turn": {
+                  "$ref": "#/$defs/factRule",
+                  "properties": {
+                    "default": {
+                      "type": "boolean"
                     }
                   }
                 }
@@ -225,7 +234,8 @@
         "default": {
           "type": [
             "string",
-            "number"
+            "number",
+            "boolean"
           ]
         }
       }

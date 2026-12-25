@@ -6,6 +6,8 @@ needs a sign-in or the network.
 from __future__ import annotations
 
 import asyncio
+import base64
+import hashlib
 import json
 import logging
 import os
@@ -475,6 +477,189 @@ def test_a_later_turn_resumes_a_copy_of_the_session_and_reads_the_cache(env, mon
 def test_the_conversation_key_takes_any_tool_text():
     """A tool's description is not checked for broken characters: they must not fail the request."""
     assert claude_code_runner._conversation_key([[{"description": "\ud800"}]], [("user", "hi")])
+
+
+def _tiny_replay_png(red: int) -> str:
+    import struct
+    import zlib
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    png = (bytes.fromhex("89504e470d0a1a0a") + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0))
+           + chunk(b"IDAT", zlib.compress(bytes([0, red, 0, 0]))) + chunk(b"IEND", b""))
+    return base64.b64encode(png).decode("ascii")
+
+
+@pytest.mark.parametrize("surface", ["chat", "responses"])
+@pytest.mark.parametrize("resumed", [False, True])
+def test_rebuilt_picture_results_keep_order_and_original_turn_keys(surface, resumed):
+    first, second = _tiny_replay_png(12), _tiny_replay_png(34)
+    def url(data):
+        return "data:image/png;base64," + data
+
+    if surface == "chat":
+        parts = [{"type": "text", "text": "before"},
+                 {"type": "image_url", "image_url": {"url": url(first)}},
+                 {"type": "text", "text": "between"},
+                 {"type": "image_url", "image_url": {"url": url(second)}},
+                 {"type": "text", "text": "after"}]
+        payload = claude_code_runner._chat_payload({"messages": [{"role": "user", "content": "look"},
+            {"role": "tool", "tool_call_id": "call1", "content": parts}]})
+    else:
+        parts = [{"type": "input_text", "text": "before"},
+                 {"type": "input_image", "image_url": url(first)},
+                 {"type": "input_text", "text": "between"},
+                 {"type": "input_image", "image_url": url(second)},
+                 {"type": "input_text", "text": "after"}]
+        payload = claude_code_runner._responses_payload({"input": [{"role": "user", "content": "look"},
+            {"type": "function_call_output", "call_id": "call1", "output": parts}]})
+    turns = payload["turns"]
+    assert turns[-1] == ("result", json.dumps(["call1", parts], sort_keys=True))
+    original = list(turns)
+    scope = ["fixture"]
+    # The historical key is the chained hash of the original turn text, never the presentation.
+    def old_digest(*parts):
+        return hashlib.sha256(json.dumps(parts, separators=(",", ":"), ensure_ascii=False).encode("utf-8", "surrogatepass")).hexdigest()
+    key = old_digest(scope)
+    for role, text in turns:
+        key = old_digest(key, role, text.strip())
+    blocks = claude_code_runner._transcript_blocks(turns, resumed=resumed)
+    pictures = [i for i, block in enumerate(blocks) if block["type"] == "image"]
+    assert len(pictures) == 2
+    a, b = pictures
+    assert blocks[a] == {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": first}}
+    assert blocks[b]["source"]["data"] == second
+    assert "before" in blocks[a - 1]["text"] and "[picture 1]" in blocks[a - 1]["text"]
+    assert "between" in blocks[b - 1]["text"] and "[picture 2]" in blocks[b - 1]["text"]
+    assert "after" in blocks[b + 1]["text"]
+    assert first not in "".join(p["text"] for p in blocks if p["type"] == "text")
+    assert second not in "".join(p["text"] for p in blocks if p["type"] == "text")
+    assert turns == original
+    assert claude_code_runner._conversation_key(scope, turns) == key
+
+
+@pytest.mark.parametrize("resumed", [False, True])
+def test_rebuilt_plain_results_keep_legacy_blocks_and_bad_data_is_only_a_mark(resumed):
+    plain = [{"type": "text", "text": "ordinary"},
+             {"type": "image_url", "image_url": {"url": "https://example.test/picture.png"}}]
+    turns = [("user", "look"), ("result", json.dumps(["call1", plain], sort_keys=True))]
+    header = ("The conversation went on" if resumed else "The conversation so far") + ", oldest turn first. Go on from the last result."
+    texts = [header, *[f"[{role}]\n{text}" for role, text in turns]]
+    assert claude_code_runner._transcript_blocks(turns, resumed=resumed) == [
+        {"type": "text", "text": text} for text in (["\n\n".join(texts)] if resumed else texts)]
+    bad = [{"type": "image_url", "image_url": {"url": "data:image/png;base64,!!!"}},
+           {"type": "input_image", "image_url": "data:image/png;base64,abc"}]
+    blocks = claude_code_runner._transcript_blocks([("result", json.dumps(["call2", bad]))], resumed=resumed)
+    text = "".join(p["text"] for p in blocks)
+    assert "[picture 1 unavailable]" in text and "[picture 2 unavailable]" in text
+    assert "base64," not in text
+
+
+def _picture(kind: str, size=(40, 30)) -> bytes:
+    import io
+    import random
+
+    from PIL import Image
+
+    noise = random.Random(5)
+    out = io.BytesIO()
+    picture = Image.frombytes("RGB", size, noise.randbytes(size[0] * size[1] * 3))
+    picture.save(out, kind, **({"save_all": True, "append_images": [picture]} if kind == "MPO" else {}))
+    return out.getvalue()
+
+
+def test_a_picture_the_model_service_would_refuse_is_only_a_mark(monkeypatch):
+    good = _tiny_replay_png(12)
+    def blocks(url):
+        parts = [{"type": "image_url", "image_url": {"url": url}}]
+        return claude_code_runner._transcript_blocks([("result", json.dumps(["call", parts]))], resumed=True)
+    assert [b["type"] for b in blocks("data:image/PNG;base64," + good)] == ["text", "image", "text"]
+    assert blocks("data:image/PNG;base64," + good)[1]["source"]["media_type"] == "image/png"
+    def b64(data):
+        return base64.b64encode(data).decode("ascii")
+    # The type is what the bytes are, not what the label says.
+    for kind, media in (("PNG", "image/png"), ("JPEG", "image/jpeg"), ("GIF", "image/gif"), ("WEBP", "image/webp"),
+                        ("MPO", "image/jpeg")):
+        for label in ("image/png", "image/svg+xml"):
+            assert blocks(f"data:{label};base64," + b64(_picture(kind)))[1]["source"]["media_type"] == media
+    refused = [b"<html>502 Bad Gateway</html>", base64.b64decode("AAAA"), _picture("PNG")[:12], _picture("BMP"),
+               _picture("PNG", (8001, 1)), *(whole[:len(whole) // 2] for whole in map(_picture, ("PNG", "JPEG", "WEBP")))]
+    for data in refused:
+        (text,) = blocks("data:image/png;base64," + b64(data))
+        assert "[picture 1 unavailable]" in text["text"]
+    assert blocks("data:image/png;base64," + b64(_picture("PNG", (8000, 1))))[1]["type"] == "image"
+    with monkeypatch.context() as patch:
+        patch.setattr(claude_code_runner, "_MAX_REPLAY_IMAGE_PIXELS", 40 * 30 - 1)
+        assert [b["type"] for b in blocks("data:image/png;base64," + b64(_picture("PNG")))] == ["text"]
+    monkeypatch.setattr(claude_code_runner, "_MAX_ONE_REPLAY_IMAGE_BYTES", len(good) - 1)
+    assert [b["type"] for b in blocks("data:image/png;base64," + good)] == ["text"]
+
+
+def _rebuilt_chat(env, *pictures):
+    parts = [{"type": "image_url", "image_url": {"url": "data:image/png;base64," + data}} for data in pictures]
+    return run(dispatch(env, {"model": MODEL, "messages": [{"role": "user", "content": "look"},
+        {"role": "assistant", "content": None, "tool_calls": [{"id": "call1", "type": "function",
+                                                               "function": {"name": "shot", "arguments": "{}"}}]},
+        {"role": "tool", "tool_call_id": "call1", "content": parts}]}))
+
+
+def _sent(entry):
+    return entry["stdin"][0]["message"]["content"]
+
+
+def test_a_chat_whose_pictures_are_refused_goes_on_once_without_them(env):
+    connect(env)
+    env.scenario(refuse_pictures=True)
+    response = _rebuilt_chat(env, _tiny_replay_png(1), _tiny_replay_png(2))
+    assert response.status_code == 200 and body_of(response)["choices"][0]["message"]["content"]
+    first, second = runs(env)
+    assert [b["type"] for b in _sent(first)].count("image") == 2
+    assert {b["type"] for b in _sent(second)} == {"text"}
+    text = "".join(b["text"] for b in _sent(second))
+    assert "[picture 1 not replayed]" in text and "[picture 2 not replayed]" in text and "base64," not in text
+
+
+def test_a_refused_chat_without_pictures_is_not_tried_again(env):
+    connect(env)
+    env.scenario(refuse_pictures=True, refuse_all=True)
+    assert _rebuilt_chat(env, "!!!").status_code >= 400
+    assert len(runs(env)) == 1
+    # With pictures: one more try, and its refusal is the answer.
+    assert _rebuilt_chat(env, _tiny_replay_png(1)).status_code >= 400
+    assert len(runs(env)) == 3
+
+
+def test_replayed_pictures_are_bounded_by_count_and_encoded_bytes(monkeypatch):
+    data = [_tiny_replay_png(i) for i in range(10)]
+    parts = [{"type": "image_url", "image_url": {"url": "data:image/png;base64," + image}} for image in data]
+    turns = [("result", json.dumps(["call", parts], sort_keys=True))]
+    blocks = claude_code_runner._transcript_blocks(turns, resumed=True)
+    assert len(blocks) <= 17
+    assert [p["source"]["data"] for p in blocks if p["type"] == "image"] == data[-8:]
+    assert "[picture 1 not replayed]" in blocks[0]["text"]
+    monkeypatch.setattr(claude_code_runner, "_MAX_REPLAY_IMAGE_BYTES", len(data[-1]))
+    blocks = claude_code_runner._transcript_blocks(turns, resumed=True)
+    assert [p["source"]["data"] for p in blocks if p["type"] == "image"] == data[-1:]
+
+
+def test_pictures_are_read_away_from_the_event_loop_and_only_a_few_broken_ones(env, monkeypatch):
+    import threading
+
+    connect(env)
+    readers = []
+
+    def cut_off(_block):
+        readers.append(threading.current_thread())
+        return False
+
+    monkeypatch.setattr(claude_code_runner, "_is_whole_picture", cut_off)
+    assert _rebuilt_chat(env, *map(_tiny_replay_png, range(20))).status_code == 200
+    # run() keeps the event loop on this thread: a slow picture must not hold up the other requests.
+    assert readers and threading.current_thread() not in readers
+    assert len(readers) == claude_code_runner._MAX_PICTURES_READ
+    text = "".join(b["text"] for b in _sent(runs(env)[0]))
+    assert "[picture 20 unavailable]" in text and "[picture 1 not replayed]" in text
 
 
 def test_turns_another_model_answered_are_added_to_the_session_as_a_transcript(env):

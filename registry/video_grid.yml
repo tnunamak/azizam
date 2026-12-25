@@ -23,6 +23,7 @@ workflow_fact_source:
       default: {key: default_size, default: 1280x720}
       max: {key: max_size, default: 1280x720}
       multiple: {key: size_multiple, default: 32}
+      may_turn: {key: may_turn, default: false}
     length:
       min_seconds: {key: min_seconds, default: 1}
       max_seconds: {key: max_seconds, default: 8}
