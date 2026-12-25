@@ -49,11 +49,15 @@ from typing import Any, Iterable, Mapping
 
 from gateway import frontend_loss
 from gateway.reasoning_efforts import EFFORTS, client_effort, effort_for_budget
+from gateway.transforms import LeadingThinkSplitter
 
 ANTHROPIC_DEFAULT_STOP_REASON = "end_turn"
 _TOOL_USE_STOP_REASON = "tool_use"
 _MAX_TOKENS_STOP_REASON = "max_tokens"
 _STOP_SEQUENCE_STOP_REASON = "stop_sequence"
+_UNFINISHED_REASONING = (
+    "The model stopped before it finished its private reasoning, so there is no answer. Try again."
+)
 
 _UNSUPPORTED_BLOCK_TYPES = frozenset({"document"})
 # Prior-turn reasoning that clients echo back. Local models cannot use a
@@ -386,9 +390,14 @@ def canonical_response_to_messages(
         content_blocks.append(
             {"type": "thinking", "thinking": reasoning, "signature": ""}
         )
-    text = _visible_text_from_local_reasoning(message.get("content"))
+    splitter = LeadingThinkSplitter()
+    content = message.get("content")
+    text = splitter.feed(content) + splitter.finish() if isinstance(content, str) else None
+    if splitter.opened:
+        text = text.strip()
     if (
-        (text is None or text == "")
+        not text
+        and not splitter.opened
         and not thinking
         and isinstance(reasoning, str)
         and finish_reason in (None, "stop")
@@ -397,6 +406,18 @@ def canonical_response_to_messages(
         # it only when the model finished on its own; a length stop means the
         # reasoning was cut off and is not an answer.
         text = _visible_text_from_local_reasoning(reasoning)
+    if splitter.unclosed:
+        # The answer is reasoning that never closed. It is shown only as
+        # thinking. A cut-off reply says so in stop_reason; a reply the model
+        # ended itself must not look like an empty success.
+        if thinking and splitter.reasoning.strip():
+            content_blocks.append(
+                {"type": "thinking", "thinking": splitter.reasoning, "signature": ""}
+            )
+        elif finish_reason in (None, "stop") and not message.get("tool_calls"):
+            raise AnthropicTranslationError(
+                _UNFINISHED_REASONING, error_type="api_error", http_status=502
+            )
     if isinstance(text, str) and text:
         content_blocks.append({"type": "text", "text": text})
 
@@ -472,8 +493,7 @@ class MessagesStreamTranslator:
         self.model = request_model or ""
         self.thinking = thinking
         self.finished = False
-        self.suppressing_local_reasoning = False
-        self.local_reasoning_prefix_buffer = ""
+        self._splitter = LeadingThinkSplitter()
         self._next_index = 0
         self._open_kind: str | None = None
         # Anthropic tool blocks must be contiguous (start, deltas, stop). The
@@ -640,8 +660,9 @@ class MessagesStreamTranslator:
             else:
                 frames.extend(self._thinking_frames(reasoning))
 
-        text = self._visible_text_delta(delta.get("content"))
-        if isinstance(text, str) and text:
+        content = delta.get("content")
+        text = self._splitter.feed(content) if isinstance(content, str) else ""
+        if text:
             if holding:
                 self._held.append(("text", text))
             else:
@@ -717,8 +738,27 @@ class MessagesStreamTranslator:
             self.response_id = _messages_response_id(None)
             frames.append(self._message_start())
 
+        held = self._splitter.finish()
+        if held:
+            if self._open_kind == "tool_use":
+                self._held.append(("text", held))
+            else:
+                frames.extend(self._text_frames(held))
+        if self._splitter.unclosed:
+            # Same rule as the non-streaming path.
+            if self.thinking and self._splitter.reasoning.strip():
+                if self._open_kind == "tool_use":
+                    self._held.append(("thinking", self._splitter.reasoning))
+                else:
+                    frames.extend(self._thinking_frames(self._splitter.reasoning))
+            elif self._finish_reason in (None, "stop") and not self._emitted_tool:
+                error = {"type": "api_error", "message": _UNFINISHED_REASONING}
+                frames.append(_anthropic_sse_frame("error", {"type": "error", "error": error}))
+                return frames
+
         if (
             self._reasoning_buffer
+            and not self._splitter.opened
             and not self._emitted_text
             and not self._emitted_tool
             and self._finish_reason in (None, "stop")
@@ -757,43 +797,6 @@ class MessagesStreamTranslator:
         frames.append(_anthropic_sse_frame("message_stop", {"type": "message_stop"}))
         return frames
 
-    def _visible_text_delta(self, text: Any) -> str | None:
-        if not isinstance(text, str):
-            return None
-
-        visible_parts: list[str] = []
-        remaining = f"{self.local_reasoning_prefix_buffer}{text}"
-        self.local_reasoning_prefix_buffer = ""
-        while remaining:
-            lower = remaining.lower()
-            if self.suppressing_local_reasoning:
-                close = lower.find("</think>")
-                if close < 0:
-                    return "".join(visible_parts)
-                remaining = remaining[close + len("</think>") :]
-                self.suppressing_local_reasoning = False
-                continue
-
-            open_tag = lower.find("<think")
-            if open_tag < 0:
-                partial = _think_open_prefix_suffix_length(lower)
-                if partial:
-                    visible_parts.append(remaining[:-partial])
-                    self.local_reasoning_prefix_buffer = remaining[-partial:]
-                    break
-                visible_parts.append(remaining)
-                break
-
-            visible_parts.append(remaining[:open_tag])
-            tag_end = lower.find(">", open_tag)
-            if tag_end < 0:
-                self.suppressing_local_reasoning = True
-                break
-            remaining = remaining[tag_end + 1 :]
-            self.suppressing_local_reasoning = True
-
-        return "".join(visible_parts)
-
 
 def _coerce_openai_stream_chunk(raw_event: Any) -> dict[str, Any] | None:
     if isinstance(raw_event, dict):
@@ -828,20 +831,11 @@ def _anthropic_sse_frame(event: str, payload: dict[str, Any]) -> str:
     return f"event: {event}\ndata: {json.dumps(payload, separators=(',', ':'))}\n\n"
 
 
-def _think_open_prefix_suffix_length(text: str) -> int:
-    marker = "<think"
-    max_length = min(len(marker) - 1, len(text))
-    for length in range(max_length, 0, -1):
-        if marker.startswith(text[-length:]):
-            return length
-    return 0
-
-
 def _visible_text_from_local_reasoning(text: Any) -> str | None:
     if not isinstance(text, str):
         return None
     lower = text.lower()
-    has_think_marker = "<think" in lower or "</think>" in lower
+    has_think_marker = lower.lstrip().startswith("<think>") or "</think>" in lower
     close = lower.rfind("</think>")
     if close >= 0:
         visible = text[close + len("</think>") :].strip()

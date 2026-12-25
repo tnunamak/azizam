@@ -17,18 +17,19 @@ Saved conversations remain until explicit deletion or a privacy erasure request.
 from __future__ import annotations
 
 import json
+import responses_translator
 from gateway.compat import get_env
 from gateway.sqlite_startup import connect, store_startup
 import sqlite3
 import time
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Iterable, Optional
+from typing import Any, Callable, Iterable, Optional
 
 _default_db = Path(__file__).parent / "data" / "responses.db"
 DB_PATH = Path(get_env("AZIZAM_RESPONSES_DB", _default_db))
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS responses (
@@ -45,6 +46,18 @@ CREATE TABLE IF NOT EXISTS responses (
 );
 CREATE INDEX IF NOT EXISTS responses_created_at ON responses(created_at);
 CREATE INDEX IF NOT EXISTS responses_previous ON responses(previous_response_id);
+
+-- Which saved responses hold an item id, so an item_reference is an index lookup.
+CREATE TABLE IF NOT EXISTS response_items (
+  item_id TEXT NOT NULL,
+  response_id TEXT NOT NULL,
+  PRIMARY KEY (item_id, response_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS response_items_response ON response_items(response_id);
+CREATE TRIGGER IF NOT EXISTS responses_drop_items AFTER DELETE ON responses
+BEGIN
+  DELETE FROM response_items WHERE response_id = OLD.id;
+END;
 
 CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL);
 """
@@ -66,6 +79,12 @@ def _exec_schema(conn: sqlite3.Connection) -> None:
     # Older rows have no trustworthy identity. Leave their scope unset; the
     # runtime hides them instead of guessing ownership from display names.
     row = conn.execute("SELECT version FROM schema_version LIMIT 1").fetchone()
+    if row is not None and row[0] < 3:
+        # Index the items of conversations saved before the index existed.
+        for response_id, request_json, response_json in conn.execute(
+            "SELECT id, request_json, response_json FROM responses"
+        ):
+            _index_items(conn, response_id, _safe_loads(request_json), _safe_loads(response_json))
     if row is None:
         conn.execute("INSERT INTO schema_version(version) VALUES (?)", (SCHEMA_VERSION,))
     else:
@@ -84,6 +103,15 @@ def init_db(path: Path = DB_PATH) -> None:
             _exec_schema(conn)
         finally:
             conn.close()
+
+
+def _index_items(conn: sqlite3.Connection, response_id: str, request_json: Any, response_json: Any) -> None:
+    items = responses_translator.stored_items(request_json, response_json, response_id=response_id)
+    conn.execute("DELETE FROM response_items WHERE response_id=?", (response_id,))
+    conn.executemany(
+        "INSERT OR IGNORE INTO response_items (item_id, response_id) VALUES (?, ?)",
+        [(item["id"], response_id) for item in items],
+    )
 
 
 @contextmanager
@@ -133,6 +161,7 @@ def save(
                 owner_key_hash,
             ),
         )
+        _index_items(conn, response_id, request_json, response_json)
         conn.commit()
 
 
@@ -159,6 +188,33 @@ def get(response_id: str, path: Path = DB_PATH) -> Optional[dict]:
             "app_id": row[8],
             "owner_key_hash": row[9],
         }
+
+
+def find_item(item_id: str, visible: Callable[[dict], bool], path: Path = DB_PATH) -> Optional[dict]:
+    """The newest saved item with *item_id* in a response that *visible* allows.
+
+    Only the responses the index names for this id are read.
+    """
+    with _conn(path) as conn:
+        rows = conn.execute(
+            # CROSS JOIN makes SQLite start from the index, not from the responses.
+            "SELECT r.id, r.person_id, r.app_id, r.owner_key_hash FROM response_items i "
+            "CROSS JOIN responses r ON r.id = i.response_id WHERE i.item_id = ? "
+            "ORDER BY r.created_at DESC, r.rowid DESC",
+            (item_id,),
+        ).fetchall()
+    for response_id, person_id, app_id, owner_key_hash in rows:
+        if not visible({"person_id": person_id, "app_id": app_id, "owner_key_hash": owner_key_hash}):
+            continue
+        row = get(response_id, path=path)
+        if row is None:
+            continue
+        for item in reversed(responses_translator.stored_items(
+            row["request_json"], row["response_json"], response_id=response_id
+        )):
+            if item["id"] == item_id:
+                return item
+    return None
 
 
 def delete(response_id: str, path: Path = DB_PATH) -> bool:

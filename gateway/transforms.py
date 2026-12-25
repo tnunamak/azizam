@@ -945,12 +945,83 @@ class FinalChatReasoningEffortTransform(ReasoningEffortTransform):
 # ---------------------------------------------------------------------------
 
 
-def split_reasoning_visible_text(text: Any) -> tuple[Optional[str], Optional[str]]:
-    """Split ``<think>...</think>`` tags out of *text*.
+_LEAKED_OPEN = "<think>"
+_LEAKED_CLOSE = "</think>"
 
-    Ported verbatim from proxy.py:18869 (_split_reasoning_visible_text).
-    Exposed here so the SSE-chunk normalizer in proxy.py can import it and
-    stay in sync with the transform's logic.
+
+class LeadingThinkSplitter:
+    """Separate reasoning a model leaked at the very start of its answer.
+
+    Only an exact ``<think>`` tag that is the first thing in the answer (after
+    white space) opens reasoning, and only the first ``</think>`` after it
+    closes it. Everything else is answer text and comes back unchanged,
+    ``<thinking>`` and later tags too. The text may arrive in pieces cut
+    anywhere; a whole answer is one piece.
+    """
+
+    def __init__(self) -> None:
+        self.opened = False
+        self._state = "start"  # start, reasoning, answer
+        self._held = ""
+        self._reasoning: list[str] = []
+
+    @property
+    def unclosed(self) -> bool:
+        return self._state == "reasoning"
+
+    @property
+    def reasoning(self) -> str:
+        return "".join(self._reasoning) + (self._held if self.unclosed else "")
+
+    def feed(self, text: str) -> str:
+        """Return the answer text that *text* completes."""
+        if self._state == "answer":
+            return text
+        self._held += text
+        if self._state == "start":
+            head = self._held.lstrip()
+            tag = head[: len(_LEAKED_OPEN)].translate(_ASCII_LOWER)
+            if len(tag) < len(_LEAKED_OPEN) and _LEAKED_OPEN.startswith(tag):
+                return ""  # the answer may still turn out to start with the tag
+            if tag != _LEAKED_OPEN:
+                return self.finish()
+            self.opened, self._state = True, "reasoning"
+            self._held = head[len(_LEAKED_OPEN) :]
+        close = self._held.translate(_ASCII_LOWER).find(_LEAKED_CLOSE)
+        if close < 0:
+            cut = max(0, len(self._held) - len(_LEAKED_CLOSE) + 1)  # keep a cut close tag
+            self._reasoning.append(self._held[:cut])
+            self._held = self._held[cut:]
+            return ""
+        self._reasoning.append(self._held[:close])
+        after = self._held[close + len(_LEAKED_CLOSE) :]
+        self._held, self._state = "", "answer"
+        return after
+
+    def finish(self) -> str:
+        """Return text still held because it could have begun the tag."""
+        if self._state != "start":
+            return ""
+        text, self._held, self._state = self._held, "", "answer"
+        return text
+
+
+def _split_leading_think(content: str) -> tuple[Optional[str], Optional[str]]:
+    """(reasoning, answer) when *content* starts with a closed think block that
+    an answer follows; ``(None, None)`` when the content must stay as it is."""
+    splitter = LeadingThinkSplitter()
+    visible = (splitter.feed(content) + splitter.finish()).lstrip()
+    if not splitter.opened or splitter.unclosed or not visible:
+        return None, None
+    return splitter.reasoning.strip() or None, visible
+
+
+def split_reasoning_visible_text(text: Any) -> tuple[Optional[str], Optional[str]]:
+    """Split a ``reasoning_content`` field that also carries the answer.
+
+    Only for reasoning fields. There a ``</think>`` needs no opening tag, as
+    some chat templates put the opener in the prompt. Answer text goes through
+    :class:`LeadingThinkSplitter`, which never cuts at a lone close tag.
 
     Returns (reasoning, visible):
       - If no ``</think>`` found: (None, text)  — text is the full visible content.
@@ -970,14 +1041,15 @@ def split_reasoning_visible_text(text: Any) -> tuple[Optional[str], Optional[str
     return None, text
 
 
-def normalize_chat_completion_payload(payload: dict[str, Any]) -> bool:
+def normalize_chat_completion_payload(payload: dict[str, Any], answered: Optional[set[Any]] = None) -> bool:
     """Normalize visible content in a chat-completion response payload.
 
     Ported verbatim from proxy.py:18884 (_normalize_chat_completion_visible_content).
     Mutates *payload* in-place; returns True iff any field was changed.
 
     Two cases handled for both ``message`` and ``delta`` in each choice:
-      1. ``</think>`` leaked into content → strip tags, promote reasoning.
+      1. content starts with a closed ``<think>`` block → strip it, promote
+         reasoning. Tags anywhere else are answer text and stay.
       2. ``reasoning_content`` contains ``<think>…</think>`` plus visible text
          → split the fields while preserving the visible text.
 
@@ -985,6 +1057,9 @@ def normalize_chat_completion_payload(payload: dict[str, Any]) -> bool:
     already a valid thinking-only response.  Do not copy private reasoning
     into visible content: doing so leaks chain-of-thought to clients and makes
     streaming reasoning appear as repeated assistant output.
+
+    A stream caller passes the same *answered* set for every chunk: once answer
+    text has started, no later delta is at the start of the answer.
 
     This is a detect-and-normalize (Revision D) — it inspects the payload and
     acts when the canonical shape is absent, regardless of any capability flag.
@@ -1000,14 +1075,15 @@ def normalize_chat_completion_payload(payload: dict[str, Any]) -> bool:
         if isinstance(message, dict):
             content = message.get("content")
             reasoning = message.get("reasoning_content")
-            if isinstance(content, str) and _THINK_CLOSE_TAG in content.lower():
+            split_reasoning, visible = (
+                _split_leading_think(content) if isinstance(content, str) else (None, None)
+            )
+            if visible is not None:
                 # Case 1: think tags leaked into content — strip them out.
-                split_reasoning, visible = split_reasoning_visible_text(content)
-                if visible is not None:
-                    message["content"] = visible
-                    if not isinstance(reasoning, str) and split_reasoning:
-                        message["reasoning_content"] = split_reasoning
-                    changed = True
+                message["content"] = visible.rstrip()
+                if not isinstance(reasoning, str) and split_reasoning:
+                    message["reasoning_content"] = split_reasoning
+                changed = True
             elif isinstance(reasoning, str) and reasoning and not content:
                 # Case 2: some backends put both reasoning and visible text in
                 # reasoning_content. Recover only that explicitly marked
@@ -1020,13 +1096,14 @@ def normalize_chat_completion_payload(payload: dict[str, Any]) -> bool:
         delta = choice.get("delta")
         if isinstance(delta, dict):
             content = delta.get("content")
-            reasoning = delta.get("reasoning_content")
-            if isinstance(content, str) and _THINK_CLOSE_TAG in content.lower():
-                # Case 1: think tags leaked into delta content — strip them.
-                _, visible = split_reasoning_visible_text(content)
+            if isinstance(content, str) and content.strip() and not answered:
+                # Case 1: a whole leaked block in the first piece of the answer.
+                _, visible = _split_leading_think(content)
                 if visible is not None:
                     delta["content"] = visible
                     changed = True
+                if answered is not None:
+                    answered.add(choice.get("index", 0))
             # A reasoning-only delta is valid. Never mirror it into visible
             # content; clients may render the two fields separately.
     return changed

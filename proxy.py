@@ -35334,6 +35334,16 @@ async def create_response(request: Request):
 
         # Translate
         try:
+            # From here on the referenced items themselves are translated and saved.
+            if isinstance(req_body.get("input"), list):
+                req_body["input"] = await asyncio.to_thread(
+                    responses_translator.resolve_item_references,
+                    req_body["input"],
+                    lambda item_id: responses_store.find_item(
+                        item_id, lambda row: _responses_row_visible(row, auth_context),
+                        path=responses_store.DB_PATH,
+                    ),
+                )
             prior_messages = await _build_prior_messages(
                 req_body.get("previous_response_id"), auth_context
             )
@@ -35342,7 +35352,7 @@ async def create_response(request: Request):
                 req_body, prior_messages=prior_messages, tool_mapping=tool_mapping
             )
         except responses_translator.ResponsesTranslationError as e:
-            return _responses_error(e.message, code=e.code, param=e.param)
+            return _responses_error(e.message, code=e.code, param=e.param, status=e.status)
         except _PreviousResponseNotFound:
             return _responses_error(
                 f"Previous response with id '{req_body.get('previous_response_id')}' not found.",
@@ -38319,6 +38329,7 @@ class _ChatCompletionSseRepair:
         self._pending = b""
         self._repair = repair
         self._request_fields = request_fields
+        self._answered: set[Any] = set()  # choices whose answer text has started
 
     def feed(self, chunk: bytes) -> bytes:
         data = self._pending + chunk
@@ -38330,19 +38341,21 @@ class _ChatCompletionSseRepair:
             return b""
         # An error event inside the stream carries the engine's own words; it goes out without them (decision D44).
         whole = client_errors.rewrite_stream_errors(data[:end], request_fields=self._request_fields)
-        return _normalize_chat_completion_sse_chunk(whole) if self._repair else whole
+        return _normalize_chat_completion_sse_chunk(whole, self._answered) if self._repair else whole
 
     def flush(self) -> bytes:
         rest, self._pending = self._pending, b""
         return client_errors.rewrite_stream_errors(rest, request_fields=self._request_fields)
 
 
-def _normalize_chat_completion_sse_chunk(chunk: bytes) -> bytes:
+def _normalize_chat_completion_sse_chunk(chunk: bytes, answered: Optional[set] = None) -> bytes:
     try:
         text = chunk.decode("utf-8")
     except UnicodeDecodeError:
         return chunk
-    if "data:" not in text or ("reasoning_content" not in text and "</think>" not in text.lower()):
+    # Every chunk is read until the answer starts; after that only one that may need a repair.
+    if "data:" not in text or ("reasoning_content" not in text and "</think>" not in text.lower()
+                               and (answered or '"content"' not in text)):
         return chunk
     out_lines: list[str] = []
     changed = False
@@ -38368,7 +38381,7 @@ def _normalize_chat_completion_sse_chunk(chunk: bytes) -> bytes:
         except json.JSONDecodeError:
             out_lines.append(line)
             continue
-        if isinstance(payload, dict) and _normalize_chat_completion_payload(payload):
+        if isinstance(payload, dict) and _normalize_chat_completion_payload(payload, answered):
             out_lines.append(f"{prefix}data: {json.dumps(payload, separators=(',', ':'))}{newline}")
             changed = True
         else:
