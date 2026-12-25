@@ -9408,6 +9408,15 @@ async def _graph_run_round(
     return None, images
 
 
+def _record_engine_copies(copies: Sequence[generated_media_retention.EngineCopy], asset_ids: Sequence[str]) -> None:
+    """Note beside the engine's files which results came from them. Without a note the files stay; the run never fails."""
+    try:
+        generated_media_retention.record_results(
+            copies, [parsed[1] for asset_id in asset_ids if (parsed := _parse_asset_id(asset_id)) is not None])
+    except Exception as error:
+        print(f"[proxy] engine output results not noted: {type(error).__name__}", flush=True)
+
+
 def _release_engine_copies(copies: Sequence[generated_media_retention.EngineCopy], asset_ids: Sequence[str]) -> None:
     """Remove the engine's own copy of each result that the Library now holds whole. A copy that stays never fails the run."""
     try:
@@ -9520,7 +9529,9 @@ def _build_image_response_payload(
         from gateway import media_ingestion
         media_ingestion.index_receipt_assets(delivery.receipt, data)
     if engine_copies:
-        _release_engine_copies(engine_copies, [item["asset_id"] for item in data])
+        made_of = [item["asset_id"] for item in data]
+        _record_engine_copies(engine_copies, made_of)
+        _release_engine_copies(engine_copies, made_of)
     headers = {"content-type": "application/json"}
     headers.update(warning_headers)
     payload: dict[str, Any] = {
@@ -30393,7 +30404,8 @@ def _graph_runner_host() -> node_graph_runner.GraphHost:
         headers=lambda ctx: configured_downstream_headers(ctx.caller, ctx.pin.envelope.service_id) if ctx.caller is not None else {},
         batching=_graph_runner_batching, stages=_RESULT_STAGES, variant=lambda ctx: _graph_variant(ctx), say=lambda text: print(f"[proxy] {text}", flush=True),
         sources=run_sources, submitted=submitted, observed=observed,
-        output_root=lambda adapter_, conn: _local_engine_output(adapter_, conn.address), release_copies=_release_engine_copies,
+        output_root=lambda adapter_, conn: _local_engine_output(adapter_, conn.address), record_copies=_record_engine_copies,
+        release_copies=_release_engine_copies,
         stage_media=lambda ctx, adapter_, connect: _WORKFLOW_RUN_PORT._stage_media(ctx, adapter_, connect),
         wire_id=lambda job_id: _job_wire_id(job_id))
 
@@ -31688,7 +31700,7 @@ class _PreparedAudioGeneration:
     assets: list[dict[str, Any]] = dataclasses.field(init=False)
     spill_output: str | None = None
     spill: generated_media_retention.OutputSpill | None = dataclasses.field(init=False, default=None)
-    spill_result: tuple[dict[str, Any], str, int] | None = dataclasses.field(init=False, default=None)
+    spill_result: generated_media_retention.EngineCopy | None = dataclasses.field(init=False, default=None)
 
     @property
     def adapter(self):
@@ -31858,7 +31870,7 @@ class _PreparedAudioGeneration:
         self.content = response.raw
         if (self.spill is not None and self.selected_name == self.spill_output
                 and isinstance(self.content, bytes) and file.get("type") == "output"):
-            self.spill_result = dict(params), hashlib.sha256(self.content).hexdigest(), len(self.content)
+            self.spill_result = generated_media_retention.EngineCopy(self.spill.root, dict(params), self.content)
         peak = self.workflow_cfg.get("normalize_peak_db")
         if peak is not None:
             self.content = await private_tmp.run_worker(_peak_normalize_audio, self.content, self.content_type, float(peak))
@@ -31882,6 +31894,8 @@ class _PreparedAudioGeneration:
         if not assets:
             raise _AudioEmptyResult()
         self.assets = assets
+        if self.spill_result is not None:
+            await asyncio.to_thread(_record_engine_copies, [self.spill_result], [str(item["asset_id"]) for item in assets])
         return ResultBundle({self.selected_name: AssetsResult(tuple(
             AssetRef(item["asset_id"], item["media_type"], item.get("size_bytes", 0)) for item in assets))})
 
@@ -31897,7 +31911,7 @@ class _PreparedAudioGeneration:
     def _release_copied_spill(self) -> None:
         if self.spill is None or self.spill_result is None:
             return
-        descriptor, digest, size = self.spill_result
+        copy = self.spill_result
         with prompt_metadata_migration.CACHE_MUTATION_LOCK:
             # One result may be stored as several files. Which one holds the song is not recorded, so only a result
             # stored as exactly one file releases the engine's copy; the sweep may prove the others later.
@@ -31907,8 +31921,8 @@ class _PreparedAudioGeneration:
             durable = asset_cache_path(str(self.assets[0]["asset_id"]))
             if durable is not None:
                 generated_media_retention.remove_copied_output(
-                    self.spill.root, self.spill.nonce, descriptor, durable,
-                    raw_digest=digest, raw_size=size, durable_digest=stored[0][1],
+                    self.spill.root, self.spill.nonce, copy.entry, durable,
+                    raw_digest=copy.digest, raw_size=len(copy.content), durable_digest=stored[0][1],
                 )
 
     async def deliver(self, bundle):
@@ -33882,23 +33896,22 @@ async def _prune_media_staging(cache_dir: Path) -> None:
             print(f"[proxy] reclaimed {removed} abandoned media staging files", flush=True)
     except OSError as error:
         print(f"[proxy] media staging cleanup skipped: {type(error).__name__}", flush=True)
-    if not output_spill_policy.configured_output_root():
+    configured = output_spill_policy.configured_output_root()
+    if not configured or not Path(configured).is_absolute():
         return
+    # Every kind of result shares the one configured folder. Old files are due in it whichever services are on today.
+    root = Path(configured)
     try:
-        # Songs and pictures come from services that may differ, but they share the one configured folder.
-        roots = {_managed_spill_root(_graph_adapter(capability), endpoint=_graph_service(capability).host, capability=capability)
-                 for capability in (_AUDIO_GRAPH_CAPABILITY, _GRAPH_CAPABILITY)}
-        for root in roots - {None}:
-            before = _OUTPUT_SPILL_SWEEP.kept
-            spills = await asyncio.to_thread(_sweep_engine_outputs, root)
-            if spills:
-                print(f"[proxy] reclaimed {spills} engine output files past their grace that the Library holds or a person deleted", flush=True)
-            if _OUTPUT_SPILL_SWEEP.cleaned:
-                print(f"[proxy] took the embedded text out of {_OUTPUT_SPILL_SWEEP.cleaned} engine output files past their grace", flush=True)
-            kept = _OUTPUT_SPILL_SWEEP.kept
-            if kept != before:
-                print(f"[proxy] kept {kept.files} engine output files past their grace ({kept.size / 1e6:.1f} MB): not proven to be "
-                      f"in the Library; {kept.with_text} of them can still hold embedded text", flush=True)
+        before = _OUTPUT_SPILL_SWEEP.kept
+        spills = await asyncio.to_thread(_sweep_engine_outputs, root)
+        if spills:
+            print(f"[proxy] reclaimed {spills} engine output files past their grace that the Library holds or a person deleted", flush=True)
+        if _OUTPUT_SPILL_SWEEP.cleaned:
+            print(f"[proxy] took the embedded text out of {_OUTPUT_SPILL_SWEEP.cleaned} engine output files past their grace", flush=True)
+        kept = _OUTPUT_SPILL_SWEEP.kept
+        if kept != before:
+            print(f"[proxy] kept {kept.files} engine output files past their grace ({kept.size / 1e6:.1f} MB): not proven to be "
+                  f"in the Library; {kept.with_text} of them can still hold embedded text", flush=True)
     except Exception as error:
         print(f"[proxy] engine output cleanup skipped: {type(error).__name__}", flush=True)
 

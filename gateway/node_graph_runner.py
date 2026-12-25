@@ -201,6 +201,8 @@ class GraphHost:
     # The folder on this machine where the engine at this connection writes its files: ``(adapter, connection) -> Path``. None: not known, so its
     # files are left alone.
     output_root: Callable[[Any, Any], Path | None] = lambda adapter, conn: None
+    # Note which Library assets were made of the engine's files: ``(copies, asset ids)``. It runs before the commit and never raises.
+    record_copies: Callable[[Sequence[generated_media_retention.EngineCopy], Sequence[str]], None] = lambda copies, asset_ids: None
     # Remove the engine's copy of each file these Library assets hold: ``(copies, asset ids)``. It runs after the commit and never raises.
     release_copies: Callable[[Sequence[generated_media_retention.EngineCopy], Sequence[str]], None] = lambda copies, asset_ids: None
 
@@ -383,11 +385,14 @@ class NodeGraphRunner:
                    **({"kind": asset_types.kind_for_media_type(asset.content_type)} if record_kind else {})}
                   for result in bundle.results.values() for asset in getattr(result, "assets", ())]
         current = media_jobs.get(ctx.job_id, audience="internal", path=media_jobs.DB_PATH) or {}
+        made_of = [item["asset_id"] for item in listed]
+        if copies:      # before the commit: from then on a person can delete the result, and the engine's file goes with it
+            await asyncio.to_thread(host.record_copies, copies, made_of)
         protocol_jobs._commit_bundle(
             runtime, ctx.job_id, bundle, clear_marker=True, progress=100, add_assets=listed or None,
             metadata={"attempts": int(current.get("attempt_number") or 1), "last_http_status": 200, "completed_at": int(time.time())})
         if copies:      # only now: a run that stops before this line still finds its files with the engine
-            await asyncio.to_thread(host.release_copies, copies, [item["asset_id"] for item in listed])
+            await asyncio.to_thread(host.release_copies, copies, made_of)
 
     async def _collect(self, ctx: RunContext, adapter: Any, runtime: Any, op: str, staged: Mapping[str, str],
                        edit: Callable[[dict[str, Any]], None] | None,

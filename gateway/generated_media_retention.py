@@ -6,9 +6,10 @@ from collections.abc import Callable, Mapping, Sequence
 from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import dataclass
 import fcntl
-from functools import partial
+from functools import cached_property, partial
 import hashlib
 from itertools import islice
+import json
 import logging
 import math
 import os
@@ -27,6 +28,10 @@ from gateway.compat import positive_int_env
 _ENGINE_DIR = "azizam-transient"
 _NONCE = re.compile(r"[0-9a-f]{32}\Z")
 _SPILL_MARKER = ".azizam-owner"
+# Says which Library files a run stored for each engine file beside it. Empty from the start: a run that stored nothing says so.
+_RESULTS_NOTE = ".azizam-results"
+_OURS = frozenset({_SPILL_MARKER, _RESULTS_NOTE})
+_MAX_NOTE = 4 * 1024 * 1024
 _PREFIX_NAME = re.compile(r"[^.\x00-\x1f][^\x00-\x1f]{0,99}\Z")
 _SPILL_NAME = re.compile(r"output_[0-9]+_?\.(?:wav|flac|opus|ogg|mp3|m4a|png|jpe?g|webp)\Z")
 # A private_io temporary beside a hash-addressed Library asset or metadata sidecar.
@@ -202,6 +207,10 @@ def _report_unusable_root(root: Path, error: OSError) -> None:
     _LOG.warning("Generated files are kept twice: the engine's output folder cannot be used for clean-up (%s)", reason)
 
 
+def _start_note(folder: int) -> None:
+    os.close(os.open(_RESULTS_NOTE, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=folder))
+
+
 def tag_spill(
     root: Path, workflow: Mapping[str, Any], binding: Mapping[str, Any], *, output: str | None,
 ) -> tuple[Mapping[str, Any], OutputSpill | None]:
@@ -215,6 +224,7 @@ def tag_spill(
             nonce = uuid4().hex
             os.mkdir(nonce, 0o700, dir_fd=ns)
             with _dir(nonce, parent=ns) as spill:
+                _start_note(spill)
                 marker = os.open(_SPILL_MARKER, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=spill)
                 fcntl.flock(marker, fcntl.LOCK_EX)
     except OSError as error:
@@ -241,6 +251,8 @@ def private_outputs(root: Path, workflow: Mapping[str, Any], binding: Mapping[st
     try:
         with _spill_namespace(root, create=True) as ns:
             os.mkdir(nonce, 0o700, dir_fd=ns)
+            with _dir(nonce, parent=ns) as folder:
+                _start_note(folder)
     except OSError as error:
         _report_unusable_root(root, error)
         return workflow
@@ -269,10 +281,10 @@ def _visit_old(folder: int, *, cutoff: float, names: re.Pattern[str] | None, vis
 
     An unfinished clean copy that no writer holds is removed here."""
     with os.scandir(folder) as entries:
-        found = [entry.name for entry in islice(entries, 64)]
+        found = [entry.name for entry in entries]
     for name in found:
         stage = _CLEAN_STAGE.fullmatch(name) is not None
-        if not stage and (name == _SPILL_MARKER or (names is not None and not names.fullmatch(name))):
+        if not stage and (name in _OURS or (names is not None and not names.fullmatch(name))):
             continue
         try:
             fd = os.open(name, _FILE_FLAGS, dir_fd=folder)
@@ -292,7 +304,7 @@ def _visit_old(folder: int, *, cutoff: float, names: re.Pattern[str] | None, vis
 
 
 def _prune_spill(spill: int, *, cutoff: float, visit: Visit) -> bool:
-    """Visit the old files of a marked folder whose run let go of the marker. True when only the marker was left, and went."""
+    """Visit the old files of a marked folder whose run let go of the marker. True when none was left, and the marker went."""
     _require_private(spill)
     marker = os.open(_SPILL_MARKER, _FILE_FLAGS, dir_fd=spill)
     try:
@@ -303,13 +315,97 @@ def _prune_spill(spill: int, *, cutoff: float, visit: Visit) -> bool:
         # Never touch unknown names, or a recently written file from a job the caller has abandoned.
         _visit_old(spill, cutoff=cutoff, names=_SPILL_NAME, visit=visit)
         with os.scandir(spill) as entries:
-            empty = all(entry.name == _SPILL_MARKER for entry in islice(entries, 2))
+            empty = all(entry.name in _OURS for entry in islice(entries, len(_OURS) + 1))
         if empty and _same_entry(spill, _SPILL_MARKER, lease):
             os.unlink(_SPILL_MARKER, dir_fd=spill)
             return True
         return False
     finally:
         os.close(marker)
+
+
+def _remove_folder(ns: int, nonce: str) -> None:
+    """Remove a run's folder that holds nothing but the gateway's note. Any other file in it keeps both."""
+    with suppress(OSError):
+        with _dir(nonce, parent=ns) as folder:
+            with os.scandir(folder) as entries:
+                left = [entry.name for entry in islice(entries, 2)]
+            if left == [_RESULTS_NOTE]:
+                os.unlink(_RESULTS_NOTE, dir_fd=folder)
+            elif left:
+                return
+        os.rmdir(nonce, dir_fd=ns)
+
+
+class _Origin(NamedTuple):
+    """What a run said of one engine file: its digests as fetched and without its text, and the Library files made of it."""
+
+    digests: tuple[str | None, ...]
+    assets: tuple[str, ...]
+    stored: float
+
+
+def _read_note(folder: int) -> dict[str, _Origin] | None:
+    """What the run stored, by engine file. Empty: nothing, or nobody can say. None: a folder from before there was a note."""
+    try:
+        fd = os.open(_RESULTS_NOTE, _FILE_FLAGS, dir_fd=folder)
+    except FileNotFoundError:
+        return None
+    except OSError:
+        return {}
+    try:
+        entry = os.fstat(fd)
+        if not _owned_file(entry) or entry.st_mode & 0o077 or entry.st_size > _MAX_NOTE:
+            return {}
+        with open(fd, "rb", closefd=False) as file:
+            said = json.loads(file.read())
+        return {name: _Origin((row["fetched"], row["clean"]), tuple(row["assets"]), float(said["stored"]))
+                for name, row in said["files"].items()}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return {}
+    finally:
+        os.close(fd)
+
+
+def record_results(copies: Sequence[EngineCopy], stored: Sequence[str], *, now: float | None = None) -> None:
+    """Write beside each engine file which Library files (``stored``, by digest) the run made of it.
+
+    A result that was converted, cut out, levelled or silenced has other bytes than the engine's file, so the content alone
+    never leads from one to the other. As many files as results: they pair in order. Else each file stands for them all."""
+    paired = [(digest,) for digest in stored] if len(copies) == len(stored) else [tuple(stored)] * len(copies)
+    folders: dict[tuple[Path, str], dict[str, dict[str, Any]]] = {}
+    for copy, assets in zip(copies, paired):
+        subfolder, name = copy.entry.get("subfolder"), copy.entry.get("filename")
+        if not isinstance(subfolder, str) or not _name(name):
+            continue
+        space, _, nonce = subfolder.rpartition("/")
+        if space != _ENGINE_DIR or not _NONCE.fullmatch(nonce):
+            continue
+        row = folders.setdefault((copy.root, nonce), {}).setdefault(
+            name, {"fetched": copy.digest, "clean": copy.library_digest, "assets": []})
+        row["assets"].extend(digest for digest in assets if digest not in row["assets"])
+    when = time.time() if now is None else now
+    for (root, nonce), files in folders.items():
+        content = json.dumps({"stored": when, "files": files}).encode()
+        with _spill_namespace(root) as ns, _dir(nonce, parent=ns) as folder:
+            _put_note(folder, content)
+
+
+def _put_note(folder: int, content: bytes) -> None:
+    stage = f".clean-{uuid4().hex}.tmp"     # the sweep removes one that a crash left
+    fd = os.open(stage, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=folder)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with open(fd, "wb", closefd=False) as file:
+            file.write(content)
+            file.flush()
+        os.fsync(fd)
+        os.replace(stage, _RESULTS_NOTE, src_dir_fd=folder, dst_dir_fd=folder)
+        os.fsync(folder)
+    finally:
+        with suppress(OSError):
+            os.unlink(stage, dir_fd=folder)     # not there after the replace
+        os.close(fd)
 
 
 def _put_clean_copy(folder: int, name: str, found: os.stat_result, content: bytes, clean: bytes, *,
@@ -378,8 +474,8 @@ class _Pass:
 class OutputSpillSweep:
     """Resume a bounded namespace scan so recent or unsafe entries cannot starve later ones.
 
-    A file past its grace goes if the Library holds it whole (the proof of ``release_copies``), or if a person deleted this
-    very result after it was made. Every other file stays, without the text the engine embedded in it."""
+    A file past its grace goes if the Library holds it whole (the proof of ``release_copies``), or if people deleted every
+    result its own run made of it. Every other file stays, without the text the engine embedded in it."""
 
     def __init__(self) -> None:
         self.kept = Kept()
@@ -402,7 +498,7 @@ class OutputSpillSweep:
 
     def _count(self, folder: int, cutoff: float) -> None:
         with os.scandir(folder) as entries:
-            found = [entry.stat(follow_symlinks=False) for entry in islice(entries, 64) if entry.name != _SPILL_MARKER]
+            found = [entry.stat(follow_symlinks=False) for entry in entries if entry.name not in _OURS]
         old = [file for file in found if stat.S_ISREG(file.st_mode) and file.st_mtime < cutoff]
         self._left = Kept(self._left.files + len(old), self._left.size + sum(file.st_size for file in old),
                           self._left.with_text + sum(_identity(file) not in self._seen for file in old))
@@ -417,27 +513,27 @@ class OutputSpillSweep:
                 file.seek(0)
                 return EngineCopy(work.root, {"filename": name, "subfolder": f"{_ENGINE_DIR}/{nonce}", "type": "output"}, file.read())
 
-        digest, copy, clean = self._digests.get(_identity(found)), None, None
+        digest, copy = self._digests.get(_identity(found)), None
+        actual = digest         # a file known to hold no text is stored as it is
         if digest is None:
             copy = read()
-            clean = _without_text(copy)
-            if clean is None:
-                return
-            digest = hashlib.sha256(clean).hexdigest()
-        try:
-            held = work.library(digest)
-        except OSError:         # a Library that cannot be read proves nothing
-            held = None
+            actual, digest = copy.digest, copy.library_digest
+        held = None
+        if digest is not None:
+            with suppress(OSError):     # a Library that cannot be read proves nothing
+                held = work.library(digest)
         if held is not None and release_copies([copy or read()], {digest: held}, lock=work.lock) == 1:
             work.removed += 1
             return
-        if held is None and work.deleted.get(digest, -math.inf) >= found.st_mtime:
+        if self._was_deleted(work, folder, name, actual, digest, found):
             with work.lock:
                 if _same_entry(folder, name, found):
                     os.unlink(name, dir_fd=folder)
                     work.removed += 1
             return
-        if copy is not None and clean is not None:
+        if digest is None:
+            return
+        if copy is not None and (clean := copy.clean) is not None:
             if media_metadata.metadata_handling(copy.content, Path(name).suffix) != media_metadata.METADATA_REMOVED:
                 return          # not a known kind of media: nobody can say that it holds no text
             if clean != copy.content:
@@ -447,6 +543,23 @@ class OutputSpillSweep:
                 found = replaced
                 work.cleaned += 1
         self._seen[_identity(found)] = digest
+
+    @staticmethod
+    def _was_deleted(work: _Pass, folder: int, name: str, actual: str | None, digest: str | None, found: os.stat_result) -> bool:
+        """Whether people deleted every Library file that this file's own run made of it, and none came back since."""
+        note = _read_note(folder)
+        if note is None:        # made before runs kept a note: only the same content leads to the Library's file
+            assets, since = (digest,) if digest else (), found.st_mtime
+        else:
+            origin = note.get(name)
+            if origin is None or actual not in origin.digests:      # not stored by its run, or another file by now
+                return False
+            assets, since = origin.assets, math.floor(origin.stored)        # the deletions are kept in whole seconds
+        try:
+            return bool(assets) and all(
+                work.deleted.get(asset, -math.inf) >= since and work.library(asset) is None for asset in assets)
+        except OSError:
+            return False
 
     def _folder(self, work: _Pass, ns: int, nonce: str, *, cutoff: float, finished_before: float) -> None:
         with _dir(nonce, parent=ns) as folder:
@@ -461,8 +574,7 @@ class OutputSpillSweep:
             with suppress(FileNotFoundError):
                 self._count(folder, cutoff)
         if empty:
-            with suppress(OSError):     # it still holds a file, or went with its last one
-                os.rmdir(nonce, dir_fd=ns)
+            _remove_folder(ns, nonce)
 
     def prune(self, root: Path, *, library: Callable[[str], Path | None] = lambda digest: None,
               deleted: Mapping[str, float] | None = None,
@@ -533,39 +645,42 @@ class EngineCopy:
     entry: Mapping[str, Any]
     content: bytes
 
+    @cached_property
+    def digest(self) -> str:
+        return hashlib.sha256(self.content).hexdigest()
 
-def _without_text(copy: EngineCopy) -> bytes | None:
-    """The file as the Library would store it: without the embedded prompt. None if it cannot be read."""
-    try:
-        return media_metadata.strip_metadata(copy.content, Path(copy.entry["filename"]).suffix)
-    except media_metadata.MediaMetadataError:
-        return None
+    @cached_property
+    def clean(self) -> bytes | None:
+        """The file as the Library would store it: without the embedded prompt. None if it cannot be read."""
+        try:
+            return media_metadata.strip_metadata(self.content, Path(self.entry["filename"]).suffix)
+        except media_metadata.MediaMetadataError:
+            return None
 
-
-def library_digest(copy: EngineCopy) -> str | None:
-    """The digest the Library would store this file under, None if it cannot be read."""
-    clean = _without_text(copy)
-    return None if clean is None else hashlib.sha256(clean).hexdigest()
+    @cached_property
+    def library_digest(self) -> str | None:
+        """The digest the Library would store this file under, None if it cannot be read."""
+        return None if self.clean is None else hashlib.sha256(self.clean).hexdigest()
 
 
 def release_copies(copies: Sequence[EngineCopy], stored: Mapping[str, Path], *, lock: ContextManager[Any]) -> int:
     """Remove the engine's copy of each file that the Library holds whole. ``stored``: the run's Library files by digest.
 
     The Library stores a file without its embedded prompt, so the proof is that this clean form of the fetched bytes is a
-    stored file. A result that was converted, cut out, joined or silenced has no such file, and its original stays. So does
-    a file that more than one output names."""
+    stored file. A result that was converted, cut out, joined or silenced has no such file, and its original stays until the
+    result is deleted (``record_results``). So does a file that more than one output names."""
     named = Counter((copy.entry.get("subfolder"), copy.entry.get("filename")) for copy in copies)
     removed = 0
     for copy in copies:
         folder, name = copy.entry.get("subfolder"), copy.entry.get("filename")
         if not isinstance(folder, str) or not _name(name) or named[folder, name] != 1:
             continue
-        digest = library_digest(copy)
+        digest = copy.library_digest
         if digest in stored:
             with lock:
                 removed += remove_copied_output(
                     copy.root, folder.rpartition("/")[2], copy.entry, stored[digest], durable_digest=digest,
-                    raw_digest=hashlib.sha256(copy.content).hexdigest(), raw_size=len(copy.content))
+                    raw_digest=copy.digest, raw_size=len(copy.content))
     return removed
 
 
@@ -608,10 +723,7 @@ def remove_copied_output(
                         os.close(fd)
                 finally:
                     os.close(safe)
-            try:
-                os.rmdir(nonce, dir_fd=namespace)
-            except OSError:
-                pass  # Other files from the graph were never authorized by this result.
+            _remove_folder(namespace, nonce)    # Other files from the graph were never authorized by this result.
         return True
     except OSError as error:
         _LOG.info("Engine output duplicate kept: %s", type(error).__name__)

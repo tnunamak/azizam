@@ -29,6 +29,7 @@ Where a container cannot hold a key, the fallback is described per function.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -953,20 +954,28 @@ def strip_metadata(content: bytes, suffix_or_mime: str, *, workdir: Path | None 
         # The bitrate hint box would carry the source's figures through a filtered
         # copy, so a second strip would change it: leave it out to keep strip idempotent.
         options += ["-write_btrt", "0"]
-    return _ffmpeg_rewrite(content, suffix_or_mime, workdir, options)
+    clean = _ffmpeg_rewrite(content, suffix_or_mime, workdir, options)
+    if muxer in ("mp4", "mov") and any(stream["codec_type"] == "audio" for stream in streams):
+        # The sound's header names the source's nominal bitrate, and the copy names the measured one in its place where that
+        # is higher. A second copy reads only what the first one wrote, so from there on nothing changes any more.
+        clean = _ffmpeg_rewrite(clean, suffix_or_mime, workdir, options)
+    return clean
 
 
 def media_shape(content: bytes) -> tuple:
-    """What must not change when only the metadata goes: a picture's size and frames, or each stream with its size and
-    number of packets (its length). Reads the whole file, so a file that is cut short or does not open raises."""
+    """What must not change when only the metadata goes: a picture's size and the pixels of each frame, or each stream with
+    its size and number of packets (its length). Reads the whole file, so a file that is cut short or does not open raises."""
     family = sniff_metadata_type(content)
     if family in {"png", "jpeg", "webp", "gif"}:
         from io import BytesIO
-        from PIL import Image
+        from PIL import Image, ImageSequence
         try:
+            # A decoder can be content with a file whose end is missing, and which one is depends on its version.
             with Image.open(BytesIO(content)) as image:
-                image.load()
-                return family, image.size, getattr(image, "n_frames", 1)
+                image.verify()
+            with Image.open(BytesIO(content)) as image:
+                frames = tuple((frame.mode, hashlib.sha256(frame.tobytes()).hexdigest()) for frame in ImageSequence.Iterator(image))
+                return family, image.size, frames
         except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as exc:
             raise MediaMetadataError("the picture does not open") from exc
     if family is None or family == "glb" or family in _UNHANDLED_FAMILIES:

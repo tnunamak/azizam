@@ -99,17 +99,26 @@ A file that stayed gets a second look when it is older than seven days
 hourly clean-up then does one of three things:
 
 1. The Library holds the result, with the proof above: the file goes.
-2. A person deleted this result from the Library after the file was made: the
-   file goes. The record is the audit row `media.asset.delete` with
-   `physical_removed`. Its asset ID is the checksum of the file without its
-   embedded text, so it names a file only when the Library stored the result
-   in the engine's own form. For a result that was converted, cut out or
-   silenced there is no such record, and rule 3 applies.
+2. People deleted every result that the run made of this file: the file goes.
+   This holds too when the stored result has other bytes than the engine's
+   file, for example another picture format, a cut-out, a video without its
+   sound or a sound with another level. The run writes a private note,
+   `.azizam-results`, beside its files before anybody can see the result. It
+   names the engine's file, its checksums and the Library files made of it.
+   The deletions are the audit rows `media.asset.delete` with
+   `physical_removed`, from the moment of the note on. If one of the results
+   is still in the Library, or one is missing without such a row, or the
+   file is not the one in the note, or the note is empty (the run stored
+   nothing) or cannot be read, rule 3 applies.
+   A folder from before gateways wrote this note has none. There, a file goes
+   only if the deleted asset is this same file without its embedded text. The
+   original of a changed result cannot be traced, so it stays.
 3. Everything else: the picture, video or song stays, and the text the engine
    embedded in it (prompt, workflow, tags) is taken out. The clean copy is
-   written beside the file, flushed, read back and compared (size in pixels
-   and frames, or streams and their number of packets), and then replaces the
-   file in one step. The file time does not change. A file that changed since
+   written beside the file, flushed, read back and compared (every pixel of
+   every frame, or streams and their number of packets), and then replaces the
+   file in one step. A kind that cannot be compared, such as a 3D model
+   (GLB), keeps its text. The file time does not change. A file that changed since
    it was read, a link, a file with a second name, a kind of file whose text
    cannot be removed and a failed removal all leave the file as it is. An
    unfinished clean copy that a crash left goes at the next pass.
@@ -131,7 +140,8 @@ numbers change, the gateway log says how many files past their grace stay,
 their size, and how many of them can still hold embedded text. The clean-up
 only enters this private namespace, never follows a link, and never touches a
 shared directory or an asset the gateway serves directly. A folder goes when
-it is empty. Each pass visits at most 1,024 job directories and changes at
+it holds nothing but the gateway's note. The clean-up covers the whole
+folder whichever media services are switched on. Each pass visits at most 1,024 job directories and changes at
 most 256 files, resuming the scan on the next pass. Disable the mapping to
 stop all of this and leave future backend outputs in their original locations.
 

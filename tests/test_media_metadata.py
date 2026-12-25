@@ -906,6 +906,20 @@ def test_codec_userdata_removed_or_codec_refused(tmp_path, codec):
     assert pixels(path) == pixels(stripped)
 
 
+@pytest.mark.parametrize("suffix", [".mp4", ".mov", ".m4a"])
+@pytest.mark.skipif(not HAVE_FFMPEG, reason=SKIP_FF)
+def test_a_clean_file_with_sound_is_not_changed_again(suffix):
+    """The sound's header names a nominal bitrate far above the real one, which a copy does not repeat: silence at 320k."""
+    picture = [] if suffix == ".m4a" else ["-f", "lavfi", "-i", "color=size=16x16:rate=5:duration=0.5", "-c:v", "libx264", "-threads", "1"]
+    source = subprocess.run(
+        ["ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i", "anullsrc=d=0.5", *picture, "-shortest", "-c:a", "aac", "-b:a", "320k",
+         "-metadata", "comment=SYNTHETIC", "-movflags", "frag_keyframe+empty_moov+use_metadata_tags",
+         "-f", "mov" if suffix == ".mov" else "mp4", "pipe:1"], check=True, capture_output=True).stdout
+    clean = mm.strip_metadata(source, suffix)
+    assert b"SYNTHETIC" in source and b"SYNTHETIC" not in clean
+    assert mm.strip_metadata(clean, suffix) == clean and mm.media_shape(clean) == mm.media_shape(source)
+
+
 @pytest.mark.parametrize("source,declared", [
     (b"RIFF\x04\x00\x00\x00WAVE", ".mp4"),
     (b"\x00\x00\x00\x18ftypisom", ".wav"),
