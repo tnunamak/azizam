@@ -314,7 +314,8 @@ def test_anonymous_media_guard_allows_the_household_video_strip(tmp_path, monkey
     video = Path("scripts/ui/fixtures/household/garden-breeze.mp4").read_bytes()
     clean, commands = _guarded_strip(tmp_path, monkeypatch, video, ".mp4")
     assert clean[4:8] == b"ftyp"
-    assert commands == ["ffprobe", "ffmpeg"]
+    # A video with sound is copied twice, so that cleaning it again changes nothing.
+    assert commands == ["ffprobe", "ffmpeg", "ffmpeg"]
 
 
 def test_anonymous_media_guard_allows_the_hevc_header_rebuild(tmp_path, monkeypatch):
