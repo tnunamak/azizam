@@ -49,6 +49,7 @@ runner, or let `scripts/test-affected` pick the tests your commits can reach:
 ```bash
 scripts/run-hermetic-pytest.sh -q tests/test_name.py
 scripts/test-affected --list   # show the selection; drop --list to run it
+scripts/test-affected --github # run it on GitHub's machines instead of yours; push the commit first
 ```
 
 For web changes, also run:

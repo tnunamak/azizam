@@ -144,7 +144,7 @@ class Repo:
         git(path, "config", "user.email", "t@example.invalid")
         git(path, "config", "user.name", "t")
         self.commit(FILES)
-        self.map = {"version": 2, "base": git(path, "rev-parse", "HEAD"), "tests": {
+        self.map = {"version": testmap_select.VERSION, "base": git(path, "rev-parse", "HEAD"), "tests": {
             f"tests/test_{name}.py": {"functions": dict(ran), "opened": [], "listed": [], "looked": [], "exit": 0}
             for name, ran in RAN.items()}}
         self.entry("rules").update(opened=["rules/a.yml"], listed=["rules"], looked=["rules/maybe.yml"])
@@ -221,11 +221,16 @@ PYTHON_CHANGES = [
     ("import LIMIT, SPARE", "import LIMIT, SPARE, UNUSED", set()),
     # A name that the other file does not have breaks the import.
     ("import LIMIT, SPARE", "import LIMIT, SPARE, MISSING", IMPORTED),
+    # A plain value that nothing uses at import can stand anywhere; one that a table is made of cannot.
+    ("SECONDS = 5\n\ndef used():", "def used():", {"used", "look"}),
     # A new name is not used yet.
     ("SECONDS = 5", "SECONDS = 5\nMINUTES = 1", set()),
     ("def used():", "def added():\n    return 1\n\ndef used():", set()),
     # ... unless it hides a builtin.
     ("def used():", "def sorted(x):\n    return x\n\ndef used():", set()),
+    # ... or an import, or an attribute.
+    ("def used():", "def LIMIT():\n    return 1\n\ndef used():", {"table"}),
+    ("class Box:\n", "class Box:\n    @property\n    def color(self):\n        return 1\n", {"paint"}),
     ("    def paint(self):\n        return self.color\n", "", {"paint"}),
 ]
 
@@ -257,13 +262,35 @@ LOOKUPS = [
     ("def look(self, name):\n    return getattr(self, name)", False),  # an object's
     ("def look():\n    return globals()", False),  # its own module's
     ("def look(dir):\n    return dir", False),
+    # A constant that holds the names, as one string or a list; not one that is computed, set twice or hidden by a parameter.
+    ("ONE = 'MINUTES'\n\ndef look():\n    return getattr(alpha, ONE)", False),
+    ("ONE = 'SECONDS'\n\ndef look():\n    return getattr(alpha, ONE)", True),
+    ("ALL = ('MINUTES', 'HOURS')\n\ndef look():\n    return [getattr(alpha, name) for name in ALL]", False),
+    ("ALL = ('MINUTES', 'SECONDS')\n\ndef look():\n    return [getattr(alpha, name) for name in ALL]", True),
+    ("from pkg.lists import PLAIN\n\ndef look():\n    return [getattr(alpha, name) for name in PLAIN]", False),
+    ("from pkg.lists import TAKEN\n\ndef look():\n    return [getattr(alpha, name) for name in TAKEN]", True),
+    ("from pkg.lists import MADE\n\ndef look():\n    return [getattr(alpha, name) for name in MADE]", True),
+    ("def look():\n    return open(dir=1)", False),
+    ("ONE = 'sec'.upper()\n\ndef look():\n    return getattr(alpha, ONE)", True),
+    ("ONE = 'MINUTES'\nONE = pick()\n\ndef look():\n    return getattr(alpha, ONE)", True),
+    ("ONE = 'MINUTES'\n\ndef turn():\n    global ONE\n    ONE = pick()\n\ndef look():\n    return getattr(alpha, ONE)", True),
+    ("ONE = 'MINUTES'\n\ndef look(ONE):\n    return getattr(alpha, ONE)", True),
+    ("ONE = 'MINUTES'\n\ndef look():\n    from pkg.names import ONE\n    return getattr(alpha, ONE)", True),
+    ("ONE = 'MINUTES'\nfrom pkg.names import ONE\n\ndef look():\n    return getattr(alpha, ONE)", True),
+    # A list can get more names later; a tuple cannot.
+    ("ALL = ['MINUTES']\nALL.append(pick())\n\ndef look():\n    return [getattr(alpha, name) for name in ALL]", True),
+    ("def look(more):\n    names = ['MINUTES']\n    names += more\n    return [getattr(alpha, name) for name in names]", True),
+    ("def look(more):\n    names = ['MINUTES']\n    names.extend(more)\n    return [getattr(alpha, name) for name in names]", True),
+    # A parameter hides the imported module of that name.
+    ("def look(limits, name):\n    return getattr(limits, name) or alpha", True),
 ]
 
 
 def test_code_that_looks_a_name_up_without_spelling_it(repos):
     wrong = []
     for (body, sees), repo in zip(LOOKUPS, repos):
-        repo.commit({"pkg/peek.py": f"from pkg import alpha, limits\n\n{body}\n"})
+        repo.commit({"pkg/peek.py": f"from pkg import alpha, limits\n\n{body}\n",
+                     "pkg/lists.py": "PLAIN = ('MINUTES',)\nTAKEN = ('SECONDS',)\nMADE = tuple(PLAIN)\n"})
         repo.map["base"] = git(repo.path, "rev-parse", "HEAD")
         repo.entry("peek")["functions"].update({"pkg/peek.py": ["<module>", "look"], A: ["<module>"]})
         if ("peek" in repo.select(edit("SECONDS = 5", "SECONDS = 6"))) is not sees:
@@ -272,8 +299,8 @@ def test_code_that_looks_a_name_up_without_spelling_it(repos):
 
 
 def test_a_test_that_never_loaded_the_changed_file_is_not_selected(repo):
-    # look(module, name) could read any module's names, but this test never had this one.
-    repo.commit({"pkg/peek.py": "from pkg import limits\n\ndef alpha(module, name):\n    return getattr(module, name)\n"})
+    # alpha(name) could read any of the module's names, but this test never loaded the module.
+    repo.commit({"pkg/peek.py": "import sys\n\ndef alpha(name):\n    return getattr(sys.modules['pkg.alpha'], name)\n"})
     repo.map["base"] = git(repo.path, "rev-parse", "HEAD")
     repo.entry("peek")["functions"]["pkg/peek.py"] = ["<module>", "alpha"]
     assert "peek" not in repo.select(edit("SECONDS = 5", "SECONDS = 6"))
@@ -281,12 +308,140 @@ def test_a_test_that_never_loaded_the_changed_file_is_not_selected(repo):
     assert "peek" in repo.select()
 
 
+def test_only_a_file_that_has_the_module_itself_can_look_a_name_up_in_it(repos):
+    sees = {"from pkg.alpha import used": False, "from pkg import alpha": True, "import pkg.alpha as a": True,
+            "from pkg.alpha import used\nTABLE = 'alpha'": False, "import sys  # alpha\nmodule = sys.modules": True}
+    for (header, expected), repo in zip(sees.items(), repos):
+        repo.commit({"pkg/peek.py": f"{header}\n\ndef look(thing, name):\n    return getattr(thing, name)\n"})
+        repo.map["base"] = git(repo.path, "rev-parse", "HEAD")
+        repo.entry("peek")["functions"].update({"pkg/peek.py": ["<module>", "look"], A: ["<module>"]})
+        assert ("peek" in repo.select(edit("SECONDS = 5", "SECONDS = 6"))) is expected, header
+
+
+def test_a_changed_value_beside_an_import_of_a_name_made_at_run_time_is_still_only_a_value(repo):
+    body = text(ALPHA).replace("SECONDS = 5", "from pkg.made import SOME\nSECONDS = 5")
+    repo.commit({"pkg/made.py": "globals().update(SOME=1)\n", A: body})
+    repo.map["base"] = git(repo.path, "rev-parse", "HEAD")
+    assert repo.select({A: body.replace("SECONDS = 5", "SECONDS = 6")}) == {"used", "look", "reader"}
+
+
+ORDERS = [  # before, after: the same statements, but the import now does something else
+    ("SIZE = 1\n\ndef used(size=SIZE):\n    return size\n", "def used(size=SIZE):\n    return size\n\nSIZE = 1\n"),
+    ("def used():\n    return 1\n\nstart(used)\n", "start(used)\n\ndef used():\n    return 1\n"),
+    ("class A:\n    pass\n\nclass B(A):\n    pass\n", "class B(A):\n    pass\n\nclass A:\n    pass\n"),
+    ("class A:\n    one = 1\n    def used(self, size=one):\n        return size\n",
+     "class A:\n    def used(self, size=one):\n        return size\n    one = 1\n"),
+    ("SIZE = 1\nSIZE = 2\n\ndef used():\n    return SIZE\n", "SIZE = 2\nSIZE = 1\n\ndef used():\n    return SIZE\n"),
+    ("start(1)\nstart(1)\n", "start(1)\n"),
+    ("one = []\n\nclass A:\n    one += [1]\n", "class A:\n    one += [1]\n\none = []\n"),
+    ('"""\nfrom __future__ import annotations\n"""\n\nclass A:\n    pass\n\ndef new(one: A):\n    return one\n',
+     '"""\nfrom __future__ import annotations\n"""\n\ndef new(one: A):\n    return one\n\nclass A:\n    pass\n'),
+    # New or changed, and before the name that it reads.
+    ("SIZE = 1\n", "MORE = SIZE\nSIZE = 1\n"),
+    ("SIZE = 1\nMORE = SIZE + 1\n", "MORE = SIZE + 2\nSIZE = 1\n"),
+    ("class A:\n    pass\n", "def new(one: A):\n    return one\n\nclass A:\n    pass\n"),
+]
+
+
+def test_statements_in_another_order_or_number_reach_every_importer(repos):
+    for (before, after), repo in zip(ORDERS, repos):
+        repo.commit({"pkg/order.py": before})
+        repo.map["base"] = git(repo.path, "rev-parse", "HEAD")
+        repo.entry("used")["functions"] = {"pkg/order.py": ["<module>"]}
+        assert repo.select({"pkg/order.py": after}) == {"used"}, after
+        assert repo.select({"pkg/order.py": before + "\n\ndef other():\n    return 1\n"}) == set()
+
+
+def test_a_value_written_a_second_time_reaches_only_who_uses_it(repo):
+    assert repo.select({A: text(ALPHA) + "\nSECONDS = 5\n"}) == {"used", "look", "reader"}
+
+
+def test_an_annotation_that_is_only_text_can_name_a_later_class(repo):
+    before = "from __future__ import annotations\n\nclass A:\n    pass\n"
+    repo.commit({"pkg/order.py": before})
+    repo.map["base"] = git(repo.path, "rev-parse", "HEAD")
+    repo.entry("used")["functions"] = {"pkg/order.py": ["<module>"]}
+    assert repo.select({"pkg/order.py": before.replace("class A", "def new(one: A) -> A:\n    return one\n\nclass A")}) == set()
+
+
+def test_functions_can_change_places(repo):
+    first, second = "def one():\n    return two()\n\n", "def two():\n    return 1\n\n"
+    repo.commit({"pkg/order.py": first + second})
+    repo.map["base"] = git(repo.path, "rev-parse", "HEAD")
+    repo.entry("used")["functions"] = {"pkg/order.py": ["<module>", "one", "two"]}
+    assert repo.select({"pkg/order.py": second + first}) == set()
+
+
+def test_a_name_that_goes_away_but_lives_on_inside_a_function_breaks_the_import(repo):
+    change = edit("LIMIT = 3\n", "", "pkg/limits.py")
+    change["pkg/limits.py"] += "\nALL = [LIMIT for LIMIT in (1, 2)]\n\ndef other():\n    LIMIT = 1\n    return LIMIT\n"
+    assert repo.select(change) == IMPORTED | {"peek"}
+
+
+def test_a_changed_name_is_followed_through_an_import_of_everything(repo):
+    repo.commit({"pkg/all.py": "from pkg.alpha import *\n", "pkg/peek.py": "from pkg.all import SECONDS\n\ndef look():\n    return SECONDS\n"})
+    repo.map["base"] = git(repo.path, "rev-parse", "HEAD")
+    repo.entry("peek")["functions"] = {"pkg/peek.py": ["<module>", "look"], "pkg/all.py": ["<module>"], A: ["<module>"]}
+    assert "peek" in repo.select(edit("SECONDS = 5", "SECONDS = 6"))
+
+
+MEMBER_LOOKUPS = [  # code that reads the fields of whatever object it gets, in a file that never names the object's module
+    ("def look(thing, name):\n    return getattr(thing, name)", True),
+    ("def look(thing):\n    return thing.__dict__", True),
+    ("import logging\n\ndef look(thing: logging.LogRecord):\n    return thing.__dict__", False),  # not one of ours
+    ("import logging\n\ndef look():\n    return logging.LogRecord(1).__dict__", False),
+    ("import logging\n\ndef look(thing: logging.LogRecord):\n    thing = pick()\n    return thing.__dict__", True),
+    ("import alpha\n\nclass Other(alpha.Box):\n    def look(self):\n        return vars(self)", True),
+    ("class Other:\n    def look(self, name):\n        return getattr(self, name)", False),
+    ("class Shown:\n    def look(self, name):\n        return getattr(self, name)", True),  # the changed file names this class
+]
+
+
+def test_code_that_reads_the_fields_of_any_object(repos):
+    for (body, sees), repo in zip(MEMBER_LOOKUPS, repos):
+        repo.commit({"pkg/peek.py": f"{body}\n", A: text(ALPHA) + "\n\nBASE = Shown\n"})
+        repo.map["base"] = git(repo.path, "rev-parse", "HEAD")
+        repo.entry("peek")["functions"] = {"pkg/peek.py": ["<module>", "look", "Other.look", "Shown.look"], A: ["<module>"]}
+        selected = repo.select({A: text(ALPHA).replace('"red"', '"blue"') + "\n\nBASE = Shown\n"})
+        assert ("peek" in selected) is sees, body
+        # A private name is for the class itself.
+        selected = repo.select({A: text(ALPHA).replace("class Box:", "class Box:\n    _own = 1") + "\n\nBASE = Shown\n"})
+        assert ("peek" in selected) is ("class Shown" in body or "__dict__" in body and sees or "alpha.Box" in body), body
+
+
+def test_a_moved_constant_matters_only_when_code_uses_it_at_import(repos):
+    body = "FIRST = 1\nSECOND = 2\nstart()\n\ndef used():\n    return FIRST\n"
+    for user, expected in ((body, set()), (body.replace("start()", "start(FIRST)"), {"used"})):
+        repo = next(repos)
+        repo.commit({"pkg/order.py": user})
+        repo.map["base"] = git(repo.path, "rev-parse", "HEAD")
+        repo.entry("used")["functions"] = {"pkg/order.py": ["<module>"]}
+        moved = user.replace("FIRST = 1\n", "", 1).replace("\ndef used", "FIRST = 1\n\ndef used")
+        assert repo.select({"pkg/order.py": moved}) == expected
+
+
+def test_a_name_that_leaves_with_the_code_that_used_it_reaches_only_that_code(repo):
+    # `helper` goes away together with its only call; own() still runs, but never used it.
+    change = edit("return helper() + SECONDS", "return SECONDS")[A].replace(
+        'def helper(size=1):\n    """One."""\n    return size\n', "")
+    assert "used" in repo.select({A: change}) and "table" not in repo.select()
+
+
+def test_the_shared_fixtures_look_up_only_names_they_spell():
+    """A computed name in a fixture that every test runs would make every removed or changed name of the gateway reach
+    every test. asyncio's names are not the gateway's."""
+    source = (ROOT / "tests" / "conftest.py").read_text()
+    assert {use.source for use in testmap_select.uses_in(source).get("getattr()", ())} <= {"asyncio"}
+
+
 def test_a_module_that_reads_its_own_names_sees_every_change_of_them(repo):
-    body = text(ALPHA) + "\n\ndef mine():\n    return globals()\n"
+    repo.entry("table")["functions"] = {A: ["<module>", "writes"]}
+    body = text(ALPHA) + "\n\ndef mine():\n    return globals()\n\n\ndef writes():\n    globals().update(more())\n    return globals().get('MINUTES')\n"
     repo.commit({A: body})
     repo.map["base"] = git(repo.path, "rev-parse", "HEAD")
     repo.entry("used")["functions"] = {A: ["<module>", "mine"]}
-    assert "used" in repo.select({A: body.replace("SECONDS = 5", "SECONDS = 6")})
+    selected = repo.select({A: body.replace("SECONDS = 5", "SECONDS = 6")})
+    assert "used" in selected and "table" not in selected
 
 
 def test_a_removed_name_that_is_still_imported_breaks_every_importer(repo):
@@ -349,7 +504,7 @@ def test_a_map_is_brought_forward_by_recording_only_the_selected_files(repo, tmp
     repo.commit({**edit("return 4\n", "return 40\n"), "tests/test_own.py": None})
     head = git(repo.path, "rev-parse", "HEAD")
     previous, output, shards = tmp_path / "map.json", tmp_path / "next.json", tmp_path / "shards"
-    previous.write_text(json.dumps(repo.map))
+    testmap_select.save(previous, repo.map["base"], repo.map["tests"])
     shards.mkdir()
 
     def shard(name: str) -> None:
@@ -361,7 +516,7 @@ def test_a_map_is_brought_forward_by_recording_only_the_selected_files(repo, tmp
         testmap_record.merge([shards], head, output, previous)
     shard("reader")
     testmap_record.merge([shards], head, output, previous)
-    merged = json.loads(output.read_text())
+    merged = testmap_select.load(output)
     assert merged["base"] == head
     assert merged["tests"].keys() == repo.map["tests"].keys() - {"tests/test_own.py"}
     assert merged["tests"]["tests/test_box.py"]["opened"] == ["new"]
@@ -369,15 +524,20 @@ def test_a_map_is_brought_forward_by_recording_only_the_selected_files(repo, tmp
 
 
 def test_the_command_prints_the_files_or_all_with_the_reason(repo, tmp_path):
-    def run(data: str) -> subprocess.CompletedProcess[str]:
-        (tmp_path / "map.json").write_text(data)
-        return subprocess.run([sys.executable, testmap_select.__file__, "--map", str(tmp_path / "map.json"), "--repo",
+    def run(data: str, name: str = "map.json") -> subprocess.CompletedProcess[str]:
+        if data:
+            (tmp_path / name).write_text(data)
+        return subprocess.run([sys.executable, testmap_select.__file__, "--map", str(tmp_path / name), "--repo",
                                str(repo.path)], text=True, capture_output=True, timeout=60, check=True)
 
     repo.commit(edit("return 4\n", "return 40\n"))
-    done = run(json.dumps(repo.map))
-    assert done.stdout.split() == ["tests/test_box.py", "tests/test_reader.py"]
+    for name in ("map.json", "map.json.gz"):
+        testmap_select.save(tmp_path / name, repo.map["base"], repo.map["tests"])
+        done = run("", name)
+        assert done.stdout.split() == ["tests/test_box.py", "tests/test_reader.py"]
+    whole = (tmp_path / "map.json").read_text()
     assert "tests/test_box.py: pkg/alpha.py: Box.size" in done.stderr
-    for unusable in ("", json.dumps({**repo.map, "version": 1}), json.dumps({**repo.map, "base": "f" * 40})):
+    cut_off = "".join(whole.splitlines(keepends=True)[:-1])
+    for unusable in ("\n", cut_off, whole.replace(repo.map["base"], "f" * 40), json.dumps({"version": 1, "tests": {}})):
         done = run(unusable)
         assert done.stdout.split() == ["ALL"] and done.stderr

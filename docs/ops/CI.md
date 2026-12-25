@@ -95,7 +95,7 @@ were still stored.
   multi-step job cannot start an unrecorded next step. It also sweeps remaining
   descendants on expiry. Exit 124, or exit 137 after the configured limit,
   reports a timeout; an earlier exit 137 reports SIGKILL (possibly OOM).
-- The hosted workflow runs only when started by hand
+- The hosted full round (`ci.yml`) runs only when started by hand
   (`gh workflow run CI --ref <branch>`). It uploads diagnostics only when a
   job fails, keeps them 1 day, and cancels an older run on the same ref.
 
@@ -336,12 +336,23 @@ the gate (Python tier) is unchanged.
 
 `scripts/ci-local`, `scripts/run-hermetic-pytest.sh`, `scripts/test-affected` and the `web/` `test:components` and `test:e2e` scripts re-run themselves at `nice -n 19` and idle I/O class (`scripts/low-priority`), so test load does not slow the live gateway on the same machine. Set `AZIZAM_TEST_PRIORITY=normal` to skip this on a quiet machine.
 
-## Affected tests for lanes
+## Affected tests
 
-`scripts/test-affected [--base REF] [--list] [--e2e]` runs only the tests that a
-branch's commits can break. The selection runs through the hermetic runner with
-xdist, so commit first. It is a fast check while working, not a gate:
-`scripts/ci-local` still runs everything.
+After a small change, one command runs only the tests that the change can break, and says how many it left out and why:
+
+```bash
+git push origin HEAD:refs/heads/my-change     # any branch
+scripts/test-affected --github                # on up to 14 of GitHub's machines at once
+```
+
+`--list` only names the tests, each with its reason. Without `--github` the tests run on this computer. The change is
+`HEAD` against the newest commit of `main` that `HEAD` contains and that has a test map.
+
+It is a check while working, not a gate. `scripts/ci-local` still runs everything for a release, and only that run covers
+the build, the fresh installation and the client programs.
+
+The browser journeys are left out, and the command says so. A journey does not import the pages it visits, so nothing
+shows which ones a change can break; `--e2e` runs all of them, on nine more machines, in about 6 minutes.
 
 ### Python: the recorded test map
 
@@ -363,27 +374,26 @@ kept by hand.
   (`conftest.py`), a migration, a dependency file, the startup file or the runner; a
   file that does not parse; a map whose commit is unknown here.
 
-```bash
-# Record everything (about as long as two full runs), then join the parts.
-scripts/run-hermetic-pytest.sh --test-map-out ~/.tmp/map -n 12
-python3 scripts/ci/testmap_record.py merge --base "$(git rev-parse HEAD)" \
-  --out ~/.cache/azizam/test-map.json ~/.tmp/map
+Every push to `main` records a new map on GitHub (`.github/workflows/small-change.yml`, about 15 minutes, no load on this
+machine). `scripts/test-affected` fetches it into `~/.cache/azizam/` when it needs it and keeps the newest few. Until the
+map of a new release is there, the one before it is used: the choice is then larger, not wrong. GitHub keeps a map for 30
+days. To record one by hand for another branch: `gh workflow run small-change.yml --ref BRANCH -f python=record`, then
+`gh run download RUN --name test-map` and `AZIZAM_TEST_MAP=.../test-map.json.gz scripts/test-affected`.
 
-# Later: record only what the changes since then can have altered.
-python3 scripts/ci/testmap_select.py --map ~/.cache/azizam/test-map.json --head HEAD
-scripts/run-hermetic-pytest.sh --test-map-out ~/.tmp/map2 -n 12 FILE...
-python3 scripts/ci/testmap_record.py merge --previous ~/.cache/azizam/test-map.json \
-  --base "$(git rev-parse HEAD)" --out ~/.cache/azizam/test-map.json ~/.tmp/map2
-```
+Without any map the command falls back to static imports, which select most Python files for most gateway changes.
 
-`scripts/test-affected` reads the map from `AZIZAM_TEST_MAP`, default
-`~/.cache/azizam/test-map.json`. Without a map it falls back to static imports,
-which select most Python modules for most gateway changes.
+What makes a choice large, so that new code can avoid it:
+
+- A test that reads the gateway's source as text runs for every change of the files it reads. About 60 files do.
+- `getattr(thing, name)`, `vars()` or `globals()` with a computed name can see every name of a module. Names written out in
+  the function or in a constant are followed exactly. A shared fixture must only look up names that it writes out
+  (`tests/test_test_map_select.py` checks this).
 
 ### Web
 
-`vitest run --changed` when `web/` changed, and with `--e2e` the Playwright specs
-that `--only-changed` selects (build `web/` first).
+When `web/` changed, types and lint are checked. `vitest run --changed` follows imports. The test files that read files while they run always run when `web/` changed. All
+web tests run when a file changed that imports do not show: styles, settings, packages, or a file outside `web/` that a
+web test names, such as `gateway/ui_pages.json`. Without `--github`, `--e2e` needs a built `web/`.
 
 ## Limits
 
