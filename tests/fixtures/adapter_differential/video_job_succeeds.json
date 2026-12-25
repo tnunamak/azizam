@@ -225,12 +225,12 @@
       {
         "body": {
           "kind": "binary",
-          "len": 285,
+          "len": 301,
           "magic": "7b22776f726b666c",
-          "sha256": "4c11d465feb14620075355fac339e092afef0e93b9253973a08ece43695fe308"
+          "sha256": "64ee82e8b8ef6747572eaeaf4587fe192930604faaeadcd4589e89f58b287b70"
         },
         "created": "<time>",
-        "sha": "sha256:4c11d465feb14620075355fac339e092afef0e93b9253973a08ece43695fe308"
+        "sha": "sha256:64ee82e8b8ef6747572eaeaf4587fe192930604faaeadcd4589e89f58b287b70"
       },
       {
         "body": {
@@ -255,17 +255,17 @@
     ],
     "definition_ref": [
       {
-        "blob_sha": "sha256:4c11d465feb14620075355fac339e092afef0e93b9253973a08ece43695fe308",
-        "holder_kind": "job",
-        "job_id": "<job:1>"
-      },
-      {
         "blob_sha": "sha256:4d9d5205117826bfc0210336160ed00090314ea332d1ef8d9e5b88576ee1b701",
         "holder_kind": "job",
         "job_id": "<job:1>"
       },
       {
         "blob_sha": "sha256:4e9a7a59f24ddbad6d85f007a7cd67c266986bfd69be0f09acb6174618a23f2f",
+        "holder_kind": "job",
+        "job_id": "<job:1>"
+      },
+      {
+        "blob_sha": "sha256:64ee82e8b8ef6747572eaeaf4587fe192930604faaeadcd4589e89f58b287b70",
         "holder_kind": "job",
         "job_id": "<job:1>"
       }
@@ -276,7 +276,7 @@
         "envelope_json": {
           "definitions": {
             "binding": "sha256:4d9d5205117826bfc0210336160ed00090314ea332d1ef8d9e5b88576ee1b701",
-            "contract": "sha256:4c11d465feb14620075355fac339e092afef0e93b9253973a08ece43695fe308",
+            "contract": "sha256:64ee82e8b8ef6747572eaeaf4587fe192930604faaeadcd4589e89f58b287b70",
             "protocol": {
               "id": "node-graph",
               "revision": "sha256:74ba3a05d7af71265f2e9d6622cd6490d14c5ee33df594f697a96154a07f8d52"
@@ -298,7 +298,7 @@
             "incarnation": "untracked",
             "kind": "workflow",
             "record_revision": null,
-            "revision": "sha256:179dc5858314f6da9df0cafe5ecfdbb851a5fab5de7104cb7bb5f8a64858a4d3"
+            "revision": "sha256:79016dc735fa75347032403e8bdb64a645538a482cf0493e694dd85e329c68e0"
           },
           "upstream": {
             "origin_digest": "sha256:1e234fab60fcadd9d9362e437c5366d789d810a656c59ce14ecf27b6b48859d2",
@@ -476,11 +476,11 @@
           "envelope": {
             "adapter_id": "node-graph",
             "binding": "sha256:4d9d5205117826bfc0210336160ed00090314ea332d1ef8d9e5b88576ee1b701",
-            "contract": "sha256:4c11d465feb14620075355fac339e092afef0e93b9253973a08ece43695fe308",
+            "contract": "sha256:64ee82e8b8ef6747572eaeaf4587fe192930604faaeadcd4589e89f58b287b70",
             "interface_version": 2,
             "source_id": "video-ltx-2.5-t2v",
             "source_kind": "workflow",
-            "source_revision": "sha256:179dc5858314f6da9df0cafe5ecfdbb851a5fab5de7104cb7bb5f8a64858a4d3",
+            "source_revision": "sha256:79016dc735fa75347032403e8bdb64a645538a482cf0493e694dd85e329c68e0",
             "template": "sha256:4e9a7a59f24ddbad6d85f007a7cd67c266986bfd69be0f09acb6174618a23f2f"
           },
           "results": [
@@ -833,11 +833,11 @@
               "envelope": {
                 "adapter_id": "node-graph",
                 "binding": "sha256:4d9d5205117826bfc0210336160ed00090314ea332d1ef8d9e5b88576ee1b701",
-                "contract": "sha256:4c11d465feb14620075355fac339e092afef0e93b9253973a08ece43695fe308",
+                "contract": "sha256:64ee82e8b8ef6747572eaeaf4587fe192930604faaeadcd4589e89f58b287b70",
                 "interface_version": 2,
                 "source_id": "video-ltx-2.5-t2v",
                 "source_kind": "workflow",
-                "source_revision": "sha256:179dc5858314f6da9df0cafe5ecfdbb851a5fab5de7104cb7bb5f8a64858a4d3",
+                "source_revision": "sha256:79016dc735fa75347032403e8bdb64a645538a482cf0493e694dd85e329c68e0",
                 "template": "sha256:4e9a7a59f24ddbad6d85f007a7cd67c266986bfd69be0f09acb6174618a23f2f"
               },
               "results": [

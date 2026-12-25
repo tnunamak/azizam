@@ -4222,7 +4222,7 @@
       "sha256": "81f7d78194caf955b353af86db1ec009da648f4829f946631884ffefedd6f9ca"
     },
     "video.generate.ltx-2.5-i2v": {
-      "bytes": 4749,
+      "bytes": 4802,
       "full": {
         "catalog_entry": {
           "aliases": [],
@@ -4348,8 +4348,9 @@
             "description": "Make a video with sound from a starting picture and a description.",
             "properties": {
               "height": {
+                "default": 512,
                 "description": "Video height in pixels.",
-                "maximum": 704,
+                "maximum": 1280,
                 "minimum": 64,
                 "type": "integer"
               },
@@ -4379,6 +4380,7 @@
                 "type": "integer"
               },
               "width": {
+                "default": 960,
                 "description": "Video width in pixels.",
                 "maximum": 1280,
                 "minimum": 64,
@@ -4398,7 +4400,7 @@
         "extension_ref": "#/components/schemas/WorkflowExtensionInputs_video_generate_ltx_2_5_i2v",
         "run_path": null
       },
-      "sha256": "aab4ba7cf6dc4976cc2b46f4fa82b1505decd00049f12e0aee71dd78b4690e1e"
+      "sha256": "4f56dce22002a87d4b6eeecfe0688f31170829b82372f6f633a9c26f55a9f6ec"
     },
     "video.generate.ltx-2.5-keyframes": {
       "bytes": 7327,
@@ -5108,7 +5110,7 @@
       "sha256": "15f36d52086c12ce9cf96299f50477c3ba1724c09f315637e7946b62a2194997"
     },
     "video.generate.ltx-2.5-t2v": {
-      "bytes": 4014,
+      "bytes": 4067,
       "full": {
         "catalog_entry": {
           "aliases": [
@@ -5228,8 +5230,9 @@
             "description": "Make a video with sound from a description or picture.",
             "properties": {
               "height": {
+                "default": 512,
                 "description": "Video height in pixels.",
-                "maximum": 704,
+                "maximum": 1280,
                 "minimum": 64,
                 "type": "integer"
               },
@@ -5247,6 +5250,7 @@
                 "type": "integer"
               },
               "width": {
+                "default": 960,
                 "description": "Video width in pixels.",
                 "maximum": 1280,
                 "minimum": 64,
@@ -5265,7 +5269,7 @@
         "extension_ref": "#/components/schemas/WorkflowExtensionInputs_video_generate_ltx_2_5_t2v",
         "run_path": null
       },
-      "sha256": "7b899a80c5a1a0747bf3f7f9bf691997901e9583a14dd89d001f7e907c06a273"
+      "sha256": "268cde7c9f549698131077bd4e8f8c8c952412e377f430a57a6151d227ff3020"
     },
     "video.generate.minimax-h3-i2v": {
       "bytes": 4668,

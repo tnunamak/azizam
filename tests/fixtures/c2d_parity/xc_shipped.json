@@ -555,7 +555,7 @@
         },
         "identity": {
           "id": "video.generate.ltx-2.5-i2v",
-          "manifest_hash": "703fe8b5b5552587835da5784775b016914a696b557e45380ff6329fe1b33579",
+          "manifest_hash": "93a6453cec2b6c51ae89795aba020bcae58a0e45af64db32ca993ce02b2a0f5c",
           "source": null,
           "trusted": false,
           "version": "0.1.0"
@@ -1029,7 +1029,7 @@
         },
         "identity": {
           "id": "video.generate.ltx-2.5-t2v",
-          "manifest_hash": "e7c04f3265848d43caf0523d5545a039bad2d4640bc9a9effedb1da8c8f8b13f",
+          "manifest_hash": "e54a4d992fe51797da1bd2d135866a0f4aa7f5b2292ce486bac04261e246415c",
           "source": null,
           "trusted": false,
           "version": "0.1.0"
