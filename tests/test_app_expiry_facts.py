@@ -155,9 +155,11 @@ def test_a_future_share_store_stops_expiry_until_it_is_read(library):
 def test_the_command_counts_and_changes_nothing(library, capsys):
     asset = library.song()
     before = {path: path.read_bytes() for path in library.folder.parent.rglob("*") if path.is_file()}
-    assert reader.main(["--library", str(library.folder), "--app", "robot", "--admin-db", str(library.admin),
-                        "--jobs-db", str(library.jobs), "--receipts-db", str(library.receipts)]) == 0
-    assert json.loads(capsys.readouterr().out)["would_go"] == [asset]
+    command = ["--library", str(library.folder), "--app", "robot", "--admin-db", str(library.admin),
+               "--jobs-db", str(library.jobs), "--receipts-db", str(library.receipts)]
+    for choice, would_go in (([], []), (["--unmarked", "expire"], [asset])):
+        assert reader.main([*command, *choice]) == 0
+        assert json.loads(capsys.readouterr().out)["would_go"] == would_go
     after = {path: path.read_bytes() for path in library.folder.parent.rglob("*") if path.is_file()}
     assert {p: b for p, b in after.items() if not p.name.endswith(("-shm", "-wal"))} == {
         p: b for p, b in before.items() if not p.name.endswith(("-shm", "-wal"))}
