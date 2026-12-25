@@ -1,21 +1,29 @@
 name: CI
+run-name: "small: ${{ inputs.ref }} ${{ inputs.note }}"
 
-# Hosted CI runs only when started by hand. The routine gate is
-# scripts/ci-local, which runs these same jobs on the owner's machine and
-# posts a "signoff" commit status (docs/ops/CI.md).
+# The named test files of any pushed branch or commit, in a few minutes. This branch is never merged.
 on:
   workflow_dispatch:
+    inputs:
+      ref: {description: Branch or commit to test, required: true, type: string}
+      note: {description: A word to find the run by, default: "", type: string}
+      python: {description: Python test files, default: "", type: string}
+      web: {description: "Web unit test files under web/, or check for types, lint and all", default: "", type: string}
+      ui: {description: Browser test files under web/, default: "", type: string}
 
-concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+permissions:
+  contents: read
 
 jobs:
   python-tests:
     name: Python tests
+    if: inputs.python != ''
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
 
       - uses: astral-sh/setup-uv@v6
         with:
@@ -61,45 +69,24 @@ jobs:
           env -i HOME="$HOME/.tmp/hermetic-uv-home" PATH="$(dirname "$(command -v uv)"):/usr/bin:/bin" UV_CACHE_DIR="$HOME/.tmp/hermetic-uv-cache" UV_NO_CONFIG=1 uv pip sync --no-build --strict --require-hashes --link-mode copy --python "$seed_env/bin/python" tests/requirements-hermetic.lock
 
       - name: Run hermetic pytest
-        run: scripts/run-hermetic-pytest.sh -q
-
-  fresh-instance:
-    name: Fresh instance e2e
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: astral-sh/setup-uv@v6
-        with:
-          version: "0.12.21"
-          enable-cache: true
-          cache-dependency-glob: tests/requirements-hermetic.lock
-
-      - name: Provision test environment
+        env:
+          FILES: ${{ inputs.python }}
         run: |
-          set -euo pipefail
-          uv python install 3.12.13 --managed-python --no-progress
-          uv venv --python 3.12.13 "$RUNNER_TEMP/azizam-fresh-instance-venv"
-          uv pip sync --no-build --strict --require-hashes --link-mode copy --python "$RUNNER_TEMP/azizam-fresh-instance-venv/bin/python" tests/requirements-hermetic.lock
-
-      - name: Run native fresh-instance journey
-        env:
-          FRESH_INSTANCE_PYTHON: ${{ runner.temp }}/azizam-fresh-instance-venv/bin/python
-        run: scripts/e2e/fresh_instance.sh
-
-      - name: Run compose fresh-instance journey
-        env:
-          FRESH_INSTANCE_PYTHON: ${{ runner.temp }}/azizam-fresh-instance-venv/bin/python
-        run: scripts/e2e/fresh_instance.sh --compose
+          read -ra files <<< "$FILES"
+          scripts/run-hermetic-pytest.sh -q "${files[@]}"
 
   web-check:
     name: Web check
+    if: inputs.web != ''
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: web
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
 
       - uses: actions/setup-node@v4
         with:
@@ -111,13 +98,22 @@ jobs:
         run: npm ci
 
       - name: Run check
-        run: npm run check
+        env:
+          FILES: ${{ inputs.web }}
+        run: |
+          if [[ "$FILES" == check ]]; then npm run check; exit; fi
+          read -ra files <<< "$FILES"
+          npx vitest run "${files[@]}"
 
   web-e2e:
     name: Production UI journey
+    if: inputs.ui != ''
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -143,7 +139,12 @@ jobs:
           npx playwright install --with-deps chromium
       - name: Check routes, accessibility and real API journeys
         working-directory: web
-        run: npm run test:e2e
+        env:
+          FILES: ${{ inputs.ui }}
+          UI_E2E_STATE_ROOT: ${{ github.workspace }}/.ui-e2e-state
+        run: |
+          read -ra files <<< "$FILES"
+          npx playwright test --config playwright.config.ts "${files[@]}"
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
