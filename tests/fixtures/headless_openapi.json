@@ -21495,7 +21495,7 @@
                 }
               }
             },
-            "description": "Job not finished yet (`media_job_not_ready`)."
+            "description": "Job not finished yet (`media_job_not_ready`), or it ended without a result (`media_job_failed`, `media_job_canceled`)."
           },
           "410": {
             "content": {

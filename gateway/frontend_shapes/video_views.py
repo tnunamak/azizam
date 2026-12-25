@@ -14,7 +14,7 @@ from typing import Any
 
 from starlette.responses import JSONResponse, Response
 
-from gateway import asset_types, media_delivery, media_metadata, provenance
+from gateway import asset_types, client_errors, media_delivery, media_metadata, provenance
 from gateway.openai_media_schemas import VIDEO_DELETED_OBJECT
 from gateway.frontend_shapes import _wire
 from gateway.frontend_shapes._base import TERMINAL
@@ -149,8 +149,9 @@ class VideoViews:
 
     def render_bytes(self, view: RunJobView, jobs: JobService, caller: CallerContext, *, metadata_mode: str | None = None,
                      caller_person_id: str | None = None, never_keep: bool = False,
-                     on_delivered: DeliveryNote | None = None) -> Response:
-        """The finished job's one file. A job not finished is 404 ``<wire>_not_ready`` with the wire's status word.
+                     on_delivered: DeliveryNote | None = None, retry_after_s: int | None = None) -> Response:
+        """The finished job's one file. A job still waiting or running is 404 ``<wire>_not_ready`` with the wire's status
+        word and the time to ask again (``retry_after_s``); one that failed or was cancelled is a final 409.
 
         ``metadata_mode`` is the one the request asked for; without it the job's own submit-time choice stands, and then
         ``full``. ``full`` is for the maker only, while the prompt is kept. ``none`` strips the metadata from the bytes
@@ -162,10 +163,15 @@ class VideoViews:
             # A limit refused the result while it was read: the content answers with the refusal and its code, as the old route did.
             return JSONResponse({"error": {"message": view.failure.message, "type": "api_error", "code": view.failure.code}},
                                 status_code=view.failure.upstream_status or 502)
+        if view.status in ("failed", "canceled"):
+            reason = public_failure_message(view.failure) if view.failure is not None else None
+            return _wire.ended_response(self.wire_name, self.wire_name, view.status, reason)
         if view.status != "succeeded":
             word = WIRE_STATUS.get(effective_status(view), "queued")
+            seconds = client_errors.retry_after(None if retry_after_s is None else str(retry_after_s))
             return _wire.error_response(404, f"{self.wire_name.capitalize()} content is not ready yet (status={word})",
-                                        code=f"{self.wire_name}_not_ready")
+                                        code=f"{self.wire_name}_not_ready",
+                                        headers={"Retry-After": seconds} if seconds else None)
         refs = [ref for ref in self.media_refs(view) if ref.media_type.startswith(self.output_prefix)]
         if len(refs) != 1:
             return _wire.error_response(500, f"No {self.wire_name} output found in job", kind="api_error")

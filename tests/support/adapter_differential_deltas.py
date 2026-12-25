@@ -423,7 +423,12 @@ _AUDIO_KEY = ("idempotency_acceptance on the audio job route: one job per Idempo
 _IMAGE_KEY = ("idempotency_acceptance on the image job route: a keyed job row's metadata.request_hash is now the digest of the "
               "owner's request body (it was the key's digest, which the job id already carries), the run identity a replay is "
               "compared against with its maker; the first submit's status, body and engine requests are unchanged")
+_FAILED_CONTENT = ("the content of a failed job is a final 409 that gives the job's reason and says x-should-retry: false; it was "
+                   "a not-ready answer, which a program polls for ever")
 RERECORDED: dict[str, str] = {
+    "video_execution_error": _FAILED_CONTENT,
+    "image_job_upstream_failure": _FAILED_CONTENT,
+    "s7_aj_upstream_failure": _FAILED_CONTENT,
     "video_job_succeeds": _ASSET_URL,
     "audio_generate_job": _ASSET_URL,
     **{f"s7_{cell}_cancel_finished": _ASSET_URL for cell in ("ig", "ie", "iv", "as", "aj")},

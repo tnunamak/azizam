@@ -314,7 +314,7 @@
       "sha256": "a6adde5a331bcc53769605513bdacb6293b81acc8249a21f9d2ae5f917c18a27"
     },
     "/gateway/v1/media/jobs/{job_id}/content": {
-      "bytes": 1640,
+      "bytes": 1713,
       "full": {
         "get": {
           "responses": {
@@ -346,7 +346,7 @@
                   }
                 }
               },
-              "description": "Job not finished yet (`media_job_not_ready`)."
+              "description": "Job not finished yet (`media_job_not_ready`), or it ended without a result (`media_job_failed`, `media_job_canceled`)."
             },
             "410": {
               "content": {
@@ -379,7 +379,7 @@
           }
         }
       },
-      "sha256": "2ccfdba86a41f4a90e3142b86b67ee2dad4ef74112040ddebd66108ba92ce9c7"
+      "sha256": "9ba6581f60beb673351e4b58afeb0ecb78582095c1193b7fb1bd1affc1517744"
     },
     "/gateway/v1/workflows/{workflow_id}/run": {
       "bytes": 3080,

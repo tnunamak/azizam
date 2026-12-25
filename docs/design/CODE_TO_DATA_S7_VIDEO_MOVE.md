@@ -279,7 +279,8 @@ reconcile loop never touched job views. V5d's rig helper (section 5.2) exists be
 Order, as `proxy_graph_video_content` (`proxy.py:13136`):
 
 1. 503 `Video generation not enabled` when `DERIVED.COMFY_ENABLED` is false (unchanged, in the thin handler).
-2. Not a job of the caller: 404. Not succeeded: 404 `Video content is not ready yet (status=<wire word>)`, code `video_not_ready`,
+2. Not a job of the caller: 404. Failed or cancelled: 409 `video_failed` or `video_canceled` with the job's own reason, no
+   `Retry-After`, `x-should-retry: false`. Waiting or running: 404 with `Retry-After`, `Video content is not ready yet (status=<wire word>)`, code `video_not_ready`,
    type `invalid_request_error` (`shapes.py:531` today uses a different type; V5b makes it `invalid_request_error`, video-70).
 3. One result with `media_type video/*`; otherwise 500 `No video output found in job` (type `api_error`).
 4. **Result processing before store (adapter side).** The audio strip (`record.audio is False` -> `media_metadata.strip_audio`,

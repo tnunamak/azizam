@@ -17,7 +17,7 @@ Features:
 
 from gateway.capability_ids import INNER_HOP_ADMISSION, INNER_HOP_ENDPOINTS, INTENT_CAPABILITIES, inner_hop_endpoints_for
 from gateway.service_priority import service_priority
-from gateway import caller_watch, card_host, card_jobs, card_rules, job_retry_hint, job_wake, gpu_admission, engine_egress, engine_inventory, engine_record_defaults, status_words, workflow_prompts, memory_failure_words
+from gateway import caller_watch, card_host, card_jobs, card_rules, job_retry_hint, job_times, job_wake, gpu_admission, engine_egress, engine_inventory, engine_record_defaults, status_words, workflow_prompts, memory_failure_words
 from gateway.image_size import SIZE_REFUSAL, read_size
 
 _GRAPH_WORDS = status_words.words("images")
@@ -14399,6 +14399,7 @@ async def proxy_graph_video_content(
             media_type="application/json"
         )
 
+    poll_s = client_errors.retry_after(str(job_times.POLL_S))
     headers = configured_downstream_headers(auth_context, _graph_service_id(_VIDEO_GRAPH_CAPABILITY))
     try:
         async with engine_egress.async_client(timeout=httpx.Timeout(60, connect=10)) as client:
@@ -14425,6 +14426,7 @@ async def proxy_graph_video_content(
                         }),
                         status_code=404,
                         media_type="application/json",
+                        headers={"Retry-After": poll_s},
                     )
                 return Response(
                     content=json.dumps({"error": {"message": "video_id not found", "type": "not_found"}}),
@@ -14432,6 +14434,12 @@ async def proxy_graph_video_content(
                     media_type="application/json"
                 )
             sora_status, _ = _job_status_from_history(job)
+            if sora_status == "failed":
+                failure = _chain_failure_error(
+                    _video_job_records.get(prompt_id), job,
+                    _graph_error_message(job, _video_workflows.get(prompt_id), capability=_VIDEO_GRAPH_CAPABILITY) or "",
+                )
+                return frontend_shapes.ended_response("video", "video", "failed", failure["message"])
             if sora_status != "succeeded":
                 return Response(
                     content=json.dumps({
@@ -14442,7 +14450,8 @@ async def proxy_graph_video_content(
                         }
                     }),
                     status_code=404,
-                    media_type="application/json"
+                    media_type="application/json",
+                    headers={"Retry-After": poll_s},
                 )
 
             selected_name, file_info, refusal = _select_video_file(job, _video_manifest_of_job(prompt_id))
@@ -29102,6 +29111,8 @@ async def gateway_media_job_content(job_id: str, request: Request):
         if policy_response is not None:
             return policy_response
     status_value = str(job.get("status") or "")
+    if status_value in (media_jobs.STATUS_FAILED, media_jobs.STATUS_CANCELED):
+        return frontend_shapes.ended_response("job", "media_job", status_value, job.get("error"), status=status_value)
     if status_value != media_jobs.STATUS_SUCCEEDED:
         return Response(
             content=json.dumps({
@@ -31235,6 +31246,16 @@ async def _video_job_view(shape, video_id: str, auth_context: AuthContext):
                    result_metadata={**view.result_metadata, **counts})
 
 
+def _job_ask_again_s(view: Any) -> int | None:
+    """Seconds until a job that is waiting or being made is likely done; None once it has ended."""
+    if view.status not in ("queued", "running"):
+        return None
+    entry = WORKFLOW_SNAPSHOTS.current().get(view.workflow_id) if WORKFLOW_SNAPSHOTS is not None else None
+    job = media_jobs.get(view.job_id, audience="internal", path=media_jobs.DB_PATH) or {}
+    return job_times.ask_again_after_s((entry.contract if entry is not None else {}).get("typical_seconds"),
+                                       job.get("started_at"), time.time())
+
+
 def _names_a_video_job(shape, video_id: str) -> bool:
     """True when the id has the job store's form: a job that is not found is unknown, never an older record."""
     return shape is not None and _video_ledger(shape).names_a_job(video_id)
@@ -31285,7 +31306,8 @@ async def videos_content(video_id: str, request: Request):
             shape.render_bytes, view, _workflow_job_service(), auth_context,
             metadata_mode=delivery.requested_mode if delivery is not None else None,
             caller_person_id=_auth_person_id(auth_context), never_keep=bool(household["never_keep"]),
-            on_delivered=_index_video_job_delivery)
+            on_delivered=_index_video_job_delivery,
+            retry_after_s=await asyncio.to_thread(_job_ask_again_s, view))
     if _names_a_video_job(shape, video_id):
         return shape.unknown_id()
     prompt_id = _prompt_id_from_video_id(video_id)

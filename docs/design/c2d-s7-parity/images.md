@@ -140,7 +140,7 @@ Handler: `gateway_image_generations_media_job` (proxy.py:25844-26075). Route tab
 | images-J26 | 9 | GET `/gateway/v1/media/jobs/{id}/results`: list of results. | gateway/api.py:796 | unpinned | unknown |
 | images-J27 | 9 | GET `/gateway/v1/media/jobs/{id}/events`. | gateway/api.py:822 | unpinned | unknown |
 | images-J28 | 9 | POST `/gateway/v1/media/jobs/{id}/cancel`: 503 `media_jobs_unavailable`; 400 `invalid_media_job_cancel`; 409 `media_job_cancel_conflict`; 202 if cancel_requested else 200; 404 `media_job_not_found`. | gateway/api.py:948-985 | unpinned | unknown |
-| images-J29 | 9 | GET `/gateway/v1/media/jobs/{id}/content`: 404 `media_job_not_found`; 409 `media_job_not_ready` with status; output missing or unavailable → 410 or 503 (Retry-After 5); unsupported intent → 400 `unsupported_media_job_content`; missing assets → 502 `media_job_assets_missing`. | proxy.py:26092-26190 | unpinned | unknown |
+| images-J29 | 9 | GET `/gateway/v1/media/jobs/{id}/content`: 404 `media_job_not_found`; 409 `media_job_not_ready` with status while it waits or runs, final 409 `media_job_failed` or `media_job_canceled`; output missing or unavailable → 410 or 503 (Retry-After 5); unsupported intent → 400 `unsupported_media_job_content`; missing assets → 502 `media_job_assets_missing`. | proxy.py:26092-26190 | unpinned | unknown |
 | images-J30 | 8 | Content response: `_openai_image_payload_from_media_job` shapes OpenAI-style `data[]`. | proxy.py:23744 | unpinned | unknown |
 | images-J31 | 9 | Progress is set to 5 when the job starts running (proxy.py:24036-24280). The job list route for image jobs was NOT verified in this pass. | proxy.py:24036-24280 | unpinned | unknown |
 

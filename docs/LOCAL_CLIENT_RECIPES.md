@@ -464,7 +464,9 @@ curl -s http://127.0.0.1:5000/v1/videos \
 Request fields map as follows: `prompt` to the text encoder; `seconds` to frame count at 24 fps;
 `size` to width x height; `input_reference` to the first frame; `seed` and `negative_prompt`
 (LTX only); `image_strength` (LTX i2v, 0-1, default 0.7). `GET /v1/videos/{id}` polls and
-`GET /v1/videos/{id}/content` returns the MP4 (with audio). The create response reports the
+`GET /v1/videos/{id}/content` returns the MP4 (with audio). While the video waits or is being made,
+content answers 404 `video_not_ready` with `Retry-After`; ask again then. 409 `video_failed` or
+`video_canceled` is final: stop polling and send the request again if you still want the video. The create response reports the
 `size` and `actual_seconds` that were really used.
 
 | Model | seconds | size | Frames | Measured (3090) |

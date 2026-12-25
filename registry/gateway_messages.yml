@@ -24,6 +24,11 @@ transition_unsupported: This engine's residency domain enables transitions, and 
 engine_transitioning: The engine is changing state and is not admitting requests now. Retry after the stated delay.
 chat_engine_off: Local chat has been off since at least {since}. It may be paused while another job uses the graphics card. Try again in about {wait}.
 engine_kept_off: 'The owner has kept this out of use since {since}: {reason}'
+result_failed: 'This {thing} failed: {reason}. Send the request again to make a new one.'
+result_canceled: This {thing} was cancelled.
+result_no_reason: it stopped unexpectedly
+source_video_failed: The source video failed, so there is no video to start from. Choose another one.
+source_video_canceled: The source video was cancelled, so there is no video to start from. Choose another one.
 audio_translation_unsupported: Audio translation is not supported by the configured local STT backend. This gateway will not return transcription output from the translations route.
 video_extend_shots_unsupported: shots is not supported on extensions; call extensions once per shot, or send shots to POST /v1/videos
 video_extend_not_configured: Video extension is not configured on this gateway. Set videos.extend_workflow in proxy_config.yml to enable it.

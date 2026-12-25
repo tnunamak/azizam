@@ -234,6 +234,28 @@ class TestVideosStatusAndContent(VideoRegistryTestCase):
         body = json.loads(response.body)
         self.assertEqual(body["error"]["code"], "video_not_ready")
         self.assertIn("queued", body["error"]["message"])
+        self.assertEqual(response.headers["Retry-After"], "10")
+
+    async def test_content_of_a_failed_job_is_a_final_409_with_the_reason_the_status_gives(self) -> None:
+        self._seed("p1", created_at=1000)
+        entry = {"status": {"completed": False, "messages": [["execution_error", {
+            "node_id": "7", "node_type": "Sampler", "exception_type": "ValueError", "exception_message": "private words"}]]},
+            "outputs": {}}
+        client = _FakeVideoAsyncClient(history={"p1": entry})
+
+        with patch.object(proxy.httpx, "AsyncClient", lambda **_k: client):
+            status = await proxy.proxy_graph_video_status(proxy._video_id_from_prompt_id("p1"), access_context())
+            response = await proxy.proxy_graph_video_content(proxy._video_id_from_prompt_id("p1"), access_context())
+
+        self.assertEqual(response.status_code, 409)
+        self.assertNotIn("Retry-After", response.headers)
+        self.assertEqual(response.headers["x-should-retry"], "false")
+        error = json.loads(response.body)["error"]
+        self.assertEqual(error["code"], "video_failed")
+        reason = json.loads(status.body)["error"]["message"]
+        self.assertEqual(error["message"], f"This video failed: {reason}. Send the request again to make a new one.")
+        self.assertNotIn("private words", error["message"])
+        self.assertNotIn("ValueError", error["message"])
 
 
 class TestVideosList(VideoRegistryTestCase):

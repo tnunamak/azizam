@@ -36,6 +36,8 @@ Every refusal the old create, edit, extend, status, content, list and delete rou
 | list_after_unknown | 400 | `invalid_request_error` | `after` | `cursor_not_found` | after cursor does not reference a currently known video job (it may have been deleted or evicted) |
 | edit_no_prompt | 400 | `invalid_request_error` | `prompt` | - | prompt is required |
 | edit_no_source | 400 | `invalid_request_error` | `video` | - | video is required: upload a file or pass {"id": "video_..."} |
+| content_failed | 409 | `invalid_request_error` | - | `video_failed` | This video failed: {reason}. Send the request again to make a new one. |
+| content_canceled | 409 | `invalid_request_error` | - | `video_canceled` | This video was cancelled. |
 | content_not_ready | 404 | `invalid_request_error` | - | `video_not_ready` | Video content is not ready yet (status=queued) |
 | content_view_error | 502 | `api_error` | - | - | ComfyUI /view error: 404 |
 | extend_seconds_text | 400 | `invalid_request_error` | `seconds` | `invalid_value` | seconds must be a number |

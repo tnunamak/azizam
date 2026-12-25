@@ -856,7 +856,7 @@ def augment_openapi(
         content["responses"] = {
             "200": {"description": "Signed URLs of the finished assets.",
                     "content": {_JSON: {"schema": _ref("MediaJobContent")}}},
-            "409": {"description": "Job not finished yet (`media_job_not_ready`).",
+            "409": {"description": "Job not finished yet (`media_job_not_ready`), or it ended without a result (`media_job_failed`, `media_job_canceled`).",
                     "content": {_JSON: {"schema": _ERROR_REF}}},
             "410": {"description": "Output files are missing (`media_job_outputs_missing`).",
                     "content": {_JSON: {"schema": _ERROR_REF}}},

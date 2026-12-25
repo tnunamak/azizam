@@ -23,6 +23,7 @@ _MESSAGE_FIELDS = frozenset({
     "measurement_backend_unavailable", "mcp_reconnect_required", "definition_unavailable",
     "asset_delete_not_found_description", "protocol_failure_default", "protocol_upstream_refused",
     "stt_chunking_defaults_note", "stt_chunking_all_saved_note",
+    "result_failed", "result_canceled", "result_no_reason", "source_video_failed", "source_video_canceled",
 })
 # Placeholders each of these flat templates takes (the rest are plain text, or checked by the explicit calls below).
 _FLAT_SLOTS: Mapping[str, frozenset[str]] = {
@@ -32,10 +33,13 @@ _FLAT_SLOTS: Mapping[str, frozenset[str]] = {
         "video_extend_shots_unsupported", "video_extend_not_configured", "voice_design_not_configured",
         "measurement_backend_unavailable", "mcp_reconnect_required", "definition_unavailable",
         "protocol_failure_default", "protocol_upstream_refused",
-        "stt_chunking_defaults_note", "stt_chunking_all_saved_note")},
+        "stt_chunking_defaults_note", "stt_chunking_all_saved_note",
+        "result_no_reason", "source_video_failed", "source_video_canceled")},
     "asset_delete_not_found_description": frozenset({"error_code"}),
     "chat_engine_off": frozenset({"since", "wait"}),
     "engine_kept_off": frozenset({"since", "reason"}),
+    "result_failed": frozenset({"thing", "reason"}),
+    "result_canceled": frozenset({"thing"}),
 }
 _TABLES_KEY = "tables"
 

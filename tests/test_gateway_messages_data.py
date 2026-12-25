@@ -36,6 +36,7 @@ MESSAGE_FIELDS = {
     "measurement_backend_unavailable", "mcp_reconnect_required", "definition_unavailable",
     "asset_delete_not_found_description", "protocol_failure_default", "protocol_upstream_refused",
     "stt_chunking_defaults_note", "stt_chunking_all_saved_note",
+    "result_failed", "result_canceled", "result_no_reason", "source_video_failed", "source_video_canceled",
 }
 
 
