@@ -272,5 +272,6 @@ def test_the_openapi_document_is_unchanged(monkeypatch) -> None:
     # Re-captured 2026-12-24: ddc91740... to 1738fcee... because a media job says its phase, place in the queue, start,
     # elapsed and typical seconds, and the 409 of its content names the two final codes; nothing else moved.
     # Re-captured 2026-12-25: 1738fcee... to 28c17904... for the same sentence in the help of GET /admin/api/audit.
+    # Re-captured 2026-12-25: 28c17904... to 6ff735a3... for the same LTX 2.5 size changes; nothing else moved.
     proxy.app.openapi_schema = None
     assert route_graph.openapi_digest(proxy.app) == _frozen()["openapi_sha256"]
