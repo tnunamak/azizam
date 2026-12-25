@@ -7478,7 +7478,7 @@ def _stored_generated(job_id: str) -> dict[str, dict[str, Any]]:
     A stored envelope that cannot be read raises ``GeneratedValueUnavailable``: the job fails and never draws a value in
     its place. So does an erased entry: the value the job was accepted with is gone, and the job must not run."""
     try:
-        envelope = definition_store.DefinitionStore(media_jobs.DB_PATH).envelope(job_id)
+        envelope = _job_definitions().envelope(job_id)
     except definition_store.DefinitionUnavailable as exc:
         _MEDIA_JOB_LOG.warning("job %s: the stored generated values were not read: %s", job_id, log_scrub.describe_error(exc))
         raise generated_defaults.GeneratedValueUnavailable(
@@ -25740,6 +25740,16 @@ _DEFINITION_GC_BATCH = 200
 _definition_stores: dict[Path, definition_store.DefinitionStore] = {}
 
 
+def _job_definitions() -> definition_store.DefinitionStore:
+    """The definitions of the jobs database, opened once. Opening checks the whole database, which takes seconds on a busy
+    disk: a request must not pay for that again, and the first use belongs on a worker thread."""
+    path = Path(media_jobs.DB_PATH)
+    store = _definition_stores.get(path)
+    if store is None:
+        store = _definition_stores[path] = definition_store.DefinitionStore(path)
+    return store
+
+
 def _collect_definition_garbage() -> None:
     """Delete pinned definitions that no job and no holder references, one bounded batch per pass.
 
@@ -25747,9 +25757,7 @@ def _collect_definition_garbage() -> None:
     may belong to an envelope that is about to commit. A busy database skips this pass; the next one runs again.
     """
     path = Path(media_jobs.DB_PATH)
-    store = _definition_stores.get(path)
-    if store is None:
-        store = _definition_stores[path] = definition_store.DefinitionStore(path)
+    store = _job_definitions()
     try:
         store.collect_garbage(grace_s=_DEFINITION_GC_GRACE_S, limit=_DEFINITION_GC_BATCH)
         result_bundle.sweep(path=path)
@@ -31145,7 +31153,7 @@ async def _forget_video_history(job_id: str, auth_context: AuthContext) -> None:
     if not prompt_id:
         return
     try:
-        envelope = await asyncio.to_thread(definition_store.DefinitionStore(media_jobs.DB_PATH).envelope, job_id)
+        envelope = await asyncio.to_thread(lambda: _job_definitions().envelope(job_id))
         service_id = envelope.service_id if envelope is not None else ""
         record = (config.get("backends") or {}).get(service_id)
         if not service_id or not isinstance(record, Mapping):
@@ -31505,7 +31513,7 @@ def _audio_job_runs_from_pin(job_id: str, job: Mapping[str, Any]) -> bool:
     """Whether an audio job must run from its pin: it recorded an envelope at accept (readable or not), or its workflow
     has a graph binding, so a job of it that recorded none was accepted before pins and fails as definition_unavailable.
     A workflow with another binding has no pin to run from."""
-    if definition_store.DefinitionStore(media_jobs.DB_PATH).has_envelope(job_id):
+    if _job_definitions().has_envelope(job_id):
         return True
     recorded, intent = str(job.get("workflow") or ""), str(job.get("intent") or "")
     manifest = _audio_job_manifest(recorded, intent) if recorded else None
