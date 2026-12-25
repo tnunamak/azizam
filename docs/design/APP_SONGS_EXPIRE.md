@@ -61,6 +61,22 @@ if the lock is taken it lets go of the database and tries again for a few second
 After a stop, the next pass takes each row that says `removing` and repeats steps 2 and 3. A file that is already gone only needs the rest; one that was
 made again or saved stays, and its row is dropped. Rows that are `done` are deleted after 30 days; until then they are what the owner's page counts.
 
+### What the code that connects the pass must guarantee
+
+Each line needs a test before the setting can be switched on.
+
+- **One at a time.** Only the gateway process runs the pass, and only one pass runs. The gateway already holds a lock for its whole life
+  (`gateway/private_tmp.py`), so a lock inside the process is enough. No command removes songs.
+- **The clock.** A clock that jumped forward must not age songs. The pass runs at the earliest an hour after the start, and only if the wall clock and
+  the monotonic clock have moved by the same time since then (within 5 minutes). Otherwise the hour starts again.
+- **Keep is true when we say so.** The mark is written under `CACHE_MUTATION_LOCK` and read back; `_write_asset_metadata` hides a failed write, so
+  without the read a full disk would answer "kept" for a song that then goes.
+- **The remover** deletes the file first, then thumbnail and sidecar, raises on any failure, and never writes to the jobs database.
+  It is not the Library's `conservative_asset_deleter`, which does.
+- **The folder** check is `_require_media_folder` against the recorded folder. It never adopts one.
+- **`since`** is set by the server when the rule is switched on or shortened, never taken from the request.
+- **An app that changes** its kind or its rule is read again for each song; the pass keeps no copy.
+
 ## Settings
 
 `library.app_expiry`: `{app_id: {"days": 7, "since": <time it was switched on or shortened>}}`. No entry means never. In the page of the app
