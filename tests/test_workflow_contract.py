@@ -443,14 +443,14 @@ def test_a_result_schema_belongs_to_json_only():
     assert pairs(doc) == [(("outputs", "picture", "media_type"), "value_invalid")]
 
 
-def test_a_peak_level_belongs_to_an_audio_output():
+def test_an_output_may_declare_a_peak_level_that_is_not_above_full_scale():
     doc = base()
     doc["outputs"]["picture"]["peak_db"] = -1
-    assert pairs(doc) == [(("outputs", "picture", "media_type"), "pattern_mismatch")]
-    doc["outputs"]["picture"]["media_type"] = "audio/flac"
     assert pairs(doc) == []
     doc["outputs"]["picture"]["peak_db"] = 1
     assert pairs(doc) == [(("outputs", "picture", "peak_db"), "limit_exceeded")]
+    doc["outputs"]["picture"]["peak_db"] = "loud"
+    assert pairs(doc) == [(("outputs", "picture", "peak_db"), "type_mismatch")]
 
 
 def test_a_result_schema_uses_the_input_grammar_without_media():
