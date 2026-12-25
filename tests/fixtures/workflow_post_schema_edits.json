@@ -806,6 +806,36 @@
         "map",
         "text_encoder"
       ]
+    },
+    {
+      "after": {
+        "background": {
+          "input": "images",
+          "output": "image",
+          "processor": "11",
+          "slot": 0
+        },
+        "reference_order": [
+          "source_image"
+        ]
+      },
+      "before": null,
+      "before_present": false,
+      "path": [
+        "bindings",
+        "comfyui",
+        "graph_roles"
+      ]
+    },
+    {
+      "after": [
+        "qwen-image-2.1"
+      ],
+      "before": null,
+      "before_present": false,
+      "path": [
+        "edit_of"
+      ]
     }
   ],
   "image.edit.seedvr2-upscale": [
@@ -908,6 +938,26 @@
         "inputs",
         "color_correction_method",
         "choice_labels"
+      ]
+    },
+    {
+      "after": {
+        "background": {
+          "input": "images",
+          "output": "image",
+          "processor": "99",
+          "slot": 0
+        },
+        "reference_order": [
+          "source_image"
+        ]
+      },
+      "before": null,
+      "before_present": false,
+      "path": [
+        "bindings",
+        "comfyui",
+        "graph_roles"
       ]
     }
   ],
@@ -1201,6 +1251,23 @@
         "comfyui",
         "map",
         "text_encoder"
+      ]
+    },
+    {
+      "after": {
+        "background": {
+          "input": "images",
+          "output": "image",
+          "processor": "10",
+          "slot": 0
+        }
+      },
+      "before": null,
+      "before_present": false,
+      "path": [
+        "bindings",
+        "comfyui",
+        "graph_roles"
       ]
     }
   ],

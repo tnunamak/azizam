@@ -401,7 +401,6 @@ def test_every_workflow_file_the_release_names_ships_in_the_repository():
     declared = {binding["workflow"] for manifest in manifests for binding in (manifest.get("bindings") or {}).values()
                 if isinstance(binding.get("workflow"), str)}
     declared |= {entry["file"] for name in ("audio.yml", "videos.yml") for entry in documents[name].get("workflows", {}).values()}
-    declared |= set(documents["images.yml"].get("graph_roles", {}))
     bundled = {path.relative_to(ROOT).as_posix() for path in (ROOT / "workflows").rglob("*.json") if not path.name.endswith(".ui.json")}
     assert declared and declared <= bundled, sorted(declared - bundled)
 

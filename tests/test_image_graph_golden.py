@@ -6,8 +6,8 @@ every posted graph equal after parse to its recorded value. ``tests/fixtures/ima
 posted to ``/prompt`` (parsed from the raw request body, in post order), the receipt's requested and resolved workflow
 names, and the key each round asked the VRAM estimate for (the batching key).
 
-Each case runs with the release's graph_roles table in place. The scenarios that read distinct roles also run with an
-empty one (the graph's own ``_meta`` block then supplies what no other home carries); the engine must receive the same graphs both ways.
+Each case runs with the graph_roles the manifest's binding carries. The scenarios that read distinct roles also run without
+them (the graph's own ``_meta`` block then supplies what no other home carries); the engine must receive the same graphs both ways.
 
 Cases: every generate workflow with a size that is not the default, with ``n=2`` (and a known VRAM estimate, so one round
 carries the batch), with ``background=transparent``, with no seed sent, and with the workflow's own ``batch_size`` input;
@@ -35,9 +35,7 @@ import yaml
 from PIL import Image
 
 import proxy
-from tests.support.graph_service import GRAPH_SERVICE_ID, graph_record
 from tests import test_adapter_differential as base
-from gateway import image_graph_roles
 from tests.support.adapter_differential_rig import GatewayRig, comfy_exchanges, history_done
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -157,23 +155,19 @@ def _mask_seeds(graph: dict, manifest: dict) -> None:
         graph[target["node"]]["inputs"][target["input"]] = "<random-seed>"
 
 
-def release_graph_roles() -> dict:
-    """The graph_roles table the release ships (registry/defaults/images.yml), checked against the registry.
-
-    The test deployment's images block was imported as the owner's whole state before the table existed, so the
-    config it boots with has an empty table; the release's own table is put in place for the "release" runs.
-    """
-    section = yaml.safe_load((ROOT / "registry" / "defaults" / "images.yml").read_text())
-    table = image_graph_roles.load(section, proxy.GATEWAY_WORKFLOW_REGISTRY, proxy.DERIVED._GRAPH_BINDING)
-    assert len(table) == 4
-    return table
+def _without_graph_roles(manifest: dict | None) -> dict | None:
+    """``manifest`` as an owner's older record holds it: no ``graph_roles`` in its bindings."""
+    if manifest is None:
+        return None
+    return {**manifest, "bindings": {key: {name: value for name, value in binding.items() if name != "graph_roles"}
+                                     for key, binding in manifest["bindings"].items()}}
 
 
-def observe(tmp_path: Path, scenario: str, name: str, run: int, roles: str = "release", *, distinct_uploads: bool = False, reload_reference_order: bool = False) -> dict:
+def observe(tmp_path: Path, scenario: str, name: str, run: int, roles: str = "release", *, distinct_uploads: bool = False) -> dict:
     """One case on a fresh rig: the graphs the engine received and what the route recorded about them.
 
-    ``roles`` is "release" (the shipped graph_roles table is in place) or "graph-meta" (the table is empty, as for an
-    install whose images section does not carry it): the engine must receive the same graphs either way.
+    ``roles`` is "release" (the manifest's binding carries its graph_roles) or "graph-meta" (it does not, as for an owner's
+    older record): the engine must receive the same graphs either way.
     """
     path, call = _request(scenario, name)
     posted: list[dict] = []
@@ -200,18 +194,9 @@ def observe(tmp_path: Path, scenario: str, name: str, run: int, roles: str = "re
         if scenario == "generate-noseed":
             from gateway import generated_defaults
             rig.monkeypatch.setattr(generated_defaults, "secure_source", lambda low, high: SEED)
-        rig.monkeypatch.setattr(proxy, "_IMAGE_GRAPH_ROLES", release_graph_roles() if roles == "release" else {})
-        if reload_reference_order:
-            candidate = dict(proxy.config)
-            candidate["backends"] = {**candidate["backends"], GRAPH_SERVICE_ID: graph_record(**candidate["backends"]["comfy"])}
-            candidate["images"] = yaml.safe_load((ROOT / "registry/defaults/images.yml").read_text())
-            entry = candidate["images"]["graph_roles"][f"workflows/images/{name}.json"]
-            entry["reference_order"].reverse()
-            # Use the real reload/publication path; only its candidate source is stubbed.
-            rig.monkeypatch.setattr(proxy, "_runtime_config_for_reload", lambda: (candidate, None))
-            rig.monkeypatch.setattr(proxy, "_IMAGE_GRAPH_ROLES", proxy._IMAGE_GRAPH_ROLES)
-            proxy.reload_runtime_config()
-            assert list(proxy._IMAGE_GRAPH_ROLES[f"workflows/images/{name}.json"]["reference_order"]) == entry["reference_order"]
+        if roles == "graph-meta":
+            read = proxy._image_graph_roles
+            rig.monkeypatch.setattr(proxy, "_image_graph_roles", lambda manifest, *rest: read(_without_graph_roles(manifest), *rest))
         estimate = 100 if scenario in ("generate-n2", "edit-n2", "generate-batch-input") else None
 
         def spy(workflow_name, width, height):
@@ -243,7 +228,7 @@ def observe(tmp_path: Path, scenario: str, name: str, run: int, roles: str = "re
     }
 
 
-# Every case runs with the release's graph_roles table. The empty-table ("graph-meta") run reads each role from the graph's own
+# Every case runs with the manifest's graph_roles. The "graph-meta" run, without them, reads each role from the graph's own
 # ``_meta`` block: it runs for every workflow, on the scenarios that read a role that no other scenario of the
 # workflow reads. The plain "generate" and "generate-noseed" scenarios read the prompt, size and seed that "generate-n2" reads
 # too; "edit" reads the image slots that "edit-transparent" reads too (the multi-reference workflow has no transparent edit).

@@ -319,7 +319,7 @@ def test_runtime_reload_failure_keeps_published_snapshot_and_config(tmp_path, mo
     # Exercise the real publication boundary; preparatory derivations stay value-only.
     monkeypatch.setattr(proxy, "_derive_backend_constants", lambda *a, **k: {"_GRAPH_BINDING": "unused"})
     monkeypatch.setattr(proxy, "_load_gateway_workflow_registry", lambda **k: None)
-    monkeypatch.setattr(proxy, "_load_image_graph_roles", lambda *a: {})
+    monkeypatch.setattr(proxy.image_graph_roles, "check_registry", lambda *a: None)
     with pytest.raises(rs.SnapshotBuildError, match="missing_route_service"):
         proxy._publish_runtime_config({"backends": runtime(graph())["backends"]})
     assert proxy.GATEWAY_REGISTRY_PROVIDER.current() is before
