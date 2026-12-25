@@ -643,6 +643,25 @@ def test_replayed_pictures_are_bounded_by_count_and_encoded_bytes(monkeypatch):
     assert [p["source"]["data"] for p in blocks if p["type"] == "image"] == data[-1:]
 
 
+def test_pictures_are_read_away_from_the_event_loop_and_only_a_few_broken_ones(env, monkeypatch):
+    import threading
+
+    connect(env)
+    readers = []
+
+    def cut_off(_block):
+        readers.append(threading.current_thread())
+        return False
+
+    monkeypatch.setattr(claude_code_runner, "_is_whole_picture", cut_off)
+    assert _rebuilt_chat(env, *map(_tiny_replay_png, range(20))).status_code == 200
+    # run() keeps the event loop on this thread: a slow picture must not hold up the other requests.
+    assert readers and threading.current_thread() not in readers
+    assert len(readers) == claude_code_runner._MAX_PICTURES_READ
+    text = "".join(b["text"] for b in _sent(runs(env)[0]))
+    assert "[picture 20 unavailable]" in text and "[picture 1 not replayed]" in text
+
+
 def test_turns_another_model_answered_are_added_to_the_session_as_a_transcript(env):
     connect(env)
     messages = [{"role": "user", "content": "hi"}]
