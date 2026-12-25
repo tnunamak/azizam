@@ -110,14 +110,16 @@ class VideoViews:
             body["azizam_warnings"] = view.result_metadata["azizam_warnings"]
         if view.status == "canceled":
             # The wire has no word for a cancelled job, so its status is "failed"; the error says what happened.
-            body["error"] = {"code": f"{self.wire_name}_canceled",
-                             "message": _wire.ended_message(self.wire_name, "canceled", None)}
+            body["error"] = {"code": f"{self.wire_name}_canceled", "message": self._canceled_message()}
         elif view.failure is not None:
             # The code is the wire's own word for any failed job, as it always was; the message keeps the cause.
             body["error"] = {"code": f"{self.wire_name}_generation_failed", "message": public_failure_message(view.failure)}
             if isinstance(view.result_metadata.get("chain_error"), Mapping):
                 body["error"] = dict(view.result_metadata["chain_error"])
         return body
+
+    def _canceled_message(self) -> str:
+        return _wire.ended_message(self.wire_name, "canceled", None)
 
     def list_item(self, view: RunJobView, facts: Mapping[str, Any] | None = None) -> dict[str, Any]:
         """One job as the list route shows an item: the status word of the job's own status body, the error as its text, and
@@ -126,8 +128,10 @@ class VideoViews:
         item: dict[str, Any] = {"id": body["id"], "object": body["object"], "model": body.get("model"), "size": body.get("size"),
                                 "seconds": body.get("seconds"), "created_at": body["created_at"], "completed_at": body["completed_at"],
                                 "prompt": body["prompt"]}
-        if body["error"] is not None:
-            item["error"] = public_failure_message(view.failure) if view.status == "failed" else body["error"]["message"]
+        if view.status == "canceled":
+            item["error"] = self._canceled_message()
+        elif view.failure is not None:
+            item["error"] = public_failure_message(view.failure)
         item["status"] = body["status"]
         item["progress"] = body["progress"]
         return item
