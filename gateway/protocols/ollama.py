@@ -859,7 +859,8 @@ def _apply_options(canonical: dict[str, Any], options: Any) -> None:
 
 
 def _apply_format(canonical: dict[str, Any], fmt: Any) -> None:
-    if fmt is None:
+    # Many clients send an empty string for "no format", as the API reads it.
+    if fmt is None or fmt == "":
         return
     if fmt == "json":
         canonical["response_format"] = {"type": "json_object"}

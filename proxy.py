@@ -33963,12 +33963,12 @@ async def _build_prior_messages(previous_response_id: Optional[str], auth_contex
     """Walk the stored chain for previous_response_id and rebuild messages.
 
     A chain the caller cannot see (unknown, expired, deleted, or created by
-    another key) is an error. Continuing without the context would answer a
-    different question than the caller asked."""
+    another key), also only its oldest part, is an error. Continuing without
+    the context would answer a different question than the caller asked."""
     if not previous_response_id:
         return []
-    chain = responses_store.walk_chain(previous_response_id)
-    if not chain or not all(_responses_row_visible(row, auth_context) for row in chain):
+    chain = await asyncio.to_thread(responses_store.walk_chain, previous_response_id)
+    if not chain or chain[0].get("previous_response_id") or not all(_responses_row_visible(row, auth_context) for row in chain):
         raise _PreviousResponseNotFound(previous_response_id)
     return responses_translator.stored_chain_to_messages(chain)
 
@@ -34127,6 +34127,36 @@ async def _forward_chat_completions(
     finally:
         if not stream:
             await client.aclose()
+
+
+async def _forward_while_caller_waits(
+    request: Request, auth_context, cc_body: dict, *, stream: bool,
+) -> httpx.Response | tuple[httpx.AsyncClient, httpx.Response] | None:
+    """``_forward_chat_completions``, stopped when the caller leaves before it returns; then None.
+
+    Until then the caller has no response id, so nobody could fetch the answer later. The watcher is closed
+    before a stream is handed on: from there Starlette's own listener is the only reader of ``receive``.
+    """
+    watcher = RequestDisconnectWatcher(request.receive)
+    waiting = asyncio.timeout(None)
+
+    async def stop_when_caller_leaves() -> None:
+        await watcher.wait()
+        waiting.reschedule(asyncio.get_running_loop().time())
+
+    guard: asyncio.Task[None] | None = None
+    try:
+        async with waiting:
+            guard = asyncio.create_task(stop_when_caller_leaves())
+            return await _forward_chat_completions(request, auth_context, cc_body, stream=stream)
+    except TimeoutError:
+        if waiting.expired():
+            return None
+        raise
+    finally:
+        if guard is not None:
+            guard.cancel()
+        await watcher.aclose()
 
 
 async def _forward_embeddings(
@@ -35597,7 +35627,11 @@ async def create_response(request: Request):
             if stream:
                 # Open upstream stream, translate chunks, emit Responses SSE.
                 request.state.route_receipt_parent_request_id = outer_receipt.request_id
-                client, upstream = await _forward_chat_completions(request, auth_context, cc_body, stream=True)
+                opened = await _forward_while_caller_waits(request, auth_context, cc_body, stream=True)
+                if opened is None:
+                    owner.report(status="cancelled", reason="cancelled")
+                    return Response(status_code=499)
+                client, upstream = opened
                 if upstream.status_code >= 400:
                     # Drain the body for a useful error.
                     body_bytes = b""
@@ -35688,7 +35722,10 @@ async def create_response(request: Request):
 
             # Non-streaming
             request.state.route_receipt_parent_request_id = outer_receipt.request_id
-            upstream = await _forward_chat_completions(request, auth_context, cc_body, stream=False)
+            upstream = await _forward_while_caller_waits(request, auth_context, cc_body, stream=False)
+            if upstream is None:
+                owner.report(status="cancelled", reason="cancelled")
+                return Response(status_code=499)
             if upstream.status_code >= 400:
                 try:
                     upstream_json = upstream.json()
@@ -36902,10 +36939,8 @@ async def _forward_current_loaded_openai_request(
                         cancellation_span.mark_stream_cancelled()
                         raise
                     else:
-                        owner.report(
-                            status="succeeded" if 200 <= resp.status_code < 400 else "failed",
-                            reason="completed" if 200 <= resp.status_code < 400 else "failed",
-                        )
+                        answered = resp.status_code < 400 and not sse_repair.failed
+                        owner.report(status="succeeded" if answered else "failed", reason="completed" if answered else "failed")
                     finally:
                         _tc_advisory = _tc_detector.advisory()
                         if _tc_advisory:
@@ -37302,12 +37337,10 @@ async def _forward_litellm_proxy_request(
                     # a truncated answer look complete. Bytes of a cut event
                     # stay unsent.
                     owner.report(status="failed", reason="read_error")
-                    yield _CHAT_STREAM_INTERRUPTED_EVENT
+                    yield client_errors.stream_interrupted_event()
                 else:
-                    owner.report(
-                        status="succeeded" if 200 <= resp.status_code < 400 else "failed",
-                        reason="completed" if 200 <= resp.status_code < 400 else "failed",
-                    )
+                    answered = resp.status_code < 400 and not sse_repair.failed
+                    owner.report(status="succeeded" if answered else "failed", reason="completed" if answered else "failed")
                 finally:
                     # Emit toolcall advisory via log at stream close.
                     _tc_advisory = _tc_detector.advisory()
@@ -38464,16 +38497,6 @@ async def openai_realtime_unsupported(request: Request, rest: str = "") -> Respo
 _SSE_EVENT_BOUNDARY = re.compile(rb"\r\n\r\n|\n\n|\r\r")
 
 
-_CHAT_STREAM_INTERRUPTED_EVENT = b"data: " + json.dumps({
-    "error": {
-        "message": client_errors.CODE_REASONS["upstream_stream_interrupted"],
-        "type": "api_error",
-        "param": None,
-        "code": "upstream_stream_interrupted",
-    },
-}).encode() + b"\n\n"
-
-
 class _ChatCompletionSseRepair:
     """Run the chat spec repair on whole SSE events.
 
@@ -38487,6 +38510,7 @@ class _ChatCompletionSseRepair:
         self._repair = repair
         self._request_fields = request_fields
         self._answered: set[Any] = set()  # choices whose answer text has started
+        self.failed = False  # an event said that the answer went wrong, so the request did not succeed
 
     def feed(self, chunk: bytes) -> bytes:
         data = self._pending + chunk
@@ -38497,11 +38521,13 @@ class _ChatCompletionSseRepair:
         if not end:
             return b""
         # An error event inside the stream carries the engine's own words; it goes out without them (decision D44).
+        self.failed = self.failed or client_errors.stream_went_wrong(data[:end])
         whole = client_errors.rewrite_stream_errors(data[:end], request_fields=self._request_fields)
         return _normalize_chat_completion_sse_chunk(whole, self._answered) if self._repair else whole
 
     def flush(self) -> bytes:
         rest, self._pending = self._pending, b""
+        self.failed = self.failed or client_errors.stream_went_wrong(rest)
         return client_errors.rewrite_stream_errors(rest, request_fields=self._request_fields)
 
 

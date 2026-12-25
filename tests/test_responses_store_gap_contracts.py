@@ -35,24 +35,23 @@ def test_save_requires_stable_attribution_before_replacing_a_response(tmp_path):
         assert rs.get("scoped", path)[next(iter(identity))] == next(iter(identity.values()))
 
 
-# S1: kills missing cycle detection, reversed/missing reversal, wrong depth
-# comparison, starting at parent instead of supplied ID, and dangling failure.
-@pytest.mark.parametrize("edges,start,depth,expected", [
-    ([("a", None), ("b", "a"), ("c", "b")], "c", 100, ["a", "b", "c"]),
-    ([("a", None), ("b", "a"), ("c", "b")], "c", 2, ["b", "c"]),
-    ([("a", None)], "a", 0, []),
-    ([("a", "a")], "a", 100, ["a"]),
-    ([("a", "b"), ("b", "a")], "a", 100, ["b", "a"]),
-    ([("b", "missing"), ("c", "b")], "c", 100, ["b", "c"]),
-    ([("a", None)], "missing", 100, []),
+# S1: kills missing cycle detection, reversed/missing reversal, a limit on the
+# length, starting at parent instead of supplied ID, and dangling failure.
+@pytest.mark.parametrize("edges,start,expected", [
+    ([("a", None), ("b", "a"), ("c", "b")], "c", ["a", "b", "c"]),
+    ([(f"r{n}", f"r{n - 1}" if n else None) for n in range(130)], "r129", [f"r{n}" for n in range(130)]),
+    ([("a", "a")], "a", ["a"]),
+    ([("a", "b"), ("b", "a")], "a", ["b", "a"]),
+    ([("b", "missing"), ("c", "b")], "c", ["b", "c"]),
+    ([("a", None)], "missing", []),
 ])
-def test_walk_chain_is_bounded_oldest_first_and_tolerates_missing_parents(
-        tmp_path, edges, start, depth, expected):
+def test_walk_chain_is_whole_oldest_first_and_tolerates_missing_parents(
+        tmp_path, edges, start, expected):
     path = tmp_path / "responses.db"
     rs.init_db(path)
     for response_id, previous in edges:
         save(path, response_id, previous=previous)
-    rows = rs.walk_chain(start, max_depth=depth, path=path)
+    rows = rs.walk_chain(start, path=path)
     assert [row["id"] for row in rows] == expected
 
 

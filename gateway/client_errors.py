@@ -383,6 +383,43 @@ def stream_error(error: Any, *, request_fields: Collection[str] | None = None, l
     return error_fields(error, None, request_fields=request_fields, limits=limits)
 
 
+def went_wrong(payload: Any) -> bool:
+    """Whether one stream event says that the answer went wrong.
+
+    Three shapes carry an error: {"error": {...}}, a flat {"type": "error", ...} and {"object": "error", ...}."""
+    if not isinstance(payload, Mapping):
+        return False
+    if "error" in payload:
+        return payload["error"] is not None
+    return "error" in (payload.get("type"), payload.get("object"))
+
+
+def stream_went_wrong(data: bytes) -> bool:
+    """Whether ``data``, whole server-sent events, holds an event that reports a failure."""
+    if b"error" not in data:
+        return False
+    for line in data.decode("utf-8", errors="replace").splitlines():
+        text = line.strip()
+        if text.startswith("data:") and '"error"' in text:
+            try:
+                if went_wrong(json.loads(text.removeprefix("data:"))):
+                    return True
+            except ValueError:
+                continue
+    return False
+
+
+def stream_interrupted_event(surface: str = "chat", *, sequence_number: int = 0) -> bytes:
+    """The event for a stream that stopped before its answer was whole. Ending the body cleanly would make a cut answer
+    look complete. ``surface`` is the caller's format: ``chat``, or ``responses``, whose error events are flat."""
+    code = "upstream_stream_interrupted"
+    error = {"message": CODE_REASONS[code], "type": "api_error", "param": None, "code": code}
+    if surface == "responses":
+        flat = {**error, "type": "error", "sequence_number": sequence_number}
+        return b"event: error\ndata: " + json.dumps(flat).encode() + b"\n\n"
+    return b"data: " + json.dumps({"error": error}).encode() + b"\n\n"
+
+
 def rewrite_stream_errors(data: bytes, *, request_fields: Collection[str] | None = None,
                           limits: Mapping[str, int] | None = None) -> bytes:
     """``data`` is whole server-sent events; an event that carries an ``error`` is rewritten without the engine's words.
@@ -407,11 +444,9 @@ def rewrite_stream_errors(data: bytes, *, request_fields: Collection[str] | None
         except ValueError:
             out.append(line)
             continue
-        # Three shapes carry an error: {"error": {...}}, a flat {"type": "error", ...} and {"object": "error", ...}.
-        flat = isinstance(payload, dict) and "error" not in payload and "error" in (payload.get("type"), payload.get("object"))
-        if isinstance(payload, dict) and (payload.get("error") is not None or flat):
+        if went_wrong(payload):
             payload = {**{key: value for key, value in payload.items() if key == "type" and value == "error"},
-                       "error": stream_error(payload if flat else payload["error"], request_fields=request_fields, limits=limits)}
+                       "error": stream_error(payload.get("error", payload), request_fields=request_fields, limits=limits)}
             newline = line[len(line.rstrip("\r\n")):]
             out.append("data: " + json.dumps(payload, separators=(",", ":")) + newline)
             changed = True
