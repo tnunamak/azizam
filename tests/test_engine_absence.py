@@ -28,7 +28,7 @@ def test_the_wait_grows_with_the_time_the_engine_is_off_and_has_an_end(monkeypat
     engine_absence.unanswered("chat")  # asked again: the first time counts
     off = engine_absence.chat_off("chat")
     since = "December 20, 9:04 PM" if off_for > 3 * 3600 else "9:04 PM"
-    assert off == (f"Chat has been off since {since}. We don't know when it will be back.", wait, int(now))
+    assert off == (f"Chat has been off since at least {since}. We don't know when it will be back.", wait, int(now))
     engine_absence.answered("chat")
     assert engine_absence.chat_off("chat") is None and engine_absence.chat_off() is None
 
@@ -75,7 +75,7 @@ def test_a_health_check_starts_and_ends_it_and_the_loaded_model_route_says_it(mo
         _target, refusal = asyncio.run(proxy._current_loaded_llm_target(cast(Any, object())))
     error = json.loads(refusal.body)["error"]
     assert (refusal.status_code, refusal.headers["retry-after"], error["code"]) == (503, "30", "current_model_unavailable")
-    assert error["message"].startswith("Chat has been off since ")
+    assert error["message"].startswith("Chat has been off since at least ")
     state["status"] = "available"
     assert asyncio.run(proxy.check_service_health("chat")) is True
     assert engine_absence.chat_off("chat") is None

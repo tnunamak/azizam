@@ -2,7 +2,8 @@
 
 An owner may stop the chat engine on purpose, for hours, to give the graphics card to another job. A caller that gets
 the same "try again in 10 seconds" all that time keeps asking all that time. What is known here is what this process
-saw: the first time the engine did not answer. When it comes back is not known, and the sentence says so.
+saw: the first time the engine did not answer. It may have stopped earlier (after a restart of the gateway in the middle of
+a pause, much earlier), so the sentence says "since at least". When it comes back is not known, and the sentence says so.
 """
 from __future__ import annotations
 

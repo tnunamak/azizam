@@ -293,7 +293,7 @@ def test_every_chat_route_says_since_when_local_chat_is_off(
     error = response.json()["error"]
     message = error if isinstance(error, str) else error["message"]
     assert (response.status_code, response.headers.get("retry-after"), message) == ((503, None, ENGINE_FAILED) if asked == "remote" else (
-        503, "300", "Chat has been off since 8:54 PM. We don't know when it will be back."))
+        503, "300", "Chat has been off since at least 8:54 PM. We don't know when it will be back."))
     if asked == "named" and path == "/v1/chat/completions":
         assert response.headers["x-azizam-request-id"] and error["code"] == "backend_unavailable"
 
