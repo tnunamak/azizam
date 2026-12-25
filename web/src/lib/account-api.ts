@@ -352,6 +352,9 @@ export const accountApi = {
       method: "POST",
       body: { job_ids: jobIds },
     }),
+  /** Cancel one job this person made, whichever of their apps asked for it. */
+  cancelJob: (jobId: string) =>
+    accountRequest(`/me/api/jobs/${encodeURIComponent(jobId)}/cancel`, { method: "POST" }),
   revokeKey: (id: string) =>
     accountRequest(`/me/api/credentials/${encodeURIComponent(id)}`, {
       method: "DELETE",

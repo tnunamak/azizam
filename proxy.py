@@ -17458,6 +17458,7 @@ app.include_router(
         asset_granter=_grant_asset_to_app,
         asset_storage_provider=lambda: me_media.create_storage_snapshot_provider(IMAGE_CACHE_DIR)(),
         typical_seconds=lambda workflow: _workflow_typical_seconds(workflow),
+        job_canceler=lambda job_id: _cancel_media_job(job_id, audience="internal"),
         **_PERSON_LIBRARY,
     )
 )

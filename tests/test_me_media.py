@@ -112,6 +112,7 @@ class MeMediaRouterTests(unittest.TestCase):
                 media_jobs_path=self.jobs_db,
                 receipts_path=self.receipts_db,
                 prompt_memory_path=self.prompt_db,
+                job_canceler=lambda job_id: media_jobs.request_cancel(job_id, path=self.jobs_db),
             )
         )
         self.client = TestClient(app)
@@ -160,6 +161,30 @@ class MeMediaRouterTests(unittest.TestCase):
             response = self.client.post("/me/api/jobs/dismiss", json={"job_ids": wrong},
                                         headers={"x-azizam-user-action": "1", "x-azizam-csrf": "valid-csrf"})
             self.assertEqual(response.status_code, 400, response.text)
+
+    def test_a_person_cancels_their_own_job_from_any_app_and_nobody_elses(self) -> None:
+        # Alice's jobs in the service app stand for work that another app or an assistant started for her.
+        for app, person, job_id, status in ((self.app_a, self.alice, "a_queued", "queued"),
+                                            (self.service_app, self.alice, "a_elsewhere", "running"),
+                                            (self.app_a, self.alice, "a_done", "succeeded"),
+                                            (self.app_b, self.bob, "b_queued", "queued")):
+            with request_source.acting_as(app_id=app["id"], person_id=person["id"]):
+                media_jobs.create(media_jobs.MediaJob(job_id=job_id, intent="video.generate", app_id=app["id"],
+                                                      status=status), path=self.jobs_db)
+
+        def cancel(job_id: str, **headers: str):
+            return self.client.post(f"/me/api/jobs/{job_id}/cancel",
+                                    headers=headers or {"x-azizam-user-action": "1", "x-azizam-csrf": "valid-csrf"})
+
+        self.assertEqual(cancel("a_queued", **{"x-azizam-user-action": "1"}).status_code, 403)
+        self.assertEqual(media_jobs.get("a_queued", path=self.jobs_db)["status"], "queued")
+        answer = cancel("a_queued")
+        self.assertEqual((answer.status_code, answer.json()["job"]["status"]), (200, "canceled"))
+        self.assertEqual(cancel("a_elsewhere").status_code, 200)
+        self.assertTrue(media_jobs.get("a_elsewhere", path=self.jobs_db)["cancel_requested"])
+        self.assertEqual((cancel("a_done").status_code, cancel("a_done").json()["error"]["code"]), (409, "job_finished"))
+        self.assertEqual((cancel("b_queued").status_code, cancel("nobody").status_code), (404, 404))
+        self.assertEqual(media_jobs.get("b_queued", path=self.jobs_db)["status"], "queued")
 
     def test_a_job_names_the_persons_own_history_record_and_nobody_elses(self) -> None:
         now = int(time.time())

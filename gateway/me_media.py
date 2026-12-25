@@ -137,6 +137,7 @@ def create_me_media_router(
     make_runtime: me_make.MakeRuntime | None = None,
     asset_granter: Callable[[str, str], None] | None = None,
     typical_seconds: me_make.TypicalSeconds | None = None,
+    job_canceler: Callable[[str], Any] | None = None,
 ) -> APIRouter:
     router = APIRouter(prefix="/me/api", tags=["me"])
 
@@ -248,6 +249,33 @@ def create_me_media_router(
                     raise PublicFailure("job_not_found", 404, job_id=job_id)
             media_jobs.dismiss_failures(actor.user_id, ids, path=jobs_path)
             return _json({"dismissed": sorted(media_jobs.dismissed_failures(actor.user_id, ids, path=jobs_path))})
+        except (PublicFailure, UserPortalError) as exc:
+            return _error_response(exc)
+
+    @router.post("/jobs/{job_id}/cancel", include_in_schema=False)
+    def cancel_own_job(job_id: str, request: Request) -> JSONResponse:
+        """Cancel one job the person made, whichever of their apps or assistants asked for it."""
+        try:
+            session = session_provider(request)
+            if session is not None and mutation_validator is not None:
+                action_error = mutation_validator(request, session)
+                if action_error is not None:
+                    return action_error
+            admin_path = _resolve_path(admin_db_path)
+            jobs_path = _resolve_path(media_jobs_path)
+            actor = _actor_from_session(session, admin_path)
+            job = media_jobs.get(job_id, path=jobs_path)
+            if job_canceler is None or job is None or not _job_in_library(job, _member_media_scope(actor.user_id, admin_path)):
+                raise PublicFailure("job_not_found", 404, job_id=job_id)
+            try:
+                job_canceler(job_id)
+            except ValueError:  # it ended before the cancel
+                raise PublicFailure("job_finished", 409, job_id=job_id) from None
+            job = media_jobs.get(job_id, path=jobs_path)
+            if job is None:
+                raise PublicFailure("job_not_found", 404, job_id=job_id)
+            return _json({"job": me_make._client_view(job, asset_path_resolver=asset_path_resolver,
+                                                      typical_seconds=typical_seconds)})
         except (PublicFailure, UserPortalError) as exc:
             return _error_response(exc)
 

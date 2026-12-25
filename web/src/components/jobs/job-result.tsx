@@ -6,12 +6,12 @@ import { useViewer } from "@/components/shell/session";
 import { RelativeTime } from "@/components/product/relative-time";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
-import { cancelJob, runKey } from "@/lib/file-jobs";
+import { cancelJob } from "@/lib/file-jobs";
 import { sentenceForPeople } from "@/lib/failure-words";
 import { historyRecordHref } from "@/lib/request-history";
 import { useDismissFailures } from "./dismissed-failures";
 import { JobProgress } from "./job-card";
-import { jobAssetId, jobLabel, jobLink, type LongJob } from "./job-notices";
+import { jobAssetId, jobLabel, jobLink } from "./job-notices";
 import { jobView } from "./job-view";
 import { againLink, handOver } from "./sent-work";
 import { focusPageHeading, UnfinishedCard } from "./unfinished-work";
@@ -80,7 +80,7 @@ export function JobResult({ jobId }: { jobId: string }) {
                 <div className="mt-3 max-w-prose space-y-3">
                   <JobProgress view={view} noun={noun} unreachable={unreachable} />
                   <div className="flex flex-wrap items-center gap-3">
-                    {view.stopping ? null : <CancelWork job={job} noun={noun} personId={viewer.id ?? ""} onAsked={() => void refetch()} />}
+                    {view.stopping ? null : <CancelWork jobId={jobId} noun={noun} onAsked={() => void refetch()} />}
                     <p className="text-muted-foreground text-meta">
                       Asked for <RelativeTime ts={job.created_at} fallback="" />
                     </p>
@@ -112,7 +112,7 @@ export function JobResult({ jobId }: { jobId: string }) {
   );
 }
 
-function CancelWork({ job, noun, personId, onAsked }: { job: LongJob; noun: string; personId: string; onAsked: () => void }) {
+export function CancelWork({ jobId, noun, onAsked }: { jobId: string; noun: string; onAsked: () => void }) {
   const [open, setOpen] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   return (
@@ -135,7 +135,7 @@ function CancelWork({ job, noun, personId, onAsked }: { job: LongJob; noun: stri
         onConfirm={async () => {
           setProblem(null);
           try {
-            await cancelJob(await runKey(personId), job.job_id);
+            await cancelJob(jobId);
           } catch (error) {
             setProblem(sentenceForPeople((error as Error).message) ?? "Couldn’t cancel this. Try again.");
             throw error;

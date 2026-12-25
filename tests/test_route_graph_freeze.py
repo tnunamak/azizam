@@ -99,6 +99,8 @@ ADDED_PATHS: dict[str, str] = {
                                                      "tests/test_excluded_records.py covers it",
     "/me/api/jobs/dismiss": "a person puts failures of their own jobs away on all their devices, outside the OpenAPI schema; "
                             "tests/test_me_media.py covers it",
+    "/me/api/jobs/{job_id}/cancel": "a person cancels one job of their own, whichever app asked for it, outside the OpenAPI schema; "
+                                  "tests/test_me_media.py covers it",
     "/me/api/media/remove-missing": "Library 'Remove missing items' (r64), outside the OpenAPI schema; "
                                     "tests/test_library_remove_missing.py covers it",
     "/me/api/media/confirm-folder": "the owner's confirm of the media marker, called by Library 'Remove missing items' (D17), "

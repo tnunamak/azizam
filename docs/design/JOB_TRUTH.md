@@ -43,6 +43,13 @@ and its photo first, because history can be off and never holds the photo.
 "Try again" from the tab that sent the work sends it again. From any other device it fills in the form and waits for
 Run: the photo may be missing, and a removed link or key must be typed again.
 
+## Cancel, from every screen
+
+The page cancels with the person's own sign-in (`POST /me/api/jobs/{job_id}/cancel`), not with the key of Try. The
+rule is the one that lets the person read the job: the maker stamped on it. So work that another app or an assistant
+started for a person can be canceled by that person, and nobody else's can. A job that has already ended answers 409,
+and the page then shows how it ended.
+
 ## Usual time
 
 `typical_seconds` in a workflow is the owner's word and wins. Without it, the usual time is the median of the last
