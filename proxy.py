@@ -6715,7 +6715,7 @@ def _stt_edge_answer(
     if isinstance(error, stt_chunking.SttAudioNotSplittable):
         return _stt_audio_not_splittable_response(error, execution), "failed", "failed", None
     if isinstance(error, stt_chunking.SttInvalidAudio):
-        return openai_error_response("Audio file might be corrupted or unsupported", status_code=400, param="file",
+        return openai_error_response("This audio could not be read. Send a complete audio file, such as mp3, wav, m4a, flac, ogg or webm.", status_code=400, param="file",
                                      code="invalid_value"), "failed", "failed", None
     if isinstance(error, stt_chunking.SttBackendTimeout):
         return _stt_error("STT request timeout.", status_code=504, code="stt_request_timeout"), "timed_out", "idle_timeout", None
@@ -12375,7 +12375,7 @@ def _resolve_cached_image_asset(
         raise _InputReferenceError("asset_id must reference a cached image asset")
     path = asset_cache_path(asset_id)
     if path is None or not path.exists():
-        raise _InputReferenceError("asset_id not found (may have been evicted)")
+        raise _InputReferenceError("No file with this asset_id.")
     if not _asset_access_allowed(asset_id, auth_context):
         raise _InputReferenceError("asset_id is not accessible for this API key")
     return media_delivery.deliver_bytes(path.read_bytes(), path.suffix, "none"), f"{asset_id}{path.suffix or '.png'}"
@@ -13999,8 +13999,11 @@ async def _submit_video_chain(
                 source, kind=domain_rows.VIDEO, param=_VIDEO_FIELD, auth_context=auth_context, request=request)
         except _VideoAssetError as exc:
             return _video_asset_error_response(exc)
-        if not source_bytes or len(source_bytes) > video_inputs.MAX_SOURCE_VIDEO_BYTES:
-            return _json_error(400, "video is empty or larger than the size limit", param=_VIDEO_FIELD)
+        if not source_bytes:
+            return _json_error(400, "The video is empty.", param=_VIDEO_FIELD, code="invalid_value")
+        if len(source_bytes) > video_inputs.MAX_SOURCE_VIDEO_BYTES:
+            return _json_error(400, _too_large_message(len(source_bytes), video_inputs.MAX_SOURCE_VIDEO_BYTES),
+                               param=_VIDEO_FIELD, code="file_too_large")
         probe = await private_tmp.run_worker(
             video_inputs.probe_video, source_bytes, video_inputs.suffix_for_video(source_name, _mime),
             workdir=private_tmp.current() / "video_inputs")
@@ -14198,7 +14201,7 @@ async def proxy_graph_video_extend(
             return _json_error(400, "invalid video id", param=_VIDEO_FIELD)
         async with _video_progress_lock:
             if await _video_source_unknown(source_id, prompt_id, auth_context):
-                return _json_error(404, "video_id not found", kind="not_found")
+                return _json_error(404, "video_id not found", kind="not_found", code="video_not_found")
     # Without `model`, a video is extended by the model that made it (when that
     # model can extend), else by the configured default.
     core_source = await _run_core_video_source(source_id, auth_context) if source_id else None
@@ -14245,7 +14248,7 @@ async def proxy_graph_video_status(video_id: str, auth_context: AuthContext) -> 
     # history lookup below unscoped, same as before this field existed.
     if _video_job_blocked(prompt_id, auth_context):
         return Response(
-            content=json.dumps({"error": {"message": "video_id not found", "type": "not_found"}}),
+            content=json.dumps({"error": {"message": "video_id not found", "type": "not_found", "code": "video_not_found"}}),
             status_code=404,
             media_type="application/json"
         )
@@ -14280,7 +14283,7 @@ async def proxy_graph_video_status(video_id: str, auth_context: AuthContext) -> 
                 queue_status = await _graph_queue_status(client, prompt_id, headers)
                 if queue_status == "unknown":
                     return Response(
-                        content=json.dumps({"error": {"message": "video_id not found", "type": "not_found"}}),
+                        content=json.dumps({"error": {"message": "video_id not found", "type": "not_found", "code": "video_not_found"}}),
                         status_code=404,
                         media_type="application/json"
                     )
@@ -14372,7 +14375,7 @@ async def proxy_graph_video_content(
     # Same ownership + tombstone gate as proxy_graph_video_status.
     if _video_job_blocked(prompt_id, auth_context):
         return Response(
-            content=json.dumps({"error": {"message": "video_id not found", "type": "not_found"}}),
+            content=json.dumps({"error": {"message": "video_id not found", "type": "not_found", "code": "video_not_found"}}),
             status_code=404,
             media_type="application/json"
         )
@@ -14407,7 +14410,7 @@ async def proxy_graph_video_content(
                         headers={"Retry-After": poll_s},
                     )
                 return Response(
-                    content=json.dumps({"error": {"message": "video_id not found", "type": "not_found"}}),
+                    content=json.dumps({"error": {"message": "video_id not found", "type": "not_found", "code": "video_not_found"}}),
                     status_code=404,
                     media_type="application/json"
                 )
@@ -14767,7 +14770,7 @@ async def proxy_graph_video_delete(video_id: str, auth_context: AuthContext) -> 
             known = prompt_id in _video_progress
     if not known:
         return Response(
-            content=json.dumps({"error": {"message": "video_id not found", "type": "not_found"}}),
+            content=json.dumps({"error": {"message": "video_id not found", "type": "not_found", "code": "video_not_found"}}),
             status_code=404,
             media_type="application/json"
         )
@@ -15003,7 +15006,7 @@ async def proxy_graph_video_remix(
         )
     async with _video_progress_lock:
         if await _video_source_unknown(video_id, prompt_id, auth_context):
-            return _json_error(404, "video_id not found", kind="not_found")
+            return _json_error(404, "video_id not found", kind="not_found", code="video_not_found")
     if not _video_remix_workflow():
         return _json_error(
             501,
@@ -15068,7 +15071,7 @@ async def proxy_graph_video_edit(
             return _json_error(400, "invalid video id", param=_VIDEO_FIELD)
         async with _video_progress_lock:
             if await _video_source_unknown(source_id, prompt_id, auth_context):
-                return _json_error(404, "video_id not found", kind="not_found")
+                return _json_error(404, "video_id not found", kind="not_found", code="video_not_found")
         source: Any = {"video_id": source_id}
     else:
         source = video
@@ -25851,7 +25854,7 @@ def _ephemeral_media_payload_busy_response() -> Response:
     return Response(
         content=json.dumps({
             "error": {
-                "message": "The gateway is busy retaining private media jobs. Retry shortly.",
+                "message": "Too many jobs are being saved right now. Try again in a few seconds.",
                 "type": "service_unavailable",
                 "code": "media_payload_capacity",
             }
@@ -29285,7 +29288,7 @@ async def images_content(image_id: str, request: Request):
         image_id,
         request,
         invalid_message="Invalid image id",
-        missing_message="Image not found (may have been evicted)",
+        missing_message="No picture with this id.",
         image_only=True,
     )
 
@@ -29297,7 +29300,7 @@ async def assets_content(asset_id: str, request: Request):
         asset_id,
         request,
         invalid_message="Invalid asset id",
-        missing_message="Asset not found (may have been evicted)",
+        missing_message="No file with this id.",
     )
 
 
@@ -29342,17 +29345,23 @@ async def assets_create(request: Request):
                                      status_code=400, param="file", code="missing_file")
     limit = media_fetch.max_bytes()
     if (getattr(upload, "size", None) or 0) > limit:
-        return openai_error_response(f"The file is larger than the {limit}-byte media input limit.",
+        return openai_error_response(_too_large_message(getattr(upload, "size", None), limit),
                                      status_code=413, param="file", code="file_too_large")
     data = await upload.read()
     return await asyncio.to_thread(_store_uploaded_image, data, auth_context, getattr(upload, "filename", None))
+
+
+def _too_large_message(size: int, limit: int) -> str:
+    """Sizes in MB with one decimal, and the file rounded up, so a file just over the limit never reads as equal to it."""
+    megabyte = 1024 * 1024
+    return f"This file is {math.ceil(size * 10 / megabyte) / 10:g} MB. The limit is {limit / megabyte:g} MB."
 
 
 def _store_uploaded_image(data: bytes, auth_context: AuthContext, file_name: str | None = None) -> Response:
     if not data:
         return openai_error_response("The file is empty.", status_code=400, param="file", code="invalid_image")
     if len(data) > media_fetch.max_bytes():
-        return openai_error_response(f"The file is larger than the {media_fetch.max_bytes()}-byte media input limit.",
+        return openai_error_response(_too_large_message(len(data), media_fetch.max_bytes()),
                                      status_code=413, param="file", code="file_too_large")
     measured = media_inputs.measure(data)
     if not media_inputs.accepted(measured.media_type, ("image/*", "audio/*")):
@@ -29440,7 +29449,7 @@ async def gateway_asset_metadata(asset_id: str, request: Request):
     cache_path = asset_cache_path(asset_id)
     if cache_path is None or not cache_path.exists():
         return Response(
-            content=json.dumps({"error": {"message": "Asset not found (may have been evicted)", "type": "invalid_request_error"}}),
+            content=json.dumps({"error": {"message": "No file with this id, or it is not yours.", "type": "invalid_request_error", "code": "asset_not_found"}}),
             status_code=404,
             media_type="application/json",
         )
@@ -29479,7 +29488,7 @@ def _signed_asset_thumbnail_response(asset_id: str, request: Request) -> Respons
     try:
         expires = int(request.query_params.get("expires", ""))
     except ValueError:
-        return refuse(400, "expires must be an integer")
+        return refuse(400, _UNSIGNED_LINK_MESSAGE)
     # Only a thumbnail-signed URL passes: a content URL's signature covers md=none|full.
     if not _signed_asset_request_allowed(asset_id, expires, request, thumbnails.THUMB_MODE):
         return refuse(403, "Invalid or expired signature")
@@ -29509,8 +29518,11 @@ async def gateway_asset_content(asset_id: str, request: Request):
         asset_id,
         request,
         invalid_message="Invalid asset id",
-        missing_message="Asset not found (may have been evicted)",
+        missing_message="No file with this id.",
     )
+
+
+_UNSIGNED_LINK_MESSAGE = "This link is not complete. Use the whole link that Azizam gave you, with its expires and sig values."
 
 
 def _signed_asset_content_response(
@@ -29528,7 +29540,7 @@ def _signed_asset_content_response(
         expires = int(expires_raw)
     except (TypeError, ValueError):
         return Response(
-            content=json.dumps({"error": {"message": "expires must be an integer", "type": "invalid_request_error"}}),
+            content=json.dumps({"error": {"message": _UNSIGNED_LINK_MESSAGE, "type": "invalid_request_error"}}),
             status_code=400,
             media_type="application/json",
         )

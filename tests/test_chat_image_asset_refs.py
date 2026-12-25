@@ -64,6 +64,12 @@ class _World:
                 return await client.post(path, **options)
         return asyncio.run(call())
 
+    def get(self, path: str, **options) -> httpx.Response:
+        async def call() -> httpx.Response:
+            async with asyncio.timeout(30), gateway_client() as client:
+                return await client.get(path, **options)
+        return asyncio.run(call())
+
     def chat(self, *parts) -> tuple[httpx.Response, int]:
         body = {"model": MODEL, "messages": [{"role": "user", "content": [{"type": "text", "text": "What is this?"}, *parts]}]}
         encoded = json.dumps(body).encode()
@@ -156,6 +162,19 @@ def test_upload_larger_than_the_media_input_limit_is_refused(world, monkeypatch)
     refused = world.post("/v1/assets", files={"file": ("big.png", _png(100), "image/png")})
     assert refused.status_code == 413
     assert refused.json()["error"]["code"] == "file_too_large"
+    assert refused.json()["error"]["message"].startswith("This file is 0.1 MB. The limit is ")
+
+
+def test_a_file_just_over_the_limit_never_reads_as_equal_to_it():
+    megabyte = 1024 * 1024
+    assert proxy._too_large_message(64 * megabyte + 1, 64 * megabyte) == "This file is 64.1 MB. The limit is 64 MB."
+
+
+def test_a_file_link_without_its_signature_says_what_is_missing(world):
+    asset_id = world.post("/v1/assets", files={"file": ("a.png", _png(8), "image/png")}).json()["id"]
+    refused = world.get(f"/v1/assets/{asset_id}/content")
+    assert refused.status_code == 400
+    assert "Use the whole link that Azizam gave you" in refused.json()["error"]["message"]
 
 
 def test_the_upload_route_has_the_media_body_limit_and_chat_keeps_the_json_limit():

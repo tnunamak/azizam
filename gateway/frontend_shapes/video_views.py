@@ -75,7 +75,8 @@ class VideoViews:
         return _wire.error_response(400, f"invalid {self.wire_name}_id")
 
     def unknown_id(self) -> Response:
-        return _wire.error_response(404, f"{self.wire_name}_id not found", kind="not_found")
+        return _wire.error_response(404, f"{self.wire_name}_id not found", kind="not_found",
+                                    code=f"{self.wire_name}_not_found")
 
     def status_body(self, view: RunJobView, facts: Mapping[str, Any] | None = None) -> dict[str, Any]:
         """The video object of one job: the wire's status word beside the job store's own, and the facts its request kept.

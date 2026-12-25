@@ -140,6 +140,7 @@ def test_video_64_status_is_hidden_from_other_owner(tmp_path):
         other = await w.status(vid, owner=BOB)
         assert other.status_code == 404
         assert other.json()["error"]["message"] == "video_id not found"
+        assert other.json()["error"]["code"] == "video_not_found"
         assert len(w.engine.requests) == before
         own = await w.status(vid)
         assert own.status_code == 200 and own.json()["status"] == "completed"
