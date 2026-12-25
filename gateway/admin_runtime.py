@@ -30,7 +30,7 @@ from typing import Any, Iterable, Mapping
 from fastapi import Request, status
 
 from gateway import log_scrub
-from gateway import admin_store, browser_sessions, config_fold, engine_check, step_up, extension_packages, projection, projection_types, record_carriers, record_integrity, route_registry, secret_commands, secret_refs, secret_store, service_registry, signed_names, trusted_addresses
+from gateway import admin_store, browser_sessions, config_fold, engine_check, step_up, extension_packages, projection, projection_types, record_carriers, record_integrity, route_registry, secret_commands, secret_refs, secret_store, service_registry, signed_names, trusted_addresses, workflow_variant_migration
 from gateway.admin_store import OIDC_CLIENT_SECRET_REF
 from gateway import provider_connections, session_guard
 from gateway.admin_api import (
@@ -1782,6 +1782,7 @@ class AdminSQLiteStore:
             workflows=imported["workflows"],
             capabilities=imported["capabilities"],
         )
+        registry = workflow_variant_migration.declare_installed(registry, imported["workflows"])
         # A package is data the administrator picked, not the owner: it gets the
         # same credential and lifecycle checks as a registry edit.
         registry, ingested, retired = self._ingest_carriers(registry, actor)

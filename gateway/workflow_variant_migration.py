@@ -7,13 +7,15 @@ that each stored workflow's names meant, so it keeps its partners. A name that a
 written: that declaration won over the name before, and still does.
 
 The endings are data (``migration_data/workflow_variant_names.json``). A workflow stored later declares its partners itself.
+A package made before the declarations cannot, and it can be installed after this step ran: ``declare_installed`` writes the
+same declarations into the records of an install, when they state neither field.
 Run at start after the steps that bring a stored record to today's form. A record that does not load is left as stored.
 """
 from __future__ import annotations
 
 import copy
 import json
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -65,6 +67,42 @@ def _meant(workflow_id: str, contracts: Mapping[str, Mapping[str, Any]]) -> dict
             if (added := [m for m in models if m and free(field, m) and m not in (stated.get(field) or ())])}
 
 
+def _named_contracts(
+    workflows: Mapping[str, Any], bundled: Mapping[str, Mapping[str, Any]],
+) -> tuple[set[str], dict[str, Mapping[str, Any]]]:
+    """The ids of the stored contracts that a name can have meant something for, and every contract of their intent."""
+    owned = {str(key): _body(entry)["manifest"] for key, entry in workflows.items()
+             if key not in bundled and isinstance(_body(entry).get("manifest"), Mapping) and not _body(entry).get("migration")}
+    contracts = {key: contract for key, contract in {**owned, **bundled}.items() if contract.get("intent") == _endings()["intent"]}
+    return owned.keys() & contracts.keys(), contracts
+
+
+def _declared_record(workflow_id: str, body: Mapping[str, Any], meant: Mapping[str, list[str]], **changes: Any) -> dict[str, Any] | None:
+    """The stored record ``body`` with the declarations of ``meant``, or None when it does not load with them (a graph
+    file's name can be no model name)."""
+    manifest = {**body["manifest"], **{field: [*(body["manifest"].get(field) or ()), *models] for field, models in meant.items()}}
+    try:
+        return service_registry.normalize_workflow_record(workflow_id, {**body, "manifest": manifest, **changes})
+    except Exception:  # noqa: BLE001 - it stays as it was; it must stop no start and no install
+        return None
+
+
+def declare_installed(registry: Mapping[str, Any], installed: Iterable[str]) -> dict[str, Any]:
+    """The registry with the declarations written that the names of the ``installed`` package records meant. A record that
+    states ``edit_of`` or ``inpaint_of`` says itself what it is for and is left as it is. For the caller that installs a
+    package: it runs before the install proof is taken, so the proof is of the record as it is stored."""
+    out = dict(registry)
+    out["workflows"] = workflows = dict(registry.get("workflows") or {})
+    named, contracts = _named_contracts(workflows, service_registry.bundled_workflow_manifests())
+    for workflow_id in sorted(named & set(installed)):
+        record = workflows[workflow_id]
+        if any(field in record["manifest"] for field in ("edit_of", "inpaint_of")):
+            continue
+        if meant := _meant(workflow_id, contracts):
+            workflows[workflow_id] = _declared_record(workflow_id, record, meant) or record
+    return out
+
+
 def plan(stored: Mapping[str, Any], bundled: Mapping[str, Mapping[str, Any]]) -> tuple[Plan, dict[str, dict[str, list[str]]]]:
     """The stored document with the declarations written, and what was written per workflow id. ``bundled`` holds the
     release's contracts by id. Pure, and a second run changes nothing."""
@@ -72,20 +110,15 @@ def plan(stored: Mapping[str, Any], bundled: Mapping[str, Mapping[str, Any]]) ->
     workflows = result.stored.get("workflows")
     if not isinstance(workflows, Mapping):
         return result, {}
-    owned = {str(key): _body(entry)["manifest"] for key, entry in workflows.items()
-             if key not in bundled and isinstance(_body(entry).get("manifest"), Mapping) and not _body(entry).get("migration")}
-    contracts = {key: contract for key, contract in {**owned, **bundled}.items() if contract.get("intent") == _endings()["intent"]}
+    named, contracts = _named_contracts(workflows, bundled)
     written = {}
-    for workflow_id in owned.keys() & contracts.keys():
+    for workflow_id in named:
         meant = _meant(workflow_id, contracts)
         if not meant:
             continue
         entry, body = workflows[workflow_id], _body(workflows[workflow_id])
-        manifest = {**body["manifest"], **{field: [*(body["manifest"].get(field) or ()), *models] for field, models in meant.items()}}
-        try:
-            record = service_registry.normalize_workflow_record(
-                workflow_id, {**body, "manifest": manifest, "record_revision": int(body.get("record_revision") or 1) + 1})
-        except Exception:  # noqa: BLE001 - a record that does not load is not served; it must not stop the start
+        record = _declared_record(workflow_id, body, meant, record_revision=int(body.get("record_revision") or 1) + 1)
+        if record is None:
             continue
         if (body.get("provenance") or {}).get("package_id"):
             result.package_records[workflow_id] = (copy.deepcopy(dict(body)), record)

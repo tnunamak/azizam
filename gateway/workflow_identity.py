@@ -79,10 +79,14 @@ def find_workflow_record(records: Iterable[Any], intent: str, name: str) -> Any:
     return by_stem[0] if by_stem else by_id
 
 
-def declared_variant(contracts: Iterable[Mapping[str, Any]], field: str, name: str) -> Mapping[str, Any] | None:
+def declared_variant(offers: Iterable[tuple[Mapping[str, Any], bool]], field: str, name: str) -> Mapping[str, Any] | None:
     """The contract that declares itself the ``field`` (``edit_of``, ``inpaint_of``) workflow of ``name``, or None.
-    Among several, the first by id."""
-    return min((c for c in contracts if name in (c.get(field) or ())), key=lambda c: str(c.get("id")), default=None)
+
+    Each offer is a contract and whether the release ships it (the ``trusted`` of the record's provenance, never read from
+    the contract). Among several, one the owner added goes before a shipped one, then the first by id."""
+    found = min(((shipped, str(contract.get("id")), contract) for contract, shipped in offers
+                 if name in (contract.get(field) or ())), key=lambda offer: offer[:2], default=None)
+    return found[2] if found is not None else None
 
 
 def other_intent_owns_stem(records: Iterable[Any], intent: str, name: str) -> bool:

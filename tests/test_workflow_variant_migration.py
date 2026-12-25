@@ -5,9 +5,12 @@ from __future__ import annotations
 import json
 
 import pytest
+import yaml
 
 from gateway import admin_store, extension_packages, record_integrity, registry_layers, service_registry
 from gateway import workflow_variant_migration as migration
+from gateway.admin_api import AdminContext
+from gateway.admin_runtime import AdminSQLiteStore
 from gateway.workflow_identity import compatibility_name, declared_variant
 from tests.registry_test_helpers import write_legacy_registry_for_test
 from tests.test_workflow_schema_migration import _install_package, _read_index
@@ -56,13 +59,13 @@ def _old(contracts, model, masked):
     return target if target in names else None
 
 
-def _new(contracts, model, masked):
+def _new(offers, model, masked):
     def declared(field, name):
-        found = declared_variant(contracts, field, name)
+        found = declared_variant(offers, field, name)
         return compatibility_name(found) if found else None
 
     from gateway.frontend_shapes.shapes import OpenAIImagesMultipart
-    names = {compatibility_name(c) for c in contracts}
+    names = {compatibility_name(contract) for contract, _shipped in offers}
     target = OpenAIImagesMultipart().refine_target(
         model, named=True, uploads=[("mask", None)] if masked else [], exists=names.__contains__, variant=declared)
     return target if target in names else None
@@ -90,7 +93,7 @@ def test_every_request_runs_the_workflow_it_ran_before(install):
     edits = [m for m in bundled.values() if m["intent"] == "image.edit"]
     before = [{k: v for k, v in m.items() if k != "edit_of"} for m in edits] + [r["manifest"] for r in records]
     planned, _written = migration.plan(_stored(*records), bundled)
-    after = edits + [r["manifest"] for r in planned.stored["workflows"].values()]
+    after = [(m, True) for m in edits] + [(r["manifest"], False) for r in planned.stored["workflows"].values()]
     models = ["painter", "sketcher", "retouch", "glazer", "qwen-image-2.1", "krea2-turbo", "unknown"]
     models += [f"{model}{ending}" for model in models for ending in ("-edit", "-inpaint")]
     for model in models:
@@ -158,3 +161,56 @@ def test_a_graph_file_name_counts_only_for_the_one_workflow_that_has_it():
     copied, own_file = _record("retouch"), _record("sketch-tool")
     own_file["manifest"]["bindings"]["comfyui"]["workflow"] = "workflows/images/sketcher-edit.json"
     assert _plan(copied, own_file)[1] == {"image.edit.sketch-tool": {"edit_of": ["sketcher"]}}
+
+
+# -- a package made before the declarations, installed after the step ran --------------------------------------------------
+
+@pytest.fixture
+def packages(tmp_path, monkeypatch):
+    """Install and remove one package of picture workflows through the admin store of a gateway that has run the step."""
+    store = AdminSQLiteStore(_db(tmp_path))
+    service_registry.ensure_service_registry(path=store.path, actor="test")
+    assert admin_store.migration_step_recorded(migration.STEP, path=store.path)
+    monkeypatch.setattr(store, "write_litellm_config", lambda registry: None)
+    owner = AdminContext(subject="owner", roles=frozenset({"owner"}))
+    folder = tmp_path / "package"
+
+    def install(*records):
+        folder.mkdir(exist_ok=True)
+        for record in records:
+            (folder / f"{record['id']}.yml").write_text(yaml.safe_dump({"kind": "workflow", **record["manifest"]}), encoding="utf-8")
+        (folder / "extension.yml").write_text(yaml.safe_dump({
+            "schema_version": 1, "kind": "extension_package", "id": "acme", "version": "1.0.0",
+            "objects": {"workflows": [f"{record['id']}.yml" for record in records]}}), encoding="utf-8")
+        result = store.enable_extension_package(source={"type": "local_directory", "path": str(folder)}, actor=owner,
+                                                expected_generation=store.get_service_registry_snapshot()[1])
+        assert result["review"]["ok"], result["review"]["errors"]
+        return stored()
+
+    def stored():
+        return {key: record["manifest"] for key, record in store.get_service_registry()["workflows"].items()}
+
+    def remove():
+        store.remove_extension_package(package_id="acme", actor=owner)
+        return stored()
+    return install, remove
+
+
+def test_an_old_package_keeps_its_partners_when_it_is_installed_after_the_step(packages):
+    install, remove = packages
+    old = (_record("painter-edit"), _record("painter-inpaint"))
+    for _again in ("install", "install over itself"):
+        found = install(*old)
+        assert found["image.edit.painter-edit"]["edit_of"] == ["painter"]
+        assert found["image.edit.painter-inpaint"]["inpaint_of"] == ["painter", "painter-edit"]
+    # The proof is of the records as stored: a removal still knows them as the package's own.
+    assert not {record["id"] for record in old} & remove().keys()
+    assert install(*old)["image.edit.painter-edit"]["edit_of"] == ["painter"]
+
+
+def test_a_package_that_declares_its_partners_is_installed_as_written(packages):
+    install, _remove = packages
+    found = install(_record("painter-edit", edit_of=["sketcher"]), _record("retouch"))
+    assert found["image.edit.painter-edit"]["edit_of"] == ["sketcher"]
+    assert "inpaint_of" not in found["image.edit.painter-edit"]
+    assert not {"edit_of", "inpaint_of"} & found["image.edit.retouch"].keys()

@@ -10661,14 +10661,16 @@ async def proxy_graph_image_edit_request(
         )
 
     workflow = load_graph_workflow(model, intent=intents.require_admission())
-    if not workflow:
+    manifest = _find_image_manifest(intents.require_admission(), str(model))
+    # A graph that takes no picture (a generate workflow's, found by its file name) edits nothing.
+    if not workflow or not _image_edit_node_slots(
+            _image_graph_roles(manifest, workflow.get("_meta"), workflow, str(model))):
         return model_compatibility_error(
             ModelCompatibilityError(
                 f"Model '{model}' is not available for image editing.",
                 code="model_not_found",
             )
         )
-    manifest = _find_image_manifest(intents.require_admission(), str(model))
     if requested_dimensions is not None and manifest is not None:
         for field, value in zip(("width", "height"), requested_dimensions):
             spec = (manifest.get("inputs") or {}).get(field) or {}
@@ -24548,7 +24550,7 @@ def _apply_manifest_route_inputs(
 def _declared_edit_variant(field: str, name: str) -> str | None:
     """The public name of the edit-intent record that declares itself the ``field`` workflow of ``name``."""
     intent = _image_admission_intent("images.edit")
-    found = declared_variant((record.manifest for record in GATEWAY_WORKFLOW_REGISTRY.records()
+    found = declared_variant(((record.manifest, record.identity.trusted) for record in GATEWAY_WORKFLOW_REGISTRY.records()
                               if record.manifest.get("intent") == intent), field, name)
     return compatibility_name(found) if found is not None else None
 

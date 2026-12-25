@@ -302,7 +302,12 @@ bindings:
 ```
 
 Only the declaration picks a partner. A workflow named `painter-edit` that declares nothing is no partner of `painter`. If
-two workflows declare one model, the first by id runs. The gateway checks `graph_roles` against the graph at a save and at a start.
+several workflows declare one model, a workflow you added runs before one the release ships; among equals, the first by id
+runs. The gateway checks `graph_roles` against the graph at a save and at a start.
+
+A package made before these fields has only names. When you install one whose workflow states neither field, the gateway
+writes the declaration that a name ending in `-edit` or `-inpaint` used to mean into the stored workflow. A graph file that
+lies in the graphs folder with no workflow of its own declares nothing, so it has no partner and is none: save it as a workflow.
 
 Committed ComfyUI audio and video workflows are expected to have matching
 manifests under `manifests/workflows/` so `/gateway/v1/workflows` and

@@ -12,6 +12,7 @@ import pytest
 import proxy
 from gateway import registry_snapshot
 from gateway.discovery import WorkflowRegistry
+from gateway.manifests import Provenance
 from gateway.workflow_projections import SnapshotRegistry
 from gateway.workflow_registry_store import facts_record
 from tests import test_adapter_differential as base
@@ -49,6 +50,8 @@ def _serving(configure_engine):
         _owned("image.generate.krea2-turbo", "painter", ("10", "cutout")),
         _owned("image.edit.qwen-image-2.1-edit", "retouch", ("11", "scissors"), edit_of=["painter"]),
         _owned("image.edit.qwen-image-2.1-edit", "patch", ("11", "scissors"), inpaint_of=["painter"]),
+        # Serves a model the release has an edit workflow for, and comes after that one by id.
+        _owned("image.edit.qwen-image-2.1-edit", "sharp-editor", ("11", "scissors"), edit_of=["qwen-image-2.1"]),
     ):
         stored[record["manifest"]["id"]] = record
     stored["image.edit.patch"]["manifest"]["bindings"][proxy.DERIVED._GRAPH_BINDING]["mask_to_source_alpha"] = True
@@ -59,7 +62,8 @@ def _serving(configure_engine):
         assert set(stored) <= set(snapshot.workflows)
         registry = WorkflowRegistry()
         for record in SnapshotRegistry(snapshot).records():
-            registry.add_manifest(record.contract, source_path=record.source_path, facts=record.facts)
+            registry.add_manifest(record.contract, source_path=record.source_path, facts=record.facts,
+                                  provenance=Provenance(record.identity.trusted, record.identity.source))
         proxy.image_graph_roles.check_registry(registry, proxy.DERIVED._GRAPH_BINDING)
         rig.monkeypatch.setattr(proxy.GATEWAY_REGISTRY_PROVIDER, "_snapshot", snapshot)
         rig.monkeypatch.setattr(proxy, "GATEWAY_WORKFLOW_REGISTRY", registry)
@@ -94,3 +98,27 @@ def test_a_picture_uses_the_cutout_step_its_binding_names(tmp_path, row):
 def test_an_edit_of_the_model_runs_the_partner_that_declares_it(tmp_path, path, request_, engine, partner, row):
     prompt = _prompt(tmp_path, path, request_, engine, row)
     assert prompt["10"]["inputs"]["filename_prefix"] == partner
+
+
+@pytest.mark.parametrize("row", [False, True], ids=["route", "row"])
+@pytest.mark.parametrize(("path", "request_", "engine"), [
+    (EDIT, _form(PICTURE, model="qwen-image-2.1", prompt="make the fox blue", background="opaque"), edit_ok),
+    (VARY, _form(PICTURE, model="qwen-image-2.1"), variation_ok),
+], ids=["edit", "variation"])
+def test_the_owners_editor_of_a_shipped_model_is_not_replaced_by_the_shipped_one(tmp_path, path, request_, engine, row):
+    prompt = _prompt(tmp_path, path, request_, engine, row)
+    assert prompt["10"]["inputs"]["filename_prefix"] == "sharp-editor"
+
+
+@pytest.mark.parametrize("row", [False, True], ids=["route", "row"])
+@pytest.mark.parametrize("model", ["krea2-turbo", "ideogram-4.6"])
+@pytest.mark.parametrize(("path", "files"), [(EDIT, PICTURE), (EDIT, {**PICTURE, **MASK}), (VARY, PICTURE)],
+                         ids=["edit", "mask", "variation"])
+def test_a_model_that_takes_no_picture_is_not_found_for_an_edit(tmp_path, path, files, model, row):
+    prompt = {} if path == VARY else {"prompt": "make the fox blue"}  # a variation takes no prompt
+    seen = observe(tmp_path, path, _form(files, model=model, **prompt), edit_ok, row=row)
+    assert seen.status == 404, (seen.body, seen.extra)
+    error = json.loads(seen.body["text"])["error"]
+    assert error["code"] == "model_not_found"
+    assert error["message"] == f"Model '{model}' is not available for image editing."
+    assert not engine_bodies(seen, "/prompt")

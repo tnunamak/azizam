@@ -14,9 +14,10 @@ from gateway.workflow_identity import compatibility_name, declared_variant
 GRAPH = {"_meta": {"image_node": "1"}}
 
 
-def record(name, **fields):
+def record(name, *, shipped=False, **fields):
     manifest = {"id": f"image.edit.{name}", "intent": "image.edit", **fields}
-    return SimpleNamespace(id=manifest["id"], manifest=manifest, contract=manifest, intent="image.edit")
+    return SimpleNamespace(id=manifest["id"], manifest=manifest, contract=manifest, intent="image.edit",
+                           identity=SimpleNamespace(trusted=shipped))
 
 
 @pytest.fixture
@@ -34,7 +35,7 @@ def _refined(records, model, *, mask=False):
     contracts = [r.manifest for r in records]
 
     def variant(field, name):
-        found = declared_variant(contracts, field, name)
+        found = declared_variant([(r.manifest, r.identity.trusted) for r in records], field, name)
         return compatibility_name(found) if found else None
 
     call = {"named": True, "exists": lambda name: any(name == compatibility_name(c) for c in contracts), "variant": variant}
@@ -60,6 +61,22 @@ def test_the_ending_of_a_name_never_picks_a_partner(workflows):
     assert proxy._select_variations_workflow("painter") == "painter"
     assert _refined(records, "painter") == ("painter", "painter")
     assert _refined(records, "painter-edit", mask=True)[0] == "painter-edit"
+
+
+def test_the_owners_partner_goes_before_a_shipped_one_then_the_first_by_id(workflows):
+    # The shipped partners are first by id, so only their origin can put them last.
+    records = (record("a-shipped", shipped=True, edit_of=["painter"]), record("b-shipped", shipped=True, inpaint_of=["painter"]),
+               record("retouch", edit_of=["painter"]), record("sharpen", edit_of=["painter"]),
+               record("patch", inpaint_of=["painter"]), record("stitch", inpaint_of=["painter"]))
+    aliases = {"image_edits": {"stable": [{"alias": "preferred", "resolves_to": "painter"}]}}
+    for order in (records, records[::-1]):
+        workflows(*order)
+        assert proxy._select_edit_workflow("painter", image_count=1, has_mask=False) == "retouch"
+        assert proxy._select_edit_workflow("painter", image_count=1, has_mask=True) == "patch"
+        assert proxy._select_variations_workflow("painter") == "retouch"
+        assert _refined(order, "painter") == ("retouch", "retouch")
+        assert _refined(order, "painter", mask=True)[0] == "patch"
+        assert workflow_openapi.aliases_by_workflow(order, aliases) == {"image.edit.retouch": ["preferred"]}
 
 
 def test_a_workflow_named_itself_runs_itself(workflows):

@@ -82,7 +82,7 @@ ENTRIES_CHANGED_ON_PURPOSE = {
     # _meta block before.
     # backends: the deployment fixture's graph engine record declares audio.generate, so the audio family selects it
     # by capability (train 47, 0764cb8b6); the golden is not regenerated.
-    # images: graph_roles holds the non-input graph roles (image metadata migration step 2).
+    # images: background_removal gained decision_parameters, the request the cut-out decision sends.
     # backends, first run only: the shipped LiteLLM service record gained health_success_path (train 102, "the status
     # page reads LiteLLM up from the first health probe"). The tracked and live-like inputs already list backends.
     # model_aliases: the deployment's OmniVoice speech engine declares custom_voice_transcript (train 59: whether an
