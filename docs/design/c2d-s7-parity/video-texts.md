@@ -23,11 +23,11 @@ Every refusal the old create, edit, extend, status, content, list and delete rou
 | multipart_bad | 400 | `invalid_request_error` | - | - | prompt is required |
 | input_reference_bad | 400 | `invalid_request_error` | - | - | the input is not a file type this model accepts |
 | status_invalid | 400 | `invalid_request_error` | - | - | invalid video_id |
-| status_unknown | 404 | `not_found` | - | - | video_id not found |
+| status_unknown | 404 | `not_found` | - | `video_not_found` | video_id not found |
 | content_invalid | 400 | `invalid_request_error` | - | - | invalid video_id |
-| content_unknown | 404 | `not_found` | - | - | video_id not found |
+| content_unknown | 404 | `not_found` | - | `video_not_found` | video_id not found |
 | delete_invalid | 400 | `invalid_request_error` | - | - | invalid video_id |
-| delete_unknown | 404 | `not_found` | - | - | video_id not found |
+| delete_unknown | 404 | `not_found` | - | `video_not_found` | video_id not found |
 | list_limit_zero | 400 | `invalid_request_error` | `limit` | - | limit must be between 1 and 100 |
 | list_limit_text | 400 | `invalid_request_error` | `limit` | - | limit must be an integer |
 | list_limit_high | 400 | `invalid_request_error` | `limit` | - | limit must be between 1 and 100 |
@@ -43,7 +43,7 @@ Every refusal the old create, edit, extend, status, content, list and delete rou
 | extend_seconds_text | 400 | `invalid_request_error` | `seconds` | `invalid_value` | seconds must be a number |
 | extend_no_prompt | 400 | `invalid_request_error` | `prompt` | `invalid_value` | prompt is required |
 | extend_no_source | 400 | `invalid_request_error` | `video` | - | video is required: pass {"id": "video_..."} or upload a file |
-| extend_unknown_source | 404 | `not_found` | - | - | video_id not found |
+| extend_unknown_source | 404 | `not_found` | - | `video_not_found` | video_id not found |
 | extend_bad_shots | 400 | `invalid_request_error` | `shots` | `unsupported_parameter` | shots is not supported on extensions; call extensions once per shot, or send shots to POST /v1/videos |
 | disabled | 503 | `service_unavailable` | - | - | Video generation not enabled |
 | remix_unconfigured | 501 | `invalid_request_error` | - | `video_remix_not_configured` | Video remix is not configured on this gateway. Set videos.remix_workflow in proxy_config.yml to enable it. |
@@ -58,8 +58,8 @@ Every refusal the old create, edit, extend, status, content, list and delete rou
 | invalid_shots_no_seconds | 400 | `invalid_request_error` | `shots[0].seconds` | `invalid_value` | shots[0].seconds must be a number |
 | long_video_unknown_option | 400 | `invalid_request_error` | `extensions.com.azizam.workflow.zzz` | `invalid_workflow_extension` | unsupported long-video option 'zzz'; supported: state_ledger, context_seconds, context_strength |
 | extend_unknown_option | 400 | `invalid_request_error` | `extensions.com.azizam.workflow.zzz` | `invalid_workflow_extension` | unsupported long-video option 'zzz'; supported: state_ledger, context_seconds, context_strength |
-| remix_missing_source | 404 | `not_found` | - | - | video_id not found |
-| edit_missing_source | 404 | `not_found` | - | - | video_id not found |
+| remix_missing_source | 404 | `not_found` | - | `video_not_found` | video_id not found |
+| edit_missing_source | 404 | `not_found` | - | `video_not_found` | video_id not found |
 | content_no_video_output | 500 | `api_error` | - | - | No video output found in job |
 | create_engine_unavailable | 502 | `api_error` | - | - | ComfyUI unavailable at http://comfy.fk.test |
 

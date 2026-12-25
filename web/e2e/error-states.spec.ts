@@ -18,7 +18,7 @@ interface Capture {
 }
 
 const CAPTURES: Capture[] = [
-  { group: "home", url: "/", heading: /^The gateway didn’t answer\.$/ },
+  { group: "home", url: "/", heading: /^Azizam didn’t answer\. Try again in a minute\.$/ },
   { group: "activity-audit", url: "/activity/", tab: "Changes", heading: /^Couldn’t load changes$/ },
   { group: "activity-requests", url: "/activity/", heading: /^Couldn’t load requests$/ },
   { group: "apps", url: "/apps/", heading: /^Couldn’t load some app details$/ },

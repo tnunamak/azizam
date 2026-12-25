@@ -19,10 +19,10 @@
       "response": {
         "body": {
           "kind": "json",
-          "text": "{\"admission\": {\"allowed\": false, \"outcome\": \"denied\", \"reason_codes\": [\"service_unavailable\"], \"reasons\": [\"This service is not available right now.\"], \"retry_after\": 30}, \"error\": {\"code\": \"resource_admission_denied\", \"decision\": {\"next_actions\": [{\"action\": \"wait\", \"deadline\": \"<time>\", \"message\": \"Retry until this deadline, then stop waiting. This is not a start-time estimate.\"}], \"outcome\": \"denied\", \"reasons\": [{\"code\": \"service_unavailable\", \"effect\": \"rejection\", \"message\": \"This service is not available right now.\", \"resource_class\": \"service\"}]}, \"message\": \"This service is not available right now.\"}}"
+          "text": "{\"admission\": {\"allowed\": false, \"outcome\": \"denied\", \"reason_codes\": [\"service_unavailable\"], \"reasons\": [\"This service is not available right now.\"], \"retry_after\": 30}, \"error\": {\"code\": \"resource_admission_denied\", \"decision\": {\"next_actions\": [{\"action\": \"wait\", \"deadline\": \"<time>\", \"message\": \"Try again after 30 s until the deadline. We don't know when it will be free.\"}], \"outcome\": \"denied\", \"reasons\": [{\"code\": \"service_unavailable\", \"effect\": \"rejection\", \"message\": \"This service is not available right now.\", \"resource_class\": \"service\"}]}, \"message\": \"This service is not available right now.\"}}"
         },
         "headers": {
-          "content-length": "<617 after normalisation>",
+          "content-length": "<613 after normalisation>",
           "content-type": "application/json",
           "retry-after": "30"
         },

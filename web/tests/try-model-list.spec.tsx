@@ -150,14 +150,14 @@ describe("Make a picture lists only models that make a picture from a prompt", (
     expect(screen.getByRole("combobox", { name: "Model" })).not.toHaveTextContent("Unverified");
   });
 
-  it("points to Workflow for tools that start from a picture", async () => {
+  it("points to Videos and more for tools that start from a picture", async () => {
     const user = userEvent.setup();
     render(<TryPage />);
     await waitFor(() =>
       expect(screen.getByRole("combobox", { name: "Model" })).toHaveTextContent("Krea 2 Turbo"),
     );
-    await user.click(screen.getByRole("button", { name: "Workflow" }));
-    expect(screen.getByRole("tab", { name: "Workflow" })).toHaveAttribute(
+    await user.click(screen.getByRole("button", { name: "Videos and more" }));
+    expect(screen.getByRole("tab", { name: "Videos and more" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
@@ -256,7 +256,7 @@ describe("fallback capabilities and catalog envelopes", () => {
       } else {
         expect(picker).toBeDisabled();
       }
-      await user.click(screen.getByRole("tab", { name: "Workflow" }));
+      await user.click(screen.getByRole("tab", { name: "Videos and more" }));
       expect(screen.getByRole("combobox", { name: "Model" })).toBeDisabled();
       expect(screen.getByRole("button", { name: "Run" })).toBeDisabled();
       expect(screen.getByText(/1 model has no supported Try capability/)).toBeVisible();

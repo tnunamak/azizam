@@ -2465,7 +2465,7 @@ describe("Library items whose files are gone", () => {
     const dialog = await screen.findByRole("alertdialog").catch(() => screen.findByRole("dialog"));
     expect(within(dialog).getByText("Remove 2 entries with missing files?")).toBeVisible();
     expect(
-      within(dialog).getByText("Removes your entries for missing files and their saved prompts, including saved job records whose media was already hidden or deleted. Receipts and stored files stay."),
+      within(dialog).getByText("Removes your entries for missing files and their saved prompts, including saved job records whose media was already hidden or deleted. Your files stay."),
     ).toBeVisible();
     expect(removed.calls).toEqual([]);
 
@@ -2627,7 +2627,7 @@ describe("Library items whose files are gone", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Remove missing entries" }));
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText("Remove 1 entry with a missing file?")).toBeVisible();
-    expect(within(dialog).getByText("Removes your entry for a missing file and its saved prompt. Receipts and stored files stay.")).toBeVisible();
+    expect(within(dialog).getByText("Removes your entry for a missing file and its saved prompt. Your files stay.")).toBeVisible();
     fireEvent.click(within(dialog).getByRole("button", { name: "Remove 1 entry" }));
     expect(await screen.findByText(result.removed_assets > 0 || result.removed_jobs > 0
       ? "Removed missing Library entries. Receipts and stored files were kept."
@@ -2652,7 +2652,7 @@ describe("Library items whose files are gone", () => {
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText("Remove 2 entries with missing files?")).toBeVisible();
     expect(within(dialog).getByText(
-      "Removes your entries for missing files and their saved prompts, including saved job records whose media was already hidden or deleted. Receipts and stored files stay.",
+      "Removes your entries for missing files and their saved prompts, including saved job records whose media was already hidden or deleted. Your files stay.",
     )).toBeVisible();
     expect(within(dialog).getByText(
       "Across the whole Library, 243 of 845 checked items are missing from cache/images, so only do this if your media disk is connected and cache/images is where your photos, videos and audio are kept.",
@@ -2715,7 +2715,7 @@ describe("Library items whose files are gone", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Remove missing entries" }));
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText(CHANGED)).toBeVisible();
-    expect(within(dialog).getByText("Removes your entry for a missing file and its saved prompt. Receipts and stored files stay.")).toBeVisible();
+    expect(within(dialog).getByText("Removes your entry for a missing file and its saved prompt. Your files stay.")).toBeVisible();
     expect(within(dialog).getByText(/^Across the whole Library, 243 of 845 checked items are missing from cache\/images,/)).toBeVisible();
     fireEvent.click(within(dialog).getByRole("button", { name: "Remove 1 entry" }));
     await waitFor(() => expect(calls).toEqual(["confirm", "remove"]));
@@ -2783,7 +2783,7 @@ describe("Library items whose files are gone", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Remove missing entries" }));
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText("Remove 1 entry with a missing file?")).toBeVisible();
-    expect(within(dialog).getByText("Removes your entry for a missing file and its saved prompt. Receipts and stored files stay.")).toBeVisible();
+    expect(within(dialog).getByText("Removes your entry for a missing file and its saved prompt. Your files stay.")).toBeVisible();
     expect(within(dialog).queryByText(/Only do this if/)).toBeNull();
     fireEvent.click(within(dialog).getByRole("button", { name: "Remove 1 entry" }));
     await waitFor(() => expect(calls).toEqual(["remove"]));

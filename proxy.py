@@ -2689,7 +2689,7 @@ def _transition_unavailable_response(refused: TransitionUnavailable) -> Response
         )
     else:
         response = openai_error_response(
-            gateway_messages.GATEWAY_MESSAGES["engine_transitioning"],
+            gateway_messages.transitioning_message(refused.retry_after_s),
             status_code=503,
             error_type="service_unavailable",
             code="engine_transitioning",
@@ -6715,7 +6715,7 @@ def _stt_edge_answer(
     if isinstance(error, stt_chunking.SttAudioNotSplittable):
         return _stt_audio_not_splittable_response(error, execution), "failed", "failed", None
     if isinstance(error, stt_chunking.SttInvalidAudio):
-        return openai_error_response("Audio file might be corrupted or unsupported", status_code=400, param="file",
+        return openai_error_response("This audio could not be read. Send a complete audio file, such as mp3, wav, m4a, flac, ogg or webm.", status_code=400, param="file",
                                      code="invalid_value"), "failed", "failed", None
     if isinstance(error, stt_chunking.SttBackendTimeout):
         return _stt_error("STT request timeout.", status_code=504, code="stt_request_timeout"), "timed_out", "idle_timeout", None
@@ -7478,7 +7478,7 @@ def _stored_generated(job_id: str) -> dict[str, dict[str, Any]]:
     A stored envelope that cannot be read raises ``GeneratedValueUnavailable``: the job fails and never draws a value in
     its place. So does an erased entry: the value the job was accepted with is gone, and the job must not run."""
     try:
-        envelope = definition_store.DefinitionStore(media_jobs.DB_PATH).envelope(job_id)
+        envelope = _job_definitions().envelope(job_id)
     except definition_store.DefinitionUnavailable as exc:
         _MEDIA_JOB_LOG.warning("job %s: the stored generated values were not read: %s", job_id, log_scrub.describe_error(exc))
         raise generated_defaults.GeneratedValueUnavailable(
@@ -12375,7 +12375,7 @@ def _resolve_cached_image_asset(
         raise _InputReferenceError("asset_id must reference a cached image asset")
     path = asset_cache_path(asset_id)
     if path is None or not path.exists():
-        raise _InputReferenceError("asset_id not found (may have been evicted)")
+        raise _InputReferenceError("No file with this asset_id.")
     if not _asset_access_allowed(asset_id, auth_context):
         raise _InputReferenceError("asset_id is not accessible for this API key")
     return media_delivery.deliver_bytes(path.read_bytes(), path.suffix, "none"), f"{asset_id}{path.suffix or '.png'}"
@@ -13999,8 +13999,11 @@ async def _submit_video_chain(
                 source, kind=domain_rows.VIDEO, param=_VIDEO_FIELD, auth_context=auth_context, request=request)
         except _VideoAssetError as exc:
             return _video_asset_error_response(exc)
-        if not source_bytes or len(source_bytes) > video_inputs.MAX_SOURCE_VIDEO_BYTES:
-            return _json_error(400, "video is empty or larger than the size limit", param=_VIDEO_FIELD)
+        if not source_bytes:
+            return _json_error(400, "The video is empty.", param=_VIDEO_FIELD, code="invalid_value")
+        if len(source_bytes) > video_inputs.MAX_SOURCE_VIDEO_BYTES:
+            return _json_error(400, media_inputs.too_large_message(len(source_bytes), video_inputs.MAX_SOURCE_VIDEO_BYTES),
+                               param=_VIDEO_FIELD, code="file_too_large")
         probe = await private_tmp.run_worker(
             video_inputs.probe_video, source_bytes, video_inputs.suffix_for_video(source_name, _mime),
             workdir=private_tmp.current() / "video_inputs")
@@ -14198,7 +14201,7 @@ async def proxy_graph_video_extend(
             return _json_error(400, "invalid video id", param=_VIDEO_FIELD)
         async with _video_progress_lock:
             if await _video_source_unknown(source_id, prompt_id, auth_context):
-                return _json_error(404, "video_id not found", kind="not_found")
+                return _json_error(404, "video_id not found", kind="not_found", code="video_not_found")
     # Without `model`, a video is extended by the model that made it (when that
     # model can extend), else by the configured default.
     core_source = await _run_core_video_source(source_id, auth_context) if source_id else None
@@ -14372,7 +14375,7 @@ async def proxy_graph_video_content(
     # Same ownership + tombstone gate as proxy_graph_video_status.
     if _video_job_blocked(prompt_id, auth_context):
         return Response(
-            content=json.dumps({"error": {"message": "video_id not found", "type": "not_found"}}),
+            content=json.dumps({"error": {"message": "video_id not found", "type": "not_found", "code": "video_not_found"}}),
             status_code=404,
             media_type="application/json"
         )
@@ -14407,7 +14410,7 @@ async def proxy_graph_video_content(
                         headers={"Retry-After": poll_s},
                     )
                 return Response(
-                    content=json.dumps({"error": {"message": "video_id not found", "type": "not_found"}}),
+                    content=json.dumps({"error": {"message": "video_id not found", "type": "not_found", "code": "video_not_found"}}),
                     status_code=404,
                     media_type="application/json"
                 )
@@ -14767,7 +14770,7 @@ async def proxy_graph_video_delete(video_id: str, auth_context: AuthContext) -> 
             known = prompt_id in _video_progress
     if not known:
         return Response(
-            content=json.dumps({"error": {"message": "video_id not found", "type": "not_found"}}),
+            content=json.dumps({"error": {"message": "video_id not found", "type": "not_found", "code": "video_not_found"}}),
             status_code=404,
             media_type="application/json"
         )
@@ -14839,7 +14842,7 @@ async def proxy_graph_video_delete(video_id: str, auth_context: AuthContext) -> 
 
     await asyncio.to_thread(prompt_memory.delete_asset, f"video_{prompt_id}")
     if record and record.get("asset_id"):
-        await asyncio.to_thread(prompt_memory.delete_asset, str(record["asset_id"]))
+        await asyncio.to_thread(_delete_video_file, str(record["asset_id"]), auth_context)
     return Response(
         content=json.dumps({"id": video_id, "object": VIDEO_DELETED_OBJECT, "deleted": True}),
         status_code=200,
@@ -15003,7 +15006,7 @@ async def proxy_graph_video_remix(
         )
     async with _video_progress_lock:
         if await _video_source_unknown(video_id, prompt_id, auth_context):
-            return _json_error(404, "video_id not found", kind="not_found")
+            return _json_error(404, "video_id not found", kind="not_found", code="video_not_found")
     if not _video_remix_workflow():
         return _json_error(
             501,
@@ -15068,7 +15071,7 @@ async def proxy_graph_video_edit(
             return _json_error(400, "invalid video id", param=_VIDEO_FIELD)
         async with _video_progress_lock:
             if await _video_source_unknown(source_id, prompt_id, auth_context):
-                return _json_error(404, "video_id not found", kind="not_found")
+                return _json_error(404, "video_id not found", kind="not_found", code="video_not_found")
         source: Any = {"video_id": source_id}
     else:
         source = video
@@ -17689,8 +17692,7 @@ def _mcp_read_asset(request: Request, auth: Any, asset_id: str, *, max_bytes: in
     else:
         with path.open("rb") as source:
             raw = source.read(max_bytes + 1)
-        if len(raw) > max_bytes:
-            return None
+        # One byte over the limit tells the caller that the file is too large; the rest is not read.
         # This path is only used by the preview encoder, which applies image
         # orientation before re-encoding without metadata.
         return raw
@@ -25740,6 +25742,16 @@ _DEFINITION_GC_BATCH = 200
 _definition_stores: dict[Path, definition_store.DefinitionStore] = {}
 
 
+def _job_definitions() -> definition_store.DefinitionStore:
+    """The definitions of the jobs database, opened once. Opening checks the whole database, which takes seconds on a busy
+    disk: a request must not pay for that again, and the first use belongs on a worker thread."""
+    path = Path(media_jobs.DB_PATH)
+    store = _definition_stores.get(path)
+    if store is None:
+        store = _definition_stores[path] = definition_store.DefinitionStore(path)
+    return store
+
+
 def _collect_definition_garbage() -> None:
     """Delete pinned definitions that no job and no holder references, one bounded batch per pass.
 
@@ -25747,9 +25759,7 @@ def _collect_definition_garbage() -> None:
     may belong to an envelope that is about to commit. A busy database skips this pass; the next one runs again.
     """
     path = Path(media_jobs.DB_PATH)
-    store = _definition_stores.get(path)
-    if store is None:
-        store = _definition_stores[path] = definition_store.DefinitionStore(path)
+    store = _job_definitions()
     try:
         store.collect_garbage(grace_s=_DEFINITION_GC_GRACE_S, limit=_DEFINITION_GC_BATCH)
         result_bundle.sweep(path=path)
@@ -25843,7 +25853,7 @@ def _ephemeral_media_payload_busy_response() -> Response:
     return Response(
         content=json.dumps({
             "error": {
-                "message": "The gateway is busy retaining private media jobs. Retry shortly.",
+                "message": "Too many jobs are being saved right now. Try again in a few seconds.",
                 "type": "service_unavailable",
                 "code": "media_payload_capacity",
             }
@@ -29264,6 +29274,16 @@ async def images_edits(request: Request, *, intents: frontend_mount.ExecutionInt
     return response
 
 
+_UNSIGNED_LINK_MESSAGE = "This link is not complete. Use the whole link that Azizam gave you, with its expires and sig values."
+
+
+async def _signed_link_content(asset_id: str, request: Request, **options: Any) -> Response:
+    """The file of a signed link. A link that lost its end on the way (a cut paste) says so."""
+    if not (request.query_params.get("expires") and request.query_params.get("sig")):
+        return openai_error_response(_UNSIGNED_LINK_MESSAGE, status_code=400)
+    return await asyncio.to_thread(_signed_asset_content_response, asset_id, request, **options)
+
+
 async def images_content(image_id: str, request: Request):
     """Serve a cached image referenced by a signed URL.
 
@@ -29272,24 +29292,22 @@ async def images_content(image_id: str, request: Request):
     URL responses, where SDKs and browsers fetch the returned URL without
     adding the original API key.
     """
-    return await asyncio.to_thread(
-        _signed_asset_content_response,
+    return await _signed_link_content(
         image_id,
         request,
         invalid_message="Invalid image id",
-        missing_message="Image not found (may have been evicted)",
+        missing_message="No picture with this id.",
         image_only=True,
     )
 
 
 async def assets_content(asset_id: str, request: Request):
     """Serve a cached generated asset referenced by a signed URL."""
-    return await asyncio.to_thread(
-        _signed_asset_content_response,
+    return await _signed_link_content(
         asset_id,
         request,
         invalid_message="Invalid asset id",
-        missing_message="Asset not found (may have been evicted)",
+        missing_message="No file with this id.",
     )
 
 
@@ -29334,7 +29352,7 @@ async def assets_create(request: Request):
                                      status_code=400, param="file", code="missing_file")
     limit = media_fetch.max_bytes()
     if (getattr(upload, "size", None) or 0) > limit:
-        return openai_error_response(f"The file is larger than the {limit}-byte media input limit.",
+        return openai_error_response(media_inputs.too_large_message(getattr(upload, "size", None), limit),
                                      status_code=413, param="file", code="file_too_large")
     data = await upload.read()
     return await asyncio.to_thread(_store_uploaded_image, data, auth_context, getattr(upload, "filename", None))
@@ -29344,7 +29362,7 @@ def _store_uploaded_image(data: bytes, auth_context: AuthContext, file_name: str
     if not data:
         return openai_error_response("The file is empty.", status_code=400, param="file", code="invalid_image")
     if len(data) > media_fetch.max_bytes():
-        return openai_error_response(f"The file is larger than the {media_fetch.max_bytes()}-byte media input limit.",
+        return openai_error_response(media_inputs.too_large_message(len(data), media_fetch.max_bytes()),
                                      status_code=413, param="file", code="file_too_large")
     measured = media_inputs.measure(data)
     if not media_inputs.accepted(measured.media_type, ("image/*", "audio/*")):
@@ -29432,7 +29450,7 @@ async def gateway_asset_metadata(asset_id: str, request: Request):
     cache_path = asset_cache_path(asset_id)
     if cache_path is None or not cache_path.exists():
         return Response(
-            content=json.dumps({"error": {"message": "Asset not found (may have been evicted)", "type": "invalid_request_error"}}),
+            content=json.dumps({"error": {"message": "No file with this id, or it is not yours.", "type": "invalid_request_error", "code": "asset_not_found"}}),
             status_code=404,
             media_type="application/json",
         )
@@ -29471,7 +29489,7 @@ def _signed_asset_thumbnail_response(asset_id: str, request: Request) -> Respons
     try:
         expires = int(request.query_params.get("expires", ""))
     except ValueError:
-        return refuse(400, "expires must be an integer")
+        return refuse(400, _UNSIGNED_LINK_MESSAGE)
     # Only a thumbnail-signed URL passes: a content URL's signature covers md=none|full.
     if not _signed_asset_request_allowed(asset_id, expires, request, thumbnails.THUMB_MODE):
         return refuse(403, "Invalid or expired signature")
@@ -29496,12 +29514,11 @@ def _signed_asset_thumbnail_response(asset_id: str, request: Request) -> Respons
 @app.get("/gateway/v1/assets/{asset_id}/content")
 async def gateway_asset_content(asset_id: str, request: Request):
     """Serve a cached generated asset through the gateway-native asset surface."""
-    return await asyncio.to_thread(
-        _signed_asset_content_response,
+    return await _signed_link_content(
         asset_id,
         request,
         invalid_message="Invalid asset id",
-        missing_message="Asset not found (may have been evicted)",
+        missing_message="No file with this id.",
     )
 
 
@@ -31145,7 +31162,7 @@ async def _forget_video_history(job_id: str, auth_context: AuthContext) -> None:
     if not prompt_id:
         return
     try:
-        envelope = await asyncio.to_thread(definition_store.DefinitionStore(media_jobs.DB_PATH).envelope, job_id)
+        envelope = await asyncio.to_thread(lambda: _job_definitions().envelope(job_id))
         service_id = envelope.service_id if envelope is not None else ""
         record = (config.get("backends") or {}).get(service_id)
         if not service_id or not isinstance(record, Mapping):
@@ -31291,6 +31308,8 @@ async def videos_status(video_id: str, request: Request):
     if _names_a_video_job(shape, video_id):
         return shape.unknown_id()
     response = await proxy_graph_video_status(video_id, auth_context)
+    if response.status_code == 404:
+        return shape.unknown_id()
     prompt_id = _prompt_id_from_video_id(video_id)
     return _with_engine_progress(prompt_id, response) if prompt_id else response
 
@@ -31351,6 +31370,19 @@ async def videos_list(request: Request):
     return await proxy_graph_video_list(request, auth_context)
 
 
+def _delete_video_file(asset_id: str, auth_context: AuthContext) -> None:
+    """A deleted video is gone: its words, its place in the Library and its file. The file goes by the rule of
+    ``DELETE /v1/assets/{asset_id}``, so a file that somebody else also holds stays for them. It runs after the job is
+    deleted: when another job of the same caller gave the very same file, that job still shows it, so nothing goes."""
+    jobs = _workflow_job_service()
+    if any(jobs.get(job_id, auth_context) for job_id in media_jobs.jobs_with_asset(asset_id, path=media_jobs.DB_PATH)):
+        return
+    person_id = getattr(auth_context.identity, "person_id", None)
+    if person_id:  # only the caller's words: somebody else who holds the same file keeps theirs
+        prompt_memory.delete_asset_for_person(asset_id, person_id)
+    _delete_owned_asset(asset_id, auth_context)
+
+
 async def videos_delete(video_id: str, request: Request):
     """Delete a previously-submitted video job."""
     auth_context = (await asyncio.to_thread(authenticate_request, request, "/v1/videos/{video_id}"))
@@ -31377,7 +31409,7 @@ async def videos_delete(video_id: str, request: Request):
         await asyncio.to_thread(prompt_memory.delete_asset, shape.wire_id(hit.view.job_id))
         for ref in hit.view.results or ():
             if ref.asset_id:
-                await asyncio.to_thread(prompt_memory.delete_asset, ref.asset_id)
+                await asyncio.to_thread(_delete_video_file, ref.asset_id, auth_context)
         return shape.render_deleted(hit.view.job_id)
     if _names_a_video_job(shape, video_id):
         return shape.unknown_id()
@@ -31505,7 +31537,7 @@ def _audio_job_runs_from_pin(job_id: str, job: Mapping[str, Any]) -> bool:
     """Whether an audio job must run from its pin: it recorded an envelope at accept (readable or not), or its workflow
     has a graph binding, so a job of it that recorded none was accepted before pins and fails as definition_unavailable.
     A workflow with another binding has no pin to run from."""
-    if definition_store.DefinitionStore(media_jobs.DB_PATH).has_envelope(job_id):
+    if _job_definitions().has_envelope(job_id):
         return True
     recorded, intent = str(job.get("workflow") or ""), str(job.get("intent") or "")
     manifest = _audio_job_manifest(recorded, intent) if recorded else None

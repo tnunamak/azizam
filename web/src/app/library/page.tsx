@@ -429,8 +429,8 @@ function removalDialog(folder: MediaFolderView | null, own: number): RemovalDial
   const label = `Remove ${own} ${own === 1 ? "entry" : "entries"}`;
   const title = own === 1 ? "Remove 1 entry with a missing file?" : `Remove ${own} entries with missing files?`;
   const body = own === 1
-    ? "Removes your entry for a missing file and its saved prompt. Receipts and stored files stay."
-    : "Removes your entries for missing files and their saved prompts, including saved job records whose media was already hidden or deleted. Receipts and stored files stay.";
+    ? "Removes your entry for a missing file and its saved prompt. Your files stay."
+    : "Removes your entries for missing files and their saved prompts, including saved job records whose media was already hidden or deleted. Your files stay.";
   if (!open) {
     return {
       title,

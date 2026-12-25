@@ -118,7 +118,7 @@ it.each(["model", "workflow"])(
     const user = userEvent.setup();
     render(<TryPage />);
     if (section === "workflow")
-      await user.click(screen.getByRole("tab", { name: "Workflow" }));
+      await user.click(screen.getByRole("tab", { name: "Videos and more" }));
     expect(
       await screen.findByText(
         section === "workflow"
@@ -216,7 +216,7 @@ it.each([false, true, undefined])("honors workflow availability %s in the picker
   } : models));
   const user = userEvent.setup();
   render(<TryPage />);
-  await user.click(screen.getByRole("tab", { name: "Workflow" }));
+  await user.click(screen.getByRole("tab", { name: "Videos and more" }));
   await waitFor(() => expect(screen.getByRole("combobox", { name: "Model" })).toHaveTextContent("Working workflow"));
   const run = screen.getByRole("button", { name: "Run" });
   if (available === false) {

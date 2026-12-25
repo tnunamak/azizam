@@ -11,6 +11,8 @@ a new string at the place that notices it.
 
 from __future__ import annotations
 
+import math
+from datetime import datetime, timezone
 from typing import Any, Mapping
 
 REASONS: dict[str, str] = {
@@ -26,6 +28,7 @@ REASONS: dict[str, str] = {
 
 # The delay a refusal and the list give for an operator override that sets none.
 DEFAULT_RETRY_AFTER_S = 10
+DISABLED_RETRY_AFTER_S = 300
 
 # What an operator override of a service says, as the reason a caller sees. `available` and `degraded` take a
 # service out of no use.
@@ -58,17 +61,35 @@ def override_reason(override: Mapping[str, Any] | None) -> str | None:
     return OVERRIDE_REASONS.get(state)
 
 
-def override_retry_after_s(override: Mapping[str, Any] | None) -> int:
+def override_retry_after_s(
+    override: Mapping[str, Any] | None, *, now: datetime | None = None,
+) -> int:
     """The delay in whole seconds an operator override gives, or the default when it sets none; one reading for the
     refusal's ``Retry-After`` and the list's ``retry_after_s``."""
+    disabled = override_reason(override) == "service_disabled"
+    default = DISABLED_RETRY_AFTER_S if disabled else DEFAULT_RETRY_AFTER_S
+    # Only an explicitly public, future planned end can support a shorter
+    # disabled-service delay. It is still advice, not an availability promise.
+    if disabled and (end := public_end(override)):
+        try:
+            planned = datetime.fromisoformat(end.replace("Z", "+00:00"))
+            current = now if now is not None else datetime.now(timezone.utc)
+            if planned.tzinfo is not None and current.tzinfo is not None:
+                remaining = math.ceil((planned - current).total_seconds())
+                if remaining > 0:
+                    return remaining
+        except (ValueError, TypeError, OverflowError):
+            pass
     value = (override or {}).get("retry_after_seconds")
     if isinstance(value, float) and not value.is_integer():
-        return DEFAULT_RETRY_AFTER_S
+        return default
     try:
         seconds = int(value)
     except (TypeError, ValueError, OverflowError):
-        return DEFAULT_RETRY_AFTER_S
-    return seconds if seconds > 0 else DEFAULT_RETRY_AFTER_S
+        return default
+    if seconds <= 0:
+        return default
+    return max(seconds, default) if disabled else seconds
 
 
 def public_sentence(mark: Mapping[str, Any] | None) -> str | None:

@@ -208,7 +208,7 @@ describe("Try: keep request history and saved words and chats", () => {
     expect(screen.queryByRole("switch")).toBeNull();
     expect(
       screen.getByText(
-        "Jobs whose words aren’t kept cannot resume after a gateway restart.",
+        "If you choose not to keep your words, you’ll need to start again if Azizam restarts.",
       ),
     ).toBeVisible();
     const example = screen.queryByRole("button", { name: "Try an example" });

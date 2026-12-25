@@ -27,6 +27,7 @@ import { HomeComposer, selectedRow } from "./home-composer";
 import { RequestHistoryNotice } from "./request-history-notice";
 import { Recent } from "./home-recent";
 import { UnfinishedWork } from "@/components/jobs/unfinished-work";
+import { useActiveJobs } from "@/components/jobs/use-active-jobs";
 import { OwnerPanel } from "./home-owner-panel";
 import {
   capabilityLabel,
@@ -401,6 +402,7 @@ export default function HomePage() {
     isPending: mediaPending,
     refetch: retryMedia,
   } = useQuery({ ...recentMediaQuery, enabled: signedIn });
+  const activeJobs = useActiveJobs();
   const [kind, setKind] = useState<string | null>(null);
 
   // Owner facts come from the same cached reads the shell's owner alert uses, so they add no request.
@@ -424,6 +426,7 @@ export default function HomePage() {
         receipts: home.receipts ?? [],
         media: recentMedia?.assets ?? [],
         chats: home.recent_chats ?? [],
+        jobs: activeJobs.values(),
         rows: home.capabilities,
         mediaOutputKinds: home.media_output_kinds,
       })
@@ -456,7 +459,7 @@ export default function HomePage() {
       <>
         <PageHeader title="Home" />
         <ErrorState
-          heading="The gateway didn’t answer."
+          heading="Azizam didn’t answer. Try again in a minute."
           message="Your work is safe. Try again."
           onRetry={() => void refetchHome()}
           retrying={homeFetching}

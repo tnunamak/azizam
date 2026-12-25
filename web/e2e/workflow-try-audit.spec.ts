@@ -92,7 +92,7 @@ async function prepareWorkflowTry(page: Page, workflows = workflowCatalog) {
   // Tabs above 640 px; the Task select on a phone.
   if ((page.viewportSize()?.width ?? 0) >= 640)
     await expect(
-      page.getByRole("tab", { name: "Workflow", exact: true }),
+      page.getByRole("tab", { name: "Videos and more", exact: true }),
     ).toHaveAttribute("aria-selected", "true");
   else
     await expect(

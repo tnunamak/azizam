@@ -539,7 +539,9 @@ silently restarting from page one.
 Delete a video job. A still-queued/running job is actively cancelled first
 (ComfyUI's `/api/jobs/{id}/cancel`) before being tombstoned; if the cancel
 can't be confirmed, this returns `409` instead of claiming `deleted: true`
-for a job that may keep rendering:
+for a job that may keep rendering. The finished clip goes too, from the Library
+and from the disk; download it first if you want to keep it. A clip that
+somebody else also holds stays for them:
 
 ```bash
 export AZIZAM_API_KEY='opk_...'

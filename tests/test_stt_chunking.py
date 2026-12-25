@@ -1867,7 +1867,7 @@ class PassthroughContractTests(unittest.IsolatedAsyncioTestCase):
                 payload = json.loads(response.body)["error"]
                 self.assertEqual(payload["code"], code)
                 if status == 400:
-                    self.assertEqual(payload["message"], "Audio file might be corrupted or unsupported")
+                    self.assertEqual(payload["message"], "This audio could not be read. Send a complete audio file, such as mp3, wav, m4a, flac, ogg or webm.")
                 else:
                     self.assertIn("40-second maximum declared by the engine record", payload["message"])
                     self.assertNotIn("longer than", payload["message"])

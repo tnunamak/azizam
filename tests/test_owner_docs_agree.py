@@ -113,7 +113,7 @@ def test_owner_docs_name_the_choices_that_turn_on_the_create_buttons():
 
 
 def test_member_guide_names_only_controls_the_screens_have():
-    guide = (ROOT / "docs/guides/FOR_MEMBERS.md").read_text(encoding="utf-8")
+    guide = "".join((ROOT / "docs/guides" / name).read_text(encoding="utf-8") for name in ("FOR_MEMBERS.md", "CONNECT_YOUR_APP.md"))
     web = _web_text()
     for gone in ("Gateway check", "Continue to Home"):
         assert gone not in guide, gone

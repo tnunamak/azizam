@@ -27,6 +27,7 @@ reach it through the ``AssetPort`` and the callables its constructor takes.
 
 from __future__ import annotations
 
+import math
 import hashlib
 import uuid
 from collections.abc import Awaitable, Callable, Mapping, Sequence
@@ -169,6 +170,12 @@ Fetch = Callable[[str], Awaitable[Any]]  # returns an object with ``.data`` (byt
 RemoteGrant = Callable[[str, Any], bool]  # (provider id, auth) -> may this caller send data to that provider
 
 
+def too_large_message(size: int, limit: int) -> str:
+    """Sizes in MB with one decimal, and the file rounded up, so a file just over the limit never reads as equal to it."""
+    megabyte = 1024 * 1024
+    return f"This file is {math.ceil(size * 10 / megabyte) / 10:g} MB. The limit is {limit / megabyte:g} MB."
+
+
 class MediaInputResolver:
     def __init__(
         self,
@@ -240,7 +247,7 @@ class MediaInputResolver:
         if not isinstance(asset_id, str) or self._assets.parse(asset_id) is None:
             raise MediaInputError(INVALID, "asset_id is not a stored asset id")
         if not self._assets.exists(asset_id):
-            raise MediaInputError(MISSING, "asset_id not found (may have been evicted)")
+            raise MediaInputError(MISSING, "No file with this asset_id.")
         if not self._assets.may_read(asset_id, auth):
             raise MediaInputError(FORBIDDEN, "asset_id is not accessible for this API key")
         # The size limit is for bytes the gateway fetches or receives. A file already in the store got in under that
@@ -256,7 +263,7 @@ class MediaInputResolver:
         # the sweep keeps the file (``discard_unheld`` checks again), so one look now settles it. The lease stays with
         # the holder and ends when the holder does.
         if not self._assets.exists(asset_id):
-            raise MediaInputError(MISSING, "asset_id not found (may have been evicted)")
+            raise MediaInputError(MISSING, "No file with this asset_id.")
         return ResolvedInput(StoredInput(asset_id, measured.media_type, measured.size_bytes, measured.sha256, lease_id), data)
 
     def resolve_upload(self, auth: Any, body: bytes, *, holder: Holder, destination: Destination,
@@ -306,7 +313,7 @@ class MediaInputResolver:
         if not data:
             raise MediaInputError(EMPTY, "the input is empty")
         if capped and len(data) > self._max_bytes:
-            raise MediaInputError(TOO_LARGE, "the input is larger than the size limit")
+            raise MediaInputError(TOO_LARGE, too_large_message(len(data), self._max_bytes))
         measured = measure(data)
         if not accepted(measured.media_type, accepts):
             raise MediaInputError(UNSUPPORTED, "the input is not a file type this model accepts")

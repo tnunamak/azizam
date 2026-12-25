@@ -9,6 +9,7 @@ import { formatWait } from "@/lib/format";
 import { fileFitsTypes } from "@/lib/media-pick";
 import { knownCapabilityLabel } from "@/components/product/readiness";
 import { appPlumbingCapabilities } from "@/lib/terms";
+import type { LongJob } from "@/components/jobs/job-notices";
 import type { HomeCapability, HomeChat, HomeCreation, HomeReceipt } from "./home-api";
 
 /*
@@ -307,15 +308,25 @@ export function recentItems(input: {
   receipts: HomeReceipt[];
   media: HomeCreation[];
   chats: HomeChat[];
+  /** The person's jobs that are not finished, as the shell last read them. */
+  jobs: Iterable<LongJob>;
   rows: HomeCapability[];
   /** The media kinds the gateway names while they are made (`media_output_kinds` on the Home answer); any other output reads "item". */
   mediaOutputKinds: readonly string[];
 }): RecentItem[] {
   const making: Extract<RecentItem, { kind: "making" }>[] = [];
-  for (const receipt of input.receipts) {
-    if (!isInFlight(receipt.status)) continue;
+  // A request that starts a job ends when the job is accepted: its status never says how the work is doing. So the job
+  // speaks for itself, and a receipt speaks only for a request that has no job.
+  const unfinished: HomeReceipt[] = [
+    ...input.receipts.filter((receipt) => !receipt.job_id && isInFlight(receipt.status)),
+    ...Array.from(input.jobs, (job) => ({
+      request_id: job.job_id, job_id: job.job_id, intent: job.intent, accepted_at_ms: job.created_at * 1000,
+    })),
+  ];
+  for (const receipt of unfinished) {
     const row = receiptRow(receipt, input.rows);
-    const kind = inFlightKind(receipt, row, input.mediaOutputKinds);
+    // A job is always work of this person's, also when their own plan does not offer that kind, such as an app's song.
+    const kind = inFlightKind(receipt, row, input.mediaOutputKinds) ?? (receipt.job_id ? "item" : null);
     if (!kind) continue;
     const capability = row?.capability ?? requestCapability(receipt.intent, receipt.path);
     const startedAt = receipt.accepted_at_ms

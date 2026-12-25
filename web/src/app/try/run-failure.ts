@@ -48,7 +48,7 @@ export function runFailure(tab: string, error: unknown): RunFailure {
     reason ? { heading, message: reason, again: canWork } : { heading, message: UNKNOWN_REASON, again: true };
   if (error instanceof JobFailedError) return told(error.reason, error.sameCanWork);
   if (error instanceof ApiError) {
-    if (tab === "decide" && error.status === 404) return { message: "Decisions not enabled on this gateway", again: false };
+    if (tab === "decide" && error.status === 404) return { message: "This isn’t set up here.", again: false };
     return told(
       refusalSentence(error.status, (error as { payload?: unknown }).payload),
       sameRequestCanWork(error.status),

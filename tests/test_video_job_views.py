@@ -59,7 +59,9 @@ def test_status_uses_the_openai_word_beside_the_job_stores_own(shape, status, wi
     answer = body(shape.render_status(view(status=status, progress=progress if status == "running" else 0)))
     assert (answer["id"], answer["object"], answer["status"], answer["azizam_status"], answer["progress"]) == (
         "video_mj_a", "video", wire, own, progress)
-    assert answer["created_at"] == 100 and answer["error"] is None
+    assert answer["created_at"] == 100
+    # A program that asks how the video is doing learns that it was cancelled, as one that asks for the file does.
+    assert answer["error"] == ({"code": "video_canceled", "message": "This video was cancelled."} if status == "canceled" else None)
     assert (answer["completed_at"] is not None) == (status != "queued" and status != "running")
 
 
@@ -221,8 +223,8 @@ def test_a_listed_job_has_the_status_word_of_its_own_status_body_and_the_item_fi
     assert (item["status"], item["progress"]) == (word, progress)
     assert item["status"] == body(shape.render_status(view(status=status, failure=failure, progress=40)))["status"]
     assert set(item) == {"id", "object", "model", "size", "seconds", "created_at", "completed_at", "prompt", "status", "progress"} | (
-        {"error"} if failure else set())
-    assert item.get("error") in (None, "out of memory")
+        {"error"} if status in ("failed", "canceled") else set())
+    assert item.get("error") == {"failed": "out of memory", "canceled": "This video was cancelled."}.get(status)
 
 
 def test_the_maker_gets_full_metadata_with_the_files_headers_and_the_library_is_told_once(shape, served):

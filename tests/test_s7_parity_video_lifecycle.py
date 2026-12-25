@@ -4,7 +4,7 @@ Items video-59..92 and video-121..128 from docs/design/c2d-s7-parity/video.md.
 The gateway is real; only the engine's HTTP boundary is fake. No handler,
 progress dictionary, scheduling function or result mapper is replaced here.
 The tests intentionally pin today's public behaviour, including list/status
-vocabulary differences and the fact that DELETE keeps the Library file.
+vocabulary differences. A deleted video is gone, its Library file too.
 
 Rewritten for the video move (docs/design/CODE_TO_DATA_S7_VIDEO_MOVE.md section 5.1): a video is the job
 ``video_mj_<hex>``; ids are read from responses; state is read through the public routes and ``JobService``;
@@ -140,6 +140,7 @@ def test_video_64_status_is_hidden_from_other_owner(tmp_path):
         other = await w.status(vid, owner=BOB)
         assert other.status_code == 404
         assert other.json()["error"]["message"] == "video_id not found"
+        assert other.json()["error"]["code"] == "video_not_found"
         assert len(w.engine.requests) == before
         own = await w.status(vid)
         assert own.status_code == 200 and own.json()["status"] == "completed"
@@ -526,7 +527,7 @@ def test_video_90_delete_success_body_is_exact(tmp_path):
     run(tmp_path, exercise)
 
 
-def test_video_91_delete_keeps_library_file_bytes(tmp_path):
+def test_video_91_delete_removes_the_library_file(tmp_path):
     async def exercise(w):
         vid = await w.create()
         await drive(w, vid, "completed")
@@ -534,8 +535,57 @@ def test_video_91_delete_keeps_library_file_bytes(tmp_path):
         before = w.video_files()
         assert len(before) == 1 and b"Lavf" not in next(iter(before.values()))
         assert (await w.delete(vid)).status_code == 200
-        assert w.video_files() == before  # writers-54: prompt removal is not file deletion
+        assert w.video_files() == {}
         assert (await w.content(vid)).status_code == 404
+    run(tmp_path, exercise)
+
+
+@pytest.mark.parametrize("other_owner", ["the same person", "somebody else"])
+def test_deleting_a_video_keeps_a_file_that_another_video_also_shows(tmp_path, other_owner):
+    """The engine makes equal bytes for both videos, so the Library holds them as one file."""
+    owner = {} if other_owner == "the same person" else {"owner": BOB}
+
+    async def exercise(w):
+        first, second = await w.create(), await w.create(**owner)
+        await drive(w, first, "completed")
+        await drive(w, second, "completed")
+        assert (await w.content(first)).status_code == (await w.content(second, **owner)).status_code == 200
+        assert len(w.video_files()) == 1
+        assert (await w.delete(first)).status_code == 200
+        assert len(w.video_files()) == 1
+        assert (await w.content(first)).status_code == 404
+        assert (await w.content(second, **owner)).status_code == 200
+        assert (await w.delete(second, **owner)).status_code == 200
+        assert w.video_files() == {}
+    run(tmp_path, exercise)
+
+
+def test_deleting_a_video_keeps_the_words_of_somebody_else_who_holds_the_same_file(tmp_path):
+    import proxy
+    from gateway import admin_store, prompt_memory
+    async def exercise(w):
+        admin_db = w.rig.tmp / "admin.db"
+        admin_store.init_db(admin_db)
+        w.rig.set(proxy.ADMIN_STORE, "path", admin_db)
+        ann_id, ben_id = (admin_store.upsert_oidc_user("issuer", n, path=admin_db)["id"] for n in ("ann", "ben"))
+        ann, ben = (identity(PLAN, name=n, app_id=f"app_{n}", key_hash=f"sha256:{n}", person_id=person)
+                    for n, person in (("ann", ann_id), ("ben", ben_id)))
+        first, second = await w.create(owner=ann), await w.create(owner=ben)
+        await drive(w, first, "completed")
+        asset_id = (await drive(w, second, "completed")).results[0].asset_id
+        assert len(w.video_files()) == 1
+        with prompt_memory._connect(None) as conn:
+            for person in (ann_id, ben_id):
+                conn.execute("DELETE FROM asset_prompts WHERE asset_id=? AND person_id=?", (asset_id, person))
+                prompt_memory.insert_prompt_in(conn, {"asset_id": asset_id, "person_id": person, "prompt_text": f"words of {person}",
+                                                      "metadata": None, "created_at": 1, "kept_until": None})
+        assert (await w.delete(first, owner=ann)).status_code == 200
+        assert prompt_memory.get(asset_id, ann_id) is None
+        assert prompt_memory.get(asset_id, ben_id)["prompt_text"] == f"words of {ben_id}"
+        assert len(w.video_files()) == 1
+        assert (await w.delete(second, owner=ben)).status_code == 200
+        assert prompt_memory.get(asset_id, ben_id) is None
+        assert w.video_files() == {}
     run(tmp_path, exercise)
 
 
