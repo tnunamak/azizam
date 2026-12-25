@@ -12,7 +12,8 @@ What counts, for one engine in one answer:
 
 * The engine could not be reached: nothing else can run on it now, so the next try is answered at once.
 * The work broke on the engine: one more real try, then the next one of the same kind (the workflow intent) is answered.
-* Anything else (a refusal, a wrong input, no room, a cancel) does not count, and a success clears the engine.
+* Anything else does not count (a refusal, a wrong input, no room, a cancel, or an engine that says it ran out of memory:
+  a smaller one may fit). A success clears the engine.
 
 An answered try starts the quiet time again. When the engine has had ``QUIET_S`` seconds without a try, one runs: the
 person may have answered a question the assistant asked in the middle of its answer.

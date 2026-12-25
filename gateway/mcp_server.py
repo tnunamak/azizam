@@ -42,7 +42,7 @@ the core cannot do returns an explicit tool error.
 """
 from __future__ import annotations
 
-from gateway import capability_ids, engine_unavailable, media_fetch, off_loop_spawn, run_tag
+from gateway import capability_ids, engine_unavailable, media_fetch, memory_failure_words, off_loop_spawn, run_tag
 from gateway.failed_turns import FailedTurns, Failure, Work
 from gateway.media_jobs import ERROR_FIELDS, PHASE_FIELDS, is_terminal
 
@@ -1010,6 +1010,8 @@ class Tools:
 
     def _after_a_failure(self, work: Work | None, error: str, facts: Mapping[str, Any], code: Any) -> str:
         """Hold a failure of the work against its engine, and say what the assistant should do next."""
+        if code == "upstream_out_of_memory" or memory_failure_words.node_graph_says(error, plain=True):
+            return AFTER_A_FAILED_JOB   # Not held: a smaller one may fit, and the error says so.
         unreachable = code == engine_unavailable.CODE
         if self._turn is not None and work is not None:
             self.deps.failed_turns.failed(self._turn, work, Failure(error, dict(facts), unreachable))

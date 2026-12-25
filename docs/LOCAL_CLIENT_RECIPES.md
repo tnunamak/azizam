@@ -951,6 +951,18 @@ curl -s http://127.0.0.1:5000/openai/v1/models \
   | head -c 400
 ```
 
+To let the assistant make pictures and videos, an admin adds an **MCP (Streamable HTTP)** tool server with the address
+`https://<your gateway>/mcp`. Put this in the **Headers** field of that connection:
+
+```json
+{"X-OpenWebUI-Message-Id": "{{MESSAGE_ID}}"}
+```
+
+Open WebUI then tells the gateway which answer it is writing. When a picture or video cannot be made, the gateway stops
+the assistant from trying again and again in that answer; a new message always tries again. Without the header nothing is
+stopped. Open WebUI's switch `ENABLE_FORWARD_USER_INFO_HEADERS` sends this header too, but it also sends each person's
+name and email address to every connected service, so prefer the header on this one connection.
+
 Expected unsupported features in Open WebUI against this proxy today:
 
 - Ollama-specific mutation panels (pull, push, create, copy, delete) return

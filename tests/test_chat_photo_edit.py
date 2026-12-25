@@ -8,8 +8,12 @@ from __future__ import annotations
 
 import asyncio
 import io
+import json
+import threading
+from types import SimpleNamespace
 
 import httpx
+import pytest
 from PIL import Image, ImageOps
 
 import proxy
@@ -22,7 +26,7 @@ UPRIGHT = (3024, 4032)
 PLACE = b"taken at the lake"
 
 
-def _photo(colour: tuple[int, int, int]) -> bytes:
+def _photo(colour: tuple[int, int, int], mode: str = "RGB") -> bytes:
     """A full-size upright phone photo: white at the top, ``colour`` below, stored lying down with its rotation and a place."""
     seen = Image.new("RGB", UPRIGHT, colour)
     seen.paste((255, 255, 255), (0, 0, UPRIGHT[0], 1000))
@@ -30,7 +34,7 @@ def _photo(colour: tuple[int, int, int]) -> bytes:
     exif[0x0112] = 6
     exif[0x010E] = PLACE.decode()
     out = io.BytesIO()
-    seen.transpose(Image.Transpose.ROTATE_90).save(out, format="JPEG", quality=95, exif=exif)
+    seen.transpose(Image.Transpose.ROTATE_90).convert(mode).save(out, format="JPEG", quality=95, exif=exif)
     return out.getvalue()
 
 
@@ -66,9 +70,12 @@ class Chat:
         return response.json()["id"]
 
     async def edit(self, asset_id: str, prompt: str = "make it evening", **headers) -> dict:
+        return await self.make("qwen-image-2.1-edit", {"prompt": prompt, "source_image": asset_id}, **headers)
+
+    async def make(self, target: str, inputs: dict, **headers) -> dict:
         response = await self.rig.call("POST", "/mcp", headers={"mcp-protocol-version": "2025-11-25", **headers}, json_body={
             "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "run", "arguments": {
-                "target": "qwen-image-2.1-edit", "inputs": {"prompt": prompt, "source_image": asset_id}}}})
+                "target": target, "inputs": inputs}}})
         assert response.status_code == 200, response.text
         return response.json()["result"]["structuredContent"]
 
@@ -129,14 +136,80 @@ def test_an_edit_on_a_dead_engine_is_tried_once_per_answer_when_the_chat_names_i
     assert outs[1]["next"] == mcp_server.STOP_TRYING
 
 
-def test_the_size_a_job_and_its_mask_use_is_the_one_a_person_sees():
-    photo = _photo((30, 60, 200))
-    assert proxy._picture_size(photo) == UPRIGHT
-    mask = Image.new("L", UPRIGHT, 0)
-    mask.paste(255, (0, 0, UPRIGHT[0], 1000))
+def test_a_new_picture_on_a_dead_engine_is_tried_once_per_answer_too(tmp_path):
+    header = next(row["turn_header"] for row in proxy.request_source.client_programs()["programs"].values() if row.get("turn_header"))
+    outs, video = [], []
+
+    async def drive(chat):
+        for prompt in ("a lake", "a calm lake"):
+            outs.append(await chat.make("krea2-turbo", {"prompt": prompt}, **{header: "m-1"}))
+        video.append(proxy._graph_video_unavailable_response())
+
+    _run(tmp_path, drive, engine_up=False)
+    assert [(out["code"], out.get("started")) for out in outs] == [(engine_unavailable.CODE, None), (engine_unavailable.CODE, False)]
+    # The video routes say it the same way, so a video that is asked after is not taken for broken work.
+    assert json.loads(video[0].body)["error"]["code"] == engine_unavailable.CODE
+
+
+def _top_mask(size: tuple[int, int]) -> bytes:
+    mask = Image.new("L", size, 0)
+    mask.paste(255, (0, 0, size[0], size[1] // 4))
     out = io.BytesIO()
     mask.save(out, format="PNG")
-    context, error = proxy._prepare_image_edit_mask_context(source_image_content=photo, mask_content=out.getvalue())
+    return out.getvalue()
+
+
+MASK_WORK = ("_prepare_image_edit_mask_context", "_apply_edit_mask_as_source_alpha", "_apply_image_edit_mask_composite")
+
+
+def _watch_threads(monkeypatch) -> list[tuple[str, int]]:
+    seen = []
+
+    def watched(name, work):
+        def run(*args, **kwargs):
+            seen.append((name, threading.get_ident()))
+            return work(*args, **kwargs)
+        return run
+
+    for name in MASK_WORK:
+        monkeypatch.setattr(proxy, name, watched(name, getattr(proxy, name)))
+    return seen
+
+
+@pytest.mark.parametrize("in_the_workflow", [False, True])
+def test_a_big_masked_photo_does_not_hold_up_other_requests(tmp_path, monkeypatch, in_the_workflow):
+    seen, loop = _watch_threads(monkeypatch), []
+    monkeypatch.setattr(proxy, "_manifest_uses_source_alpha_mask", lambda _manifest: in_the_workflow)
+
+    async def drive(chat):
+        loop.append(threading.get_ident())
+        response = await chat.rig.call("POST", "/v1/images/edits", data={"prompt": "evening", "response_format": "b64_json"}, files={
+            "image": ("in.png", base._png(), "image/png"), "mask": ("mask.png", base._png((255, 255, 255)), "image/png")})
+        assert response.status_code == 200, response.text
+
+    _run(tmp_path, drive)
+    assert [name for name, _ in seen] == [MASK_WORK[0], MASK_WORK[1 if in_the_workflow else 2]]
+    assert loop[0] not in {thread for _, thread in seen}
+
+
+def test_the_mask_stage_of_a_run_does_not_hold_up_other_requests(monkeypatch):
+    seen, files = _watch_threads(monkeypatch), {"photo": base._png(), "mask": base._png((255, 255, 255))}
+
+    async def read_media(_ctx, ref):
+        return files[ref]
+
+    monkeypatch.setattr(proxy, "_WORKFLOW_RUN_PORT", SimpleNamespace(read_media=read_media))
+    ctx = SimpleNamespace(pin=SimpleNamespace(binding={"edge_only_inputs": ["mask"]}), media={"image": ["photo"], "mask": ["mask"]})
+    made = asyncio.run(proxy._stage_post_composite_mask(ctx, [base._png()]))
+    assert len(made) == 1 and [name for name, _ in seen] == [MASK_WORK[0], MASK_WORK[2]]
+    assert threading.get_ident() not in {thread for _, thread in seen}
+
+
+@pytest.mark.parametrize("mode", ["RGB", "CMYK"])
+def test_the_size_a_job_and_its_mask_use_is_the_one_a_person_sees(mode):
+    photo = _photo((30, 60, 200), mode)
+    assert proxy._picture_size(photo) == UPRIGHT
+    context, error = proxy._prepare_image_edit_mask_context(source_image_content=photo, mask_content=_top_mask(UPRIGHT))
     assert error is None
     painted = io.BytesIO()
     Image.new("RGB", UPRIGHT, (250, 0, 0)).save(painted, format="PNG")

@@ -16,7 +16,7 @@ from starlette.responses import JSONResponse, Response
 
 import json
 
-from gateway import client_errors, image_extensions, image_output, provenance
+from gateway import client_errors, engine_unavailable, image_extensions, image_output, provenance
 from gateway.image_size import SIZE_REFUSAL, read_size
 from gateway.frontend_shapes import _wire
 from gateway.frontend_shapes._base import TERMINAL, Shape, coerce, job_object
@@ -57,7 +57,7 @@ class OpenAIImagesJson(Shape):
     not_object_text = "Request body must be a JSON object"
     output_prefix = "image/"
     timeout_code = "image_generation_timeout"
-    wire_codes = frozenset({timeout_code, "image_client_disconnected"})
+    wire_codes = frozenset({timeout_code, "image_client_disconnected", engine_unavailable.CODE})
     null_keyed_codes = frozenset({"upload_failed", "mask_upload_failed", "upstream_refused", "upstream_out_of_memory"})
     failure_fields = ("queue_position",)
     answer_forms = frozenset(ANSWER_FORMS)

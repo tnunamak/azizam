@@ -9402,15 +9402,15 @@ def _round_failure_response(failed: "graph_round.RoundFailure", adapter: Any, gr
     """The answer a caller of an old route gets for a round that produced no files."""
     engine = adapter.label
 
-    def plain(message: str, status: int) -> Response:
-        return Response(content=json.dumps({"error": {"message": message, "type": "api_error"}}), status_code=status,
+    def plain(message: str, status: int, **code: str) -> Response:
+        return Response(content=json.dumps({"error": {"message": message, "type": "api_error", **code}}), status_code=status,
                         media_type="application/json")
 
     kind = failed.kind
     if kind == graph_round.SUBMIT_TIMEOUT:
         return plain(f"{engine} request timeout", 504)
     if kind == graph_round.UNREACHABLE:
-        return plain(adapter.unavailable_message(graph.conn), 502)
+        return plain(adapter.unavailable_message(graph.conn), 502, code=engine_unavailable.CODE)
     if kind == graph_round.DROPPED:
         return plain("Image backend connection dropped", 502)
     if kind == graph_round.REFUSED:
@@ -9992,7 +9992,7 @@ async def _generate_images_with_adaptive_batching(
 
     if image_transform is not None:
         try:
-            images_collected = [image_transform(raw) for raw in images_collected]
+            images_collected = [await asyncio.to_thread(image_transform, raw) for raw in images_collected]
         except Exception as e:
             return client_errors.client_error(502, "proxy_error", error_type="api_error", code="image_post_processing_failed")
 
@@ -10805,17 +10805,15 @@ async def proxy_graph_image_edit_request(
             mask_content = await mask_file.read() if mask_file else None
             mask_context: ImageEditMaskContext | None = None
             if mask_content is not None:
-                mask_context, mask_error = _prepare_image_edit_mask_context(
-                    source_image_content=image_content,
-                    mask_content=mask_content,
-                )
+                mask_context, mask_error = await asyncio.to_thread(
+                    _prepare_image_edit_mask_context, source_image_content=image_content, mask_content=mask_content)
                 if mask_error is not None:
                     _record_image_input(receipt, "mask", rejected_reason="invalid_mask")
                     return mask_error
                 _record_image_input(receipt, "mask")
 
             if mask_context is not None and _manifest_uses_source_alpha_mask(manifest):
-                image_content = _apply_edit_mask_as_source_alpha(mask_context)
+                image_content = await asyncio.to_thread(_apply_edit_mask_as_source_alpha, mask_context)
 
             files = {node_graph.UPLOAD_FIELD: (image_file.filename or "input.png", image_content, "image/png")}
             graph = _graph(client, _GRAPH_CAPABILITY)
@@ -12098,7 +12096,7 @@ def _graph_video_unavailable_response() -> Response:
     """502 for a video route whose engine could not be reached; the engine's name is the adapter's label."""
     return Response(
         content=json.dumps({"error": {"message": _graph_adapter("videos").unavailable_message(_graph_connection(capability=_VIDEO_GRAPH_CAPABILITY, probe=True)),
-                                      "type": "api_error"}}),
+                                      "type": "api_error", "code": engine_unavailable.CODE}}),
         status_code=502,
         media_type="application/json"
     )
@@ -23793,7 +23791,8 @@ def _prepare_image_edit_mask_context(
     if media_metadata.is_turned(source_image):
         # The engine turns a phone's photo upright, and the mask is drawn on the upright picture: compare and paste that one.
         from PIL import ImageOps
-        source_image = ImageOps.exif_transpose(source_image)
+        # A photo can be in print colours (CMYK), which a PNG cannot hold.
+        source_image = ImageOps.exif_transpose(source_image).convert("RGBA")
         source_image_content = _image_to_png_bytes(source_image)
 
     mask_image, mask_error = _open_image_for_route(mask_content, param="mask")
@@ -30427,7 +30426,7 @@ async def _stage_post_composite_mask(ctx: workflow_run.RunContext, files: list[b
         return files
     picture = await _WORKFLOW_RUN_PORT.read_media(ctx, source_ref)
     mask = await _WORKFLOW_RUN_PORT.read_media(ctx, mask_ref)
-    context, error = _prepare_image_edit_mask_context(source_image_content=picture, mask_content=mask)
+    context, error = await asyncio.to_thread(_prepare_image_edit_mask_context, source_image_content=picture, mask_content=mask)
     if error is not None:
         raise node_graph_runner.RunFailed("mask_unreadable", "internal", "The mask of this run can no longer be read.")
     return [await asyncio.to_thread(_apply_image_edit_mask_composite, context, raw) for raw in files]

@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from gateway import engine_unavailable, failed_turns, mcp_server, request_source
+from gateway import client_errors, engine_unavailable, failed_turns, mcp_server, request_source
 from gateway.failed_turns import FailedTurns
 from tests.test_mcp_server import CATALOG, _build_env, _entry, call
 
@@ -143,6 +143,17 @@ def test_an_edit_that_answers_at_once_follows_the_same_rule(chat, status, code, 
     assert len(chat.core.calls) == real_tries
     # The picture engine is dead; the video family has its own service and still runs.
     assert "started" not in run(chat)["structuredContent"]
+
+
+def test_an_engine_out_of_memory_never_stops_a_smaller_try(chat):
+    refused = client_errors.client_error(502, "upstream_out_of_memory", error_type="api_error", subject="Engine")
+    chat.core.routes[("POST", "/v1/images/edits")] = httpx.Response(502, content=refused.body)
+    chat.job["error_code"] = "upstream_out_of_memory"
+    for n in range(4):
+        picture = run(chat, f"evening {n}", "qwen-edit", source_image="data:image/png;base64,iVBORw0KGgo=")["structuredContent"]
+        assert "started" not in picture and "out of memory" in picture["error"]
+        assert "started" not in run(chat)["structuredContent"]
+    assert chat.n == 4
 
 
 def test_a_workflow_that_several_engines_can_run_is_never_stopped(chat, monkeypatch):

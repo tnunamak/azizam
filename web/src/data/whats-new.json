@@ -3,7 +3,7 @@
     {
       "date": "2026-12-24",
       "title": "Phone photos stay the right way up, and a chat stops sooner when something is broken",
-      "detail": "A photo taken on a phone no longer lies on its side when you edit it, make a video from it or open it in your Library. Where and when it was taken is still removed. Photos you added before stay as they are, so add one again if it lies on its side. When a picture or video can’t be made at the moment, Azizam now stops Open WebUI from trying it again and again in one answer. A new message from you always tries again."
+      "detail": "A photo taken on a phone no longer lies on its side when you edit it, make a video from it or open it in your Library. Where and when it was taken is still removed. Photos you added before stay as they are, so add one again if it lies on its side. Azizam can now also stop Open WebUI from trying again and again in one answer when a picture or video can’t be made. This works only after the person who runs your Open WebUI adds one header to its Azizam connection; the Open WebUI recipe in the documentation shows it. A new message from you always tries again."
     },
     {
       "date": "2026-12-24",
