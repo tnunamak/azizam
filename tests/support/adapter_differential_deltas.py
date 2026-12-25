@@ -481,6 +481,21 @@ for _scenario in ("stt_json", "stt_verbose_json", "stt_chunked", "stt_stream_nat
 for _scenario in ("video_job_succeeds", "video_extend"):
     RERECORDED[_scenario] += "; the stored video job keeps the person a shared app named (none in this run)"
 
+# A job answer says whether the job waits or is being made, since when, and how long such work usually takes. A percent is
+# shown only when the engine reported one: the fixed marks 0, 5, 25 and 50 are gone. /v1/videos keeps the number its shape
+# requires, 0 without a reading. No status, code or file changes.
+_JOB_TIMES = ("a job answer gains phase, making_started_at, elapsed_seconds and typical_seconds where they are known, and gives a "
+              "progress only when the engine reported one (a video answer then holds 0); content-length follows")
+for _scenario in ("image_job_succeeds", "image_job_upstream_failure", "image_job_oom_then_complete", "audio_generate_job",
+                  "video_job_succeeds", "video_lifecycle", "video_delete_while_running", "video_execution_error", "video_extend",
+                  *(f"s7_{kind}_{cell}" for kind in ("ij", "aj") for cell in (
+                      "replay_same", "replay_conflict", "wait_timeout", "cancel_queued", "cancel_finished", "disconnect")),
+                  "s7_aj_upstream_failure", "s7_vc_replay_same", "s7_vc_replay_conflict", "s7_vc_wait_timeout",
+                  "s7_vc_cancel_finished", "s7_ve_wait_timeout"):
+    RERECORDED[_scenario] = "; ".join(filter(None, (RERECORDED.get(_scenario), _JOB_TIMES)))
+RERECORDED["video_extend"] += ("; engine requests: the prompt carries the id that the gateway's own listener hears, so the engine's "
+                               "progress reaches the job")
+
 #: Re-records that change what is sent to the engine. These are the behaviour-preservation exceptions to report, not hide.
 ENGINE_FACING_CHANGES = frozenset({"video_lifecycle", "video_extend", "s7_ve_success", "s7_ve_replay_same", "s7_ve_replay_conflict",
                                    "s7_ve_cancel_queued", "s7_ve_cancel_finished",
