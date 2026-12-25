@@ -372,7 +372,7 @@ test.each(["http", "transport"])(
     await waitFor(() =>
       expect(screen.getByRole("combobox", { name: "Model" })).toHaveTextContent("Chat model"),
     );
-    await userEvent.click(screen.getByRole("tab", { name: "More" }));
+    await userEvent.click(screen.getByRole("tab", { name: "Videos and more" }));
     expect(
       await screen.findByText("We couldn’t load the workflows. Nothing was changed. Try again."),
     ).toBeVisible();
@@ -843,7 +843,7 @@ test.each([
   serveKinds();
   render(<TryPage />);
   await screen.findByText(line);
-  expect(screen.getByRole("tab", { name: "More" })).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByRole("tab", { name: "Videos and more" })).toHaveAttribute("aria-selected", "true");
   const picker = screen.getByRole("combobox", { name: "Model" });
   expect(picker).toHaveTextContent(shown);
   await userEvent.click(picker);
@@ -865,7 +865,7 @@ test("a video link with no video workflow says so and does not open Chat", async
     await screen.findByText("No video is available to you right now. Ask the owner about video."),
   ).toBeVisible();
   expect(screen.getByRole("tab", { name: "Chat" })).toHaveAttribute("aria-selected", "false");
-  expect(screen.getByRole("tab", { name: "More" })).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByRole("tab", { name: "Videos and more" })).toHaveAttribute("aria-selected", "true");
   expect(screen.getByRole("button", { name: "Run" })).toBeDisabled();
 });
 test("a link to work Try cannot run says so", async () => {

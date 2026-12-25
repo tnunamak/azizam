@@ -277,7 +277,7 @@ test("a 3D edit stage lists under Workflow, not Photo to 3D", async () => {
   mocks.params = new URLSearchParams("workflow=mesh.edit.owner-demo");
   render(<TryPage />);
   await screen.findByRole("tab", { name: "Photo to 3D" });
-  expect(await screen.findByRole("tab", { name: "More" })).toHaveAttribute("aria-selected", "true");
+  expect(await screen.findByRole("tab", { name: "Videos and more" })).toHaveAttribute("aria-selected", "true");
 });
 
 // An edit stage with both a model file and a reference picture still edits an existing model.
@@ -317,7 +317,7 @@ test("the mesh workflow is not also listed under Workflow", async () => {
   serve(catalogWith(meshRow({ available: true })));
   render(<TryPage />);
   await screen.findByRole("tab", { name: "Photo to 3D" });
-  await userEvent.click(screen.getByRole("tab", { name: "More" }));
+  await userEvent.click(screen.getByRole("tab", { name: "Videos and more" }));
   expect(screen.queryByRole("option", { name: /Demo image to 3D/ })).toBeNull();
   expect(screen.queryByText(/Demo image to 3D/)).toBeNull();
 });
@@ -336,7 +336,7 @@ test("a link for capability=mesh says so when the Photo to 3D tab is hidden, and
   render(<TryPage />);
   expect(await screen.findByText("No 3D models are available to you right now. Ask the owner about 3D models.")).toBeVisible();
   expect(screen.queryByRole("tab", { name: "Photo to 3D" })).toBeNull();
-  expect(screen.queryByRole("tab", { name: "More", selected: true })).toBeNull();
+  expect(screen.queryByRole("tab", { name: "Videos and more", selected: true })).toBeNull();
 });
 
 test("a link that names a 3D workflow opens the Photo to 3D tab, not Workflow", async () => {

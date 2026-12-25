@@ -700,7 +700,7 @@ test("a phone picks every task from one labelled select", async ({ page }) => {
     "Transcribe a recording",
     "Choose an option",
     "Turn text into numbers",
-    "Workflow",
+    "Videos and more",
   ]);
   const box = await task.boundingBox();
   expect(box!.height).toBeGreaterThanOrEqual(44);
@@ -830,10 +830,10 @@ test("an image-to-video workflow offers a picture picker, checks before it runs 
   ).toContainText("LTX 2.5 Distilled I2V");
 
   // One name for the task: the phone's Task select, not it and a card title.
-  await expect(page.getByRole("heading", { name: "More" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Videos and more" })).toHaveCount(0);
   await expect(
     page
-      .getByText("More", { exact: true })
+      .getByText("Videos and more", { exact: true })
       .and(page.locator(":not(option)"))
       .filter({ visible: true }),
   ).toHaveCount(0);

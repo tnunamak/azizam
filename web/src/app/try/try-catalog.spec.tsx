@@ -82,7 +82,7 @@ test("a kind of work Try has never heard of opens its own workflow and runs the 
   render(<TryPage />);
 
   expect(await screen.findByText("Showing scent blend workflows.")).toBeVisible();
-  expect(screen.getByRole("tab", { name: "More" })).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByRole("tab", { name: "Videos and more" })).toHaveAttribute("aria-selected", "true");
   expect(screen.getByRole("combobox", { name: "Model" })).toHaveTextContent("Mist Nine");
   await waitFor(() => expect(posts()).toHaveLength(1));
   const [url, init] = posts()[0];

@@ -15,7 +15,7 @@ What you see depends on what the owner of this Azizam gave you, so something nam
 2. Describe what happens in the video.
 3. Press **Make**.
 
-**From a photo:** open **Try**, choose **More**, and pick a name with **I2V** in it. That is short for "image to video".
+**From a photo:** open **Try**, choose **Videos and more**, and pick a name with **I2V** in it. That is short for "image to video".
 Add your photo, describe what should happen, and press **Run**.
 
 ## Make a song
@@ -24,7 +24,7 @@ Add your photo, describe what should happen, and press **Run**.
 2. Describe the music: the style, the mood, the instruments.
 3. Press **Make**.
 
-To give the words to sing, open **Try**, choose **More**, pick the song maker, and fill in **Lyrics** if it has that box.
+To give the words to sing, open **Try**, choose **Videos and more**, pick the song maker, and fill in **Lyrics** if it has that box.
 
 ## How long it takes
 

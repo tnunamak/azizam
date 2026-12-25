@@ -391,7 +391,7 @@ const TAB_ITEMS: Array<{
   },
   {
     value: "workflow",
-    label: "More",
+    label: "Videos and more",
     icon: GitBranch,
     help: "Make a video, a song or something else.",
   },
@@ -3045,7 +3045,7 @@ export default function TryPage() {
                         className="text-foreground underline underline-offset-4"
                         onClick={() => setActiveTab("workflow")}
                       >
-                        More
+                        Videos and more
                       </button>
                       .
                     </p>
