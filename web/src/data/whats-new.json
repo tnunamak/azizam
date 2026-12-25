@@ -2,8 +2,8 @@
   "entries": [
     {
       "date": "2026-12-25",
-      "title": "Split songs have their voice again",
-      "detail": "Songs that were split into parts between 22 and 25 December could come back with almost no voice. That is repaired. To get the full parts of such a song, delete its old parts in the Library and split it again. If a split ever loses part of a song again, it now fails and says so."
+      "title": "A split song is whole, or it says that it failed",
+      "detail": "Azizam can now check that the parts of a split song add up to the song. If the voice or an instrument got lost, the split fails and says so, instead of giving you parts with something missing. If a song you split before lost its voice, delete its old parts in the Library and split it again."
     },
     {
       "date": "2026-12-24",
