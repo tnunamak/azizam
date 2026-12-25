@@ -83,7 +83,8 @@ def run(argv: list[str], plan: dict) -> int:
             answer = {"models": MODELS, "account": {"email": EMAIL, "tokenSource": "claude.ai"}}
             if line["request"]["subtype"] == "get_usage":
                 answer = {"session": {"total_cost_usd": 0}, "subscription_type": "max", "rate_limits_available": True,
-                          "rate_limits": plan.get("rate_limits")}
+                          # Like the real binary (2.1.358): with this switch on it does not fetch the numbers.
+                          "rate_limits": None if os.environ.get("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC") else plan.get("rate_limits")}
             emit({"type": "control_response", "response": {"subtype": "success", "request_id": line["request_id"],
                   "response": answer}})
             if plan.get("hang_after_initialize"):
