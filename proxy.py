@@ -31225,9 +31225,9 @@ async def videos_content(video_id: str, request: Request):
     policy_response = (await asyncio.to_thread(_enforce_runtime_route_policy, auth_context, "/v1/videos/{video_id}/content"))
     if policy_response is not None:
         return policy_response
-    if request.query_params.get("variant", "video") != "video":
+    if request.query_params.get("variant") in ("thumbnail", "spritesheet"):  # OpenAI's two stills, which are not made here
         return openai_error_response(
-            "Only variant=video can be downloaded here. Leave variant out to get the film.",
+            "A still picture of a film is not available here. Leave variant out to get the film.",
             status_code=400, param="variant", code="unsupported_variant",
         )
     _begin_media_delivery(auth_context)
