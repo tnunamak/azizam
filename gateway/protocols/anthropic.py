@@ -328,6 +328,21 @@ def messages_request_to_canonical(
         if isinstance(user_id, str) and user_id:
             canonical["user"] = user_id
 
+    output_config = body.get("output_config")
+    if isinstance(output_config, dict) and output_config.get("format") is not None:
+        fmt = output_config["format"]
+        if not isinstance(fmt, dict):
+            raise AnthropicTranslationError("'output_config.format' must be an object")
+        if fmt.get("type") != "json_schema":
+            raise AnthropicTranslationError("'output_config.format.type' must be 'json_schema'")
+        schema = fmt.get("schema")
+        if not isinstance(schema, dict):
+            raise AnthropicTranslationError("'output_config.format.schema' must be an object")
+        canonical["response_format"] = {
+            "type": "json_schema",
+            "json_schema": {"name": "output_format", "schema": schema},
+        }
+
     return canonical
 
 
