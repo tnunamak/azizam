@@ -423,7 +423,7 @@ def test_each_declared_mode_is_enforced_as_declared(mode, principals):
 # refusal for a missing signature and the refusal for a wrong one, each as (status, message). The content routes say a
 # signature is missing before they check any.
 BAD_SIGNATURE = (403, "Invalid or expired signature")
-UNSIGNED = (400, "Signature required")
+UNSIGNED = (400, "This link is not complete. Use the whole link that Azizam gave you, with its expires and sig values.")
 SIGNED_LINK_REFUSALS = {
     "/v1/assets/{asset_id}/thumbnail": {"missing": BAD_SIGNATURE, "wrong": BAD_SIGNATURE},
     "/v1/assets/{asset_id}/content": {"missing": UNSIGNED, "wrong": BAD_SIGNATURE},

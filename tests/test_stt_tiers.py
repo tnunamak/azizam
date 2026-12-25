@@ -424,7 +424,7 @@ class SttUnreadableUploadTests(SttCase):
         error = resp.json()["error"]
         self.assertEqual(error["type"], "invalid_request_error")
         self.assertEqual(error["param"], "file")
-        self.assertIn("corrupted or unsupported", error["message"])
+        self.assertIn("could not be read", error["message"])
 
     def test_a_decoder_refusal_is_a_400_not_a_502(self) -> None:
         seen = self.use_upstream(lambda r: httpx.Response(200, json={"text": "never"}))
