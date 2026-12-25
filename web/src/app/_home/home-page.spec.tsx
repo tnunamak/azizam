@@ -57,7 +57,7 @@ describe("Home readiness for in-flight work", () => {
     const view = (key: string, state: View["state"], word: string) =>
       ({ key, state, label: "Pictures", word }) as View;
     expect(makingRisk(run, [view("video", "down", "Down"), view("image", "busy", "Busy")])).toBeNull();
-    expect(makingRisk(run, [view("image", "down", "Down")])).toBe("Pictures down: it may not finish");
+    expect(makingRisk(run, [view("image", "down", "Down")])).toBe("Pictures are down right now, so this may not finish.");
   });
 
   it("counts busy capabilities as working without counting off or blocked ones", async () => {
@@ -76,7 +76,7 @@ describe("Home running time estimates", () => {
     const down = { key: "audio", label: "Voice", state: "down", word: "Unavailable" } as const;
     expect(makingRisk(item, [down] as Parameters<typeof makingRisk>[1])).toBeNull();
     expect(makingRisk(item, [{ ...down, key: "image", label: "Pictures" }] as Parameters<typeof makingRisk>[1]))
-      .toBe("Pictures unavailable: it may not finish");
+      .toBe("Pictures are unavailable right now, so this may not finish.");
   });
 
   it("does not recover an older prompt when the current matching draft was blank", async () => {
@@ -217,13 +217,14 @@ function stubFetch(routes: Routes = {}) {
   return calls;
 }
 
-function renderHome(viewer: { name?: string; role?: string; admin?: boolean } = {}) {
+function renderHome(viewer: { id?: string; name?: string; role?: string; admin?: boolean } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
       <ViewerContext.Provider
         value={{
           authenticated: true,
+          id: viewer.id,
           name: viewer.name ?? "Robin Okafor",
           email: null,
           role: viewer.role ?? "member",
@@ -478,6 +479,34 @@ describe("H6 Recent is the person's own work, and a make in progress comes first
     expect(within(tiles[0]).getByText(/about \d+ s left/i)).toBeVisible();
     const picture = await screen.findByRole("link", { name: /Garden/ });
     expect(picture.getAttribute("href")).toMatch(/^\/library\/?\?asset=asset-1$/);
+  });
+
+  it("opens a running make that is a job", async () => {
+    stubFetch({
+      "/me/api/home": () => homePayload({
+        receipts: [{ request_id: "r-1", job_id: "mj_1", intent: "image.generate", path: "/gateway/v1/media/jobs/image-generations", status: "running" }],
+      }),
+      "/me/api/media": () => ({ assets: [] }),
+    });
+    renderHome();
+    expect(await screen.findByRole("link", { name: "Making your picture" })).toHaveAttribute("href", "/library/?job=mj_1");
+  });
+
+  it("shows what did not finish until it is dismissed, also to a person with nothing else yet", async () => {
+    window.localStorage.clear();
+    const at = Math.floor(Date.now() / 1000) - 60;
+    stubFetch({
+      "/me/api/home": () => homePayload(),
+      "/me/api/media": () => ({ assets: [] }),
+      "/me/api/jobs": () => ({ jobs: [{
+        job_id: "mj_1", intent: "video.generate", status: "failed", created_at: at, updated_at: at, assets: [],
+        error: "There was not enough room to make this video.",
+      }] }),
+    });
+    renderHome({ id: "alice" });
+    expect(await screen.findByText("Your video didn’t finish:")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss: your video didn’t finish" }));
+    expect(screen.queryByText("Your video didn’t finish:")).toBeNull();
   });
 
   it("reads Taking longer than usual once the typical time has passed", async () => {

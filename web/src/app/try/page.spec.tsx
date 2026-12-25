@@ -12,6 +12,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import TryPage from "./page";
 import { ViewerContext } from "@/components/shell/session";
+import { readSent } from "@/components/jobs/sent-work";
 const mocks = vi.hoisted(() => ({
   params: new URLSearchParams(),
   session: vi.fn(),
@@ -1069,23 +1070,26 @@ test("a model blocked by the plan shows the returned plan reason", async () => {
 });
 
 /** Try with a workflow whose runs are jobs. `next` answers each look at the job, first the one that accepts it. */
-function serveWorkflowJob(next: () => { status: string; error?: { message: string } }) {
+function serveWorkflowJob(next: () => { status: string; error?: { message: string } }, personId?: string) {
   mocks.params = new URLSearchParams("capability=workflow");
   const seen: string[] = [];
   fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
     if (url === "/me/api/models/catalog?for=try") return response(models);
     if (url === "/me/api/workflows") return response({ workflows: [{
-      id: "wf-clip", title: "Clip maker", capability: "video", typical_seconds: 120, inputs: [],
-      outputs: [{ kind: "video" }], example_request: { path: "/v1/videos", body: {} },
+      id: "wf-clip", title: "Clip maker", capability: "video", typical_seconds: 120,
+      inputs: [{ name: "prompt", type: "string" }],
+      outputs: [{ kind: "video" }], example_request: { path: "/v1/videos", body: { prompt: "A red fox" } },
     }] });
     if (url.startsWith("/v1/videos")) seen.push(`${init?.method} ${url}`);
     if (url.endsWith("/content")) return tryJson({ data: [{ url: "/clips/made.mp4", kind: "video" }] });
-    if (url.startsWith("/me/api/receipts/")) return tryJson({}, 404);
+    if (url.startsWith("/me/api/receipts/") || url.startsWith("/me/api/jobs/")) return tryJson({}, 404);
     return tryJson({ object: "video", id: "video_mj_1", ...next() });
   });
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <TryPage />
+      <ViewerContext.Provider value={{ authenticated: Boolean(personId), id: personId, name: "", email: null, role: "member", admin: false }}>
+        <TryPage />
+      </ViewerContext.Provider>
     </QueryClientProvider>,
   );
   return seen;
@@ -1134,6 +1138,18 @@ test("a video that failed gives the reason, and Try again sends the same request
   expect(await screen.findByText("The photo is too small.")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   await waitFor(() => expect(seen.filter((call) => call.startsWith("POST"))).toHaveLength(2));
+});
+
+test.each([false, true])("accepted work is remembered for Home and the Library; words not to be kept (%s) are not", async (forgotten) => {
+  sessionStorage.setItem("azizam.try.forget", forgotten ? "1" : "0");
+  serveWorkflowJob(() => ({ status: "queued" }), "alice");
+  await pressRun();
+  expect(await screen.findByText(/Waiting its turn/)).toBeVisible();
+  // The person's own list of jobs has the id without the video route's prefix.
+  expect(readSent("alice", "mj_1")).toEqual(forgotten
+    ? { jobId: "mj_1", tab: "workflow", model: "wf-clip", prompt: "", forgotten: true }
+    : { jobId: "mj_1", tab: "workflow", model: "wf-clip", prompt: "A red fox", values: { prompt: "A red fox" } });
+  sessionStorage.clear();
 });
 
 test("a long completed chat keeps every character including the tail", async () => {

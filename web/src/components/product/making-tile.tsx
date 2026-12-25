@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { AudioLines, File, ImageIcon, Video } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { RelativeTime } from "@/components/product/relative-time";
@@ -13,7 +14,7 @@ export const MAKING_COPY: Record<MakingKind, string> = {
 const ICONS: Readonly<Record<string, typeof ImageIcon>> = { image: ImageIcon, video: Video, audio: AudioLines };
 
 /**
- * Work the gateway accepted and is still making: calm, not clickable. The
+ * Work the gateway accepted and is still making: calm. `href` opens it. The
  * words stay visible at every width, because a bare icon on a phone does not
  * say what is happening or that it may not finish. `risk` is the one warning
  * the viewer needs; the start time is secondary and may be dropped on a phone.
@@ -22,20 +23,24 @@ export function MakingTile({
   kind,
   startedAt,
   risk,
+  href,
   className,
 }: {
   kind: MakingKind;
   /** Epoch seconds. */
   startedAt?: number | null;
   risk?: string | null;
+  /** The page that shows its words, its time and Cancel. */
+  href?: string | null;
   className?: string;
 }) {
   const knownKind = Object.prototype.hasOwnProperty.call(ICONS, kind);
   const Icon = (knownKind ? ICONS[kind] : undefined) ?? File;
+  const words = (knownKind ? MAKING_COPY[kind] : undefined) ?? "Making your item";
   return (
     <div
       className={cn(
-        "bg-muted text-muted-foreground rounded-media flex aspect-square min-w-0 flex-col items-center justify-center gap-1 overflow-hidden p-2 text-center sm:gap-2 sm:p-3",
+        "group relative bg-muted text-muted-foreground rounded-media flex aspect-square min-w-0 flex-col items-center justify-center gap-1 overflow-hidden p-2 text-center sm:gap-2 sm:p-3",
         className,
       )}
     >
@@ -48,7 +53,9 @@ export function MakingTile({
         )}
       />
       <p className="text-foreground text-badge sm:text-meta font-medium">
-        {(knownKind ? MAKING_COPY[kind] : undefined) ?? "Making your item"}
+        {href ? (
+          <Link prefetch={false} href={href} className="group-hover:underline after:absolute after:inset-0">{words}</Link>
+        ) : words}
       </p>
       {startedAt != null ? (
         <p className="text-badge font-normal max-sm:sr-only">

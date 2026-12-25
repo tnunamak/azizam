@@ -348,7 +348,9 @@ describe("a make on a capability that is not working says so", () => {
   it("warns that a running make may not finish, and only when its capability is down", () => {
     const item = { kind: "making" as const, key: "making:j", making: "image" as const, startedAt: NOW - 3, typicalSeconds: 9, capability: "image" };
     const view = (state: string, word: string) => ({ key: "image", label: "Images", state, word }) as never;
-    expect(makingRisk(item, [view("down", "Down")])).toBe("Images down: it may not finish");
+    expect(makingRisk(item, [view("down", "Down")])).toBe("Images are down right now, so this may not finish.");
+    expect(makingRisk(item, [view("off", "Off")])).toBe("Images are off right now, so this may not finish.");
+    expect(makingRisk(item, [view("unknown", "Unknown")])).toBe("Images may not be working right now, so this may not finish.");
     expect(makingRisk(item, [view("ready", "Ready")])).toBeNull();
     expect(makingRisk(item, [])).toBeNull();
   });

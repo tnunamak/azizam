@@ -87,6 +87,8 @@ import { intentKind, jobView, madeNoun } from "@/components/jobs/job-view";
 import { jobRequest, type LongJob } from "@/components/jobs/job-notices";
 import { MUCH_LONGER, sentenceForPeople } from "@/lib/failure-words";
 import { JobFailedError, noAnswerYet, runFailure, StillMakingError } from "./run-failure";
+import { rememberSent } from "@/components/jobs/sent-work";
+import { personJobId } from "@/components/jobs/use-watched-job";
 import { acceptedJob } from "./accepted-job";
 import { Button } from "@/components/ui/button";
 import { useCopied } from "@/components/ui/copy-button";
@@ -1637,10 +1639,11 @@ export default function TryPage() {
     if (panel && !hasRequiredHandoffFiles(panel.slots, panelFiles)) return;
     const form = formRefs.current[requestedTab];
     if (!form) return;
+    const { hold } = homeHandoff.current;
     homeHandoff.current = null;
     handoffWorkflowId.current = null;
     setHandoffPending(false);
-    form.requestSubmit();
+    if (!hold) form.requestSubmit();
   }, [handoffPending, activeTab, requestedTab, catalogState, prompt, selectedWorkflow, workflowFiles, panelFiles]);
 
   useEffect(() => {
@@ -1739,7 +1742,8 @@ export default function TryPage() {
     );
     const example = JSON.stringify(inputs, null, 2);
     // Keep the example's other fields, but never replace the person's prompt with its sample words.
-    if (takesHandoff && handoff?.prompt) inputs.prompt = handoff.prompt;
+    if (takesHandoff && handoff?.values) Object.assign(inputs, handoff.values);
+    else if (takesHandoff && handoff?.prompt) inputs.prompt = handoff.prompt;
     setPrompt((current) => ({
       ...current,
       workflow: JSON.stringify(inputs, null, 2),
@@ -2334,7 +2338,8 @@ export default function TryPage() {
         requestId?: string;
       };
       if (tab === "image") {
-        const finished = await runImageAsJob(request, runKey.secret);
+        const finished = await runImageAsJob(request, runKey.secret, (jobId) =>
+          rememberRun(jobId, { tab, model: selectedModel.image, prompt: prompt.image, forgotten: forgetRun }));
         if (!finished) return;
         result = finished;
       } else if (request.multipart) {
@@ -2385,6 +2390,9 @@ export default function TryPage() {
       if (superseded()) return;
       const lookup = receiptLookup(result.response, result.payload, result.requestId);
       if (superseded()) return;
+      const accepted = tab === "workflow" ? workflowJob(result.payload) : null;
+      if (accepted)
+        rememberRun(accepted.id, { tab: "workflow", model: selectedModel.workflow, prompt: prompt.workflow, forgotten: forgetRun });
       const oldUrls = [
         results[tab]?.audioUrl,
         ...(results[tab]?.media?.map((item) => item.url) ?? []),
@@ -2467,7 +2475,7 @@ export default function TryPage() {
    * polling resumes the moment the page is shown again. Returns null when
    * the page went away.
    */
-  async function runImageAsJob(request: RequestInfo, secret: string) {
+  async function runImageAsJob(request: RequestInfo, secret: string, accepted: (jobId: string) => void) {
     const idempotencyKey = newIdempotencyKey();
     const startedAt = Date.now();
     const clock = performance.now();
@@ -2494,6 +2502,7 @@ export default function TryPage() {
             throw new Error("The gateway did not start a picture job.");
           }
           setPictureAccepted(true);
+          accepted(job.id);
           return { id: job.id, status: job.status, requestId: job.requestId };
         },
         poll: async (id) => {
@@ -2614,6 +2623,26 @@ export default function TryPage() {
       ) ??
       form.querySelector<HTMLElement>('button[type="submit"]');
     target?.focus({ preventScroll: true });
+  }
+
+  /** What was sent, so Home and the Library can show its words and send it again. */
+  function rememberRun(jobId: string, run: { tab: "image" | "workflow"; model: string; prompt: string; forgotten: boolean }) {
+    if (!viewer.id) return;
+    const { tab, model: ran, forgotten } = run;
+    const values = tab === "workflow" ? (JSON.parse(run.prompt) as Record<string, unknown>) : undefined;
+    const words = values ? [values.prompt, values.lyrics].find((text) => typeof text === "string" && text.trim()) : run.prompt;
+    rememberSent(
+      viewer.id,
+      {
+        jobId: personJobId(jobId),
+        tab,
+        model: ran,
+        prompt: typeof words === "string" ? words : "",
+        ...(values ? { values } : {}),
+        ...(forgotten ? { forgotten: true } : {}),
+      },
+      tab === "workflow" ? workflowFiles : {},
+    );
   }
 
   /** The job behind the workflow result has ended: load what it made, and look its receipt up. */

@@ -19,6 +19,8 @@ export interface JobView {
   reason: string | null;
   /** The same request can work the next time. A request refused for what it asks, or for who asks, cannot. */
   sameCanWork: boolean;
+  /** Cancel was asked for and it has not ended yet. */
+  stopping: boolean;
 }
 
 const WAITING = ["queued", "pending", "waiting", "submitted"];
@@ -52,6 +54,7 @@ export function jobView(job: LongJob, typicalSeconds?: number | null): JobView {
     typicalSeconds: isPositiveSeconds(typical) ? typical : null,
     reason: job.error_details?.layer === "unknown" ? null : sentenceForPeople(job.error),
     sameCanWork: job.error_category !== "client" && job.error_category !== "policy",
+    stopping: !hasEnded(state) && (job.cancel_requested === true || job.status === "cancel_requested"),
   };
 }
 
@@ -75,6 +78,9 @@ export function madeNoun(...kinds: Array<string | null | undefined>): string {
   }
   return "creation";
 }
+
+/** The page that shows one job. */
+export const openJobHref = (jobId: string) => `/library/?job=${encodeURIComponent(jobId)}`;
 
 export const intentKind = (intent: string) => intent.split(".")[0];
 

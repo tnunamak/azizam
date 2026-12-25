@@ -12,10 +12,10 @@ import { ViewerContext } from "@/components/shell/session";
 import {
   JobNotice,
   JobNotices,
-  JobResult,
   jobPollInterval,
   type LongJob,
 } from "./job-notices";
+import { JobResult } from "./job-result";
 
 const job: LongJob = {
   job_id: "j1",
@@ -207,7 +207,7 @@ test("polls deltas and retains old active jobs through unchanged polls", async (
 });
 
 test("job detail opens an id-only result", async () => {
-  const { JobResult } = await import("./job-notices");
+  const { JobResult } = await import("./job-result");
   vi.stubGlobal(
     "fetch",
     vi.fn(
@@ -373,6 +373,19 @@ test("job fetch retry stays outside the same polite status", async () => {
   fireEvent.click(retry);
   await waitFor(() => expect(status).toHaveTextContent("Video is being made"));
   expect(screen.getByRole("status")).toBe(status);
+});
+
+test("a job that fails makes Home and the Library ask again for what did not finish", async () => {
+  let jobs: unknown[] = [job];
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ jobs })));
+  const { client } = mount();
+  await waitFor(() => expect(client.getQueryData(["person-jobs", "alice"])).toBeDefined());
+  const list = ["person-jobs", "alice", "unfinished"];
+  client.setQueryDefaults(list, { gcTime: Infinity });
+  client.setQueryData(list, { jobs: [] });
+  jobs = [{ ...job, status: "failed" }];
+  await act(() => client.refetchQueries({ queryKey: ["person-jobs", "alice"], exact: true }));
+  await waitFor(() => expect(client.getQueryState(list)?.isInvalidated).toBe(true));
 });
 
 function useToastClock() {

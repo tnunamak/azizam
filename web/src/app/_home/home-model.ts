@@ -290,6 +290,8 @@ export type RecentItem =
       typicalSeconds: number | null;
       /** The kind's own capability key, to read its state when it is not Ready. */
       capability: string | null;
+      /** Its job, which the tile opens. */
+      jobId?: string;
     }
   | { kind: "media"; key: string; asset: HomeCreation; at: number | null }
   | { kind: "chat"; key: string; chat: HomeChat; at: number };
@@ -324,6 +326,7 @@ export function recentItems(input: {
       startedAt,
       typicalSeconds: row?.typical_seconds ?? null,
       capability,
+      jobId: receipt.job_id ?? undefined,
     });
   }
   making.sort((a, b) => (b.startedAt ?? 0) - (a.startedAt ?? 0));
@@ -354,7 +357,9 @@ export function recentItems(input: {
 export function makingRisk(item: Extract<RecentItem, { kind: "making" }>, views: CapabilityView[]): string | null {
   const view = views.find((candidate) => candidate.key === item.capability);
   if (!view || view.state === "ready" || view.state === "busy") return null;
-  return `${view.label} ${view.word.toLowerCase()}: it may not finish`;
+  const unsure = view.state === "unknown" || view.state === "degraded";
+  const state = unsure ? `${view.label} may not be working` : capabilityIs(view.label, view.word.toLowerCase());
+  return `${state} right now, so this may not finish.`;
 }
 
 /**

@@ -11,6 +11,10 @@ export interface HomeHandoff {
   capability: string;
   model: string | null;
   prompt: string;
+  /** Every field of a workflow's form, when a request is sent again. */
+  values?: Record<string, unknown>;
+  /** Fill the form in and wait: the person changes something first. */
+  hold?: boolean;
   /** The files the person chose on Home, in the order the composer asked for them. Held in memory only. */
   files?: File[];
   /** Input names parallel to files, in composer slot order. */
@@ -57,6 +61,8 @@ export function takeHomeHandoff(capability: string | null): HomeHandoff | null {
       capability: value.capability,
       model: value.model ?? null,
       prompt: String(value.prompt ?? ""),
+      ...(value.values && typeof value.values === "object" ? { values: value.values } : {}),
+      ...(value.hold ? { hold: true } : {}),
       ...(files.length ? { files, ...(held?.file_inputs ? { file_inputs: held.file_inputs } : {}) } : {}),
     };
   } catch {

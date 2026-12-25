@@ -26,6 +26,7 @@ import { homeApi, type HomeCapability, type HomeSnapshot } from "./home-api";
 import { HomeComposer, selectedRow } from "./home-composer";
 import { RequestHistoryNotice } from "./request-history-notice";
 import { Recent } from "./home-recent";
+import { UnfinishedWork } from "@/components/jobs/unfinished-work";
 import { OwnerPanel } from "./home-owner-panel";
 import {
   capabilityLabel,
@@ -567,6 +568,8 @@ export default function HomePage() {
           </div>
         ) : null}
         <div className="min-w-0 space-y-10 lg:col-start-1 lg:row-start-1">
+          {/* Also on a first visit: the one thing a new person asked for may be what did not finish. */}
+          {signedIn ? <UnfinishedWork /> : null}
           {firstVisit ? (
             <div className="space-y-4">
               {/* Who set this up: a quiet centred line over the row, not a section intro. */}

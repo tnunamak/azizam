@@ -46,14 +46,13 @@ export function useWatchedJob(first: LongJob, readWithKey?: (signal?: AbortSigna
   });
 
   async function read(signal: AbortSignal): Promise<{ job: LongJob }> {
-    if (signedIn) {
+    if (signedIn || !readWithKey) {
       try {
         return await jobRequest<{ job: LongJob }>(`/me/api/jobs/${encodeURIComponent(jobId)}`, signal);
       } catch (failure) {
         if (!readWithKey || !isGone(failure)) throw failure;
       }
     }
-    if (!readWithKey) throw new Error("Sign in to see this job.");
     return { job: await readWithKey(signal) };
   }
 
@@ -72,7 +71,8 @@ export function useWatchedJob(first: LongJob, readWithKey?: (signal?: AbortSigna
     void queryClient.invalidateQueries({ queryKey: ["account", "home"] });
   }, [ended, over, queryClient]);
 
-  return { job, ended, gone: isGone(error), unreachable: isError && !isGone(error), refetch };
+  // `known`: the job is an answer, not only what the caller started with.
+  return { job, known: over || data !== undefined, ended, gone: isGone(error), unreachable: isError && !isGone(error), refetch };
 }
 
 function isGone(error: unknown) {

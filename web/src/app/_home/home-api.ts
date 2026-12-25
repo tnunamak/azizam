@@ -5,11 +5,13 @@ import { networkFetch } from "@/lib/network-error";
 import {
   productApi,
   type HomeCapability as SharedHomeCapability,
+  type HomeReceipt as SharedHomeReceipt,
   type HomeSnapshot as SharedHomeSnapshot,
   type SetupProgress as SharedSetupProgress,
 } from "@/lib/product-api";
 
-export type { HomeReceipt } from "@/lib/product-api";
+/** `job_id`: the job this request started, which its tile opens. */
+export type HomeReceipt = SharedHomeReceipt & { job_id?: string | null };
 export type SetupProgress = SharedSetupProgress & {
   dismissed?: boolean;
   evidence: SharedSetupProgress["evidence"] & {

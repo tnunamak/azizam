@@ -12,6 +12,7 @@ import { CAPTION_META, CAPTION_TITLE, MediaTile } from "./home-media-tile";
 import { useEffect, useState } from "react";
 import { makingProgress, makingPrompt, makingRisk, makingTimeLeft, type MakingKind as HomeMakingKind, type RecentItem } from "./home-model";
 import { readMade, type HomeMade } from "./handoff";
+import { openJobHref } from "@/components/jobs/job-view";
 import type { CapabilityView } from "@/lib/capability-state";
 
 /** Six tiles on a wide screen and four beside the owner's panel. A phone shows the first four. */
@@ -70,7 +71,7 @@ function MakingTileView({
   const copy = MAKING_COPY[making];
   const { icon: Icon, tone, tint } = capabilityMeta(MAKING_CAPABILITY[making]);
   return (
-    <li className={cn("flex min-w-0 flex-col", className)} data-slot="recent-tile" data-making="true">
+    <li className={cn("group relative flex min-w-0 flex-col", className)} data-slot="recent-tile" data-making="true">
       <div
         role="status"
         aria-label={copy}
@@ -102,7 +103,14 @@ function MakingTileView({
           </div>
         ) : null}
       </div>
-      <p className={CAPTION_TITLE}>{copy}</p>
+      <p className={CAPTION_TITLE}>
+        {item.jobId ? (
+          // The link covers the tile. The state of the tile stays outside it, so it is read out as before.
+          <Link prefetch={false} href={openJobHref(item.jobId)} className="group-hover:underline after:absolute after:inset-0">
+            {copy}
+          </Link>
+        ) : copy}
+      </p>
       {risk ? <p className="text-warning text-badge mt-0.5">{risk}</p> : null}
       <p className={CAPTION_META}>{overdue ? timeLeft : timeLeft ? capitalise(timeLeft) : "Making"}</p>
     </li>

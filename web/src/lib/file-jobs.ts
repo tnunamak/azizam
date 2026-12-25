@@ -113,6 +113,8 @@ export async function cancelJob(secret: string, jobId: string): Promise<void> {
     method: "POST",
     headers: bearer(secret),
   });
+  if (response.status === 404)
+    throw new JobRefusal("This was started in another app, so you can only cancel it there.", "not_found");
   // 409: it has already ended, and the next read says how.
   if (!response.ok && response.status !== 409) throw new JobRefusal("Couldn’t cancel this. Try again.", "");
 }

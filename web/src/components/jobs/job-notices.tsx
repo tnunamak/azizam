@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, CircleAlert, X } from "lucide-react";
 import { useViewer } from "@/components/shell/session";
 import { networkFetch } from "@/lib/network-error";
@@ -89,6 +89,7 @@ export function JobNotices() {
 }
 
 function PersonJobNotices({ personId }: { personId: string }) {
+  const queryClient = useQueryClient();
   const [startedAt] = useState(() => Math.floor(Date.now() / 1000));
   const seen = useRef(new Map<string, string>());
   const activeJobs = useRef(new Map<string, LongJob>());
@@ -144,6 +145,9 @@ function PersonJobNotices({ personId }: { personId: string }) {
       else activeJobs.current.set(job.job_id, job);
     }
     unchanged.current = changed ? 0 : unchanged.current + 1;
+    // The list of what did not finish, on Home and in the Library, learns of it now.
+    if (completed.some((job) => job.status === "failed"))
+      void queryClient.invalidateQueries({ queryKey: ["person-jobs", personId, "unfinished"] });
     if (completed.length)
       setNotices((current) => [
         ...current.filter(
@@ -369,75 +373,4 @@ export function useJobOnScreen(jobId: string | null) {
       else activeResults.delete(key);
     };
   }, [viewer.id, jobId]);
-}
-
-export function JobResult({ jobId }: { jobId: string }) {
-  const viewer = useViewer();
-  useJobOnScreen(jobId);
-  const { data, isError, refetch } = useQuery({
-    queryKey: ["person-job", viewer.id, jobId],
-    queryFn: ({ signal }) =>
-      jobRequest<{ job: LongJob }>(
-        `/me/api/jobs/${encodeURIComponent(jobId)}`,
-        signal,
-      ),
-    retry: false,
-    refetchInterval: (query) =>
-      query.state.data && !terminalJob(query.state.data.job) ? 30_000 : false,
-  });
-  const job = data?.job;
-  const heading = job
-    ? `${jobLabel(job)} ${job.cancel_requested
-        ? "cancel requested"
-        : ({
-            succeeded: "is ready",
-            failed: "couldn’t finish",
-            canceled: "canceled",
-            queued: "is waiting",
-            running: "is being made",
-          } as Record<string, string>)[job.status] ?? job.status}`
-    : "";
-  const status = isError
-    ? "Couldn’t load this job."
-    : job
-      ? [heading, job.error].filter(Boolean).join(". ")
-      : "Checking your job…";
-  return (
-    <>
-      <p role="status" aria-live="polite" aria-atomic="true" className={job && !isError ? "sr-only" : undefined}>
-        {status}
-      </p>
-      {isError ? (
-        <button
-          className="text-link min-h-11 min-w-11 px-3 underline"
-          onClick={() => void refetch()}
-        >
-          Try again
-        </button>
-      ) : job ? (
-        <section
-          className="border-border mb-6 border-b pb-4"
-          aria-label="Job result"
-        >
-          <h2 className="text-lg font-semibold">{heading}</h2>
-          {job.error ? <p>{job.error}</p> : null}
-          {job.status === "succeeded" && jobAssetId(job) ? (
-            <Link prefetch={false}
-              className="text-link inline-flex min-h-11 min-w-11 items-center underline"
-              href={jobLink(job)}
-            >
-              Open result
-            </Link>
-          ) : (
-            <Link prefetch={false}
-              className="text-link inline-flex min-h-11 min-w-11 items-center underline"
-              href="/try/"
-            >
-              Back to Try
-            </Link>
-          )}
-        </section>
-      ) : null}
-    </>
-  );
 }

@@ -156,6 +156,8 @@ describe("inProgressMedia", () => {
     const accepted = { request_id: "asked", job_id: "job-1", status: "accepted", intent: "image.generate", _stored_at: 5 };
     expect(inProgressMedia([accepted])).toHaveLength(1);
     expect(inProgressMedia([{ request_id: "ran", job_id: "job-1", status: "ok", intent: "image.generate" }, accepted])).toEqual([]);
+    // The tile opens its job.
+    expect(inProgressMedia([accepted])[0].jobId).toBe("job-1");
     // Requests without a job are never matched to each other.
     expect(inProgressMedia([{ request_id: "other", status: "ok" }, { ...accepted, job_id: null }])).toHaveLength(1);
   });

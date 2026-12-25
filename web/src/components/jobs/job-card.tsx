@@ -7,7 +7,7 @@ import { COULD_NOT_MAKE, MUCH_LONGER, MUCH_LONGER_AFTER_S, UNKNOWN_REASON } from
 import { Spinner } from "@/components/ui/spinner";
 import { useKeptWork } from "@/lib/unsaved-work";
 import type { LongJob } from "./job-notices";
-import { jobView, KEEPS_GOING, soFarWords, usualWords, waitingWords } from "./job-view";
+import { jobView, type JobView, KEEPS_GOING, soFarWords, usualWords, waitingWords } from "./job-view";
 import { useWatchedJob } from "./use-watched-job";
 
 /** Now, in epoch seconds, each second while `active`. */
@@ -50,7 +50,6 @@ export function JobCard({
   const { job, ended, gone, unreachable } = useWatchedJob(first, readWithKey);
   const view = jobView(job, typicalSeconds);
   useKeptWork(ended || gone ? null : noun);
-  const now = useNow(view.makingSince !== null);
   const onEndedRef = useRef(onEnded);
   useEffect(() => {
     onEndedRef.current = onEnded;
@@ -92,6 +91,15 @@ export function JobCard({
   }
   if (view.state === "done") {
     return <Line icon={<Spinner className="mt-0.5 size-4 shrink-0" />} words={`Your ${noun} is ready. Loading it here.`} />;
+  }
+  return <JobProgress view={view} noun={noun} unreachable={unreachable} />;
+}
+
+/** How work that has not ended is doing: its place, or the time it has taken so far. */
+export function JobProgress({ view, noun, unreachable }: { view: JobView; noun: string; unreachable: boolean }) {
+  const now = useNow(view.makingSince !== null);
+  if (view.stopping) {
+    return <Line icon={<Spinner className="mt-0.5 size-4 shrink-0" />} words={`Stopping your ${noun}. Nothing of it will be kept.`} />;
   }
   const soFarSeconds = view.makingSince === null ? 0 : now - view.makingSince;
   if (soFarSeconds > Math.max(MUCH_LONGER_AFTER_S, 2 * (view.typicalSeconds ?? 0))) {
