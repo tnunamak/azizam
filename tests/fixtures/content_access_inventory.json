@@ -1852,6 +1852,13 @@
       "note": "Job status is limited to the signed-in user's own Apps for every role."
     },
     {
+      "handler": "gateway.me_media.create_me_media_router.<locals>.dismiss_jobs",
+      "method": "POST",
+      "path": "/me/api/jobs/dismiss",
+      "access": "content:job:read",
+      "note": "Only failures of the signed-in user's own jobs; it records that the person put them away and changes no job."
+    },
+    {
       "handler": "gateway.me_media.create_me_media_router.<locals>.list_jobs",
       "method": "GET",
       "path": "/me/api/jobs",

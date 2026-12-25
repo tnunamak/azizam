@@ -405,6 +405,9 @@ def _request_kwargs(route, path, method, gateway=None):
     if method == "POST" and path == "/me/api/media/remove-missing":
         return {**kwargs, "json": {"expected_missing": 0}}
 
+    if method == "POST" and path == "/me/api/jobs/dismiss":
+        return {**kwargs, "json": {"job_ids": ["inventory-placeholder"]}}
+
     body = {"model": "inventory-placeholder"}
     if path.endswith("/images/generations"):
         # A real workflow, so the request reaches the check after resolution.
@@ -778,6 +781,16 @@ def _media_folder_refusal(method, template, response, row):
     elif code == "media_folder_unconfirmed":
         row["outcome"] = "metadata (contract)"
         row["rule"] = "the media folder is not the one recorded, so nothing was removed; runs no model"
+        row["detail"] = ""
+
+
+def _dismiss_refusal(method, template, response, row):
+    """Putting a failure away reads only the caller's own jobs: a job that is not theirs is refused; no model runs."""
+    if (method, template) != ("POST", "/me/api/jobs/dismiss") or response.status_code != 404:
+        return
+    if response.json().get("error", {}).get("code") == "job_not_found":
+        row["outcome"] = "metadata (contract)"
+        row["rule"] = "only failures of the caller's own jobs may be put away; this job is not theirs; runs no model"
         row["detail"] = ""
 
 
@@ -1193,6 +1206,7 @@ def _http_inventory(gateway, title=None, report=True):
                     row["rule"] = "server/harness failure is not policy proof"
                     row["detail"] = _validation_message(response)
                 _media_folder_refusal(method, template, response, row)
+                _dismiss_refusal(method, template, response, row)
                 _media_folder_owner_refusal(method, template, response, row)
                 if member and response.status_code == 401:
                     row["outcome"] = "coverage gap"
