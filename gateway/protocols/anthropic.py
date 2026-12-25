@@ -49,7 +49,7 @@ from typing import Any, Iterable, Mapping
 
 from gateway import frontend_loss
 from gateway.reasoning_efforts import EFFORTS, client_effort, effort_for_budget
-from gateway.transforms import LeadingThinkSplitter
+from gateway.transforms import LeadingThinkSplitter, begins_leaked_reasoning
 
 ANTHROPIC_DEFAULT_STOP_REASON = "end_turn"
 _TOOL_USE_STOP_REASON = "tool_use"
@@ -835,7 +835,7 @@ def _visible_text_from_local_reasoning(text: Any) -> str | None:
     if not isinstance(text, str):
         return None
     lower = text.lower()
-    has_think_marker = lower.lstrip().startswith("<think>") or "</think>" in lower
+    has_think_marker = begins_leaked_reasoning(text) or "</think>" in lower
     close = lower.rfind("</think>")
     if close >= 0:
         visible = text[close + len("</think>") :].strip()

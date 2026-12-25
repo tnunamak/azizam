@@ -373,7 +373,7 @@ def test_the_on_response_shims_leave_payloads_alone():
     assert StreamingThinkSplitTransform().on_response(payload, CTX) is payload
     assert StreamingThinkSplitTransform().on_request(payload, CTX) is payload
     assert t.ReasoningFieldNormalizeTransform().on_request(payload, CTX) is payload
-    leaked = _chat(message={"content": "w</think>v"})
+    leaked = _chat(message={"content": "<think>w</think>v"})
     assert t.ReasoningFieldNormalizeTransform().on_response(leaked, CTX)["choices"][0]["message"]["content"] == "v"
 
 

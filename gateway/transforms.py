@@ -945,10 +945,6 @@ class FinalChatReasoningEffortTransform(ReasoningEffortTransform):
 # ---------------------------------------------------------------------------
 
 
-_LEAKED_OPEN = "<think>"
-_LEAKED_CLOSE = "</think>"
-
-
 class LeadingThinkSplitter:
     """Separate reasoning a model leaked at the very start of its answer.
 
@@ -980,21 +976,21 @@ class LeadingThinkSplitter:
         self._held += text
         if self._state == "start":
             head = self._held.lstrip()
-            tag = head[: len(_LEAKED_OPEN)].translate(_ASCII_LOWER)
-            if len(tag) < len(_LEAKED_OPEN) and _LEAKED_OPEN.startswith(tag):
+            tag = head[: len(_THINK_OPEN_TAG)].translate(_ASCII_LOWER)
+            if len(tag) < len(_THINK_OPEN_TAG) and _THINK_OPEN_TAG.startswith(tag):
                 return ""  # the answer may still turn out to start with the tag
-            if tag != _LEAKED_OPEN:
+            if tag != _THINK_OPEN_TAG:
                 return self.finish()
             self.opened, self._state = True, "reasoning"
-            self._held = head[len(_LEAKED_OPEN) :]
-        close = self._held.translate(_ASCII_LOWER).find(_LEAKED_CLOSE)
+            self._held = head[len(_THINK_OPEN_TAG) :]
+        close = self._held.translate(_ASCII_LOWER).find(_THINK_CLOSE_TAG)
         if close < 0:
-            cut = max(0, len(self._held) - len(_LEAKED_CLOSE) + 1)  # keep a cut close tag
+            cut = max(0, len(self._held) - len(_THINK_CLOSE_TAG) + 1)  # keep a cut close tag
             self._reasoning.append(self._held[:cut])
             self._held = self._held[cut:]
             return ""
         self._reasoning.append(self._held[:close])
-        after = self._held[close + len(_LEAKED_CLOSE) :]
+        after = self._held[close + len(_THINK_CLOSE_TAG) :]
         self._held, self._state = "", "answer"
         return after
 
@@ -1004,6 +1000,11 @@ class LeadingThinkSplitter:
             return ""
         text, self._held, self._state = self._held, "", "answer"
         return text
+
+
+def begins_leaked_reasoning(text: str) -> bool:
+    """Whether *text* starts, after white space, with the opening think tag."""
+    return text.lstrip().translate(_ASCII_LOWER).startswith(_THINK_OPEN_TAG)
 
 
 def _split_leading_think(content: str) -> tuple[Optional[str], Optional[str]]:
