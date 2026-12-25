@@ -374,8 +374,9 @@ for (const { name, size } of viewports) {
     await page.getByLabel("Kiln minutes").fill("20");
     await page.getByRole("button", { name: "Make 3D model" }).click();
     await expect(page.getByRole("button", { name: "Stop waiting" })).toBeVisible();
+    // The page shows that it waits before it sends: a key comes first.
     for (const part of ['name="glaze"', 'name="kiln_minutes"', "mesh.generate.clay-oven"])
-      expect(sentBody).toContain(part);
+      await expect.poll(() => sentBody).toContain(part);
   });
 }
 
