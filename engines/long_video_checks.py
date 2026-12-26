@@ -1,0 +1,195 @@
+"""Measures of one finished video clip, taken with ffmpeg on the processor. No graphics card, no model, no extra package.
+
+Each measure is one number with a plain meaning; which measures count and where the limits are is data in the recipe file
+(``long_video_recipes.json``), because the limits belong to the model that made the clip. Distances are mean absolute grey
+levels (0 to 255) between small pictures of about 96 pixels, so they see a changed framing, a cut or a flash, and not grain.
+"""
+from __future__ import annotations
+
+import re
+import subprocess
+from array import array
+from collections.abc import Callable
+from dataclasses import dataclass
+from functools import cached_property
+from pathlib import Path
+from statistics import median
+
+THUMB = 96
+SHARP_WIDTH = 480
+
+
+class Unreadable(Exception):
+    """ffmpeg could not read the file."""
+
+
+def _run(ffmpeg: str, *args: str) -> subprocess.CompletedProcess[bytes]:
+    try:
+        return subprocess.run([ffmpeg, "-nostdin", "-hide_banner", "-nostats", *args], check=True, capture_output=True, timeout=900)
+    except subprocess.SubprocessError as error:
+        raise Unreadable(str(getattr(error, "stderr", b"") or b"")[-300:]) from None
+
+
+def even(value: float) -> int:
+    return max(2, round(value / 2) * 2)
+
+
+def grey_frames(ffmpeg: str, source: Path, width: int, height: int, *, before: str = "", after: str = "") -> list[bytes]:
+    """Every frame as ``width * height`` grey bytes. ``before`` and ``after`` are filters around the scaling."""
+    chain = ",".join(part for part in (before, f"scale={width}:{height}:flags=area", "format=gray", after) if part)
+    raw = _run(ffmpeg, "-i", str(source), "-map", "0:v:0", "-vf", chain, "-fps_mode", "passthrough",
+               "-f", "rawvideo", "-pix_fmt", "gray", "pipe:1").stdout
+    size = width * height
+    return [raw[at:at + size] for at in range(0, len(raw) - size + 1, size)]
+
+
+def distance(one: bytes, other: bytes) -> float:
+    return sum(abs(a - b) for a, b in zip(one, other)) / len(one)
+
+
+@dataclass(frozen=True)
+class Clip:
+    """One clip and the still it was made from, both at the canvas ``width`` x ``height``."""
+
+    path: Path
+    still: Path
+    width: int
+    height: int
+    ffmpeg: str = "ffmpeg"
+
+    @property
+    def _thumb(self) -> tuple[int, int]:
+        scale = THUMB / max(self.width, self.height)
+        return even(self.width * scale), even(self.height * scale)
+
+    @cached_property
+    def frames(self) -> list[bytes]:
+        frames = grey_frames(self.ffmpeg, self.path, *self._thumb)
+        if len(frames) < 3:
+            raise Unreadable("the clip has fewer than three frames")
+        return frames
+
+    @cached_property
+    def picture(self) -> bytes:
+        return grey_frames(self.ffmpeg, self.still, *self._thumb)[0]
+
+    @cached_property
+    def light(self) -> list[float]:
+        return [sum(frame) / len(frame) for frame in self.frames]
+
+    @cached_property
+    def steps(self) -> list[float]:
+        return [distance(a, b) for a, b in zip(self.frames, self.frames[1:])]
+
+    def _edges(self, source: Path, before: str = "") -> list[float]:
+        height = even(self.height * SHARP_WIDTH / self.width)
+        return [sum(frame) / len(frame)
+                for frame in grey_frames(self.ffmpeg, source, SHARP_WIDTH, height, before=before, after="sobel")]
+
+    @cached_property
+    def loudness(self) -> dict[str, float]:
+        said = _run(self.ffmpeg, "-i", str(self.path), "-map", "0:a:0?", "-af", "volumedetect", "-f", "null", "-").stderr
+        return {name.decode(): float(value) for name, value in re.findall(rb"(max|mean)_volume: (-?[\d.]+) dB", said)}
+
+
+def frame_count(clip: Clip) -> float:
+    return float(len(clip.frames))
+
+
+def start_distance(clip: Clip) -> float:
+    """How far the first frame is from the picture."""
+    return distance(clip.frames[0], clip.picture)
+
+
+def end_distance(clip: Clip) -> float:
+    """How far the last frame is from the picture. The next clip starts on the picture, so this is the visible join."""
+    return distance(clip.frames[-1], clip.picture)
+
+
+def farthest(clip: Clip) -> float:
+    """The largest distance of any frame from the picture: near 0 is a frozen clip, a high value left the framing."""
+    return max(distance(frame, clip.picture) for frame in clip.frames)
+
+
+def largest_step(clip: Clip) -> float:
+    """The largest change between two frames in a row, over the usual change of this clip: a hidden cut or a jump."""
+    return max(clip.steps) / max(median(clip.steps), 0.25)
+
+
+def flash(clip: Clip) -> float:
+    """The largest change of brightness that one frame has against both its neighbours."""
+    light = clip.light
+    return max(abs(light[i] - (light[i - 1] + light[i + 1]) / 2) for i in range(1, len(light) - 1))
+
+
+def light_drift(clip: Clip) -> float:
+    """The largest difference of brightness between a frame and the picture."""
+    base = sum(clip.picture) / len(clip.picture)
+    return max(abs(value - base) for value in clip.light)
+
+
+def sharpness(clip: Clip) -> float:
+    """The softest moment of the clip (two looks a second) against the picture: 1 is as sharp, 0.5 has lost half its edges."""
+    base = clip._edges(clip.still)[0]
+    return min(clip._edges(clip.path, before="fps=2")) / base if base else 1.0
+
+
+def sound_peak_db(clip: Clip) -> float | None:
+    """The loudest sample; None when the clip has no sound."""
+    return clip.loudness.get("max")
+
+
+def sound_mean_db(clip: Clip) -> float | None:
+    return clip.loudness.get("mean")
+
+
+MEASURES: dict[str, Callable[[Clip], float | None]] = {
+    measure.__name__: measure for measure in (
+        frame_count, start_distance, end_distance, farthest, largest_step, flash, light_drift, sharpness,
+        sound_peak_db, sound_mean_db)}
+
+
+def word_error(expected: str, heard: str) -> float:
+    """Wrong, missing and added words over the expected ones. With nothing expected, every word heard counts as 1."""
+    want, got = (re.findall(r"[^\W_]+", text.casefold().replace("'", "").replace("\u2019", "")) for text in (expected, heard))
+    if not want:
+        return float(len(got))
+    row = list(range(len(got) + 1))
+    for i, word in enumerate(want, 1):
+        previous, row[0] = row[0], i
+        for j, other in enumerate(got, 1):
+            previous, row[j] = row[j], min(row[j] + 1, row[j - 1] + 1, previous + (word != other))
+    return row[-1] / len(want)
+
+
+def quiet_curve(ffmpeg: str, sound: Path, *, rate: int = 8000, window_s: float = 0.02) -> list[float]:
+    """The energy of a sound in windows of ``window_s``, to find where a cut disturbs least."""
+    samples = array("h", _run(ffmpeg, "-i", str(sound), "-map", "0:a:0", "-ac", "1", "-ar", str(rate), "-f", "s16le", "pipe:1").stdout)
+    size = int(rate * window_s)
+    return [sum(value * value for value in samples[at:at + size]) / size for at in range(0, len(samples), size)]
+
+
+def cut_points(curve: list[float], lengths: list[int], *, fps: float, overlap: int, window_s: float = 0.02,
+               around_s: float = 0.1) -> list[int]:
+    """Clip lengths, each one of ``lengths`` (frames), that cover the whole sound and join where it is quietest.
+
+    A clip and the next share ``overlap`` frames. Among the lengths the model can make, each clip takes the one whose join
+    falls in the quietest place; on a tie the longer clip wins, because fewer joins are fewer chances to see one."""
+    lengths = sorted(lengths)
+    total = len(curve) * window_s
+    reach = max(1, round(around_s / window_s))
+    chosen: list[int] = []
+    start = 0.0
+    while True:
+        enough = [length for length in lengths if start + length / fps >= total - window_s / 2]
+        if enough:
+            return [*chosen, enough[0]]
+
+        def noise(length: int) -> float:
+            at = round((start + (length - overlap / 2) / fps) / window_s)
+            near = curve[max(0, at - reach):at + reach + 1]
+            return sum(near) / len(near) if near else 0.0
+
+        best = min(lengths, key=lambda length: (noise(length), -length))
+        chosen.append(best)
+        start += (best - overlap) / fps

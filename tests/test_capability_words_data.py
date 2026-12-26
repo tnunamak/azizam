@@ -75,6 +75,7 @@ EXTRA_INTENTS = {
     "realtime.session": "transcribe",
     "music.analyze": "music",
     "audio.separate": "music",
+    "video.compose": "video",
 }
 EXPECTED_INTENTS = {**PROTOCOL, **EXTRA_INTENTS}
 

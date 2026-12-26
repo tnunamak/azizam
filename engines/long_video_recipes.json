@@ -1,0 +1,90 @@
+{
+  "recipes": [
+    {
+      "id": "still-minute",
+      "name": "Moving picture, one minute",
+      "sound": "none",
+      "seconds": {"default": 62, "max": 180},
+      "sizes": [[960, 512], [384, 704], [704, 704]],
+      "words": {
+        "model": "vision",
+        "ask": "This picture is the first and the last frame of a short video clip. Describe it for a video model, and give {count} different small natural movements that all begin and end in exactly this pose and framing. The wish of the person: {wish}\nRules: the camera is fixed; nobody enters or leaves; nobody speaks; no text; say what is there, never what is not; each movement is one sentence that ends with the return to the first pose.\nAnswer only with JSON: {\"scene\": \"...\", \"moves\": [\"...\"]}",
+        "no_wish": "none, choose what fits the picture",
+        "scene": "A fixed camera holds the framing of the picture. The light stays the same.",
+        "moves": [
+          "The subject breathes and shifts slightly, then returns to the first pose.",
+          "A light breeze moves what is loose in the scene, then everything settles as at the start.",
+          "The subject looks a little to the side, then back to the first pose.",
+          "Small movements run through the background, then the scene rests as at the start."
+        ],
+        "prompt": "{scene} {move}\n\nAudio: quiet room tone that fits the place."
+      },
+      "clip": {
+        "workflow": "video.generate.ltx-2.5-keyframes",
+        "fps": 24,
+        "frames": [121],
+        "picture_inputs": ["image", "last_frame"],
+        "inputs": {"frame_rate": 24, "image_strength": 0.7, "last_frame_strength": 1}
+      },
+      "checks": [
+        {"measure": "frame_count", "min": 121, "max": 121, "hard": true, "says": "the clip has the wrong length"},
+        {"measure": "start_distance", "max": 5, "hard": true, "says": "it does not start on the picture"},
+        {"measure": "end_distance", "max": 5, "hard": true, "says": "it does not end on the picture"},
+        {"measure": "light_drift", "max": 8, "says": "it gets lighter or darker"},
+        {"measure": "farthest", "min": 1.2, "says": "nothing moves"},
+        {"measure": "farthest", "max": 40, "hard": true, "says": "it leaves the framing of the picture"},
+        {"measure": "largest_step", "max": 12, "says": "it jumps"},
+        {"measure": "flash", "max": 2, "says": "it flashes"}
+      ],
+      "bad_clip": {"tries": 3, "then": "reuse"},
+      "join": {
+        "skip_frames": 4,
+        "shared_frames": 4,
+        "even_sound_db": 6,
+        "encode": ["-c:v", "libx264", "-preset", "slow", "-crf", "16", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart"]
+      }
+    },
+    {
+      "id": "still-minute-fine",
+      "name": "Moving picture, one minute, finer",
+      "sound": "none",
+      "seconds": {"default": 62, "max": 180},
+      "sizes": [[960, 544], [448, 768], [736, 736]],
+      "words": {
+        "model": "vision",
+        "ask": "This picture is the first and the last frame of a short video clip. Describe it for a video model, and give {count} different small natural movements that all begin and end in exactly this pose and framing. The wish of the person: {wish}\nRules: the camera is fixed; nobody enters or leaves; nobody speaks; no text; say what is there, never what is not; each movement is one sentence that ends with the return to the first pose.\nAnswer only with JSON: {\"scene\": \"...\", \"moves\": [\"...\"]}",
+        "no_wish": "none, choose what fits the picture",
+        "scene": "A fixed camera holds the framing of the picture. The light stays the same.",
+        "moves": [
+          "The subject breathes and shifts slightly, then returns to the first pose.",
+          "A light breeze moves what is loose in the scene, then everything settles as at the start.",
+          "The subject looks a little to the side, then back to the first pose.",
+          "Small movements run through the background, then the scene rests as at the start."
+        ],
+        "prompt": "[Shot 1] {scene} {move}\n\nAudio: quiet room tone that fits the place."
+      },
+      "clip": {
+        "workflow": "video.generate.minimax-h3-keyframes",
+        "fps": 24,
+        "frames": [243],
+        "picture_inputs": ["image", "last_frame"],
+        "inputs": {"steps": 8}
+      },
+      "checks": [
+        {"measure": "frame_count", "min": 243, "max": 243, "hard": true, "says": "the clip has the wrong length"},
+        {"measure": "start_distance", "max": 5, "hard": true, "says": "it does not start on the picture"},
+        {"measure": "end_distance", "max": 5, "hard": true, "says": "it does not end on the picture"},
+        {"measure": "farthest", "min": 1.2, "says": "nothing moves"},
+        {"measure": "farthest", "max": 40, "hard": true, "says": "it leaves the framing of the picture"},
+        {"measure": "largest_step", "max": 12, "says": "it jumps"},
+        {"measure": "flash", "max": 2, "says": "it flashes"}
+      ],
+      "bad_clip": {"tries": 3, "then": "reuse"},
+      "join": {
+        "shared_frames": 4,
+        "even_sound_db": 6,
+        "encode": ["-c:v", "libx264", "-preset", "slow", "-crf", "16", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart"]
+      }
+    }
+  ]
+}

@@ -1,0 +1,46 @@
+# One picture in, one long video out. The engine orders many short clips, checks them and joins them, so a job can run for
+# hours; the gateway only polls it. The recipe is the offering row, not part of this file.
+protocol_version: 1
+id: long-video
+title: Long video (one picture in, one joined video out)
+executor: http-v1
+
+errors:
+  - {status: 400, code: long_video_refused, advice: "The long video service could not use this picture or sound, or does not offer this recipe."}
+  - {status: 413, code: long_video_too_large, advice: "The files are too large, or the video would be too long."}
+  - {status: 429, code: engine_busy, advice: "Too many long videos are waiting. Try again later."}
+  - {status: 503, code: engine_unavailable, advice: "The long video service cannot take work now. Try again later."}
+
+operations:
+  video.compose:
+    class: generate
+    files:
+      image: {accepts: ["image/*"], required: true}
+      sound: {accepts: ["audio/*"], required: false}
+    job:
+      submit:
+        request:
+          method: POST
+          path: /v1/videos
+          body:
+            encoding: multipart
+            parts:
+              - {name: image, kind: file, from: /files/image, required: true}
+              - {name: sound, kind: file, from: /files/sound}
+              - {name: model, kind: field, from: /body/model}
+              - {name: prompt, kind: field, from: /body/prompt}
+              - {name: seconds, kind: field, from: /body/seconds}
+              - {name: seed, kind: field, from: /body/seed}
+        id: /job/id
+      poll:
+        request: {method: GET, path: "/v1/jobs/{id}"}
+        status:
+          path: /state
+          states: {queued: pending, working: running, ready: succeeded, failed: failed}
+        assets: /files/*
+        interval_s: 10
+        max_wait_s: 86400
+      fetch:
+        request: {method: GET, path: "/v1/jobs/{id}/files/{asset}"}
+      cancel:
+        request: {method: DELETE, path: "/v1/jobs/{id}"}
