@@ -14643,18 +14643,6 @@ async def proxy_graph_video_list(request: Request, auth_context: AuthContext) ->
     through the separate `/gateway/v1/media/jobs` durable job store.
     """
     await _warm_video_owner_keys(auth_context)
-    if not _graph_service(_VIDEO_GRAPH_CAPABILITY).enabled:
-        return Response(
-            content=json.dumps({"error": {"message": "Video generation not enabled", "type": "service_unavailable"}}),
-            status_code=503,
-            media_type="application/json"
-        )
-    service_response = await asyncio.to_thread(
-        lambda: _service_availability_response(
-            _graph_service_id(_VIDEO_GRAPH_CAPABILITY), service_label=_graph_adapter(_VIDEO_GRAPH_CAPABILITY).label))
-    if service_response is not None:
-        return service_response
-
     query = request.query_params
     limit_raw = query.get("limit", str(_VIDEO_LIST_DEFAULT_LIMIT))
     try:
@@ -14713,6 +14701,28 @@ async def proxy_graph_video_list(request: Request, auth_context: AuthContext) ->
         )
     page = [(hit.raw_id, dict(hit.record)) if isinstance(hit, LegacyHit) else hit for hit in listed.items]
     has_more = listed.has_more
+
+    # Durable job rows already hold the observed state and delivered files.
+    # Browsing them does not require a configured/running engine or an egress client.
+    if all(isinstance(item, JobHit) for item in page):
+        data = []
+        for item in page:
+            facts = await asyncio.to_thread(_workflow_job_service().request_facts, item.view.job_id, auth_context)
+            data.append(shape.list_item(item.view, facts))
+        return shape.render_listing(data, has_more)
+
+    # Legacy records still need their engine to establish their state.
+    if not _graph_service(_VIDEO_GRAPH_CAPABILITY).enabled:
+        return Response(
+            content=json.dumps({"error": {"message": "Video generation not enabled", "type": "service_unavailable"}}),
+            status_code=503,
+            media_type="application/json"
+        )
+    service_response = await asyncio.to_thread(
+        lambda: _service_availability_response(
+            _graph_service_id(_VIDEO_GRAPH_CAPABILITY), service_label=_graph_adapter(_VIDEO_GRAPH_CAPABILITY).label))
+    if service_response is not None:
+        return service_response
 
     headers = configured_downstream_headers(auth_context, _graph_service_id(_VIDEO_GRAPH_CAPABILITY))
     data: list[dict[str, Any]] = []
