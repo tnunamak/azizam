@@ -8,7 +8,7 @@
       "sizes": [[960, 512], [512, 960], [704, 704]],
       "words": {
         "model": "vision",
-        "ask": "This picture is the first and the last frame of a short video clip. Describe it for a video model, and give {count} different small natural movements that all begin and end in exactly this pose and framing. The wish of the person: {wish}\nRules: the camera is fixed; nobody enters or leaves; nobody speaks; no text; say what is there, never what is not; each movement is one sentence that ends with the return to the first pose.\nAnswer only with JSON: {\"scene\": \"...\", \"moves\": [\"...\"]}",
+        "ask": "This picture is the first and the last frame of a short video clip. Describe it for a video model, and give {count} different small natural movements that all begin and end in exactly this pose and framing. The wish of the person: {wish}\nRules: the camera is fixed; nobody and nothing enters or leaves; loose hair, curtains and cloth stay still; nobody speaks; no text; say what is there, never what is not; each movement is one sentence that ends with the return to the first pose.\nAnswer only with JSON: {\"scene\": \"...\", \"moves\": [\"...\"]}",
         "no_wish": "none, choose what fits the picture",
         "scene": "A fixed camera holds the framing of the picture. The light stays the same.",
         "moves": [
@@ -32,6 +32,7 @@
         {"measure": "end_from_start", "max": 4, "hard": true, "says": "it does not end as it began"},
         {"measure": "end_worst_place", "max": 30, "says": "a part of the picture did not come back"},
         {"measure": "light_drift", "max": 5, "says": "it gets lighter or darker"},
+        {"measure": "from_outside", "max": 8, "says": "something comes into the picture"},
         {"measure": "movement", "min": 1.2, "says": "nothing moves"},
         {"measure": "colour_drift", "max": 8, "says": "its colours change"},
         {"measure": "farthest", "max": 20, "hard": true, "says": "it leaves the framing of the picture"},
@@ -55,7 +56,7 @@
       "sizes": [[960, 544], [544, 960], [736, 736]],
       "words": {
         "model": "vision",
-        "ask": "This picture is the first and the last frame of a short video clip. Describe it for a video model, and give {count} different small natural movements that all begin and end in exactly this pose and framing. The wish of the person: {wish}\nRules: the camera is fixed; nobody enters or leaves; nobody speaks; no text; say what is there, never what is not; each movement is one sentence that ends with the return to the first pose.\nAnswer only with JSON: {\"scene\": \"...\", \"moves\": [\"...\"]}",
+        "ask": "This picture is the first and the last frame of a short video clip. Describe it for a video model, and give {count} different small natural movements that all begin and end in exactly this pose and framing. The wish of the person: {wish}\nRules: the camera is fixed; nobody and nothing enters or leaves; loose hair, curtains and cloth stay still; nobody speaks; no text; say what is there, never what is not; each movement is one sentence that ends with the return to the first pose.\nAnswer only with JSON: {\"scene\": \"...\", \"moves\": [\"...\"]}",
         "no_wish": "none, choose what fits the picture",
         "scene": "A fixed camera holds the framing of the picture. The light stays the same.",
         "moves": [
@@ -78,6 +79,7 @@
         {"measure": "end_distance", "max": 9, "hard": true, "says": "it does not end on the picture"},
         {"measure": "end_from_start", "max": 4, "hard": true, "says": "it does not end as it began"},
         {"measure": "end_worst_place", "max": 30, "says": "a part of the picture did not come back"},
+        {"measure": "from_outside", "max": 8, "says": "something comes into the picture"},
         {"measure": "movement", "min": 1.2, "says": "nothing moves"},
         {"measure": "colour_drift", "max": 8, "says": "its colours change"},
         {"measure": "farthest", "max": 20, "hard": true, "says": "it leaves the framing of the picture"},
@@ -100,7 +102,7 @@
       "sizes": [[960, 512], [512, 960], [704, 704]],
       "words": {
         "model": "vision",
-        "ask": "This picture is the first and the last frame of a short video clip in which the person speaks or sings to a sound that is already there. Describe it for a video model, and give {count} different small natural gestures that begin and end in exactly this pose and framing. The wish of the person: {wish}\nRules: the camera is fixed; nobody enters or leaves; no text; say what is there, never what is not; each gesture is one sentence that ends with the return to the first pose.\nAnswer only with JSON: {\"scene\": \"...\", \"moves\": [\"...\"]}",
+        "ask": "This picture is the first and the last frame of a short video clip in which the person speaks or sings to a sound that is already there. Describe it for a video model, and give {count} different small natural gestures that begin and end in exactly this pose and framing. The wish of the person: {wish}\nRules: the camera is fixed; nobody and nothing enters or leaves; loose hair, curtains and cloth stay still; no text; say what is there, never what is not; each gesture is one sentence that ends with the return to the first pose.\nAnswer only with JSON: {\"scene\": \"...\", \"moves\": [\"...\"]}",
         "no_wish": "none, choose what fits the picture",
         "hears": "whisper-1",
         "said": " The words are: \"{words}\"",
@@ -125,6 +127,7 @@
         {"measure": "end_distance", "max": 9, "hard": true, "says": "it does not end on the picture"},
         {"measure": "end_from_start", "max": 4, "hard": true, "says": "it does not end as it began"},
         {"measure": "end_worst_place", "max": 30, "says": "a part of the picture did not come back"},
+        {"measure": "from_outside", "max": 8, "says": "something comes into the picture"},
         {"measure": "movement", "min": 1.2, "says": "nothing moves"},
         {"measure": "colour_drift", "max": 8, "says": "its colours change"},
         {"measure": "farthest", "max": 20, "hard": true, "says": "it leaves the framing of the picture"},
@@ -147,7 +150,7 @@
       "sizes": [[960, 544], [544, 960], [736, 736]],
       "words": {
         "model": "vision",
-        "ask": "This picture is the first and the last frame of a short video clip in which the person speaks or sings to a sound that is already there. Describe it for a video model, and give {count} different small natural gestures that begin and end in exactly this pose and framing. The wish of the person: {wish}\nRules: the camera is fixed; nobody enters or leaves; no text; say what is there, never what is not; each gesture is one sentence that ends with the return to the first pose.\nAnswer only with JSON: {\"scene\": \"...\", \"moves\": [\"...\"]}",
+        "ask": "This picture is the first and the last frame of a short video clip in which the person speaks or sings to a sound that is already there. Describe it for a video model, and give {count} different small natural gestures that begin and end in exactly this pose and framing. The wish of the person: {wish}\nRules: the camera is fixed; nobody and nothing enters or leaves; loose hair, curtains and cloth stay still; no text; say what is there, never what is not; each gesture is one sentence that ends with the return to the first pose.\nAnswer only with JSON: {\"scene\": \"...\", \"moves\": [\"...\"]}",
         "no_wish": "none, choose what fits the picture",
         "hears": "whisper-1",
         "said": " The words are: \"{words}\"",
@@ -172,6 +175,7 @@
         {"measure": "end_distance", "max": 9, "hard": true, "says": "it does not end on the picture"},
         {"measure": "end_from_start", "max": 4, "hard": true, "says": "it does not end as it began"},
         {"measure": "end_worst_place", "max": 30, "says": "a part of the picture did not come back"},
+        {"measure": "from_outside", "max": 8, "says": "something comes into the picture"},
         {"measure": "movement", "min": 1.2, "says": "nothing moves"},
         {"measure": "colour_drift", "max": 8, "says": "its colours change"},
         {"measure": "farthest", "max": 20, "hard": true, "says": "it leaves the framing of the picture"},

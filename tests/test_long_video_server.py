@@ -150,7 +150,8 @@ def test_a_bad_clip_is_made_again_with_another_seed_and_only_that_clip(tmp_path,
         assert body["state"] == "ready", body
         assert body["report"] == {"parts": 3, "ready": 3, "tries": 5, "repeated_parts": [], "parts_with_faults": []}
         prompts, seeds = ([order[name] for order in gateway.orders] for name in ("prompt", "seed"))
-        assert prompts[1] == prompts[2] and prompts[3] == prompts[4] and len(set(seeds)) == 5
+        assert prompts[1] != prompts[2] == prompts[0]  # the movement did not work: the new try asks for one that did
+        assert prompts[3] != prompts[1] and len(set(seeds)) == 5
 
 
 def test_a_clip_that_never_passes_is_replaced_by_a_good_one_of_the_same_loop(tmp_path, picture):
@@ -467,6 +468,23 @@ def test_a_frozen_clip_and_a_drift_of_colour_are_seen(colours, moves, drifts):
     limits = {rule["measure"]: rule for recipe in service.load_recipes(service.RECIPES).values() for rule in recipe["checks"]}
     assert (checks.movement(clip) >= min(1.0, limits["movement"]["min"])) == moves
     assert (checks.colour_drift(clip) > limits["colour_drift"]["max"]) == drifts
+
+
+def test_something_that_comes_into_the_picture_is_seen_and_a_movement_in_the_middle_is_not():
+    """The first film of a minute: a lock of hair that nobody asked for flew along the top of the picture and passed every check."""
+    class Painted(checks.Clip):
+        @property
+        def all_frames(self):
+            width, height = self._thumb
+            def frame(place):
+                return bytes(200 if place and place[0] <= x < place[1] and place[2] <= y < place[3] else 100
+                             for y in range(height) for x in range(width) for _ in range(3))
+            return [frame(None), frame(self.path), frame(None)]
+
+    limit = next(rule["max"] for rule in service.load_recipes(service.RECIPES)["still-minute"]["checks"] if rule["measure"] == "from_outside")
+    seen = {name: checks.from_outside(Painted(place, Path("unused"), 960, 512)) for name, place in {
+        "top": (60, 80, 0, 20), "right": (80, 96, 20, 40), "middle": (30, 60, 10, 50), "bottom": (20, 60, 30, 52)}.items()}
+    assert min(seen["top"], seen["right"]) > limit > max(seen["middle"], seen["bottom"]), seen
 
 
 def test_a_model_that_shows_every_picture_darker_passes_and_one_that_gets_darker_does_not():

@@ -71,6 +71,7 @@ Without `offer` in its config the service offers `still-minute` only. The others
 | First kept frame and last frame against the picture | 9 | yes |
 | Last frame against the clip's own first one (the join that a viewer sees) | 4 | yes |
 | The place of the last frame that differs most (an eighth of the picture each way) | 30 | no |
+| Top, left and right border since the first frame (something comes into the picture) | 8 | no |
 | Movement: farthest from the clip's own first frame | at least 1.2 | no |
 | Change of the mean red, green or blue since the first frame | 8 | no |
 | Farthest moment from the picture | at most 20 (keeps the framing) | yes |
@@ -81,9 +82,11 @@ Without `offer` in its config the service offers `still-minute` only. The others
    The limits for LTX 2.5 come from its first real films (26 December 2026). There the model showed all of every clip about 4 levels
    darker than the picture, the same in each clip. Against the picture a clip reads 4.3 to 4.8, but its end reads only 1.5 to 1.9
    against its own start, and that is what a viewer sees at a join. The farthest moment read 5 to 10; another picture reads 21.
-   MiniMax H3 has no film yet. Known to pass today: a face or another small place that changes in mid-clip, a flash of two frames,
+   In six tries a lock of hair or a curtain came in from outside; the border then read 15 to 98, and at most 4.5 in all other clips.
+   Its cause was the words ("a strand of her hair shifts"): every seed overdid it. So a new try takes the words of a part that
+   passed, and the model that writes the words is told to leave hair, curtains and cloth alone. MiniMax H3 has no film yet. Known to pass today: a face or another small place that changes in mid-clip, a flash of two frames,
    and the join in the finished file, which is measured only for its length.
-6. **A bad clip** is made again with another seed: up to 3 tries, 4 with a sound. After that:
+6. **A bad clip** is made again with another seed and the words of a part that passed: up to 3 tries, 4 with a sound. After that:
    - loop without sound: a good clip from elsewhere in the video stands in for it, also one that is made later: the least used one,
      and of those the farthest away. This is for at most a third of the parts (`most_repeated`). After that a part keeps its own best
      try, if that has soft faults only, and the report names them. It starts and ends on the same picture, so it fits. If three places have no usable clip and none

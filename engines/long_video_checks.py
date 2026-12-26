@@ -18,6 +18,7 @@ from statistics import median
 
 THUMB = 96
 TILE = 12  # pixels of a thumbnail: about an eighth of its long side
+EDGE = 6   # pixels of a thumbnail: how deep a border is
 SHARP_WIDTH = 480
 
 
@@ -145,6 +146,20 @@ def flash(clip: Clip) -> float:
     return max(abs(light[i] - (light[i - 1] + light[i + 1]) / 2) for i in range(1, len(light) - 1))
 
 
+def from_outside(clip: Clip) -> float:
+    """The largest change along the top, left or right border since the clip's first frame: something came into the picture.
+    The bottom does not count, because a person or a table often goes on there and may move."""
+    width, height = clip._thumb
+    row, deep = width * 3, EDGE * 3
+    worst = 0.0
+    for frame in clip.frames:
+        changed = [abs(a - b) for a, b in zip(frame, clip.frames[0])]
+        lines = [changed[y * row:(y + 1) * row] for y in range(height)]
+        for border in (lines[:EDGE], [line[:deep] for line in lines], [line[-deep:] for line in lines]):
+            worst = max(worst, sum(map(sum, border)) / sum(map(len, border)))
+    return worst
+
+
 def movement(clip: Clip) -> float:
     """The largest distance of any frame from the clip's own first one: near 0 is a frozen clip, also when all of it is a
     little off the picture."""
@@ -180,7 +195,7 @@ def sound_mean_db(clip: Clip) -> float | None:
 
 MEASURES: dict[str, Callable[[Clip], float | None]] = {
     measure.__name__: measure for measure in (
-        start_distance, end_distance, end_from_start, end_worst_place, movement, colour_drift, farthest, largest_step, flash, light_drift, sharpness,
+        start_distance, end_distance, end_from_start, end_worst_place, from_outside, movement, colour_drift, farthest, largest_step, flash, light_drift, sharpness,
         sound_peak_db, sound_mean_db)}
 
 

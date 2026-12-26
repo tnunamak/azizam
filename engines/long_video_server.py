@@ -503,6 +503,9 @@ class Maker:
             clip["tries"].append({"seed": seed, "faults": faults})
             if not faults:
                 clip["use"] = target.name
+            elif self._good(plan):  # some movements a model overdoes with every seed: the next try asks for one that worked
+                asked = [other["prompt"] for other in plan["clips"]]
+                clip["prompt"] = min((other["prompt"] for other in self._good(plan)), key=asked.count)
             write_json(self.folder / "plan.json", plan)
         return True
 
