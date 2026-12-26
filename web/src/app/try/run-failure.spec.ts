@@ -1,8 +1,7 @@
 import { expect, test } from "vitest";
 import { ApiError } from "@/lib/api";
 import { UNKNOWN_REASON } from "@/lib/failure-words";
-import { isNetworkFailure } from "@/lib/network-error";
-import { JobFailedError, noAnswerYet, runFailure } from "./run-failure";
+import { JobFailedError, acceptedJobAnswer, runFailure } from "./run-failure";
 
 const refused = (status: number, message: string, layer?: string) =>
   Object.assign(new ApiError("public_request_failed", message, status), {
@@ -35,13 +34,12 @@ test("a sentence of this page is shown as it is", () => {
   expect(runFailure("chat", new Error("The gateway sent a reply we could not read. Try again."))).toMatchObject({ again: true });
 });
 
-test("a gateway that is away for a moment gave no answer; a refusal is one", () => {
-  const passed = (error: unknown) => {
-    try { return noAnswerYet(error); } catch (thrown) { return thrown; }
-  };
-  for (const status of [502, 503, 504]) expect(isNetworkFailure(passed(refused(status, "Away.")))).toBe(true);
-  const gone = refused(404, "Gone.");
-  expect(passed(gone)).toBe(gone);
+test("temporary answers about accepted work keep the gateway sentence", () => {
+  for (const status of [429, 503])
+    expect(acceptedJobAnswer(refused(status, "Pictures are off right now."))).toBe("Pictures are off right now.");
+  for (const status of [502, 504]) expect(acceptedJobAnswer(refused(status, "Away."))).toBeNull();
+  expect(acceptedJobAnswer(refused(404, "Gone."))).toBeUndefined();
+  expect(acceptedJobAnswer(new Error("offline"))).toBeUndefined();
 });
 
 test("an oversized picture is a parameter refusal, not a retryable engine failure", () => {

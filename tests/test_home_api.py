@@ -154,6 +154,21 @@ def test_home_says_how_long_a_workflow_usually_takes_from_its_own_runs(home_case
     assert [row["typical_seconds"] for row in c.http.get("/me/api/home").json()["capabilities"]] == [42]
 
 
+def test_an_open_status_page_does_not_ask_for_what_only_home_shows(home_case, monkeypatch):
+    c = home_case
+    c.capabilities_override = lambda _identity: [Capability(
+        intent="audio.generate", backend="service", workflow="audio.generate.song", policy_available=True,
+        input_modalities=("text",), output_modalities=("audio",))]
+    before = c.http.get("/me/api/status").json()
+    asked = []
+    c.usual = SimpleNamespace(get=lambda workflow: asked.append("usual time"))
+    monkeypatch.setattr(asset_types, "making_kinds", lambda: asked.append("media kinds") or [])
+    assert c.http.get("/me/api/status").json() == before
+    assert asked == []
+    assert c.http.get("/me/api/home").status_code == 200
+    assert asked == ["usual time", "media kinds"]
+
+
 def test_a_home_row_carries_its_prompt_hint_and_the_words_for_the_files_it_takes(home_case):
     c = home_case
     # Rows are grouped by what the thing does, so the two rows below differ in product capability.

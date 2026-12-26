@@ -23,6 +23,8 @@ export type ImageJobDeps<Content> = {
   /** Resolves after `ms`, or early when the page is shown again. */
   wait: (ms: number) => Promise<void>;
   isNetworkFailure: (error: unknown) => boolean;
+  /** A temporary HTTP answer, with a human reason when available. Undefined means not such an answer. */
+  temporaryAnswer?: (error: unknown) => string | null | undefined;
   now: () => number;
   stopped: () => boolean;
 };
@@ -32,7 +34,7 @@ export type ImageJobOutcome<Content> =
   /** `message` is the job's own text, which may not be written for people. */
   | { kind: "failed"; message?: string; jobId: string; requestId?: string }
   // The gateway answers and the job goes on; only this loop stops asking.
-  | { kind: "slow"; jobId: string }
+  | { kind: "slow"; jobId: string; reason?: string }
   // The connection dropped and never came back in time. The job may well
   // have finished; this is not a failure.
   | { kind: "lost"; jobId?: string }
@@ -69,6 +71,14 @@ export async function runImageJob<Content>(
   if (!job) return { kind: "lost" };
 
   let lastAnswer = deps.now();
+  let lastTemporary: string | null | undefined;
+  const rememberAnswer = (error: unknown) => {
+    const answer = deps.temporaryAnswer?.(error);
+    if (answer === undefined) return false;
+    lastAnswer = deps.now();
+    lastTemporary = answer ?? "The gateway is temporarily unavailable.";
+    return true;
+  };
   let status = job.status;
   let requestId = job.requestId;
   for (;;) {
@@ -83,7 +93,7 @@ export async function runImageJob<Content>(
         return { kind: "done", content, jobId: job.id, requestId };
       } catch (error) {
         if (deps.stopped()) return { kind: "stopped" };
-        if (!deps.isNetworkFailure(error)) throw error;
+        if (!rememberAnswer(error) && !deps.isNetworkFailure(error)) throw error;
         // Fall through: wait, then try the content again.
       }
     }
@@ -91,7 +101,7 @@ export async function runImageJob<Content>(
       return { kind: "lost", jobId: job.id };
     }
     if (deps.now() - started > GIVE_UP_AFTER_MS) {
-      return { kind: "slow", jobId: job.id };
+      return { kind: "slow", jobId: job.id, ...(lastTemporary ? { reason: lastTemporary } : {}) };
     }
     await deps.wait(POLL_MS);
     if (deps.stopped()) return { kind: "stopped" };
@@ -99,6 +109,7 @@ export async function runImageJob<Content>(
       const next = await deps.poll(job.id);
       if (deps.stopped()) return { kind: "stopped" };
       lastAnswer = deps.now();
+      lastTemporary = undefined;
       status = next.status;
       requestId = next.requestId ?? requestId;
       if (TERMINAL_BAD.has(status)) {
@@ -111,7 +122,7 @@ export async function runImageJob<Content>(
       }
     } catch (error) {
       if (deps.stopped()) return { kind: "stopped" };
-      if (!deps.isNetworkFailure(error)) throw error;
+      if (!rememberAnswer(error) && !deps.isNetworkFailure(error)) throw error;
     }
   }
 }

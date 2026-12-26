@@ -14696,18 +14696,47 @@ async def proxy_graph_video_list(request: Request, auth_context: AuthContext) ->
             data.append(shape.list_item(item.view, facts))
         return shape.render_listing(data, has_more)
 
-    # Legacy records still need their engine to establish their state.
+    # The ledger already resolved ownership and pagination. When the engine cannot
+    # answer, keep the same rows and use the last state that was actually observed.
+    async def offline_rows(data: list[dict[str, Any]]) -> Response:
+        for item in page[len(data):]:
+            if isinstance(item, JobHit):
+                facts = await asyncio.to_thread(_workflow_job_service().request_facts, item.view.job_id, auth_context)
+                data.append(shape.list_item(item.view, facts))
+                continue
+            prompt_id, record = item
+            live = _video_progress_snapshot(prompt_id) or {}
+            known = live.get("status") or record.get("status")
+            if known not in ("queued", "running", "in_progress", "succeeded", "completed", "failed", "canceled", "cancelled"):
+                known = "unknown"
+            entry = {
+                "id": _video_id_from_prompt_id(prompt_id),
+                "object": shape.wire_name,
+                "model": record.get("model"),
+                "size": record.get("size"),
+                "seconds": record.get("seconds"),
+                "created_at": record.get("created_at"),
+                "completed_at": record.get("completed_at"),
+                "prompt": _tracked_video_fields(prompt_id, auth_context).get("prompt"),
+                # Preserve the existing wire fallback for an unobserved queue
+                # entry, but distinguish unknown from a verified queue state.
+                "status": _openai_video_status(known if known != "unknown" else "queued"),
+                "azizam_status": known,
+                "progress": 100 if known in ("succeeded", "completed", "failed")
+                else _live_video_percent(prompt_id) or 0,
+            }
+            if known == "failed" and record.get("error"):
+                entry["error"] = record["error"]
+            data.append(entry)
+        return shape.render_listing(data, has_more)
+
     if not _graph_service(_VIDEO_GRAPH_CAPABILITY).enabled:
-        return Response(
-            content=json.dumps({"error": {"message": "Video generation not enabled", "type": "service_unavailable"}}),
-            status_code=503,
-            media_type="application/json"
-        )
+        return await offline_rows([])
     service_response = await asyncio.to_thread(
         lambda: _service_availability_response(
             _graph_service_id(_VIDEO_GRAPH_CAPABILITY), service_label=_graph_adapter(_VIDEO_GRAPH_CAPABILITY).label))
     if service_response is not None:
-        return service_response
+        return await offline_rows([])
 
     headers = configured_downstream_headers(auth_context, _graph_service_id(_VIDEO_GRAPH_CAPABILITY))
     data: list[dict[str, Any]] = []
@@ -14757,7 +14786,7 @@ async def proxy_graph_video_list(request: Request, auth_context: AuthContext) ->
     except TransportFailure as e:
         if e.kind != "unreachable":
             raise
-        return _graph_video_unavailable_response()
+        return await offline_rows(data)
 
     return shape.render_listing(data, has_more)
 
@@ -34384,22 +34413,32 @@ def _raise_on_stream_error_event(event: Mapping[str, Any]) -> None:
         raise UpstreamStreamError(client_errors.stream_error(error)["message"])
 
 
-async def _iter_openai_sse_json(upstream: httpx.Response):
+async def _iter_openai_sse_json(upstream: httpx.Response, *, require_finish: bool = False):
     """Yield decoded JSON payloads from OpenAI-style ``data:`` SSE lines."""
     buffer = b""
+    saw_finish = False
 
     async def parse_line(line: str):
+        nonlocal saw_finish
         line = line.strip()
         if not line or not line.startswith("data:"):
             return None
         payload = line.removeprefix("data:").strip()
         if payload == "[DONE]":
+            if require_finish and not saw_finish:
+                raise UpstreamStreamError(client_errors.CODE_REASONS["upstream_stream_interrupted"])
             return StopAsyncIteration
         try:
             parsed = json.loads(payload)
         except json.JSONDecodeError:
             return None
-        return parsed if isinstance(parsed, dict) else None
+        if isinstance(parsed, dict):
+            choices = parsed.get("choices")
+            if isinstance(choices, list):
+                saw_finish = saw_finish or any(isinstance(choice, dict) and choice.get("finish_reason") is not None
+                                                 for choice in choices)
+            return parsed
+        return None
 
     async for chunk in upstream.aiter_bytes():
         if not chunk:
@@ -34419,7 +34458,10 @@ async def _iter_openai_sse_json(upstream: httpx.Response):
     if buffer.strip():
         parsed = await parse_line(buffer.decode("utf-8", errors="replace"))
         if parsed is not None and parsed is not StopAsyncIteration:
+            _raise_on_stream_error_event(parsed)
             yield parsed
+    if require_finish and not saw_finish:
+        raise UpstreamStreamError(client_errors.CODE_REASONS["upstream_stream_interrupted"])
 
 
 def _response_json_payload(response: Any) -> dict[str, Any]:
@@ -34831,7 +34873,7 @@ async def anthropic_messages(request: Request):
 
         async def event_stream():
             try:
-                async for event in _iter_openai_sse_json(upstream):
+                async for event in _iter_openai_sse_json(upstream, require_finish=True):
                     for frame in translator.feed(event):
                         yield frame
                 for frame in translator.finish():
@@ -35030,7 +35072,7 @@ async def _ollama_forward_streaming(
 
     async def ndjson_stream():
         try:
-            async for event in _iter_openai_sse_json(upstream):
+            async for event in _iter_openai_sse_json(upstream, require_finish=True):
                 for payload in translator.feed(event):
                     yield ndjson_line(payload)
             for payload in translator.finish():

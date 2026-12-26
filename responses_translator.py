@@ -491,6 +491,7 @@ class ToolMapping:
         self.reverse = {alias: identity for identity, alias in self.forward.items()}
         self.custom_names = {self.forward[identity] for identity, kind in self.identities.items() if kind == "custom"}
         self.search_names = {self.forward[identity] for identity, kind in self.identities.items() if kind == "tool_search"}
+        # Plain function calls are sent as they arrive: held back, a long one would look like a stopped answer.
         self.buffer_calls = bool(self.custom_names or self.search_names or any(namespace is not None for namespace, _ in self.identities))
 
     def chat_tools(self) -> list[dict]:
@@ -863,7 +864,8 @@ def _custom_tool_input(arguments: str) -> str:
 
 
 def _tool_call_item(*, item_id: str, call_id: str, name: str, arguments: str,
-                    custom_names: set[str], status: str = "completed", tool_mapping: Optional[ToolMapping] = None) -> dict:
+                    custom_names: set[str], status: str = "completed", tool_mapping: Optional[ToolMapping] = None,
+                    cut: bool = False) -> dict:
     if tool_mapping is not None and name in tool_mapping.search_names:
         try:
             value = json.loads(arguments) if status == "completed" else {}
@@ -874,6 +876,13 @@ def _tool_call_item(*, item_id: str, call_id: str, name: str, arguments: str,
         return {"id": item_id, "type": "tool_search_call", "call_id": call_id,
                 "status": status, "execution": "client", "arguments": value}
     custom = name in custom_names
+    if cut and not custom:
+        try:
+            value = json.loads(arguments)
+        except (ValueError, TypeError) as error:
+            raise UpstreamShapeError("Upstream function tool arguments must be a JSON object.") from error
+        if not isinstance(value, dict):
+            raise UpstreamShapeError("Upstream function tool arguments must be a JSON object.")
     namespace, original_name = tool_mapping.reverse.get(name, (None, name)) if tool_mapping else (None, name)
     return {
         "id": item_id,
@@ -930,7 +939,7 @@ def _build_output_items_from_message(msg: dict, custom_names: set[str], tool_map
             items.append(_tool_call_item(
                 item_id=("ctc_" if name in custom_names else "fc_") + secrets.token_hex(12),
                 call_id=tc.get("id") or ("call_" + secrets.token_hex(8)),
-                name=name, arguments=fn.get("arguments", "") or "", custom_names=custom_names, tool_mapping=tool_mapping,
+                name=name, arguments=fn.get("arguments", "") or "", custom_names=custom_names, tool_mapping=tool_mapping, cut=cut,
             ))
         except UpstreamShapeError:
             if not (cut and tc is tool_calls[-1]):
@@ -1580,6 +1589,7 @@ class StreamTranslator:
                     entry["item"] = _tool_call_item(
                         item_id=entry["item_id"], call_id=entry["call_id"], name=entry["name"],
                         arguments=entry["arguments"], custom_names=self._custom_names, tool_mapping=self._tool_mapping,
+                        cut=self._finish_reason == "length" and self._tool_mapping.buffer_calls,
                     )
                 except ValueError as error:
                     if self._finish_reason == "length" and tc_index == last and isinstance(error, UpstreamShapeError):
