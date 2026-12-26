@@ -1,6 +1,7 @@
 """Human catalog labels and placement from operator-authored service data."""
 
 from collections.abc import Callable, Mapping
+from datetime import datetime, timezone
 from ipaddress import ip_address
 from pathlib import Path
 from string import Formatter
@@ -538,9 +539,24 @@ def product_status_summary(rows: list[Mapping[str, Any]]) -> dict[str, Any]:
             ("unavailable", "unconfigured"): "unavailable_unconfigured",
             ("unavailable", "maintenance"): "unavailable_held",
         }.get((state, evidence.get("kind")), state)
+    end = None
+    if reason_code == "unavailable_held" and issues:
+        candidate = (issues[0].get("availability") or {}).get("resumes_at")
+        if isinstance(candidate, str) and all(
+            row["status"] == "unavailable"
+            and ((row.get("availability") or {}).get("evidence") or {}).get("kind") == "maintenance"
+            and (row.get("availability") or {}).get("resumes_at") == candidate
+            for row in issues
+        ):
+            try:
+                if datetime.fromisoformat(candidate) > datetime.now(timezone.utc):
+                    end = candidate
+            except (ValueError, TypeError):
+                pass
     return {
         "state": state,
         "reason_code": reason_code,
+        **({"resumes_at": end} if end else {}),
         "affected_capability_ids": list(dict.fromkeys(
             str(row["capability"]) for row in issues if row.get("capability")
         )),

@@ -83,6 +83,7 @@ export function statusSummaryCopy(summary: {
   state: string;
   reason_code?: AvailabilityReasonCode;
   affected_capability_ids?: string[];
+  resumes_at?: string | null;
   counts?: { affected?: number };
 }): string | undefined {
   if (summary.state === "ready") return undefined;
@@ -91,7 +92,7 @@ export function statusSummaryCopy(summary: {
   if (!labels.length && summary.reason_code === "no_capabilities") {
     return "No capabilities are available to your account yet. Ask the owner to check your account access.";
   }
-  if (!labels.length) return availabilityReason(summary.state, summary.reason_code);
+  if (!labels.length) return availabilityReason(summary.state, summary.reason_code, summary.resumes_at);
   const count = summary.counts?.affected ?? labels.length;
   const names = labels.length > 4
     ? `${labels.slice(0, 3).join(", ")}, and ${count - 3} more capabilities`
@@ -108,11 +109,13 @@ export function statusSummaryCopy(summary: {
       : code === "unavailable_unconfigured"
         ? "not set up"
         : code === "unavailable_held"
-          ? "out of use for now"
+          ? (summary.resumes_at && Date.parse(summary.resumes_at) > Date.now()
+            ? (availabilityReason(summary.state, code, summary.resumes_at) ?? "Out of use for now.").replace(/^Out/, "out").replace(/\.$/, "")
+            : "out of use for now")
           : "unavailable";
     return count > labels.length && labels.length <= 4
       ? `${names} and ${count - labels.length} more ${count - labels.length === 1 ? "capability is" : "capabilities are"} ${ending}.`
       : `${names} ${verb} ${ending}.`;
   }
-  return availabilityReason(summary.state, summary.reason_code);
+  return availabilityReason(summary.state, summary.reason_code, summary.resumes_at);
 }
