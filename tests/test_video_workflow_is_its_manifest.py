@@ -16,6 +16,7 @@ import pytest
 import yaml
 
 import proxy
+from gateway import admin_store
 from gateway.frontend_shapes.media_job import JOB_FAILURE_COPY
 from tests.media_test_bytes import png_bytes
 from tests.registry_test_helpers import deployment_config, seed_registry_from_backends
@@ -161,6 +162,55 @@ def family(saved_family, request):
     return made
 
 
+@pytest.fixture(scope="module")
+def published_family_document():
+    # Immutable JSON of the synthetic workflow rows only, not services, a
+    # database, client, rig, or runtime snapshot. Each xdist worker owns its cache.
+    return {}
+
+
+@pytest.fixture
+def ordinary_family(live, client, request, published_family_document):  # noqa: F811
+    """Reuse the result of the common owner setup, not the behavior being tested.
+
+    The first ordinary case executes the real save/publish sequence (including
+    every setup assertion). Later cases replay its persisted registry document
+    into their own freshly seeded test store and reload it once. The other cases keep
+    the original fixture, in particular the permission, disabled-variant and
+    legacy-chain cases. Every case still has a fresh engine, job spool, client,
+    config snapshot and database.
+    """
+    if "json" not in published_family_document:
+        request.getfixturevalue("saved_family")
+        stored = admin_store.get_service_registry_json_with_generation(path=live)
+        assert stored is not None
+        workflows = json.loads(stored["value_json"])["workflows"]
+        family_ids = [f"video.generate.paper-kite-{role}" for role in ("text", "picture", "long")]
+        published_family_document["json"] = json.dumps({name: workflows[name] for name in family_ids})
+    else:
+        # Seed this case normally, including its own services; re-use only
+        # the three synthetic workflows, not other registry or database state.
+        seed_registry_from_backends(live, deployment_config())
+        current = admin_store.get_service_registry_json_with_generation(path=live)
+        assert current is not None
+        registry = json.loads(current["value_json"])
+        workflows = json.loads(published_family_document["json"])
+        registry["workflows"] = {**registry.get("workflows", {}), **workflows}
+        admin_store.write_service_registry(
+            registry, path=live, updated_by="test",
+            expected_generation=current["operator_settings_generation"],
+            stored_form=True,
+        )
+        replayed = admin_store.get_service_registry_json_with_generation(path=live)
+        assert replayed is not None
+        persisted = json.loads(replayed["value_json"])["workflows"]
+        assert {name: persisted[name] for name in workflows} == workflows
+        proxy.reload_runtime_config()
+    made = request.getfixturevalue("world")
+    made.rig.set(proxy, "_WORKFLOW_JOB_SPOOL", None)
+    return made
+
+
 @pytest.mark.parametrize("route", ROUTES)
 @pytest.mark.parametrize("asked,size,frames,segments", [
     ({}, [640, 384], 121, 0),
@@ -168,8 +218,8 @@ def family(saved_family, request):
     ({"seconds": 12}, [640, 384], None, 3),
     ({"size": "4000x4000"}, [448, 448], 121, 0),
 ], ids=["text", "picture", "long", "size"])
-def test_a_new_workflow_family_runs_from_its_manifests_alone(family, route, asked, size, frames, segments):
-    world = family  # noqa: F811
+def test_a_new_workflow_family_runs_from_its_manifests_alone(ordinary_family, route, asked, size, frames, segments):
+    world = ordinary_family  # noqa: F811
     body = {"model": "paper-kite-text", "prompt": "a paper kite", "seed": 7, "seconds": 5, **asked}
 
     async def drive():
@@ -195,7 +245,7 @@ def test_a_new_workflow_family_runs_from_its_manifests_alone(family, route, aske
     asyncio.run(drive())
 
 
-def test_a_new_family_publishes_its_limits_and_its_long_variant(family, client):  # noqa: F811
+def test_a_new_family_publishes_its_limits_and_its_long_variant(ordinary_family, client):  # noqa: F811
     from gateway.workflow_openapi import ROOT_EXTENSION
 
     catalog = {row["id"]: row for row in client.get("/openapi.json").json()[ROOT_EXTENSION]}
@@ -232,7 +282,9 @@ async def _graph(world, route, **asked) -> dict:  # noqa: F811
     ({"max_seconds": 900}, {"seconds": 12}, [640, 384], None),          # more than the length input takes
     ({"max_size": "9000x9000"}, {"size": "9000x9000"}, [704, 704], 121),
 ], ids=["shorter", "shorter-long", "shorter-default", "default-seconds", "smaller", "default-size", "longer", "beyond", "beyond-size"])
-def test_the_limit_an_owner_sets_wins_on_both_routes(family, route, row, asked, size, frames):
+def test_the_limit_an_owner_sets_wins_on_both_routes(ordinary_family, route, row, asked, size, frames):
+    family = ordinary_family
+
     async def drive():
         _limit(family, **{"paper-kite-text": row})
         graph = await _graph(family, route, **asked)
@@ -245,10 +297,10 @@ def test_the_limit_an_owner_sets_wins_on_both_routes(family, route, row, asked, 
 
 
 @pytest.mark.parametrize("name", ["paper-kite-text", "video-paper-kite-text", "video.generate.paper-kite-text"])
-def test_the_limits_an_owner_sets_are_the_published_ones(family, client, name):  # noqa: F811
+def test_the_limits_an_owner_sets_are_the_published_ones(ordinary_family, client, name):  # noqa: F811
     from gateway.workflow_openapi import ROOT_EXTENSION
 
-    _limit(family, **{name: {"max_seconds": 900, "max_size": "512x320", "node_roles": {"prompt_node": "9"}}})
+    _limit(ordinary_family, **{name: {"max_seconds": 900, "max_size": "512x320", "node_roles": {"prompt_node": "9"}}})
     limits, = (row["limits"] for row in client.get("/openapi.json").json()[ROOT_EXTENSION] if row["id"] == "video.generate.paper-kite-text")
     assert (limits["max_size"], limits["chain_workflow"]) == ("512x320", "paper-kite-long")
     assert limits["max_seconds"] == 10.04                               # 241 frames, the most the length input takes, at 24 a second
