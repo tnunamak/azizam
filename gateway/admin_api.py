@@ -26,6 +26,7 @@ import asyncio
 
 import json
 import hmac
+import logging
 import re
 import time
 from dataclasses import dataclass, field
@@ -2013,7 +2014,8 @@ def create_admin_router(
         if status_provider is not None:
             try:
                 payload = await status_provider()
-            except Exception:  # noqa: BLE001
+            except Exception as error:  # noqa: BLE001
+                logging.getLogger(__name__).error("admin status provider failed: %s", type(error).__name__)
                 available = False
         projected = {key: value for key, value in dict(payload).items() if not str(key).startswith("_")}
         projected["backends"] = _normalize_status_backends(payload)
