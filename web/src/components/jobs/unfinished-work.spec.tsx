@@ -93,7 +93,7 @@ test("the text of the program behind the gateway is not shown", async () => {
   expect(document.body).not.toHaveTextContent("KeyError");
 });
 
-test("Try again hands over the same words and photo, and the failure is dealt with", async () => {
+test("Try again hands over the same words and photo, and the failure stays until the new request is accepted", async () => {
   jobs = [failed("mj_1")];
   const photo = new File(["p"], "fox.png", { type: "image/png" });
   rememberSent("alice", { jobId: "mj_1", tab: "workflow", model: "wf-video", prompt: "a red fox", values: { prompt: "a red fox" } }, { image: photo });
@@ -102,12 +102,13 @@ test("Try again hands over the same words and photo, and the failure is dealt wi
   const again = screen.getByRole("link", { name: "Try again" });
   expect(again).toHaveAttribute("href", "/try?capability=workflow&workflow=wf-video");
   fireEvent.click(again);
-  expect(takeHomeHandoff("workflow")).toMatchObject({ values: { prompt: "a red fox" }, files: [photo] });
-  expect(screen.queryByText(/didn’t finish/)).toBeNull();
+  expect(takeHomeHandoff("workflow")).toMatchObject({ values: { prompt: "a red fox" }, files: [photo], retries: "mj_1" });
+  expect(screen.getByText("Your video didn’t finish:")).toBeVisible();
+  expect(mocks.dismissFailures).not.toHaveBeenCalled();
 });
 
 test("a request refused for what it asks is changed first, so its failure stays until something is sent", async () => {
-  jobs = [failed("mj_1", { error: "This photo is too small.", error_category: "client" })];
+  jobs = [failed("mj_1", { error: "This photo is too small.", error_category: "invalid_input" })];
   rememberSent("alice", { jobId: "mj_1", tab: "workflow", model: "wf-video", prompt: "a red fox", values: { prompt: "a red fox" } });
   show();
   fireEvent.click(await screen.findByRole("link", { name: "Edit and run again" }));

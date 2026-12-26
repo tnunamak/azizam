@@ -182,8 +182,9 @@ export function workflowDefaults(
 
 /**
  * Puts a request that was sent before into a form's values: each input is read from the place where a run writes it. A
- * form sends text only, so numbers and switches are read back by the input's type. Files, fixed values and what the
- * history removed (keys, parts of links) are not filled in.
+ * form sends text only, so numbers and switches are read back by the input's type. Files and fixed values are not filled
+ * in. An input that was not sent, or that the history removed (keys, parts of links), is left empty: its start value
+ * would look like a choice the person made. Only a required input that was not sent keeps its start value.
  */
 export function fillFromRequest(
   values: JsonObject,
@@ -193,13 +194,16 @@ export function fillFromRequest(
 ) {
   for (const input of inputs) {
     if (isFileInput(input, mapping) || input.ignored || input.accepted === false || input.enum?.length === 1) continue;
+    let raw: unknown;
     let sent: unknown;
     try {
-      sent = sentValue(input, readWorkflowInputValue(request, inputs, input, mapping));
+      raw = readWorkflowInputValue(request, inputs, input, mapping);
+      sent = sentValue(input, raw);
     } catch {
-      continue; // A part of the request that cannot be read leaves this input as the form starts it.
+      sent = undefined; // A part of the request that cannot be read.
     }
-    if (sent !== undefined) setWorkflowInputValue(values, inputs, input, sent, mapping);
+    if (raw === undefined && input.required) continue;
+    setWorkflowInputValue(values, inputs, input, sent, mapping);
   }
 }
 

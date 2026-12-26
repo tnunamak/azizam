@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  useContext,
   useEffect,
   useLayoutEffect,
   useId,
@@ -11,6 +12,7 @@ import {
   type ReactNode,
 } from "react";
 import { useSearchParams } from "next/navigation";
+import { QueryClientContext } from "@tanstack/react-query";
 import {
   AudioLines,
   MessageSquare,
@@ -91,6 +93,7 @@ import { intentKind, jobView, madeNoun } from "@/components/jobs/job-view";
 import { jobRequest, type LongJob } from "@/components/jobs/job-notices";
 import { MUCH_LONGER, sentenceForPeople } from "@/lib/failure-words";
 import { JobFailedError, noAnswerYet, runFailure, StillMakingError } from "./run-failure";
+import { putRetriedAway } from "@/components/jobs/dismissed-failures";
 import { rememberSent } from "@/components/jobs/sent-work";
 import { personJobId } from "@/components/jobs/use-watched-job";
 import { acceptedJob } from "./accepted-job";
@@ -1382,6 +1385,7 @@ export default function TryPage() {
   const [keyError, setKeyError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<TryTab>("chat");
   const viewer = useViewer();
+  const queryClient = useContext(QueryClientContext);
   const personViewer = viewer.authenticated && !viewer.serviceAdmin;
   // Whether this person's requests are kept in History; the keep-history switch's note says what would be.
   // Undefined while loading, null when it cannot be read.
@@ -1591,6 +1595,8 @@ export default function TryPage() {
   const [openedForm, setOpenedForm] = useState<TryTab | null>(null);
   const [handoffNotice, setHandoffNotice] = useState<string | null>(null);
   const handoffWorkflowId = useRef<string | null>(null);
+  // The failed job that the filled-in form sends again. Its failure stays until the gateway accepts the new request.
+  const retried = useRef<{ jobId: string; tab: TryTab; workflowId?: string } | null>(null);
   // Files Home sent to a workflow: they take the workflow's file inputs once that workflow's form is set up.
   const handoffFiles = useRef<File[]>([]);
   useEffect(() => {
@@ -1601,6 +1607,7 @@ export default function TryPage() {
       homeHandoff.current = null;
       return;
     }
+    if (taken.retries) retried.current = { jobId: taken.retries, tab: requestedTab };
     const files = taken.files ?? [];
     if (taken.prompt && requestedTab !== "workflow") {
       const words = taken.prompt;
@@ -1735,7 +1742,10 @@ export default function TryPage() {
     const target = handoff?.model ?? requestedWorkflow;
     const takesHandoff = requestedTab === "workflow" && Boolean(handoff) &&
       (!target || isNamed(selectedWorkflow, target));
-    if (takesHandoff) handoffWorkflowId.current = selectedWorkflow.id;
+    if (takesHandoff) {
+      handoffWorkflowId.current = selectedWorkflow.id;
+      if (retried.current) retried.current.workflowId = selectedWorkflow.id;
+    }
     const body = workflowExampleBody(selectedWorkflow);
     const inputs = workflowDefaults(
       selectedWorkflow.inputs,
@@ -1744,13 +1754,14 @@ export default function TryPage() {
     );
     const example = JSON.stringify(inputs, null, 2);
     // Keep the example's other fields, but never replace the person's prompt with its sample words.
-    if (takesHandoff && handoff?.values) Object.assign(inputs, handoff.values);
-    else if (takesHandoff && handoff?.request)
+    // `values` is the whole form as it was sent: an input the person had emptied stays empty.
+    const filled = (takesHandoff && handoff?.values) || inputs;
+    if (takesHandoff && handoff?.request)
       fillFromRequest(inputs, selectedWorkflow.inputs, handoff.request, selectedWorkflow.inputMapping);
-    else if (takesHandoff && handoff?.prompt) inputs.prompt = handoff.prompt;
+    else if (takesHandoff && !handoff?.values && handoff?.prompt) inputs.prompt = handoff.prompt;
     setPrompt((current) => ({
       ...current,
-      workflow: JSON.stringify(inputs, null, 2),
+      workflow: JSON.stringify(filled, null, 2),
     }));
     setBaseWords((current) => ({ ...current, workflow: example }));
     const files = takesHandoff ? handoffFiles.current : [];
@@ -2341,8 +2352,10 @@ export default function TryPage() {
         requestId?: string;
       };
       if (tab === "image") {
-        const finished = await runImageAsJob(request, runKey.secret, (jobId) =>
-          rememberRun(jobId, { tab, model: selectedModel.image, prompt: prompt.image, forgotten: forgetRun }));
+        const finished = await runImageAsJob(request, runKey.secret, (jobId) => {
+          rememberRun(jobId, { tab, model: selectedModel.image, prompt: prompt.image, forgotten: forgetRun });
+          retryAccepted(tab);
+        });
         if (!finished) return;
         result = finished;
       } else if (request.multipart) {
@@ -2393,6 +2406,7 @@ export default function TryPage() {
         const send = () => publicRequest(kept?.path ?? request.path, runKey.secret, init);
         result = await (kept ? sendKept(send, isNetworkFailure) : send());
       }
+      if (tab === "workflow") retryAccepted(tab, runWorkflow?.id);
       if (superseded()) return;
       const lookup = receiptLookup(result.response, result.payload, result.requestId);
       if (superseded()) return;
@@ -2629,6 +2643,14 @@ export default function TryPage() {
       ) ??
       form.querySelector<HTMLElement>('button[type="submit"]');
     target?.focus({ preventScroll: true });
+  }
+
+  /** The gateway took the request on. If it sends a failed one again, that failure is dealt with, on every device. */
+  function retryAccepted(tab: TryTab, workflowId?: string) {
+    const again = retried.current;
+    if (!viewer.id || again?.tab !== tab || again.workflowId !== workflowId) return;
+    retried.current = null;
+    void putRetriedAway(queryClient, viewer.id, again.jobId);
   }
 
   /** What was sent, so Home and the Library can show its words and send it again. */

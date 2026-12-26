@@ -67,7 +67,6 @@ export function JobResult({ jobId }: { jobId: string }) {
                   focusPageHeading();
                   void dismiss([jobId]);
                 }}
-                onSentAgain={() => void dismiss([jobId])}
               />
               {problem ? <p role="alert" className="text-danger text-meta mt-1">{problem}</p> : null}
             </>
@@ -96,7 +95,7 @@ export function JobResult({ jobId }: { jobId: string }) {
                 <Button variant="outline" size="sm" className="mt-3" disabled>Make it again</Button>
               ) : view.state === "canceled" ? (
                 <Button asChild variant="outline" size="sm" className="mt-3">
-                  <Link prefetch={false} href={againLink(sent, job.intent)} onClick={() => handOver(sent, true)}>
+                  <Link prefetch={false} href={againLink(sent, job.intent)} onClick={() => handOver(sent, job.intent, true)}>
                     Make it again
                   </Link>
                 </Button>

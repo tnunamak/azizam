@@ -18,7 +18,7 @@ const SHOWN = 3;
 const RECENT_S = 7 * 86_400;
 
 /**
- * What a person asked for and did not get, on Home and in the Library, until they dismiss it or try it again. The
+ * What a person asked for and did not get, on Home and in the Library, until they dismiss it or send it again. The
  * notice in the corner goes after seconds, so a person who was away would never learn of it.
  */
 export function UnfinishedWork({ except, className }: { /** Shown elsewhere on this page. */ except?: string | null; className?: string }) {
@@ -60,7 +60,6 @@ function Failures({ personId, except, className }: { personId: string; except?: 
               job={job}
               personId={personId}
               onDismiss={() => putAway([job.job_id])}
-              onSentAgain={() => void dismiss([job.job_id])}
             />
           </li>
         ))}
@@ -94,13 +93,10 @@ export function UnfinishedCard({
   job,
   personId,
   onDismiss,
-  onSentAgain,
 }: {
   job: LongJob;
   personId: string;
   onDismiss: () => void;
-  /** The same request is on its way again, so this failure is dealt with. */
-  onSentAgain: () => void;
 }) {
   const noun = workNoun(personId, job);
   const { reason, sameCanWork } = jobView(job);
@@ -139,10 +135,7 @@ export function UnfinishedCard({
             <Link
               prefetch={false}
               href={againLink(sent, job.intent)}
-              // Sent again: this failure is dealt with. Try shows how the new one goes.
-              onClick={() => {
-                if (handOver(sent, edit)) onSentAgain();
-              }}
+              onClick={() => handOver(sent, job.intent, edit)}
             >
               {edit ? "Edit and run again" : "Try again"}
             </Link>

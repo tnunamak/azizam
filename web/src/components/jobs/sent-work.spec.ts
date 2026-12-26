@@ -20,18 +20,19 @@ test("the same words, settings and photo go back to Try, which sends them", () =
   const sent = readSent("alice", "mj_1");
   expect(sent).toMatchObject({ prompt: "a red fox", fileInputs: ["image"], pictures: true });
   expect(againLink(sent, "video.generate")).toBe("/try/?capability=workflow&workflow=wf-video");
-  expect(handOver(sent, false)).toBe(true);
+  handOver(sent, "video.generate", false);
   const handed = takeHomeHandoff("workflow");
   expect(handed).toMatchObject({ values: video.values, file_inputs: ["image"] });
   expect(handed?.files?.[0]).toBe(photo);
   expect(handed?.hold).toBeUndefined();
+  expect(handed?.retries).toBe("mj_1");
 });
 
 test("a request that cannot work as it was only fills the form in", () => {
   rememberSent("alice", { jobId: "mj_2", tab: "image", model: "picture-fast", prompt: "a red fox" });
   const sent = readSent("alice", "mj_2");
   expect(againLink(sent, "image.generate")).toBe("/try/?capability=image&model=picture-fast");
-  expect(handOver(sent, true)).toBe(false);
+  handOver(sent, "image.generate", true);
   expect(takeHomeHandoff("image")).toMatchObject({ prompt: "a red fox", hold: true });
 });
 
@@ -42,7 +43,7 @@ test("after a reload the photo is gone: the words are filled in and nothing is s
   const { takeHomeHandoff: take } = await import("@/app/_home/handoff");
   const sent = reloaded.readSent("alice", "mj_3");
   expect(reloaded.filesAreGone(sent!)).toBe(true);
-  expect(reloaded.handOver(sent, false)).toBe(false);
+  reloaded.handOver(sent, "video.generate", false);
   expect(take("workflow")).toMatchObject({ values: video.values, hold: true });
 });
 
@@ -52,7 +53,7 @@ test("words a person chose not to keep are not stored, and neither is the photo"
   const sent = readSent("alice", "mj_4");
   expect(sent).toEqual({ jobId: "mj_4", tab: "workflow", model: "wf-video", prompt: "", forgotten: true });
   expect(filesAreGone(sent!)).toBe(false);
-  expect(handOver(sent, false)).toBe(false);
+  handOver(sent, "video.generate", false);
   expect(takeHomeHandoff("workflow")).toBeNull();
 });
 
@@ -66,7 +67,8 @@ test("one person's work is not another's, and only the newest is kept", () => {
 
 test("work this tab did not send opens the same kind of work, empty", () => {
   expect(againLink(null, "video.generate")).toBe("/try/?capability=video");
-  expect(handOver(null, false)).toBe(false);
+  handOver(null, "video.generate", false);
+  expect(takeHomeHandoff("video")).toBeNull();
 });
 
 test("a browser that refuses storage loses the words and nothing else", () => {
@@ -85,7 +87,7 @@ test("on another device the words come from the history, fill the form in and ar
   const sent = sentFromHistory("mj_1", kept({ intent: "audio.generate", request }));
   expect(sent).toEqual({ jobId: "mj_1", tab: "workflow", model: "a-song", prompt: "about the sea", request });
   expect(againLink(sent, "audio.generate")).toBe("/try/?capability=workflow&workflow=a-song");
-  expect(handOver(sent, false)).toBe(false);
+  handOver(sent, "audio.generate", false);
   expect(takeHomeHandoff("workflow")).toMatchObject({ request, hold: true });
 });
 
@@ -105,5 +107,13 @@ test("a workflow with a route of its own is named by the record; a body that was
   const nameless = sentFromHistory("mj_1", kept({ prompt: "keep [removed] me" }));
   expect(nameless?.prompt).toBe("keep me");
   expect(againLink(nameless, "video.generate")).toBe("/try/?capability=video");
-  expect(handOver(nameless, false)).toBe(false);
+  handOver(nameless, "video.generate", false);
+  expect(takeHomeHandoff("video")).toMatchObject({ model: null, prompt: "keep me", request: { prompt: "keep [removed] me" }, hold: true });
+});
+
+test("a kept picture request without a model fills the picture form in", () => {
+  const picture = sentFromHistory("mj_1", kept({ prompt: "a fox" }, { route: "/v1/images/generations" }));
+  expect(againLink(picture, "image.generate")).toBe("/try/?capability=image");
+  handOver(picture, "image.generate", false);
+  expect(takeHomeHandoff("image")).toMatchObject({ model: null, prompt: "a fox", hold: true });
 });

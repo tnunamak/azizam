@@ -95,29 +95,33 @@ export const workNoun = (personId: string | null | undefined, job: { job_id: str
 /** Files this request had that are gone, since a reload drops them. */
 export const filesAreGone = (sent: SentWork) => Boolean(sent.fileInputs?.length) && !filesOf.has(sent.jobId);
 
+/** The kind of work Try opens. A request that names no workflow opens the workflows of what its job makes. */
+const tryKind = (sent: SentWork | null, intent: string) =>
+  sent && (sent.model || sent.tab === "image") ? sent.tab : intentKind(intent);
+
 /** The page that makes it again. A job whose words nobody kept opens the same kind of work, empty. */
 export function againLink(sent: SentWork | null, intent: string): string {
-  if (!sent?.model) return `/try/?${new URLSearchParams({ capability: intentKind(intent) })}`;
-  return `/try/?${new URLSearchParams({ capability: sent.tab, [sent.tab === "workflow" ? "workflow" : "model"]: sent.model })}`;
+  const named = sent?.model ? { [sent.tab === "workflow" ? "workflow" : "model"]: sent.model } : {};
+  return `/try/?${new URLSearchParams({ capability: tryKind(sent, intent), ...named })}`;
 }
 
 /**
  * Hands the same words and files to Try, which sends them. `edit` only fills the form in, for a request that cannot
  * work as it was. Words from the request history only fill it in too: a photo or a link may be missing, and the person
- * looks at it before it is sent. Returns whether Try sends it by itself.
+ * looks at it before it is sent. Try puts the failure away once the gateway has accepted the new request.
  */
-export function handOver(sent: SentWork | null, edit: boolean): boolean {
-  if (!sent?.model || sent.forgotten) return false;
+export function handOver(sent: SentWork | null, intent: string, edit: boolean): void {
+  if (!sent || sent.forgotten) return;
   const hold = edit || Boolean(sent.request) || filesAreGone(sent);
   const files = filesOf.get(sent.jobId);
   storeHomeHandoff({
-    capability: sent.tab,
-    model: sent.tab === "workflow" ? null : sent.model,
+    capability: tryKind(sent, intent),
+    model: sent.tab === "workflow" ? null : sent.model || null,
     prompt: sent.prompt,
     ...(sent.values ? { values: sent.values } : {}),
     ...(sent.request ? { request: sent.request } : {}),
     ...(files ? { files, file_inputs: sent.fileInputs } : {}),
     ...(hold ? { hold: true } : {}),
+    retries: sent.jobId,
   });
-  return !hold;
 }

@@ -150,7 +150,7 @@ test("a failure gives its reason and Try again", async () => {
 });
 
 test("a request that was refused for what it asks goes back to the form", async () => {
-  answer = { status: "failed", error: "This workflow does not make videos that long.", error_category: "client" };
+  answer = { status: "failed", error: "This workflow does not make videos that long.", error_category: "invalid_input" };
   const { onEdit } = await show();
   expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Edit and run again" }));

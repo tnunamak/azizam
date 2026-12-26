@@ -386,4 +386,17 @@ describe("a form filled in from a request that was sent", () => {
     }, mapping);
     expect(values).toEqual({ prompt: "like this" });
   });
+
+  it("leaves an input empty that was not sent or was removed, instead of showing the form's start value", () => {
+    const withStart: WorkflowInput[] = [
+      { name: "prompt", type: "string", required: true, default: "a start" },
+      { name: "avoid", type: "string", default: "rain" },
+      { name: "link", type: "string", default: "https://example.test/start" },
+      { name: "steps", type: "integer", required: true, default: 8 },
+    ];
+    const values = workflowDefaults(withStart);
+    expect(values).toMatchObject({ avoid: "rain", steps: 8 });
+    fillFromRequest(values, withStart, { prompt: "a fox", link: "[url removed]" });
+    expect(values).toEqual({ prompt: "a fox", steps: 8 });
+  });
 });

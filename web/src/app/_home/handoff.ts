@@ -17,6 +17,8 @@ export interface HomeHandoff {
   request?: Record<string, unknown>;
   /** Fill the form in and wait: the person changes something first. */
   hold?: boolean;
+  /** The failed job this sends again. Its failure is put away when the gateway accepts the new request. */
+  retries?: string;
   /** The files the person chose on Home, in the order the composer asked for them. Held in memory only. */
   files?: File[];
   /** Input names parallel to files, in composer slot order. */
@@ -66,6 +68,7 @@ export function takeHomeHandoff(capability: string | null): HomeHandoff | null {
       ...(value.values && typeof value.values === "object" ? { values: value.values } : {}),
       ...(value.request && typeof value.request === "object" ? { request: value.request } : {}),
       ...(value.hold ? { hold: true } : {}),
+      ...(typeof value.retries === "string" ? { retries: value.retries } : {}),
       ...(files.length ? { files, ...(held?.file_inputs ? { file_inputs: held.file_inputs } : {}) } : {}),
     };
   } catch {
