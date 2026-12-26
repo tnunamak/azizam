@@ -203,6 +203,8 @@ export function fillFromRequest(
       sent = undefined; // A part of the request that cannot be read.
     }
     if (raw === undefined && input.required) continue;
+    // Clearing what is empty already would leave the empty holders of its place in the request.
+    if (sent === undefined && readWorkflowInputValue(values, inputs, input, mapping) === undefined) continue;
     setWorkflowInputValue(values, inputs, input, sent, mapping);
   }
 }
