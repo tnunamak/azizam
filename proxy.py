@@ -125,7 +125,7 @@ from gateway import (
     voice_design,
 )
 from gateway import secret_store, runtime_secrets, projection, sqlite_startup
-from gateway import directory_index, idle_connections, loop_watchdog, request_connections, run_slots, video_extend
+from gateway import chat_turns, directory_index, idle_connections, loop_watchdog, request_connections, run_slots, video_extend
 from gateway import held_recordings, request_history, request_history_api, request_history_capture, request_history_slot
 from gateway.http_tls import tls_context
 from gateway import asset_claims, asset_types, declared_job_files, declared_operation_job, domain_rows, policy_protocol, media_delivery, media_job_intents, media_fetch, media_metadata, provenance
@@ -1887,10 +1887,11 @@ _service_swap_locks: dict[str, asyncio.Lock] = {}
 
 # The internal local chat hop is the only inference path that can have several
 # callers arrive at the same engine through one upstream router. Keep one
-# FIFO lock per engine address so a slow request holds its place through the
-# complete response, without coupling engines at different addresses. Records
-# that share an address share the engine, so they share the lock.
-_internal_llm_request_locks: dict[str, asyncio.Lock] = {}
+# first-come-first-served line per engine address so a slow request holds its
+# place through the complete response, without coupling engines at different
+# addresses. Records that share an address share the engine, so they share the
+# line. How many run at once is a number on the service record.
+_internal_llm_request_locks: dict[str, chat_turns.ChatTurns] = {}
 
 
 def _internal_llm_request_key(backend: str, upstream_url: str | None) -> str:
@@ -1912,18 +1913,19 @@ def _internal_llm_request_key(backend: str, upstream_url: str | None) -> str:
     return f"{parts.scheme}://{host.lower()}:{port}"
 
 
-def _internal_llm_request_lock(key: str) -> asyncio.Lock:
+def _internal_llm_request_lock(key: str) -> chat_turns.ChatTurns:
     lock = _internal_llm_request_locks.get(key)
     if lock is None:
-        lock = _internal_llm_request_locks.setdefault(key, asyncio.Lock())
+        lock = _internal_llm_request_locks.setdefault(key, chat_turns.ChatTurns())
     return lock
 
 
 class _InternalLlmRequestLease:
-    """Own a backend's single-flight slot, including a response stream. ``also`` is let go together with the slot."""
+    """Own one turn of ``service`` at an engine, including a response stream. ``also`` is let go together with the turn."""
 
-    def __init__(self, lock: asyncio.Lock, also: Callable[[], None] | None = None) -> None:
+    def __init__(self, lock: chat_turns.ChatTurns, also: Callable[[], None] | None = None, *, service: str = "") -> None:
         self._lock = lock
+        self._service = service
         self._also = also
         self.handed_off = False
         self._released = False
@@ -1932,7 +1934,7 @@ class _InternalLlmRequestLease:
         if self._released:
             return
         self._released = True
-        self._lock.release()
+        self._lock.release(self._service)
         if self._also is not None:
             self._also()
 
@@ -38287,8 +38289,10 @@ async def _forward_internal_litellm_local_upstream(
 
     try:
         request_lock = _internal_llm_request_lock(_internal_llm_request_key(backend, connection.url))
-        await request_lock.acquire()
-        request_lease = _InternalLlmRequestLease(request_lock, cancellation_handle.release if cancellation_handle else None)
+        # `lora` is the operator's adapter choice (a caller's own was dropped): chats with different ones never overlap.
+        await request_lock.acquire(backend, chat_turns.chats_at_once(record), body.get("lora"))
+        request_lease = _InternalLlmRequestLease(
+            request_lock, cancellation_handle.release if cancellation_handle else None, service=backend)
         try:
             client, resp = await send_llm_execution_request(
                 execution_request, cancellation_token=cancellation_token

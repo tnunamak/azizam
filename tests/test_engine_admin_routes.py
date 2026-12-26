@@ -1354,6 +1354,51 @@ def test_declared_switch_and_workflow_offerings_reach_the_page(gateway, fake_ups
     assert refused.status_code == 400, refused.text
 
 
+def _hop_engine(gateway, fakes, service_id="hop", **config):
+    _silent(fakes, f"{service_id}.fk.test")
+    registry = _registry(gateway)
+    registry.setdefault("services", {})[service_id] = service_registry.service_from_backend_config(service_id, {
+        "name": "Hop", "host": f"{service_id}.fk.test", "port": 80, "base_path": "/v1", "protocol": "openai-compatible",
+        "capabilities": ["chat"], "gateway_lifecycle": True, **config}, source="ui")
+    _put_registry(gateway, registry)
+
+
+def test_the_owner_sets_how_many_chats_run_at_once_and_another_save_keeps_it(gateway, fake_upstreams):
+    owner, _, _, admin = owner_and_admin(gateway)
+    _hop_engine(gateway, fake_upstreams)
+
+    def save(client, **values):
+        return _edit(client, "hop", {"definition": "openai-compatible", "disabled": True, "values": values})
+
+    def shown():
+        return owner.get("/admin/api/engines/hop").json()["engine"]["values"]["concurrency_limit"]
+
+    assert shown() == 1 and "concurrency_limit" not in _record(gateway, "hop")["config"]
+    assert save(owner, concurrency_limit=2).status_code == 200
+    assert shown() == 2 and _record(gateway, "hop")["config"]["concurrency_limit"] == 2
+    assert save(owner, reply_timeout_s=37).status_code == 200
+    assert shown() == 2
+    for wrong in (0, 65, 1.5, "two", True):
+        refused = save(owner, concurrency_limit=wrong)
+        assert refused.status_code == 400, refused.text
+        assert refused.json()["error"]["message"] == "Chats at once must be a whole number from 1 to 64."
+    assert save(admin, concurrency_limit=3).status_code == 403
+    assert shown() == 2
+    assert save(owner, concurrency_limit=1).status_code == 200
+    assert shown() == 1 and "concurrency_limit" not in _record(gateway, "hop")["config"]
+
+
+def test_the_number_of_chats_at_once_is_refused_where_the_gateway_would_not_use_it(gateway, fake_upstreams):
+    owner, *_ = owner_and_admin(gateway)
+    fake = _silent(fake_upstreams, "direct.fk.test")
+    body = {"definition": "openai-compatible", "name": "direct", "disabled": True}
+    refused = _create(owner, {**body, "values": {"address": f"{fake.base_url}/v1", "concurrency_limit": 2}})
+    assert refused.status_code == 400 and "does not count the chats" in refused.json()["error"]["message"]
+    assert _create(owner, {**body, "values": {"address": f"{fake.base_url}/v1", "concurrency_limit": 1}}).status_code == 201
+    refused = _edit(owner, "direct", {**body, "values": {"concurrency_limit": 2}})
+    assert refused.status_code == 400 and "does not count the chats" in refused.json()["error"]["message"]
+
+
 # -- readiness: the wizard verifies the route the request path waits on ------------------------------------------------
 
 def _chat_through_gateway(gateway, owner, owner_id, fake_upstreams, model):

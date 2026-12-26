@@ -672,6 +672,16 @@
           "help": "How long Azizam waits for an answer before it gives up. The default, 10 minutes, is the gateway’s own limit."
         },
         {
+          "key": "concurrency_limit",
+          "label": "Chats at once",
+          "type": "number",
+          "advanced": true,
+          "group": "Chats at once",
+          "order": 22,
+          "default": 1,
+          "help": "How many chats Azizam sends to this server at the same moment, from 1 to 64. The next one waits its turn. Do not set it higher than the number of chats the server was started to answer at once. A chat with an adapter never runs beside a chat without it."
+        },
+        {
           "key": "path_prefix",
           "label": "Extra path before every request",
           "type": "text",
@@ -905,6 +915,16 @@
           "default": 600,
           "unit": "seconds",
           "help": "How long Azizam waits for an answer before it gives up. The default, 10 minutes, is the gateway’s own limit."
+        },
+        {
+          "key": "concurrency_limit",
+          "label": "Chats at once",
+          "type": "number",
+          "advanced": true,
+          "group": "Chats at once",
+          "order": 22,
+          "default": 1,
+          "help": "How many chats Azizam sends to this server at the same moment, from 1 to 64. The next one waits its turn. Do not set it higher than the number of chats the server was started to answer at once. A chat with an adapter never runs beside a chat without it."
         },
         {
           "key": "transforms",

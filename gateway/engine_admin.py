@@ -38,7 +38,7 @@ from fastapi import APIRouter, Request, status
 from fastapi.responses import JSONResponse
 
 from gateway import log_scrub, process_template
-from gateway import admin_store, category_enforcement, egress, projection, protocol_description_store, record_carriers, secret_commands, secret_store, service_registry, stt_chunking, transforms, url_binding
+from gateway import admin_store, category_enforcement, chat_turns, egress, projection, protocol_description_store, record_carriers, secret_commands, secret_store, service_registry, stt_chunking, transforms, url_binding
 from gateway.compat import positive_int_env
 from gateway.access_plans import PlanError, plan_from_document
 from gateway.capability_ids import MODEL_KINDS
@@ -72,7 +72,7 @@ from gateway.litellm_substrate import CREDENTIAL_HEADER_RE, SECRET_PLACEHOLDER, 
 _KNOWN_CONFIG_KEYS = frozenset({
     "host", "port", "base_path", "scheme", "protocol", "native_passthrough", "transforms", "models",
     "definition", "definition_version", "address", "path_prefix",
-    "timeout", "headers", "probe_with_inference_connection", "api_key_secret_id", "api_key_env", "api_key_ref", "credential_origin",
+    "timeout", "concurrency_limit", "headers", "probe_with_inference_connection", "api_key_secret_id", "api_key_env", "api_key_ref", "credential_origin",
     "engine_check", "engine_tests", "model_policy_schema_version",
     "name", "enabled", "capabilities", "role", "priority", "managed", "lifecycle",
 })
@@ -244,6 +244,25 @@ def _number(values: Mapping[str, Any], key: str, default: float, *, low: float, 
     return number
 
 
+def _chats_at_once(raw: Any) -> int:
+    if raw in (None, ""):
+        return 1
+    number = int(raw) if isinstance(raw, str) and raw.strip().isascii() and raw.strip().isdigit() else raw
+    if not chat_turns.is_chats_at_once(number):
+        raise DraftError(f"Chats at once must be a whole number from 1 to {chat_turns.MAX_CHATS_AT_ONCE}.", field="concurrency_limit")
+    return number
+
+
+def _refuse_unused_chats_at_once(sent: Mapping[str, Any], before: Mapping[str, Any] | None) -> None:
+    """Only chats on the gateway's own hop take turns, so the number is refused on an engine that is called directly."""
+    if "concurrency_limit" not in sent or ((before or {}).get("request_path") or {}).get("mode") == "gateway_lifecycle":
+        return
+    stored = ((before or {}).get("values") or {}).get("concurrency_limit", 1)
+    if _chats_at_once(sent["concurrency_limit"]) != stored:
+        raise DraftError("Azizam does not count the chats of this engine: they go straight to the server, which takes as "
+                         "many as it can.", field="concurrency_limit")
+
+
 _WHERE_FIELDS = ("where", "network_trusted")
 
 
@@ -367,6 +386,7 @@ def clean_values(definition: Mapping[str, Any], values: Mapping[str, Any], *,
     timeout_value = values.get("reply_timeout_s")
     out["reply_timeout_s"] = (None if timeout_value == ""
                               else _number(values, "reply_timeout_s", _field_default(definition, "reply_timeout_s", 600), low=1, high=3600))
+    out["concurrency_limit"] = _chats_at_once(values.get("concurrency_limit"))
     return out
 
 
@@ -578,6 +598,7 @@ _FIELD_CONFIG_KEYS = {
     "transforms": ("transforms",),
     "headers": ("headers",),
     "reply_timeout_s": ("timeout",),
+    "concurrency_limit": ("concurrency_limit",),
 }
 
 
@@ -736,6 +757,11 @@ def build_raw(
     if "reply_timeout_s" in has and values.get("reply_timeout_s") is not None:
         # The model router waits this long for a reply (litellm_substrate reads ``timeout``).
         raw["timeout"] = int(values["reply_timeout_s"])
+    if "concurrency_limit" in has:
+        if values.get("concurrency_limit", 1) != 1:
+            raw["concurrency_limit"] = values["concurrency_limit"]
+        else:
+            raw.pop("concurrency_limit", None)
     if "headers" in has:
         # Sent with every chat and embedding request (litellm_substrate) and every direct call (proxy).
         headers = copy.deepcopy(values.get("headers") or [])
@@ -866,6 +892,7 @@ def engine_view(catalog: EngineCatalog, stored: Mapping[str, Any], *, db_path: P
     hop_routed = bool(config.get("gateway_lifecycle") or any(row.get("gateway_lifecycle") for row in model_rows(config.get("models"))))
     effective_timeout = config.get("timeout") or (hop_timeout if hop_routed else None)
     values["reply_timeout_s"] = effective_timeout if effective_timeout is not None else ""
+    values["concurrency_limit"] = config.get("concurrency_limit") or 1
     timeout_source = ("saved on this engine" if config.get("timeout") else "default for engines Azizam starts" if hop_routed else "model router default (no saved timeout)")
     # A header is an entry: ``{"id", "name", "configured"}``, or ``{"id", "name", "value", "public": true}`` when a
     # write said it is public. A value is never here for a secret header (decisions D26, D27).
@@ -930,7 +957,7 @@ def engine_view(catalog: EngineCatalog, stored: Mapping[str, Any], *, db_path: P
         protocol_timeouts = connection.get("timeouts") or {}
         effective_timeout = protocol_timeouts.get("total_s", 600)
         timeout_source = "saved protocol connection" if "total_s" in protocol_timeouts else "protocol executor default"
-        for field in ("headers", "reply_timeout_s", "path_prefix", "transforms"):
+        for field in ("headers", "reply_timeout_s", "concurrency_limit", "path_prefix", "transforms"):
             unsupported_fields[field] = "Protocol dispatch uses its connection and installed description. This legacy setting is not used."
     values["dispatch"] = connection.get("dispatch") or ""
     values["protocol_description"] = connection.get("protocol") or ""
@@ -1586,6 +1613,7 @@ class EngineService:
                 raise DraftError("Azizam gives this engine its address from the port. Leave the address out.", field="address")
             values = {**values, "address": resolved.address}
         clean = clean_values(definition, values)
+        _refuse_unused_chats_at_once(values, None)
         _admin_limits(ctx, {**values, **clean}, definition, before=None)
         registry = self.store.get_service_registry()
         base_id = service_registry.normalize_id(re.sub(r"[^a-z0-9 _.-]+", "", name.lower())) or "engine"
@@ -1737,6 +1765,7 @@ class EngineService:
         for field, reason in before["unsupported_fields"].items():
             if field in sent and sent[field] != before["values"].get(field):
                 raise DraftError(reason, field=field)
+        _refuse_unused_chats_at_once(sent, before)
         values = _without_dispatch(definition, {**before["values"], **sent})
         # What the page was shown for a header or a start and stop command is a read of entries, not text to save:
         # headers are changed only when the body names them, and the commands only when their text differs.
