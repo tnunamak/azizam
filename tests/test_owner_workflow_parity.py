@@ -162,8 +162,9 @@ def test_bundled_video_catalog_does_not_change():
     from gateway.video_limits import workflow_video_limits
     records = shipped_registry().records()
     videos = main_video.owner_videos()
-    # Release 181: the two LTX 2.5 workflows of one clip also take their largest size upright, and the list says so.
-    for name in ("video-ltx-2.5-t2v", "video-ltx-2.5-i2v"):
+    # Release 181: the two LTX 2.5 workflows of one clip also take their largest size upright, and the list says so. The
+    # workflows between two pictures followed.
+    for name in ("video-ltx-2.5-t2v", "video-ltx-2.5-i2v", "video-ltx-2.5-keyframes", "video-minimax-h3-keyframes"):
         videos["workflows"][name]["may_turn"] = True
     old = video_limits(videos)
     old |= {record.id: old[name] for record in records if (name := compatibility_name(record.contract)) in old}
