@@ -1288,6 +1288,7 @@ class TestProxyComfyEditRequestMask(unittest.IsolatedAsyncioTestCase):
         # before any downstream operation, and stop at the model lookup.
         request = _MultipartRequest([
             ("prompt", "edit this image"),
+            ("image", _MultipartUpload("source.png", _png_bytes((255, 0, 0, 255)))),
             ("model", "no-such-edit-model"),
             ("n", None),
             ("response_format", None),
