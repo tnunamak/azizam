@@ -111,6 +111,7 @@ class _Answer:
 
     async def aiter_bytes(self):
         yield b"first "
+        yield b"second "  # the gateway reads one piece ahead
         await self.engine.done(self.name).wait()
         yield self.name.encode()
 
@@ -145,7 +146,7 @@ def test_with_two_a_short_chat_answers_while_a_long_stream_runs_and_a_third_wait
         assert engine.reached == ["long", "short", "third"]
         for name in ("third", "fourth", "long"):
             engine.done(name).set()
-        assert await asyncio.gather(third, fourth, long) == [b"third", b"fourth", b"first long"]
+        assert await asyncio.gather(third, fourth, long) == [b"third", b"fourth", b"first second long"]
         assert engine.reached == ["long", "short", "third", "fourth"] and engine.most == 2 and engine.idle()
 
     _run(test())

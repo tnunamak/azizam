@@ -16,7 +16,7 @@ async def _settle() -> None:
 
 
 class _Line:
-    """Chats at one engine. ``order`` is who got a turn, in order."""
+    """Chats at one engine. ``order`` is who got a turn; two that got it in one step can start in either order."""
 
     def __init__(self) -> None:
         self.turns, self.order, self.running, self.chats = ChatTurns(), [], [], []
@@ -82,9 +82,9 @@ def test_every_short_sequence_keeps_the_rules() -> None:
             if set(line.running) - set(before):
                 assert len(line.running) <= (1 if "one" in services else allowed), steps
             assert len({line.chats[n][3] for n in line.running}) <= 1, steps
-            assert line.order == sorted(line.order), steps
             if line.waiting():
                 assert line.running, f"{steps}: a chat waits at an engine that does nothing"
+                assert max(line.order) < line.waiting()[0], f"{steps}: a later chat went first"
                 first = line.chats[line.waiting()[0]]
                 assert (len(line.running) >= min(limit, limits.get(first[2], 1))
                         or first[3] != line.chats[line.running[0]][3]), f"{steps}: a chat waits beside a free place"
@@ -128,7 +128,7 @@ def test_a_raised_number_counts_from_the_next_chat_on() -> None:
         assert line.running == [0]
         line.arrive("two", 3)
         await _settle()
-        assert line.running == [0, 1, 2], "the chat that already waited goes first"
+        assert sorted(line.running) == [0, 1, 2]
         for _ in range(3):
             line.finish_oldest()
             await _settle()
