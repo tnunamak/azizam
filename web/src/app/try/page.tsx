@@ -1609,7 +1609,7 @@ export default function TryPage() {
       homeHandoff.current = null;
       return;
     }
-    if (taken.retries) retried.current = { jobId: taken.retries, tab: requestedTab };
+    if (taken.failedJob) retried.current = { jobId: taken.failedJob, tab: requestedTab };
     const files = taken.files ?? [];
     if (taken.prompt && requestedTab !== "workflow") {
       const words = taken.prompt;

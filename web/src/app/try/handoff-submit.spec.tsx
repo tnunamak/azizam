@@ -229,7 +229,7 @@ const showSignedIn = () => render(<ViewerContext.Provider value={signedIn}><TryP
 const sendAgain = () => {
   mocks.params = new URLSearchParams("capability=workflow&workflow=wf-other");
   storeHomeHandoff({
-    capability: "workflow", model: null, prompt: "a red fox", values: { prompt: "a red fox" }, retries: "mj_failed",
+    capability: "workflow", model: null, prompt: "a red fox", values: { prompt: "a red fox" }, failedJob: "mj_failed",
   });
 };
 
