@@ -86,7 +86,7 @@ GATEWAY_CODES = frozenset({
     "video_cancel_failed", "video_canceled", "video_failed", "video_extend_not_configured", "video_extend_not_supported", "video_fps_unsupported",
     "video_generation_failed", "video_not_found", "video_not_ready", "video_remix_not_configured", "video_too_short", "video_total_length_exceeded",
     "vision_unsupported", "voice_not_available", "workflow_disabled",
-    "engine_transitioning", "mode_not_found", "mode_running", "transition_unsupported", "unknown_engine", "unknown_operation", "unknown_media_job_field",
+    "engine_disabled", "engine_transitioning", "mode_not_found", "mode_running", "transition_unsupported", "unknown_engine", "unknown_operation", "unknown_media_job_field",
     # A declared media job's file inputs, refused at submit (gateway/declared_job_files.py).
     "asset_not_found", "file_asset_not_found", "file_disclosure_refused", "file_type_not_accepted", "files_not_accepted", "files_too_large",
     "invalid_files", "missing_file_input", "unknown_file_input",
