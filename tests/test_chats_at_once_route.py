@@ -19,6 +19,7 @@ from tests.test_litellm_internal_lifecycle_route import _local_chat_request
 
 URL = "http://engine.test:8080/v1/chat/completions"
 GUARD_S = 10
+FIRST, SECOND = b"data: first\n\n", b"data: second\n\n"
 
 
 async def _settle() -> None:
@@ -110,8 +111,8 @@ class _Answer:
         return self.name.encode()
 
     async def aiter_bytes(self):
-        yield b"first "
-        yield b"second "  # the gateway reads one piece ahead
+        yield FIRST  # whole events, as an engine sends them: the gateway holds back an event that has not ended
+        yield SECOND  # the gateway reads one piece ahead
         await self.engine.done(self.name).wait()
         yield self.name.encode()
 
@@ -146,7 +147,7 @@ def test_with_two_a_short_chat_answers_while_a_long_stream_runs_and_a_third_wait
         assert engine.reached == ["long", "short", "third"]
         for name in ("third", "fourth", "long"):
             engine.done(name).set()
-        assert await asyncio.gather(third, fourth, long) == [b"third", b"fourth", b"first second long"]
+        assert await asyncio.gather(third, fourth, long) == [b"third", b"fourth", FIRST + SECOND + b"long"]
         assert engine.reached == ["long", "short", "third", "fourth"] and engine.most == 2 and engine.idle()
 
     _run(test())
@@ -238,7 +239,7 @@ def test_each_early_end_gives_exactly_one_place_back(engine, ending):
         else:
             response = await engine.open("ends")
             if ending == "stream dropped halfway":
-                assert await anext(response.body_iterator) == b"first "
+                assert await anext(response.body_iterator) == FIRST
             del response
             gc.collect()
         await _settle()
