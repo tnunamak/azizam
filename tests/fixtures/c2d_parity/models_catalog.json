@@ -203,6 +203,12 @@
         "video.generate",
         "comfyui",
         null,
+        "video.generate.ltx-2.5-keyframes-sound"
+      ],
+      [
+        "video.generate",
+        "comfyui",
+        null,
         "video.generate.ltx-2.5-long"
       ],
       [
@@ -228,6 +234,12 @@
         "comfyui",
         null,
         "video.generate.minimax-h3-keyframes-mid"
+      ],
+      [
+        "video.generate",
+        "comfyui",
+        null,
+        "video.generate.minimax-h3-keyframes-sound"
       ],
       [
         "video.generate",
@@ -975,6 +987,12 @@
         "video.generate",
         "comfyui",
         null,
+        "video.generate.ltx-2.5-keyframes-sound"
+      ],
+      [
+        "video.generate",
+        "comfyui",
+        null,
         "video.generate.ltx-2.5-long"
       ],
       [
@@ -1000,6 +1018,12 @@
         "comfyui",
         null,
         "video.generate.minimax-h3-keyframes-mid"
+      ],
+      [
+        "video.generate",
+        "comfyui",
+        null,
+        "video.generate.minimax-h3-keyframes-sound"
       ],
       [
         "video.generate",
@@ -1217,6 +1241,12 @@
         "video.generate",
         "comfyui",
         null,
+        "video.generate.ltx-2.5-keyframes-sound"
+      ],
+      [
+        "video.generate",
+        "comfyui",
+        null,
         "video.generate.ltx-2.5-long"
       ],
       [
@@ -1242,6 +1272,12 @@
         "comfyui",
         null,
         "video.generate.minimax-h3-keyframes-mid"
+      ],
+      [
+        "video.generate",
+        "comfyui",
+        null,
+        "video.generate.minimax-h3-keyframes-sound"
       ],
       [
         "video.generate",
@@ -1578,6 +1614,12 @@
         "video.generate",
         "comfyui",
         null,
+        "video.generate.ltx-2.5-keyframes-sound"
+      ],
+      [
+        "video.generate",
+        "comfyui",
+        null,
         "video.generate.ltx-2.5-long"
       ],
       [
@@ -1603,6 +1645,12 @@
         "comfyui",
         null,
         "video.generate.minimax-h3-keyframes-mid"
+      ],
+      [
+        "video.generate",
+        "comfyui",
+        null,
+        "video.generate.minimax-h3-keyframes-sound"
       ],
       [
         "video.generate",
@@ -1664,6 +1712,12 @@
         "video.generate",
         "comfyui",
         null,
+        "video.generate.ltx-2.5-keyframes-sound"
+      ],
+      [
+        "video.generate",
+        "comfyui",
+        null,
         "video.generate.ltx-2.5-long"
       ],
       [
@@ -1689,6 +1743,12 @@
         "comfyui",
         null,
         "video.generate.minimax-h3-keyframes-mid"
+      ],
+      [
+        "video.generate",
+        "comfyui",
+        null,
+        "video.generate.minimax-h3-keyframes-sound"
       ],
       [
         "video.generate",
@@ -1752,6 +1812,12 @@
         "video.generate",
         "comfyui",
         null,
+        "video.generate.ltx-2.5-keyframes-sound"
+      ],
+      [
+        "video.generate",
+        "comfyui",
+        null,
         "video.generate.ltx-2.5-long"
       ],
       [
@@ -1777,6 +1843,12 @@
         "comfyui",
         null,
         "video.generate.minimax-h3-keyframes-mid"
+      ],
+      [
+        "video.generate",
+        "comfyui",
+        null,
+        "video.generate.minimax-h3-keyframes-sound"
       ],
       [
         "video.generate",
@@ -1838,6 +1910,12 @@
         "video.generate",
         "comfyui",
         null,
+        "video.generate.ltx-2.5-keyframes-sound"
+      ],
+      [
+        "video.generate",
+        "comfyui",
+        null,
         "video.generate.ltx-2.5-long"
       ],
       [
@@ -1863,6 +1941,12 @@
         "comfyui",
         null,
         "video.generate.minimax-h3-keyframes-mid"
+      ],
+      [
+        "video.generate",
+        "comfyui",
+        null,
+        "video.generate.minimax-h3-keyframes-sound"
       ],
       [
         "video.generate",
@@ -2222,8 +2306,8 @@
   ],
   "catalog_counts": {
     "aliases": 3,
-    "capabilities": 40,
-    "models": 30
+    "capabilities": 42,
+    "models": 32
   },
   "catalog_models": [
     {
@@ -4527,6 +4611,109 @@
       "sha256": "b8be4ac01be2949a815a38562fc31a2552c43516a5fb97715d80401872015a32"
     },
     {
+      "bytes": 2427,
+      "full": {
+        "alias": false,
+        "availability": {
+          "available": false,
+          "configured": true,
+          "enabled": true,
+          "evidence": {
+            "kind": "unknown"
+          },
+          "idle_startable": false,
+          "measured": false,
+          "reason": "Not measured yet",
+          "status": "unknown",
+          "up": null
+        },
+        "capabilities": [
+          {
+            "available": true,
+            "capability": "video",
+            "icon_key": "video",
+            "input_modalities": [
+              "text",
+              "image",
+              "audio"
+            ],
+            "intent": "video.generate",
+            "label": "Video",
+            "output_modalities": [
+              "video"
+            ],
+            "streaming": false
+          }
+        ],
+        "capability": "video",
+        "capability_title": "Video",
+        "cost": {
+          "kind": "unknown",
+          "price": null
+        },
+        "description": "Animate a picture to a given sound.",
+        "display_name": "LTX 2.5 Distilled Keyframes with a Given Sound",
+        "engine_label": null,
+        "examples": [
+          {
+            "body": {
+              "model": "video.generate.ltx-2.5-keyframes-sound",
+              "prompt": "A kite above a beach"
+            },
+            "kind": "video"
+          }
+        ],
+        "icon_key": "video",
+        "id": "video.generate.ltx-2.5-keyframes-sound",
+        "io": {
+          "input": [
+            "audio",
+            "image",
+            "text"
+          ],
+          "output": [
+            "video"
+          ]
+        },
+        "locality": "unknown",
+        "name": "LTX 2.5 Distilled Keyframes with a Given Sound",
+        "object": "model_catalog.model",
+        "operations": [],
+        "provider": "comfyui",
+        "recent_receipts": [],
+        "recommended": false,
+        "recommended_model": "LTX 2.5 Distilled Keyframes with a Given Sound",
+        "resolves_to": {},
+        "same_model_as": [],
+        "secondary_profile": false,
+        "summary": {},
+        "timing": {
+          "source": null,
+          "typical_seconds": null
+        },
+        "title": "LTX 2.5 Distilled Keyframes with a Given Sound",
+        "use": {
+          "curl": "curl $AZIZAM_BASE/v1/videos -H \"Authorization: Bearer $AZIZAM_API_KEY\" -H \"Content-Type: application/json\" -d '{\"model\":\"video.generate.ltx-2.5-keyframes-sound\",\"prompt\":\"A kite above a beach\"}'",
+          "javascript": {
+            "model": "video.generate.ltx-2.5-keyframes-sound",
+            "path": "/v1/videos"
+          },
+          "model": "video.generate.ltx-2.5-keyframes-sound",
+          "path": "/v1/videos",
+          "python": {
+            "model": "video.generate.ltx-2.5-keyframes-sound",
+            "path": "/v1/videos"
+          }
+        },
+        "use_names": [
+          "video.generate.ltx-2.5-keyframes-sound"
+        ],
+        "workflow": "video.generate.ltx-2.5-keyframes-sound"
+      },
+      "id": "video.generate.ltx-2.5-keyframes-sound",
+      "sha256": "572fa1241ed79ce0670f59cce75c45dc18eb54c4b0c16c9cf9073cdad813d0bd"
+    },
+    {
       "bytes": 2143,
       "full": {
         "alias": false,
@@ -5028,6 +5215,109 @@
       "sha256": "df6def9255878348b71bfed8251a6780e3b82bc2ec6c79fe175c27f6d118c7c6"
     },
     {
+      "bytes": 2430,
+      "full": {
+        "alias": false,
+        "availability": {
+          "available": false,
+          "configured": true,
+          "enabled": true,
+          "evidence": {
+            "kind": "unknown"
+          },
+          "idle_startable": false,
+          "measured": false,
+          "reason": "Not measured yet",
+          "status": "unknown",
+          "up": null
+        },
+        "capabilities": [
+          {
+            "available": true,
+            "capability": "video",
+            "icon_key": "video",
+            "input_modalities": [
+              "text",
+              "image",
+              "audio"
+            ],
+            "intent": "video.generate",
+            "label": "Video",
+            "output_modalities": [
+              "video"
+            ],
+            "streaming": false
+          }
+        ],
+        "capability": "video",
+        "capability_title": "Video",
+        "cost": {
+          "kind": "unknown",
+          "price": null
+        },
+        "description": "Animate a picture to a given stereo sound.",
+        "display_name": "MiniMax H3 Keyframes with a Given Sound",
+        "engine_label": null,
+        "examples": [
+          {
+            "body": {
+              "model": "video.generate.minimax-h3-keyframes-sound",
+              "prompt": "A kite above a beach"
+            },
+            "kind": "video"
+          }
+        ],
+        "icon_key": "video",
+        "id": "video.generate.minimax-h3-keyframes-sound",
+        "io": {
+          "input": [
+            "audio",
+            "image",
+            "text"
+          ],
+          "output": [
+            "video"
+          ]
+        },
+        "locality": "unknown",
+        "name": "MiniMax H3 Keyframes with a Given Sound",
+        "object": "model_catalog.model",
+        "operations": [],
+        "provider": "comfyui",
+        "recent_receipts": [],
+        "recommended": false,
+        "recommended_model": "MiniMax H3 Keyframes with a Given Sound",
+        "resolves_to": {},
+        "same_model_as": [],
+        "secondary_profile": false,
+        "summary": {},
+        "timing": {
+          "source": null,
+          "typical_seconds": null
+        },
+        "title": "MiniMax H3 Keyframes with a Given Sound",
+        "use": {
+          "curl": "curl $AZIZAM_BASE/v1/videos -H \"Authorization: Bearer $AZIZAM_API_KEY\" -H \"Content-Type: application/json\" -d '{\"model\":\"video.generate.minimax-h3-keyframes-sound\",\"prompt\":\"A kite above a beach\"}'",
+          "javascript": {
+            "model": "video.generate.minimax-h3-keyframes-sound",
+            "path": "/v1/videos"
+          },
+          "model": "video.generate.minimax-h3-keyframes-sound",
+          "path": "/v1/videos",
+          "python": {
+            "model": "video.generate.minimax-h3-keyframes-sound",
+            "path": "/v1/videos"
+          }
+        },
+        "use_names": [
+          "video.generate.minimax-h3-keyframes-sound"
+        ],
+        "workflow": "video.generate.minimax-h3-keyframes-sound"
+      },
+      "id": "video.generate.minimax-h3-keyframes-sound",
+      "sha256": "8800980efb9cefb06b5a5635764fa807b88bfb0259fb985a2afca86dae850cba"
+    },
+    {
       "bytes": 2163,
       "full": {
         "alias": false,
@@ -5244,6 +5534,12 @@
           "prompt": "Gentle piano loop"
         },
         "kind": "audio"
+      }
+    ],
+    "audio.separate": [
+      {
+        "body": null,
+        "kind": "audio.separate"
       }
     ],
     "audio.speech": [
@@ -5632,6 +5928,12 @@
         "kind": "video"
       }
     ],
+    "video.compose": [
+      {
+        "body": null,
+        "kind": "video.compose"
+      }
+    ],
     "video.edit": [
       {
         "body": null,
@@ -5887,6 +6189,12 @@
       "video.generate",
       "comfyui",
       null,
+      "video.generate.ltx-2.5-keyframes-sound"
+    ],
+    [
+      "video.generate",
+      "comfyui",
+      null,
       "video.generate.ltx-2.5-long"
     ],
     [
@@ -5912,6 +6220,12 @@
       "comfyui",
       null,
       "video.generate.minimax-h3-keyframes-mid"
+    ],
+    [
+      "video.generate",
+      "comfyui",
+      null,
+      "video.generate.minimax-h3-keyframes-sound"
     ],
     [
       "video.generate",
@@ -6066,6 +6380,7 @@
   "intents": [
     "audio",
     "audio.generate",
+    "audio.separate",
     "audio.speech",
     "audio.transcribe",
     "audio.transcriptions",
@@ -6123,6 +6438,7 @@
     "tts",
     "typesafe-systemone",
     "video",
+    "video.compose",
     "video.edit",
     "video.extend",
     "video.generate",
@@ -6184,6 +6500,7 @@
   "path_by_intent": {
     "audio": null,
     "audio.generate": "/v1/audio/generate",
+    "audio.separate": null,
     "audio.speech": null,
     "audio.transcribe": null,
     "audio.transcriptions": null,
@@ -6241,6 +6558,7 @@
     "tts": null,
     "typesafe-systemone": null,
     "video": null,
+    "video.compose": null,
     "video.edit": null,
     "video.extend": null,
     "video.generate": "/v1/videos",

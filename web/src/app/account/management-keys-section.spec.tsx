@@ -73,6 +73,11 @@ beforeEach(() => {
         const reply = mintReplies.shift() ?? { status: 500, body: {} };
         return json(reply.status, reply.body);
       }
+      if (path.startsWith("/me/api/management-keys/") && method === "PATCH") {
+        const target = keys.find((key) => key.id === decodeURIComponent(path.split("/").pop() ?? ""))!;
+        Object.assign(target, { expires_at: null });
+        return json(200, { credential: target });
+      }
       if (path.startsWith("/me/api/management-keys/") && method === "DELETE") {
         const id = decodeURIComponent(path.split("/").pop() ?? "");
         const target = keys.find((key) => key.id === id);
@@ -191,6 +196,35 @@ describe("Management keys on your settings", () => {
     expect(screen.getByRole("dialog", { name: "Your new key" })).toHaveTextContent("Read only");
   });
 
+  it("makes a key that lasts until it is revoked, only when the person picks that", async () => {
+    const user = userEvent.setup();
+    mintReplies = [mintedReply({ expires_at: null })];
+    renderSection();
+    const form = await makeKey(user, "Agent");
+    await user.click(within(form).getByRole("combobox", { name: "Lasts for" }));
+    await user.click(await screen.findByRole("option", { name: "Until you revoke it" }));
+    expect(form).toHaveTextContent("It never expires. Anyone who gets hold of it can use it until you revoke it here.");
+    await user.click(within(form).getByRole("button", { name: "Make key" }));
+    await screen.findByRole("dialog", { name: "Your new key" });
+    expect(mintCalls()[0].body).toEqual({ name: "Agent", access: "manage", expires_in_days: "never" });
+  });
+
+  it("changes how long a key lasts without a new key", async () => {
+    const user = userEvent.setup();
+    renderSection();
+    await user.click(await screen.findByRole("button", { name: "Change expiry of Build agent" }));
+    const form = await screen.findByRole("dialog", { name: "Change expiry of “Build agent”" });
+    await user.click(within(form).getByRole("combobox", { name: "Lasts for" }));
+    await user.click(await screen.findByRole("option", { name: "Until you revoke it" }));
+    await user.click(within(form).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(sent.filter((call) => call.method === "PATCH")).toEqual([
+      { path: "/me/api/management-keys/mk-1", method: "PATCH", body: { expires_in_days: "never" } },
+    ]);
+    const row = (await screen.findByText("Build agent")).closest("[data-slot=setting-row]") as HTMLElement;
+    await waitFor(() => expect(row).toHaveTextContent("Never expires"));
+  });
+
   it("says what a key for new apps can and can’t do before the owner makes one", async () => {
     const user = userEvent.setup();
     mintReplies = [mintedReply({ access: "apps" })];
@@ -263,7 +297,7 @@ describe("Management keys on your settings", () => {
     renderSection();
     const form = await makeKey(user, "Nightly job");
     await user.click(within(form).getByRole("button", { name: "Make key" }));
-    expect(await within(form).findByRole("alert")).toHaveTextContent("Confirm it’s you to make or end a key.");
+    expect(await within(form).findByRole("alert")).toHaveTextContent("Confirm it’s you to make, change or end a key.");
     expect(mintCalls()).toHaveLength(1);
     expect(within(form).getByRole("textbox", { name: "Key name" })).toHaveValue("Nightly job");
   });

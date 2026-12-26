@@ -131,7 +131,8 @@ class WorkflowIdForVideoKeyTests(unittest.TestCase):
     def test_the_release_names_are_the_ones_the_table_of_cc607f3d5_held(self) -> None:
         from gateway.video_limits import _release_names, workflow_id_for_video_key
         names = ("ltx-2.5-t2v", "ltx-2.5-i2v", "ltx-2.5-keyframes", "ltx-2.5-keyframes-mid", "ltx-2.5-long", "minimax-h3-t2v",
-                 "minimax-h3-i2v", "minimax-h3-keyframes", "minimax-h3-keyframes-mid", "minimax-h3-long")
+                 "minimax-h3-i2v", "minimax-h3-keyframes", "minimax-h3-keyframes-mid", "minimax-h3-long",
+                 "ltx-2.5-keyframes-sound", "minimax-h3-keyframes-sound")
         table = {f"video-{name}": f"video.generate.{name}" for name in names}
         self.assertEqual(_release_names(), table)
         for key, workflow_id in table.items():

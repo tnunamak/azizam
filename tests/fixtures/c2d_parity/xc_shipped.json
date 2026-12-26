@@ -819,6 +819,146 @@
       "equal": true
     }
   },
+  "manifests/workflows/video-ltx-2.5-keyframes-sound.yml": {
+    "extension": {
+      "binding": {
+        "applied_inputs": [
+          "last_frame",
+          "last_frame_strength",
+          "sound",
+          "img_compression"
+        ],
+        "backend": "comfyui",
+        "backend_metadata": {
+          "workflow": "workflows/videos/video-ltx-2.5-keyframes-sound.json"
+        },
+        "identity": {
+          "id": "video.generate.ltx-2.5-keyframes-sound",
+          "manifest_hash": "2159eab51e51e0ff65fe5127732234438e43d4db407467c589604097b797b99b",
+          "source": null,
+          "trusted": false,
+          "version": "0.1.0"
+        },
+        "ignored_inputs": {},
+        "request": {
+          "100": {
+            "inputs": {
+              "value": 1
+            }
+          },
+          "101": {
+            "inputs": {
+              "image": "asset:sample"
+            }
+          },
+          "103": {
+            "inputs": {
+              "img_compression": 18
+            }
+          },
+          "107": {
+            "inputs": {
+              "img_compression": 18
+            }
+          },
+          "110": {
+            "inputs": {
+              "audio": "asset:sample"
+            }
+          },
+          "20": {
+            "inputs": {
+              "value": "original"
+            }
+          },
+          "21": {
+            "inputs": {
+              "value": "original"
+            }
+          },
+          "22": {
+            "inputs": {
+              "value": "original"
+            }
+          },
+          "24": {
+            "inputs": {
+              "value": "original"
+            }
+          },
+          "30": {
+            "inputs": {
+              "noise_seed": "original"
+            }
+          },
+          "31": {
+            "inputs": {
+              "noise_seed": "original"
+            }
+          },
+          "5": {
+            "inputs": {
+              "text": "original"
+            }
+          },
+          "6": {
+            "inputs": {
+              "text": "original"
+            }
+          },
+          "70": {
+            "inputs": {
+              "image": "original"
+            }
+          },
+          "72": {
+            "inputs": {
+              "img_compression": 18
+            }
+          },
+          "75": {
+            "inputs": {
+              "img_compression": 18
+            }
+          },
+          "79": {
+            "inputs": {
+              "value": "original"
+            }
+          }
+        }
+      },
+      "namespace": "com.azizam.workflow",
+      "unknown_top_level": {},
+      "validation": {
+        "accepted": {
+          "img_compression": 18,
+          "last_frame": "asset:sample",
+          "last_frame_strength": 1,
+          "sound": "asset:sample"
+        },
+        "gateway_controls": {},
+        "ignored": {},
+        "namespace": "com.azizam.workflow",
+        "rejected": {
+          "frame_rate": "frame_rate is managed by the standard workflow configuration request field; do not pass it as a workflow extension",
+          "frames": "frames must be >= 9",
+          "height": "height is managed by the standard size request field; do not pass it as a workflow extension",
+          "image": "image is managed by the standard input_reference request field; do not pass it as a workflow extension",
+          "image_strength": "image_strength is managed by the standard image_strength request field; do not pass it as a workflow extension",
+          "negative_prompt": "negative_prompt is managed by the standard negative_prompt request field; do not pass it as a workflow extension",
+          "prompt": "prompt is managed by the standard prompt request field; do not pass it as a workflow extension",
+          "seed": "seed is managed by the standard seed request field; do not pass it as a workflow extension",
+          "undeclared_probe": "unknown input",
+          "width": "width is managed by the standard size request field; do not pass it as a workflow extension"
+        }
+      }
+    },
+    "source": null,
+    "validation": {
+      "equal": true
+    }
+  },
   "manifests/workflows/video-ltx-2.5-keyframes.yml": {
     "extension": {
       "binding": {
@@ -833,7 +973,7 @@
         },
         "identity": {
           "id": "video.generate.ltx-2.5-keyframes",
-          "manifest_hash": "0dfa22008b7b258e064f28fb4d6087acfe87014e9b1556351b9f97e4da9dd3cf",
+          "manifest_hash": "d445bd1624dd279ba7e8855a21ac07e221e3cc3532b769b3a1a1cbbb406b3119",
           "source": null,
           "trusted": false,
           "version": "0.1.0"
@@ -1302,6 +1442,107 @@
       "equal": true
     }
   },
+  "manifests/workflows/video-minimax-h3-keyframes-sound.yml": {
+    "extension": {
+      "binding": {
+        "applied_inputs": [
+          "steps",
+          "last_frame",
+          "sound"
+        ],
+        "backend": "comfyui",
+        "backend_metadata": {
+          "workflow": "workflows/videos/video-minimax-h3-keyframes-sound.json"
+        },
+        "identity": {
+          "id": "video.generate.minimax-h3-keyframes-sound",
+          "manifest_hash": "5bac9a689ead27d52918cee619ddab7b43cd30e7b7a0b25e32e04f22063f5b06",
+          "source": null,
+          "trusted": false,
+          "version": "0.1.0"
+        },
+        "ignored_inputs": {},
+        "request": {
+          "10": {
+            "inputs": {
+              "noise_seed": "original"
+            }
+          },
+          "110": {
+            "inputs": {
+              "audio": "asset:sample"
+            }
+          },
+          "12": {
+            "inputs": {
+              "steps": 8
+            }
+          },
+          "17": {
+            "inputs": {
+              "fps": "original"
+            }
+          },
+          "20": {
+            "inputs": {
+              "image": "original"
+            }
+          },
+          "22": {
+            "inputs": {
+              "image": "asset:sample"
+            }
+          },
+          "6": {
+            "inputs": {
+              "value": "original"
+            }
+          },
+          "7": {
+            "inputs": {
+              "value": "original"
+            }
+          },
+          "8": {
+            "inputs": {
+              "value": "original"
+            }
+          },
+          "9": {
+            "inputs": {
+              "prompt": "original"
+            }
+          }
+        }
+      },
+      "namespace": "com.azizam.workflow",
+      "unknown_top_level": {},
+      "validation": {
+        "accepted": {
+          "last_frame": "asset:sample",
+          "sound": "asset:sample",
+          "steps": 8
+        },
+        "gateway_controls": {},
+        "ignored": {},
+        "namespace": "com.azizam.workflow",
+        "rejected": {
+          "frame_rate": "frame_rate is managed by the standard workflow configuration request field; do not pass it as a workflow extension",
+          "frames": "frames must be >= 22",
+          "height": "height is managed by the standard size request field; do not pass it as a workflow extension",
+          "image": "image is managed by the standard input_reference request field; do not pass it as a workflow extension",
+          "prompt": "prompt is managed by the standard prompt request field; do not pass it as a workflow extension",
+          "seed": "seed is managed by the standard seed request field; do not pass it as a workflow extension",
+          "undeclared_probe": "unknown input",
+          "width": "width is managed by the standard size request field; do not pass it as a workflow extension"
+        }
+      }
+    },
+    "source": null,
+    "validation": {
+      "equal": true
+    }
+  },
   "manifests/workflows/video-minimax-h3-keyframes.yml": {
     "extension": {
       "binding": {
@@ -1315,7 +1556,7 @@
         },
         "identity": {
           "id": "video.generate.minimax-h3-keyframes",
-          "manifest_hash": "d4ca78bcbb775adf0376ae455d496d054a3ea24d6e930faf0d84c5198baff906",
+          "manifest_hash": "b3c9a9d2639afe89dcddc74dd8107e053c1f52e35fb1e61c41002d06ee2a78a2",
           "source": null,
           "trusted": false,
           "version": "0.1.0"

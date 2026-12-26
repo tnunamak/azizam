@@ -92,7 +92,7 @@ import { JobCard } from "@/components/jobs/job-card";
 import { intentKind, jobView, madeNoun } from "@/components/jobs/job-view";
 import { jobRequest, type LongJob } from "@/components/jobs/job-notices";
 import { MUCH_LONGER, sentenceForPeople } from "@/lib/failure-words";
-import { JobFailedError, noAnswerYet, runFailure, StillMakingError } from "./run-failure";
+import { JobFailedError, acceptedJobAnswer, runFailure, StillMakingError } from "./run-failure";
 import { putRetriedAway } from "@/components/jobs/dismissed-failures";
 import { rememberSent } from "@/components/jobs/sent-work";
 import { personJobId } from "@/components/jobs/use-watched-job";
@@ -2465,7 +2465,7 @@ export default function TryPage() {
       if (superseded()) return;
       const told =
         error instanceof StillMakingError
-          ? { heading: "Your picture is still being made", message: MUCH_LONGER, library: true, lost: true }
+          ? { heading: "Your picture was accepted", message: error.reason ? `${error.reason} Look for the result in your Library.` : MUCH_LONGER, library: true, lost: true }
           : error instanceof LostRequestError || isNetworkFailure(error)
             ? { ...lostCopy(tab), lost: true }
             : { ...runFailure(tab, error), ...(error instanceof JobFailedError ? { jobId: error.jobId } : {}) };
@@ -2533,7 +2533,7 @@ export default function TryPage() {
             `/gateway/v1/media/jobs/${encodeURIComponent(id)}`,
             secret,
             { method: "GET" },
-          ).catch(noAnswerYet);
+          );
           const job = workflowJob(response.payload);
           if (!job) throw new Error("The gateway did not return a job status.");
           return {
@@ -2547,7 +2547,7 @@ export default function TryPage() {
             `/gateway/v1/media/jobs/${encodeURIComponent(id)}/content`,
             secret,
             { method: "GET" },
-          ).catch(noAnswerYet),
+          ),
         wait: (ms) =>
           new Promise<void>((resolve) => {
             const finish = () => {
@@ -2559,13 +2559,14 @@ export default function TryPage() {
             wake.fn = finish;
           }),
         isNetworkFailure,
+        temporaryAnswer: acceptedJobAnswer,
         now: () => Date.now(),
         // A picture stops when the page unmounts or the session ends (the Try key ends with it).
         stopped: () => !mounted.current || sessionIsClosed(),
       });
       if (outcome.kind === "stopped") return null;
       if (outcome.kind === "failed") throw await pictureFailure(outcome.jobId, outcome.message);
-      if (outcome.kind === "slow") throw new StillMakingError();
+      if (outcome.kind === "slow") throw new StillMakingError(outcome.reason);
       if (outcome.kind === "lost") {
         const assetId = await recentCreation(
           (request.body as { prompt?: unknown }).prompt,

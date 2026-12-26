@@ -236,6 +236,7 @@ export function useCapabilityViews(
         available: row.available,
         evidence: row.availability?.evidence ?? null,
         message: row.availability?.message ?? null,
+        resumesAt: row.availability?.resumes_at ?? null,
       },
       { now, engines, requests },
     );

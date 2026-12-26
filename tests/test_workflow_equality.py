@@ -25,7 +25,7 @@ from gateway import workflow_equality as eq
 
 ROOT = Path(__file__).resolve().parents[1]
 V1 = ROOT / "tests" / "fixtures" / "workflows_v1"
-POST_RELEASE = {"ace-music-v1-flash", "ideogram-4.6"}  # native schema 2 workflows added after the schema 1 release
+POST_RELEASE = {"ace-music-v1-flash", "ideogram-4.6", "video-ltx-2.5-keyframes-sound", "video-minimax-h3-keyframes-sound"}  # native schema 2 workflows added after the schema 1 release
 
 
 def make_tree(base: Path, *, workflows: Path | None = None) -> Path:

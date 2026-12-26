@@ -64,14 +64,25 @@ export function accessLabel(access: string | null): string {
   return ACCESS_CHOICES.find((choice) => choice.value === access)?.label ?? "Unknown access";
 }
 
-/** How long a new key lasts: a pick-list, never a typed date. The gateway allows 1 to 366 days. */
-export const EXPIRY_CHOICES = [
+/** How long a key lasts: days from now, or until its person revokes it. */
+export type KeyLifetime = number | "never";
+
+/** A pick-list, never a typed date. The gateway allows 1 to 366 days, or no end when it is asked for by name. */
+export const EXPIRY_CHOICES: readonly { days: KeyLifetime; label: string }[] = [
   { days: 30, label: "30 days" },
   { days: 90, label: "90 days" },
   { days: 180, label: "180 days" },
   { days: 366, label: "1 year" },
-] as const;
-export const DEFAULT_EXPIRY_DAYS = 90;
+  { days: "never", label: "Until you revoke it" },
+];
+export const DEFAULT_EXPIRY_DAYS: KeyLifetime = 90;
+
+/** What the chosen lifetime means, under the pick-list. */
+export function lifetimeHelp(days: KeyLifetime): string {
+  return days === "never"
+    ? "It never expires. Anyone who gets hold of it can use it until you revoke it here."
+    : "After that the key stops working. You can change this later.";
+}
 
 /** Where a key stands: live, ended by its person, or past its expiry. */
 export function keyState(key: {
@@ -84,7 +95,8 @@ export function keyState(key: {
 
 const NAMED: Record<string, string> = {
   key_cannot_make_keys: "A key can’t make keys. Sign in to the dashboard to make one.",
-  reauth_required: "Confirm it’s you to make or end a key.",
+  reauth_required: "Confirm it’s you to make, change or end a key.",
+  management_key_ended: "This key no longer works. Make a new one.",
   credential_not_found: "That key is already gone. Refresh the list.",
 };
 

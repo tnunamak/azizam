@@ -314,6 +314,7 @@ from gateway.user_runtime import (
     adopt_user_app_key,
     adopt_user_trusted_address,
     list_management_keys,
+    change_management_key_expiry,
     mint_management_key,
     mint_user_app_key,
     revoke_management_key,
@@ -14696,18 +14697,47 @@ async def proxy_graph_video_list(request: Request, auth_context: AuthContext) ->
             data.append(shape.list_item(item.view, facts))
         return shape.render_listing(data, has_more)
 
-    # Legacy records still need their engine to establish their state.
+    # The ledger already resolved ownership and pagination. When the engine cannot
+    # answer, keep the same rows and use the last state that was actually observed.
+    async def offline_rows(data: list[dict[str, Any]]) -> Response:
+        for item in page[len(data):]:
+            if isinstance(item, JobHit):
+                facts = await asyncio.to_thread(_workflow_job_service().request_facts, item.view.job_id, auth_context)
+                data.append(shape.list_item(item.view, facts))
+                continue
+            prompt_id, record = item
+            live = _video_progress_snapshot(prompt_id) or {}
+            known = live.get("status") or record.get("status")
+            if known not in ("queued", "running", "in_progress", "succeeded", "completed", "failed", "canceled", "cancelled"):
+                known = "unknown"
+            entry = {
+                "id": _video_id_from_prompt_id(prompt_id),
+                "object": shape.wire_name,
+                "model": record.get("model"),
+                "size": record.get("size"),
+                "seconds": record.get("seconds"),
+                "created_at": record.get("created_at"),
+                "completed_at": record.get("completed_at"),
+                "prompt": _tracked_video_fields(prompt_id, auth_context).get("prompt"),
+                # Preserve the existing wire fallback for an unobserved queue
+                # entry, but distinguish unknown from a verified queue state.
+                "status": _openai_video_status(known if known != "unknown" else "queued"),
+                "azizam_status": known,
+                "progress": 100 if known in ("succeeded", "completed", "failed")
+                else _live_video_percent(prompt_id) or 0,
+            }
+            if known == "failed" and record.get("error"):
+                entry["error"] = record["error"]
+            data.append(entry)
+        return shape.render_listing(data, has_more)
+
     if not _graph_service(_VIDEO_GRAPH_CAPABILITY).enabled:
-        return Response(
-            content=json.dumps({"error": {"message": "Video generation not enabled", "type": "service_unavailable"}}),
-            status_code=503,
-            media_type="application/json"
-        )
+        return await offline_rows([])
     service_response = await asyncio.to_thread(
         lambda: _service_availability_response(
             _graph_service_id(_VIDEO_GRAPH_CAPABILITY), service_label=_graph_adapter(_VIDEO_GRAPH_CAPABILITY).label))
     if service_response is not None:
-        return service_response
+        return await offline_rows([])
 
     headers = configured_downstream_headers(auth_context, _graph_service_id(_VIDEO_GRAPH_CAPABILITY))
     data: list[dict[str, Any]] = []
@@ -14757,7 +14787,7 @@ async def proxy_graph_video_list(request: Request, auth_context: AuthContext) ->
     except TransportFailure as e:
         if e.kind != "unreachable":
             raise
-        return _graph_video_unavailable_response()
+        return await offline_rows(data)
 
     return shape.render_listing(data, has_more)
 
@@ -20613,15 +20643,47 @@ async def user_portal_list_management_keys(request: Request):
     return JSONResponse(status_code=200, content={"keys": keys}, headers={"cache-control": "no-store"})
 
 
+async def _browser_session_for_keys(request: Request, refusal: str) -> AdminSession:
+    """The browser sign-in behind a change to management keys. A caller with a key gets ``refusal``."""
+    try:
+        return await asyncio.to_thread(_require_browser_session, request)
+    except UserPortalError:
+        if _authorization_bearer(request):
+            raise UserPortalError("key_cannot_make_keys", refusal, status_code=403) from None
+        raise
+
+
+@app.patch("/me/api/management-keys/{credential_id}", include_in_schema=False)
+async def user_portal_change_management_key_expiry(credential_id: str, request: Request):
+    """Change when one of the person's own keys ends. A browser sign-in only: a key never moves the end of a key."""
+    try:
+        session = await _browser_session_for_keys(
+            request, "A key cannot change how long a key lasts; do it from a signed-in browser.")
+    except UserPortalError as exc:
+        return _user_action_response_error(exc)
+    header_error = _require_user_action_header(request, session)
+    if header_error is not None:
+        return header_error
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    fields = body if isinstance(body, Mapping) else {}
+    try:
+        credential = await asyncio.to_thread(
+            change_management_key_expiry, session, credential_id, expires_in_days=fields.get("expires_in_days"),
+            path=ADMIN_STORE.path)
+    except UserPortalError as exc:
+        return _user_action_response_error(exc)
+    return JSONResponse(status_code=200, content={"credential": credential}, headers={"cache-control": "no-store"})
+
+
 @app.post("/me/api/management-keys", include_in_schema=False)
 async def user_portal_mint_management_key(request: Request):
     """Make a key that acts as the signed-in person. A browser sign-in only: a key never makes a key."""
     try:
-        session = (await asyncio.to_thread(_require_browser_session, request))
+        session = await _browser_session_for_keys(request, "A key cannot make a key; make it from a signed-in browser.")
     except UserPortalError as exc:
-        if _authorization_bearer(request):
-            return _user_action_response_error(UserPortalError(
-                "key_cannot_make_keys", "A key cannot make a key; make it from a signed-in browser.", status_code=403))
         return _user_action_response_error(exc)
     header_error = _require_user_action_header(request, session)
     if header_error is not None:
@@ -22489,7 +22551,8 @@ DRAIN_STATE.register_job_counter(domain_rows.AUDIO, lambda: len(_audio_media_job
 DRAIN_STATE.register_job_counter(domain_rows.VIDEO, lambda: len(_video_media_job_tasks))
 # Work of these kinds keeps no open request either, so the restart waits for it only because it is counted here.
 DRAIN_STATE.register_job_counter("identity", lambda: len(_identity_job_tasks))
-DRAIN_STATE.register_job_counter("declared_operation", lambda: len(_declared_operation_job_tasks))
+DRAIN_STATE.register_job_counter("declared_operation", lambda: sum(
+    declared_operation_job.holds_up_a_restart(_declared_job_id(task)) for task in _declared_operation_job_tasks))
 DRAIN_STATE.register_job_counter("workflow_run", lambda: len(_workflow_run_tasks))
 
 
@@ -26590,13 +26653,14 @@ def _recover_media_jobs() -> None:
     _resume_pending_audio_media_jobs()
     _resume_pending_video_media_jobs()
     _recover_workflow_runs()
+    resumed = _resume_declared_operation_jobs()
     me_make.resume_jobs(runtime=_SESSION_MAKE_RUNTIME, jobs_path=media_jobs.DB_PATH,
                         enabled=_image_media_job_resume_on_start())
     supported = {"async_image_generation", "async_audio_generation", "async_video_generation", me_make.JOB_MODE,
                  workflow_run.RUN_INTENT}
     for job in media_jobs.unfinished(path=media_jobs.DB_PATH):
         mode = (job.get("metadata") or {}).get("mode")
-        if mode not in supported:
+        if mode not in supported and job["job_id"] not in resumed:
             media_jobs.update_status(job["job_id"], media_jobs.STATUS_FAILED,
                                      error="The gateway restarted; this job cannot be resumed",
                                      path=media_jobs.DB_PATH)
@@ -28580,6 +28644,55 @@ def _unsupported_gateway_media_job_response(intent: str, *, declared: Iterable[s
 
 
 _declared_operation_job_tasks: set[asyncio.Task] = set()
+
+
+def _declared_job_id(task: Any) -> str:
+    return task.get_name() if isinstance(task, asyncio.Task) else ""
+
+
+def _resume_declared_operation_jobs() -> set[str]:
+    """After a restart, follow every declared job its engine still has. Returns their ids."""
+    resumed = set()
+    for job in media_jobs.unfinished(path=media_jobs.DB_PATH):
+        if declared_operation_job.resumes(job):
+            task = asyncio.create_task(_follow_declared_operation_job(job), name=job["job_id"])
+            _declared_operation_job_tasks.add(task)
+            task.add_done_callback(_declared_operation_job_tasks.discard)
+            resumed.add(job["job_id"])
+    return resumed
+
+
+async def _follow_declared_operation_job(job: Mapping[str, Any]) -> None:
+    """The rest of a declared job that an earlier gateway submitted: poll, fetch, keep the files, close its receipt."""
+    from gateway.engine_protocol import dispatch as protocol_dispatch
+    from gateway.engine_protocol.media import GatewayAssetStore
+    job_id, intent, lease = job["job_id"], str(job["intent"]), None
+    ended, error = "succeeded", None
+    try:
+        target = await asyncio.to_thread(lambda: declared_operation_job.resolve(
+            ADMIN_STORE.get_service_registry(), intent, (job.get("metadata") or {}).get("model")))
+        if target is None or target.engine_id != job.get("backend"):
+            raise ProtocolError("The engine that has this job is not there any more.", code="engine_disabled")
+        store = GatewayAssetStore(store=store_claimed_asset_bytes, path_for=asset_cache_path, owner=job.get("owner_key_hash"))
+        runtime = await asyncio.to_thread(protocol_dispatch.Runtime, target, assets=store,
+                                          egress=lambda: _require_egress_lease(target.engine_id))
+        runtime.resumes = True
+        lease = await runtime.lease(drain=_swap_drain, lock_for=swap_lock_for, may_switch=False)
+        await declared_operation_job.run(runtime, intent, {}, job_id=job_id)
+    except asyncio.CancelledError:
+        raise       # the gateway stops again; the next one goes on
+    except BaseException as exc:  # noqa: BLE001 - the job records how it ended
+        logging.getLogger('gateway.engine_protocol').warning('Resumed operation job ended: %s', type(exc).__name__)
+        canceled = isinstance(exc, media_jobs.CancellationPending)
+        ended, error = "canceled" if canceled else "failed", None if canceled else _public_protocol_advice(exc) or "The engine job failed"
+        media_jobs.update_status(job_id, media_jobs.STATUS_CANCELED if canceled else media_jobs.STATUS_FAILED, error=error,
+                                 path=media_jobs.DB_PATH)
+    finally:
+        if lease is not None:
+            lease.release()
+    receipt_store.close_recovered(str(job.get("request_id") or ""), ended, error or ("completed" if ended == "succeeded" else "canceled"))
+
+
 _DECLARED_JOB_FIELDS = frozenset({"intent", "model", "input", "files"})
 
 
@@ -28685,6 +28798,7 @@ async def _submit_declared_operation_job(*, request: Request, payload: Mapping[s
             runtime = await asyncio.to_thread(
                 protocol_dispatch.Runtime, target, assets=store, egress=lambda: _require_egress_lease(target.engine_id),
                 files=bound.refs if bound is not None else None, **remote_options)
+            runtime.resumes = not remote_options
             # The same lifecycle as a synchronous protocol call: check the operation's key before a selection call can
             # change state, then hold the serving lease (the transition domain's, or the offering's selection) for the
             # whole run. The finally releases it on success, failure and cancellation.
@@ -28705,6 +28819,8 @@ async def _submit_declared_operation_job(*, request: Request, payload: Mapping[s
             receipt_owner.report(status="succeeded", reason="completed")
             await receipt_owner.settle()
         except BaseException as exc:  # noqa: BLE001 - the job records how it ended, then the task ends
+            if isinstance(exc, asyncio.CancelledError) and not declared_operation_job.holds_up_a_restart(job_id):
+                raise       # the gateway stops; the next one goes on with this job and closes its receipt
             logging.getLogger('gateway.engine_protocol').warning('Declared operation job ended: %s', type(exc).__name__)
             canceled = (isinstance(exc, (asyncio.CancelledError, media_jobs.CancellationPending))
                         or bool(remote_options and isinstance(exc, ProtocolError) and exc.code == 'protocol_dispatch_refused'))
@@ -28720,7 +28836,7 @@ async def _submit_declared_operation_job(*, request: Request, payload: Mapping[s
             if lease is not None:
                 lease.release()
 
-    task = asyncio.create_task(work())
+    task = asyncio.create_task(work(), name=created.job_id)
     _declared_operation_job_tasks.add(task)
     task.add_done_callback(_declared_operation_job_tasks.discard)
     return _image_media_job_response(created.to_dict("internal"), request, status_code=202)
@@ -34387,22 +34503,32 @@ def _raise_on_stream_error_event(event: Mapping[str, Any]) -> None:
         raise UpstreamStreamError(client_errors.stream_error(error)["message"])
 
 
-async def _iter_openai_sse_json(upstream: httpx.Response):
+async def _iter_openai_sse_json(upstream: httpx.Response, *, require_finish: bool = False):
     """Yield decoded JSON payloads from OpenAI-style ``data:`` SSE lines."""
     buffer = b""
+    saw_finish = False
 
     async def parse_line(line: str):
+        nonlocal saw_finish
         line = line.strip()
         if not line or not line.startswith("data:"):
             return None
         payload = line.removeprefix("data:").strip()
         if payload == "[DONE]":
+            if require_finish and not saw_finish:
+                raise UpstreamStreamError(client_errors.CODE_REASONS["upstream_stream_interrupted"])
             return StopAsyncIteration
         try:
             parsed = json.loads(payload)
         except json.JSONDecodeError:
             return None
-        return parsed if isinstance(parsed, dict) else None
+        if isinstance(parsed, dict):
+            choices = parsed.get("choices")
+            if isinstance(choices, list):
+                saw_finish = saw_finish or any(isinstance(choice, dict) and choice.get("finish_reason") is not None
+                                                 for choice in choices)
+            return parsed
+        return None
 
     async for chunk in upstream.aiter_bytes():
         if not chunk:
@@ -34422,7 +34548,10 @@ async def _iter_openai_sse_json(upstream: httpx.Response):
     if buffer.strip():
         parsed = await parse_line(buffer.decode("utf-8", errors="replace"))
         if parsed is not None and parsed is not StopAsyncIteration:
+            _raise_on_stream_error_event(parsed)
             yield parsed
+    if require_finish and not saw_finish:
+        raise UpstreamStreamError(client_errors.CODE_REASONS["upstream_stream_interrupted"])
 
 
 def _response_json_payload(response: Any) -> dict[str, Any]:
@@ -34834,7 +34963,7 @@ async def anthropic_messages(request: Request):
 
         async def event_stream():
             try:
-                async for event in _iter_openai_sse_json(upstream):
+                async for event in _iter_openai_sse_json(upstream, require_finish=True):
                     for frame in translator.feed(event):
                         yield frame
                 for frame in translator.finish():
@@ -35033,7 +35162,7 @@ async def _ollama_forward_streaming(
 
     async def ndjson_stream():
         try:
-            async for event in _iter_openai_sse_json(upstream):
+            async for event in _iter_openai_sse_json(upstream, require_finish=True):
                 for payload in translator.feed(event):
                     yield ndjson_line(payload)
             for payload in translator.finish():

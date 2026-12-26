@@ -88,6 +88,19 @@
         "choice": "Which parts",
         "running": "Splitting your song"
       }
+    },
+    "video_compose": {
+      "label": "Long videos",
+      "noun": "picture",
+      "record_capabilities": [
+        "video.compose"
+      ],
+      "job_words": {
+        "action": "Make a long video",
+        "help": "Make a video of a minute or more from this picture. It can take an hour or longer.",
+        "choice": "Which kind",
+        "running": "Making your long video"
+      }
     }
   },
   "evidence_text": {
@@ -1831,6 +1844,131 @@
           "protocol": "audio-separate",
           "offering": {
             "task": "audio.separate",
+            "selection": {
+              "mode": "request_field"
+            }
+          }
+        }
+      }
+    },
+    {
+      "definition": "video-compose",
+      "timeouts": {
+        "probe_s": 5,
+        "real_test_s": 120
+      },
+      "definition_version": 1,
+      "title": "Long video service",
+      "example": "For example, the service in engines/long_video_server.py",
+      "summary": "Makes one video of a minute or more from one picture. It orders many short clips from Azizam, checks them and joins them. If you publish it, say that a machine made it.",
+      "keywords": [
+        "video",
+        "long video",
+        "picture to video",
+        "loop",
+        "minute",
+        "clips",
+        "join"
+      ],
+      "flow": "detect",
+      "steps": [
+        "Kind",
+        "Address",
+        "What it can do",
+        "Models",
+        "Name"
+      ],
+      "fields": [
+        {
+          "key": "address",
+          "label": "Address",
+          "type": "url",
+          "required": true,
+          "order": 1,
+          "placeholder": "http://127.0.0.1:8045",
+          "help": "Where the server listens, with its port. Do not add /v1."
+        },
+        {
+          "key": "models",
+          "label": "Recipes",
+          "type": "multiselect",
+          "order": 60,
+          "options_from": "models"
+        }
+      ],
+      "probes": {
+        "primary": {
+          "id": "model_list",
+          "method": "GET",
+          "path": "/v1/models",
+          "from": "origin",
+          "kind": "model_list",
+          "list_keys": [
+            "data"
+          ],
+          "id_keys": [
+            "id"
+          ]
+        },
+        "metadata": [],
+        "lists": [
+          {
+            "id": "long_video_recipes",
+            "offers": "model",
+            "method": "GET",
+            "path": "/v1/models",
+            "from": "origin",
+            "capability": "video_compose",
+            "list": {
+              "shape": "array_of_objects",
+              "select": "/data",
+              "id_keys": [
+                "id"
+              ]
+            }
+          }
+        ],
+        "route_probes": false
+      },
+      "capabilities": [
+        "video_compose"
+      ],
+      "default_ticked": "likely",
+      "check_rows": [
+        "Reaching the server",
+        "Checking the key",
+        "Listing its models",
+        "Finding what it can do"
+      ],
+      "name_fallback": "{host_label}",
+      "models_note": "Azizam shows the recipes the service reports. It does not send a key to this kind of service.",
+      "advice": [
+        {
+          "code": "needkey",
+          "severity": "error",
+          "field": "address",
+          "keep_off": true,
+          "when": {
+            "status_in": [
+              401,
+              403
+            ],
+            "key_sent": false
+          },
+          "title": "This server asks for a key",
+          "what": "This server asks for a key, and this kind of server is used without a key.",
+          "why": "It answered “{status_text}”. Azizam sends no key to a service of this kind, so it cannot be added this way.",
+          "fix": "Turn the key off on the service, or use a service that needs none."
+        }
+      ],
+      "record": {
+        "protocol": "video-compose",
+        "native_passthrough": false,
+        "base_path": "",
+        "dispatch": {
+          "protocol": "video-compose",
+          "offering": {
+            "task": "video.compose",
             "selection": {
               "mode": "request_field"
             }

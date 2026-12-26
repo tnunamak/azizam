@@ -733,6 +733,7 @@ async def execute_paid_litellm(
                 assembled_chunks: list[dict[str, Any]] = []
                 saw_done = False
                 done_event_complete = False
+                saw_finish_reason = False
                 failed = False  # an event said that the answer went wrong
                 assembly_failed = False
                 assembled_bytes = 0
@@ -759,6 +760,12 @@ async def execute_paid_litellm(
                                     assembly_failed = True
                                     continue
                                 failed = failed or client_errors.went_wrong(event)
+                                choices = event.get("choices")
+                                if isinstance(choices, list):
+                                    saw_finish_reason = saw_finish_reason or any(
+                                        isinstance(choice, Mapping) and choice.get("finish_reason") is not None
+                                        for choice in choices
+                                    )
                                 if isinstance(event.get("id"), str):
                                     generation_id = event["id"]
                                 assembled_bytes += len(data)
@@ -787,6 +794,13 @@ async def execute_paid_litellm(
                         yield kept
                     if pending.strip():
                         assembly_failed = True
+                    if not failed and not done_event_complete and not saw_finish_reason:
+                        # Clean EOF without a provider terminal signal is not
+                        # a successful answer. Usage reconciliation is unchanged.
+                        failed = True
+                        if pending.strip():
+                            yield b"\n\n"
+                        yield client_errors.stream_interrupted_event()
                     if not assembly_failed:
                         assembled = _assembled_stream_body(
                             assembled_chunks,

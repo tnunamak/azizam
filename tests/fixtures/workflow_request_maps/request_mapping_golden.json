@@ -1859,6 +1859,206 @@
       }
     ]
   ],
+  "video.generate.ltx-2.5-keyframes-sound async": [
+    [
+      "prompt",
+      {
+        "field": "prompt",
+        "in": "body"
+      }
+    ],
+    [
+      "negative_prompt",
+      {
+        "field": "negative_prompt",
+        "in": "body"
+      }
+    ],
+    [
+      "frame_rate",
+      {
+        "in": "none"
+      }
+    ],
+    [
+      "seed",
+      {
+        "field": "seed",
+        "in": "body"
+      }
+    ],
+    [
+      "image",
+      {
+        "field": "input_reference",
+        "in": "body"
+      }
+    ],
+    [
+      "image_strength",
+      {
+        "field": "image_strength",
+        "in": "body"
+      }
+    ],
+    [
+      "last_frame",
+      {
+        "field": "last_frame",
+        "in": "extension"
+      }
+    ],
+    [
+      "last_frame_strength",
+      {
+        "field": "last_frame_strength",
+        "in": "extension"
+      }
+    ],
+    [
+      "sound",
+      {
+        "field": "sound",
+        "in": "extension"
+      }
+    ],
+    [
+      "frames",
+      {
+        "field": "frames",
+        "in": "extension"
+      }
+    ],
+    [
+      "img_compression",
+      {
+        "field": "img_compression",
+        "in": "extension"
+      }
+    ],
+    [
+      "width",
+      {
+        "combine": [
+          "width",
+          "height"
+        ],
+        "field": "size",
+        "in": "body"
+      }
+    ],
+    [
+      "height",
+      {
+        "combine": [
+          "width",
+          "height"
+        ],
+        "field": "size",
+        "in": "body"
+      }
+    ]
+  ],
+  "video.generate.ltx-2.5-keyframes-sound sync": [
+    [
+      "prompt",
+      {
+        "field": "prompt",
+        "in": "body"
+      }
+    ],
+    [
+      "negative_prompt",
+      {
+        "field": "negative_prompt",
+        "in": "body"
+      }
+    ],
+    [
+      "frame_rate",
+      {
+        "in": "none"
+      }
+    ],
+    [
+      "seed",
+      {
+        "field": "seed",
+        "in": "body"
+      }
+    ],
+    [
+      "image",
+      {
+        "field": "input_reference",
+        "in": "body"
+      }
+    ],
+    [
+      "image_strength",
+      {
+        "field": "image_strength",
+        "in": "body"
+      }
+    ],
+    [
+      "last_frame",
+      {
+        "field": "last_frame",
+        "in": "extension"
+      }
+    ],
+    [
+      "last_frame_strength",
+      {
+        "field": "last_frame_strength",
+        "in": "extension"
+      }
+    ],
+    [
+      "sound",
+      {
+        "field": "sound",
+        "in": "extension"
+      }
+    ],
+    [
+      "frames",
+      {
+        "field": "frames",
+        "in": "extension"
+      }
+    ],
+    [
+      "img_compression",
+      {
+        "field": "img_compression",
+        "in": "extension"
+      }
+    ],
+    [
+      "width",
+      {
+        "combine": [
+          "width",
+          "height"
+        ],
+        "field": "size",
+        "in": "body"
+      }
+    ],
+    [
+      "height",
+      {
+        "combine": [
+          "width",
+          "height"
+        ],
+        "field": "size",
+        "in": "body"
+      }
+    ]
+  ],
   "video.generate.ltx-2.5-long async": [
     [
       "prompt",
@@ -2468,6 +2668,164 @@
       "mid_frame_index",
       {
         "field": "mid_frame_index",
+        "in": "extension"
+      }
+    ],
+    [
+      "frames",
+      {
+        "field": "frames",
+        "in": "extension"
+      }
+    ],
+    [
+      "width",
+      {
+        "combine": [
+          "width",
+          "height"
+        ],
+        "field": "size",
+        "in": "body"
+      }
+    ],
+    [
+      "height",
+      {
+        "combine": [
+          "width",
+          "height"
+        ],
+        "field": "size",
+        "in": "body"
+      }
+    ],
+    [
+      "frame_rate",
+      {
+        "in": "none"
+      }
+    ]
+  ],
+  "video.generate.minimax-h3-keyframes-sound async": [
+    [
+      "prompt",
+      {
+        "field": "prompt",
+        "in": "body"
+      }
+    ],
+    [
+      "seed",
+      {
+        "field": "seed",
+        "in": "body"
+      }
+    ],
+    [
+      "steps",
+      {
+        "field": "steps",
+        "in": "extension"
+      }
+    ],
+    [
+      "image",
+      {
+        "field": "input_reference",
+        "in": "body"
+      }
+    ],
+    [
+      "last_frame",
+      {
+        "field": "last_frame",
+        "in": "extension"
+      }
+    ],
+    [
+      "sound",
+      {
+        "field": "sound",
+        "in": "extension"
+      }
+    ],
+    [
+      "frames",
+      {
+        "field": "frames",
+        "in": "extension"
+      }
+    ],
+    [
+      "width",
+      {
+        "combine": [
+          "width",
+          "height"
+        ],
+        "field": "size",
+        "in": "body"
+      }
+    ],
+    [
+      "height",
+      {
+        "combine": [
+          "width",
+          "height"
+        ],
+        "field": "size",
+        "in": "body"
+      }
+    ],
+    [
+      "frame_rate",
+      {
+        "in": "none"
+      }
+    ]
+  ],
+  "video.generate.minimax-h3-keyframes-sound sync": [
+    [
+      "prompt",
+      {
+        "field": "prompt",
+        "in": "body"
+      }
+    ],
+    [
+      "seed",
+      {
+        "field": "seed",
+        "in": "body"
+      }
+    ],
+    [
+      "steps",
+      {
+        "field": "steps",
+        "in": "extension"
+      }
+    ],
+    [
+      "image",
+      {
+        "field": "input_reference",
+        "in": "body"
+      }
+    ],
+    [
+      "last_frame",
+      {
+        "field": "last_frame",
+        "in": "extension"
+      }
+    ],
+    [
+      "sound",
+      {
+        "field": "sound",
         "in": "extension"
       }
     ],

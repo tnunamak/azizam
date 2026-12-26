@@ -649,6 +649,13 @@
     },
     {
       "kind": "family",
+      "word": "video.compose",
+      "family": "video",
+      "context": "route",
+      "order": 25
+    },
+    {
+      "kind": "family",
       "word": "language",
       "family": "chat",
       "context": "type",

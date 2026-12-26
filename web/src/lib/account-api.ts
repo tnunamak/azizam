@@ -1,6 +1,6 @@
 import { networkFetch } from "./network-error";
 import { ApiError, type AdministratorsOnRecord, type Credential, type MintedCredential } from "./api";
-import type { KeyAccess } from "./management-keys";
+import type { KeyAccess, KeyLifetime } from "./management-keys";
 import { knownCsrf } from "./page-csrf";
 import { parseReauth, requestReauth } from "./reauth";
 import {
@@ -330,11 +330,17 @@ export const accountApi = {
   mintManagementKey: (body: {
     name: string;
     access: KeyAccess;
-    expires_in_days: number;
+    expires_in_days: KeyLifetime;
   }) =>
     accountRequest<{ credential: MintedManagementKey }>(
       "/me/api/management-keys",
       { method: "POST", body },
+    ).then((r) => r.credential),
+  /** Counted from now. Needs a recent sign-in, as making a key does. */
+  changeManagementKeyExpiry: (id: string, expires_in_days: KeyLifetime) =>
+    accountRequest<{ credential: ManagementKey }>(
+      `/me/api/management-keys/${encodeURIComponent(id)}`,
+      { method: "PATCH", body: { expires_in_days } },
     ).then((r) => r.credential),
   revokeManagementKey: (id: string) =>
     accountRequest<{ credential: ManagementKey }>(

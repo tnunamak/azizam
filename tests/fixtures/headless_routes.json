@@ -1769,6 +1769,14 @@
   },
   {
     "auth": "session-only",
+    "gate": "Browser session; own management keys only; mutations require CSRF/action header and recent sign-in; never by a key",
+    "handler": "proxy.user_portal_change_management_key_expiry",
+    "method": "PATCH",
+    "path": "/me/api/management-keys/{credential_id}",
+    "schema": false
+  },
+  {
+    "auth": "session-only",
     "gate": "Browser session; own management keys only; mutations require CSRF/action header",
     "handler": "proxy.user_portal_revoke_management_key",
     "method": "DELETE",

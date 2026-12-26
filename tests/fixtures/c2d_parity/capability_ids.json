@@ -141,6 +141,9 @@
     "video": [
       "video"
     ],
+    "video.compose": [
+      "video.compose"
+    ],
     "video.edit": [
       "video.edit"
     ],
@@ -221,6 +224,7 @@
     "tts": "speech",
     "typesafe-systemone": "decide",
     "video": "video",
+    "video.compose": "video",
     "video.edit": "video",
     "video.extend": "video",
     "video.generate": "video",
@@ -359,6 +363,7 @@
     "tts": [],
     "typesafe-systemone": [],
     "video": [],
+    "video.compose": [],
     "video.edit": [],
     "video.extend": [],
     "video.generate": [],
@@ -508,6 +513,7 @@
     ],
     "typesafe-systemone": [],
     "video": [],
+    "video.compose": [],
     "video.edit": [],
     "video.extend": [],
     "video.generate": [],
@@ -578,6 +584,7 @@
     "tts",
     "typesafe-systemone",
     "video",
+    "video.compose",
     "video.edit",
     "video.extend",
     "video.generate",

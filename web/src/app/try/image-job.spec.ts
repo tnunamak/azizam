@@ -188,3 +188,29 @@ for (const network of [false, true]) {
     });
   }
 }
+
+test("an accepted job that answers paused or busy waits ten minutes without resubmitting", async () => {
+  const { deps } = fixture();
+  let clock = 0;
+  const refused = new Error("The owner paused pictures.");
+  deps.now.mockImplementation(() => clock);
+  deps.wait.mockImplementation(async () => { clock += 60_000; });
+  deps.poll.mockRejectedValue(refused);
+  await expect(runImageJob({ ...deps, temporaryAnswer: (error) => error === refused ? refused.message : undefined }))
+    .resolves.toEqual({ kind: "slow", jobId: "job", reason: refused.message });
+  expect(clock).toBeGreaterThan(GIVE_UP_AFTER_MS);
+  expect(deps.submit).toHaveBeenCalledTimes(1);
+});
+
+test("a real silence after a temporary answer still counts as lost", async () => {
+  const { deps } = fixture();
+  let clock = 0;
+  const refused = new Error("Busy.");
+  deps.now.mockImplementation(() => clock);
+  deps.wait.mockImplementation(async () => { clock += 60_000; });
+  deps.isNetworkFailure.mockReturnValue(true);
+  deps.poll.mockRejectedValueOnce(refused).mockRejectedValue(new Error("offline"));
+  await expect(runImageJob({ ...deps, temporaryAnswer: (error) => error === refused ? refused.message : undefined }))
+    .resolves.toEqual({ kind: "lost", jobId: "job" });
+  expect(clock).toBe(180_000);
+});

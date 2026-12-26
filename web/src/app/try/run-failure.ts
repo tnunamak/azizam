@@ -1,5 +1,4 @@
 import { ApiError } from "@/lib/api";
-import { NetworkUnavailableError } from "@/lib/network-error";
 import {
   COULD_NOT_MAKE,
   refusalSentence,
@@ -23,15 +22,14 @@ export class JobFailedError extends Error {
 }
 
 /** The job runs longer than Try keeps asking. Nothing was lost: it is still being made. */
-export class StillMakingError extends Error {}
+export class StillMakingError extends Error {
+  constructor(public reason?: string) { super(reason); }
+}
 
-/**
- * For a question about work that was accepted: a gateway that is away for a moment, such as during a restart, gave no
- * answer. The work is not over, so the caller asks again as after a dropped connection.
- */
-export function noAnswerYet(error: unknown): never {
-  if (error instanceof ApiError && [502, 503, 504].includes(error.status)) throw new NetworkUnavailableError({ cause: error });
-  throw error;
+/** Accepted work may continue even if a status question is temporarily refused. */
+export function acceptedJobAnswer(error: unknown): string | null | undefined {
+  if (!(error instanceof ApiError) || ![429, 502, 503, 504].includes(error.status)) return undefined;
+  return refusalSentence(error.status, error.payload);
 }
 
 export type RunFailure = {

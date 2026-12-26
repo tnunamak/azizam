@@ -981,3 +981,40 @@ def test_completed_video_browsing_does_not_need_engine(tmp_path, state, prefix):
         assert (await w.call("GET", route + "/" + vid)).status_code == 404
 
     run(tmp_path, exercise)
+
+
+@pytest.mark.parametrize("state", ["paused", "stopped", "disconnected"])
+def test_mixed_video_listing_keeps_legacy_and_durable_rows_when_engine_unavailable(tmp_path, state):
+    import proxy
+    from tests.support.video_rig import disable_service
+
+    async def exercise(w):
+        old = legacy_video_record(w, "old-offline", completed_at=int(w.now))
+        hidden = legacy_video_record(w, "other-offline", owner=BOB)
+        w.now += 10
+        vid = await w.create()
+        await drive(w, vid, "completed")
+        if state == "paused":
+            service = proxy._graph_service_id(proxy._VIDEO_GRAPH_CAPABILITY)
+            w.rig.monkeypatch.setattr(proxy, "_operator_service_availability_overrides",
+                                     lambda: {service: {"state": "maintenance"}})
+        elif state == "stopped":
+            disable_service(w.rig)
+        else:
+            w.engine.history_mode = "unavailable"
+        result = await w.listing(order="asc", limit="2")
+        assert result.status_code == 200
+        rows = result.json()["data"]
+        assert [row["id"] for row in rows] == [old, vid]
+        assert rows[0]["status"] not in ("completed", "failed")  # timestamp alone proves neither
+        assert rows[1]["status"] == "completed"
+        assert result.json()["has_more"] is False
+        first = await w.listing(order="asc", limit="1")
+        assert first.status_code == 200 and first.json()["last_id"] == old
+        assert first.json()["has_more"] is True
+        rest = await w.listing(order="asc", after=old, limit="1")
+        assert [row["id"] for row in rest.json()["data"]] == [vid]
+        assert rest.json()["has_more"] is False
+        assert [row["id"] for row in (await w.listing(owner=BOB)).json()["data"]] == [hidden]
+
+    run(tmp_path, exercise)

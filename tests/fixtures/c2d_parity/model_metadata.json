@@ -6756,6 +6756,34 @@
         "type": "video"
       }
     },
+    "video.generate.ltx-2.5-keyframes-sound": {
+      "fields": {
+        "architecture": {
+          "input_modalities": [
+            "text",
+            "image",
+            "audio"
+          ],
+          "output_modalities": [
+            "video"
+          ]
+        },
+        "type": "video"
+      },
+      "record": {
+        "input_modalities": [
+          "text",
+          "image",
+          "audio"
+        ],
+        "max_tokens": null,
+        "output_modalities": [
+          "video"
+        ],
+        "tags": [],
+        "type": "video"
+      }
+    },
     "video.generate.ltx-2.5-long": {
       "fields": {
         "architecture": {
@@ -6873,6 +6901,34 @@
         "input_modalities": [
           "text",
           "image"
+        ],
+        "max_tokens": null,
+        "output_modalities": [
+          "video"
+        ],
+        "tags": [],
+        "type": "video"
+      }
+    },
+    "video.generate.minimax-h3-keyframes-sound": {
+      "fields": {
+        "architecture": {
+          "input_modalities": [
+            "text",
+            "image",
+            "audio"
+          ],
+          "output_modalities": [
+            "video"
+          ]
+        },
+        "type": "video"
+      },
+      "record": {
+        "input_modalities": [
+          "text",
+          "image",
+          "audio"
         ],
         "max_tokens": null,
         "output_modalities": [
@@ -8016,11 +8072,13 @@
     "video.generate.ltx-2.5-i2v",
     "video.generate.ltx-2.5-keyframes",
     "video.generate.ltx-2.5-keyframes-mid",
+    "video.generate.ltx-2.5-keyframes-sound",
     "video.generate.ltx-2.5-long",
     "video.generate.ltx-2.5-t2v",
     "video.generate.minimax-h3-i2v",
     "video.generate.minimax-h3-keyframes",
     "video.generate.minimax-h3-keyframes-mid",
+    "video.generate.minimax-h3-keyframes-sound",
     "video.generate.minimax-h3-long",
     "video.generate.minimax-h3-t2v"
   ]

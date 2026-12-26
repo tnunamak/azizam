@@ -116,6 +116,7 @@ export function MemberStatus({ requestsOnly = false }: { requestsOnly?: boolean 
                 ? { source: "status", observed_at_s: row.observed_at_s }
                 : null,
             message: row.availability?.message ?? null,
+            resumesAt: row.availability?.resumes_at ?? null,
           },
           { now: Date.now() / 1000, requests: model.requests },
         ),

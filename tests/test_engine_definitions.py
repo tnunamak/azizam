@@ -30,7 +30,7 @@ def _parse(data):
 def test_the_seed_holds_its_definitions_with_any_openai_compatible_server_first():
     catalog = load_engine_catalog()
     assert catalog.ids() == ["openai-compatible", "own-model-list", "openai-speech", "openai-transcription", "workflow-image-engine", "sdapi",
-                             "audio-separator"]
+                             "audio-separator", "video-compose"]
     first = catalog.public()["definitions"][0]
     assert first["title"] == "Any OpenAI-compatible server"
     assert first["fields"][0]["key"] == "address" and first["fields"][1]["key"] == "api_key"
@@ -112,9 +112,9 @@ def test_only_work_the_gateway_routes_to_an_added_engine_is_offered():
     """Chat and embeddings go through the model router to the engine. Speech, transcription and the node-graph work (pictures,
     video, sound) go to the reviewed adapters, which read the engine's record (the engines derived from service records).
     Pictures also go to an added engine through a definition whose record dispatches by an installed protocol description
-    (``record.dispatch``). Song separation is a declared job, which goes to an added engine by the same route. Reranking and live voice go to fixed built-in services, so ticking them would save nothing the gateway uses
+    (``record.dispatch``). Song separation and long videos are declared jobs, which go to an added engine by the same route. Reranking and live voice go to fixed built-in services, so ticking them would save nothing the gateway uses
     (add-engine-spec.md section 8, v2)."""
-    served = {"chat", "embeddings", "speech", "transcription", "images", "videos", "audio_generate", "audio_separate"}
+    served = {"chat", "embeddings", "speech", "transcription", "images", "videos", "audio_generate", "audio_separate", "video_compose"}
     assert set(SEED["capabilities"]) == served
     for definition in SEED["definitions"]:
         assert set(definition["capabilities"]) <= served, definition["definition"]
@@ -216,7 +216,7 @@ def test_definition_timeouts_are_optional_positive_bounded_numbers():
     for definition in data["definitions"]:
         definition.pop("timeouts", None)
     assert _parse(data).ids() == ["openai-compatible", "own-model-list", "openai-speech", "openai-transcription", "workflow-image-engine", "sdapi",
-                             "audio-separator"]
+                             "audio-separator", "video-compose"]
 
 
 def test_definition_timeouts_reach_every_probe_and_cap_the_real_test():

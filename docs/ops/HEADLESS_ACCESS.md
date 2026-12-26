@@ -3,7 +3,9 @@
 Everything the website does can be done with a key: from a script, from an agent,
 or from the command line ([Restish](#use-restish-230)). The exceptions are signing
 in and out, the few actions tied to one browser, and making a management key or an
-automation key: a management key never makes another one (`403 key_cannot_make_keys`). Two kinds of key do this:
+automation key: a management key never makes another one, and never changes when one ends (`403 key_cannot_make_keys`).
+So choose "Until you revoke it" for a key that an agent should use without you; you can also change an existing key
+to that, under Account. Two kinds of key do this:
 
 | Key | Who makes it | What it can do |
 | --- | --- | --- |
@@ -648,6 +650,7 @@ Selected successful workflows are exercised separately.
 | `POST /me/api/make/jobs/{job_id}/cancel` | session-only | denied | `gateway.me_make.cancel_job`; Browser session; mutations require CSRF/action header | account |
 | `GET /me/api/management-keys` | session-only | denied | `proxy.user_portal_list_management_keys`; Browser session; own management keys only | account |
 | `POST /me/api/management-keys` | session-only | denied | `proxy.user_portal_mint_management_key`; Browser session; mutations require CSRF/action header and recent sign-in; for yourself only; never by a key | hidden |
+| `PATCH /me/api/management-keys/{credential_id}` | session-only | denied | `proxy.user_portal_change_management_key_expiry`; Browser session; own management keys only; mutations require CSRF/action header and recent sign-in; never by a key | hidden |
 | `DELETE /me/api/management-keys/{credential_id}` | session-only | denied | `proxy.user_portal_revoke_management_key`; Browser session; own management keys only; mutations require CSRF/action header | account |
 | `GET /me/api/mcp/connections` | session-only | denied | `gateway.mcp_oauth.connections`; Browser session; own connections only | account |
 | `PUT /me/api/mcp/connections/{grant_id}/privacy-permission` | session-only | denied | `gateway.mcp_oauth.privacy_permission`; own connection only; mutations require CSRF/action header and recent sign-in | account |

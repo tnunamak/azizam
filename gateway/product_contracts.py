@@ -96,6 +96,8 @@ class Availability(TypedDict):
     evidence: AvailabilityEvidence
     # The owner's sentence for everyone while a mode keeps it out of use: why, and since when.
     message: NotRequired[str]
+    # The planned end of a pause (ISO 8601, UTC), when it is known.
+    resumes_at: NotRequired[str]
 
 
 class CatalogAvailability(TypedDict):
@@ -110,6 +112,7 @@ class CatalogAvailability(TypedDict):
     idle_startable: NotRequired[bool]
     evidence: NotRequired[AvailabilityEvidence]
     message: NotRequired[str]
+    resumes_at: NotRequired[str]
 
 
 class CapabilitySummary(TypedDict):
@@ -199,6 +202,7 @@ class StatusSummary(TypedDict):
     state: AvailabilityStatus
     reason_code: str
     affected_capability_ids: list[str]
+    resumes_at: NotRequired[str]
     counts: dict[str, int]
 
 
@@ -306,6 +310,7 @@ class SetupEvidenceResponse(TypedDict):
 class MemberStatusAvailability(TypedDict):
     evidence: AvailabilityEvidence
     message: NotRequired[str]
+    resumes_at: NotRequired[str]
 
 
 class MemberStatusCapability(TypedDict):

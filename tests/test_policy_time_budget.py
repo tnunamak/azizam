@@ -1,7 +1,7 @@
-"""scripts/ci/policy.py's time rule: a per-case ceiling and a whole-tier budget for the Python tier.
+"""scripts/ci/policy.py's time rule: a per-case ceiling, and a remark when the whole Python tier takes long.
 
-A new slow case fails the gate unless tests/budgets.toml [time.slow] lists it with a reason, and the tier's summed
-test time stays under its budget, so the tier cannot slowly grow back to tens of minutes unseen."""
+A new slow case fails the gate unless tests/budgets.toml [time.slow] lists it with a reason. The tier's summed test
+time never fails it: on 26 December 2026 the same passing tests took 4,941 s on one GitHub machine and 6,419 s on another."""
 from __future__ import annotations
 
 import importlib.util
@@ -45,12 +45,14 @@ def test_a_listed_case_may_take_its_max_s_and_not_more() -> None:
     assert over == ["time: tests/test_a.py::crash[1] took 12.5 s, over its [time.slow] max_s 12"]
 
 
-def test_the_tier_budget_counts_every_first_attempt_pytest_case_and_nothing_else() -> None:
-    cases = [_case(f"tests/test_a.py::t{i}", 4.0) for i in range(30)]
+def test_a_tier_over_its_time_passes_and_names_its_five_slowest_files() -> None:
+    # Every first-attempt pytest case counts, and nothing else.
+    cases = [_case(f"tests/test_{name}.py::t{i}", 4.0) for name, count in zip("abcdef", (10, 7, 5, 4, 3, 1)) for i in range(count)]
     cases += [_case("web/x.test.ts::t", 50.0, framework="vitest"), _case("tests/test_a.py::t0", 50.0, attempt=1)]
     problems, summary = policy.check_time(cases, _budgets(total=100.0), FILES)
-    assert problems == ["time: the pytest cases took 120 s together, over the tier budget pytest_total_s 100"]
-    assert summary.startswith("time pytest 120/100 s")
+    assert problems == []
+    assert summary == ("time pytest 120/100 s, slowest 4.0 s; over 100 s, slowest files: tests/test_a.py 40 s, "
+                       "tests/test_b.py 28 s, tests/test_c.py 20 s, tests/test_d.py 16 s, tests/test_e.py 12 s")
 
 
 def test_a_slow_entry_needs_a_reason_and_an_existing_file() -> None:

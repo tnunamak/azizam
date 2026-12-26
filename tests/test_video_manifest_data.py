@@ -22,9 +22,11 @@ from gateway.workflow_contract import check_contract
 
 ROOT = Path(__file__).resolve().parent.parent
 # Only the generate manifests: an edit manifest (video-mux puts a sound on a video) has no frame grid, no size and no
-# frozen row, so it holds no ``video`` section.
+# frozen row, so it holds no ``video`` section. The two workflows with a given sound came after the frozen rows.
+LATER = {"video-ltx-2.5-keyframes-sound", "video-minimax-h3-keyframes-sound"}
+UPRIGHT = ("video-ltx-2.5-t2v", "video-ltx-2.5-i2v", "video-ltx-2.5-keyframes", "video-minimax-h3-keyframes")  # also take their largest size upright
 MANIFESTS = sorted(path for path in (ROOT / "manifests" / "workflows").glob("video-*.yml")
-                   if yaml.safe_load(path.read_text(encoding="utf-8"))["intent"] == "video.generate")
+                   if path.stem not in LATER and yaml.safe_load(path.read_text(encoding="utf-8"))["intent"] == "video.generate")
 OLD = yaml.safe_load((ROOT / "tests" / "fixtures" / "video_rows_cc607f3d5.yml").read_text(encoding="utf-8"))["workflows"]
 T2V = ROOT / "manifests" / "workflows" / "video-ltx-2.5-t2v.yml"
 
@@ -327,10 +329,11 @@ def test_the_rows_the_manifests_give_are_the_old_rows() -> None:
     """Nothing the old table said is lost, and nothing it left to a default reads differently."""
     from gateway.discovery import WorkflowRegistry
 
-    records = WorkflowRegistry.from_directory(ROOT / "manifests" / "workflows").records()
+    records = [record for record in WorkflowRegistry.from_directory(ROOT / "manifests" / "workflows").records()
+               if old_key(record.contract) not in LATER]
     defaults = {"size_multiple": 32, "length_step": 8, "length_offset": 1}
     old = {name: {**defaults, **{key: value for key, value in row.items() if key != "node_roles"}} for name, row in OLD.items()}
-    for name in ("video-ltx-2.5-t2v", "video-ltx-2.5-i2v"):
+    for name in UPRIGHT:
         old[name]["may_turn"] = True  # the intentional extension beyond the frozen rows
     assert workflow_rows(records) == old
 
@@ -348,7 +351,7 @@ def test_the_section_holds_the_values_videos_yml_holds(path: Path) -> None:
     video = manifest["video"]
     old = OLD[old_key(manifest)]
     expected_size = {"default": old["default_size"], "max": old["max_size"], "multiple": old.get("size_multiple", 32)}
-    if old_key(manifest) in ("video-ltx-2.5-t2v", "video-ltx-2.5-i2v"):
+    if old_key(manifest) in UPRIGHT:
         expected_size["may_turn"] = True
     assert video["size"] == expected_size
     assert video["length"]["min_seconds"] == old["min_seconds"]

@@ -66,6 +66,18 @@ for (const [width, theme] of [
     await expectNoSeriousViolations(page);
     await page.screenshot({ path: `test-results/management-keys-list-${width}-${theme}.png` });
 
+    // The same key can last until it is revoked.
+    await row.getByRole("button", { name: `Change expiry of ${name}` }).click();
+    const expiry = page.getByRole("dialog", { name: new RegExp(`Change expiry of .${name}`) });
+    await expiry.getByRole("combobox", { name: "Lasts for" }).click();
+    await page.getByRole("option", { name: "Until you revoke it" }).click();
+    await expect.poll(() => page.evaluate(noHorizontalScroll)).toBe(true);
+    await expectNoSeriousViolations(page);
+    await page.screenshot({ path: `test-results/management-keys-expiry-${width}-${theme}.png` });
+    await expiry.getByRole("button", { name: "Save" }).click();
+    await expect(row).toContainText("Never expires");
+    await page.screenshot({ path: `test-results/management-keys-never-${width}-${theme}.png` });
+
     // The owner sees it, by person, on Apps & keys.
     await page.goto("/apps/");
     const ownerView = page.getByRole("region", { name: "Management keys" });

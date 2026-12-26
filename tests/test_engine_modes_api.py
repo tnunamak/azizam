@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from gateway import engine_modes
+from gateway import engine_modes, receipt_store
 from tests.support.fake_upstream import fake_upstreams  # noqa: F401 - fixture
 from tests.support.stems_engine import app_and_key, headers, separate, song_in_library, start_engine, submit, wait
 from tests.test_owner_engine_chain_smell import owner, smell_engine  # noqa: F401 - fixtures
@@ -19,6 +19,7 @@ TRAINING = {"name": "Reserved for training", "engines": ["smell-box"], "reason":
 @pytest.fixture
 def rig(owner, gateway, fake_upstreams, monkeypatch):  # noqa: F811 - fixtures
     monkeypatch.setattr(engine_modes, "BUSY_S", 0.02)
+    receipt_store.init_db()  # the gateway does this at its start, which this client skips; Status reads the file
     client, _, owner_id, plan_id = owner
     app_id, key = app_and_key(client, owner_id, plan_id)
     return client, gateway, start_engine(client, fake_upstreams), app_id, key
@@ -157,6 +158,22 @@ def test_status_shows_the_same_sentence(rig):
     assert sentence in json.dumps(shown.json(), ensure_ascii=False)
     send(client, "POST", "/normal")
     assert sentence not in json.dumps(client.get("/admin/api/status").json(), ensure_ascii=False)
+
+
+def test_status_provider_failure_logs_only_exception_type(rig, monkeypatch, caplog):
+    import status_endpoint
+
+    async def fail(_config):
+        raise RuntimeError("fixture details")
+
+    monkeypatch.setattr(status_endpoint, "get_cached_status", fail)
+    client, *_ = rig
+    with caplog.at_level("ERROR", logger="gateway.admin_api"):
+        shown = client.get("/admin/api/status")
+    assert shown.status_code == 200, shown.text
+    assert shown.json()["status"]["current_health"]["state"] == "unavailable"
+    assert "admin status provider failed: RuntimeError" in caplog.text
+    assert "fixture details" not in caplog.text
 
 
 def _engine(client):

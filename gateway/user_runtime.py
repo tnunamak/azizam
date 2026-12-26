@@ -1348,6 +1348,20 @@ def request_user_access(
 # A management key acts as the person who made it (docs/design/HEADLESS_MANAGEMENT_KEYS.md).
 MANAGEMENT_KEY_DEFAULT_DAYS = 90
 MANAGEMENT_KEY_MAX_DAYS = 366
+MANAGEMENT_KEY_NEVER = "never"
+
+
+def _management_key_expiry(expires_in_days: Any, now: int) -> int | None:
+    """When a key with this lifetime ends; None for the word "never". It is asked for by name: a missing value, null
+    or zero never makes a key without an end."""
+    if expires_in_days == MANAGEMENT_KEY_NEVER:
+        return None
+    if (isinstance(expires_in_days, bool) or not isinstance(expires_in_days, int)
+            or not 1 <= expires_in_days <= MANAGEMENT_KEY_MAX_DAYS):
+        raise UserPortalError("invalid_management_key",
+                              f"A key lasts between 1 and {MANAGEMENT_KEY_MAX_DAYS} days, or \"{MANAGEMENT_KEY_NEVER}\" "
+                              "for no end.", status_code=400)
+    return now + expires_in_days * 86400
 
 
 @dataclass(frozen=True)
@@ -1431,11 +1445,8 @@ def mint_management_key(
     if access == management_keys.SETUP and "owner" not in admin_store.effective_admin_roles("user", person_id, path=path):
         # It makes access plans, which only the owner may; for anyone else the key could do nothing.
         raise UserPortalError("owner_required", "Only the owner can make a key that sets up apps.", status_code=403)
-    days = MANAGEMENT_KEY_DEFAULT_DAYS if expires_in_days in (None, "") else expires_in_days
-    if isinstance(days, bool) or not isinstance(days, int) or not 1 <= days <= MANAGEMENT_KEY_MAX_DAYS:
-        raise UserPortalError("invalid_management_key",
-                              f"A key lasts between 1 and {MANAGEMENT_KEY_MAX_DAYS} days.", status_code=400)
     ts = int(time.time()) if now is None else int(now)
+    expires_at = _management_key_expiry(MANAGEMENT_KEY_DEFAULT_DAYS if expires_in_days in (None, "") else expires_in_days, ts)
     api_key = generate_admin_api_key()
     try:
         record = admin_store.create_credential_hash(
@@ -1446,7 +1457,7 @@ def mint_management_key(
             display_name=label,
             scopes=[access],
             created_by=person_id,
-            expires_at=ts + days * 86400,
+            expires_at=expires_at,
             session=session_guard.BrowserSession.of(session, person_id),
             now=ts,
             path=path,
@@ -1484,6 +1495,32 @@ def list_management_keys(session: AdminSession, *, path: Path = admin_store.DB_P
         expires_at = record.get("expires_at")
         view["active"] = record.get("revoked_at") is None and (expires_at is None or int(expires_at) > now)
         out.append(view)
+    return out
+
+
+def change_management_key_expiry(
+    session: AdminSession, credential_id: str, *, expires_in_days: Any, now: int | None = None,
+    path: Path = admin_store.DB_PATH,
+) -> dict[str, Any]:
+    """Let one of the signed-in person's own live management keys end later, sooner or never, counted from now. The key
+    itself stays the same. An ended key stays ended. Only a browser sign-in reaches this, as for making a key: a key that
+    could move its own end would have none."""
+    user = _user_from_session(session, path=path)
+    person_id = str(user["id"])
+    ts = int(time.time()) if now is None else int(now)
+    expires_at = _management_key_expiry(expires_in_days, ts)
+    if not any(record.get("id") == credential_id for record in _own_management_keys(person_id, path=path)):
+        raise UserPortalError("credential_not_found", "No such management key.", status_code=404)
+    try:
+        after = admin_store.set_person_credential_expiry(
+            credential_id, person_id=person_id, expires_at=expires_at,
+            session=session_guard.BrowserSession.of(session, person_id), now=ts, path=path)
+    except session_guard.SessionEnded as exc:
+        raise UserPortalError(exc.code, exc.message, status_code=exc.status_code) from None
+    if after is None:
+        raise UserPortalError("management_key_ended", "This key no longer works. Make a new one.", status_code=409)
+    out = _management_key_view(after)
+    out["active"] = True
     return out
 
 

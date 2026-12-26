@@ -89,6 +89,7 @@ UNMANAGED_ME_ROUTES: dict[tuple[str, str], str] = {
     ("DELETE", "/me/api/apps/{app_id}/trusted-addresses/{entry_id}"): "the signed-in person's own apps: a trusted address they remove from one of them",
     ("GET", "/me/api/management-keys"): "the signed-in person's own management keys, without secrets: no service record content",
     ("POST", "/me/api/management-keys"): "the signed-in person makes a management key that acts as themselves: no service record content",
+    ("PATCH", "/me/api/management-keys/{credential_id}"): "the signed-in person changes when one of their own management keys ends: no service record content",
     ("DELETE", "/me/api/management-keys/{credential_id}"): "the signed-in person revokes one of their own management keys: no service record content",
     ("POST", "/me/api/connection-test"): "the signed-in person's home page and connection test: no service record content",
     ("DELETE", "/me/api/credentials/{credential_id}"): "the signed-in person's own apps, keys, receipts and session: no service record content",

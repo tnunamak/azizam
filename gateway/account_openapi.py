@@ -25,6 +25,7 @@ WRITE_NOTE = ("A read-only key is refused with 403 `read_only_key`. A browser si
 # A key must never do these: they are the browser sign-in itself, or tied to it. Each says why.
 BROWSER_ONLY = {
     ("POST", "/me/api/management-keys"): "a key never makes a key: only a fresh browser sign-in does (answers key_cannot_make_keys)",
+    ("PATCH", "/me/api/management-keys/{credential_id}"): "a key that could move its own end would have none: only a fresh browser sign-in does it (answers key_cannot_make_keys)",
     ("POST", "/me/api/try-key"): "the Try page's key lives and ends with the browser sign-in that asked for it",
     ("GET", "/me/api/session"): "reports the browser sign-in; a key has none, so it answers an unauthenticated view",
     ("GET", "/me/api/session/end-token"): "the token that ends a browser sign-in; a key may not end or read one",

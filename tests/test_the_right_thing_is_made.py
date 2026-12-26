@@ -39,9 +39,10 @@ def test_a_shipped_video_workflow_makes_the_shape_that_was_asked_for(contract):
     assert wide == (1280, 704)
     assert square[0] == square[1]
     if size.may_turn:
+        long, short = video_grid.parse_size(size.max)
         assert portrait == (704, 1280)
-        assert video_grid.resolve_size("1080x1920", size) == (704, 1280)
-        assert square == (704, 704)
+        assert video_grid.resolve_size("1080x1920", size) == (short, long)
+        assert square == (short, short)
 
 
 @pytest.mark.parametrize("contract", SHIPPED_VIDEO, ids=lambda contract: contract["id"])
@@ -65,7 +66,7 @@ def test_a_shipped_video_workflow_accepts_every_size_it_is_given(contract):
     ({"width": 704, "height": 1280}, True),
     ({"width": 1280, "height": 704}, True),
     ({"width": 1280, "height": 1280}, False),
-    ({"width": 1280}, True),  # declared height default is 512
+    ({"width": 1280}, True),  # the declared height default is 512 or 544
     ({"height": 1280}, False),  # declared width default is 960
 ])
 def test_turned_video_dimensions_are_validated_together(contract, supplied, allowed):
@@ -73,7 +74,8 @@ def test_turned_video_dimensions_are_validated_together(contract, supplied, allo
     rejected = {"width", "height"} & result.rejected.keys()
     assert bool(rejected) is not allowed
     if not allowed:
-        assert any("1280x704 or 704x1280" in result.rejected[name] for name in rejected)
+        long, short = video_grid.parse_size(contract["video"]["size"]["max"])
+        assert any(f"{long}x{short} or {short}x{long}" in result.rejected[name] for name in rejected)
 
 
 # ------------------------------------------------------------------------------------------------------------ pictures

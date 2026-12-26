@@ -63,8 +63,12 @@ over every App.
    `GET`/`HEAD`; any other method gets `403 read_only_key`. Both planes ask one function,
    `gateway/management_keys.py::authorize`, before any handler runs; no route checks the level itself.
    A third level, `apps`, came later: see "Setup keys".
-4. **Expiry is required and fixed.** Default 90 days, maximum 366, chosen at creation (GitHub's org
-   maximum). Rotation is "make a new key, revoke the old one".
+4. **A key ends after 90 days unless its person picks another time, or none.** 1 to 366 days, or `"never"`
+   (changed 2026-12-26 at the owner's wish; before, an end was required). GitHub's personal tokens and Cloudflare's
+   API tokens offer "no expiration" the same way. No end must be asked for by name: a missing value means 90 days.
+   The end of a live key can be moved from the Account page, counted from now, and the key stays the same. This needs
+   a recent browser sign-in, as making a key does; a key can never move its own end. An ended key stays ended.
+   Rotation is "make a new key, revoke the old one".
 5. **Control plane only.** The data plane (`/v1/...`) accepts App keys only, as today. A management key
    sent to `/v1` is refused with a message that says to use an App key.
 6. **Step-up does not ask a key.** `step_up.py` already treats a key as its own proof. A management key

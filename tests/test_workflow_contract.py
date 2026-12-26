@@ -31,7 +31,7 @@ ROOT = Path(__file__).resolve().parent.parent
 BUNDLED = sorted((ROOT / "manifests" / "workflows").glob("*.yml"))
 # Frozen schema 1 copies of the retained bundled workflows.
 # Workflows added after the schema 1 release: native schema 2, so they have no frozen schema 1 copy.
-POST_RELEASE = {"ace-music-v1-flash", "ideogram-4.6"}
+POST_RELEASE = {"ace-music-v1-flash", "ideogram-4.6", "video-ltx-2.5-keyframes-sound", "video-minimax-h3-keyframes-sound"}
 V1_FIXTURES = sorted((ROOT / "tests" / "fixtures" / "workflows_v1").glob("*.yml"))
 sys.path.insert(0, str(ROOT / "scripts"))
 import workflow_contract as command  # noqa: E402

@@ -138,8 +138,8 @@ unprobed_endpoint = 0
 
 # Python tier time (scripts/ci/policy.py "time"). Seconds of setup, call and teardown per first-attempt pytest case, as
 # cases.jsonl records them. A case over pytest_case_max_s fails the gate unless [time.slow] lists it (its ID, where `*`
-# matches any text) with a max_s it stays within and the reason it cannot be faster; pytest_total_s caps the summed time
-# of all cases. Both only fall: the policy refuses a value above the target branch's.
+# matches any text) with a max_s it stays within and the reason it cannot be faster; when all cases together take more
+# than pytest_total_s, the summary names the five slowest files and the gate still passes. Both only fall: the policy refuses a value above the target branch's.
 #
 # Measured on perf/python-gate-speed (2026-11-23): 32,025 cases, summed 2,474 s at 4 workers (load 18-51) and 3,756 s at
 # 8 workers (load 22-48); 101 case groups took over 5 s in one of the two runs. Each [time.slow] max_s is 1.6 times the

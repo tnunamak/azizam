@@ -226,7 +226,7 @@ def test_a_patch_over_a_release_record_with_no_known_schema_1_form_is_kept_disab
     assert "enabled" not in kept and kept["manifest"] == entry["manifest"]
 
 
-POST_RELEASE = {"ace-music-v1-flash", "ideogram-4.6"}  # native schema 2 workflows added after the schema 1 release
+POST_RELEASE = {"ace-music-v1-flash", "ideogram-4.6", "video-ltx-2.5-keyframes-sound", "video-minimax-h3-keyframes-sound"}  # native schema 2 workflows added after the schema 1 release
 
 
 # -- the frozen copy -------------------------------------------------------------------------------------------------------

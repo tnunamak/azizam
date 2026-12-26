@@ -1090,7 +1090,7 @@
     }
   },
   "shared": {
-    "bytes": 9951,
+    "bytes": 10046,
     "full": {
       "info": {
         "description": "OpenAI-compatible gateway plus native workflow routes. Discover with `GET /gateway/v1/workflows` and the `x-azizam-workflows` list in this document: each workflow names its sync route, its async route, and where every input goes. Slow work (video, long music) goes through an async route: submit, poll, then fetch the content.",
@@ -1427,16 +1427,18 @@
         "video.generate.ltx-2.5-i2v",
         "video.generate.ltx-2.5-keyframes",
         "video.generate.ltx-2.5-keyframes-mid",
+        "video.generate.ltx-2.5-keyframes-sound",
         "video.generate.ltx-2.5-long",
         "video.generate.ltx-2.5-t2v",
         "video.generate.minimax-h3-i2v",
         "video.generate.minimax-h3-keyframes",
         "video.generate.minimax-h3-keyframes-mid",
+        "video.generate.minimax-h3-keyframes-sound",
         "video.generate.minimax-h3-long",
         "video.generate.minimax-h3-t2v"
       ]
     },
-    "sha256": "e83a84ef79a9b42128447150c172ce186b6886646859bf3854c145c0e8c213ab"
+    "sha256": "8116ca839c429dfd5fc686c5309a6d37966156c92db2250897e7ccfd2fc3c64e"
   },
   "workflows": {
     "audio.generate.ace-music-v1-flash": {
@@ -4403,7 +4405,7 @@
       "sha256": "4f56dce22002a87d4b6eeecfe0688f31170829b82372f6f633a9c26f55a9f6ec"
     },
     "video.generate.ltx-2.5-keyframes": {
-      "bytes": 7327,
+      "bytes": 7380,
       "full": {
         "catalog_entry": {
           "aliases": [],
@@ -4581,8 +4583,9 @@
                 "x-azizam-step": 8
               },
               "height": {
+                "default": 512,
                 "description": "Video height in pixels.",
-                "maximum": 704,
+                "maximum": 1280,
                 "minimum": 64,
                 "type": "integer"
               },
@@ -4631,6 +4634,7 @@
                 "type": "integer"
               },
               "width": {
+                "default": 960,
                 "description": "Video width in pixels.",
                 "maximum": 1280,
                 "minimum": 64,
@@ -4651,7 +4655,7 @@
         "extension_ref": "#/components/schemas/WorkflowExtensionInputs_video_generate_ltx_2_5_keyframes",
         "run_path": null
       },
-      "sha256": "9f322cbe75e22b95d07371ff0075e3ea744ee57f07ca4a8879d809744256553e"
+      "sha256": "ada94f94202364c9832156132d8e96291169eba53d496454f751191e0d26d2d4"
     },
     "video.generate.ltx-2.5-keyframes-mid": {
       "bytes": 9352,
@@ -4953,6 +4957,275 @@
         "run_path": null
       },
       "sha256": "7aa6ab4fee6f86d31842ef25ca9a9750ed9954a090469f5c3a5baa62ed235e5c"
+    },
+    "video.generate.ltx-2.5-keyframes-sound": {
+      "bytes": 8264,
+      "full": {
+        "catalog_entry": {
+          "aliases": [],
+          "description": "Make a video that starts on one picture and ends on another, and moves to a voice or a song you give. The sound stays exactly as it is.",
+          "display_name": "LTX 2.5 Distilled Keyframes with a Given Sound",
+          "execution": {
+            "async": {
+              "cancel": {
+                "method": "DELETE",
+                "path": "/v1/videos/{video_id}"
+              },
+              "content": {
+                "method": "GET",
+                "path": "/v1/videos/{video_id}/content"
+              },
+              "fields": {
+                "frame_rate": {
+                  "in": "none"
+                },
+                "frames": {
+                  "field": "frames",
+                  "in": "extension"
+                },
+                "height": {
+                  "combine": [
+                    "width",
+                    "height"
+                  ],
+                  "field": "size",
+                  "in": "body"
+                },
+                "image": {
+                  "field": "input_reference",
+                  "in": "body"
+                },
+                "image_strength": {
+                  "field": "image_strength",
+                  "in": "body"
+                },
+                "img_compression": {
+                  "field": "img_compression",
+                  "in": "extension"
+                },
+                "last_frame": {
+                  "field": "last_frame",
+                  "in": "extension"
+                },
+                "last_frame_strength": {
+                  "field": "last_frame_strength",
+                  "in": "extension"
+                },
+                "negative_prompt": {
+                  "field": "negative_prompt",
+                  "in": "body"
+                },
+                "prompt": {
+                  "field": "prompt",
+                  "in": "body"
+                },
+                "seed": {
+                  "field": "seed",
+                  "in": "body"
+                },
+                "sound": {
+                  "field": "sound",
+                  "in": "extension"
+                },
+                "width": {
+                  "combine": [
+                    "width",
+                    "height"
+                  ],
+                  "field": "size",
+                  "in": "body"
+                }
+              },
+              "kind": "video",
+              "poll": {
+                "method": "GET",
+                "path": "/v1/videos/{video_id}"
+              },
+              "statuses": [
+                "queued",
+                "in_progress",
+                "completed",
+                "failed"
+              ],
+              "submit": {
+                "content_type": "application/json",
+                "method": "POST",
+                "model": "video-ltx-2.5-keyframes-sound",
+                "path": "/v1/videos"
+              },
+              "terminal": [
+                "completed",
+                "failed"
+              ]
+            },
+            "recommended": "async",
+            "sync": null
+          },
+          "id": "video.generate.ltx-2.5-keyframes-sound",
+          "inputs_schema": {
+            "$ref": "#/components/schemas/WorkflowInputs_video_generate_ltx_2_5_keyframes_sound"
+          },
+          "intent": "video.generate",
+          "outputs": [
+            {
+              "media_type": "video/mp4",
+              "name": "video"
+            }
+          ],
+          "route_inputs": [
+            {
+              "description": "Clip length in seconds.",
+              "field": "seconds",
+              "in": "body",
+              "maximum": 10,
+              "minimum": 1,
+              "name": "seconds",
+              "type": "number"
+            }
+          ],
+          "short_id": "ltx-2.5-keyframes-sound",
+          "status": "current",
+          "superseded_by": null,
+          "typical_seconds": 40.0
+        },
+        "components": {
+          "WorkflowExtensionInputs_video_generate_ltx_2_5_keyframes_sound": {
+            "additionalProperties": false,
+            "description": "Make a video that starts on one picture and ends on another, and moves to a voice or a song you give. The sound stays exactly as it is.",
+            "properties": {
+              "frames": {
+                "description": "Exact frame count on the 8N+1 grid; wins over `seconds`.",
+                "maximum": 241,
+                "minimum": 9,
+                "type": "integer",
+                "x-azizam-offset": 1,
+                "x-azizam-step": 8
+              },
+              "img_compression": {
+                "default": 18,
+                "description": "Compression used for the guide pictures before they are encoded; 0 to 100.",
+                "maximum": 100,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "last_frame": {
+                "description": "Media input: a data URI, an http(s) URL, or a gateway asset or video reference. The picture the video ends on.",
+                "type": "string",
+                "x-azizam-asset": true
+              },
+              "last_frame_strength": {
+                "default": 1,
+                "description": "Adjust how strongly the ending picture shapes the last frame; 1 pins it.",
+                "maximum": 1,
+                "minimum": 0,
+                "type": "number"
+              },
+              "sound": {
+                "description": "Media input: a data URI, an http(s) URL, or a gateway asset or video reference. The sound the video moves to. It should be as long as the video.",
+                "type": "string",
+                "x-azizam-asset": true
+              }
+            },
+            "required": [
+              "last_frame",
+              "sound"
+            ],
+            "title": "LTX 2.5 Distilled Keyframes with a Given Sound",
+            "type": "object",
+            "x-azizam-workflow-id": "video.generate.ltx-2.5-keyframes-sound"
+          },
+          "WorkflowInputs_video_generate_ltx_2_5_keyframes_sound": {
+            "additionalProperties": false,
+            "description": "Make a video that starts on one picture and ends on another, and moves to a voice or a song you give. The sound stays exactly as it is.",
+            "properties": {
+              "frames": {
+                "description": "Exact frame count on the 8N+1 grid; wins over `seconds`.",
+                "maximum": 241,
+                "minimum": 9,
+                "type": "integer",
+                "x-azizam-offset": 1,
+                "x-azizam-step": 8
+              },
+              "height": {
+                "default": 512,
+                "description": "Video height in pixels.",
+                "maximum": 1280,
+                "minimum": 64,
+                "type": "integer"
+              },
+              "image": {
+                "description": "Media input: a data URI, an http(s) URL, or a gateway asset or video reference. The picture the video starts from.",
+                "type": "string",
+                "x-azizam-asset": true
+              },
+              "image_strength": {
+                "default": 0.7,
+                "description": "Adjust how strongly the starting picture shapes the video.",
+                "maximum": 1,
+                "minimum": 0,
+                "type": "number"
+              },
+              "img_compression": {
+                "default": 18,
+                "description": "Compression used for the guide pictures before they are encoded; 0 to 100.",
+                "maximum": 100,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "last_frame": {
+                "description": "Media input: a data URI, an http(s) URL, or a gateway asset or video reference. The picture the video ends on.",
+                "type": "string",
+                "x-azizam-asset": true
+              },
+              "last_frame_strength": {
+                "default": 1,
+                "description": "Adjust how strongly the ending picture shapes the last frame; 1 pins it.",
+                "maximum": 1,
+                "minimum": 0,
+                "type": "number"
+              },
+              "negative_prompt": {
+                "description": "Describe anything you want left out.",
+                "type": "string"
+              },
+              "prompt": {
+                "description": "Describe the scene, action, and mood.",
+                "type": "string"
+              },
+              "seed": {
+                "description": "Use the same number to repeat a variation with the same settings.",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "sound": {
+                "description": "Media input: a data URI, an http(s) URL, or a gateway asset or video reference. The sound the video moves to. It should be as long as the video.",
+                "type": "string",
+                "x-azizam-asset": true
+              },
+              "width": {
+                "default": 960,
+                "description": "Video width in pixels.",
+                "maximum": 1280,
+                "minimum": 64,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "prompt",
+              "image",
+              "last_frame",
+              "sound"
+            ],
+            "title": "LTX 2.5 Distilled Keyframes with a Given Sound",
+            "type": "object",
+            "x-azizam-workflow-id": "video.generate.ltx-2.5-keyframes-sound"
+          }
+        },
+        "extension_carried_by_routes": [],
+        "extension_ref": "#/components/schemas/WorkflowExtensionInputs_video_generate_ltx_2_5_keyframes_sound",
+        "run_path": null
+      },
+      "sha256": "3ac894a1377cf3b56f782203938e1f75832a93cee21139f98795cc516714d5fa"
     },
     "video.generate.ltx-2.5-long": {
       "bytes": 3902,
@@ -5451,7 +5724,7 @@
       "sha256": "7d8a56057a07bcbf45ce179bb0ecb5830e7b15a91e40e097a98965ef2b2a2093"
     },
     "video.generate.minimax-h3-keyframes": {
-      "bytes": 6030,
+      "bytes": 6083,
       "full": {
         "catalog_entry": {
           "aliases": [],
@@ -5610,8 +5883,9 @@
                 "x-azizam-step": 17
               },
               "height": {
+                "default": 544,
                 "description": "Video height in pixels.",
-                "maximum": 768,
+                "maximum": 1344,
                 "minimum": 64,
                 "type": "integer"
               },
@@ -5642,6 +5916,7 @@
                 "type": "integer"
               },
               "width": {
+                "default": 960,
                 "description": "Video width in pixels.",
                 "maximum": 1344,
                 "minimum": 64,
@@ -5662,7 +5937,7 @@
         "extension_ref": "#/components/schemas/WorkflowExtensionInputs_video_generate_minimax_h3_keyframes",
         "run_path": null
       },
-      "sha256": "51a93dd82ecd35488f0fb32e74fac50404bb15fc5855cbfbe5d36f97e8e16bfe"
+      "sha256": "3cb62e3519c462a3d2f416e83d196c7b5e00ee4f760a80224ee4f6873be8d814"
     },
     "video.generate.minimax-h3-keyframes-mid": {
       "bytes": 7500,
@@ -5909,6 +6184,238 @@
         "run_path": null
       },
       "sha256": "bdc4dac0dd1606817a49984bc0a5d78fa8cd33c79cb5fc278ef9a8e49fe3fbef"
+    },
+    "video.generate.minimax-h3-keyframes-sound": {
+      "bytes": 6946,
+      "full": {
+        "catalog_entry": {
+          "aliases": [],
+          "description": "Make a video that starts on one picture and ends on another, and moves to a voice or a song you give. The sound stays exactly as it is.",
+          "display_name": "MiniMax H3 Keyframes with a Given Sound",
+          "execution": {
+            "async": {
+              "cancel": {
+                "method": "DELETE",
+                "path": "/v1/videos/{video_id}"
+              },
+              "content": {
+                "method": "GET",
+                "path": "/v1/videos/{video_id}/content"
+              },
+              "fields": {
+                "frame_rate": {
+                  "in": "none"
+                },
+                "frames": {
+                  "field": "frames",
+                  "in": "extension"
+                },
+                "height": {
+                  "combine": [
+                    "width",
+                    "height"
+                  ],
+                  "field": "size",
+                  "in": "body"
+                },
+                "image": {
+                  "field": "input_reference",
+                  "in": "body"
+                },
+                "last_frame": {
+                  "field": "last_frame",
+                  "in": "extension"
+                },
+                "prompt": {
+                  "field": "prompt",
+                  "in": "body"
+                },
+                "seed": {
+                  "field": "seed",
+                  "in": "body"
+                },
+                "sound": {
+                  "field": "sound",
+                  "in": "extension"
+                },
+                "steps": {
+                  "field": "steps",
+                  "in": "extension"
+                },
+                "width": {
+                  "combine": [
+                    "width",
+                    "height"
+                  ],
+                  "field": "size",
+                  "in": "body"
+                }
+              },
+              "kind": "video",
+              "poll": {
+                "method": "GET",
+                "path": "/v1/videos/{video_id}"
+              },
+              "statuses": [
+                "queued",
+                "in_progress",
+                "completed",
+                "failed"
+              ],
+              "submit": {
+                "content_type": "application/json",
+                "method": "POST",
+                "model": "video-minimax-h3-keyframes-sound",
+                "path": "/v1/videos"
+              },
+              "terminal": [
+                "completed",
+                "failed"
+              ]
+            },
+            "recommended": "async",
+            "sync": null
+          },
+          "id": "video.generate.minimax-h3-keyframes-sound",
+          "inputs_schema": {
+            "$ref": "#/components/schemas/WorkflowInputs_video_generate_minimax_h3_keyframes_sound"
+          },
+          "intent": "video.generate",
+          "outputs": [
+            {
+              "media_type": "video/mp4",
+              "name": "video"
+            }
+          ],
+          "route_inputs": [
+            {
+              "description": "Clip length in seconds.",
+              "field": "seconds",
+              "in": "body",
+              "maximum": 10,
+              "minimum": 2,
+              "name": "seconds",
+              "type": "number"
+            }
+          ],
+          "short_id": "minimax-h3-keyframes-sound",
+          "status": "current",
+          "superseded_by": null,
+          "typical_seconds": 120.0
+        },
+        "components": {
+          "WorkflowExtensionInputs_video_generate_minimax_h3_keyframes_sound": {
+            "additionalProperties": false,
+            "description": "Make a video that starts on one picture and ends on another, and moves to a voice or a song you give. The sound stays exactly as it is.",
+            "properties": {
+              "frames": {
+                "description": "Exact frame count on the 17N+5 grid; wins over `seconds`.",
+                "maximum": 362,
+                "minimum": 22,
+                "type": "integer",
+                "x-azizam-offset": 5,
+                "x-azizam-step": 17
+              },
+              "last_frame": {
+                "description": "Media input: a data URI, an http(s) URL, or a gateway asset or video reference. The picture the video ends on.",
+                "type": "string",
+                "x-azizam-asset": true
+              },
+              "sound": {
+                "description": "Media input: a data URI, an http(s) URL, or a gateway asset or video reference. The sound the video moves to. It should be as long as the video.",
+                "type": "string",
+                "x-azizam-asset": true
+              },
+              "steps": {
+                "default": 8,
+                "description": "More steps take longer.",
+                "maximum": 50,
+                "minimum": 1,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "last_frame",
+              "sound"
+            ],
+            "title": "MiniMax H3 Keyframes with a Given Sound",
+            "type": "object",
+            "x-azizam-workflow-id": "video.generate.minimax-h3-keyframes-sound"
+          },
+          "WorkflowInputs_video_generate_minimax_h3_keyframes_sound": {
+            "additionalProperties": false,
+            "description": "Make a video that starts on one picture and ends on another, and moves to a voice or a song you give. The sound stays exactly as it is.",
+            "properties": {
+              "frames": {
+                "description": "Exact frame count on the 17N+5 grid; wins over `seconds`.",
+                "maximum": 362,
+                "minimum": 22,
+                "type": "integer",
+                "x-azizam-offset": 5,
+                "x-azizam-step": 17
+              },
+              "height": {
+                "default": 544,
+                "description": "Video height in pixels.",
+                "maximum": 1344,
+                "minimum": 64,
+                "type": "integer"
+              },
+              "image": {
+                "description": "Media input: a data URI, an http(s) URL, or a gateway asset or video reference. The picture the video starts from.",
+                "type": "string",
+                "x-azizam-asset": true
+              },
+              "last_frame": {
+                "description": "Media input: a data URI, an http(s) URL, or a gateway asset or video reference. The picture the video ends on.",
+                "type": "string",
+                "x-azizam-asset": true
+              },
+              "prompt": {
+                "description": "Describe the scene, action, and mood.",
+                "type": "string"
+              },
+              "seed": {
+                "description": "Use the same number to repeat a variation with the same settings.",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "sound": {
+                "description": "Media input: a data URI, an http(s) URL, or a gateway asset or video reference. The sound the video moves to. It should be as long as the video.",
+                "type": "string",
+                "x-azizam-asset": true
+              },
+              "steps": {
+                "default": 8,
+                "description": "More steps take longer.",
+                "maximum": 50,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "width": {
+                "default": 960,
+                "description": "Video width in pixels.",
+                "maximum": 1344,
+                "minimum": 64,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "prompt",
+              "image",
+              "last_frame",
+              "sound"
+            ],
+            "title": "MiniMax H3 Keyframes with a Given Sound",
+            "type": "object",
+            "x-azizam-workflow-id": "video.generate.minimax-h3-keyframes-sound"
+          }
+        },
+        "extension_carried_by_routes": [],
+        "extension_ref": "#/components/schemas/WorkflowExtensionInputs_video_generate_minimax_h3_keyframes_sound",
+        "run_path": null
+      },
+      "sha256": "65a43c4526750b7eb24b409d5d1cf4318ac8606d93d5e0cf258b9d1c7b4181b1"
     },
     "video.generate.minimax-h3-long": {
       "bytes": 3624,

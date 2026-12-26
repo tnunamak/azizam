@@ -1,3 +1,4 @@
+import { capabilityView, verdictFor } from "./capability-state";
 import { describe, expect, it, vi } from "vitest";
 import { availabilityReason, stateReason, statusSummaryCopy } from "./status-copy";
 
@@ -147,4 +148,26 @@ describe("availability copy remedies", () => {
     expect(copy).toBe("No capabilities are available to your account yet. Ask the owner to check your account access.");
     expect(copy).not.toMatch(/try again/i);
   });
+});
+
+it("names a common future end of an unavailable pause but not a past one", () => {
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(new Date("2026-12-26T12:00:00Z"));
+    const summary = { state: "unavailable", reason_code: "unavailable_held", affected_capability_ids: ["chat"] };
+    expect(statusSummaryCopy({ ...summary, resumes_at: "2026-12-26T13:00:00Z" })).toMatch(/Chat is out of use until about/);
+    expect(statusSummaryCopy({ ...summary, resumes_at: "2026-12-26T11:00:00Z" })).toBe("Chat is out of use for now.");
+  } finally { vi.useRealTimers(); }
+});
+
+it("the live status verdict only uses a shared future pause end", () => {
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(new Date("2026-12-26T12:00:00Z"));
+    const held = (key: string, resumesAt?: string) => capabilityView({ key, label: key, status: "unavailable", reason_code: "unavailable_held", available: false, resumesAt }, { now: Date.now() / 1000 });
+    const time = "2026-12-26T13:00:00Z";
+    expect(verdictFor([held("Chat", time), held("Images", time)]).text).toMatch(/Chat and images out of use until about/);
+    expect(verdictFor([held("Chat", time), held("Images")]).text).toBe("Chat and images off for now");
+    expect(verdictFor([held("Chat", time), held("Images", "2026-12-26T14:00:00Z")]).text).toBe("Chat and images off for now");
+  } finally { vi.useRealTimers(); }
 });

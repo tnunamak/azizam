@@ -3315,6 +3315,35 @@ def set_app_credential_privacy_permission(
     return _credential_row_to_dict(updated)
 
 
+def set_person_credential_expiry(
+    cred_id: str, *, person_id: str, expires_at: int | None, session: session_guard.BrowserSession,
+    now: int | None = None, path: Path = DB_PATH,
+) -> dict[str, Any] | None:
+    """Move the end of one live key that acts as ``person_id``; ``expires_at`` None is no end. The key, its hash and its
+    access stay as they are. None when the person has no such live key. The sign-in, the ownership, the change and its
+    audit entry are one transaction."""
+    if session is None:
+        raise ValueError("a signed-in browser session is required")
+    ts = _now() if now is None else int(now)
+    with _conn(path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        session_guard.require_live(conn, session, now=ts)
+        before = conn.execute(
+            "SELECT * FROM credentials WHERE id = ? AND subject_kind = 'user' AND subject_id = ? AND revoked_at IS NULL "
+            "AND (expires_at IS NULL OR expires_at > ?)", (cred_id, person_id, ts)).fetchone()
+        if before is None:
+            return None
+        conn.execute("UPDATE credentials SET expires_at = ? WHERE id = ?", (expires_at, cred_id))
+        _record_audit_in_transaction(
+            conn, "credential.management_key.expiry", actor_kind="user", actor_id=person_id, actor_label=None,
+            target_kind="credential", target_id=cred_id,
+            metadata={"prefix": before["prefix"], "expires_at_before": before["expires_at"], "expires_at": expires_at}, now=ts,
+        )
+        conn.commit()
+        updated = conn.execute("SELECT * FROM credentials WHERE id = ?", (cred_id,)).fetchone()
+    return _credential_row_to_dict(updated)
+
+
 def rename_app_credential(
     cred_id: str,
     display_name: str,

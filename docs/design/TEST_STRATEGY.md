@@ -345,7 +345,7 @@ Not merged (different seams): the redaction layers, swap drain unit vs lifecycle
 
 ## 6. Budgets
 
-Every target is provisional until measured on this host at the recorded load. Time is observational: the weekly report shows a rolling p50 and p95 over the last 20 gate runs, with the sample size and the end-to-end critical path (lock wait, compose, Python, browser lanes); no gate fails on time. A p95 from fewer than 20 runs is not reported.
+Every target is provisional until measured on this host at the recorded load. Time is observational: the weekly report shows a rolling p50 and p95 over the last 20 gate runs, with the sample size and the end-to-end critical path (lock wait, compose, Python, browser lanes); the time of a whole tier or gate never fails it. Over `pytest_total_s` the Python tier names its five slowest files. Only a single case far over its own limit fails (`tests/budgets.toml` `[time]`): that is a fault of the case, not of the machine. A p95 from fewer than 20 runs is not reported.
 
 **Count units:** pytest collected items (each parameter set counts; subtests reported, not counted); vitest test cases; Playwright test × project. Quarantined cases count before deselection, so quarantine cannot buy budget.
 

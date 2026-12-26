@@ -127,9 +127,9 @@ def test_malformed_custom_wrapper_is_not_delivered_as_a_successful_call(argument
 
 
 @pytest.mark.parametrize("cut", ["", '{"inp', '{"input":"*** Begin'])
-@pytest.mark.parametrize("name", ["apply_patch", "tool_search"])
+@pytest.mark.parametrize("name", ["apply_patch", "tool_search", "lookup"])
 def test_a_call_cut_by_the_output_limit_is_left_out_and_the_rest_is_kept(name, cut):
-    req = {"input": "Edit", "tools": [CUSTOM_TOOL, {
+    req = {"input": "Edit", "tools": [CUSTOM_TOOL, {"type": "function", "name": "lookup", "parameters": {"type": "object"}}, {
         "type": "tool_search", "execution": "client", "description": "Find tools", "parameters": {"type": "object"}}]}
     whole = call("apply_patch", json.dumps({"input": PATCH_INPUT}))
     message = {"content": "I will edit two files.", "tool_calls": [whole, call(name, cut, 1)]}
@@ -152,6 +152,8 @@ def test_a_call_cut_by_the_output_limit_is_left_out_and_the_rest_is_kept(name, c
         assert response["output"][1]["input"] == PATCH_INPUT
 
     # Only the last call can be cut: one before it that cannot be read is still the engine's fault.
+    if name == "lookup" and not cut:
+        return  # a finished plain call without arguments, see the test of the plain function below
     with pytest.raises(ValueError, match="Upstream"):
         results({"tool_calls": [call(name, cut), call("apply_patch", whole["function"]["arguments"], 1)]})
 
@@ -218,3 +220,18 @@ def test_custom_output_retains_file_input_rejection():
         rt.to_chat_completions({"input": [{"type": "custom_tool_call_output", "call_id": "call_0",
                                           "output": [{"type": "input_file", "file_id": "file_test"}]}]})
     assert raised.value.param == "input[0].output[0]"
+
+
+@pytest.mark.parametrize("first", ['{"id":"one"}', ""])
+def test_plain_function_cut_leaves_text_and_no_half_call(first):
+    # Some engines send a finished call without arguments as an empty string: only the last call can be half written.
+    req = {"input": "Look up two things", "tools": [
+        {"type": "function", "name": "lookup", "parameters": {"type": "object"}}]}
+    message = {"content": "I found the first.", "tool_calls": [
+        call("lookup", first), call("lookup", '{"id":"tw', 1)]}
+    body = rt.from_chat_completions({"choices": [{"message": message, "finish_reason": "length"}]},
+                                    response_id="resp_test", created_at=123, original_request=req)
+    assert body["status"] == "incomplete"
+    assert body["output_text"] == "I found the first."
+    assert [item["type"] for item in body["output"]] == ["message", "function_call"]
+    assert body["output"][1]["arguments"] == first

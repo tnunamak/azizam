@@ -31,6 +31,19 @@ MODE = "declared_operation"
 _LOG = logging.getLogger(__name__)
 
 
+def resumes(job: Mapping[str, Any] | None) -> bool:
+    """Whether a new gateway can go on with this unfinished job: the engine has it, under an id that was saved. A remote
+    engine's job is not resumed, because its admission ended with the gateway that made it."""
+    metadata = (job or {}).get("metadata") or {}
+    return bool(metadata.get("mode") == MODE and metadata.get("protocol_job") and not metadata.get("remote_binding")
+                and not media_jobs.is_terminal(str(job.get("status") or "")))
+
+
+def holds_up_a_restart(job_id: str) -> bool:
+    """Whether a restart must wait for this running job, because it would be lost."""
+    return not resumes(media_jobs.get(job_id, audience="internal", path=media_jobs.DB_PATH))
+
+
 def resolve(registry: Mapping[str, Any], intent: str, model: Any) -> dispatch.Target | None:
     """The target for a declared operation, or None when no enabled engine declares it for this model.
 
