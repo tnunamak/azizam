@@ -83,6 +83,30 @@ def input_refusals(body: Mapping[str, Any] | None) -> tuple[InputRefusal, ...]:
     return tuple(facts)
 
 
+def absent_parts(body: Mapping[str, Any] | None, graph: Mapping[str, Any], files: frozenset[str]) -> tuple[str, ...]:
+    """The node type or model files a refusal proves the engine does not have, by the names this gateway sent.
+
+    ``graph`` is the graph that was submitted and ``files`` the names of the model files its workflow declares. A refused
+    value counts only when it is one of them: any other refused choice is a fault of the request or of the workflow. A name
+    is read from ``graph``, never from the engine's answer.
+    """
+    error = body.get("error") if isinstance(body, Mapping) else None
+    if isinstance(error, Mapping) and error.get("type") == "missing_node_type":
+        extra = error.get("extra_info")
+        kind = extra.get("class_type") if isinstance(extra, Mapping) else None
+        sent = {node.get("class_type") for node in graph.values() if isinstance(node, Mapping)}
+        return (kind,) if _refusal_identifier(kind) and kind in sent else ()
+    names: list[str] = []
+    for fact in input_refusals(body):
+        node = graph.get(fact.node_id)
+        value = (node.get("inputs") or {}).get(fact.input_name) if isinstance(node, Mapping) else None
+        name = value.replace("\\", "/").rsplit("/", 1)[-1] if isinstance(value, str) else ""
+        if name not in files:
+            return ()
+        names.append(name)
+    return tuple(dict.fromkeys(names))
+
+
 def validate_workflow_graph(workflow: Any) -> list[str]:
     """Return clear validation errors for a loaded ComfyUI API workflow graph."""
     if not isinstance(workflow, Mapping):

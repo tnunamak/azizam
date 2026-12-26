@@ -949,3 +949,30 @@ def test_a_job_the_engine_lost_reads_plainly_and_can_be_run_again():
     assert (failed.code, failed.upstream_status, failed.retryable) == ("upstream_orphaned", 502, True)
     assert failed.client_message == "The engine restarted and lost this job. Run it again."
     assert "prompt_id" not in failed.client_message and "ComfyUI" not in failed.client_message
+
+
+@pytest.mark.parametrize("body,graph,code", [
+    ({"error": {"type": "missing_node_type", "extra_info": {"node_id": "10", "class_type": "CutOut"}}, "node_errors": {}},
+     {"10": {"class_type": "CutOut", "inputs": {}}}, "required_file_missing"),
+    # a name this gateway did not send is not repeated
+    ({"error": {"type": "missing_node_type", "extra_info": {"node_id": "10", "class_type": "Other"}}, "node_errors": {}},
+     {"10": {"class_type": "CutOut", "inputs": {}}}, "upstream_refused"),
+    (json.loads(REAL_INPUT_REFUSAL), {"5": {"class_type": "Loader", "inputs": {"keyscale": "sub/model.safetensors"}}},
+     "required_file_missing"),
+    # a refused choice that is no declared file is a fault of the workflow, as before
+    (json.loads(REAL_INPUT_REFUSAL), {"5": {"class_type": "Loader", "inputs": {"keyscale": "Dm"}}}, "upstream_refused"),
+])
+def test_a_refusal_over_a_file_or_add_on_the_engine_lacks_says_so(monkeypatch, body, graph, code):
+    from gateway import engine_inventory, public_failure
+    woken = []
+    monkeypatch.setattr(engine_inventory, "wake", lambda: woken.append(1))
+    failed = failure_of(graph_round.RoundFailure(graph_round.REFUSED, status=400, refusal_body=body),
+                        SimpleNamespace(label="Engine"), None, "binding", graph=graph,
+                        requires={"models": [{"role": "vae", "path": "vae/model.safetensors"}]})
+    assert (failed.code, bool(woken)) == (code, code == "required_file_missing")
+    assert "Other" not in str(failed)
+    if woken:
+        assert not failed.retryable
+        shown = public_failure.project_job({"status": "failed", "error_category": failed.category,
+                                            "error": {"code": failed.code, "message": str(failed)}})
+        assert shown["error"].startswith("The engine is missing a file or an add-on")

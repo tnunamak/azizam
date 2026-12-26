@@ -510,7 +510,7 @@ describe("kept-off engines", () => {
     mount({ enabled: false, check: { status: "not_started" }, key: { state: "none" }, capabilities: [], models: [] });
     expect(await screen.findByText("Not checked yet; checked when you turn it on or press Check now")).toBeVisible();
     expect(screen.getAllByText("Not checked yet")).toHaveLength(2);
-    expect(screen.getByText("Not known yet. Azizam looks the first time the engine starts, or when you press Check now.")).toBeVisible();
+    expect(screen.getByText("Not known yet. Use the engine once, or start it, then press Check now.")).toBeVisible();
     expect(screen.queryByRole("button", { name: "Open Start and stop" })).toBeNull();
     expect(screen.getByText("No process is configured. This page can edit existing process settings; it cannot create process control.")).toBeVisible();
     const update = vi.spyOn(enginesApi, "update").mockResolvedValue(registry);

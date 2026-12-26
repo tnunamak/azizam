@@ -29,6 +29,7 @@ from typing import Any
 log = logging.getLogger(__name__)
 
 REFRESH_EVERY_S = 300.0   # the loop reads each engine's list this often
+UNREAD_EVERY_S = 30.0     # and an engine with no fresh list this often: it may just have started
 MAX_AGE_S = 900.0         # a kept list older than this is not known (three missed reads)
 FIRST_READ_AFTER_S = 5.0  # the first read, after start-up
 READ_TIMEOUT_S = 10.0
@@ -86,10 +87,23 @@ def from_node_list(body: Any, *, fetched_at: float, url: str = "") -> NodeInvent
 # ------------------------------------------------------------------------------------------------ the kept lists
 
 _KEPT: dict[str, NodeInventory] = {}
+_UNREADABLE: set[str] = set()
+
+
+# The running loop and its wake-up call: set by ``run_loop``, used by ``wake`` from any thread.
+_LOOP: tuple[asyncio.AbstractEventLoop, asyncio.Event] | None = None
 
 
 def reset() -> None:
     _KEPT.clear()
+    _UNREADABLE.clear()
+
+
+def wake() -> None:
+    """Read every list again now. Called when an engine showed that a kept list is wrong or not there yet."""
+    held = _LOOP
+    if held is not None and not held[0].is_closed():
+        held[0].call_soon_threadsafe(held[1].set)
 
 
 def store(service_id: str, inventory: NodeInventory) -> None:
@@ -183,8 +197,11 @@ def refresh_all(
                 raise ValueError("the answer is not a node list")
         except Exception as exc:  # noqa: BLE001 - any failed read keeps the earlier list, and the listing fails open
             report[service_id] = type(exc).__name__
-            log.warning("engine node list for %s could not be read: %s", service_id, type(exc).__name__)
+            if service_id not in _UNREADABLE:       # an engine that is off is said once, not every round
+                log.warning("engine node list for %s could not be read: %s", service_id, type(exc).__name__)
+                _UNREADABLE.add(service_id)
             continue
+        _UNREADABLE.discard(service_id)
         _KEPT[service_id] = inventory
         report[service_id] = None
     return report
@@ -193,23 +210,38 @@ def refresh_all(
 async def run_loop(
     stop: asyncio.Event, sources: Callable[[], Mapping[str, Source]], *,
     fetch: Callable[[Source], Any] = fetch_node_list, every_s: float = REFRESH_EVERY_S,
-    first_after_s: float = FIRST_READ_AFTER_S,
+    first_after_s: float = FIRST_READ_AFTER_S, unread_every_s: float = UNREAD_EVERY_S,
 ) -> None:
-    """Read the engines' node lists until ``stop`` is set: once after ``first_after_s``, then every ``every_s``.
-    One read at a time, so a slow engine never has two reads open. ``sources`` is called each round, so an engine added
-    or edited is picked up without a restart."""
-    delay = first_after_s
-    while True:
-        try:
-            await asyncio.wait_for(stop.wait(), timeout=delay)
-            return
-        except asyncio.TimeoutError:
-            pass
-        try:
-            await asyncio.to_thread(lambda: refresh_all(sources(), fetch=fetch))
-        except Exception as exc:  # noqa: BLE001 - a round that fails is tried again next round
-            log.warning("engine node list round failed: %s", type(exc).__name__)
-        delay = every_s
+    """Read the engines' node lists until ``stop`` is set: once after ``first_after_s``, then every ``every_s``, and at
+    once after ``wake``. While an engine has no fresh list the round comes after ``unread_every_s``: an engine Azizam
+    starts for its first request is known soon after. One read at a time, so a slow engine never has two reads open.
+    ``sources`` is called each round, so an engine added or edited is picked up without a restart."""
+    global _LOOP
+    woken = asyncio.Event()
+    _LOOP = (asyncio.get_running_loop(), woken)
+    stopped = asyncio.create_task(stop.wait())
+    try:
+        delay = first_after_s
+        while True:
+            called = asyncio.create_task(woken.wait())
+            try:
+                await asyncio.wait({stopped, called}, timeout=delay, return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                called.cancel()
+            if stop.is_set():
+                return
+            woken.clear()
+            unread = False
+            try:
+                wanted = await asyncio.to_thread(sources)
+                await asyncio.to_thread(lambda: refresh_all(wanted, fetch=fetch))
+                unread = any(fresh(service_id) is None for service_id in wanted)
+            except Exception as exc:  # noqa: BLE001 - a round that fails is tried again next round
+                log.warning("engine node list round failed: %s", type(exc).__name__)
+            delay = min(every_s, unread_every_s) if unread else every_s
+    finally:
+        stopped.cancel()
+        _LOOP = None
 
 
 def sources_for(

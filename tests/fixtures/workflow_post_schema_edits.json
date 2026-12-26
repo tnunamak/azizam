@@ -866,6 +866,49 @@
       "path": [
         "edit_of"
       ]
+    },
+    {
+      "after": {
+        "models": [
+          {
+            "role": "diffusion_model",
+            "path": "diffusion_models/qwen_image_2.1_int8_convrot.safetensors"
+          },
+          {
+            "role": "text_encoder",
+            "path": "text_encoders/qwen3vl_8b_w4a8.safetensors"
+          },
+          {
+            "role": "vae",
+            "path": "vae/texture_fix_vae_for_qwen_image_2.1_bf16.safetensors"
+          }
+        ]
+      },
+      "before": {
+        "custom_nodes": [
+          "RMBG"
+        ],
+        "models": [
+          {
+            "role": "diffusion_model",
+            "path": "diffusion_models/qwen_image_2.1_int8_convrot.safetensors"
+          },
+          {
+            "role": "text_encoder",
+            "path": "text_encoders/qwen3vl_8b_w4a8.safetensors"
+          },
+          {
+            "role": "vae",
+            "path": "vae/texture_fix_vae_for_qwen_image_2.1_bf16.safetensors"
+          }
+        ]
+      },
+      "before_present": true,
+      "path": [
+        "bindings",
+        "comfyui",
+        "requires"
+      ]
     }
   ],
   "image.edit.seedvr2-upscale": [
@@ -988,6 +1031,41 @@
         "bindings",
         "comfyui",
         "graph_roles"
+      ]
+    },
+    {
+      "after": {
+        "models": [
+          {
+            "role": "diffusion_model",
+            "path": "diffusion_models/seedvr2_7b_sharp_int8_convrot.safetensors"
+          },
+          {
+            "role": "vae",
+            "path": "vae/seedvr2_ema_vae_fp16.safetensors"
+          }
+        ]
+      },
+      "before": {
+        "custom_nodes": [
+          "RMBG"
+        ],
+        "models": [
+          {
+            "role": "diffusion_model",
+            "path": "diffusion_models/seedvr2_7b_sharp_int8_convrot.safetensors"
+          },
+          {
+            "role": "vae",
+            "path": "vae/seedvr2_ema_vae_fp16.safetensors"
+          }
+        ]
+      },
+      "before_present": true,
+      "path": [
+        "bindings",
+        "comfyui",
+        "requires"
       ]
     }
   ],
@@ -1298,6 +1376,49 @@
         "bindings",
         "comfyui",
         "graph_roles"
+      ]
+    },
+    {
+      "after": {
+        "models": [
+          {
+            "role": "diffusion_model",
+            "path": "diffusion_models/krea2_turbo_int8_convrot.safetensors"
+          },
+          {
+            "role": "text_encoder",
+            "path": "text_encoders/qwen3vl_4b_fp8_scaled.safetensors"
+          },
+          {
+            "role": "vae",
+            "path": "vae/qwen_image_vae.safetensors"
+          }
+        ]
+      },
+      "before": {
+        "custom_nodes": [
+          "RMBG"
+        ],
+        "models": [
+          {
+            "role": "diffusion_model",
+            "path": "diffusion_models/krea2_turbo_int8_convrot.safetensors"
+          },
+          {
+            "role": "text_encoder",
+            "path": "text_encoders/qwen3vl_4b_fp8_scaled.safetensors"
+          },
+          {
+            "role": "vae",
+            "path": "vae/qwen_image_vae.safetensors"
+          }
+        ]
+      },
+      "before_present": true,
+      "path": [
+        "bindings",
+        "comfyui",
+        "requires"
       ]
     }
   ],

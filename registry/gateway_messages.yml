@@ -435,6 +435,9 @@ tables:
     job_upstream:
       layer: engine
       message: The engine stopped before this was finished. Try again.
+    required_file_missing:
+      layer: engine
+      message: The engine is missing a file or an add-on that this needs. Ask the owner to install it, or choose another model.
     job_internal:
       layer: gateway
       message: This stopped unexpectedly. Try again.

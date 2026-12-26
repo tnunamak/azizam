@@ -22,7 +22,7 @@ def test_workflow_output_publication_and_content_availability(
     assert proxy.set_workflow_background_removal(workflow, meta, remove_background)
     background = meta["background_removal"]
     # The selected SaveImage input must agree with the data's removal toggle.
-    assert any(node["class_type"] == "RMBG" for node in workflow.values())
+    assert any(node["class_type"] == "RMBG" for node in workflow.values()) is remove_background
     assert workflow[background["save_node"]]["inputs"]["images"] == background[
         "transparent_image" if remove_background else "plain_image"
     ]

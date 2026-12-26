@@ -18,6 +18,7 @@ from fastapi import APIRouter, Request, status
 from fastapi.responses import JSONResponse, Response
 
 from gateway import asset_types, video_subject
+from gateway.availability import FILE_MISSING
 from gateway.availability_reasons import NOT_CONNECTED
 from gateway.capabilities import Capability, summarize_capability
 from gateway.discovery import WorkflowRecord, summarize_workflow
@@ -919,6 +920,8 @@ def _availability(capabilities: list[Capability]) -> dict[str, Any]:
             # A composed workflow carries its own code: an engine it needs
             # that is turned off or not set up is Off, not Down.
             result["reason_code"] = str(selected.availability.get("reason_code") or status)
+        if result.get("missing"):
+            result["reason_code"] = FILE_MISSING
         return result
     measured_caps = [cap for cap in capabilities if cap.health != "unknown" or cap.lifecycle != "unknown"]
     ready_caps = [
