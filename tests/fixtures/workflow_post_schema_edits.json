@@ -427,7 +427,7 @@
       ]
     },
     {
-      "after": "https://huggingface.co/stabilityai/stable-audio-3-small-sfx",
+      "after": "https://huggingface.co/Comfy-Org/stable-audio-3",
       "before": null,
       "before_present": false,
       "path": [
@@ -487,7 +487,7 @@
       ]
     },
     {
-      "after": "https://huggingface.co/m-a-p/YuE2-3B",
+      "after": "https://huggingface.co/Comfy-Org/YuE2",
       "before": null,
       "before_present": false,
       "path": [
@@ -585,7 +585,7 @@
       ]
     },
     {
-      "after": "https://huggingface.co/Qwen/Qwen-Image-2.1",
+      "after": "https://huggingface.co/Comfy-Org/Qwen-Image-2.1",
       "before": null,
       "before_present": false,
       "path": [
@@ -1041,7 +1041,7 @@
       ]
     },
     {
-      "after": "https://huggingface.co/krea/Krea-2-Turbo",
+      "after": "https://huggingface.co/Comfy-Org/Krea-2",
       "before": null,
       "before_present": false,
       "path": [
@@ -1427,7 +1427,7 @@
   ],
   "video.generate.minimax-h3-i2v": [
     {
-      "after": "https://huggingface.co/MiniMaxAI/MiniMax-H3",
+      "after": "https://huggingface.co/Comfy-Org/MiniMax-H3",
       "before": null,
       "before_present": false,
       "path": [
@@ -1437,7 +1437,7 @@
   ],
   "video.generate.minimax-h3-keyframes": [
     {
-      "after": "https://huggingface.co/MiniMaxAI/MiniMax-H3",
+      "after": "https://huggingface.co/Comfy-Org/MiniMax-H3",
       "before": null,
       "before_present": false,
       "path": [
@@ -1447,7 +1447,7 @@
   ],
   "video.generate.minimax-h3-keyframes-mid": [
     {
-      "after": "https://huggingface.co/MiniMaxAI/MiniMax-H3",
+      "after": "https://huggingface.co/Comfy-Org/MiniMax-H3",
       "before": null,
       "before_present": false,
       "path": [
@@ -1457,7 +1457,7 @@
   ],
   "video.generate.minimax-h3-long": [
     {
-      "after": "https://huggingface.co/MiniMaxAI/MiniMax-H3",
+      "after": "https://huggingface.co/Comfy-Org/MiniMax-H3",
       "before": null,
       "before_present": false,
       "path": [
@@ -1467,7 +1467,7 @@
   ],
   "video.generate.minimax-h3-t2v": [
     {
-      "after": "https://huggingface.co/MiniMaxAI/MiniMax-H3",
+      "after": "https://huggingface.co/Comfy-Org/MiniMax-H3",
       "before": null,
       "before_present": false,
       "path": [
