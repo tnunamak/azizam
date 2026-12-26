@@ -152,3 +152,20 @@ def test_variations_refuse_multiple_images() -> None:
     assert (status, error) == (400, {
         "message": "/v1/images/variations accepts exactly one input image; 2 were provided",
         "type": "invalid_request_error", "code": "too_many_images", "param": "image"})
+
+
+@pytest.mark.parametrize("row", ["images-generations", "image-jobs"])
+@pytest.mark.parametrize("size", ["2064x1024", "1024x2064", "9999x9999"])
+def test_picture_side_limits_refused_before_run(row, size):
+    snap = snapshot("krea2-turbo")
+    response = run_request(row, json_request({"prompt": "p", "size": size}), snap)
+    status, error = refusal(response)
+    assert status == 400
+    assert (error["code"], error["param"]) == ("invalid_value", "size")
+    assert "2048 x 2048" in error["message"]
+
+
+@pytest.mark.parametrize("size", ["64x64", "2048x2048", "2048x64", "64x2048"])
+def test_picture_side_limits_accept_declared_edges(size):
+    run = run_request("images-generations", json_request({"prompt":"p","size":size}), snapshot("krea2-turbo"))
+    assert not isinstance(run, Response)

@@ -347,6 +347,29 @@ class WorkflowsCatalogTests(unittest.TestCase):
         )
         self.assertEqual(payload["workflows"][0]["license"], manifest["license"])
 
+    def test_manifest_size_pair_is_projected_only_on_its_inputs(self) -> None:
+        for turns in (True, False):
+            with self.subTest(turns=turns):
+                manifest = yaml.safe_load(VIDEO_MANIFEST)
+                for name, maximum, default in (("frame_w", 1280, 960), ("frame_h", 1280 if turns else 704, 512)):
+                    manifest["inputs"][name] = {"type": "integer", "minimum": 64, "maximum": maximum, "default": default}
+                    manifest["bindings"]["comfyui"]["map"][name] = [{"node": "2", "input": name}]
+                manifest["video"] = {
+                    "roles": {"width": "frame_w", "height": "frame_h"},
+                    "size": {"default": "960x512", "max": "1280x704", "multiple": 64, "may_turn": turns},
+                }
+                registry = WorkflowRegistry()
+                registry.add_manifest(manifest, source_path="sized.yml", facts=STANDARD_FACTS)
+                payload = build_workflows_catalog(
+                    records=registry.records(),
+                    capabilities=[Capability(intent=manifest["intent"], backend="comfyui", workflow=manifest["id"])],
+                )
+                rows = {row["name"]: row for row in payload["workflows"][0]["inputs"]}
+                expected = {"width_input": "frame_w", "height_input": "frame_h", "max_width": 1280, "max_height": 704, "may_turn": turns}
+                self.assertEqual(rows["frame_w"]["paired_size"], expected)
+                self.assertEqual(rows["frame_h"]["paired_size"], expected)
+                self.assertNotIn("paired_size", rows["prompt"])
+
     def test_catalog_omits_license_when_manifest_has_none(self) -> None:
         payload = build_workflows_catalog(
             records=_registry().records(),

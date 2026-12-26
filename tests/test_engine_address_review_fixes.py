@@ -317,14 +317,11 @@ def _query_conn():
     return SimpleNamespace(address=QUERY_BASE, credentials={}, headers={}, timeouts=Connection(address="https://example.com").timeouts)
 
 
-def test_capability_host_keeps_scheme(monkeypatch):
-    rec = {"host": "example.com", "port": 8443, "scheme": "https"}
-    monkeypatch.setattr(proxy, "service_for_capability", lambda _cap: ("tts", rec))
-    assert proxy.host_for_capability("audio.speech") == "https://example.com:8443"
-    monkeypatch.setattr(proxy, "service_for_capability", lambda _cap: ("tts", {"base_url": "https://example.com/p"}))
-    assert proxy.host_for_capability("audio.speech") == "https://example.com/p"
-    monkeypatch.setattr(proxy, "service_for_capability", lambda _cap: ("tts", {}))
-    assert proxy.host_for_capability("audio.speech") is None
+def test_capability_host_keeps_scheme():
+    from gateway.service_registry import engine_base_address
+    assert engine_base_address({"host": "example.com", "port": 8443, "scheme": "https"}) == "https://example.com:8443"
+    assert engine_base_address({"base_url": "https://example.com/p"}) == "https://example.com/p"
+    assert not engine_base_address({})
 
 
 def test_alias_engine_without_host_never_builds_none_url(monkeypatch):

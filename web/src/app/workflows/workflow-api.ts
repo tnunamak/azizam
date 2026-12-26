@@ -9,6 +9,8 @@ export interface WorkflowInput {
   default?: unknown;
   minimum?: number;
   maximum?: number;
+  /** Joint size limit from the manifest, on both named inputs. */
+  paired_size?: { width_input: string; height_input: string; max_width: number; max_height: number; may_turn: boolean };
   enum?: unknown[];
   choice_labels?: Record<string, string>;
   required?: boolean;
@@ -85,6 +87,12 @@ const strings = (value: unknown): value is string[] => Array.isArray(value) && v
 const optionalString = (value: unknown) => value == null || string(value);
 const optionalNumber = (value: unknown) => value == null || (typeof value === "number" && Number.isFinite(value));
 const optionalBoolean = (value: unknown) => value == null || typeof value === "boolean";
+function pairedSize(value: unknown): boolean {
+  return record(value) && string(value.width_input) && string(value.height_input) &&
+    typeof value.max_width === "number" && Number.isSafeInteger(value.max_width) && value.max_width > 0 &&
+    typeof value.max_height === "number" && Number.isSafeInteger(value.max_height) && value.max_height > 0 &&
+    typeof value.may_turn === "boolean";
+}
 function input(value: unknown): boolean {
   return record(value) && string(value.name) && string(value.type) &&
     typeof value.accepted === "boolean" && optionalBoolean(value.required) &&
@@ -92,6 +100,7 @@ function input(value: unknown): boolean {
     optionalString(value.description) && optionalString(value.media_type) &&
     (value.accepted_media_types == null || strings(value.accepted_media_types)) &&
     optionalNumber(value.minimum) && optionalNumber(value.maximum) &&
+    (value.paired_size == null || pairedSize(value.paired_size)) &&
     (value.enum == null || Array.isArray(value.enum)) &&
     (value.choice_labels == null || (record(value.choice_labels) && Object.values(value.choice_labels).every(string)));
 }
