@@ -35,7 +35,7 @@ from urllib.parse import unquote_plus, urlsplit, urlunsplit
 from typing import Any
 
 from gateway.data_copy import copy_document
-from gateway import admin_store, derived_engines, engine_check, native_lane, projection, record_carriers, registry_layers, url_binding, yaml_files
+from gateway import admin_store, chat_turns, derived_engines, engine_check, native_lane, projection, record_carriers, registry_layers, url_binding, yaml_files
 from gateway import secret_refs as _refs
 from gateway.secret_store import credential_origin_from_url
 from gateway.capabilities import Capability, ResourceEstimate, summarize_capability
@@ -1293,12 +1293,18 @@ def _priority(service_id: str, value: Any) -> int:
 
 
 def validate_service_numbers(service_id: str, config: Mapping[str, Any]) -> None:
-    """A port that is set must be a whole number from 1 to 65535 (text of digits counts), and a priority a whole number.
+    """A port that is set must be a whole number from 1 to 65535 (text of digits counts), a priority a whole number, and
+    a local engine's ``concurrency_limit`` (how many chats at once) a whole number from 1 to 64.
 
     The port becomes part of an address the gateway dials and shows, so a value of another kind (a word, a secret
     typed in the wrong slot) is refused here, with text that does not repeat it.
     """
     _priority(service_id, config.get("priority"))
+    limit = config.get("concurrency_limit")
+    # A paid provider's limit has its own reading (providers.provider_concurrency_limit).
+    if limit is not None and not is_remote_provider_config(config) and not chat_turns.is_chats_at_once(limit):
+        raise ValueError(f"service {service_id!r} has a concurrency_limit that is not a whole number "
+                         f"from 1 to {chat_turns.MAX_CHATS_AT_ONCE}")
     port = config.get("port")
     if port is None or port == "":
         return

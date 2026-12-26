@@ -32,11 +32,13 @@ export function headersBody(rows: HeaderDraft[]): HeaderRow[] {
   return rows.filter(row => !row.id).map(row => ({ name: row.name, value: row.value }));
 }
 
-function unitWord(unit: EngineField["unit"]): string {
-  return unit === "minutes" ? "minutes" : unit === "tokens" ? "tokens" : "seconds";
+/** A duration without a unit is in seconds; a plain number has no unit. */
+function unitWord(field: EngineField): string {
+  return field.unit ?? (field.type === "duration" ? "seconds" : "");
 }
-function unitShort(unit: EngineField["unit"]): string {
-  return unit === "minutes" ? " min" : unit === "tokens" ? "" : " s";
+function unitShort(field: EngineField): string {
+  const word = unitWord(field);
+  return word === "minutes" ? " min" : word === "seconds" ? " s" : "";
 }
 
 export function optionFields(definition: EngineDefinition): EngineField[] {
@@ -290,9 +292,9 @@ function PlainField({
   const tag =
     numeric && withDefaultTag && field.default !== undefined ? (
       changed ? (
-        <Tag tone="changed">{`Changed · default ${defaultText(field)}${unitShort(field.unit)}`}</Tag>
+        <Tag tone="changed">{`Changed · default ${defaultText(field)}${unitShort(field)}`}</Tag>
       ) : (
-        <Tag>{`Default ${defaultText(field)}${unitShort(field.unit)}`}</Tag>
+        <Tag>{`Default ${defaultText(field)}${unitShort(field)}`}</Tag>
       )
     ) : undefined;
   if (field.type === "select")
@@ -322,7 +324,7 @@ function PlainField({
               autoComplete="off"
               onChange={(event) => onChange(event.target.value)}
             />
-            <span className="text-meta text-muted-foreground">{unitWord(field.unit)}</span>
+            <span className="text-meta text-muted-foreground">{unitWord(field)}</span>
           </div>
         ) : (
           <Input
@@ -437,7 +439,7 @@ function OwnerOnlyGroup({
                       {(values[f.key] as string[]).map((argument, index) => <li key={index}>{argument || '""'}</li>)}
                     </ol>
                   ) : values[f.key] || "None"}
-                  {f.type === "duration" && values[f.key] ? ` ${unitWord(f.unit)}` : ""}
+                  {f.type === "duration" && values[f.key] ? ` ${unitWord(f)}` : ""}
                 </dd>
               </div>
             ))}

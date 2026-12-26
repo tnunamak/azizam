@@ -292,12 +292,16 @@ function RecordForm({
     ? [...new Set([...selectedProtocol.operations, ...view.capabilities])].map((id) => definition.capabilities.find((c) => c.id === id) ?? { id, label: id, kinds: [] })
     : definition.capabilities;
   const protocolValid = !nativeMode || Boolean(protocolCatalogReady && !protocolCatalogFetching && !protocolCatalogError && selectedProtocol?.dispatch_supported && selectedProtocol.validation.valid);
-  const protocolDormantFields = nativeMode ? new Set(["headers", "path_prefix", "reply_timeout_s", "transforms"]) : null;
+  // Settings this engine's calls do not use: none of these with protocol dispatch, and chats take turns only on the gateway's own hop.
+  const dormantFields = new Set([
+    ...(nativeMode ? ["headers", "path_prefix", "reply_timeout_s", "transforms"] : []),
+    ...(nativeMode || view.request_path?.mode !== "gateway_lifecycle" ? ["concurrency_limit"] : []),
+  ]);
   const mismatched = addressUnsupported;
   // Name and Enabled go through the plain service edit, which sends no definition and no values:
   // a full engine payload would carry settings this person or this record can't change.
   const metadataOnly = settingsLocked || mismatched || nativeMode;
-  const allOptions = optionFields(definition).filter((f) => !(f.key in unsupported) && !protocolDormantFields?.has(f.key));
+  const allOptions = optionFields(definition).filter((f) => !(f.key in unsupported) && !dormantFields.has(f.key));
   const connectionFields = allOptions.filter((f) => fieldPart(f) === "connection" && f.type !== "keyvalue");
   const offeringFields = allOptions.filter((f) => fieldPart(f) === "offerings");
   const processFields = allOptions.filter((f) => fieldPart(f) === "process" && !["lifecycle_start", "lifecycle_stop"].includes(f.key) && (f.key !== "lifecycle_mode" || view.values.lifecycle_mode === "managed"));
@@ -365,7 +369,7 @@ function RecordForm({
     if (nativeMode || protocol.dispatch !== (view.values.dispatch ?? "") || protocol.protocol !== (view.values.protocol_description ?? "")) { values.dispatch = protocol.dispatch; values.protocol_description = protocol.protocol; }
     for (const field of optionFields(definition)) {
       if (field.key in unsupported) continue;
-      if (protocolDormantFields?.has(field.key)) continue;
+      if (dormantFields.has(field.key)) continue;
       if (!offeringsEditable && fieldPart(field) === "offerings") continue;
       // Start and stop is the owner's; anyone else leaves the stored block as it is.
       if (field.owner_only && (!owner || !view.lifecycle_editable || locked)) continue;

@@ -257,6 +257,7 @@ export interface EngineValues {
   api_key_env?: string;
   headers?: HeaderRow[];
   reply_timeout_s?: number | string;
+  concurrency_limit?: number | string;
   path_prefix?: string;
   transforms?: TransformRow[];
   lifecycle_mode?: "external" | "managed";
