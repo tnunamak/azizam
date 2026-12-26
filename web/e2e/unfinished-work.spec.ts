@@ -49,16 +49,22 @@ for (const [width, scheme] of [[390, "light"], [390, "dark"], [1440, "light"], [
     expect(overflow, "no sideways scroll").toBeLessThanOrEqual(0);
     await page.screenshot({ path: test.info().outputPath(`home-unfinished-${width}-${scheme}.png`) });
 
+    // The card goes before the gateway has answered, so each dismissal is awaited before the page is left.
+    const kept = () => page.waitForResponse((answer) => answer.url().endsWith("/me/api/jobs/dismiss") && answer.ok());
+    let answered = kept();
     await cards.getByRole("button", { name: /^Dismiss: / }).first().press("Enter");
     await expect(cards.getByText("Your video didn’t finish:")).toHaveCount(1);
     await expect(cards.getByRole("button", { name: /^Dismiss: / })).toBeFocused();
+    await answered;
 
     await page.goto("/library/");
     await expect(cards.getByText("Your video didn’t finish:")).toHaveCount(1);
     await expect(cards.getByText(reason)).toHaveCount(0);
     await page.screenshot({ path: test.info().outputPath(`library-unfinished-${width}-${scheme}.png`) });
+    answered = kept();
     await cards.getByRole("button", { name: /^Dismiss: / }).click();
     await expect(cards).toHaveCount(0);
+    await answered;
     await page.reload();
     await expect(page.getByRole("heading", { level: 1, name: "Library" })).toBeVisible();
     await expect(cards).toHaveCount(0);
