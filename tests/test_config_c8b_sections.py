@@ -138,6 +138,14 @@ def test_the_moved_constants_are_gone_from_the_module():
         assert not hasattr(proxy, name), name
 
 
+def test_remix_workflow_description_explains_the_enable_switch():
+    from pathlib import Path
+    import json
+    schema = json.loads((Path(__file__).resolve().parents[1] / "registry/defaults/videos.schema.json").read_text())
+    description = schema["properties"]["remix_workflow"]["description"]
+    assert "enable" in description and "video-remix" in description
+
+
 def test_the_video_readers_follow_the_snapshot():
     value = {
         "default_workflow": "w", "remix_workflow": "r", "extend_workflow": "e", "max_total_seconds": 9,

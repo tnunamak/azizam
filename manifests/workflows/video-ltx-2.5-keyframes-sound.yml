@@ -10,6 +10,11 @@ annotations:
     supports_i2v: true
     supports_audio: true
     two_stage: true
+    stages:
+      - name: Base sampling
+        node: "16"
+      - name: High-resolution refinement
+        node: "45"
   azizam.dev/backfill:
     capability: intent-prefix rule, schema 1 to 2
 display_name: LTX 2.5 Distilled Keyframes with a Given Sound

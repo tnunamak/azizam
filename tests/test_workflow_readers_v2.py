@@ -16,6 +16,9 @@ Save WORKFLOW_READERS_JSON as compact JSON with sorted keys (json.dumps(..., sor
 newline), compressed with gzip mtime=0. The committed file has this form.
 Review every existing entry that changes before replacing it.
 
+Re-captured 2026-12-26 for the eleven LTX 2.5 and MiniMax H3 video workflows whose notes on stages and sound were
+corrected: their manifest hashes move. No other value changed.
+
 Re-captured 2026-12-26 for the ten video workflows with a largest size as a whole: their width and height rows now carry it
 as ``paired_size``. No other value changed.
 

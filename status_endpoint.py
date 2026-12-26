@@ -796,7 +796,7 @@ def _resolve_tts_engine(
     engine: Optional[str] = None
     exec_start: Optional[str] = None
     # The unit that the selected speech service names comes first; the release's names are for a record without one.
-    candidates = [*([own_unit] if own_unit else []), *_SPEECH_WORDS["unit_candidates"]]
+    candidates = [own_unit] if own_unit else _SPEECH_WORDS["unit_candidates"]
     for u in candidates:
         rc, out, _ = _run(["systemctl", "--user", "is-active", u], timeout=1.0)
         if rc == 0 and out.strip() == "active":
@@ -1752,6 +1752,8 @@ def _capabilities(config: dict) -> list[dict]:
             "supports_i2v": bool(caps.get("supports_i2v")),
             "supports_audio": bool(caps.get("supports_audio")),
             "two_stage": bool(caps.get("two_stage")),
+            "stages": caps.get("stages") or [],
+            "stage_count": len(caps["stages"]) if caps.get("stages") else None,
             "node_count": caps.get("node_count", 0),
             "top_class_types": caps.get("top_class_types") or {},
             "all_class_types": caps.get("all_class_types") or {},
