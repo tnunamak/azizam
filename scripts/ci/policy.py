@@ -39,8 +39,9 @@ merge_cases.py. Rules, each failing the step with one line per violation:
 - time: every first-attempt pytest case takes at most tests/budgets.toml
   [time] pytest_case_max_s (setup, call and teardown, as cases.jsonl records
   it), unless a [time.slow] entry matches its ID (`*` matches any text) with a
-  max_s it stays within and a reason; the cases together take at most
-  pytest_total_s. A case over its limit but within pytest_case_fail_factor
+  max_s it stays within and a reason. When the cases together take more than
+  pytest_total_s, the summary names the five slowest files; that never fails
+  the gate, because the sum is as much the machine's speed as the suite's. A case over its limit but within pytest_case_fail_factor
   times it is a warning in the summary, not a failure (wall time moves with
   host load). An entry whose file is gone is stale. With --base-budgets, no
   limit may rise above the target branch's.
@@ -299,7 +300,7 @@ def _case_pattern(pattern: str) -> re.Pattern[str]:
 
 
 def check_time(cases: list[dict], budgets: dict, files: list[str], base: dict | None = None) -> tuple[list[str], str]:
-    """The per-case ceiling and the whole-tier budget of the Python tier, in seconds of test time."""
+    """The per-case ceiling of the Python tier, and a remark when the whole tier takes long, in seconds of test time."""
     limits = budgets.get("time")
     if not isinstance(limits, dict) or "pytest_case_max_s" not in limits or "pytest_total_s" not in limits:
         return ["time: tests/budgets.toml [time] needs pytest_case_max_s and pytest_total_s"], "time unchecked"
@@ -315,11 +316,14 @@ def check_time(cases: list[dict], budgets: dict, files: list[str], base: dict | 
             problems.append(f"time: [time.slow] {pattern!r} needs a numeric max_s and a reason")
     total = 0.0
     slowest = ("", 0.0)
+    per_file: dict[str, float] = {}
     for row in cases:
         if row.get("framework") != "pytest" or row.get("attempt") != 0:
             continue
         seconds = float(row.get("duration_s") or 0.0)
         total += seconds
+        name = row["case"].split("::", 1)[0]
+        per_file[name] = per_file.get(name, 0.0) + seconds
         slowest = max(slowest, (row["case"], seconds), key=lambda item: item[1])
         match = next((pattern for pattern in slow if _case_pattern(pattern).fullmatch(row["case"])), None)
         if seconds <= case_max:
@@ -340,8 +344,6 @@ def check_time(cases: list[dict], budgets: dict, files: list[str], base: dict | 
     present = set(files)
     problems += [f"time: [time.slow] {pattern!r} names a file that no longer exists; remove it"
                  for pattern in slow if pattern.split("::", 1)[0] not in present]
-    if total > total_max:
-        problems.append(f"time: the pytest cases took {total:.0f} s together, over the tier budget pytest_total_s {total_max:g}")
     base_limits = (base or {}).get("time", {})
     for name in ("pytest_case_max_s", "pytest_total_s", "pytest_case_fail_factor"):
         if name in base_limits and float(limits.get(name, 1.0)) > float(base_limits[name]):
@@ -349,6 +351,9 @@ def check_time(cases: list[dict], budgets: dict, files: list[str], base: dict | 
     summary = f"time pytest {total:.0f}/{total_max:g} s, slowest {slowest[1]:.1f} s"
     if warnings:
         summary += f"; {len(warnings)} over their ceiling under {factor:g}x (warning): {', '.join(warnings[:3])}"
+    if total > total_max:
+        top = sorted(per_file.items(), key=lambda item: -item[1])[:5]
+        summary += f"; over {total_max:g} s, slowest files: {', '.join(f'{name} {seconds:.0f} s' for name, seconds in top)}"
     return problems, summary
 
 
