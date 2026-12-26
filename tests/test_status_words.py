@@ -143,6 +143,11 @@ def test_the_unit_an_owner_gave_the_speech_engine_is_tried_first(monkeypatch):
     assert status_endpoint._resolve_tts_engine(None, None)["unit"] is None
 
 
+def test_inactive_selected_speech_unit_does_not_report_a_different_active_unit(monkeypatch):
+    monkeypatch.setattr(status_endpoint, "_run", _fake_run("voxtral-tts.service", "/opt/VLLM/bin/serve"))
+    assert status_endpoint._resolve_tts_engine(None, None, "my-voice.service")["unit"] is None
+
+
 def test_the_page_reads_the_memory_estimates_from_the_file_the_gateway_writes(monkeypatch, tmp_path):
     from types import SimpleNamespace
 
