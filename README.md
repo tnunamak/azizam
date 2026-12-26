@@ -6,21 +6,19 @@
 
 [See the Models and People screenshots](docs/assets/screenshots/README.md).
 
-*The shipped UI at 1440 px, captured from an isolated gateway with a deterministic test engine. The sample account and request are test data.*
-
 Keep your favorite frontend. Point Open WebUI, a coding agent, or your own app at the gateway. Run models on your hardware, add remote providers when you choose, and control access from one dashboard.
 
-- **Use familiar APIs.** OpenAI chat, images, audio and embeddings, plus Anthropic, Ollama and other protocol facades. See the [route support matrix](docs/SUPPORT_MATRIX.md) and [protocol limits](docs/VENDOR_FACADES.md).
+- **Use familiar APIs.** OpenAI chat, images, audio and embeddings, plus Anthropic, Ollama and other protocol facades. See the [route support matrix](docs/SUPPORT_MATRIX.md).
 - **Connect engines through settings.** Register URLs and model mappings; handle engine quirks with declarative transforms. See [first-run setup](docs/FIRST_RUN_SETUP.md) and the [engine knowledge boundary](docs/design/ENGINE_KNOWLEDGE_BOUNDARY.md).
 - **Share access with people.** Invite family or friends, give each app its own key, and choose an access plan. See [accounts and invitations](docs/PEOPLE_AND_ACCOUNTS.md).
 - **Choose paid access explicitly.** Remote models require provider permission and pass spend checks. Unresolved charges remain visible and block capped spending. See [remote providers](docs/REMOTE_PROVIDERS.md).
 - **Make more than chat.** Discover media workflows, run typed decisions, and inspect request receipts where supported. See [workflow contracts](docs/EXTENSION_ARCHITECTURE.md) and [decisions](docs/ops/DECISIONS.md).
 
-Available capabilities depend on your engines and access plan. A registered route does not establish full vendor compatibility. Visit [azizam.dev](https://azizam.dev) for the public site and documentation, or browse [the repository docs index](docs/README.md).
+The documentation is at [azizam.dev](https://azizam.dev), and [in this repository](docs/README.md).
 
 ## Quickstart
 
-You need an inference engine: a server that runs the model, such as llama.cpp, vLLM, LM Studio or Ollama. The gateway does not include an engine or download a model.
+You need an engine: a server that runs the model, such as llama.cpp, vLLM, LM Studio or Ollama.
 
 Use Docker Compose, or run without Docker: [bare-metal install](docs/FIRST_RUN_SETUP.md#bare-metal-install-no-docker). The steps below use Compose. No `.env` file is required.
 
@@ -74,7 +72,7 @@ Compose publishes the gateway only on `127.0.0.1`, using port `5000` by default.
 
 An engine on another computer, or one run on this computer but not on loopback, needs a listener and a firewall setting. Clients on another device, or in another container, need a different base URL. The [first-run guide](docs/FIRST_RUN_SETUP.md#connect-an-engine-by-where-it-runs) gives the exact values for each layout.
 
-The loopback description here is specific to the Compose quickstart. Do not assume every launch mode binds only to loopback. The checked-in `proxy_config.yml` sets `proxy.host` to `127.0.0.1`. The Compose command overrides only the listener inside the container. The checked-in configuration does not grant keyless LAN access. Check the effective listener, published ports, trusted proxies and App trusted addresses before exposing the gateway. A client on another device needs a reachable HTTPS address. The localhost recipe uses non-secure cookies for HTTP setup; enable secure cookies before exposing it over HTTPS. Follow [reverse-proxy setup](docs/REVERSE_PROXY.md), [configuration ownership](docs/CONFIG_SOURCE_OF_TRUTH.md), and the [operator guide](docs/guides/OPERATOR.md).
+To reach the gateway from other devices, put HTTPS in front of it and turn on secure cookies first: [reverse-proxy setup](docs/REVERSE_PROXY.md).
 
 ## Connect your apps
 
@@ -82,20 +80,18 @@ Use an App key (`opk_…`) for requests. An admin key (`oak_…`) is for gateway
 
 A protected API request without a key returns `401 key_required`, unless an owner has added the client address to an App under **Apps & keys → app menu → Trusted addresses**. That request uses the App's access plan. A sent key always takes priority; a placeholder such as `loopback` returns `401 key_invalid`. Forwarded client addresses count only when the proxy is in `auth.trusted_proxies`.
 
-These labels come from the [client compatibility matrix](docs/COMPATIBILITY_TARGET_MATRIX.md#current-targets-at-a-glance). **Tested** means a recorded manual smoke check, not every feature or version. **Untested** means the matrix records no verified app-level check. The [API support matrix](docs/SUPPORT_MATRIX.md) separately records routes and their limits.
+| Client | Base URL / connection |
+| --- | --- |
+| Open WebUI | OpenAI connection: gateway root + `/openai/v1` |
+| LibreChat | Custom OpenAI endpoint: gateway root + `/openai/v1` |
+| Continue | OpenAI provider: gateway root + `/openai/v1` |
+| Cline | OpenAI-compatible provider: gateway root + `/openai/v1` |
+| SillyTavern | Custom OpenAI connection: gateway root + `/openai/v1` |
+| Vercel AI SDK | OpenAI-compatible provider: gateway root + `/openai/v1` |
+| n8n | OpenAI credential with custom base URL: gateway root + `/openai/v1` |
+| HA Extended OpenAI Conversation | Custom base URL: gateway root + `/openai/v1` |
 
-| Client | Base URL / connection | Evidence |
-| --- | --- | --- |
-| Open WebUI | OpenAI connection: gateway root + `/openai/v1` | Tested — manual smoke |
-| LibreChat | Custom OpenAI endpoint: gateway root + `/openai/v1` | Untested |
-| Continue | OpenAI provider: gateway root + `/openai/v1` | Untested |
-| Cline | OpenAI-compatible provider: gateway root + `/openai/v1` | Untested |
-| SillyTavern | Custom OpenAI connection: gateway root + `/openai/v1` | Untested |
-| Vercel AI SDK | OpenAI-compatible provider: gateway root + `/openai/v1` | Untested |
-| n8n | OpenAI credential with custom base URL: gateway root + `/openai/v1` | Untested |
-| HA Extended OpenAI Conversation | Custom base URL: gateway root + `/openai/v1` | Untested |
-
-Home includes connection recipes and snippets for SDKs and coding agents. See [client recipes](docs/LOCAL_CLIENT_RECIPES.md) for protocol-specific settings. Use Models to find names your key can access. A recipe is not evidence that the whole client has been tested.
+Home includes connection recipes and snippets for SDKs and coding agents. See [client recipes](docs/LOCAL_CLIENT_RECIPES.md) for protocol-specific settings. Use Models to find names your key can access.
 
 ## How it fits together
 
@@ -122,7 +118,7 @@ Local models use your hardware. Paid remote models use provider-qualified names 
 
 Set per-request and daily or monthly budgets on the access plan. Use Providers or the provider admin API for provider or gateway caps. Estimates reserve spend before dispatch. Actual cost settles afterward; missing final cost remains unknown until reconciliation. A cap can be exceeded by the cost of requests already in flight. Use a provider-side credit limit as another control.
 
-An unavailable local model does not silently become a paid request. Paid fallback needs explicit routing configuration and access-plan permission. See [remote-provider configuration and limits](docs/REMOTE_PROVIDERS.md) and [charge reconciliation](docs/ops/PROVIDER_RECONCILIATION.md).
+An unavailable local model does not silently become a paid request. Paid fallback needs explicit routing configuration and access-plan permission. See [remote-provider configuration](docs/REMOTE_PROVIDERS.md) and [charge reconciliation](docs/ops/PROVIDER_RECONCILIATION.md).
 
 ## Decisions
 
@@ -134,7 +130,7 @@ OpenAI `/v1/decisions` is a separate passthrough contract. It returns 501 withou
 
 Workflows map portable inputs to an engine graph through manifests. Discover permitted workflows at `/gateway/v1/workflows`; inspect capabilities before submitting a job. Image, video and audio execution requires the relevant engines and model files.
 
-Use **Try** for a small API check, **Library** for your generated media, and **Usage** for request details. Receipts can explain routing, rejected inputs and cost where the execution path records them. Receipt coverage and vendor features vary by route. See [extension architecture](docs/EXTENSION_ARCHITECTURE.md), [conditioning controls](docs/CONDITIONING_CONTROLS.md), and [API targets](docs/API_TARGETS.md).
+Use **Try** for a small API check, **Library** for your generated media, and **Usage** for request details. Receipts show routing, rejected inputs and recorded cost. See [extension architecture](docs/EXTENSION_ARCHITECTURE.md), [conditioning controls](docs/CONDITIONING_CONTROLS.md), and [API targets](docs/API_TARGETS.md).
 
 ## Share with family or friends
 
