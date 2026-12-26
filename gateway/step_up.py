@@ -41,6 +41,7 @@ SENSITIVE_ROUTES: tuple[tuple[str, str], ...] = (
     ("POST", "/admin/api/admin-keys"),
     # A key that acts as the person on the management API (docs/design/HEADLESS_MANAGEMENT_KEYS.md).
     ("POST", "/me/api/management-keys"),
+    ("PATCH", "/me/api/management-keys/*"),   # lets a key last longer, or for good
     ("PUT", "/me/api/credentials/*/privacy-permission"),
     ("PUT", "/me/api/mcp/connections/*/privacy-permission"),
     # Where problem reports go, with the bearer token sent there: a thief could point it at their own host.
