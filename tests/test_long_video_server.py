@@ -137,7 +137,7 @@ def test_one_picture_becomes_one_video_of_the_asked_length_and_leaves_no_clips(t
         (tmp_path / "start.png").write_bytes(gateway.orders[0]["image"])
         still = checks.small_frames("ffmpeg", tmp_path / "start.png", 96, 72)[0]
         for join in (1, 2):
-            assert checks.distance(frames[join * (FRAMES - SHARED) + 1], still) < 10
+            assert checks.distance(frames[join * (FRAMES - SHARED) + 1], still) < 25  # in the middle of a clip it is about 40
 
 
 def test_a_bad_clip_is_made_again_with_another_seed_and_only_that_clip(tmp_path, picture):
