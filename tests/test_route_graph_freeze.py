@@ -279,5 +279,7 @@ def test_the_openapi_document_is_unchanged(monkeypatch) -> None:
     # Re-captured 2026-12-25: 1738fcee... to 28c17904... for the same sentence in the help of GET /admin/api/audit.
     # Re-captured 2026-12-25: 28c17904... to 6ff735a3... for the same LTX 2.5 size changes; nothing else moved.
     # Re-captured 2026-12-25: 6ff735a3... to b9b4ffce... for POST /me/api/jobs/dismiss.
+    # Re-captured 2026-12-25: b9b4ffce... to 569951cd... for the two workflows that follow a given sound, and the upright sizes and
+    # default size of the two workflows between two pictures.
     proxy.app.openapi_schema = None
     assert route_graph.openapi_digest(proxy.app) == _frozen()["openapi_sha256"]

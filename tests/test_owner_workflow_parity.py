@@ -160,7 +160,8 @@ def test_composed_owner_template_can_be_inline(monkeypatch):
 
 def test_bundled_video_catalog_does_not_change():
     from gateway.video_limits import workflow_video_limits
-    records = shipped_registry().records()
+    # The two workflows that follow a given sound came after the old table.
+    records = [record for record in shipped_registry().records() if not record.id.endswith("-keyframes-sound")]
     videos = main_video.owner_videos()
     # Release 181: the two LTX 2.5 workflows of one clip also take their largest size upright, and the list says so. The
     # workflows between two pictures followed.
