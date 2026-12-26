@@ -139,12 +139,17 @@ function rangeLabel(input: WorkflowInput) {
     const raw = String(value), name = choiceName(input, value);
     return name === raw ? raw : `${name} (${raw})`;
   }).join(", ");
+  let range = "";
   if (input.minimum != null && input.maximum != null) {
-    return `${input.minimum} to ${input.maximum}`;
+    range = `${input.minimum} to ${input.maximum}`;
+  } else if (input.minimum != null) range = `At least ${input.minimum}`;
+  else if (input.maximum != null) range = `At most ${input.maximum}`;
+  const pair = input.paired_size;
+  if (pair) {
+    const together = `at most ${pair.max_width} x ${pair.max_height} together${pair.may_turn ? ", either way up" : ""}`;
+    return range ? `${range}, and ${together}` : together;
   }
-  if (input.minimum != null) return `At least ${input.minimum}`;
-  if (input.maximum != null) return `At most ${input.maximum}`;
-  return "";
+  return range;
 }
 
 function valueLabel(value: unknown, input?: WorkflowInput) {

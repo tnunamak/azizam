@@ -308,6 +308,20 @@ describe("WorkflowsPage empathy copy", () => {
     expect(sheet.getByText("Optional: a number")).toBeVisible();
   });
 
+  test.each([member, owner])("shows the paired size limit in both layouts ($role)", async (viewer) => {
+    const paired_size = { width_input: "frame_w", height_input: "frame_h", max_width: 1280, max_height: 704, may_turn: true };
+    serve([{ ...workflows[0], inputs: [
+      { name: "frame_w", type: "integer", minimum: 64, maximum: 1280, accepted: true, paired_size },
+      { name: "frame_h", type: "integer", minimum: 64, maximum: 1280, accepted: true, paired_size },
+      { name: "ordinary", type: "integer", minimum: 1, maximum: 10, accepted: true },
+    ] }]);
+    renderWorkflows(viewer);
+    fireEvent.click(await screen.findByRole("button", { name: "Details for Upscale image" }));
+    const dialog = within(screen.getByRole("dialog"));
+    expect(dialog.getAllByText("64 to 1280, and at most 1280 x 704 together, either way up").length).toBeGreaterThanOrEqual(2);
+    expect(dialog.getAllByText("1 to 10").length).toBeGreaterThan(0);
+  });
+
   test("detail sheet uses plain input copy and preserves exact workflow values", async () => {
     renderWorkflows(owner);
 

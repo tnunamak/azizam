@@ -3,15 +3,15 @@
 Covers:
 - backends_for_capability: correct ids for current config (embeddings, audio.speech,
   audio.transcriptions), priority ordering, disabled exclusion.
-- host_for_capability: returns current EMBEDDINGS_HOST/TTS_HOST/STT_HOST values
+- selected_service_address: returns current EMBEDDINGS_HOST/TTS_HOST/STT_HOST values
   for the current single-backend-per-capability config (bit-identical proof).
 - TWO-BACKEND proof: second embeddings backend added → backends_for_capability
-  returns both priority-ordered; host_for_capability picks the higher-priority one.
+  returns both priority-ordered; selected_service_address picks the higher-priority one.
 - Endpoint-path → capability mapping: correct per §2.1.
-- Fallback: if no backend declares the capability but the legacy *_HOST constant
-  is set, the old host is still used (verified via TTS/STT forward-path logic).
+- Legacy fallback arithmetic is retained as historical fixture evidence, not proof
+  of current endpoint behavior; the actual selector refuses an absent service.
 - audio.translations: preserved existing behavior (stt_backend_supports_translation
-  still gates the route; host_for_capability for audio.translations returns None
+  still gates the route; selected_service_address for audio.translations returns None
   when stt only declares audio.transcriptions — current config behavior).
 
 For imports, follow the pattern in test_registry_migration.py:
@@ -97,6 +97,16 @@ def _make_embeddings(
 # backends_for_capability
 # ---------------------------------------------------------------------------
 
+def selected_service_address(capability: str) -> str | None:
+    selected = proxy.service_for_capability(capability)
+    if selected is None:
+        return None
+    service_id, record = selected
+    assert record == proxy.config["backends"][service_id]
+    from gateway.service_registry import engine_base_address
+    return engine_base_address(record) or None
+
+
 class TestBackendsForCapability(unittest.TestCase):
     """Unit tests for the registry-driven capability lookup helper."""
 
@@ -131,7 +141,7 @@ class TestBackendsForCapability(unittest.TestCase):
 
         This preserves the existing stt_backend_supports_translation() gate:
         that function checks the raw capabilities list, and since "translations"
-        is absent, host_for_capability("audio.translations") returns None, so
+        is absent, selected_service_address("audio.translations") returns None, so
         the legacy STT_HOST fallback is used — identical to today's behavior.
         """
         backends = {"stt": _make_stt()}  # capabilities = ["audio", "transcriptions"]
@@ -224,27 +234,27 @@ class TestBackendsForCapability(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
-# host_for_capability
+# selected_service_address
 # ---------------------------------------------------------------------------
 
 class TestHostForCapability(unittest.TestCase):
-    """host_for_capability returns the highest-priority backend's host URL."""
+    """selected_service_address returns the highest-priority backend's host URL."""
 
     def _call(self, capability: str, backends: dict) -> str | None:
         with patch.dict(proxy.config, {"backends": backends}, clear=False):
-            return proxy.host_for_capability(capability)
+            return selected_service_address(capability)
 
     # --- Bit-identical proof for current single-backend config -------------
 
     def test_embeddings_host_matches_current_embeddings_host(self) -> None:
-        """host_for_capability("embeddings") == proxy.DERIVED.EMBEDDINGS_HOST for current config."""
+        """selected_service_address("embeddings") == proxy.DERIVED.EMBEDDINGS_HOST for current config."""
         backends = {"embeddings": _make_embeddings(host="127.0.0.1", port=5061)}
         result = self._call("embeddings", backends)
         self.assertEqual(result, "http://127.0.0.1:5061")
         self.assertEqual(result, proxy.DERIVED.EMBEDDINGS_HOST)
 
     def test_audio_speech_host_matches_current_tts_host(self) -> None:
-        """host_for_capability("audio.speech") == proxy.DERIVED.TTS_HOST for current config."""
+        """selected_service_address("audio.speech") == proxy.DERIVED.TTS_HOST for current config."""
         _service_id, speech = proxy._speech_service()
         backends = {"tts": _make_tts(host="127.0.0.1", port=speech["port"])}
         result = self._call("audio.speech", backends)
@@ -252,7 +262,7 @@ class TestHostForCapability(unittest.TestCase):
         self.assertEqual(result, proxy.DERIVED.TTS_HOST)
 
     def test_audio_transcriptions_host_matches_current_stt_host(self) -> None:
-        """host_for_capability("audio.transcriptions") == proxy.DERIVED.STT_HOST for current config."""
+        """selected_service_address("audio.transcriptions") == proxy.DERIVED.STT_HOST for current config."""
         backends = {"stt": _make_stt(host="127.0.0.1", port=5092)}
         result = self._call("audio.transcriptions", backends)
         self.assertEqual(result, "http://127.0.0.1:5092")
@@ -278,7 +288,7 @@ class TestHostForCapability(unittest.TestCase):
     # --- TWO-BACKEND PROOF: picks the higher-priority one ------------------
 
     def test_two_embeddings_backends_picks_higher_priority(self) -> None:
-        """The win: with two embeddings backends, host_for_capability picks priority=10 over priority=100."""
+        """The win: with two embeddings backends, selected_service_address picks priority=10 over priority=100."""
         backends = {
             "embeddings": _make_embeddings(host="127.0.0.1", port=5061, priority=100),
             "embeddings2": _make_embeddings(host="192.168.1.50", port=5062, priority=10),
@@ -359,20 +369,20 @@ class TestEndpointCapabilityMapping(unittest.TestCase):
 # ---------------------------------------------------------------------------
 
 class TestLegacyFallback(unittest.TestCase):
-    """When host_for_capability returns None, callers fall back to the old constant.
+    """When selected_service_address returns None, callers fall back to the old constant.
 
-    This verifies the fallback logic wired into the TTS and STT forward paths:
-      _tts_host = host_for_capability("audio.speech") or (TTS_HOST if TTS_ENABLED else None) or TTS_HOST
-      _stt_host = host_for_capability(f"audio.{operation}") or (STT_HOST if STT_ENABLED else None) or STT_HOST
+    This preserves the former fallback arithmetic as fixture evidence; current routes select a service:
+      _tts_host = selected_service_address("audio.speech") or (TTS_HOST if TTS_ENABLED else None) or TTS_HOST
+      _stt_host = selected_service_address(f"audio.{operation}") or (STT_HOST if STT_ENABLED else None) or STT_HOST
 
-    We test this by exercising host_for_capability() with an empty backends dict
+    We assert the production selector returns no service with an empty backends dict
     (returns None) and verifying the expected fallback value.
     """
 
     def test_empty_backends_tts_fallback_is_TTS_HOST(self) -> None:
-        """host_for_capability returns None → caller falls back to TTS_HOST."""
+        """selected_service_address returns None → caller falls back to TTS_HOST."""
         with patch.dict(proxy.config, {"backends": {}}, clear=False):
-            resolved = proxy.host_for_capability("audio.speech")
+            resolved = selected_service_address("audio.speech")
         self.assertIsNone(resolved)
         # Simulate the fallback expression used in proxy_tts_request:
         fallback = resolved or (proxy.DERIVED.TTS_HOST if proxy.DERIVED.TTS_ENABLED else None) or proxy.DERIVED.TTS_HOST
@@ -380,14 +390,14 @@ class TestLegacyFallback(unittest.TestCase):
 
     def test_empty_backends_stt_fallback_is_STT_HOST(self) -> None:
         with patch.dict(proxy.config, {"backends": {}}, clear=False):
-            resolved = proxy.host_for_capability("audio.transcriptions")
+            resolved = selected_service_address("audio.transcriptions")
         self.assertIsNone(resolved)
         fallback = resolved or (proxy.DERIVED.STT_HOST if proxy.DERIVED.STT_ENABLED else None) or proxy.DERIVED.STT_HOST
         self.assertEqual(fallback, proxy.DERIVED.STT_HOST)
 
     def test_empty_backends_embeddings_fallback_is_EMBEDDINGS_HOST(self) -> None:
         with patch.dict(proxy.config, {"backends": {}}, clear=False):
-            resolved = proxy.host_for_capability("embeddings")
+            resolved = selected_service_address("embeddings")
         self.assertIsNone(resolved)
         fallback = resolved or (proxy.DERIVED.EMBEDDINGS_HOST if proxy.DERIVED.EMBEDDINGS_ENABLED else None) or proxy.DERIVED.EMBEDDINGS_HOST
         self.assertEqual(fallback, proxy.DERIVED.EMBEDDINGS_HOST)
@@ -396,7 +406,7 @@ class TestLegacyFallback(unittest.TestCase):
         """Disabled backend → capability returns None → legacy constant used."""
         backends = {"tts": _make_tts(enabled=False)}
         with patch.dict(proxy.config, {"backends": backends}, clear=False):
-            resolved = proxy.host_for_capability("audio.speech")
+            resolved = selected_service_address("audio.speech")
         self.assertIsNone(resolved)
         fallback = resolved or (proxy.DERIVED.TTS_HOST if proxy.DERIVED.TTS_ENABLED else None) or proxy.DERIVED.TTS_HOST
         self.assertEqual(fallback, proxy.DERIVED.TTS_HOST)
@@ -428,7 +438,7 @@ class TestSeedCapabilityPinning(unittest.TestCase):
 
     def _host_for(self, capability: str) -> str | None:
         with patch.dict(proxy.config, {"backends": self.backends}, clear=False):
-            return proxy.host_for_capability(capability)
+            return selected_service_address(capability)
 
     def test_embeddings_capability_pool_is_embeddings_backend(self) -> None:
         result = self._backends_for("embeddings")
@@ -487,7 +497,7 @@ class TestSeedCapabilityPinning(unittest.TestCase):
         self.assertEqual(len(result), 2)
 
     def test_two_embeddings_backends_higher_priority_picked_by_host_for(self) -> None:
-        """host_for_capability picks embeddings2 (priority=10) over embeddings (priority≥100)."""
+        """selected_service_address picks embeddings2 (priority=10) over embeddings (priority≥100)."""
         augmented = dict(self.backends)
         augmented["embeddings2"] = {
             "enabled": True,
@@ -498,7 +508,7 @@ class TestSeedCapabilityPinning(unittest.TestCase):
             "health_endpoint": "/health",
         }
         with patch.dict(proxy.config, {"backends": augmented}, clear=False):
-            result = proxy.host_for_capability("embeddings")
+            result = selected_service_address("embeddings")
         self.assertEqual(result, "http://192.168.1.50:5062")
 
     def test_two_embeddings_backends_priority_ordering(self) -> None:

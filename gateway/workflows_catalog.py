@@ -17,7 +17,7 @@ from typing import Any
 from fastapi import APIRouter, Request, status
 from fastapi.responses import JSONResponse, Response
 
-from gateway import asset_types, video_subject
+from gateway import asset_types, video_grid, video_subject
 from gateway.availability_reasons import NOT_CONNECTED
 from gateway.capabilities import Capability, summarize_capability
 from gateway.discovery import WorkflowRecord, summarize_workflow
@@ -259,6 +259,20 @@ def _input_rows(record: WorkflowRecord, routes: Mapping[str, Any]) -> list[dict[
     mode = "async" if preferred == routes.get("async") else "sync"
     mapping = request_mapping(record, mode)
     rows: list[dict[str, Any]] = []
+    facts = video_grid.video_facts(record.contract)
+    paired_size = None
+    size_names = set()
+    if facts and facts.size:
+        width = facts.roles.get("width", "width")
+        height = facts.roles.get("height", "height")
+        if width in props and height in props:
+            max_width, max_height = video_grid.parse_size(facts.size.max)
+            size_names = {width, height}
+            paired_size = {
+                "width_input": width, "height_input": height,
+                "max_width": max_width, "max_height": max_height,
+                "may_turn": facts.size.may_turn,
+            }
     for name, spec in props.items():
         if not isinstance(spec, Mapping):
             continue
@@ -276,6 +290,8 @@ def _input_rows(record: WorkflowRecord, routes: Mapping[str, Any]) -> list[dict[
         for optional in ("default", "minimum", "maximum", "enum", "description"):
             if optional in spec:
                 row[optional] = spec[optional]
+        if name in size_names and paired_size is not None:
+            row["paired_size"] = paired_size
         declared = manifest_inputs.get(name) if isinstance(manifest_inputs.get(name), Mapping) else {}
         # Plain words for people: the manifest's one-sentence `help` line.
         if isinstance(declared.get("help"), str) and declared["help"].strip():

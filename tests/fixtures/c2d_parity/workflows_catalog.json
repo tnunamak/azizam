@@ -2557,7 +2557,7 @@
         "sha256": "a1e0ab183dad717d031bc7b1605e2648d9719d7279d412fae2f30609cf4ba8ca"
       },
       "row": {
-        "bytes": 12345,
+        "bytes": 12699,
         "full": {
           "aliases": [],
           "availability": {
@@ -2743,6 +2743,13 @@
               "maximum": 1280,
               "minimum": 64,
               "name": "width",
+              "paired_size": {
+                "height_input": "height",
+                "max_height": 704,
+                "max_width": 1280,
+                "may_turn": true,
+                "width_input": "width"
+              },
               "request_field": "size",
               "required": false,
               "type": "integer"
@@ -2758,6 +2765,13 @@
               "maximum": 1280,
               "minimum": 64,
               "name": "height",
+              "paired_size": {
+                "height_input": "height",
+                "max_height": 704,
+                "max_width": 1280,
+                "may_turn": true,
+                "width_input": "width"
+              },
               "request_field": "size",
               "required": false,
               "type": "integer"
@@ -2905,7 +2919,7 @@
           "try_url": "/try/?workflow=video.generate.ltx-2.5-i2v",
           "typical_seconds": 56
         },
-        "sha256": "627263fce07075a262d85f0d99f63110d9a72935810529179e0e774847b0844e"
+        "sha256": "25bd6e087623736beb37d8e2bde91fffd8151ba043751ff1453c778f64f778de"
       }
     },
     "video.generate.ltx-2.5-keyframes": {
@@ -2949,7 +2963,7 @@
         "sha256": "d5e0f585e06ef0ebbaeccb5986f8f2ae53fdb4673f77ef52e6b48b3c10fcdfd6"
       },
       "row": {
-        "bytes": 15650,
+        "bytes": 16006,
         "full": {
           "aliases": [],
           "availability": {
@@ -3200,6 +3214,13 @@
               "maximum": 1280,
               "minimum": 64,
               "name": "width",
+              "paired_size": {
+                "height_input": "height",
+                "max_height": 704,
+                "max_width": 1280,
+                "may_turn": false,
+                "width_input": "width"
+              },
               "request_field": "size",
               "required": false,
               "type": "integer"
@@ -3214,6 +3235,13 @@
               "maximum": 704,
               "minimum": 64,
               "name": "height",
+              "paired_size": {
+                "height_input": "height",
+                "max_height": 704,
+                "max_width": 1280,
+                "may_turn": false,
+                "width_input": "width"
+              },
               "request_field": "size",
               "required": false,
               "type": "integer"
@@ -3360,7 +3388,7 @@
           "try_url": "/try/?workflow=video.generate.ltx-2.5-keyframes",
           "typical_seconds": 40
         },
-        "sha256": "d67b31eb36581fcbfb4fed59f1ad11d968e18a3982c7f0daebde2c984cda9518"
+        "sha256": "b4be8288f4f01075d649a501815260669ffe6b70d2222ef3e68325c59dc370a3"
       }
     },
     "video.generate.ltx-2.5-keyframes-mid": {
@@ -3407,7 +3435,7 @@
         "sha256": "54a97e6a897002753a9005bc9aaa0c43a69961b70faddc7100297b644d407059"
       },
       "row": {
-        "bytes": 18373,
+        "bytes": 18729,
         "full": {
           "aliases": [],
           "availability": {
@@ -3704,6 +3732,13 @@
               "maximum": 1280,
               "minimum": 64,
               "name": "width",
+              "paired_size": {
+                "height_input": "height",
+                "max_height": 704,
+                "max_width": 1280,
+                "may_turn": false,
+                "width_input": "width"
+              },
               "request_field": "size",
               "required": false,
               "type": "integer"
@@ -3718,6 +3753,13 @@
               "maximum": 704,
               "minimum": 64,
               "name": "height",
+              "paired_size": {
+                "height_input": "height",
+                "max_height": 704,
+                "max_width": 1280,
+                "may_turn": false,
+                "width_input": "width"
+              },
               "request_field": "size",
               "required": false,
               "type": "integer"
@@ -3876,7 +3918,7 @@
           "try_url": "/try/?workflow=video.generate.ltx-2.5-keyframes-mid",
           "typical_seconds": 45
         },
-        "sha256": "454ff0965e19a96ca279724ee9770a50f6414f7c6fa05fcd61a9736e3a70e720"
+        "sha256": "63625cc7bae4e16ff421268c8f040298777ad462ddc91aa8e71640465708cdd6"
       }
     },
     "video.generate.ltx-2.5-long": {
@@ -3910,7 +3952,7 @@
         "sha256": "35ce40f04b9b9036bdafb2d01fde278f9d096ec307de3191abdc56d6f054f3bc"
       },
       "row": {
-        "bytes": 9623,
+        "bytes": 9979,
         "full": {
           "aliases": [
             "video-long"
@@ -4037,6 +4079,13 @@
               "maximum": 1280,
               "minimum": 64,
               "name": "width",
+              "paired_size": {
+                "height_input": "height",
+                "max_height": 720,
+                "max_width": 1280,
+                "may_turn": false,
+                "width_input": "width"
+              },
               "request_field": "size",
               "required": false,
               "type": "integer"
@@ -4051,6 +4100,13 @@
               "maximum": 720,
               "minimum": 64,
               "name": "height",
+              "paired_size": {
+                "height_input": "height",
+                "max_height": 720,
+                "max_width": 1280,
+                "may_turn": false,
+                "width_input": "width"
+              },
               "request_field": "size",
               "required": false,
               "type": "integer"
@@ -4183,7 +4239,7 @@
           "try_url": "/try/?workflow=video.generate.ltx-2.5-long",
           "typical_seconds": null
         },
-        "sha256": "a60f9166edb2b7f3e8b10036e54a49cdb7a953f26ab461757968e41026f88eba"
+        "sha256": "7a16ebec802dd8c0279f98fa80c70ecdd23d268344f4788067efb70767a9b2fe"
       }
     },
     "video.generate.ltx-2.5-t2v": {
@@ -4217,7 +4273,7 @@
         "sha256": "3087fba37636840ca8f5e12ef5d8b82ab8829ed883ee5fb908b12afefaabc023"
       },
       "row": {
-        "bytes": 10596,
+        "bytes": 10950,
         "full": {
           "aliases": [
             "video-default"
@@ -4373,6 +4429,13 @@
               "maximum": 1280,
               "minimum": 64,
               "name": "width",
+              "paired_size": {
+                "height_input": "height",
+                "max_height": 704,
+                "max_width": 1280,
+                "may_turn": true,
+                "width_input": "width"
+              },
               "request_field": "size",
               "required": false,
               "type": "integer"
@@ -4388,6 +4451,13 @@
               "maximum": 1280,
               "minimum": 64,
               "name": "height",
+              "paired_size": {
+                "height_input": "height",
+                "max_height": 704,
+                "max_width": 1280,
+                "may_turn": true,
+                "width_input": "width"
+              },
               "request_field": "size",
               "required": false,
               "type": "integer"
@@ -4527,7 +4597,7 @@
           "try_url": "/try/?workflow=video.generate.ltx-2.5-t2v",
           "typical_seconds": 49
         },
-        "sha256": "fb72b1f9ea6e66ba135b97a77da6d9cda16ed9b5586249fa671b6de10389df8d"
+        "sha256": "cee17a83f5499b8f1d77d4444afde2f9f5967624e22c0c411250961b569c9b4a"
       }
     },
     "video.generate.minimax-h3-i2v": {
@@ -4566,7 +4636,7 @@
         "sha256": "332cd6121fcdeaa7660fcc4b50e3e2cc49441039d8002143e94679637565780c"
       },
       "row": {
-        "bytes": 11765,
+        "bytes": 12121,
         "full": {
           "aliases": [],
           "availability": {
@@ -4727,6 +4797,13 @@
               "maximum": 1344,
               "minimum": 64,
               "name": "width",
+              "paired_size": {
+                "height_input": "height",
+                "max_height": 768,
+                "max_width": 1344,
+                "may_turn": false,
+                "width_input": "width"
+              },
               "request_field": "size",
               "required": false,
               "type": "integer"
@@ -4741,6 +4818,13 @@
               "maximum": 768,
               "minimum": 64,
               "name": "height",
+              "paired_size": {
+                "height_input": "height",
+                "max_height": 768,
+                "max_width": 1344,
+                "may_turn": false,
+                "width_input": "width"
+              },
               "request_field": "size",
               "required": false,
               "type": "integer"
@@ -4899,7 +4983,7 @@
           "try_url": "/try/?workflow=video.generate.minimax-h3-i2v",
           "typical_seconds": 135
         },
-        "sha256": "ff937cbd8430d204ed613156ba2a8ddf90f6bf152696919752986a0e8c25cb59"
+        "sha256": "5fc7570b4267f1ff805943db831f478b8964d3bdfbb2796e53691be8f59750f9"
       }
     },
     "video.generate.minimax-h3-keyframes": {
@@ -4940,7 +5024,7 @@
         "sha256": "fa5fa137510b2332460f740b1e3aa45c37c84905ba32f94701451cb68a918d6f"
       },
       "row": {
-        "bytes": 13098,
+        "bytes": 13454,
         "full": {
           "aliases": [],
           "availability": {
@@ -5131,6 +5215,13 @@
               "maximum": 1344,
               "minimum": 64,
               "name": "width",
+              "paired_size": {
+                "height_input": "height",
+                "max_height": 768,
+                "max_width": 1344,
+                "may_turn": false,
+                "width_input": "width"
+              },
               "request_field": "size",
               "required": false,
               "type": "integer"
@@ -5145,6 +5236,13 @@
               "maximum": 768,
               "minimum": 64,
               "name": "height",
+              "paired_size": {
+                "height_input": "height",
+                "max_height": 768,
+                "max_width": 1344,
+                "may_turn": false,
+                "width_input": "width"
+              },
               "request_field": "size",
               "required": false,
               "type": "integer"
@@ -5294,7 +5392,7 @@
           "try_url": "/try/?workflow=video.generate.minimax-h3-keyframes",
           "typical_seconds": 120
         },
-        "sha256": "4b74260ddbceda98724b51ea9947c5fb49f73cb0577e4f8ca204a3c17a842102"
+        "sha256": "afc397fc6dd536dc1b69be00e8255f45c890f430faad5458e69d25473eac983b"
       }
     },
     "video.generate.minimax-h3-keyframes-mid": {
@@ -5337,7 +5435,7 @@
         "sha256": "cb13d7ccf785efbc82332f0d1a40fc50ad2bc11558f7c47fc2415b0f8d320f88"
       },
       "row": {
-        "bytes": 15059,
+        "bytes": 15415,
         "full": {
           "aliases": [],
           "availability": {
@@ -5558,6 +5656,13 @@
               "maximum": 1344,
               "minimum": 64,
               "name": "width",
+              "paired_size": {
+                "height_input": "height",
+                "max_height": 768,
+                "max_width": 1344,
+                "may_turn": false,
+                "width_input": "width"
+              },
               "request_field": "size",
               "required": false,
               "type": "integer"
@@ -5572,6 +5677,13 @@
               "maximum": 768,
               "minimum": 64,
               "name": "height",
+              "paired_size": {
+                "height_input": "height",
+                "max_height": 768,
+                "max_width": 1344,
+                "may_turn": false,
+                "width_input": "width"
+              },
               "request_field": "size",
               "required": false,
               "type": "integer"
@@ -5729,7 +5841,7 @@
           "try_url": "/try/?workflow=video.generate.minimax-h3-keyframes-mid",
           "typical_seconds": 120
         },
-        "sha256": "19645ad1959ab6ea5c25e829a2bb48295c1c62ebea9af226e9ae7ddf6e93cce7"
+        "sha256": "1bb071933578147597c3070cce22c0d3466369eebebf6b15a1eaa920bd635f31"
       }
     },
     "video.generate.minimax-h3-long": {
@@ -5762,7 +5874,7 @@
         "sha256": "8d6df8ba2880686083410a555629faa38f6f0e08a776c8a789c5896f3c171951"
       },
       "row": {
-        "bytes": 8858,
+        "bytes": 9214,
         "full": {
           "aliases": [],
           "availability": {
@@ -5874,6 +5986,13 @@
               "maximum": 1344,
               "minimum": 64,
               "name": "width",
+              "paired_size": {
+                "height_input": "height",
+                "max_height": 768,
+                "max_width": 1344,
+                "may_turn": false,
+                "width_input": "width"
+              },
               "request_field": "size",
               "required": false,
               "type": "integer"
@@ -5888,6 +6007,13 @@
               "maximum": 768,
               "minimum": 64,
               "name": "height",
+              "paired_size": {
+                "height_input": "height",
+                "max_height": 768,
+                "max_width": 1344,
+                "may_turn": false,
+                "width_input": "width"
+              },
               "request_field": "size",
               "required": false,
               "type": "integer"
@@ -6016,7 +6142,7 @@
           "try_url": "/try/?workflow=video.generate.minimax-h3-long",
           "typical_seconds": null
         },
-        "sha256": "f6c28d0ca8f34ff99ace6b73c69eed8fe1f5fc6fde4f834ee47c209cab6efd07"
+        "sha256": "a86cb587fb7d8fb4ee80798c0ee5ce55d970a84b9d80d2513f1900e9a5240d94"
       }
     },
     "video.generate.minimax-h3-t2v": {
@@ -6054,7 +6180,7 @@
         "sha256": "4098056ef899df77052052cadfa2c50bc6a7985a56630764f9d6c7495fb28893"
       },
       "row": {
-        "bytes": 10789,
+        "bytes": 11145,
         "full": {
           "aliases": [],
           "availability": {
@@ -6199,6 +6325,13 @@
               "maximum": 1344,
               "minimum": 64,
               "name": "width",
+              "paired_size": {
+                "height_input": "height",
+                "max_height": 768,
+                "max_width": 1344,
+                "may_turn": false,
+                "width_input": "width"
+              },
               "request_field": "size",
               "required": false,
               "type": "integer"
@@ -6213,6 +6346,13 @@
               "maximum": 768,
               "minimum": 64,
               "name": "height",
+              "paired_size": {
+                "height_input": "height",
+                "max_height": 768,
+                "max_width": 1344,
+                "may_turn": false,
+                "width_input": "width"
+              },
               "request_field": "size",
               "required": false,
               "type": "integer"
@@ -6367,7 +6507,7 @@
           "try_url": "/try/?workflow=video.generate.minimax-h3-t2v",
           "typical_seconds": 122
         },
-        "sha256": "305ff384a7da6c755999b289a8af08827b6a49c54a438ff237222cd917845930"
+        "sha256": "9a0684b0c0006f5f422ec39961416f7aa92bd0ca6673f0c11b25de2da8bf637c"
       }
     }
   }

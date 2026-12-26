@@ -43,3 +43,8 @@ test("a gateway that is away for a moment gave no answer; a refusal is one", () 
   const gone = refused(404, "Gone.");
   expect(passed(gone)).toBe(gone);
 });
+
+test("an oversized picture is a parameter refusal, not a retryable engine failure", () => {
+  const message = "This model makes pictures up to 2048 x 2048. Ask for a smaller size.";
+  expect(runFailure("image", refused(400, message))).toMatchObject({ message, again: false });
+});
