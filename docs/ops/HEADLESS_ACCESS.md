@@ -3,7 +3,9 @@
 Everything the website does can be done with a key: from a script, from an agent,
 or from the command line ([Restish](#use-restish-230)). The exceptions are signing
 in and out, the few actions tied to one browser, and making a management key or an
-automation key: a management key never makes another one (`403 key_cannot_make_keys`). Two kinds of key do this:
+automation key: a management key never makes another one, and never changes when one ends (`403 key_cannot_make_keys`).
+So choose "Until you revoke it" for a key that an agent should use without you; you can also change an existing key
+to that, under Account. Two kinds of key do this:
 
 | Key | Who makes it | What it can do |
 | --- | --- | --- |

@@ -179,7 +179,7 @@ def test_a_management_key_cannot_make_an_admin_key(db):
 def test_minting_checks_name_access_and_lifetime(db):
     owner, member = _person(db, "ada@example.test"), _person(db, "sam@example.test", role=None)
     for kwargs in ({"name": ""}, {"name": "x", "access": "admin"}, {"name": "x", "expires_in_days": 367},
-                   {"name": "x", "expires_in_days": 0}, {"name": "x", "expires_in_days": True}):
+                   {"name": "x", "expires_in_days": 0}, {"name": "x", "expires_in_days": True}, {"name": "x", "expires_in_days": "90"}):
         with pytest.raises(UserPortalError) as refused:
             user_runtime.mint_management_key(_session(owner), path=db, **kwargs)
         assert refused.value.code == "invalid_management_key"
@@ -187,6 +187,35 @@ def test_minting_checks_name_access_and_lifetime(db):
     assert user_runtime.mint_management_key(_session(member), name="x", path=db)["access"] == "manage"
     made = user_runtime.mint_management_key(_session(owner), name="x", now=1_000, path=db)
     assert made["expires_at"] == 1_000 + 90 * 86400 and made["access"] == "manage"
+
+
+def test_a_key_lasts_for_good_only_when_asked_by_name_and_its_end_can_move(db):
+    owner, other = _person(db, "ada@example.test"), _person(db, "ana@example.test")
+    forever = user_runtime.mint_management_key(_session(owner), name="agent", expires_in_days="never", now=1_000, path=db)
+    assert forever["expires_at"] is None
+    assert [row["active"] for row in user_runtime.list_management_keys(_session(owner), path=db)] == [True]
+
+    def change(person, key, days, now=2_000):
+        return user_runtime.change_management_key_expiry(_session(person), key["id"], expires_in_days=days, now=now, path=db)
+
+    assert change(owner, forever, 30)["expires_at"] == 2_000 + 30 * 86400
+    after = change(owner, forever, "never")
+    assert after["expires_at"] is None and "api_key" not in after and "hash" not in after
+    for days in (None, "", 0, 367, "forever"):  # a missing value is never "no end"
+        with pytest.raises(UserPortalError) as refused:
+            change(owner, forever, days)
+        assert refused.value.code == "invalid_management_key"
+    with pytest.raises(UserPortalError) as refused:
+        change(other, forever, 30)
+    assert refused.value.code == "credential_not_found"
+    short = user_runtime.mint_management_key(_session(owner), name="old", expires_in_days=1, now=1_000, path=db)
+    user_runtime.revoke_management_key(_session(owner), forever["id"], path=db)
+    for ended, now in ((forever, 2_000), (short, 1_000 + 86400)):  # an ended key does not come back
+        with pytest.raises(UserPortalError) as refused:
+            change(owner, ended, "never", now)
+        assert refused.value.code == "management_key_ended"
+    changes = [row for row in admin_store.list_audit(path=db) if row["action"] == "credential.management_key.expiry"]
+    assert len(changes) == 2
 
 
 def test_a_person_lists_and_revokes_only_their_own_keys(db):

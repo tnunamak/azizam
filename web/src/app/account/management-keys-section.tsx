@@ -41,9 +41,11 @@ import {
   EXPIRY_CHOICES,
   accessLabel,
   keyState,
+  lifetimeHelp,
   managementKeyError,
   revokeEffect,
   type KeyAccess,
+  type KeyLifetime,
 } from "@/lib/management-keys";
 
 export const managementKeysKey = ["account", "management-keys"] as const;
@@ -57,6 +59,7 @@ export function ManagementKeysSection() {
   const queryClient = useQueryClient();
   const [making, setMaking] = useState(false);
   const [ending, setEnding] = useState<ManagementKey | null>(null);
+  const [changing, setChanging] = useState<ManagementKey | null>(null);
   const { data, isPending, isError } = useQuery({
     queryKey: managementKeysKey,
     queryFn: accountApi.managementKeys,
@@ -112,10 +115,16 @@ export function ManagementKeysSection() {
         />
       ) : (
         data.map((key) => (
-          <KeyRow key={key.id} item={key} onRevoke={() => setEnding(key)} />
+          <KeyRow
+            key={key.id}
+            item={key}
+            onChange={() => setChanging(key)}
+            onRevoke={() => setEnding(key)}
+          />
         ))
       )}
       <MakeKeyDialog open={making} onOpenChange={setMaking} />
+      {changing ? <ChangeExpiryDialog item={changing} onClose={() => setChanging(null)} /> : null}
       <ConfirmDialog
         open={ending !== null}
         onOpenChange={(open) => {
@@ -132,7 +141,15 @@ export function ManagementKeysSection() {
   );
 }
 
-function KeyRow({ item, onRevoke }: { item: ManagementKey; onRevoke: () => void }) {
+function KeyRow({
+  item,
+  onChange,
+  onRevoke,
+}: {
+  item: ManagementKey;
+  onChange: () => void;
+  onRevoke: () => void;
+}) {
   const state = keyState(item);
   return (
     <SettingRow
@@ -147,20 +164,32 @@ function KeyRow({ item, onRevoke }: { item: ManagementKey; onRevoke: () => void 
               · {state === "expired" ? "Expired" : "Expires"}{" "}
               <RelativeTime ts={item.expires_at} />
             </>
-          ) : null}{" "}
+          ) : (
+            " · Never expires"
+          )}{" "}
           · Last used <RelativeTime ts={item.last_used_at} fallback="never" />
         </>
       }
       control={
         state === "active" ? (
-          <Button
-            size="md"
-            variant="outline"
-            aria-label={`Revoke ${item.display_name}`}
-            onClick={onRevoke}
-          >
-            Revoke
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              size="md"
+              variant="ghost"
+              aria-label={`Change expiry of ${item.display_name}`}
+              onClick={onChange}
+            >
+              Change expiry
+            </Button>
+            <Button
+              size="md"
+              variant="outline"
+              aria-label={`Revoke ${item.display_name}`}
+              onClick={onRevoke}
+            >
+              Revoke
+            </Button>
+          </div>
         ) : (
           <span className="text-muted-foreground text-meta">
             {state === "revoked" ? "Revoked" : "Expired"}
@@ -168,6 +197,82 @@ function KeyRow({ item, onRevoke }: { item: ManagementKey; onRevoke: () => void 
         )
       }
     />
+  );
+}
+
+function LifetimeField({
+  days,
+  onChange,
+}: {
+  days: KeyLifetime;
+  onChange: (days: KeyLifetime) => void;
+}) {
+  return (
+    <Field label="Lasts for" help={lifetimeHelp(days)}>
+      <Select
+        value={String(days)}
+        onValueChange={(value) => onChange(value === "never" ? value : Number(value))}
+      >
+        <SelectTrigger aria-label="Lasts for">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {EXPIRY_CHOICES.map((choice) => (
+            <SelectItem key={choice.days} value={String(choice.days)}>
+              {choice.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </Field>
+  );
+}
+
+function ChangeExpiryDialog({ item, onClose }: { item: ManagementKey; onClose: () => void }) {
+  const queryClient = useQueryClient();
+  const [days, setDays] = useState<KeyLifetime>(DEFAULT_EXPIRY_DAYS);
+  const change = useMutation({
+    mutationFn: () => accountApi.changeManagementKeyExpiry(item.id, days),
+    onSuccess: () => {
+      toast.success(`Changed how long “${item.display_name}” lasts.`);
+      onClose();
+    },
+    onSettled: () => void queryClient.invalidateQueries({ queryKey: managementKeysKey }),
+  });
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent>
+        <form
+          className="grid gap-4"
+          onSubmit={(event) => {
+            event.preventDefault();
+            change.mutate();
+          }}
+        >
+          <DialogHeader>
+            <DialogTitle>Change expiry of “{item.display_name}”</DialogTitle>
+            <DialogDescription>
+              The key stays the same, so whatever uses it keeps working. The new time counts from now.
+            </DialogDescription>
+          </DialogHeader>
+          <LifetimeField days={days} onChange={setDays} />
+          {change.isError ? (
+            <p role="alert" className="text-destructive text-meta">
+              {managementKeyError(change.error, "The expiry wasn’t changed. Try again.")}
+            </p>
+          ) : null}
+          <DialogFooter>
+            <Button type="button" size="md" variant="ghost" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button type="submit" size="md" disabled={change.isPending}>
+              {change.isPending && <Spinner className="size-4" />}
+              Save
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -196,7 +301,7 @@ function MakeKeyDialog({
   const choices = ACCESS_CHOICES.filter((choice) => isOwner || !choice.ownerOnly);
   const [name, setName] = useState("");
   const [access, setAccess] = useState<KeyAccess>("manage");
-  const [days, setDays] = useState(DEFAULT_EXPIRY_DAYS);
+  const [days, setDays] = useState<KeyLifetime>(DEFAULT_EXPIRY_DAYS);
   const [made, setMade] = useState<MintedManagementKey | null>(null);
   const details = choices.find((choice) => choice.value === access)?.details;
   const make = useMutation({
@@ -300,20 +405,7 @@ function MakeKeyDialog({
                 </div>
               ) : null}
             </fieldset>
-            <Field label="Lasts for" help="After that the key stops working. Make a new one then.">
-              <Select value={String(days)} onValueChange={(value) => setDays(Number(value))}>
-                <SelectTrigger aria-label="Lasts for">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {EXPIRY_CHOICES.map((choice) => (
-                    <SelectItem key={choice.days} value={String(choice.days)}>
-                      {choice.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </Field>
+            <LifetimeField days={days} onChange={setDays} />
             {make.isError ? (
               <p role="alert" className="text-destructive text-meta">
                 {managementKeyError(make.error, "The key wasn’t made. Try again.")}
