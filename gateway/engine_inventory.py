@@ -19,6 +19,7 @@ Three rules keep this safe:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import time
@@ -101,9 +102,9 @@ def reset() -> None:
 
 def wake() -> None:
     """Read every list again now. Called when an engine showed that a kept list is wrong or not there yet."""
-    held = _LOOP
-    if held is not None and not held[0].is_closed():
-        held[0].call_soon_threadsafe(held[1].set)
+    if (held := _LOOP) is not None:
+        with contextlib.suppress(RuntimeError):     # the loop closed meanwhile: nothing reads the lists any more
+            held[0].call_soon_threadsafe(held[1].set)
 
 
 def store(service_id: str, inventory: NodeInventory) -> None:
@@ -241,7 +242,8 @@ async def run_loop(
             delay = min(every_s, unread_every_s) if unread else every_s
     finally:
         stopped.cancel()
-        _LOOP = None
+        if _LOOP is not None and _LOOP[1] is woken:     # a later loop keeps its own
+            _LOOP = None
 
 
 def sources_for(

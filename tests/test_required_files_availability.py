@@ -324,6 +324,11 @@ def test_the_lists_of_a_person_say_what_is_missing_and_never_offer_it_as_ready()
     for inventories in ({ENGINE: kept(ALL_THERE)}, {}, None):
         assert all(shown["available"] and "missing" not in shown for shown in listed(inventories))
     assert all("missing" not in shown for shown in listed(lacking, status="down"))   # a down engine keeps its own reason
+    # an engine that is off and starts for a request is not judged by its last list
+    for status, judged in (("ready", True), ("busy", True), ("idle", False)):
+        projection = availability.AvailabilityProjection(ENGINE, True, True, None, status, "", True, {}, idle_startable=True)
+        services = {"services": {ENGINE: {"enabled": True, "config": {}}}}
+        assert bool(availability._with_missing_files(projection, record(REQUIRES), services, lacking).missing) is judged
 
 
 # -------------------------------------------------------- the real projection functions, with the cache seam only

@@ -204,8 +204,12 @@ def project_capabilities(
 
 def _with_missing_files(projection: AvailabilityProjection, record: WorkflowRecord | None,
                         service_records: Mapping[str, Any], inventories: Mapping[str, Any] | None) -> AvailabilityProjection:
-    """``projection``, or why its engine cannot run ``record``: a fresh list of a serving engine lacks what it needs."""
-    if record is None or not inventories or projection.status not in MODEL_LIST_SERVING_STATUSES:
+    """``projection``, or why its engine cannot run ``record``: a fresh list of an engine that runs lacks what it needs.
+
+    An engine that is off is not judged by its last list. A file may have been added since, and only a request starts the
+    engine, so an old list must not hide the choice that would start it.
+    """
+    if record is None or not inventories or projection.status not in MODEL_LIST_SERVING_STATUSES - {"idle"}:
         return projection
     gaps = [missing for _, missing in _binding_file_gaps(record, inventories, service_records)]
     if not gaps or not all(gaps):       # nothing is judged, or one way to run it has everything
