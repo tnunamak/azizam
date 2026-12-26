@@ -24,8 +24,8 @@ vi.mock("@/lib/account-api", () => ({ accountApi: {
   dismissFailures: mocks.dismissFailures,
 } }));
 
-const json = (body: unknown) => new Response(JSON.stringify(body), {
-  status: 200, headers: { "content-type": "application/json" },
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
+  status, headers: { "content-type": "application/json" },
 });
 const pictureWorkflow = {
   id: "wf-picture", title: "Picture workflow", capability: "video",
@@ -247,7 +247,7 @@ test("a failure stays when the request sent again is refused, and goes with the 
   const answer = fetchMock.getMockImplementation()!;
   let refuse = true;
   fetchMock.mockImplementation(async (url: string, init?: RequestInit) => init?.method === "POST" && refuse
-    ? new Response(JSON.stringify({ error: { message: "Videos are paused until about 9:00 PM." } }), { status: 503 })
+    ? json({ error: { message: "Videos are paused until about 9:00 PM." } }, 503)
     : answer(url, init));
   showSignedIn();
   // The whole run goes by first; a busy machine needs more than the usual second.
