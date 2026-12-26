@@ -6,6 +6,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, CircleAlert, X } from "lucide-react";
 import { useViewer } from "@/components/shell/session";
 import { networkFetch } from "@/lib/network-error";
+import { unfinishedKey } from "./dismissed-failures";
 import { CREATION_OPENED, openedCreations } from "./opened-creations";
 import { workNoun } from "./sent-work";
 import { hasEnded, stateOf } from "./job-view";
@@ -202,6 +203,10 @@ function PersonJobNotices({ personId }: { personId: string }) {
         failures.current,
       ),
   });
+  // A failure that was put away, on a card or because its new try was accepted, is not announced any more. This only
+  // reads the list the cards are drawn from; it never asks for it.
+  const { data: unfinished } = useQuery<{ jobs: LongJob[] }>({ queryKey: unfinishedKey(personId), enabled: false });
+  const putAway = new Set(unfinished?.jobs.filter((job) => job.dismissed).map((job) => job.job_id));
   function dismiss(ids: string[], restoreFocus = false) {
     const region = noticesRef.current;
     const sections = region ? Array.from(region.children) : [];
@@ -225,6 +230,7 @@ function PersonJobNotices({ personId }: { personId: string }) {
   // they become visible. Replayed polls never add a second copy of a job.
   const groups = new Map<string, LongJob[]>();
   for (const job of notices) {
+    if (job.dismissed || putAway.has(job.job_id)) continue;
     const key = `${jobLabel(job, personId)}:${stateOf(job)}`;
     const group = groups.get(key) ?? [];
     group.push(job);

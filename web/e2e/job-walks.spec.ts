@@ -348,6 +348,7 @@ for (const [width, scheme] of [LOOKS[0], LOOKS[3]] as const) {
       await home.click();
       await expect(page.getByRole("list", { name: "Recent work" })).toBeVisible();
       await expect(failures(page)).toHaveCount(0);
+      await expect(page.getByText("Picture couldn’t finish"), "no notice of the old failure either").toHaveCount(0, { timeout: 2000 });
       await shot(page, "5-home-sent-again", width, scheme);
       await second.reload();
       await expect(second.getByRole("list", { name: "Recent work" })).toBeVisible();

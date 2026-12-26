@@ -344,7 +344,7 @@ export function WorkflowInputs({
   return (
     <div className="rounded-lg border">
       <div className="border-b p-3">
-        <h3 className="text-sm font-medium">Inputs</h3>
+        <h2 className="text-sm font-medium">Inputs</h2>
         {parseError && (
           <p className="text-destructive mt-2 flex items-center gap-2 text-xs">
             <AlertCircle aria-hidden="true" className="size-3.5" />

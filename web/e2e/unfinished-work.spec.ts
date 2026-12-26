@@ -55,8 +55,10 @@ for (const [width, scheme] of [[390, "light"], [390, "dark"], [1440, "light"], [
     await expect(cards.getByText("This took too long, so it was stopped.")).toBeVisible();
     await expect(cards.getByText("The gateway was too busy to make this.")).toHaveCount(0);
     await page.screenshot({ path: test.info().outputPath(`library-unfinished-${width}-${scheme}.png`) });
+    const kept = page.waitForResponse((response) => response.url().endsWith("/me/api/jobs/dismiss"));
     await cards.getByRole("button", { name: /^Dismiss: / }).click();
     await expect(cards).toHaveCount(0);
+    expect((await kept).ok()).toBe(true);
     await page.reload();
     await expect(page.getByRole("heading", { level: 1, name: "Library" })).toBeVisible();
     await expect(cards).toHaveCount(0);
