@@ -116,15 +116,16 @@ Memory: both model families run on the 3090 in these sizes today, with the weigh
 in one clip were accepted by the workflow, but its peak was not recorded. If the first run shows it does not fit, `frames` goes
 back to 124: 13 clips, about 25 minutes.
 
-LTX 2.5, repository `Lightricks/LTX-2.5` at `69ecadd4932572caf956135d41cbcdbd697aa442` (gated; the site hides the hashes):
+LTX 2.5, repository `Lightricks/LTX-2.5` at `69ecadd4932572caf956135d41cbcdbd697aa442` (gated; the site hides the hashes, so these were read from the copies that
+made the clips above; two of them agree with an open mirror):
 
 | File | Bytes | SHA-256 |
 |---|---|---|
-| ltx-2.5-22b-distilled-transformer-comfy-int8-convrot | 21504034224 | hidden |
-| gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot | 15372969374 | hidden |
-| ltx-2.5-video-vae-bf16 | 1472223346 | hidden |
-| ltx-2.5-audio-vae-bf16 | 364866540 | c52733d37f6a7fb7949c3dc0fb468c6cb2169e4d836983a73babb9f0d54837a5 (from an open mirror) |
-| ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0 | 995778752 | eb5a71fe4068ee87ccdb1c3aa635e547ca76bd2d30ae20ae889f2c325c0677e8 (from an open mirror) |
+| ltx-2.5-22b-distilled-transformer-comfy-int8-convrot | 21504034224 | c4279eeff115cbeaca494bd2183e7d768c38fe85a184dc6afbb7159157c44334 |
+| gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot | 15372971786 (tested copy; published now: 15372969374) | 09a89e084de1a149c3de60cfe9dfd3e5161967eb09eea39e806fcdeffdd568de |
+| ltx-2.5-video-vae-bf16 | 1472223346 | 847e14ca7f3355debca0cea4eaa24ac0fbcdf0061da054ac89ca638a869ddba3 |
+| ltx-2.5-audio-vae-bf16 | 364866540 | c52733d37f6a7fb7949c3dc0fb468c6cb2169e4d836983a73babb9f0d54837a5 |
+| ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0 | 995778752 | eb5a71fe4068ee87ccdb1c3aa635e547ca76bd2d30ae20ae889f2c325c0677e8 |
 
 MiniMax H3, repository `Comfy-Org/MiniMax-H3` at `7361244d1a5a44bb6d1b3e72b9b2fe3d7bba968e`:
 
