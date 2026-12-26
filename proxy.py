@@ -18,7 +18,7 @@ Features:
 from gateway.capability_ids import INNER_HOP_ADMISSION, INNER_HOP_ENDPOINTS, INTENT_CAPABILITIES, inner_hop_endpoints_for
 from gateway.service_priority import service_priority
 from gateway import caller_watch, card_host, card_jobs, card_rules, job_retry_hint, job_wake, gpu_admission, engine_egress, engine_inventory, engine_record_defaults, engine_unavailable, status_words, workflow_prompts, memory_failure_words, job_times, usual_times
-from gateway.image_size import SIZE_REFUSAL, read_size
+from gateway.image_size import SIZE_REFUSAL, dimension_problem, read_size
 
 _GRAPH_WORDS = status_words.words("images")
 from gateway.frontend_shapes import media_job as media_job_shape
@@ -451,7 +451,6 @@ from gateway.manifests import (
     load_workflow_manifest,
     manifest_identity,
     text_budget_errors,
-    validate_input_value,
     validate_inputs,
 )
 from gateway import video_controls
@@ -7693,21 +7692,14 @@ def _image_size_grid_problem(manifest: Mapping[str, Any] | None, size: Any) -> s
     if not stepped:
         if isinstance(size, str) and min(parse_size(size)) <= 0:
             return f"size must be WIDTHxHEIGHT with positive sides such as {_image_route_default_size(manifest)}, or auto"
-        return None
+        return dimension_problem(manifest, *parse_size(size)) if isinstance(size, str) else None
     default = _image_route_default_size(manifest)
     if not isinstance(size, str):
         return f"size must be text such as {default}, or auto"
     dimensions = _picture_size_dimensions(size)
     if dimensions is None:
         return f"size must be WIDTHxHEIGHT such as {default}, or auto"
-    for name, value in zip(("width", "height"), dimensions):
-        if name in stepped:
-            spec = stepped[name]
-            rules = {key: spec[key] for key in ("minimum", "maximum", "step", "offset") if key in spec}
-            reason = validate_input_value(name, value, {"type": "integer", **rules})
-            if reason is not None:
-                return reason
-    return None
+    return dimension_problem(manifest, *dimensions)
 
 
 def _image_size_adjustment_header(requested: Any, effective: str) -> str | None:
@@ -10911,14 +10903,10 @@ async def proxy_graph_image_edit_request(
             )
         )
     if requested_dimensions is not None and manifest is not None:
-        for field, value in zip(("width", "height"), requested_dimensions):
-            spec = (manifest.get("inputs") or {}).get(field) or {}
-            if (("minimum" in spec and value < spec["minimum"])
-                    or ("maximum" in spec and value > spec["maximum"])):
-                _record_image_input(receipt, "size", rejected_reason="out_of_range")
-                return openai_error_response(
-                    f"size {field} is outside the workflow dimension limits", param="size",
-                )
+        size_problem = dimension_problem(manifest, *requested_dimensions)
+        if size_problem:
+            _record_image_input(receipt, "size", rejected_reason="out_of_range")
+            return _image_input_refusal(size_problem, param="size", code="invalid_value")
 
     prompt_ignored_by_workflow = _manifest_ignores_prompt(manifest)
     if not prompt and not prompt_ignored_by_workflow:

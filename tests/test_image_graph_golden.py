@@ -374,7 +374,7 @@ def test_a_size_outside_the_declared_bounds_is_refused_on_a_stepped_picture(tmp_
     status, error = _refused(tmp_path, path, {**call["json_body"], "size": size})
     assert status == 400
     assert (error["code"], error["param"]) == ("invalid_value", "size")
-    assert "must be" in error["message"]
+    assert "must be" in error["message"] or "Ask for a smaller size." in error["message"]
 
 
 def test_the_size_check_reads_width_by_height_and_holds_each_side_to_its_declared_bounds_and_step():
@@ -383,7 +383,7 @@ def test_the_size_check_reads_width_by_height_and_holds_each_side_to_its_declare
         assert proxy._image_size_grid_problem(ideogram, size) is None, size
     assert proxy._image_size_grid_problem(ideogram, "banana") == "size must be WIDTHxHEIGHT such as 1184x1760, or auto"
     assert proxy._image_size_grid_problem(ideogram, "0x0") == "width must be >= 256"
-    assert proxy._image_size_grid_problem(ideogram, "1184x4096") == "height must be <= 2048"
+    assert proxy._image_size_grid_problem(ideogram, "1184x4096") == "This model makes pictures up to 2048 x 2048. Ask for a smaller size."
     assert proxy._image_size_grid_problem(ideogram, "1000x1000") == "width must be a multiple of 16"
 
 
