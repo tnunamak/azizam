@@ -798,7 +798,8 @@ class Jobs:
             self.stopping.set()
             self.lock.notify_all()
         self.threads[0].join(timeout=60)
-        self.held.close()
+        if not self.threads[0].is_alive():  # else the end of the process lets go of the folder, not a moment before
+            self.held.close()
 
 
 # -------------------------------------------------------------------------------------------------------------- wire
