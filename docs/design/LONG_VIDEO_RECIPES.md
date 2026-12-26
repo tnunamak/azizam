@@ -3,15 +3,15 @@
 You give one picture. You get one finished video of more than 60 seconds, with sound, and you do nothing in between.
 
 This note says which chain makes it for each kind of video, what the choice rests on, what has never been shown, and what
-happens when a clip is bad. State of the evidence: 25 December 2026. **No recipe here has had its first full run yet.** The
-engine side below was measured per clip (October 2026, RTX 3090). The joining was tried with one real clip of each model, repeated
-to 65 and 66 seconds: every frame is there, and no join shows a bigger step than an ordinary movement.
+happens when a clip is bad. State of the evidence: 26 December 2026. **`still-minute` has made its first
+film of 66 seconds (one person at a table, RTX 3090); the other three recipes have not had a full run.** The other figures of the
+engine side were measured per clip (October 2026, RTX 3090).
 
 ## The answer per kind of video
 
 | Kind | Chain | State |
 |---|---|---|
-| Still subject: portrait, animal, landscape, product | Loops on one picture: `still-minute` (LTX 2.5), or `still-minute-fine` (MiniMax H3) | Built. First run open. Only `still-minute` is offered unless you name the other |
+| Still subject: portrait, animal, landscape, product | Loops on one picture: `still-minute` (LTX 2.5), or `still-minute-fine` (MiniMax H3) | Built. `still-minute` has made a 66-second film; the first run of the other is open. Only `still-minute` is offered unless you name the other |
 | One person who speaks or sings to a sound | The same loop, each clip moved by its own part of the sound: `voice-minute`, `voice-minute-fine` | Built, not offered unless you name them (`offered: false`). First run open; lips are the risk |
 | Movement: a walk, a ride, a camera that travels | None that works unattended today | Not built. One candidate, see below |
 | A film with cuts | Shots made separately from one master picture, then hard cuts | Not built. People report "watchable, not flawless", with retakes chosen by hand |
@@ -84,7 +84,8 @@ Without `offer` in its config the service offers `still-minute` only. The others
    against its own start, and that is what a viewer sees at a join. The farthest moment read 5 to 10; another picture reads 21.
    In six tries a lock of hair or a curtain came in from outside; the border then read 15 to 98, and at most 4.5 in all other clips.
    Its cause was the words ("a strand of her hair shifts"): every seed overdid it. So a new try takes the words of a part that
-   passed, and the model that writes the words is told to leave hair, curtains and cloth alone. MiniMax H3 has no film yet. Known to pass today: a face or another small place that changes in mid-clip, a flash of two frames,
+   passed, and the model that writes the words is told to leave hair, curtains, cloth and hands
+   alone ("her fingers tighten a touch" became a thumbs-up, which no check sees). MiniMax H3 has no film yet. Known to pass today: a face or another small place that changes in mid-clip, a flash of two frames,
    and the join in the finished file, which is measured only for its length.
 6. **A bad clip** is made again with another seed and the words of a part that passed: up to 3 tries, 4 with a sound. After that:
    - loop without sound: a good clip from elsewhere in the video stands in for it, also one that is made later: the least used one,
@@ -189,14 +190,28 @@ Missing: an editor with a free licence that keeps face, clothes and room over 5 
 Candidates: Qwen-Image-Edit-2511 (Apache-2.0, 20499083824 bytes, `11b5af5ac601821d73930c84846c9a158e67177356daf927ce1c8d10f3963829`) and
 FLUX.2 klein 4B (Apache-2.0). Twelve edits of one picture, measured for the face, settle it.
 
-## What the first run must answer
+## What the first run answered, and what is open
 
-1. Do the limits of the checks hold for 14 clips, and how many clips pass at the first try?
-2. Does the stop at every join show? If so: movements that never quite end (wind, water, breathing), then an end picture held less
-   strongly (`last_frame_strength` 0.3 instead of 1; the published advice for more movement).
-3. Does the first-picture strength of 1 remove the dark first frames of LTX 2.5? Then nothing needs to be dropped.
-4. Do 243 frames of H3 fit, and how long do they take?
-5. With a sound: do the lips follow with LTX 2.5? If not, InfiniteTalk.
+The first film: 26 December 2026, `still-minute`, one woman at a table, 960 x 512, 14 clips, 66 seconds with sound. One picture, one
+person, one judge who looked at stills across the whole film; it says nothing yet about animals, landscapes or products.
+
+1. **Time**: about 20 minutes for the first pass of 18 clips, 14 of them used. Two clips were made again (6 minutes) after somebody
+   looked at the film.
+2. **First tries**: 12 of 14 clips passed at once. The other two needed three tries in the first pass and two when made
+   again, there because of the brightness.
+3. **The checks had a hole.** The first pass counted as clean, but a lock of hair flew through one clip and a curtain through another.
+   The check of the picture's border (`from_outside`) came from that. Look at a film before you trust the report.
+4. **LTX 2.5 shows the whole clip about 4 grey levels darker than the picture**, also with a first-picture strength of 1. So a clip is
+   compared with its own first frame (`end_from_start`, `light_drift`), and the limits against the picture are wide.
+5. **Words become gestures.** "Fingers tighten around the cup" gave a thumbs-up. The request for the movements now says that hands stay
+   where they are.
+
+Open:
+
+1. Does the stop at every join disturb people? If so: movements that never quite end (wind, water, breathing), then an end picture
+   held less strongly (`last_frame_strength` 0.3 instead of 1; the published advice for more movement).
+2. Do 243 frames of H3 fit, and how long do they take?
+3. With a sound: do the lips follow with LTX 2.5? If not, InfiniteTalk.
 
 ## Running the service
 

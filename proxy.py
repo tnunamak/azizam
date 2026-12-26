@@ -18,7 +18,7 @@ Features:
 from gateway.capability_ids import INNER_HOP_ADMISSION, INNER_HOP_ENDPOINTS, INTENT_CAPABILITIES, inner_hop_endpoints_for
 from gateway.service_priority import service_priority
 from gateway import caller_watch, card_host, card_jobs, card_rules, job_retry_hint, job_wake, gpu_admission, engine_egress, engine_inventory, engine_record_defaults, engine_unavailable, status_words, workflow_prompts, memory_failure_words, job_times, usual_times
-from gateway.image_size import SIZE_REFUSAL, read_size
+from gateway.image_size import SIZE_REFUSAL, dimension_problem, read_size
 
 _GRAPH_WORDS = status_words.words("images")
 from gateway.frontend_shapes import media_job as media_job_shape
@@ -451,7 +451,6 @@ from gateway.manifests import (
     load_workflow_manifest,
     manifest_identity,
     text_budget_errors,
-    validate_input_value,
     validate_inputs,
 )
 from gateway import video_controls
@@ -1142,21 +1141,6 @@ def _transcription_service() -> tuple[str, Mapping[str, Any]] | None:
 def _embeddings_service() -> tuple[str, Mapping[str, Any]] | None:
     """The selected embeddings service in the live config."""
     return _selected_service(config.get("backends") or {}, _EMBEDDINGS_CAPABILITY)
-
-
-def host_for_capability(capability: str) -> str | None:
-    """Return the host URL of the highest-priority enabled backend for *capability*.
-
-    Returns the first backend's base address (scheme, host, port or base URL) from backends_for_capability,
-    or None if no enabled backend declares the capability.  Health-checking is
-    out of scope for this step; the caller should fall back to the legacy constant
-    when None is returned.
-    """
-    selected = service_for_capability(capability)
-    if selected is not None:
-        _service_id, service = selected
-        return service_registry.engine_base_address(service) or None
-    return None
 
 
 # Idle (inter-chunk) timeout when forwarding /v1/chat/completions and /v1/completions
@@ -7687,27 +7671,20 @@ def _picture_size_dimensions(size: str) -> tuple[int, int] | None:
 def _image_size_grid_problem(manifest: Mapping[str, Any] | None, size: Any) -> str | None:
     """Why ``size`` is not a size the picture can be made at, or None. A picture whose manifest declares a grid (a step on
     its width or height) takes WIDTHxHEIGHT in whole numbers, and each side it declares a step for must sit within the
-    declared minimum and maximum and on the step. A picture with no grid is checked for one thing: a side of zero or less is
-    refused, since the engine cannot make a picture of that size."""
+    declared minimum and maximum and on the step. A picture with no grid is checked for two things: a side of zero or less is
+    refused, since the engine cannot make a picture of that size, and so is a side above the declared maximum."""
     stepped = _image_size_grid(manifest)
     if not stepped:
         if isinstance(size, str) and min(parse_size(size)) <= 0:
             return f"size must be WIDTHxHEIGHT with positive sides such as {_image_route_default_size(manifest)}, or auto"
-        return None
+        return dimension_problem(manifest, *parse_size(size), only_too_large=True) if isinstance(size, str) else None
     default = _image_route_default_size(manifest)
     if not isinstance(size, str):
         return f"size must be text such as {default}, or auto"
     dimensions = _picture_size_dimensions(size)
     if dimensions is None:
         return f"size must be WIDTHxHEIGHT such as {default}, or auto"
-    for name, value in zip(("width", "height"), dimensions):
-        if name in stepped:
-            spec = stepped[name]
-            rules = {key: spec[key] for key in ("minimum", "maximum", "step", "offset") if key in spec}
-            reason = validate_input_value(name, value, {"type": "integer", **rules})
-            if reason is not None:
-                return reason
-    return None
+    return dimension_problem(manifest, *dimensions)
 
 
 def _image_size_adjustment_header(requested: Any, effective: str) -> str | None:
@@ -10911,14 +10888,10 @@ async def proxy_graph_image_edit_request(
             )
         )
     if requested_dimensions is not None and manifest is not None:
-        for field, value in zip(("width", "height"), requested_dimensions):
-            spec = (manifest.get("inputs") or {}).get(field) or {}
-            if (("minimum" in spec and value < spec["minimum"])
-                    or ("maximum" in spec and value > spec["maximum"])):
-                _record_image_input(receipt, "size", rejected_reason="out_of_range")
-                return openai_error_response(
-                    f"size {field} is outside the workflow dimension limits", param="size",
-                )
+        size_problem = dimension_problem(manifest, *requested_dimensions)
+        if size_problem:
+            _record_image_input(receipt, "size", rejected_reason="out_of_range")
+            return _image_input_refusal(size_problem, param="size", code="invalid_value")
 
     prompt_ignored_by_workflow = _manifest_ignores_prompt(manifest)
     if not prompt and not prompt_ignored_by_workflow:
@@ -14655,18 +14628,6 @@ async def proxy_graph_video_list(request: Request, auth_context: AuthContext) ->
     through the separate `/gateway/v1/media/jobs` durable job store.
     """
     await _warm_video_owner_keys(auth_context)
-    if not _graph_service(_VIDEO_GRAPH_CAPABILITY).enabled:
-        return Response(
-            content=json.dumps({"error": {"message": "Video generation not enabled", "type": "service_unavailable"}}),
-            status_code=503,
-            media_type="application/json"
-        )
-    service_response = await asyncio.to_thread(
-        lambda: _service_availability_response(
-            _graph_service_id(_VIDEO_GRAPH_CAPABILITY), service_label=_graph_adapter(_VIDEO_GRAPH_CAPABILITY).label))
-    if service_response is not None:
-        return service_response
-
     query = request.query_params
     limit_raw = query.get("limit", str(_VIDEO_LIST_DEFAULT_LIMIT))
     try:
@@ -14725,6 +14686,28 @@ async def proxy_graph_video_list(request: Request, auth_context: AuthContext) ->
         )
     page = [(hit.raw_id, dict(hit.record)) if isinstance(hit, LegacyHit) else hit for hit in listed.items]
     has_more = listed.has_more
+
+    # Durable job rows already hold the observed state and delivered files.
+    # Browsing them does not require a configured/running engine or an egress client.
+    if all(isinstance(item, JobHit) for item in page):
+        data = []
+        for item in page:
+            facts = await asyncio.to_thread(_workflow_job_service().request_facts, item.view.job_id, auth_context)
+            data.append(shape.list_item(item.view, facts))
+        return shape.render_listing(data, has_more)
+
+    # Legacy records still need their engine to establish their state.
+    if not _graph_service(_VIDEO_GRAPH_CAPABILITY).enabled:
+        return Response(
+            content=json.dumps({"error": {"message": "Video generation not enabled", "type": "service_unavailable"}}),
+            status_code=503,
+            media_type="application/json"
+        )
+    service_response = await asyncio.to_thread(
+        lambda: _service_availability_response(
+            _graph_service_id(_VIDEO_GRAPH_CAPABILITY), service_label=_graph_adapter(_VIDEO_GRAPH_CAPABILITY).label))
+    if service_response is not None:
+        return service_response
 
     headers = configured_downstream_headers(auth_context, _graph_service_id(_VIDEO_GRAPH_CAPABILITY))
     data: list[dict[str, Any]] = []
@@ -16603,6 +16586,7 @@ async def _gateway_capabilities_provider(request: Request) -> list[Capability]:
             service_records=service_records,
             evidence=await _capabilities_availability_evidence(capabilities, service_records),
             workflow_records=GATEWAY_WORKFLOW_REGISTRY.records(),
+            inventories=engine_inventory.fresh_all(),
         )
     except Exception:  # noqa: BLE001
         return capabilities
@@ -20229,7 +20213,8 @@ async def _user_models_catalog_payload(request: Request) -> dict[str, Any]:
         projected_sets = [
             project_capabilities(group, service_records=service_records,
                                  evidence=availability_evidence,
-                                 workflow_records=GATEWAY_WORKFLOW_REGISTRY.records())
+                                 workflow_records=GATEWAY_WORKFLOW_REGISTRY.records(),
+                                 inventories=engine_inventory.fresh_all())
             for group in capability_sets
         ]
         return _models_catalog_from(
@@ -20421,6 +20406,7 @@ async def _user_workflows_catalog_payload(request: Request) -> dict[str, Any]:
             capabilities, service_records=service_records,
             evidence=evidence,
             workflow_records=published_records,
+            inventories=engine_inventory.fresh_all(),
         )
         return build_workflows_catalog(
             records=published_records,

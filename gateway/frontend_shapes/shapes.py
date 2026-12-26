@@ -17,7 +17,7 @@ from starlette.responses import JSONResponse, Response
 import json
 
 from gateway import client_errors, engine_unavailable, image_extensions, image_output, provenance
-from gateway.image_size import SIZE_REFUSAL, read_size
+from gateway.image_size import SIZE_REFUSAL, dimension_problem, read_size
 from gateway.frontend_shapes import _wire
 from gateway.frontend_shapes._base import TERMINAL, Shape, coerce, job_object
 from gateway.frontend_shapes.video_views import VideoViews
@@ -100,6 +100,21 @@ class OpenAIImagesJson(Shape):
         if size is None:
             return None
         return size if isinstance(size, tuple) else (1024, 1024)
+
+    def postcheck(self, entry: WorkflowEntry, fields: Mapping[str, Any], uploads: Sequence[tuple[str, Any]]) -> Response | None:
+        # Refuse before staging assets or making a RunRequest/job, with the
+        # limits from the workflow chosen by this wire.
+        dims = self.dimensions(fields.get("size"))
+        if dims is None:
+            block = fields.get("extensions")
+            ext = block.get(image_extensions.WORKFLOW_EXTENSION_NAMESPACE) if isinstance(block, Mapping) else None
+            dims = tuple(coerce(entry, name, ext[name]) if isinstance(ext, Mapping) and name in ext else None
+                         for name in ("width", "height"))
+        problem = dimension_problem(entry.contract, *dims)
+        if problem is not None:
+            _wire.note("size", rejected="invalid_dimensions")
+            return _wire.error_response(400, problem, param="size", code="invalid_value")
+        return None
 
     def fill_inputs(self, entry: WorkflowEntry, inputs: dict[str, Any], wire: Mapping[str, Any]) -> dict[str, Any]:
         extensions = wire.get("extensions")
@@ -455,6 +470,9 @@ class OpenAIImagesMultipart(OpenAIImagesJson):
                                     param="model")
 
     def postcheck(self, entry: WorkflowEntry, fields: Mapping[str, Any], uploads: Sequence[tuple[str, Any]]) -> Response | None:
+        refused = super().postcheck(entry, fields, uploads)
+        if refused is not None:
+            return refused
         name = entry.id.removeprefix(f"{entry.contract.get('intent')}.")
         if _wire.entry_required(entry, "prompt") is True and not fields.get("prompt"):
             _wire.note("prompt", rejected="missing")
@@ -505,7 +523,7 @@ class OpenAIImagesVariations(OpenAIImagesMultipart):
     def postcheck(self, entry: WorkflowEntry, fields: Mapping[str, Any], uploads: Sequence[tuple[str, Any]]) -> Response | None:
         # The wire has no workflow of its own: the receipt names the edit workflow it ran through.
         _wire.fact("variations_delegated_workflow", entry.id.removeprefix(f"{entry.contract.get('intent')}."))
-        return None
+        return OpenAIImagesJson.postcheck(self, entry, fields, uploads)
 
 
 class ImageJobs(OpenAIImagesJson):

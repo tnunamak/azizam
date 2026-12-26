@@ -898,6 +898,33 @@ def test_checking_an_engine_where_it_already_is_ignores_others_at_that_address(g
     assert moved.json()["check"]["findings"][0]["code"] == "dup", "a new engine at that address is still a duplicate"
 
 
+def test_checking_an_engine_that_azizam_starts_says_it_is_off_not_how_to_set_it_up(gateway, monkeypatch):
+    owner, *_ = owner_and_admin(gateway)
+    run_check = engine_admin.run_check
+
+    async def nobody_answers(method, url, **_kwargs):
+        return engine_check.Answer(method, url, transport="refused")
+
+    monkeypatch.setattr(engine_admin, "run_check", lambda *a, **kw: run_check(*a, **{**kw, "fetch": nobody_answers}))
+    registry = _registry(gateway)
+    for sid in ("own", "elsewhere"):
+        registry.setdefault("services", {})[sid] = service_registry.service_from_backend_config(sid, {
+            "name": sid, "host": "own.fk.test", "port": 80, "base_path": "/v1", "protocol": "openai-compatible",
+            "capabilities": ["chat"]}, source="ui")
+    registry["services"]["own"]["process"] = {"driver": "process", "start": ["server"], "port": {"fixed": 80}}
+    _put_registry(gateway, registry)
+
+    def said(sid):
+        answer = owner.post("/admin/api/engines/check", headers=csrf_for(owner), json={
+            "definition": "openai-compatible", "service_id": sid, "values": {"address": "http://own.fk.test/v1"}})
+        assert answer.status_code == 200, answer.text
+        [finding] = [f for f in answer.json()["check"]["findings"] if f["code"] == "down"]
+        return finding
+
+    assert said("own")["title"] == "This engine isn’t running" and "set its start command" not in said("own")["fix"]
+    assert said("elsewhere")["title"] == "Server not reachable"
+
+
 def _probe_route_app(monkeypatch, *, action=None, concurrent=None, per_minute=None):
     """Real handlers, inert probe service and a fixed clock: no upstream or DNS calls."""
     for name, value in (("AZIZAM_ENGINE_CHECK_MAX_CONCURRENT", concurrent),

@@ -967,6 +967,13 @@
    ]
   ],
   [
+   "required_file_missing",
+   [
+    "engine",
+    "The engine is missing a file or an add-on that this needs. Ask the owner to install it, or choose another model."
+   ]
+  ],
+  [
    "job_internal",
    [
     "gateway",
@@ -3383,6 +3390,38 @@
    [
     "engine",
     "The engine stopped before this was finished. Try again."
+   ]
+  ],
+  [
+   "required_file_missing",
+   "api",
+   [
+    "engine",
+    "The engine is missing a file or an add-on that this needs. Ask the owner to install it, or choose another model."
+   ]
+  ],
+  [
+   "required_file_missing",
+   "api",
+   [
+    "engine",
+    "The engine is missing a file or an add-on that this needs. Ask the owner to install it, or choose another model."
+   ]
+  ],
+  [
+   "required_file_missing",
+   "ui",
+   [
+    "engine",
+    "The engine is missing a file or an add-on that this needs. Ask the owner to install it, or choose another model."
+   ]
+  ],
+  [
+   "required_file_missing",
+   "ui",
+   [
+    "engine",
+    "The engine is missing a file or an add-on that this needs. Ask the owner to install it, or choose another model."
    ]
   ],
   [

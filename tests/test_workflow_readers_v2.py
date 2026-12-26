@@ -16,6 +16,9 @@ Save WORKFLOW_READERS_JSON as compact JSON with sorted keys (json.dumps(..., sor
 newline), compressed with gzip mtime=0. The committed file has this form.
 Review every existing entry that changes before replacing it.
 
+Re-captured 2026-12-26 for the ten video workflows with a largest size as a whole: their width and height rows now carry it
+as ``paired_size``. No other value changed.
+
 Re-captured 2026-12-25 for two added workflows that hold a given sound (``video.generate.ltx-2.5-keyframes-sound`` and
 ``video.generate.minimax-h3-keyframes-sound``). ``video.generate.ltx-2.5-keyframes`` and ``video.generate.minimax-h3-keyframes``
 also take upright sizes and now state the size they already made without one, in their inputs, schemas and examples; their

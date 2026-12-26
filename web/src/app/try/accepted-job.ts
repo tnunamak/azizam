@@ -4,15 +4,19 @@ import type { WorkflowJob } from "./workflow-media";
 
 /** The answer that accepted a workflow run, as the card in Try reads a job. `kind` is what the workflow makes. */
 export function acceptedJob(job: WorkflowJob, kind: string): LongJob {
-  const now = Math.floor(Date.now() / 1000);
   return {
     job_id: personJobId(job.id),
     intent: `${kind}.generate`,
     status: job.status,
     error: job.error,
     request_id: job.requestId,
-    created_at: now,
-    updated_at: now,
+    created_at: job.created_at ?? 0,
+    updated_at: job.updated_at ?? job.created_at ?? 0,
+    phase: job.phase,
+    queue_position: job.queue_position,
+    making_started_at: job.making_started_at,
+    typical_seconds: job.typical_seconds,
+    progress: job.progress,
     assets: [],
   };
 }

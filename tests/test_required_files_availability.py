@@ -306,6 +306,31 @@ def test_a_workflow_with_no_requirements_is_never_marked():
     assert entry_state(record(None), inventories={ENGINE: kept(body)}) == {"state": "available"}
 
 
+def test_the_lists_of_a_person_say_what_is_missing_and_never_offer_it_as_ready():
+    from gateway import workflows_catalog
+    from gateway.capabilities import Capability
+    capability = Capability(intent="image.generate", backend=ENGINE, model="m", workflow="wf")
+
+    def listed(inventories, status="up"):
+        [row] = availability.project_capabilities(
+            [capability], service_records={"services": {ENGINE: {"enabled": True, "config": {}}}},
+            evidence={ENGINE: {"status": status}}, workflow_records=[record(REQUIRES)], inventories=inventories)
+        return row.availability, workflows_catalog._availability([row])
+
+    lacking = {ENGINE: kept(node_list(classes=("KSampler",), unet_name=["model-q8.gguf"]))}
+    for shown in listed(lacking):
+        assert (shown["available"], shown["status"], shown["reason_code"]) == (False, "unavailable", "required_file_missing")
+        assert [item["name"] for item in shown["missing"]] == ["NodeA", "vae:vae.safetensors"]
+    for inventories in ({ENGINE: kept(ALL_THERE)}, {}, None):
+        assert all(shown["available"] and "missing" not in shown for shown in listed(inventories))
+    assert all("missing" not in shown for shown in listed(lacking, status="down"))   # a down engine keeps its own reason
+    # an engine that is off and starts for a request is not judged by its last list
+    for status, judged in (("ready", True), ("busy", True), ("idle", False)):
+        projection = availability.AvailabilityProjection(ENGINE, True, True, None, status, "", True, {}, idle_startable=True)
+        services = {"services": {ENGINE: {"enabled": True, "config": {}}}}
+        assert bool(availability._with_missing_files(projection, record(REQUIRES), services, lacking).missing) is judged
+
+
 # -------------------------------------------------------- the real projection functions, with the cache seam only
 
 
@@ -336,11 +361,11 @@ def listing(monkeypatch, tmp_path):
     return SimpleNamespace(engine=engine, records=records, run=run, snapshot=snapshot, plain=plain)
 
 
-def live_shaped(engine_names: dict[str, list[str]] | None = None, *, with_node: bool = True) -> dict:
-    """The names the live engine's node list offers for the shipped workflow: bare file names."""
-    classes = ("KSampler", "RMBG") if with_node else ("KSampler",)
-    return node_list(classes, unet_name=["krea2_turbo_int8_convrot.safetensors"], clip_name=["qwen3vl_4b_fp8_scaled.safetensors"],
-                     vae_name=["qwen_image_vae.safetensors"], **(engine_names or {}))
+def live_shaped(engine_names: dict[str, list[str]] | None = None, *, with_vae: bool = True) -> dict:
+    """The names the live engine's node list offers for the shipped workflow: bare file names. The engine has no add-on:
+    the optional cut-out step is not a thing the workflow needs."""
+    return node_list(("KSampler",), unet_name=["krea2_turbo_int8_convrot.safetensors"], clip_name=["qwen3vl_4b_fp8_scaled.safetensors"],
+                     vae_name=["qwen_image_vae.safetensors"] if with_vae else [], **(engine_names or {}))
 
 
 def test_the_shipped_workflow_stays_available_with_a_live_shaped_list(listing):
@@ -353,13 +378,10 @@ def test_the_shipped_workflow_stays_available_with_a_live_shaped_list(listing):
     assert row["available"] is True
 
 
-@pytest.mark.parametrize("what", ["node", "model"])
-def test_the_shipped_workflow_lists_as_missing_through_both_real_projections(listing, what):
+def test_the_shipped_workflow_lists_as_missing_through_both_real_projections(listing):
     import time
-    body = live_shaped(with_node=False) if what == "node" else node_list(
-        ("KSampler", "RMBG"), unet_name=["krea2_turbo_int8_convrot.safetensors"], clip_name=["qwen3vl_4b_fp8_scaled.safetensors"])
-    engine_inventory.store(listing.engine, kept(body, fetched_at=time.time()))
-    expected = {"kind": "custom_node", "name": "RMBG"} if what == "node" else {"kind": "model", "name": "vae:qwen_image_vae.safetensors"}
+    engine_inventory.store(listing.engine, kept(live_shaped(with_vae=False), fetched_at=time.time()))
+    expected = {"kind": "model", "name": "vae:qwen_image_vae.safetensors"}
 
     listed = listing.run()
     assert listed["graph-model"]["state"] == "unavailable"
@@ -389,13 +411,10 @@ async def _owner_view(listing):
         return await proxy._mcp_availability(SimpleNamespace(), [GRAPH_WORKFLOW, listing.plain])
 
 
-@pytest.mark.parametrize("what", ["node", "model"])
-def test_refresh_restores_workflow_availability_without_reset(listing, what):
+def test_refresh_restores_workflow_availability_without_reset(listing):
     source = engine_inventory.Source("http://engine.invalid/nodes")
-    initial = live_shaped(with_node=False) if what == "node" else node_list(
-        ("KSampler", "RMBG"), unet_name=["krea2_turbo_int8_convrot.safetensors"], clip_name=["qwen3vl_4b_fp8_scaled.safetensors"])
-    expected = {"kind": "custom_node", "name": "RMBG"} if what == "node" else {"kind": "model", "name": "vae:qwen_image_vae.safetensors"}
-    inventories = iter((initial, live_shaped()))
+    expected = {"kind": "model", "name": "vae:qwen_image_vae.safetensors"}
+    inventories = iter((live_shaped(with_vae=False), live_shaped()))
     reads = []
 
     def fetch(requested_source):
@@ -443,10 +462,10 @@ def test_refresh_restores_workflow_availability_without_reset(listing, what):
 def test_a_stale_list_and_an_unreadable_list_leave_the_listing_as_it_was(listing):
     import time
     baseline = listing.run()
-    lacking = kept(live_shaped(with_node=False), fetched_at=time.time(), url="http://engine.invalid/nodes")
+    lacking = kept(live_shaped(with_vae=False), fetched_at=time.time(), url="http://engine.invalid/nodes")
     # stale: read longer ago than the limit
     engine_inventory.store(listing.engine, kept(
-        live_shaped(with_node=False), fetched_at=time.time() - engine_inventory.MAX_AGE_S - 1))
+        live_shaped(with_vae=False), fetched_at=time.time() - engine_inventory.MAX_AGE_S - 1))
     assert listing.run() == baseline
     # a fresh list does mark it, so the two cases above were the age
     engine_inventory.store(listing.engine, lacking)
@@ -462,7 +481,7 @@ def test_a_stale_list_and_an_unreadable_list_leave_the_listing_as_it_was(listing
 
 def test_a_down_engine_keeps_its_reason_through_the_real_listing(listing):
     import time
-    engine_inventory.store(listing.engine, kept(live_shaped(with_node=False), fetched_at=time.time()))
+    engine_inventory.store(listing.engine, kept(live_shaped(with_vae=False), fetched_at=time.time()))
     listing.snapshot["backends"][0]["status"] = "down"
     assert listing.run()["graph-model"] == {"state": "unavailable", "reason": "backend_unavailable"}
 
@@ -520,6 +539,37 @@ def test_the_loop_reads_in_the_background_and_stops():
         return seen
 
     assert len(asyncio.run(go())) >= 2
+    assert engine_inventory.fresh("e") is not None
+
+
+def test_the_loop_reads_again_at_once_when_woken_and_soon_while_an_engine_has_no_list():
+    async def go(answers, *, every_s, unread_every_s, wake):
+        stop, reads = asyncio.Event(), []
+
+        def fetch(_source):
+            reads.append(1)
+            answer = answers[min(len(reads), len(answers)) - 1]
+            if answer is None:
+                raise OSError("off")
+            return answer
+
+        task = asyncio.create_task(engine_inventory.run_loop(
+            stop, lambda: {"e": engine_inventory.Source("http://e.invalid/n")}, fetch=fetch,
+            every_s=every_s, unread_every_s=unread_every_s, first_after_s=0.0))
+        for _ in range(500):
+            await asyncio.sleep(0.01)
+            if len(reads) == 1 and wake:
+                await asyncio.to_thread(engine_inventory.wake)
+            if len(reads) >= 2:
+                break
+        stop.set()
+        await asyncio.wait_for(task, 10)
+        engine_inventory.wake()         # no loop runs: nothing happens
+        return len(reads)
+
+    assert asyncio.run(go([ALL_THERE], every_s=3600, unread_every_s=3600, wake=True)) >= 2
+    engine_inventory.reset()
+    assert asyncio.run(go([None, ALL_THERE], every_s=3600, unread_every_s=0.01, wake=False)) >= 2
     assert engine_inventory.fresh("e") is not None
 
 

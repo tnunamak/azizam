@@ -29,6 +29,7 @@ SUCCESS_RECEIPT_STATUSES = frozenset({"ok", "success", "succeeded", "completed",
 FAILED_RECEIPT_STATUSES = frozenset(
     {"error", "failed", "timed_out", "timeout", "cancelled", "disconnected", "500", "502", "503", "504"}
 )
+FILE_MISSING = "required_file_missing"
 RECENT_EVIDENCE_WINDOW_S = 15 * 60
 # Twice the status snapshot interval: receipts newer than the cached map's build are in this window.
 CURRENT_RECEIPT_WINDOW_S = 30
@@ -56,6 +57,8 @@ class AvailabilityProjection:
     idle_startable: bool = False
     # A gateway-composed workflow names the engine that limits it.
     engine: str | None = None
+    # The ``{"kind", "name"}`` of each model file or node its engine lacks (``required_files_missing``).
+    missing: tuple[Mapping[str, str], ...] = ()
 
     @property
     def available(self) -> bool:
@@ -100,6 +103,7 @@ class AvailabilityProjection:
             **({"reason_code": NOT_CONNECTED} if self.not_connected else
                {"reason_code": composed_reason_code(self.status, self.enabled, self.configured, self.held)}
                if self.engine or self.held else {}),
+            **({"reason_code": FILE_MISSING, "missing": [dict(item) for item in self.missing]} if self.missing else {}),
         }
 
 
@@ -165,8 +169,13 @@ def project_capabilities(
     service_records: Mapping[str, Any] | None = None,
     evidence: Mapping[str, Mapping[str, Any]] | None = None,
     workflow_records: Iterable[WorkflowRecord] = (),
+    inventories: Mapping[str, Any] | None = None,
 ) -> list[Capability]:
-    """Stamp capability lifecycle/health from the shared projection."""
+    """Stamp capability lifecycle/health from the shared projection.
+
+    ``inventories`` are the engines' fresh node lists (``gateway.engine_inventory.fresh_all``): a workflow whose engine
+    answers but lacks a file or node it needs is not available, and its row names what is missing.
+    """
 
     service_records = service_records or {}
     evidence = evidence or {}
@@ -180,7 +189,9 @@ def project_capabilities(
                 health="unhealthy",
             ))
             continue
-        projection = project_capability(capability, service_records=service_records, evidence=evidence, records=records)
+        projection = _with_missing_files(
+            project_capability(capability, service_records=service_records, evidence=evidence, records=records),
+            records.get(capability.workflow or capability.resolved_workflow or ""), service_records, inventories)
         lifecycle, health = _capability_states(projection)
         out.append(replace(
             capability,
@@ -189,6 +200,24 @@ def project_capabilities(
             availability=projection.to_public_dict(),
         ))
     return out
+
+
+def _with_missing_files(projection: AvailabilityProjection, record: WorkflowRecord | None,
+                        service_records: Mapping[str, Any], inventories: Mapping[str, Any] | None) -> AvailabilityProjection:
+    """``projection``, or why its engine cannot run ``record``: a fresh list of an engine that runs lacks what it needs.
+
+    An engine that is off is not judged by its last list. A file may have been added since, and only a request starts the
+    engine, so an old list must not hide the choice that would start it.
+    """
+    if record is None or not inventories or projection.status not in MODEL_LIST_SERVING_STATUSES - {"idle"}:
+        return projection
+    gaps = [missing for _, missing in _binding_file_gaps(record, inventories, service_records)]
+    if not gaps or not all(gaps):       # nothing is judged, or one way to run it has everything
+        return projection
+    missing = gaps[0]
+    names = ", ".join(item["name"] for item in missing)
+    return replace(projection, status="unavailable", idle_startable=False, missing=tuple(missing),
+                   reason=f"A model file or node it needs is missing on its engine: {names}.")
 
 
 def _project_required_dependencies(
@@ -319,7 +348,7 @@ def workflow_availability(
         lacking = serving_bindings[0][1]
         names = ", ".join(item["name"] for item in lacking)
         row.update({"available": False, "reason": f"A model file or node it needs is missing on its engine: {names}.",
-                    "reason_code": "required_file_missing", "missing": lacking})
+                    "reason_code": FILE_MISSING, "missing": lacking})
     return row
 
 
@@ -342,7 +371,7 @@ def required_files_missing(requires: Any, inventory: Any) -> list[dict[str, str]
 def missing_files_state(missing: list[dict[str, str]]) -> dict[str, Any]:
     """The listing value for a name whose engine lacks a file or node it needs: ``unavailable``, with the closed reason
     code and, beside it, what is missing."""
-    return {"state": "unavailable", "reason": "required_file_missing", "missing": missing}
+    return {"state": "unavailable", "reason": FILE_MISSING, "missing": missing}
 
 
 def _engines_of(record: WorkflowRecord, service_records: Mapping[str, Any]) -> list[str]:

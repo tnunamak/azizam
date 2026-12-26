@@ -435,7 +435,7 @@
         },
         "identity": {
           "id": "audio.generate.sa3-small-sfx",
-          "manifest_hash": "bde5b95f169e5304a4aad77501771745f1d5a933f4e9adfebed4ca31d7f36da4",
+          "manifest_hash": "cd1994a20168487ec36bf8d72584f16f0cb54e3cd543f6f8160e6cd426bad027",
           "source": null,
           "trusted": false,
           "version": "0.1.0"
@@ -494,7 +494,7 @@
         },
         "identity": {
           "id": "image.edit.seedvr2-upscale",
-          "manifest_hash": "bce4e1c50cada90f44561074278a72b8a43df852885fd78a0043c6ff0e9982c8",
+          "manifest_hash": "f20afc1629bc8f85e33a2d551a3bc11297694c6e1a07a171a9351138eea4667a",
           "source": null,
           "trusted": false,
           "version": "0.1.0"
@@ -1259,7 +1259,7 @@
         },
         "identity": {
           "id": "video.generate.minimax-h3-i2v",
-          "manifest_hash": "d64baf54a5f358c81d7119a64a84f8cddb54161664cd9c885f3115418e73ffc6",
+          "manifest_hash": "cacae18d2f312bca2c3db889dcc3b223976c2f145818bf91269ce48203be15c8",
           "source": null,
           "trusted": false,
           "version": "0.1.0"
@@ -1349,7 +1349,7 @@
         },
         "identity": {
           "id": "video.generate.minimax-h3-keyframes-mid",
-          "manifest_hash": "82daadd5de761f0bcd5b7ad0fa4fe3a5699333b4689a9b64ed95a60f0775e4c8",
+          "manifest_hash": "09db12a0be92cdd0e1927e162b077a6f76579c87ddadfde5f548239b77164726",
           "source": null,
           "trusted": false,
           "version": "0.1.0"
@@ -1556,7 +1556,7 @@
         },
         "identity": {
           "id": "video.generate.minimax-h3-keyframes",
-          "manifest_hash": "d9009166aaba54bf2f738986d9c68d0356fbc4553772d6d51d1dca4bd5d9d522",
+          "manifest_hash": "b3c9a9d2639afe89dcddc74dd8107e053c1f52e35fb1e61c41002d06ee2a78a2",
           "source": null,
           "trusted": false,
           "version": "0.1.0"
@@ -1647,7 +1647,7 @@
         },
         "identity": {
           "id": "video.generate.minimax-h3-long",
-          "manifest_hash": "7adf790aedcb7b354d7bce1434e0072fd715437ffa4c5f80447583c18f860907",
+          "manifest_hash": "2aaffcf7d30f94411fe7c9a68420b35ed6542472ecf45856614a2dfa7cb4cf45",
           "source": null,
           "trusted": false,
           "version": "0.1.0"
@@ -1701,7 +1701,7 @@
         },
         "identity": {
           "id": "video.generate.minimax-h3-t2v",
-          "manifest_hash": "545990d3abccdf194521f60c4c5185738e3a06d1c825a4fa607d22aeee101018",
+          "manifest_hash": "5777c1a5ddd8dfc144b2677ce47545efdef48e7d54a6035f16b4a3a8b9fcf42d",
           "source": null,
           "trusted": false,
           "version": "0.1.0"
@@ -1836,7 +1836,7 @@
         },
         "identity": {
           "id": "audio.generate.yue2-song",
-          "manifest_hash": "8f3dc4e40c929c0e6bf1dbe26dedfd825d06def916557d37895f5ff83f6fd3e1",
+          "manifest_hash": "9a2ce13509d19a8da745063fd7d4ab1b3ff8b3b3489810af635cc8648085eb32",
           "source": null,
           "trusted": false,
           "version": "0.1.0"

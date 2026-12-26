@@ -334,3 +334,15 @@ binding_edits:
     operation: add
     value: {"reference_order": ["source_image"], "background": {"input": "images", "output": "image", "processor": "99", "slot": 0}}
     reason: "The cut-out step and the picture order stand in the manifest's binding; they were a row of the images section, keyed by the graph's path."
+  - workflow: image.generate.krea2-turbo
+    path: [comfyui, requires, custom_nodes]
+    operation: remove
+    reason: "The add-on is only for the optional cut-out step, and the graph that is sent holds that step only for a transparent picture."
+  - workflow: image.edit.qwen-image-2.1-edit
+    path: [comfyui, requires, custom_nodes]
+    operation: remove
+    reason: "The add-on is only for the optional cut-out step, and the graph that is sent holds that step only for a transparent picture."
+  - workflow: image.edit.seedvr2-upscale
+    path: [comfyui, requires, custom_nodes]
+    operation: remove
+    reason: "The add-on is only for the optional cut-out step, and the graph that is sent holds that step only for a transparent picture."

@@ -944,3 +944,40 @@ def test_video_132_seconds_that_is_not_a_finite_number_is_the_seconds_400(tmp_pa
         assert video_job_rows(w.rig) == []
         assert not w.engine.requests
     run(tmp_path, exercise)
+
+
+@pytest.mark.parametrize("state", ["paused", "stopped", "disconnected"])
+@pytest.mark.parametrize("prefix", ["/v1", "/openai/v1"])
+def test_completed_video_browsing_does_not_need_engine(tmp_path, state, prefix):
+    import proxy
+    from tests.support.video_rig import disable_service
+
+    async def exercise(w):
+        vid = await w.create()
+        await drive(w, vid, "completed")
+        if state == "paused":
+            service = proxy._graph_service_id(proxy._VIDEO_GRAPH_CAPABILITY)
+            w.rig.monkeypatch.setattr(proxy, "_operator_service_availability_overrides",
+                                     lambda: {service: {"state": "maintenance"}})
+        elif state == "stopped":
+            disable_service(w.rig)
+        else:
+            w.engine.history_mode = "unavailable"
+        requests = len(w.engine.requests)
+        route = prefix + "/videos"
+        result = await w.call("GET", route)
+        assert result.status_code == 200
+        assert [row["id"] for row in result.json()["data"]] == [vid]
+        assert result.json()["data"][0]["status"] == "completed"
+        assert (await w.call("GET", route + "/" + vid)).status_code == 200
+        assert (await w.call("GET", route + "/" + vid + "/content")).status_code == 200
+        assert len(w.engine.requests) == requests
+        other = await w.call("GET", route, owner=BOB)
+        assert other.status_code == 200 and other.json()["data"] == []
+        for suffix in ("", "/content"):
+            assert (await w.call("GET", route + "/" + vid + suffix, owner=BOB)).status_code == 404
+        assert (await w.call("DELETE", route + "/" + vid, owner=BOB)).status_code == 404
+        assert (await w.call("DELETE", route + "/" + vid)).status_code == 200
+        assert (await w.call("GET", route + "/" + vid)).status_code == 404
+
+    run(tmp_path, exercise)
