@@ -521,6 +521,28 @@ def test_an_engine_on_another_computer_is_refused_before_anything_is_sent(live, 
     assert seen == [] and not saved_ids(service)
 
 
+@pytest.mark.parametrize("address", ["http://203.0.113.9:40123", "http://studio.example:40123"])
+def test_a_saved_engine_cannot_move_to_another_computer(live, install, names, address):
+    fetch, seen = fetch_for(object_info(*FULL_LIST))
+    service = service_over(live, install, workflow_manifests=lambda: MANIFESTS, fetch=fetch)
+    service_id = add_running(service, "http://127.0.0.1:40123")["service_id"]
+    seen.clear()
+
+    def edit(**body):
+        generation = service.store.get_service_registry_snapshot()[1]
+        return asyncio.run(service.update(OWNER, service_id, body, expected_generation=generation))
+
+    for attempt in (lambda: edit(values={"address": address}), lambda: edit(values={"address": address}, disabled=True),
+                    lambda: asyncio.run(service.check(OWNER, {"definition": DEFINITION, "service_id": service_id,
+                                                              "values": {"address": address}}))):
+        with pytest.raises(engine_admin.DraftError, match="another computer") as caught:
+            attempt()
+        assert caught.value.field == "address"
+    assert seen == []
+    assert service.store.get_service_registry()["services"][service_id]["config"]["address"] == "http://127.0.0.1:40123"
+    edit(values={"address": "http://host.docker.internal:40123"})  # this computer under another name is fine
+
+
 def test_slots_and_an_address_that_differs_are_still_refused(live, install):
     service = service_over(live, install)
     with pytest.raises(engine_admin.DraftError, match="Leave the address out"):

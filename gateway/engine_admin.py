@@ -372,6 +372,12 @@ async def refuse_another_computer(definition: Mapping[str, Any], address: str, *
                          f"computer and use the name {CONTAINER_HOST}.", field="address")
 
 
+def _moves(definition: Mapping[str, Any], clean: Mapping[str, Any], before: Mapping[str, Any]) -> bool:
+    """Whether an edit gives a saved engine another address or another kind. Any other edit leaves its address alone."""
+    return (definition["definition"] != before["definition"]
+            or comparable_address(clean["address"]) != comparable_address(before["values"]["address"] or clean["address"]))
+
+
 def clean_values(definition: Mapping[str, Any], values: Mapping[str, Any], *,
                  stored_headers: Iterable[Any] = ()) -> dict[str, Any]:
     """Validate draft values against the definition's field list."""
@@ -1413,7 +1419,7 @@ class EngineService:
             if (_test_binding(definition, clean, key, str(service_id), models)
                     != _test_binding(definition, saved_clean, saved_key, str(service_id), models)):
                 raise _owner_only("Only the owner can change service settings.")
-        if record is None:
+        if record is None or _moves(definition, clean, shown):
             await refuse_another_computer(definition, clean["address"])
         existing = _existing_engines(registry, exclude=service_id)
         if record is not None:
@@ -1830,6 +1836,8 @@ class EngineService:
         clean = clean_values(definition, {key: value for key, value in values.items() if key in declared or key in sent},
                              stored_headers=(record.get("config") or {}).get("headers") or ())
         _admin_limits(ctx, {**values, **clean}, definition, before=before)
+        if _moves(definition, clean, before):
+            await refuse_another_computer(definition, clean["address"])
         if not _is_owner(ctx):
             saved_clean, saved_key = self._saved_test_inputs(catalog, definition, record, ctx)
             current_key = resolve_key(clean, ctx, record=record, db_path=self.db_path, env=self.env)
