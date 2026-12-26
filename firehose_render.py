@@ -2486,7 +2486,7 @@ def _render_quick_test(catalog_rows=()) -> str:
     for row in rows:
         eligible = [item for item in catalog_rows if item.get("intent") == row["intent"] and item.get("id")
                     and set(row["input_modalities"]) <= set(item.get("input_modalities") or ())]
-        if catalog_rows and row["input_modalities"] and not eligible:
+        if catalog_rows and not eligible:
             continue
         model = eligible[0]["id"] if eligible else row["model"]
         examples.append((row["title"], row["template"].replace("$selected_model", str(model))))
