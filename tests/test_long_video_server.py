@@ -190,6 +190,18 @@ def test_an_engine_that_stays_down_fails_the_job_in_plain_words_and_the_same_req
         assert len(gateway.orders) == before + 2
 
 
+def test_a_clip_the_engine_does_not_finish_in_time_costs_a_try(tmp_path, picture):
+    with ClipGateway() as gateway, running(tmp_path, gateway) as client:
+        gateway.script = {1: "late"}
+        body = wait(client, job_of(submit(client, picture)))
+        assert body["state"] == "ready" and body["report"]["tries"] == 4, body
+    with ClipGateway() as gateway, running(tmp_path / "always", gateway) as client:
+        gateway.default, gateway.script = "late", {0: "good"}  # always too slow: every place has its two tries, and then it ends
+        body = wait(client, job_of(submit(client, picture)))
+        assert body["state"] == "failed" and "Only 1 of 3 parts" in body["error"]["message"], body
+        assert len(gateway.orders) == 5
+
+
 def test_a_video_of_mostly_the_same_clip_is_not_called_ready(tmp_path, picture):
     with ClipGateway() as gateway, running(tmp_path, gateway) as client:
         gateway.default, gateway.script = "elsewhere", {0: "good"}

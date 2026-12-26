@@ -251,8 +251,10 @@ class Gateway:
             except (OSError, http.client.HTTPException):
                 pass
             raise
+        if job["status"] == "failed" and job.get("error_category") == "timeout":
+            raise ClipFailed("timeout")  # the engine had the clip and was too slow: a try, or a clip that is always too slow never ends
         if job["status"] == "canceled" or (job["status"] == "failed" and (
-                job.get("retryable") is True or job.get("error_category") in ("capacity", "timeout"))):
+                job.get("retryable") is True or job.get("error_category") == "capacity")):
             raise EngineGone(str(job.get("error_code") or job["status"]))
         if job["status"] != "succeeded":
             raise ClipFailed(job["status"])

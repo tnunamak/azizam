@@ -39,7 +39,7 @@ def make_clip(picture: Path, target: Path, frames: int, width: int, height: int,
 
 class ClipGateway:
     def __init__(self) -> None:
-        self.script: dict[int, str] = {}  # order number -> good | frozen | elsewhere | cut | mute | short | failed | down | slow | refused
+        self.script: dict[int, str] = {}  # order number -> good | frozen | elsewhere | cut | mute | short | failed | down | late | slow | refused
         self.default = "good"
         self.orders: list[dict[str, Any]] = []
         self.jobs: dict[str, dict[str, Any]] = {}
@@ -121,7 +121,7 @@ class ClipGateway:
                 if job["status"] == "queued":
                     job["status"] = "running"
                 elif job["status"] == "running" and job["kind"] != "slow":
-                    job["status"] = "failed" if job["kind"] in ("failed", "down") else "succeeded"
+                    job["status"] = "failed" if job["kind"] in ("failed", "down", "late") else "succeeded"
                 http.answer(200, self.document(job))
         elif method == "GET" and pieces[0] == "signed":
             http.answer(200, self.jobs[pieces[1]]["bytes"], "video/mp4")
@@ -141,7 +141,8 @@ class ClipGateway:
 
     @staticmethod
     def document(job: dict[str, Any]) -> dict[str, Any]:
-        why = {"down": ("engine_unavailable", "upstream", True), "failed": ("upstream_error", "upstream", False)}.get(job["kind"])
+        why = {"down": ("engine_unavailable", "upstream", True), "late": ("timeout", "timeout", True),
+               "failed": ("upstream_error", "upstream", False)}.get(job["kind"])
         facts = dict(zip(("error_code", "error_category", "retryable"), why)) if why and job["status"] == "failed" else {}
         return {"id": job["id"], "job_id": job["id"], "status": job["status"], **facts}
 
