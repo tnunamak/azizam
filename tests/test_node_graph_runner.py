@@ -954,8 +954,8 @@ def test_a_job_the_engine_lost_reads_plainly_and_can_be_run_again():
 @pytest.mark.parametrize("body,graph,code", [
     ({"error": {"type": "missing_node_type", "extra_info": {"node_id": "10", "class_type": "CutOut"}}, "node_errors": {}},
      {"10": {"class_type": "CutOut", "inputs": {}}}, "required_file_missing"),
-    # a name this gateway did not send is not repeated
-    ({"error": {"type": "missing_node_type", "extra_info": {"node_id": "10", "class_type": "Other"}}, "node_errors": {}},
+    # a node this gateway did not send proves nothing, and its name is not repeated
+    ({"error": {"type": "missing_node_type", "extra_info": {"node_id": "11", "class_type": "Other"}}, "node_errors": {}},
      {"10": {"class_type": "CutOut", "inputs": {}}}, "upstream_refused"),
     (json.loads(REAL_INPUT_REFUSAL), {"5": {"class_type": "Loader", "inputs": {"keyscale": "sub/model.safetensors"}}},
      "required_file_missing"),

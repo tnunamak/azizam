@@ -80,12 +80,12 @@
       {
         "body": {
           "kind": "binary",
-          "len": 1124,
+          "len": 1100,
           "magic": "7b22616461707465",
-          "sha256": "25009cc0771b7ff56d95ec41869bf4edd915cdcec0ba82418539a992a9f4c8f0"
+          "sha256": "71cfb861084be0adcf7e9533dff022b43b63da9b94bdf0a7dae9ad27e26ccce3"
         },
         "created": "<time>",
-        "sha": "sha256:25009cc0771b7ff56d95ec41869bf4edd915cdcec0ba82418539a992a9f4c8f0"
+        "sha": "sha256:71cfb861084be0adcf7e9533dff022b43b63da9b94bdf0a7dae9ad27e26ccce3"
       },
       {
         "body": {
@@ -100,12 +100,12 @@
     ],
     "definition_ref": [
       {
-        "blob_sha": "sha256:25009cc0771b7ff56d95ec41869bf4edd915cdcec0ba82418539a992a9f4c8f0",
+        "blob_sha": "sha256:3e184a21a2998fcabb02869c6366af40ff6bc1a79a41fb47d49e159530c9f40e",
         "holder_kind": "job",
         "job_id": "<job:1>"
       },
       {
-        "blob_sha": "sha256:3e184a21a2998fcabb02869c6366af40ff6bc1a79a41fb47d49e159530c9f40e",
+        "blob_sha": "sha256:71cfb861084be0adcf7e9533dff022b43b63da9b94bdf0a7dae9ad27e26ccce3",
         "holder_kind": "job",
         "job_id": "<job:1>"
       },
@@ -115,12 +115,12 @@
         "job_id": "<job:1>"
       },
       {
-        "blob_sha": "sha256:25009cc0771b7ff56d95ec41869bf4edd915cdcec0ba82418539a992a9f4c8f0",
+        "blob_sha": "sha256:3e184a21a2998fcabb02869c6366af40ff6bc1a79a41fb47d49e159530c9f40e",
         "holder_kind": "job",
         "job_id": "<job:2>"
       },
       {
-        "blob_sha": "sha256:3e184a21a2998fcabb02869c6366af40ff6bc1a79a41fb47d49e159530c9f40e",
+        "blob_sha": "sha256:71cfb861084be0adcf7e9533dff022b43b63da9b94bdf0a7dae9ad27e26ccce3",
         "holder_kind": "job",
         "job_id": "<job:2>"
       },
@@ -135,7 +135,7 @@
         "created": "<time>",
         "envelope_json": {
           "definitions": {
-            "binding": "sha256:25009cc0771b7ff56d95ec41869bf4edd915cdcec0ba82418539a992a9f4c8f0",
+            "binding": "sha256:71cfb861084be0adcf7e9533dff022b43b63da9b94bdf0a7dae9ad27e26ccce3",
             "contract": "sha256:764ca4dde1a2deca30db719d9e089337fa14c94d318dc0bc8e4d5a67fb9c73e4",
             "protocol": {
               "id": "node-graph",
@@ -163,7 +163,7 @@
             "incarnation": "untracked",
             "kind": "workflow",
             "record_revision": null,
-            "revision": "sha256:ebd5edd1877eed16db505d63821056a976b036f0790346409b142cb35bf8e7f9"
+            "revision": "sha256:a69f0f98e6389b5177e50f5b30d42ae31ac34f0984d447066374c5919a815c03"
           },
           "upstream": {
             "origin_digest": "sha256:1e234fab60fcadd9d9362e437c5366d789d810a656c59ce14ecf27b6b48859d2",
@@ -176,7 +176,7 @@
         "created": "<time>",
         "envelope_json": {
           "definitions": {
-            "binding": "sha256:25009cc0771b7ff56d95ec41869bf4edd915cdcec0ba82418539a992a9f4c8f0",
+            "binding": "sha256:71cfb861084be0adcf7e9533dff022b43b63da9b94bdf0a7dae9ad27e26ccce3",
             "contract": "sha256:764ca4dde1a2deca30db719d9e089337fa14c94d318dc0bc8e4d5a67fb9c73e4",
             "protocol": {
               "id": "node-graph",
@@ -204,7 +204,7 @@
             "incarnation": "untracked",
             "kind": "workflow",
             "record_revision": null,
-            "revision": "sha256:ebd5edd1877eed16db505d63821056a976b036f0790346409b142cb35bf8e7f9"
+            "revision": "sha256:a69f0f98e6389b5177e50f5b30d42ae31ac34f0984d447066374c5919a815c03"
           },
           "upstream": {
             "origin_digest": "sha256:1e234fab60fcadd9d9362e437c5366d789d810a656c59ce14ecf27b6b48859d2",
@@ -716,7 +716,7 @@
           "intent": "image.generate",
           "job_id": "<job:1>",
           "latency_ms": "<duration>",
-          "manifest_hash": "8c7b9d055eef3620eb23e27dce33546425a56d9e662dccd1adeab06246022f9d",
+          "manifest_hash": "663200b20ce0520ce49b3a32f109fbdad46170a610ec7b5868df1226a20e3f45",
           "manifest_id": "image.generate.krea2-turbo",
           "manifest_version": "0.1.0",
           "metadata": {},
@@ -869,7 +869,7 @@
           "intent": "image.generate",
           "job_id": "<job:2>",
           "latency_ms": "<duration>",
-          "manifest_hash": "8c7b9d055eef3620eb23e27dce33546425a56d9e662dccd1adeab06246022f9d",
+          "manifest_hash": "663200b20ce0520ce49b3a32f109fbdad46170a610ec7b5868df1226a20e3f45",
           "manifest_id": "image.generate.krea2-turbo",
           "manifest_version": "0.1.0",
           "metadata": {},

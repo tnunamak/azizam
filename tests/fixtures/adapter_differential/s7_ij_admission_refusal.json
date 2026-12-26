@@ -299,7 +299,7 @@
           "intent": "image.generate",
           "job_id": null,
           "latency_ms": "<duration>",
-          "manifest_hash": "8c7b9d055eef3620eb23e27dce33546425a56d9e662dccd1adeab06246022f9d",
+          "manifest_hash": "663200b20ce0520ce49b3a32f109fbdad46170a610ec7b5868df1226a20e3f45",
           "manifest_id": "image.generate.krea2-turbo",
           "manifest_version": "0.1.0",
           "metadata": {},

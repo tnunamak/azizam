@@ -177,6 +177,8 @@ GOLDEN = {
         "Your account can't make this. Ask the owner for access."),
     'job_upstream': ('engine',
         "The engine stopped before this was finished. Try again."),
+    'required_file_missing': ('engine',
+        "The engine is missing a file or an add-on that this needs. Ask the owner to install it, or choose another model."),
     'job_internal': ('gateway',
         "This stopped unexpectedly. Try again."),
     'make_busy': ('gateway',

@@ -36,7 +36,8 @@ from gateway.frontend_shapes.media_job import GPU_BUSY_COPY
 from gateway.engine_protocol import graph_round
 from gateway.engine_protocol import jobs as protocol_jobs
 from gateway.engine_protocol.errors import ProtocolError
-from gateway.engine_protocol.node_validation import absent_parts, input_refusals
+from gateway.engine_protocol.node_catalog import absent_parts
+from gateway.engine_protocol.node_validation import input_refusals
 from gateway.engine_protocol.types import AssetsResult, CanonicalRequest, ResultBundle, ResultContext
 from gateway.transition_gate import TransitionUnavailable
 from gateway.workflow_run import admission_remaining, retry_policy, REQUEST_FACTS_KEY, AdapterIdentity, RunContext, requested_file_count, with_wire_id
