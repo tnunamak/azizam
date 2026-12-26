@@ -828,3 +828,19 @@ def test_without_a_contract_non_string_declared_capability_is_unclassified(decla
 
     capability = Capability(intent="mesh.generate", backend="one")
     assert product_capability(capability, {"capability": declared}) == "other"
+
+
+def test_summary_carries_only_a_shared_future_pause_end():
+    from gateway.model_presentation import product_status_summary
+
+    def held(kind, end=None):
+        return {"capability": kind, "status": "unavailable", "available": False,
+                "availability": {"evidence": {"kind": "maintenance"}, "resumes_at": end}}
+
+    future = "2099-01-01T12:00:00Z"
+    assert product_status_summary([held("chat", future), held("image", future)])["resumes_at"] == future
+    for rows in ([held("chat", future), held("image")],
+                 [held("chat", future), held("image", "2099-01-02T12:00:00Z")],
+                 [held("chat", "2000-01-01T12:00:00Z")],
+                 [held("chat", future), {"capability": "image", "status": "busy", "available": False}]):
+        assert "resumes_at" not in product_status_summary(rows)

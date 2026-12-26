@@ -66,6 +66,7 @@ export interface CapabilityInput {
   evidence?: EvidenceInput | null;
   /** The owner's own sentence while a mode keeps this out of use. */
   message?: string | null;
+  resumesAt?: string | null;
 }
 
 export interface EngineSignal {
@@ -113,6 +114,7 @@ export interface CapabilityView {
   failing: EngineSignal[];
   /** Off only for now: the owner keeps it out of use and will bring it back. */
   held?: boolean;
+  resumesAt?: string | null;
   /** Off because no engine of this install can do it, whatever state the engines are in. */
   needsEngine?: boolean;
 }
@@ -299,7 +301,7 @@ export function capabilityView(
   if (code === "unavailable_disabled")
     return make("off", "Turned off by the owner.");
   if (code === "unavailable_held")
-    return make("off", input.message || "Out of use for now.", { held: true });
+    return make("off", input.message || "Out of use for now.", { held: true, resumesAt: input.resumesAt });
   if (code === "engine_not_connected")
     return make("off", `${NEEDS_ENGINE}.`, { needsEngine: true });
   if (code === "unavailable_unconfigured")
@@ -475,17 +477,21 @@ export function verdictFor(views: CapabilityView[]): Verdict {
   const unconfirmed = counted.filter((view) => view.state === "unknown").length;
   const held = views.filter((view) => view.held);
   // "Everything works" would be wrong while the owner keeps something out of use.
-  if (held.length && counted.every((view) => view.state === "ready"))
+  if (held.length && counted.every((view) => view.state === "ready")) {
+    const end = held[0].resumesAt;
+    const commonEnd = end && Date.parse(end) > Date.now() && held.every(view => view.resumesAt === end);
+    const ending = commonEnd ? (availabilityReason("unavailable", "unavailable_held", end) ?? "").replace(/^Out/, "out").replace(/\.$/, "") : "off for now";
     return {
       tone: "off",
       text:
         held.length <= 2
-          ? `${capitalise(held.map((view) => view.label.toLowerCase()).join(" and "))} off for now`
-          : `${held.length} capabilities off for now`,
+          ? `${capitalise(held.map((view) => view.label.toLowerCase()).join(" and "))} ${ending}`
+          : `${held.length} capabilities ${ending}`,
       problems: [],
       checkedAt,
       unconfirmed,
     };
+  }
   if (!counted.length)
     return {
       tone: "off",

@@ -429,6 +429,10 @@ def create_home_router(*, store, receipts_path: Callable[[], Path], require_sess
 
     @router.get("/me/api/home", include_in_schema=False)
     async def home(request: Request):
+        return await home_answer(request)
+
+    async def home_answer(request: Request, *, for_status: bool = False) -> JSONResponse:
+        """The Home answer. ``for_status`` leaves out what only Home shows: an open Status page asks every 30 seconds."""
         try:
             session = (await asyncio.to_thread(require_session, request))
             account = await asyncio.to_thread(build_user_portal_snapshot, session, path=store.path)
@@ -460,15 +464,18 @@ def create_home_router(*, store, receipts_path: Callable[[], Path], require_sess
             new_identity = _new_app_identity(store.path, person_id=session.subject)
             new_caps = _resolved_capabilities(new_identity, capabilities, registry)
             rows = _capability_rows(new_caps, availability_evidence, rows_registry, alias_views, records)
-            for row in rows:
-                if row["typical_seconds"] is None and row.get("workflow"):
-                    row["typical_seconds"] = usual_seconds(row["workflow"])
+            if not for_status:
+                for row in rows:
+                    if row["typical_seconds"] is None and row.get("workflow"):
+                        row["typical_seconds"] = usual_seconds(row["workflow"])
             places = {record.id: workflow_policy.rank_of(record.facts) for record in records}
             rows = group_product_capabilities(rows, selection_rank=lambda name: places.get(name, workflow_policy.UNRANKED))
             summary = product_status_summary(rows)
             base = (public_base_url(request) or "").rstrip("/")
             activity = build_user_activity_snapshot(session, limit=5, path=store.path, receipts_path=receipts_path())
             gateway = {"owner_name": admin_store.owner_display_name(path=store.path)}
+            if for_status:
+                return _json({"gateway": gateway, "capabilities": rows, "status": summary, "receipts": activity["receipts"]})
             # The person's own spending against their plan's caps (their total
             # across every App they answer for); null when they have no plan.
             person_plan = new_identity.access.person_plan
@@ -487,7 +494,7 @@ def create_home_router(*, store, receipts_path: Callable[[], Path], require_sess
 
     @router.get("/me/api/status", include_in_schema=False)
     async def member_status(request: Request):
-        response = await home(request)
+        response = await home_answer(request, for_status=True)
         if response.status_code != 200:
             return response
         # Explicit allowlists keep host telemetry, service identities and raw

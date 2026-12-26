@@ -35,12 +35,13 @@ def _request() -> Request:
     return Request({"type": "http", "method": "POST", "path": "/v1/chat/completions", "headers": []}, receive)
 
 
-def test_paid_stream_ends_and_settles_at_done_while_the_upstream_stays_open(fake_upstreams, monkeypatch, tmp_path) -> None:
+@pytest.mark.parametrize("scenario", ["stream-open-after-done", "stream-clean-eof"])
+def test_paid_stream_ends_and_settles_at_done_while_the_upstream_stays_open(fake_upstreams, monkeypatch, tmp_path, scenario) -> None:
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-provider")
     receipts = []
     monkeypatch.setattr(receipt_store, "begin", lambda _receipt: None)
     monkeypatch.setattr(receipt_store, "finalize", lambda receipt: receipts.append(receipt) or True)
-    fake = fake_upstreams.asgi(load_scenario("openai-compatible/stream-open-after-done"), host="litellm.fk.test")
+    fake = fake_upstreams.asgi(load_scenario("openai-compatible/" + scenario), host="litellm.fk.test")
     ledger = tmp_path / "provider_spend.db"
     provider = ProviderRef(
         id="openrouter", base_url="https://openrouter.ai/api/v1", protocols=("openai",), api_key_env="OPENROUTER_API_KEY",
@@ -74,6 +75,12 @@ def test_paid_stream_ends_and_settles_at_done_while_the_upstream_stays_open(fake
 
     received, ended = asyncio.run(run())
 
+    if scenario == "stream-clean-eof":
+        assert ended
+        assert b"Partial" in received and b"upstream_stream_interrupted" in received
+        assert b"data: [DONE]" not in received
+        assert receipts[0].status == "failed"
+        return
     assert received.endswith(b"data: [DONE]\n\n")  # the client got the whole answer either way
     [forwarded] = fake.calls("chat")
     assert forwarded.json["stream"] is True
