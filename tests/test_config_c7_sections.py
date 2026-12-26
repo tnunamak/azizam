@@ -64,7 +64,7 @@ def test_the_release_ships_no_role_and_no_owner_value():
     assert yaml.safe_load((DEFAULTS / "roles.yml").read_text(encoding="utf-8")) == {}
     assert yaml.safe_load((DEFAULTS / "llm.yml").read_text(encoding="utf-8")) == {"pin_loaded_model": True}
     release_routing = yaml.safe_load((DEFAULTS / "model_routing.yml").read_text(encoding="utf-8"))
-    assert release_routing == {"switch_timeout": 60, "upstream_read_timeout": 600}
+    assert release_routing == {"upstream_read_timeout": 600}
     assert "gguf_dir" not in release_routing
 
 
@@ -88,7 +88,7 @@ def test_a_first_run_has_the_release_values_and_no_roles(tmp_path):
     effective = effective_config(proxy, "first_run", tmp_path / "admin.db")
     assert effective["roles"] == {}
     assert effective["llm"] == {"pin_loaded_model": True}
-    assert effective["model_routing"] == {"switch_timeout": 60, "upstream_read_timeout": 600}
+    assert effective["model_routing"] == {"upstream_read_timeout": 600}
 
 
 def test_the_import_runs_once_and_a_second_boot_keeps_the_owner_edit(tmp_path):
@@ -151,10 +151,10 @@ def test_the_moved_constants_are_gone_from_the_module():
 
 
 def test_upstream_read_timeout_follows_the_snapshot_and_the_environment_does_not_move_it(monkeypatch):
-    with section_published("model_routing", {"switch_timeout": 60, "upstream_read_timeout": 42}):
+    with section_published("model_routing", {"upstream_read_timeout": 42}):
         assert proxy.upstream_read_timeout() == 42.0
     monkeypatch.setenv("UPSTREAM_READ_TIMEOUT", "7")  # C10 (F4): no longer read
-    with section_published("model_routing", {"switch_timeout": 60, "upstream_read_timeout": 42}):
+    with section_published("model_routing", {"upstream_read_timeout": 42}):
         assert proxy.upstream_read_timeout() == 42.0
 
 
@@ -182,4 +182,3 @@ def test_an_owner_edit_reaches_the_readers_through_the_layer_and_a_publish(tmp_p
     monkeypatch.setattr(proxy, "config", effective)
     proxy.CONFIG_HOME.publish(proxy.CONFIG_HOME.snapshot(effective))
     assert proxy.upstream_read_timeout() == 99.0
-    assert proxy.runtime().config["model_routing"]["switch_timeout"] == startup["model_routing"]["switch_timeout"]
