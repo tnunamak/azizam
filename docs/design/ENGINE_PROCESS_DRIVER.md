@@ -79,6 +79,14 @@ engines survive a gateway restart, set `KillMode=process` on the gateway unit
 (or run the engines in their own unit or scope). `scripts/safe-restart` already
 restarts the gateway deliberately; use it, not a bare `systemctl restart`.
 
+**Who asks for the start.** Speech and chat routes start an engine before they
+forward. A node graph session (pictures, video, songs) does it through its
+connection's `before_work`, awaited before an upload or a submit and never
+before a status read. It acts only for a record whose own `process` block the
+gateway runs. An address that already answers is used as it is, whoever
+started the program, so there is never a second copy. A record that names no
+`ready_timeout_s` gets 120 seconds; an engine that exits sooner fails at once.
+
 The restart budget counts launch attempts in a sliding window and adds bounded
 backoff. An intentional stop clears the budget. `idle_owner: gateway` permits
 idle-stop after the declared interval and after active requests finish;

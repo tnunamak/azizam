@@ -1328,6 +1328,28 @@ def _graph_adapter(capability: str):
 # derives it from the images family's record (``DERIVED._GRAPH_BINDING``; catalog listings read it per workflow record).
 
 
+def _graph_starter(service_id: str) -> Callable[[], Awaitable[None]] | None:
+    """What a graph session awaits before it sends work: the start of an engine whose process this gateway owns, else ``None``.
+
+    An address that answers is used as it is, whoever started the program there, so the gateway never starts a second copy
+    (``ProcessDriver`` refuses a taken port as well). An engine something else starts is left alone, as before."""
+    from gateway.engine_contract_view import process_config
+    record = (config.get("backends") or {}).get(service_id)
+    if not isinstance(record, Mapping) or process_config(record).get("driver") != "process":
+        return None
+
+    async def start() -> None:
+        parts = urlsplit(service_registry.engine_origin(record))
+        try:
+            _, writer = await asyncio.wait_for(asyncio.open_connection(parts.hostname, parts.port), 1)
+        except (OSError, asyncio.TimeoutError):
+            if not await ensure_target(service_id, None):
+                raise TransportFailure("unreachable", "The engine could not be started.") from None
+        else:
+            writer.close()
+    return start
+
+
 def _graph_connection(first_byte_s: float | None = None, *, capability: str, probe: bool = False) -> AdapterConnection:
     """The connection to the engine selected for family *capability*. A request send needs a serving lease for its
     residency domain; ``probe=True`` is for a health read, a metadata read, or an address that is only named in a message."""
@@ -1336,7 +1358,7 @@ def _graph_connection(first_byte_s: float | None = None, *, capability: str, pro
         if not service.service_id:
             raise RuntimeError(f"no service is selected for {capability}")
         _require_egress_lease(service.service_id)
-    return AdapterConnection(address=service.host, timeouts=AdapterTimeouts(
+    return AdapterConnection(address=service.host, before_work=None if probe else _graph_starter(service.service_id), timeouts=AdapterTimeouts(
         connect_s=10, first_byte_s=first_byte_s or service.timeout, total_s=first_byte_s or service.timeout))
 
 
@@ -1552,6 +1574,8 @@ admin_cfg = config.get("admin", {}) or {}
 
 # Health
 HEALTH_CHECK_TIMEOUT = 5
+# How long a process this gateway starts may take to answer when its record names no time. One that ends sooner fails at once.
+OWNED_PROCESS_READY_S = 120
 
 
 # =============================================================================
@@ -2524,7 +2548,7 @@ async def _make_target_ready(
     if not (supports_swap(driver) and model):
         # A service that declares a start budget (driver_config.health_timeout_s: engines that load
         # a model in 30-60 s) gets it; the 5 s default only covers services that declare none.
-        declared = (process_config(bcfg).get("ready_timeout_s") if owned_process else
+        declared = (process_config(bcfg).get("ready_timeout_s", OWNED_PROCESS_READY_S) if owned_process else
                     ((bcfg.get("lifecycle") or {}).get("driver_config") or {}).get("health_timeout_s"))
         try:
             budget = max(HEALTH_CHECK_TIMEOUT, float(declared)) if declared is not None else HEALTH_CHECK_TIMEOUT
@@ -29914,7 +29938,7 @@ def _graph_service_connection(service_id: str, record: Mapping[str, Any], family
     run's read bound. A request is about to go to ``service_id``, so this needs its serving lease."""
     _require_egress_lease(service_id)
     wait = float(_graph_timeout(record, family))
-    return AdapterConnection(address=_backend_address(record) or "", timeouts=AdapterTimeouts(
+    return AdapterConnection(address=_backend_address(record) or "", before_work=_graph_starter(service_id), timeouts=AdapterTimeouts(
         connect_s=10, first_byte_s=wait, total_s=wait))
 
 

@@ -90,15 +90,38 @@ Only the owner can do this.
    `.venv` first, then in `venv`, inside that folder. Before you save, a
    preview shows the exact command, the working folder and the port. When a
    value is wrong, the dialog says why next to that field.
-3. Saving does not start the engine. The first time Azizam starts it, Azizam
-   waits for the engine to respond to a health check. Azizam lists which of
+3. Turn on **Settings → Computer commands**. Without it Azizam starts no
+   engine, and the dialog says so.
+4. Saving does not start the engine. Azizam starts it for the first picture,
+   video or song, and waits up to two minutes until it answers. If a program
+   already answers on that port, Azizam uses it and starts no second copy.
+   Azizam lists which of
    the bundled workflows the engine can run. For a workflow that needs a
    missing node or model file, it lists what is missing. Workflows you add
    yourself are not checked here.
-4. Azizam sends each kind of work, such as pictures, video, or sound, to
+5. Azizam sends each kind of work, such as pictures, video, or sound, to
    one engine. If another engine already handles that work, **Add engine**
    shows which engine will keep it or take it. Azizam saves only after
    you confirm.
+
+### Add a workflow engine that already runs
+
+Use this when Azizam runs in Docker, or when something else starts the engine.
+Azizam in a container cannot start a program on the computer around it.
+
+1. Open **Engines → Add engine** and choose the workflow engine.
+2. Under **Who starts it?**, choose **It already runs, at an address**.
+3. Type the address. Without Docker that is, for example,
+   `http://127.0.0.1:8188`. When Azizam runs in Docker, use
+   `http://host.docker.internal:8188`, and start ComfyUI with
+   `--listen 0.0.0.0`. Then close that port to other computers in your
+   firewall: ComfyUI asks for no key.
+   [Connect an engine by where it runs](../FIRST_RUN_SETUP.md#connect-an-engine-by-where-it-runs)
+   has the firewall rule.
+4. Select **Continue**. Azizam reads the engine's nodes and shows what it can do.
+
+The engine must be on the computer that runs Azizam. Azizam refuses an address
+on another computer. Azizam does not start or stop an engine added this way.
 
 ## Add remote providers
 
