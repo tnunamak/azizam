@@ -3927,7 +3927,7 @@
         "sha256": "a5515604e8e762eb20199dd9989538021a733597b9bc4b01373092522c16e297"
       },
       "row": {
-        "bytes": 16843,
+        "bytes": 16841,
         "full": {
           "aliases": [],
           "availability": {
@@ -4148,7 +4148,7 @@
               "description": "Media input: a data URI, an http(s) URL, or a gateway asset or video reference. The sound the video moves to. It should be as long as the video.",
               "help": "The sound the video moves to. It should be as long as the video.",
               "ignored": false,
-              "label": "a voice or a song",
+              "label": "a voice or song",
               "media_type": "audio/*",
               "name": "sound",
               "request_field": "sound",
@@ -4360,7 +4360,7 @@
           "try_url": "/try/?workflow=video.generate.ltx-2.5-keyframes-sound",
           "typical_seconds": 40
         },
-        "sha256": "46551ae35fe43e8fbdd651901dfff80db84befd0779de16ba3ac7c7579719946"
+        "sha256": "17ac649d291b63c61e62c15bd1f3c86645409a88c54a1e496cb284474f847a64"
       }
     },
     "video.generate.ltx-2.5-long": {
@@ -6257,7 +6257,7 @@
         "sha256": "458e5972eae8262a4888594fab9c30db4338988eb9275ea854ffe57dad4971b6"
       },
       "row": {
-        "bytes": 14284,
+        "bytes": 14282,
         "full": {
           "aliases": [],
           "availability": {
@@ -6433,7 +6433,7 @@
               "description": "Media input: a data URI, an http(s) URL, or a gateway asset or video reference. The sound the video moves to. It should be as long as the video.",
               "help": "The sound the video moves to. It should be as long as the video.",
               "ignored": false,
-              "label": "a voice or a song",
+              "label": "a voice or song",
               "media_type": "audio/*",
               "name": "sound",
               "request_field": "sound",
@@ -6633,7 +6633,7 @@
           "try_url": "/try/?workflow=video.generate.minimax-h3-keyframes-sound",
           "typical_seconds": 120
         },
-        "sha256": "eff88a897693a6e2c3cd99905825b2274ecfb7cb7ee766567b3967afd7dc167c"
+        "sha256": "25effd2c91c34e0ab88e8e55f72bd0a6477b398c3c5077a77bec0263cd79a1ea"
       }
     },
     "video.generate.minimax-h3-long": {

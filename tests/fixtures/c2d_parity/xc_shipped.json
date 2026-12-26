@@ -834,7 +834,7 @@
         },
         "identity": {
           "id": "video.generate.ltx-2.5-keyframes-sound",
-          "manifest_hash": "a6ae6be59edb8d1273bf25aacfc2c878b70a4f909602f32c7371f5b7cfaa6b1b",
+          "manifest_hash": "2159eab51e51e0ff65fe5127732234438e43d4db407467c589604097b797b99b",
           "source": null,
           "trusted": false,
           "version": "0.1.0"
@@ -1456,7 +1456,7 @@
         },
         "identity": {
           "id": "video.generate.minimax-h3-keyframes-sound",
-          "manifest_hash": "5626996dce805604f58aa27435548a6e60817f67bdce405bebf0257fa71862e9",
+          "manifest_hash": "5bac9a689ead27d52918cee619ddab7b43cd30e7b7a0b25e32e04f22063f5b06",
           "source": null,
           "trusted": false,
           "version": "0.1.0"
