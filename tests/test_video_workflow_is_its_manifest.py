@@ -16,13 +16,13 @@ import pytest
 import yaml
 
 import proxy
-from gateway import admin_store
 from gateway.frontend_shapes.media_job import JOB_FAILURE_COPY
 from tests.media_test_bytes import png_bytes
 from tests.registry_test_helpers import deployment_config, seed_registry_from_backends
 from tests.support import video_main_oracle as main_video
 from tests.support.access import access_context, authenticated, everything, identity, plan_for
 from tests.support.config_snapshot import publish_section
+from tests.support.saved_workflows import save_once
 from tests.test_frontend_mount_reload import live  # noqa: F401 - the fixture ``client`` asks for
 from tests.test_frontend_shapes import json_request
 from tests.test_s7_parity_video_create import await_status, submit_job, submitted, terminal_job, world  # noqa: F401
@@ -164,48 +164,15 @@ def family(saved_family, request):
 
 @pytest.fixture(scope="module")
 def published_family_document():
-    # Immutable JSON of the synthetic workflow rows only, not services, a
-    # database, client, rig, or runtime snapshot. Each xdist worker owns its cache.
+    """The saved workflow rows of the family, for one worker."""
     return {}
 
 
 @pytest.fixture
 def ordinary_family(live, client, request, published_family_document):  # noqa: F811
-    """Reuse the result of the common owner setup, not the behavior being tested.
-
-    The first ordinary case executes the real save/publish sequence (including
-    every setup assertion). Later cases replay its persisted registry document
-    into their own freshly seeded test store and reload it once. The other cases keep
-    the original fixture, in particular the permission, disabled-variant and
-    legacy-chain cases. Every case still has a fresh engine, job spool, client,
-    config snapshot and database.
-    """
-    if "json" not in published_family_document:
-        request.getfixturevalue("saved_family")
-        stored = admin_store.get_service_registry_json_with_generation(path=live)
-        assert stored is not None
-        workflows = json.loads(stored["value_json"])["workflows"]
-        family_ids = [f"video.generate.paper-kite-{role}" for role in ("text", "picture", "long")]
-        published_family_document["json"] = json.dumps({name: workflows[name] for name in family_ids})
-    else:
-        # Seed this case normally, including its own services; re-use only
-        # the three synthetic workflows, not other registry or database state.
-        seed_registry_from_backends(live, deployment_config())
-        current = admin_store.get_service_registry_json_with_generation(path=live)
-        assert current is not None
-        registry = json.loads(current["value_json"])
-        workflows = json.loads(published_family_document["json"])
-        registry["workflows"] = {**registry.get("workflows", {}), **workflows}
-        admin_store.write_service_registry(
-            registry, path=live, updated_by="test",
-            expected_generation=current["operator_settings_generation"],
-            stored_form=True,
-        )
-        replayed = admin_store.get_service_registry_json_with_generation(path=live)
-        assert replayed is not None
-        persisted = json.loads(replayed["value_json"])["workflows"]
-        assert {name: persisted[name] for name in workflows} == workflows
-        proxy.reload_runtime_config()
+    """``family`` without saving it again for each case. The permission, disabled-variant and legacy-chain cases keep ``family``."""
+    ids = [f"video.generate.paper-kite-{role}" for role in ("text", "picture", "long")]
+    save_once(live, published_family_document, ids, lambda: request.getfixturevalue("saved_family"))
     made = request.getfixturevalue("world")
     made.rig.set(proxy, "_WORKFLOW_JOB_SPOOL", None)
     return made
