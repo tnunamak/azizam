@@ -29,6 +29,8 @@ export type LongJob = {
   making_started_at?: number | null;
   typical_seconds?: number | null;
   request_id?: string | null;
+  /** The person put this failure away, on this device or another. */
+  dismissed?: boolean;
   assets: { asset_id?: string; id?: string }[];
 };
 

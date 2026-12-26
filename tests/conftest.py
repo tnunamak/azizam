@@ -314,8 +314,8 @@ def _status_snapshot_of_one_test() -> Iterator[None]:
                 task.cancel()
             except RuntimeError:
                 pass  # its loop has closed; the task can never run again
-    for name, value in before.items():
-        setattr(module, name, value)
+    for key, value in before.items():  # not `name`: scripts/ci/testmap_select.py knows which names getattr looks up here
+        setattr(module, key, value)
 
 
 @pytest.fixture(autouse=True)
@@ -366,8 +366,8 @@ def _config_snapshot_of_one_test() -> Iterator[None]:
         holder.publish(saved)
     if module is not None:
         module.config = saved_config
-        for name, table in saved_aliases.items():
-            setattr(module, name, table)
+        for key, table in saved_aliases.items():  # not `name`, as in _status_snapshot_of_one_test
+            setattr(module, key, table)
     if egress is not None and saved_egress is not None:
         egress._live = saved_egress
 

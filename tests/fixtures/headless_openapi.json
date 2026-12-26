@@ -24132,6 +24132,57 @@
         ]
       }
     },
+    "/me/api/jobs/dismiss": {
+      "post": {
+        "description": "Your own account: needs a management key, made under Account, or your sign-in. A read-only key is refused with 403 `read_only_key`. A browser sign-in must also send the CSRF token and the action header; a key needs neither.\n\nStop showing failures of the person's own jobs as unfinished, on each of their devices. The jobs stay.",
+        "operationId": "account_post_jobs_dismiss",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "No valid management key or sign-in"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "ManagementKey": []
+          },
+          {
+            "BrowserSession": []
+          }
+        ],
+        "summary": "Dismiss jobs",
+        "tags": [
+          "Your account"
+        ]
+      }
+    },
     "/me/api/jobs/{job_id}": {
       "get": {
         "description": "Your own account: needs a management key, made under Account, or your sign-in.",

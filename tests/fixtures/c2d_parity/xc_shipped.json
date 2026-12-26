@@ -1029,7 +1029,7 @@
         },
         "identity": {
           "id": "video.generate.ltx-2.5-t2v",
-          "manifest_hash": "e54a4d992fe51797da1bd2d135866a0f4aa7f5b2292ce486bac04261e246415c",
+          "manifest_hash": "012278b7c872ea7cb2a5d446a11d5cccf89af20b367cadf90d3bc62b2a401646",
           "source": null,
           "trusted": false,
           "version": "0.1.0"

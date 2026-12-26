@@ -1185,6 +1185,7 @@ def test_a_job_without_its_intent_still_finds_a_pinless_workflow_by_its_qualifie
     assert not proxy._manifest_has_pin(pinless)
     monkeypatch.setattr(proxy, "GATEWAY_WORKFLOW_REGISTRY",
                         SimpleNamespace(records=lambda: [SimpleNamespace(intent=intent, manifest=pinless)]))
+    monkeypatch.setattr(proxy, "_definition_stores", {})  # the gateway keeps each store it opens: not this stand-in
     monkeypatch.setattr(proxy.definition_store, "DefinitionStore",
                         lambda _path: SimpleNamespace(has_envelope=lambda _job_id: False))
     assert not proxy._audio_job_runs_from_pin("legacy", {"workflow": "voice"})
@@ -1199,6 +1200,7 @@ def test_a_job_without_its_intent_whose_name_two_workflows_answer_fails_closed(m
     records = [SimpleNamespace(intent="audio.generate", manifest={**base, "id": "a.voice", "bindings": pinless}),
                SimpleNamespace(intent="audio.generate", manifest={**base, "id": "b.voice", "bindings": pinless})]
     monkeypatch.setattr(proxy, "GATEWAY_WORKFLOW_REGISTRY", SimpleNamespace(records=lambda: records))
+    monkeypatch.setattr(proxy, "_definition_stores", {})  # the gateway keeps each store it opens: not this stand-in
     monkeypatch.setattr(proxy.definition_store, "DefinitionStore",
                         lambda _path: SimpleNamespace(has_envelope=lambda _job_id: False))
     # Both workflows answer the qualified name by their own intent, so neither is chosen and the job fails at the pin.

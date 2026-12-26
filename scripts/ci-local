@@ -342,6 +342,9 @@ wait_job() {
   local pid=$1 index deadline job_failed=0
   if ! wait "$pid"; then failed=1; job_failed=1; fi
   if ((job_failed)); then stop_recorded_groups "$pid.*"; fi
+  # A process that is just ending is not left over: give the group a moment to empty.
+  deadline=$((SECONDS + 5))
+  while kill -0 -- "-$pid" 2>/dev/null && ((SECONDS < deadline)); do sleep .05; done
   # A failed supervisor must not leave fixture grandchildren running.
   if kill -0 -- "-$pid" 2>/dev/null; then
     failed=1

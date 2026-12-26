@@ -6,8 +6,10 @@ import type { LongJob } from "./job-notices";
 import { JobResult } from "./job-result";
 import { rememberSent } from "./sent-work";
 
-const mocks = vi.hoisted(() => ({ tryKey: vi.fn() }));
-vi.mock("@/lib/account-api", () => ({ accountApi: { tryKey: mocks.tryKey } }));
+const mocks = vi.hoisted(() => ({ tryKey: vi.fn(), dismissFailures: vi.fn() }));
+vi.mock("@/lib/account-api", () => ({
+  accountApi: { tryKey: mocks.tryKey, dismissFailures: mocks.dismissFailures },
+}));
 
 const now = Math.floor(Date.now() / 1000);
 let job: LongJob;
@@ -20,6 +22,7 @@ beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
   status = 200;
+  mocks.dismissFailures.mockReset().mockResolvedValue({ dismissed: [] });
   cancelStatus = 200;
   cancels.mockReset();
   mocks.tryKey.mockReset().mockResolvedValue({ id: "key", api_key: "test-secret", reused: false });
@@ -113,7 +116,17 @@ test("a failed one gives its reason, and Dismiss closes it and keeps the keyboar
   fireEvent.click(screen.getByRole("button", { name: /^Dismiss: / }));
   expect(screen.queryByText("Your video didn’t finish:")).toBeNull();
   expect(screen.getByRole("heading", { name: "Library" })).toHaveFocus();
-  expect(localStorage.getItem("azizam:dismissed-failures:v1:alice")).toContain("mj_1");
+  expect(mocks.dismissFailures).toHaveBeenCalledWith(["mj_1"]);
+});
+
+test("a failed one comes back with a sentence when the gateway refuses to dismiss it", async () => {
+  job = { ...job, status: "failed", error: "There was not enough room to make this video." };
+  mocks.dismissFailures.mockRejectedValue(new Error("refused"));
+  open();
+  fireEvent.click(await screen.findByRole("button", { name: /^Dismiss: / }));
+  expect(screen.queryByText("Your video didn’t finish:")).toBeNull();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Couldn’t dismiss this. Try again.");
+  expect(screen.getByText("Your video didn’t finish:")).toBeVisible();
 });
 
 test("a job that is not there any more says where to look", async () => {

@@ -47,6 +47,8 @@ baseline's paths and its own. Only these differences are allowed:
 * POST /me/api/media/confirm-folder is new (called by the Library "Remove missing items" confirmation):
   the owner's marker confirmation is its own route, and every other method answers as
   /me/api/media/{asset_id} did before, as for remove-missing;
+* POST /me/api/jobs/dismiss is new (a person puts failures of their own jobs away; tests/test_me_media.py covers it):
+  that method is its own route, and every other method answers as /me/api/jobs/{job_id} did before;
 * /me/api/profile/avatar, /me/api/profile/avatars and /me/api/profile/avatar/picture are new (a person's avatar and the
   sign-in picture served from the gateway; tests/test_me_avatar.py covers them): each answers with its own
   route or that route's 405, and no other method reaches a handler;
@@ -155,6 +157,8 @@ ASSET_DELETE_PATHS = ("/v1/assets/sample", "/openai/v1/assets/sample")
 ASSET_UPLOAD_PATHS = ("/v1/assets", "/openai/v1/assets")
 REMOVE_MISSING_PATH, REMOVE_MISSING_SIBLING = "/me/api/media/remove-missing", "/me/api/media/sample"
 REMOVE_MISSING_ROUTE = "/me/api/media/remove-missing remove_missing_media"
+DISMISS_PATH, DISMISS_SIBLING = "/me/api/jobs/dismiss", "/me/api/jobs/sample"
+DISMISS_ROUTE = "/me/api/jobs/dismiss dismiss_jobs"
 CONFIRM_FOLDER_PATH = "/me/api/media/confirm-folder"
 CONFIRM_FOLDER_ROUTE = "/me/api/media/confirm-folder confirm_media_folder"
 
@@ -289,6 +293,8 @@ def _deliberate(key: str) -> str | None:
         return "asset_delete"
     if path in ASSET_UPLOAD_PATHS:
         return "asset_upload"
+    if path == DISMISS_PATH:
+        return "dismiss"
     if path in (REMOVE_MISSING_PATH, CONFIRM_FOLDER_PATH):
         return "media_folder"
     if path.startswith(MCP_OAUTH_PREFIXES):
@@ -461,6 +467,12 @@ def test_routing_differs_from_baseline_only_where_reviewed(current):
             expected = (CONFIRM_FOLDER_ROUTE if CONFIRM_FOLDER_PATH in key else REMOVE_MISSING_ROUTE) if _method_of(key) == "POST" else new.get(_media_folder_sibling(key))
             if outcome == expected:
                 continue
+        if kind == "dismiss" and key not in old:
+            # POST is the new route itself, and HEAD gets its 405; every other method answers as the job read beside it does.
+            expected = {"POST": DISMISS_ROUTE, "HEAD": f"405 allow=POST via {DISMISS_ROUTE}"}.get(
+                _method_of(key), new.get(key.replace(DISMISS_PATH, DISMISS_SIBLING)))
+            if outcome == expected:
+                continue
         if kind == "plan_reach" and key not in old:
             # POST is the new route itself; every other method answers as the preview route beside it does.
             expected = (f"{PLAN_REACH_PATH} endpoint" if _method_of(key) == "POST" else
@@ -571,6 +583,13 @@ def test_live_outcomes_differ_from_baseline_only_where_reviewed(current, live_cl
             # A POST has a real handler, so it is never a live row; the others answer as the sibling did.
             assert _method_of(key) != "POST", key
             if _same_as_sibling_or_needs_a_key(BASELINE["live"].get(_media_folder_sibling(key)), new.get(key)):
+                continue
+        if kind == "dismiss" and key not in old:
+            assert _method_of(key) != "POST", key
+            if _method_of(key) == "HEAD" and new.get(key) == "; ".join(
+                    f"{principal}: 405 application/json allow=POST" for principal in ("none", "app", "admin")):
+                continue
+            if _same_as_sibling_or_needs_a_key(BASELINE["live"].get(key.replace(DISMISS_PATH, DISMISS_SIBLING)), new.get(key)):
                 continue
         if kind == "html404" and _now_needs_a_key_any(old.get(key), new.get(key)):
             continue

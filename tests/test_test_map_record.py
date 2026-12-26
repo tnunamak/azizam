@@ -24,6 +24,7 @@ TOOLS = ROOT / "scripts" / "ci"
 RECORDER = TOOLS / "testmap_record.py"
 sys.path.insert(0, str(TOOLS))
 import testmap_record  # noqa: E402
+import testmap_select  # noqa: E402
 
 PROJECT = {
     "pkg/__init__.py": "",
@@ -165,8 +166,8 @@ def recorded(tmp_path_factory):
     assert done.returncode == 0 and "0 failed" in done.stdout, done.stdout + done.stderr
     out = top / "map.json"
     subprocess.run([sys.executable, str(RECORDER), "merge", "--base", "a" * 40, "--out", str(out), str(top / "shards")], check=True)
-    data = json.loads(out.read_text())
-    assert (data["version"], data["base"]) == (2, "a" * 40)
+    data = testmap_select.load(out)
+    assert (data["version"], data["base"]) == (testmap_select.VERSION, "a" * 40)
     return data["tests"]
 
 

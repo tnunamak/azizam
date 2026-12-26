@@ -3025,7 +3025,9 @@ def create_admin_router(
         try:
             expected_generation = _registry_match(request)
             body = await _read_json_body(request)
-            enabled = bool(body.get("enabled"))
+            enabled = body.get("enabled")
+            if not isinstance(enabled, bool):
+                raise _RouteError(400, "invalid_service_enabled", "enabled must be a boolean")
             record = store.set_service_enabled(
                 service_id=service_id,
                 enabled=enabled,

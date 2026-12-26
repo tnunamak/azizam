@@ -443,6 +443,9 @@ NOT_CREDENTIAL_TABLES = {
     "access_plans", "account_login_limits", "account_oidc_verification", "account_session_lineage",
     "account_session_revocations", "account_sessions", "account_signin_refusals", "apps", "asset_prompts",
     "audit_events", "media_hidden_assets",
+    # A failure a person put away: person, job and time. It only stops Home from listing that failure. The route writes it for
+    # the signed-in person's own jobs (gateway/me_media.py), and the row goes with the job or the person.
+    "media_job_dismissals",
     # The media input resolver's bookkeeping: which stored input file an ingest made, and which request or job holds it.
     # File ids, holder ids and the owner a created file is owed back to. Only gateway/media_input_leases.py writes them.
     # They grant nothing: a row at most owes the removal of one owner's claim on a file the ingest itself made.

@@ -210,7 +210,7 @@ class TestMetricsSampler(unittest.TestCase):
         self.assertNotIn("key", tags)
 
     def test_async_probes_receive_the_config_and_log_no_failure(self) -> None:
-        """Both probes take the gateway config; a call without it raised TypeError and was logged every cycle."""
+        """The queue probe takes config; no unused chat metadata request is made."""
         config = {"backends": {}}
         seen: list[object] = []
 
@@ -220,7 +220,7 @@ class TestMetricsSampler(unittest.TestCase):
 
         async def llama(cfg):
             seen.append(cfg)
-            return None, [{"is_processing": True}, {"is_processing": False}]
+            return {"model": "fixture"}, None
 
         with (
             patch.object(metrics_sampler.status_endpoint, "_graph_queue_and_stats", comfy),
@@ -228,11 +228,11 @@ class TestMetricsSampler(unittest.TestCase):
             patch("builtins.print") as printed,
         ):
             asyncio.run(metrics_sampler._emit_fast_async(self._writer, 1_800_000_000, config))
-        self.assertEqual(seen, [config, config])
+        self.assertEqual(seen, [config])
         self.assertFalse([c for c in printed.call_args_list if "probe failed" in str(c)])
 
     def test_async_probes_run_for_real_without_a_config(self) -> None:
-        """The real probes, with no config at all, return without a TypeError."""
+        """The real queue probe, with no config at all, returns without a TypeError."""
         with patch("builtins.print") as printed:
             asyncio.run(metrics_sampler._emit_fast_async(self._writer, 1_800_000_000))
         self.assertFalse([c for c in printed.call_args_list if "probe failed" in str(c)])

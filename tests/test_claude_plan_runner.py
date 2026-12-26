@@ -630,6 +630,65 @@ def test_a_refused_chat_without_pictures_is_not_tried_again(env):
     assert len(runs(env)) == 3
 
 
+def test_an_input_image_whose_address_is_an_object_is_a_picture_too():
+    data = _tiny_replay_png(7)
+    part = {"type": "input_image", "image_url": {"url": "data:image/png;base64," + data}}
+    blocks = claude_code_runner._transcript_blocks([("result", json.dumps(["call", [part]]))], resumed=True)
+    assert [b["type"] for b in blocks] == ["text", "image", "text"]
+    assert blocks[1]["source"]["data"] == data
+    assert "base64," not in "".join(b["text"] for b in blocks if b["type"] == "text")
+
+
+def test_a_refused_picture_is_left_out_at_once_the_next_time(env):
+    connect(env)
+    env.scenario(refuse_pictures=True)
+    assert _rebuilt_chat(env, _tiny_replay_png(1)).status_code == 200
+    assert len(runs(env)) == 2
+    claude_code_runner.RUNNER._sessions.clear()  # the chat is rebuilt from its start again
+    assert _rebuilt_chat(env, _tiny_replay_png(1)).status_code == 200
+    assert len(runs(env)) == 3
+    assert {b["type"] for b in _sent(runs(env)[2])} == {"text"}
+    # Another picture of the same chat is still sent.
+    env.scenario()
+    claude_code_runner.RUNNER._sessions.clear()
+    assert _rebuilt_chat(env, _tiny_replay_png(1), _tiny_replay_png(2)).status_code == 200
+    sent = [b["source"]["data"] for b in _sent(runs(env)[3]) if b["type"] == "image"]
+    assert sent == [_tiny_replay_png(2)]
+
+
+def test_a_chat_that_fails_without_its_pictures_too_marks_none(env):
+    connect(env)
+    env.scenario(refuse_all=True)
+    assert _rebuilt_chat(env, _tiny_replay_png(1)).status_code >= 400
+    env.scenario()
+    assert _rebuilt_chat(env, _tiny_replay_png(1)).status_code == 200
+    assert [b["type"] for b in _sent(runs(env)[-1])].count("image") == 1
+
+
+def test_refused_pictures_are_bounded_in_both_directions():
+    book = claude_code_runner._RefusedPictures(conversations=2, each=2)
+    book.add("a", ["1", "2", "3"])
+    assert book.of("a") == {"2", "3"}
+    book.add("b", ["1"])
+    book.add("c", ["1"])
+    assert book.of("a") == frozenset() and book.of("b") == book.of("c") == {"1"}
+
+
+def test_a_session_that_goes_while_pictures_are_read_keeps_its_end(env, monkeypatch):
+    connect(env)
+    runner = claude_code_runner.RUNNER
+    turns = [("user", "look"), ("call", '["call1","shot",{}]'), ("result", '["call1", "done"]')]
+    payload = {"turns": turns, "model": MODEL, "system": "s"}
+    credential = SimpleNamespace(connection_id="c", generation=1, value=SimpleNamespace(home=env.home, workdir=env.tmp))
+    first = run(runner._plan(KIND, payload, credential))
+    runner._sessions.put(claude_code_runner._conversation_key(first.scope, turns[:2]), "s1", time.monotonic(), 60, None, "last")
+    read = claude_code_runner._transcript_blocks
+    monkeypatch.setattr(claude_code_runner, "_transcript_blocks",
+                        lambda *args, **kwargs: (runner._sessions.clear(), read(*args, **kwargs))[1])
+    plan = run(runner._plan(KIND, payload, credential))
+    assert (plan.resume, plan.resume_at) == ("s1", "last")
+
+
 def test_replayed_pictures_are_bounded_by_count_and_encoded_bytes(monkeypatch):
     data = [_tiny_replay_png(i) for i in range(10)]
     parts = [{"type": "image_url", "image_url": {"url": "data:image/png;base64," + image}} for image in data]

@@ -2,6 +2,11 @@
   "entries": [
     {
       "date": "2026-12-25",
+      "title": "Dismiss it once, and it is gone everywhere",
+      "detail": "When something could not be made and you dismiss it, it now stays away on all your devices. What you dismissed in the last seven days may show once more; dismiss it again and it is gone for good. A failure older than seven days is no longer listed."
+    },
+    {
+      "date": "2026-12-25",
       "title": "Upright videos as sharp as wide ones",
       "detail": "With LTX 2.5, an upright video of up to 10 seconds, for example for a phone, now has as many pixels as a wide one. Before, it came out much smaller. Videos that a program downloads now each have their own file name."
     },

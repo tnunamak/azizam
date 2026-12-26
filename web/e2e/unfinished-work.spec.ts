@@ -1,28 +1,28 @@
 import { type Page } from "@playwright/test";
 import { expect, test } from "./fixtures/isolation";
 import { fulfilJson } from "./fixtures/intercept";
+import { seedWork } from "./fixtures/work-seed";
 
 // What a person asked for and did not get stays on Home and in the Library until they dismiss it, and work in
 // progress can be opened: its time and Cancel, which asks first.
+const reason = "The engine couldn't finish this request. Try a smaller request.";
 const seconds = () => Math.floor(Date.now() / 1000);
-const failed = (id: string, error: string) => ({
-  job_id: id, intent: "video.generate", status: "failed", created_at: seconds() - 7200, updated_at: seconds() - 3600, assets: [], error,
-});
 // The time so far needs `making_started_at`, which the gateway does not send yet: job-card.spec.tsx has it.
 const making = () => ({
   job_id: "mj_making", intent: "video.generate", status: "running", phase: "making", created_at: seconds() - 90,
   updated_at: seconds(), typical_seconds: 120, assets: [],
 });
 
-async function serve(page: Page, width: number, scheme: "light" | "dark") {
+async function show(page: Page, width: number, scheme: "light" | "dark") {
   await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
   await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
   await page.addInitScript((theme) => localStorage.setItem("theme", theme), scheme);
+}
+
+async function serve(page: Page, width: number, scheme: "light" | "dark") {
+  await show(page, width, scheme);
   await page.route(/\/me\/api\/jobs(\?.*)?$/, (route) => fulfilJson(route, {
-    jobs: [
-      failed("mj_a", "There was not enough room to make this video. Try again in a minute."),
-      failed("mj_b", "This took too long, so it was stopped."),
-    ],
+    jobs: [],
     next_cursor: null,
   }));
 }
@@ -32,26 +32,39 @@ test.afterEach(async ({ page }) => {
 });
 
 for (const [width, scheme] of [[390, "light"], [390, "dark"], [1440, "light"], [1440, "dark"]] as const) {
-  test(`a failure stays on Home and in the Library until it is dismissed at ${width} ${scheme}`, async ({ page }) => {
-    await serve(page, width, scheme);
+  test(`a failure stays on Home and in the Library until it is dismissed at ${width} ${scheme}`, async ({ isolated, baseURL }) => {
+    // Real failures of a real person: the gateway keeps the dismissal, so a made-up list would bring them back.
+    const { page, userId: person, appId: app } = await isolated.member({ name: "Robin" });
+    await show(page, width, scheme);
+    const failed = { person, app, intent: "video.generate", status: "failed" };
+    seedWork(baseURL!, { add: [
+      { ...failed, ago: 3600, error: "CUDA out of memory" }, // told as `reason`
+      { ...failed, ago: 7200, error: "Stopped at step 4" }, // no words for people, so no reason
+    ] });
     await page.goto("/");
     const cards = page.getByRole("region", { name: "Not finished" });
     await expect(cards.getByText("Your video didn’t finish:")).toHaveCount(2);
-    await expect(cards.getByText("There was not enough room to make this video. Try again in a minute.")).toBeVisible();
+    await expect(cards.getByText(reason)).toBeVisible();
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(overflow, "no sideways scroll").toBeLessThanOrEqual(0);
     await page.screenshot({ path: test.info().outputPath(`home-unfinished-${width}-${scheme}.png`) });
 
+    // The card goes before the gateway has answered, so each dismissal is awaited before the page is left.
+    const kept = () => page.waitForResponse((answer) => answer.url().endsWith("/me/api/jobs/dismiss") && answer.ok());
+    let answered = kept();
     await cards.getByRole("button", { name: /^Dismiss: / }).first().press("Enter");
     await expect(cards.getByText("Your video didn’t finish:")).toHaveCount(1);
     await expect(cards.getByRole("button", { name: /^Dismiss: / })).toBeFocused();
+    await answered;
 
     await page.goto("/library/");
-    await expect(cards.getByText("This took too long, so it was stopped.")).toBeVisible();
-    await expect(cards.getByText("There was not enough room to make this video. Try again in a minute.")).toHaveCount(0);
+    await expect(cards.getByText("Your video didn’t finish:")).toHaveCount(1);
+    await expect(cards.getByText(reason)).toHaveCount(0);
     await page.screenshot({ path: test.info().outputPath(`library-unfinished-${width}-${scheme}.png`) });
+    answered = kept();
     await cards.getByRole("button", { name: /^Dismiss: / }).click();
     await expect(cards).toHaveCount(0);
+    await answered;
     await page.reload();
     await expect(page.getByRole("heading", { level: 1, name: "Library" })).toBeVisible();
     await expect(cards).toHaveCount(0);

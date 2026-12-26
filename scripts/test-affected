@@ -1,26 +1,27 @@
 #!/usr/bin/env python3
-"""Run only the tests that a branch's changes can reach.
+"""Run only the tests that a change can break, and say which it left out and why.
 
-Usage: scripts/test-affected [--base REF] [--list] [--e2e] [-- PYTEST_ARGS...]
+Usage: scripts/test-affected [--github] [--list] [--base REF] [--e2e] [-- PYTEST_ARGS...]
 
-Python tests come from the recorded test map when there is one (AZIZAM_TEST_MAP,
-default ~/.cache/azizam/test-map.json): scripts/ci/testmap_select.py picks the
-test files that can break by what changed between the map's commit and HEAD.
-Without a map, or for the web tests, it compares HEAD with its merge base on REF
-(default: origin/main) and picks:
-- Python: every test module whose static import closure contains a changed
-  .py file, every changed test module, and every test module that names a
-  changed file by repository path (or a changed non-Python file by basename,
-  for fixtures and scripts that tests run as subprocesses).  A change to the
-  shared harness (conftest, runner, lock files) selects the whole suite.
-  Selected modules run through scripts/run-hermetic-pytest.sh with xdist.
-- Web: when web/ changed, `vitest run --changed` and, with --e2e, the
-  Playwright specs that `playwright test --only-changed` reports (they need a
-  built export: run `npm run build` in web/ first).
+  scripts/test-affected --github   on up to 14 of GitHub's machines at once: about a minute and a half, no load here.
+                                   Push the commit first.
+  scripts/test-affected            on this computer.
+  scripts/test-affected --list     only say what would run.
+  ... --e2e                        also all browser journeys, about 6 minutes on GitHub. A journey does not import the pages
+                                   it visits, so nothing shows which ones a change can break.
 
-This is a fast lane check, not the release gate: scripts/ci-local still runs
-everything.  Without a map, imports by string (importlib, subprocess of module
-names) that no test mentions by path are invisible here.
+The change is HEAD against the commit of the recorded test map: the newest release on main that HEAD contains. A push to
+main records that map (.github/workflows/small-change.yml), and this command fetches it by itself. AZIZAM_TEST_MAP names
+another one.
+- Python: scripts/ci/testmap_select.py picks the test files that ran the changed code or read a changed file.
+- Web: types and lint, `vitest run --changed`, plus the test files that read files while they run; all web tests when a file changed that
+  imports do not show (styles, settings, or a file outside web/ that a web test names).
+
+Without a map (--base REF, default origin/main, is then the commit to compare with) Python test files are picked by their
+imports, which is most of them for a change of the gateway. When the rule cannot tell, everything runs.
+
+This is a check while working. The full run (scripts/ci-local) still decides about a release: only it runs everything,
+with the build and the fresh installation.
 """
 
 from __future__ import annotations
@@ -29,8 +30,10 @@ import argparse
 import ast
 import json
 import os
+import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 if not os.environ.get("AZIZAM_PRIORITY_SET"):  # nice 19 + idle I/O, see scripts/low-priority
@@ -38,7 +41,12 @@ if not os.environ.get("AZIZAM_PRIORITY_SET"):  # nice 19 + idle I/O, see scripts
     os.execv(_lp, [str(_lp), sys.executable, __file__, *sys.argv[1:]])
 
 ROOT = Path(__file__).resolve().parents[1]
-TEST_MAP = Path(os.environ.get("AZIZAM_TEST_MAP") or Path.home() / ".cache" / "azizam" / "test-map.json")
+CACHE = Path.home() / ".cache" / "azizam"
+WORKFLOW = "small-change.yml"
+MACHINES = 14  # of the 20 that GitHub gives an account, so other runs still get some
+SECONDS_A_MACHINE = 60  # of test time, as recorded; four workers share it
+JOURNEYS = [*(f"main --shard={part}/8" for part in range(1, 9)), "live-data,household"]  # Playwright config and arguments
+START_UP_S = 10  # that the recording adds to every file, because each one ran alone
 SKIP_DIRS = {".git", "node_modules", "venv", ".venv", "web", "data", "cache", "__pycache__"}
 # Any change here can alter every test's outcome.
 WHOLE_SUITE = {
@@ -53,6 +61,9 @@ WHOLE_SUITE = {
     "scripts/run-hermetic-pytest.sh",
     "scripts/hermetic_source_preflight.sh",
 }
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+import testmap_select  # noqa: E402
+
 IMPORT_ROOTS = (ROOT, ROOT / "tests", ROOT / "tests" / "e2e")
 
 
@@ -156,61 +167,217 @@ def affected_python_tests(changed: list[str]) -> list[str] | None:
     return selected
 
 
-def mapped_python_tests() -> list[str] | None:
-    """The same answer from the recorded test map."""
-    sys.path.insert(0, str(ROOT / "scripts" / "ci"))
-    import testmap_select
-    try:
-        data = json.loads(TEST_MAP.read_text())
-        return list(testmap_select.select(data, ROOT, data["base"], "HEAD"))
-    except (testmap_select.SelectAll, OSError, ValueError, KeyError, subprocess.CalledProcessError) as exc:
-        print(f"python: {exc}; selecting the whole suite")
-        return None
+# --- the recorded map ---
+
+def fetched_map() -> Path | None:
+    """The map of the newest commit on main that HEAD contains, from GitHub or from an earlier fetch."""
+    if os.environ.get("AZIZAM_TEST_MAP"):
+        path = Path(os.environ["AZIZAM_TEST_MAP"])
+        base = testmap_select.load(path)["base"]
+        if subprocess.run(["git", "merge-base", "--is-ancestor", base, "HEAD"], cwd=ROOT, capture_output=True).returncode:
+            raise SystemExit(f"{path} was recorded at {base[:9]}, which HEAD does not contain")
+        return path
+    done = subprocess.run(["gh", "run", "list", "--workflow", WORKFLOW, "--event", "push", "--status", "success",
+                           "--limit", "40", "--json", "databaseId,headSha"], cwd=ROOT, text=True, capture_output=True)
+    runs = json.loads(done.stdout) if done.returncode == 0 else []
+    if done.returncode:
+        print(f"cannot ask GitHub for a newer test map: {done.stderr.strip()[:200]}")
+    have = {path.name.removeprefix("test-map-").removesuffix(".json.gz"): path for path in CACHE.glob("test-map-*.json.gz")}
+    recorded = {run["headSha"]: run["databaseId"] for run in reversed(runs)}
+    order = git("rev-list", "--first-parent", "-400", "HEAD").split() + git("rev-list", "-2000", "HEAD").split()
+    for commit in order:
+        if commit in have:
+            return have[commit]
+        if commit in recorded:
+            target = CACHE / f"test-map-{commit}.json.gz"
+            CACHE.mkdir(parents=True, exist_ok=True)
+            fetch = subprocess.run(["gh", "run", "download", str(recorded[commit]), "--name", "test-map", "--dir",
+                                    str(CACHE / f"fetch-{os.getpid()}")], cwd=ROOT, text=True, capture_output=True)
+            if fetch.returncode:
+                continue  # too old: GitHub has deleted it
+            (CACHE / f"fetch-{os.getpid()}" / "test-map.json.gz").replace(target)
+            (CACHE / f"fetch-{os.getpid()}").rmdir()
+            for old in sorted(have.values(), key=lambda path: path.stat().st_mtime)[:-2]:
+                old.unlink()
+            return target
+    return None
+
+
+# --- web tests ---
+
+READS_FILES = re.compile(r"readFile|readdir|globSync|import\.meta\.glob")
+WEB_TEST = re.compile(r"^web/(tests|src)/.*\.spec\.tsx?$")
+
+
+def set_up_files(texts: dict[str, str]) -> set[str]:
+    """What the shared set-up of the web tests imports. Every test runs it, and `--changed` does not follow it."""
+    found, stack = set(), ["web/tests/vitest.setup.ts"]
+    while stack:
+        name = stack.pop()
+        if name in found:
+            continue
+        found.add(name)
+        for target in re.findall(r"""(?:from|import)\s*\(?\s*["']([^"']+)["']""", texts.get(name, "")):
+            if target.startswith(("@/", ".")):
+                path = target.replace("@/", "web/src/", 1) if target.startswith("@/") else \
+                    os.path.normpath(os.path.join(os.path.dirname(name), target))
+                stack += [option for option in (path, f"{path}.ts", f"{path}.tsx", f"{path}/index.ts", f"{path}/index.tsx")
+                          if option in texts]
+    return found
+
+
+def web_tests(changed: list[str]) -> tuple[list[str] | None, str]:
+    """What to run with vitest besides `--changed`: test files, [] for nothing more, or None for all; and the reason."""
+    sources = [ROOT / name for name in git("ls-files", "web/tests", "web/src", "web/e2e").splitlines()
+               if name.endswith((".ts", ".tsx", ".mjs"))]
+    texts = {path.relative_to(ROOT).as_posix(): path.read_text(encoding="utf-8", errors="replace")
+             for path in sources if path.is_file()}
+    inside = [name for name in changed if name.startswith("web/")]
+    set_up = set_up_files(texts)
+    for name in changed:
+        if name in set_up:
+            return None, f"{name} changed, and the set-up of every web test uses it"
+        if name in inside:
+            if not re.search(r"\.tsx?$|^web/src/.*\.json$|^web/e2e/.*\.mjs$|\.md$", name) \
+                    or re.search(r"\.config\.ts$|^web/test-priority\.ts$", name):
+                return None, f"{name} changed, and imports do not show who uses it"
+        elif not name.endswith((".py", ".md")):
+            users = [path for path, text in texts.items() if Path(name).name in text]
+            if users:
+                return None, f"{name} changed, and {users[0]} names it"
+    if not inside:
+        return [], "nothing changed that a web test uses"
+    readers = [path.removeprefix("web/") for path, text in texts.items() if WEB_TEST.match(path) and READS_FILES.search(text)]
+    return readers, "by their imports, and the ones that read files while they run"
+
+
+# --- on GitHub ---
+
+def shares(tests: dict[str, float], machines: int, seconds: float) -> list[list[str]]:
+    """TESTS with their cost, shared out: the costliest first, each to the machine with the least to do."""
+    count = max(1, min(machines, len(tests), round(sum(tests.values()) / seconds + 0.5)))
+    parts: list[tuple[float, list[str]]] = [(0.0, []) for _ in range(count)]
+    for name, cost in sorted(tests.items(), key=lambda item: (-item[1], item[0])):
+        at = min(range(count), key=lambda index: parts[index][0])
+        parts[at] = (parts[at][0] + cost, [*parts[at][1], name])
+    return [names for _, names in parts]
+
+
+def gh(*args: str) -> str:
+    done = subprocess.run(["gh", *args], cwd=ROOT, text=True, capture_output=True)
+    if done.returncode:
+        raise SystemExit(f"gh {args[0]} {args[1]}: {done.stderr.strip()[:500]}")
+    return done.stdout
+
+
+def on_github(python: list[list[str]], web: list[str], browser: list[str] = []) -> int:
+    commit = git("rev-parse", "HEAD").strip()
+    if subprocess.run(["gh", "api", f"repos/{{owner}}/{{repo}}/commits/{commit}", "--silent"], cwd=ROOT,
+                      capture_output=True).returncode:
+        raise SystemExit(f"GitHub does not have {commit[:9]}: push it to a branch first")
+    started = time.monotonic()
+    out = gh("workflow", "run", WORKFLOW, "-f", f"commit={commit}",
+             "-f", f"python={json.dumps([' '.join(part) for part in python])}",
+             "-f", f"web={json.dumps(web)}", "-f", f"browser={json.dumps(browser)}")
+    found = re.search(r"https://\S+/runs/(\d+)", out)
+    if not found:
+        raise SystemExit(f"started, but gh did not name the run: {out}")
+    print(f"{len(python)} machine(s) for Python, {len(web)} for the web tests, {len(browser)} for browser journeys: {found[0]}")
+    while True:
+        state = json.loads(gh("run", "view", found[1], "--json", "status,jobs"))
+        if state["status"] == "completed":
+            break
+        time.sleep(5)
+    wanted = [job for job in state["jobs"] if job["conclusion"] != "skipped"]
+    failed = [job for job in wanted if job["conclusion"] != "success"]
+    for job in failed:
+        print(f"--- {job['name']}: {job['conclusion']}")
+        log = subprocess.run(["gh", "run", "view", found[1], "--job", str(job["databaseId"]), "--log-failed"], cwd=ROOT,
+                             text=True, capture_output=True).stdout
+        lines = [re.sub(r"^[^\t]*\t[^\t]*\t\S+ |(?:\x1b|\^\[)\[[0-9;]*m", "", line) for line in log.splitlines()]
+        said = [line for line in lines if re.match(r"\s*(FAILED|ERROR|FAIL|E  )\b|\s*\d+\) \[|.*error TS\d|.*(\d+ (passed|failed)|##\[error\])", line)]
+        print("\n".join(line[:240] for line in said[-40:]))
+    # A run without jobs, or with fewer than asked for, is not a pass.
+    if len(wanted) < len(python) + len(web) + len(browser):
+        print(f"only {len(wanted)} of {len(python) + len(web) + len(browser)} machines ran")
+        failed = failed or wanted or [{}]
+    print(f"{'FAILED' if failed else 'passed'} in {time.monotonic() - started:.0f} s")
+    return 1 if failed else 0
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--base", default="origin/main")
+    parser.add_argument("--base", help="without a map: the commit to compare with (default origin/main)")
     parser.add_argument("--list", action="store_true", help="print the selection and exit")
-    parser.add_argument("--e2e", action="store_true", help="also run affected Playwright specs")
+    parser.add_argument("--github", action="store_true", help="run it on GitHub's machines; push the commit first")
+    parser.add_argument("--e2e", action="store_true", help="also run all browser journeys (about 6 minutes on GitHub)")
     parser.add_argument("pytest_args", nargs="*")
     args = parser.parse_args()
+    if args.github and args.pytest_args:
+        parser.error("--github takes no pytest arguments")
     sys.stdout.reconfigure(line_buffering=True)  # keep our lines ahead of pytest's
 
-    changed = changed_files(args.base)
-    print(f"{len(changed)} changed file(s) since merge base with {args.base}")
-    mapped = TEST_MAP.is_file()
-    print(f"python: {f'using the test map {TEST_MAP}' if mapped else 'no test map; using static imports'}")
-    selected = mapped_python_tests() if mapped else affected_python_tests(changed)
-    web_changed = any(name.startswith("web/") for name in changed)
-    if selected is None:
-        if mapped:
-            pass  # it said why
-        elif removed_python_file(changed):
-            print("python: deleted or renamed-away Python file; selecting the whole suite")
-        else:
-            print("python: shared test harness changed; selecting the whole suite")
+    every = [name for name in git("ls-files", "tests").splitlines() if testmap_select.is_test(name)]
+    path = None if args.base else fetched_map()
+    why: dict[str, str] = {}
+    entries: dict[str, dict] = {}
+    if path:
+        data = testmap_select.load(path)
+        base, entries = data["base"], data["tests"]
+        print(f"compared with {base[:9]}, whose test map is {path}")
+        try:
+            why = testmap_select.select(data, ROOT, base, "HEAD")
+            selected = list(why)
+            left_out = f"none of them ran the changed code or read a changed file at {base[:9]}"
+        except (testmap_select.SelectAll, KeyError, subprocess.CalledProcessError) as exc:
+            selected, left_out = None, ""
+            print(f"python: {exc}, so everything runs")
     else:
-        print(f"python: {len(selected)} test module(s)")
-        if args.list:
-            for name in selected:
-                print(f"  {name}")
-    print(f"web: {'changed' if web_changed else 'unchanged'}")
+        base = git("merge-base", args.base or "origin/main", "HEAD").strip()
+        print(f"compared with {base[:9]}, by static imports: there is no test map for a commit that HEAD contains")
+        selected = affected_python_tests(changed_files(base))
+        left_out = "none of them imports or names a changed file"
+        if selected is None:
+            print("python: shared test harness changed, or a Python file went away, so everything runs")
+    changed = changed_files(base)
+    chosen = every if selected is None else selected
+    cost = {name: max(0.5, entries.get(name, {}).get("cpu_s", START_UP_S + 3) - START_UP_S) for name in chosen}
+    readers, web_reason = web_tests(changed)
+    web_runs = readers is None or bool(readers)
+
+    print(f"{len(changed)} changed file(s)")
+    print(f"python: {len(chosen)} of {len(every)} test files, about {sum(cost.values()):.0f} s of work")
+    if len(chosen) < len(every):
+        print(f"  left out: {len(every) - len(chosen)}; {left_out}")
+    print(f"web: {'all' if readers is None else 'some' if web_runs else 'none'}; {web_reason}")
+    if not args.e2e:
+        print("browser journeys: none; which ones a change can break does not show, so --e2e runs all of them")
+    print("left to the full run: build, fresh installation, client programs")
     if args.list:
+        for name in chosen:
+            print(f"  {name}{': ' + why[name] if name in why else ''}")
         return 0
 
+    if args.github:
+        web = ["check", *(f"--shard={part}/4" for part in (1, 2, 3, 4))] if readers is None else \
+            ["check", f"--changed={base} --passWithNoTests", " ".join(readers)] if web_runs else []
+        browser = JOURNEYS if args.e2e else []
+        if not chosen and not web and not browser:
+            print("nothing to run")
+            return 0
+        return on_github(shares(cost, MACHINES, SECONDS_A_MACHINE) if chosen else [], web, browser)
     rc = 0
-    if selected is None or selected:
+    if chosen:
         command = [str(ROOT / "scripts" / "run-hermetic-pytest.sh"), "-q", "-n", "auto",
-                   "--dist", "worksteal", *(selected or []), *args.pytest_args]
+                   "--dist", "worksteal", *([] if selected is None else selected), *args.pytest_args]
         rc |= subprocess.run(command, cwd=ROOT).returncode
-    if web_changed:
-        web = ROOT / "web"
-        merge_base = git("merge-base", args.base, "HEAD").strip()
-        rc |= subprocess.run(["npx", "vitest", "run", "--changed", merge_base], cwd=web).returncode
-        if args.e2e:
-            rc |= subprocess.run(["npx", "playwright", "test", f"--only-changed={merge_base}"],
-                                 cwd=web).returncode
+    if web_runs:
+        for check in (["npx", "tsc", "--noEmit"], ["npm", "run", "lint"], ["npm", "run", "doctor"]):
+            rc |= subprocess.run(check, cwd=ROOT / "web").returncode
+        for arguments in ([[]] if readers is None else [["--changed", base, "--passWithNoTests"], readers]):
+            rc |= subprocess.run(["npx", "vitest", "run", *arguments], cwd=ROOT / "web").returncode
+    if args.e2e:
+        rc |= subprocess.run(["npx", "playwright", "test"], cwd=ROOT / "web").returncode
     return 1 if rc else 0
 
 

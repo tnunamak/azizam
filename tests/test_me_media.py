@@ -128,6 +128,59 @@ class MeMediaRouterTests(unittest.TestCase):
         self.assertEqual(self.client.get("/me/api/jobs").json()["jobs"], [])
         self.assertEqual(self.client.get(f"/me/api/jobs/{foreign['job_id']}").status_code, 404)
 
+    def _dismiss(self, *job_ids: str, **headers: str):
+        return self.client.post("/me/api/jobs/dismiss", json={"job_ids": list(job_ids)},
+                                headers=headers or {"x-azizam-user-action": "1", "x-azizam-csrf": "valid-csrf"})
+
+    def test_a_dismissed_failure_is_kept_for_its_person_and_the_job_stays(self) -> None:
+        for app, person, job_id, status in ((self.app_a, self.alice, "a_failed", "failed"),
+                                            (self.app_a, self.alice, "a_done", "succeeded"),
+                                            (self.app_b, self.bob, "b_failed", "failed")):
+            with request_source.acting_as(app_id=app["id"], person_id=person["id"]):
+                media_jobs.create(media_jobs.MediaJob(job_id=job_id, intent="video.generate", app_id=app["id"],
+                                                      status=status), path=self.jobs_db)
+
+        def listed() -> dict:
+            return {job["job_id"]: job.get("dismissed", False) for job in self.client.get("/me/api/jobs").json()["jobs"]}
+
+        before = media_jobs.get("a_failed", path=self.jobs_db)
+        self.assertEqual(self._dismiss("a_failed", **{"x-azizam-user-action": "1"}).status_code, 403)
+        self.assertEqual(listed(), {"a_failed": False, "a_done": False})
+        for _ in range(2):  # a repeat is harmless
+            answer = self._dismiss("a_failed", "a_done")
+            self.assertEqual((answer.status_code, answer.json()), (200, {"dismissed": ["a_failed"]}))
+            self.assertEqual(listed(), {"a_failed": True, "a_done": False})
+        self.assertEqual(media_jobs.get("a_failed", path=self.jobs_db), before)
+        # Another person's job is refused, and nothing of the request is kept.
+        self.assertEqual(self._dismiss("b_failed").status_code, 404)
+        self.current_user = self.bob
+        self.assertEqual(self._dismiss("b_failed", "a_failed").status_code, 404)
+        self.assertEqual(listed(), {"b_failed": False})
+        for wrong in ([], [1], "b_failed", ["b_failed"] * 101):
+            response = self.client.post("/me/api/jobs/dismiss", json={"job_ids": wrong},
+                                        headers={"x-azizam-user-action": "1", "x-azizam-csrf": "valid-csrf"})
+            self.assertEqual(response.status_code, 400, response.text)
+
+    def test_a_store_without_the_dismissals_opens_and_a_deleted_job_takes_its_own(self) -> None:
+        with sqlite3.connect(self.jobs_db) as conn:
+            conn.execute("DROP TABLE media_job_dismissals")
+        media_jobs.init_db(self.jobs_db)
+        with request_source.acting_as(app_id=self.app_a["id"], person_id=self.alice["id"]):
+            media_jobs.create(media_jobs.MediaJob(job_id="gone", intent="video.generate", app_id=self.app_a["id"],
+                                                  status="failed"), path=self.jobs_db)
+        self.assertEqual(self._dismiss("gone").status_code, 200)
+        self.assertEqual(media_jobs.dismissed_failures(self.alice["id"], ["gone"], path=self.jobs_db), {"gone"})
+        # Removing a person takes their dismissals along, and nobody else's.
+        with sqlite3.connect(self.jobs_db) as conn:
+            conn.execute("INSERT INTO media_job_dismissals VALUES ('someone-else', 'gone', 1)")
+            media_jobs.delete_person_hides_in(conn, self.alice["id"])
+        self.assertEqual(media_jobs.dismissed_failures(self.alice["id"], ["gone"], path=self.jobs_db), set())
+        self.assertEqual(media_jobs.dismissed_failures("someone-else", ["gone"], path=self.jobs_db), {"gone"})
+        self.assertEqual(self._dismiss("gone").status_code, 200)
+        self.assertTrue(media_jobs.discard_failed("gone", path=self.jobs_db))
+        self.assertEqual(media_jobs.dismissed_failures(self.alice["id"], ["gone"], path=self.jobs_db), set())
+        self.assertEqual(media_jobs.schema_version(self.jobs_db), 6)
+
     def test_job_watch_excludes_history_and_keeps_active_and_timestamp_ties(self) -> None:
         now = int(time.time())
         for key, status, updated in (("old", "succeeded", 1), ("active", "running", 1),

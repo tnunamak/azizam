@@ -3611,6 +3611,8 @@ async def build_status_payload(config: dict) -> dict:
         return await _section(firehose_metrics.snapshot_recent_events, 50)
 
     # Phase 1: the sections that need only the config and the stores. They run at once, each within its budget.
+    # The cache card and one disk hotspot show the same folder under two names: one scan serves both.
+    shared_cache_hotspot = ("openai_image_cache", _IMAGE_CACHE_DIR) in _HOTSPOT_DIRS
     first = await gather_sections({
         "backends": _backend_grid(config),
         _GRAPH_WORDS["queue_key"]: _graph_queue_and_stats(config),
@@ -3629,7 +3631,8 @@ async def build_status_payload(config: dict) -> dict:
         "reboot_history": _section(_reboot_history),
         "proxy_restarts": _section(_proxy_restart_count),
         "disk_partitions": _section(_disk_partitions),
-        **{f"hotspot_{name}": _section(_dir_summary, name, path) for name, path in _HOTSPOT_DIRS},
+        **{f"hotspot_{name}": _section(_dir_summary, name, path) for name, path in _HOTSPOT_DIRS
+           if not (shared_cache_hotspot and name == "openai_image_cache" and path == _IMAGE_CACHE_DIR)},
         "journal_disk": _section(_journal_disk_usage),
         "sensors": _section(_read_sensors),
         "cpu_usage": _section(_cpu_usage_quick, config),
@@ -3647,6 +3650,17 @@ async def build_status_payload(config: dict) -> dict:
         "config_snapshot": _section(_status_config_snapshot, config),
         "workflow_drift": _section(_workflow_drift_status),
     }, errors=errors, stale=stale)
+
+    if shared_cache_hotspot:
+        cache = first["image_cache"]
+        hotspot_key = "hotspot_openai_image_cache"
+        first[hotspot_key] = {**cache, "name": "openai_image_cache"} if cache else cache
+        if "image_cache" in errors:
+            errors[hotspot_key] = errors["image_cache"]
+        if "image_cache" in stale:
+            stale.append(hotspot_key)
+        if "image_cache" in _SECTION_AT:
+            _SECTION_AT[hotspot_key] = _SECTION_AT["image_cache"]
 
     backends = first["backends"]
     gpus_raw = first["gpus"]

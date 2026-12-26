@@ -1361,3 +1361,18 @@ def test_cache_unit_pruned_entries_lose_their_lock(cache_unit):
     assert not old.exists()
     assert not (root / f"{old.name}.lock").exists()
     assert recent.exists() and (root / f"{recent.name}.lock").exists()
+
+
+@pytest.mark.parametrize(("left_over_s", "failed"), [("0.6", "0"), ("60", "1")])
+def test_a_job_fails_only_for_a_process_that_stays(left_over_s: str, failed: str) -> None:
+    """A finished job whose last helper is still ending passed; one that leaves a process running did not."""
+    text = (ROOT / "scripts" / "ci-local").read_text(encoding="utf-8")
+    wait_job = text[text.index("wait_job() {"):]
+    wait_job = wait_job[:wait_job.index("\n}\n") + 3]
+    script = (f"failed=0; stop_recorded_groups() {{ :; }}\n{wait_job}"
+              f"setsid bash -c 'sleep {left_over_s} & exit 0' & pids=($!)\n"
+              "job=${pids[0]}; wait_job \"$job\"\n"
+              "kill -0 -- \"-$job\" 2>/dev/null && echo still running\n"
+              "echo \"failed=$failed jobs=${#pids[@]}\"\n")
+    done = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=40, check=False)
+    assert done.stdout == f"failed={failed} jobs=0\n", done.stderr

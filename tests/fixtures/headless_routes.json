@@ -1697,6 +1697,14 @@
   },
   {
     "auth": "session-only",
+    "gate": "Browser session; mutations require CSRF/action header; own jobs only",
+    "handler": "gateway.me_media.dismiss_jobs",
+    "method": "POST",
+    "path": "/me/api/jobs/dismiss",
+    "schema": true
+  },
+  {
+    "auth": "session-only",
     "gate": "Browser session; job status is limited to the signed-in user's own Apps for every role",
     "handler": "gateway.me_media.job_detail",
     "method": "GET",

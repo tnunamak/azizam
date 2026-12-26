@@ -402,6 +402,15 @@ CREATE TABLE IF NOT EXISTS media_hidden_assets (
   hidden_at INTEGER NOT NULL,
   PRIMARY KEY (person_id, asset_id, job_id)
 );
+-- A failure its person put away. It ends with the job row.
+CREATE TABLE IF NOT EXISTS media_job_dismissals (
+  person_id TEXT NOT NULL,
+  job_id TEXT NOT NULL,
+  dismissed_at INTEGER NOT NULL,
+  PRIMARY KEY (person_id, job_id),
+  FOREIGN KEY (job_id) REFERENCES media_jobs(job_id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS media_job_dismissals_job ON media_job_dismissals(job_id);
 CREATE TABLE IF NOT EXISTS media_job_asset_origins (
   asset_id TEXT NOT NULL,
   job_id TEXT NOT NULL,
@@ -1305,10 +1314,40 @@ def hide_assets_in(conn: sqlite3.Connection, person_id: str, pairs: Iterable[tup
 
 
 def delete_person_hides_in(conn: sqlite3.Connection, person_id: str) -> int:
-    """Delete one person's Library hides inside the caller's transaction; a database older than the table has none."""
-    if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='media_hidden_assets'").fetchone() is None:
-        return 0
-    return conn.execute("DELETE FROM media_hidden_assets WHERE person_id=?", (person_id,)).rowcount
+    """Delete one person's Library hides and dismissed failures inside the caller's transaction, and return the number of
+    hides; a database older than one of the tables has none of it."""
+    counts = [conn.execute(f"DELETE FROM {table} WHERE person_id=?", (person_id,)).rowcount
+              if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone() else 0
+              for table in ("media_hidden_assets", "media_job_dismissals")]
+    return counts[0]
+
+
+def dismiss_failures(person_id: str, job_ids: Iterable[str], *, path: Path = DB_PATH) -> None:
+    """Keep that this person put these failed jobs away. A job that did not fail is left out, and a repeat changes
+    nothing. The job itself is not touched. The caller has checked that the jobs are this person's."""
+    rows = [(person_id, _now(), job_id, STATUS_FAILED) for job_id in sorted(set(job_ids))]
+    with _conn(path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            conn.executemany(
+                "INSERT OR IGNORE INTO media_job_dismissals(person_id, job_id, dismissed_at) "
+                "SELECT ?, job_id, ? FROM media_jobs WHERE job_id=? AND status=?", rows)
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+
+
+def dismissed_failures(person_id: str, job_ids: Iterable[str], *, path: Path = DB_PATH) -> set[str]:
+    """Which of these jobs (a page of them, at most) this person put away."""
+    ids = sorted(set(job_ids))
+    if not ids:
+        return set()
+    with _conn(path) as conn:
+        rows = conn.execute(
+            f"SELECT job_id FROM media_job_dismissals WHERE person_id=? AND job_id IN ({','.join('?' for _ in ids)})",
+            (person_id, *ids)).fetchall()
+    return {str(row[0]) for row in rows}
 
 
 def jobs_with_asset(asset_id: str, *, path: Path = DB_PATH) -> list[str]:
