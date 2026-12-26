@@ -34413,22 +34413,32 @@ def _raise_on_stream_error_event(event: Mapping[str, Any]) -> None:
         raise UpstreamStreamError(client_errors.stream_error(error)["message"])
 
 
-async def _iter_openai_sse_json(upstream: httpx.Response):
+async def _iter_openai_sse_json(upstream: httpx.Response, *, require_finish: bool = False):
     """Yield decoded JSON payloads from OpenAI-style ``data:`` SSE lines."""
     buffer = b""
+    saw_finish = False
 
     async def parse_line(line: str):
+        nonlocal saw_finish
         line = line.strip()
         if not line or not line.startswith("data:"):
             return None
         payload = line.removeprefix("data:").strip()
         if payload == "[DONE]":
+            if require_finish and not saw_finish:
+                raise UpstreamStreamError(client_errors.CODE_REASONS["upstream_stream_interrupted"])
             return StopAsyncIteration
         try:
             parsed = json.loads(payload)
         except json.JSONDecodeError:
             return None
-        return parsed if isinstance(parsed, dict) else None
+        if isinstance(parsed, dict):
+            choices = parsed.get("choices")
+            if isinstance(choices, list):
+                saw_finish = saw_finish or any(isinstance(choice, dict) and choice.get("finish_reason") is not None
+                                                 for choice in choices)
+            return parsed
+        return None
 
     async for chunk in upstream.aiter_bytes():
         if not chunk:
@@ -34448,7 +34458,10 @@ async def _iter_openai_sse_json(upstream: httpx.Response):
     if buffer.strip():
         parsed = await parse_line(buffer.decode("utf-8", errors="replace"))
         if parsed is not None and parsed is not StopAsyncIteration:
+            _raise_on_stream_error_event(parsed)
             yield parsed
+    if require_finish and not saw_finish:
+        raise UpstreamStreamError(client_errors.CODE_REASONS["upstream_stream_interrupted"])
 
 
 def _response_json_payload(response: Any) -> dict[str, Any]:
@@ -34860,7 +34873,7 @@ async def anthropic_messages(request: Request):
 
         async def event_stream():
             try:
-                async for event in _iter_openai_sse_json(upstream):
+                async for event in _iter_openai_sse_json(upstream, require_finish=True):
                     for frame in translator.feed(event):
                         yield frame
                 for frame in translator.finish():
@@ -35059,7 +35072,7 @@ async def _ollama_forward_streaming(
 
     async def ndjson_stream():
         try:
-            async for event in _iter_openai_sse_json(upstream):
+            async for event in _iter_openai_sse_json(upstream, require_finish=True):
                 for payload in translator.feed(event):
                     yield ndjson_line(payload)
             for payload in translator.finish():

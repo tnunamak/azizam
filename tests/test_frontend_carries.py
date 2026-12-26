@@ -149,7 +149,7 @@ ANTHROPIC_CASES = {
     ),
     "output_config.format": (
         lambda b: {**b, "output_config": {"format": {"type": "json_schema", "schema": {"type": "object"}}}},
-        lambda c: c["response_format"]["json_schema"]["schema"] == {"type": "object"},
+        lambda c: c["response_format"]["json_schema"] == {"name": "output_format", "schema": {"type": "object"}, "strict": True},
     ),
     "metadata.user_id": (
         lambda b: {**b, "metadata": {"user_id": "u1"}}, lambda c: c["user"] == "u1"),

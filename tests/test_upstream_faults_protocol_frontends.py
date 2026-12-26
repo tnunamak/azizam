@@ -340,3 +340,20 @@ def test_frontend_sse_reader_reassembles_a_cut_utf8_character(fake_upstreams) ->
     deltas = [event["choices"][0]["delta"] for event in events]
     assert len(deltas) == 4 and deltas[:2] == [{"role": "assistant", "content": ""}, {"content": "Hello"}]
     expect_fixed("FK-B4", deltas[2:], [{"content": " café"}, {}])
+
+
+def test_frontend_reader_reports_clean_premature_eof_without_erasing_prefix():
+    import asyncio
+    import httpx
+    import proxy
+
+    async def exercise():
+        event = {"choices": [{"delta": {"content": "Partial"}, "finish_reason": None}]}
+        response = httpx.Response(200, content=("data: " + json.dumps(event) + "\n\n").encode())
+        seen = []
+        with pytest.raises(proxy.UpstreamStreamError, match="ended before"):
+            async for item in proxy._iter_openai_sse_json(response, require_finish=True):
+                seen.append(item)
+        assert seen == [event]
+
+    asyncio.run(exercise())
