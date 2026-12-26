@@ -407,6 +407,19 @@ test("a job that fails makes Home and the Library ask again for what did not fin
   await waitFor(() => expect(client.getQueryState(list)?.isInvalidated).toBe(true));
 });
 
+test("a failure that was put away is no longer announced", async () => {
+  let jobs: unknown[] = [job];
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ jobs })));
+  const { client } = mount();
+  await waitFor(() => expect(client.getQueryData(["person-jobs", "alice"])).toBeDefined());
+  const failed = { ...job, status: "failed" };
+  jobs = [failed];
+  await act(() => client.refetchQueries({ queryKey: ["person-jobs", "alice"], exact: true }));
+  expect(await screen.findByText("Video couldn’t finish")).toBeVisible();
+  act(() => void client.setQueryData(["person-jobs", "alice", "unfinished"], { jobs: [{ ...failed, dismissed: true }] }));
+  await waitFor(() => expect(screen.queryByText("Video couldn’t finish")).toBeNull());
+});
+
 function useToastClock() {
   // Replace the Date-only clock from beforeEach with a clock that also owns
   // timers; calling useFakeTimers twice keeps Vitest's already-installed clock.

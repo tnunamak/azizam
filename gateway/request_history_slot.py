@@ -17,6 +17,8 @@ class Slot:
     def __init__(self, path: str, forget: bool = False, media_path: Path | None = None) -> None:
         self.path = path
         self.receipt_id: str | None = None
+        #: The media job this request created, so its kept record can be found from the job (docs/design/JOB_TRUTH.md).
+        self.job_id: str | None = None
         #: The request carries ``X-Azizam-Prompts: forget``. The middleware strips the header, so the routes read it here.
         self.forget = forget
         self.media_path = Path(media_path) if media_path is not None else None
@@ -101,3 +103,11 @@ def observe(receipt_id: str | None, path: str | None, parent: str | None) -> Non
     if _canonical(path) != _canonical(slot.path):
         return
     slot.receipt_id = receipt_id
+
+
+def observe_job(job_id: str) -> None:
+    """Called by the job store for each job it creates or finds again for a repeated request. The first job of a request
+    is the one it asked for. Outside a captured request it does nothing."""
+    slot = _CURRENT.get()
+    if slot is not None and slot.job_id is None:
+        slot.job_id = job_id

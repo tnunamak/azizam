@@ -15,10 +15,16 @@ import math
 from datetime import datetime, timezone
 from typing import Any, Mapping
 
+# The evidence kind and the reason code of a workflow no engine of this install can run. It is a fact of the registry (no
+# record offers that kind of work), never of a health check: an engine that is stopped, busy, restarting, paused or turned
+# off is a record, so it is connected.
+NOT_CONNECTED = "engine_not_connected"
+
 REASONS: dict[str, str] = {
     "backend_unavailable": "The engine behind this model is stopped, failed, unreachable or not set up.",
     "engine_transitioning": "The engine is starting or loading and does not take requests yet.",
     "model_not_deployed": "No engine behind this name is deployed.",
+    "engine_not_connected": "This install has no engine that can run the model. The owner can connect one.",
     "current_model_unavailable": "The name follows the loaded model, and no backend has one loaded.",
     "service_disabled": "The owner turned off the service that runs this model.",
     "service_maintenance": "The owner took the service out of use for now (maintenance or draining).",

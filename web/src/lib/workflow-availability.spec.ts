@@ -181,6 +181,16 @@ describe("workflowAvailabilityView", () => {
     });
   });
 
+  it("names the missing engine and gives the owner the way to add one", () => {
+    const lacking = { status: "unavailable", available: false, reason_code: "engine_not_connected" };
+    expect(workflowAvailabilityView(lacking, { owner: true })).toMatchObject({
+      runnable: false, pickerNote: "Needs a picture engine", fix: { href: "/engines/?add=picture" },
+    });
+    expect(workflowAvailabilityView(lacking, { owner: false })).toMatchObject({
+      runnable: false, text: "Needs a picture engine. Ask the owner to add one.", fix: null,
+    });
+  });
+
   it.each([
     "engine_transitioning",
     "backend_unavailable",

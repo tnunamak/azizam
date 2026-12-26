@@ -1,5 +1,5 @@
 """Puts work into a disposable browser-test gateway: jobs that failed, wait or are being made, and the requests they came
-from. Used by fixtures/work-seed.ts.
+from. Used by job-walks.spec.ts.
 
 The fixture has no engine that makes pictures, videos or songs, so nothing can fail or run in it by itself. This writes
 through the gateway's own job store and request history, as its routes do. The page then reads real answers, with the

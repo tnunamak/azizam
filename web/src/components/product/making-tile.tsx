@@ -44,7 +44,7 @@ export function MakingTile({
   const waiting = view?.state === "waiting" && !view.stopping;
   const { title, line } = tileWords(view ?? null, noun, now);
   const words = view?.stopping ? `Stopping your ${noun}` : waiting ? <><span className="sr-only">Your {noun}: </span>Waiting its turn</> : title;
-  const detail = waiting ? placeWords(view.ahead) : view?.makingSince != null ? line : null;
+  const detail = waiting ? placeWords(view.ahead) : view?.makingSince != null && !view.stopping ? line : null;
   return (
     <div
       className={cn(

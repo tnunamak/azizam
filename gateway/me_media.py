@@ -30,7 +30,7 @@ from gateway.content_access import CreationRecord, JobRecord, Own, Viewer, decid
 from gateway.content_makers import job_receipt_ids as _job_receipt_ids
 from gateway.runtime_auth import RuntimeIdentity
 
-from gateway import asset_claims, asset_types, content_makers, directory_index, admin_store, mcp_oauth_store, request_connections, server_timing, thumbnails, me_make, media_jobs, media_metadata, ownership, prompt_memory, provenance, receipt_context, receipt_store, record_ownership, sqlite_startup
+from gateway import asset_claims, asset_types, content_makers, directory_index, admin_store, mcp_oauth_store, request_connections, server_timing, thumbnails, me_make, media_jobs, media_metadata, ownership, prompt_memory, provenance, receipt_context, receipt_store, record_ownership, request_history, retention, sqlite_startup
 from gateway.admin_oidc import AdminSession
 from gateway.model_ids import display_model_id
 from gateway.capability_ids import CAPABILITY_LABELS, INTENT_CAPABILITIES
@@ -136,7 +136,8 @@ def create_me_media_router(
     prompt_memory_path: PathProvider = prompt_memory.DB_PATH,
     make_runtime: me_make.MakeRuntime | None = None,
     asset_granter: Callable[[str, str], None] | None = None,
-    typical_seconds: me_make.TypicalSeconds | None = None,
+    workflow_facts: me_make.WorkflowFacts | None = None,
+    job_canceler: Callable[[str], Any] | None = None,
 ) -> APIRouter:
     router = APIRouter(prefix="/me/api", tags=["me"])
 
@@ -163,8 +164,14 @@ def create_me_media_router(
         receipts_path=receipts_path,
         runtime=make_runtime,
         asset_path_resolver=asset_path_resolver,
-        typical_seconds=typical_seconds,
+        workflow_facts=workflow_facts,
     )
+
+    def kept_records(person_id: str, job_ids: list[str], admin_path: Path, jobs_path: Path) -> dict[str, str]:
+        """The person's own history record of the request that made each job: where its words are (JOB_TRUTH.md)."""
+        return request_history.records_for_jobs(
+            person_id, job_ids, after=retention.group_cutoff(admin_path, person_id, retention.GROUP_REQUEST_HISTORY),
+            now=int(time.time()), path=jobs_path)
 
     @router.get("/jobs", include_in_schema=False)
     def list_jobs(request: Request) -> JSONResponse:
@@ -210,8 +217,10 @@ def create_me_media_router(
             next_cursor = _encode_cursor(page[-1]["updated_at"], page[-1]["job_id"]) if len(rows) > 100 else None
             dismissed = media_jobs.dismissed_failures(
                 actor.user_id, [job["job_id"] for job in page if job.get("status") == media_jobs.STATUS_FAILED], path=jobs_path)
-            return _json({"jobs": [{**me_make._client_view(job, asset_path_resolver=asset_path_resolver, typical_seconds=typical_seconds),
-                                    **({"dismissed": True} if job["job_id"] in dismissed else {})} for job in page],
+            kept = kept_records(actor.user_id, [job["job_id"] for job in page], admin_path, jobs_path)
+            return _json({"jobs": [{**me_make._client_view(job, asset_path_resolver=asset_path_resolver, workflow_facts=workflow_facts),
+                                    **({"dismissed": True} if job["job_id"] in dismissed else {}),
+                                    **({"history_id": kept[job["job_id"]]} if job["job_id"] in kept else {})} for job in page],
                           "next_cursor": next_cursor, **({"polled_at": polled_at} if watch else {})})
         except (PublicFailure, UserPortalError) as exc:
             return _error_response(exc)
@@ -243,18 +252,48 @@ def create_me_media_router(
         except (PublicFailure, UserPortalError) as exc:
             return _error_response(exc)
 
+    @router.post("/jobs/{job_id}/cancel", include_in_schema=False)
+    def cancel_own_job(job_id: str, request: Request) -> JSONResponse:
+        """Cancel one job the person made, whichever of their apps or assistants asked for it."""
+        try:
+            session = session_provider(request)
+            if session is not None and mutation_validator is not None:
+                action_error = mutation_validator(request, session)
+                if action_error is not None:
+                    return action_error
+            admin_path = _resolve_path(admin_db_path)
+            jobs_path = _resolve_path(media_jobs_path)
+            actor = _actor_from_session(session, admin_path)
+            job = media_jobs.get(job_id, path=jobs_path)
+            if job_canceler is None or job is None or not _job_in_library(job, _member_media_scope(actor.user_id, admin_path)):
+                raise PublicFailure("job_not_found", 404, job_id=job_id)
+            try:
+                job_canceler(job_id)
+            except ValueError:  # it ended before the cancel
+                raise PublicFailure("job_finished", 409, job_id=job_id) from None
+            job = media_jobs.get(job_id, path=jobs_path)
+            if job is None:
+                raise PublicFailure("job_not_found", 404, job_id=job_id)
+            return _json({"job": me_make._client_view(job, asset_path_resolver=asset_path_resolver,
+                                                      workflow_facts=workflow_facts)})
+        except (PublicFailure, UserPortalError) as exc:
+            return _error_response(exc)
+
     @router.get("/jobs/{job_id}", include_in_schema=False)
     def job_detail(job_id: str, request: Request) -> JSONResponse:
         try:
             admin_path = _resolve_path(admin_db_path)
             actor = _actor_from_request(request, session_provider, admin_path)
             scope = _member_media_scope(actor.user_id, admin_path)
-            job = media_jobs.get(job_id, path=_resolve_path(media_jobs_path))
+            jobs_path = _resolve_path(media_jobs_path)
+            job = media_jobs.get(job_id, path=jobs_path)
             if job is None:
                 raise PublicFailure("job_not_found", 404, job_id=job_id)
             if not _job_in_library(job, scope):
                 raise PublicFailure("job_not_found", 404, job_id=job_id)
-            return _json({"job": me_make._client_view(job, asset_path_resolver=asset_path_resolver, typical_seconds=typical_seconds)})
+            kept = kept_records(actor.user_id, [job_id], admin_path, jobs_path)
+            return _json({"job": {**me_make._client_view(job, asset_path_resolver=asset_path_resolver, workflow_facts=workflow_facts),
+                                  **({"history_id": kept[job_id]} if job_id in kept else {})}})
         except (PublicFailure, UserPortalError) as exc:
             return _error_response(exc)
 

@@ -1,6 +1,26 @@
 {
   "entries": [
     {
+      "date": "2026-12-26",
+      "title": "Only what your Azizam can really make",
+      "detail": "A new Azizam no longer offers pictures, video or music that it cannot make yet. Home and the Models page say that they need a picture engine, and the owner gets a link that adds one. Apps no longer see those models in the list either. An engine that is stopped, busy or restarting still counts, so nothing disappears while it starts."
+    },
+    {
+      "date": "2026-12-26",
+      "title": "Use the ComfyUI you already run, also from Docker",
+      "detail": "In Add engine you can now give the address of a ComfyUI that already runs on the same computer. Before, Azizam could only start it from its folder, so an Azizam in Docker could not use it. When Azizam does start ComfyUI itself, it now really starts for the first picture, video or song, and never a second time."
+    },
+    {
+      "date": "2026-12-26",
+      "title": "Try again, with your words, on any device",
+      "detail": "When a picture, video or song could not be made, you now see the words you wrote and can try again from your phone or your computer, not only where you started it. This works while your request history keeps them. A photo you added is not kept, so choose it again. More kinds of work, songs too, now say how long they usually take."
+    },
+    {
+      "date": "2026-12-26",
+      "title": "Cancel what an assistant or an app is making for you",
+      "detail": "When an app or an assistant makes a picture, video or song for you, you can now open it on Home or in the Library and cancel it there. Before, you could only cancel what you had started in Try. The Library now also shows songs and 3D models while they are being made."
+    },
+    {
       "date": "2026-12-25",
       "title": "Dismiss it once, and it is gone everywhere",
       "detail": "When something could not be made and you dismiss it, it now stays away on all your devices. What you dismissed in the last seven days may show once more; dismiss it again and it is gone for good. A failure older than seven days is no longer listed."

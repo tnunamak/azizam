@@ -9,6 +9,7 @@ const state = vi.hoisted(() => ({
   jobs: [] as unknown[],
   tryKey: vi.fn(),
   useInTry: vi.fn(),
+  cancelJob: vi.fn(),
 }));
 
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams() }));
@@ -23,7 +24,7 @@ vi.mock("@/lib/product-api", () => ({
   },
 }));
 vi.mock("@/lib/account-api", () => ({
-  accountApi: { tryKey: state.tryKey, useInTry: state.useInTry, promptMemory: vi.fn().mockResolvedValue({ prompt_memory: null }) },
+  accountApi: { tryKey: state.tryKey, useInTry: state.useInTry, cancelJob: state.cancelJob, promptMemory: vi.fn().mockResolvedValue({ prompt_memory: null }) },
 }));
 
 const split = {
@@ -135,6 +136,12 @@ test("the running split is shown again after the page is left and opened again",
   show();
   await openSong(user);
   expect(await screen.findByText(/Splitting your song/)).toBeVisible();
+  // It can be canceled from here, after one question.
+  state.cancelJob.mockImplementation(async () => { job = { ...job, cancel_requested: true }; });
+  await user.click(await screen.findByRole("button", { name: "Cancel" }));
+  await user.click(screen.getByRole("button", { name: "Cancel the audio" }));
+  expect(await screen.findByText("Stopping…")).toBeVisible();
+  expect(state.cancelJob).toHaveBeenCalledExactlyOnceWith("job-1");
   expect(submits).toHaveLength(1);
 
   gone = true; // the gateway no longer keeps the job

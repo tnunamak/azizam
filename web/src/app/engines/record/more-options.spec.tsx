@@ -92,6 +92,27 @@ describe("More options", () => {
     expect(within(more).queryByRole("checkbox")).toBeNull();
   });
 
+  it("shows chats at once as a plain number, only where Azizam counts the chats, and saves it", async () => {
+    const user = userEvent.setup();
+    const direct = await mount();
+    expect(within(direct).queryByLabelText("Chats at once")).toBeNull();
+    cleanup();
+
+    const request_path = { mode: "gateway_lifecycle" as const, source: "service record", url: "http://192.168.1.50:8080/v1" };
+    const more = await mount({ request_path });
+    await openMore(user, more);
+    const field = within(more).getByLabelText("Chats at once");
+    expect(field).toHaveValue("1");
+    expect(field.parentElement).not.toHaveTextContent("seconds");
+    await user.clear(field);
+    await user.type(field, "2");
+    expect(within(more).getByText("Changed · default 1")).toBeVisible();
+    const update = vi.spyOn(enginesApi, "update").mockResolvedValue(registry);
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(update).toHaveBeenCalled());
+    expect(update.mock.calls[0][1].values?.concurrency_limit).toBe(2);
+  });
+
   it("shows only the groups whose fields the definition lists", async () => {
     const more = await mount({ definition: "own-model-list" });
     expect(within(more).queryByRole("heading", { name: "Extra path" })).toBeNull();

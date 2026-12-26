@@ -85,7 +85,8 @@ export interface InProgressReceipt {
 
 export interface InProgressItem {
   id: string;
-  kind: InProgressKind;
+  /** Null for work whose file kind is not known until it ends, such as a 3D model. */
+  kind: InProgressKind | null;
   /** Epoch seconds, or null when the receipt has no start time. */
   startedAt: number | null;
   jobId?: string;
@@ -108,9 +109,13 @@ function receiptKind(receipt: InProgressReceipt): InProgressKind | null {
   return null;
 }
 
-/** Media requests the gateway has accepted but not finished. */
+/**
+ * Media requests the gateway has accepted but not finished, and every job of the person that the shell sees running:
+ * the receipts are only the newest few, and an app's song or a 3D model has no media receipt.
+ */
 export function inProgressMedia(
   receipts: InProgressReceipt[] | null | undefined,
+  jobs: Iterable<{ job_id: string; intent: string; created_at: number }> = [],
 ): InProgressItem[] {
   const items: InProgressItem[] = [];
   const running = (receipt: InProgressReceipt) => RUNNING.has((receipt.status ?? "").toLowerCase());
@@ -129,6 +134,13 @@ export function inProgressMedia(
           ? receipt._stored_at
           : null,
       jobId: receipt.job_id ?? undefined,
+    });
+  }
+  const shown = new Set(items.map((item) => item.jobId));
+  for (const job of jobs) {
+    if (shown.has(job.job_id) || finishedJobs.has(job.job_id)) continue;
+    items.push({
+      id: job.job_id, kind: receiptKind({ request_id: job.job_id, intent: job.intent }), startedAt: job.created_at, jobId: job.job_id,
     });
   }
   return items;

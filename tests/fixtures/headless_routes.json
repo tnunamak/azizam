@@ -1713,6 +1713,14 @@
   },
   {
     "auth": "session-only",
+    "gate": "Browser session; mutations require CSRF/action header; own jobs only",
+    "handler": "gateway.me_media.cancel_own_job",
+    "method": "POST",
+    "path": "/me/api/jobs/{job_id}/cancel",
+    "schema": true
+  },
+  {
+    "auth": "session-only",
     "gate": "Browser session; mutations require CSRF/action header",
     "handler": "gateway.me_make.list_jobs",
     "method": "GET",

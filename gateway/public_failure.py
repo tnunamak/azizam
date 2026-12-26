@@ -136,6 +136,13 @@ def project_job(view: Mapping[str, Any], *, audience: str = "ui") -> dict[str, A
     if not isinstance(error, Mapping) and isinstance(result.get("error_details"), Mapping):
         error = {"message": error, "details": result["error_details"]}
     projected = project_failure(error, audience=audience)
+    category = f"job_{result.get('error_category')}"
+    if projected["details"]["copy_key"] == UNKNOWN and category in _COPY:
+        # The text is not one of ours, so it is not shown; what kind of failure it was is still known.
+        details = projected["details"]
+        details["copy_key"] = category
+        details["layer"], projected["message"] = describe(category, audience=audience)
+        details["ui_message"] = describe(category)[1]
     result["error"] = projected["message"]
     result["error_details"] = projected["details"]
     for name in ("code", "type", "decision"):

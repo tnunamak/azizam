@@ -14,7 +14,6 @@ import yaml
 
 import proxy
 from gateway import catalog_names, decisions_api, litellm_substrate
-from tests.support.config_snapshot import derived_patch, section_published
 
 ROOT = Path(__file__).resolve().parent.parent
 OTHER_OWNER = "acme-house"
@@ -48,32 +47,6 @@ def test_shipped_values_are_what_listings_showed_before() -> None:
 
 def test_decision_model_default_owner_is_the_catalog_owner() -> None:
     assert decisions_api.DecisionModel(id="x").owned_by == "azizam"
-
-
-def _roles(roles: dict, models: dict) -> list[dict]:
-    with (
-        patch.dict(proxy.config, {"backends": {"kobold": {"enabled": True, "host": "127.0.0.1", "port": 1}}}),
-        section_published("roles", roles),
-        patch.object(proxy, "_models_catalog", lambda: models),
-        patch.object(proxy, "embeddings_model", lambda: "embed-x"),
-        derived_patch("EMBEDDINGS_ENABLED", True),
-    ):
-        return proxy._build_role_catalog_entries()
-
-
-ROLE = {"backend": "kobold", "model": "/m/a.gguf"}
-CATALOG_ROW = {"id": "m", "backend": "kobold", "path": "/m/b.gguf", "description": ""}
-
-
-def test_role_model_and_embedding_entries_follow_the_data(other_names) -> None:
-    entries = _roles({"r": ROLE}, {"m": CATALOG_ROW})
-    assert {e["id"] for e in entries} == {"r", "m", "embed-x"}
-    assert {e["owned_by"] for e in entries} == {OTHER_OWNER}
-
-
-def test_a_role_that_declares_its_owner_keeps_it(other_names) -> None:
-    entries = _roles({"r": {**ROLE, "owned_by": "the-owner"}, "s": ROLE}, {})
-    assert {e["id"]: e["owned_by"] for e in entries if e["id"] in {"r", "s"}} == {"r": "the-owner", "s": OTHER_OWNER}
 
 
 def test_workflow_entries_follow_the_data(other_names) -> None:

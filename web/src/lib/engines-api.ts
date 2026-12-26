@@ -185,6 +185,11 @@ export interface CheckResult {
   capabilities: CheckedCapability[];
   models: DetectedModel[];
   shapes: string[];
+  /** An engine that runs workflows: which of the ones that come with Azizam it can run, and what the others lack. */
+  workflows?: {
+    offered: { id: string; name: string }[];
+    unavailable: { id: string; name: string; missing: { kind: string; name: string }[] }[];
+  };
   suggested_name: string;
   name_source: "server" | "address" | "";
   steps: { label: string; result: string }[];
@@ -257,6 +262,7 @@ export interface EngineValues {
   api_key_env?: string;
   headers?: HeaderRow[];
   reply_timeout_s?: number | string;
+  concurrency_limit?: number | string;
   path_prefix?: string;
   transforms?: TransformRow[];
   lifecycle_mode?: "external" | "managed";
@@ -498,6 +504,12 @@ export function fieldFromError(error: unknown): string | null {
 }
 
 export const engineFoldersKey = ["engineFolders"] as const;
+
+/** Whether the owner lets Azizam run commands on this computer: without it no engine is started. */
+export const hostCommandsKey = ["settings", "host-commands"] as const;
+export const hostCommandsApi = {
+  get: () => adminFetch<{ enabled: boolean; revision: string }>("/admin/api/operator/host-commands"),
+};
 
 export const engineFoldersApi = {
   get: () => adminFetch<EngineFolders>("/admin/api/operator/engine-folders"),

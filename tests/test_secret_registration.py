@@ -57,7 +57,6 @@ NO_REGISTRATION_NEEDED = {
     "gateway/engine_admin.py::_stored_evidence_binding": "hashes the value into an evidence digest; the value goes nowhere",
     "gateway/engine_admin.py::engine_view": "asks only whether a variable is set",
     "gateway/engine_admin.py::EngineService.__init__": "stores the reader function; reads nothing",
-    "gateway/litellm_substrate.py::litellm_provider_key_statuses": "asks only whether a variable is set",
     "gateway/provider_admin.py::_provider_key_fingerprint": "hashes the value into a fingerprint; the value goes nowhere",
     "gateway/provider_admin.py::_project_key_status": "asks only whether a key is set",
     "gateway/request_body_limits.py::RequestBodyLimits.from_config": "a number from the environment",
@@ -68,7 +67,6 @@ NO_REGISTRATION_NEEDED = {
     "proxy.py::_resolved_admin_oidc_config": "the signing key of the admin session: signs a cookie, never sent to an upstream or logged",
     "proxy.py::admin_oidc_callback": "the signing key of the admin session: signs a cookie, never sent to an upstream or logged",
     "proxy.py::_complete_oidc_signin": "the signing key of the admin session: verifies the incoming session cookie, never sent to an upstream or logged",
-    "proxy.py::_admin_oidc_config_snapshot": "builds the management view of the sign-in settings: says whether a client secret is saved, never its value",
     "gateway/signin_api.py::create_signin_api.build_snapshot": "builds the management view of the sign-in settings: says whether a client secret is saved, never its value",
 }
 

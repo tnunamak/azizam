@@ -113,6 +113,23 @@ function bodyOf(accepted: unknown): Json | null {
   return isObject(accepted) && isObject(accepted.body) ? accepted.body : null;
 }
 
+/**
+ * The fields a request to make something carried, the same for a JSON body, a form and a kept job (which holds the
+ * request inside an envelope), and the files that went with it. Null when the body was not kept.
+ */
+export function sentFields(record: RequestHistoryRecord): { fields: Json; files: { field: string; picture: boolean }[] } | null {
+  const body = bodyOf(record.parts.accepted);
+  if (!body || "omitted" in body) return null;
+  if (isObject(body.fields)) {
+    const files = (Array.isArray(body.files) ? body.files : []).filter(isObject);
+    return {
+      fields: body.fields,
+      files: files.map((file) => ({ field: String(file.field ?? ""), picture: String(file.media_type ?? "").startsWith("image/") })),
+    };
+  }
+  return { fields: typeof body.intent === "string" && isObject(body.request) ? body.request : body, files: [] };
+}
+
 /** The conversation as the person and the model wrote it. A system or developer message is not shown. */
 function turnsOf(body: Json): Turn[] {
   const items: unknown[] = Array.isArray(body.messages)

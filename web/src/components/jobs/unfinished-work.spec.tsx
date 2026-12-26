@@ -7,8 +7,10 @@ import type { LongJob } from "./job-notices";
 import { rememberSent } from "./sent-work";
 import { UnfinishedWork } from "./unfinished-work";
 
-const mocks = vi.hoisted(() => ({ dismissFailures: vi.fn() }));
-vi.mock("@/lib/account-api", () => ({ accountApi: { dismissFailures: mocks.dismissFailures } }));
+const mocks = vi.hoisted(() => ({ dismissFailures: vi.fn(), requestHistoryRecord: vi.fn() }));
+vi.mock("@/lib/account-api", () => ({
+  accountApi: { dismissFailures: mocks.dismissFailures, requestHistoryRecord: mocks.requestHistoryRecord },
+}));
 
 const HOUR = 3600;
 const now = Math.floor(Date.now() / 1000);
@@ -27,6 +29,7 @@ beforeEach(() => {
   sessionStorage.clear();
   jobs = [];
   kept.clear();
+  mocks.requestHistoryRecord.mockReset();
   mocks.dismissFailures.mockReset().mockImplementation(async (ids: string[]) => {
     ids.forEach((id) => kept.add(`${signedIn} ${id}`));
     return { dismissed: ids };
@@ -90,7 +93,7 @@ test("the text of the program behind the gateway is not shown", async () => {
   expect(document.body).not.toHaveTextContent("KeyError");
 });
 
-test("Try again hands over the same words and photo, and the failure is dealt with", async () => {
+test("Try again hands over the same words and photo, and the failure stays until the new request is accepted", async () => {
   jobs = [failed("mj_1")];
   const photo = new File(["p"], "fox.png", { type: "image/png" });
   rememberSent("alice", { jobId: "mj_1", tab: "workflow", model: "wf-video", prompt: "a red fox", values: { prompt: "a red fox" } }, { image: photo });
@@ -99,12 +102,13 @@ test("Try again hands over the same words and photo, and the failure is dealt wi
   const again = screen.getByRole("link", { name: "Try again" });
   expect(again).toHaveAttribute("href", "/try?capability=workflow&workflow=wf-video");
   fireEvent.click(again);
-  expect(takeHomeHandoff("workflow")).toMatchObject({ values: { prompt: "a red fox" }, files: [photo] });
-  expect(screen.queryByText(/didn’t finish/)).toBeNull();
+  expect(takeHomeHandoff("workflow")).toMatchObject({ values: { prompt: "a red fox" }, files: [photo], failedJob: "mj_1" });
+  expect(screen.getByText("Your video didn’t finish:")).toBeVisible();
+  expect(mocks.dismissFailures).not.toHaveBeenCalled();
 });
 
 test("a request refused for what it asks is changed first, so its failure stays until something is sent", async () => {
-  jobs = [failed("mj_1", { error: "This photo is too small.", error_category: "client" })];
+  jobs = [failed("mj_1", { error: "This photo is too small.", error_category: "invalid_input" })];
   rememberSent("alice", { jobId: "mj_1", tab: "workflow", model: "wf-video", prompt: "a red fox", values: { prompt: "a red fox" } });
   show();
   fireEvent.click(await screen.findByRole("link", { name: "Edit and run again" }));
@@ -162,4 +166,45 @@ test("old failures, the one opened on this page, and a visitor's page show nothi
   vi.mocked(fetch).mockClear();
   show(null);
   expect(fetch).not.toHaveBeenCalled();
+});
+
+test("on another device the words come from the person's history, and Try again fills them in", async () => {
+  jobs = [failed("mj_1", { history_id: "kr_1" })];
+  const request = { model: "wf-video", prompt: "a red fox" };
+  mocks.requestHistoryRecord.mockResolvedValue({
+    record_id: "kr_1", parts: { accepted: { body: request } }, omissions: [], summary: { route: "/v1/videos" },
+  });
+  show();
+  expect(await screen.findByText("“a red fox”")).toBeVisible();
+  fireEvent.click(screen.getByRole("link", { name: "Try again" }));
+  expect(takeHomeHandoff("workflow")).toMatchObject({ request, hold: true });
+  expect(screen.getByText("Your video didn’t finish:")).toBeVisible();
+});
+
+test("the tab that sent it does not ask the history, and words it was told to forget stay away", async () => {
+  jobs = [failed("mj_1", { history_id: "kr_1" })];
+  rememberSent("alice", { jobId: "mj_1", tab: "workflow", model: "wf-video", prompt: "", forgotten: true });
+  show();
+  expect(await screen.findByText("You chose not to keep the words, so you need to write them again.")).toBeVisible();
+  expect(mocks.requestHistoryRecord).not.toHaveBeenCalled();
+});
+
+test("Try again waits while the words are still on their way, so it never opens an empty form", async () => {
+  jobs = [failed("mj_1", { history_id: "kr_1" })];
+  let fail = (_reason: Error) => {};
+  mocks.requestHistoryRecord.mockReturnValue(new Promise((_, reject) => { fail = reject; }));
+  show();
+  expect(await screen.findByRole("button", { name: /again/ })).toBeDisabled();
+  expect(screen.queryByRole("link", { name: /again/ })).toBeNull();
+  await act(async () => fail(new Error("gone")));
+  expect(await screen.findByRole("link", { name: /again/ })).toBeInTheDocument();
+});
+
+test("a history that cannot be read leaves the failure, its reason and Try again", async () => {
+  jobs = [failed("mj_1", { history_id: "kr_1" })];
+  mocks.requestHistoryRecord.mockRejectedValue(new Error("gone"));
+  show();
+  expect(await screen.findByText(/There was not enough room to make this video\./)).toBeVisible();
+  await waitFor(() => expect(mocks.requestHistoryRecord).toHaveBeenCalledWith("kr_1"));
+  expect(screen.getByRole("link", { name: "Try again" })).toHaveAttribute("href", "/try?capability=video");
 });

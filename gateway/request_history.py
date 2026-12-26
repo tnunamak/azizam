@@ -93,16 +93,20 @@ CREATE TABLE IF NOT EXISTS kept_requests (
   fact_revisions TEXT NOT NULL DEFAULT '[]',
   summary_json TEXT NOT NULL,
   parts_kept TEXT NOT NULL DEFAULT '[]',
-  byte_size INTEGER NOT NULL DEFAULT 0
+  byte_size INTEGER NOT NULL DEFAULT 0,
+  job_id TEXT
 )
 """
-#: Columns added after the first table shape. A database made before them gains them on connect, and their values are
-#: derived from the stored parts, so a list reads metadata alone (REQUEST_RETENTION.md 3.6).
-_ADDED_COLUMNS = (("parts_kept", "TEXT NOT NULL DEFAULT '[]'"), ("byte_size", "INTEGER NOT NULL DEFAULT 0"))
+#: Columns added after the first table shape. A database made before them gains them on connect. The derived ones are
+#: filled from the stored parts, so a list reads metadata alone (REQUEST_RETENTION.md 3.6). ``job_id`` names the media job
+#: a request created; a record made before the column has none.
+_DERIVED_COLUMNS = (("parts_kept", "TEXT NOT NULL DEFAULT '[]'"), ("byte_size", "INTEGER NOT NULL DEFAULT 0"))
+_ADDED_COLUMNS = (*_DERIVED_COLUMNS, ("job_id", "TEXT"))
 _INDEXES = (
     "CREATE INDEX IF NOT EXISTS kept_requests_person_time ON kept_requests(person_id, kind, created_at)",
     "CREATE INDEX IF NOT EXISTS kept_requests_deadline ON kept_requests(kept_until)",
     "CREATE INDEX IF NOT EXISTS kept_requests_request ON kept_requests(request_id)",
+    "CREATE INDEX IF NOT EXISTS kept_requests_job ON kept_requests(job_id)",
 )
 
 
@@ -756,6 +760,12 @@ def _words_of(content: Any) -> str | None:
     return None
 
 
+def _work_of(body: Mapping[str, Any]) -> Mapping[str, Any]:
+    """The request itself: the media-job route takes it inside an envelope (``{"intent": ..., "request": {...}}``)."""
+    inner = body.get("request")
+    return inner if isinstance(body.get("intent"), str) and isinstance(inner, Mapping) else body
+
+
 def _asked(body: Mapping[str, Any]) -> str | None:
     """What the request asked, as the kept body holds it: the first user message, the input, or the prompt."""
     messages = body.get("messages")
@@ -781,7 +791,7 @@ def _asked(body: Mapping[str, Any]) -> str | None:
 
 def preview_of(accepted_body: Any) -> str | None:
     """One line of what the request asked, with no removed value in it; None when it asked nothing in words."""
-    asked = _asked(accepted_body) if isinstance(accepted_body, Mapping) else None
+    asked = _asked(_work_of(accepted_body)) if isinstance(accepted_body, Mapping) else None
     if asked is None:
         return None
     words = " ".join(_REMOVED_VALUE.sub(" ", asked).split())
@@ -828,6 +838,7 @@ def _model_of(accepted_body: Any) -> Any:
     """The model a request named: its JSON ``model``, or the ``model`` field of a multipart form (transcription, edits)."""
     if not isinstance(accepted_body, Mapping):
         return None
+    accepted_body = _work_of(accepted_body)
     if "model" in accepted_body:
         return accepted_body["model"]
     fields = accepted_body.get("fields")
@@ -874,6 +885,9 @@ def _add_missing_columns(conn: sqlite3.Connection) -> None:
             # Another connection added it between the check and this statement: the column is there.
             if "duplicate column name" not in str(exc):
                 raise
+    if not {name for name, _ in missing} & {name for name, _ in _DERIVED_COLUMNS}:
+        conn.commit()
+        return
     for record_id, parts_json, omissions_json, summary_json in conn.execute(
             "SELECT record_id, parts_json, omissions_json, summary_json FROM kept_requests").fetchall():
         parts_kept, byte_size = _derived(parts_json, omissions_json, summary_json)
@@ -910,11 +924,12 @@ def insert_record(conn: sqlite3.Connection, record: Mapping[str, Any]) -> None:
     conn.execute(
         "INSERT INTO kept_requests(record_id, request_id, kind, person_id, app_id, origin_kind, origin_id, "
         "engine_id, debug_window_id, created_at, kept_until, parts_json, omissions_json, policy_version, "
-        "linked_asset_ids, fact_revisions, summary_json, parts_kept, byte_size) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, '[]', '[]', ?, ?, ?)",
+        "linked_asset_ids, fact_revisions, summary_json, parts_kept, byte_size, job_id) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, '[]', '[]', ?, ?, ?, ?)",
         (record["record_id"], record.get("request_id"), KIND, record["person_id"], record.get("app_id"),
          record["origin_kind"], record.get("origin_id"), record["created_at"], record.get("kept_until"),
-         parts_json, omissions_json, record["policy_version"], summary_json, parts_kept, byte_size),
+         parts_json, omissions_json, record["policy_version"], summary_json, parts_kept, byte_size,
+         record.get("job_id")),
     )
 
 
@@ -965,6 +980,21 @@ def page_for_person(person_id: str, *, after: int, now: int, before: tuple[int, 
 def get_row(record_id: str, *, path: Path | None = None) -> dict[str, Any] | None:
     rows = _rows("SELECT * FROM kept_requests WHERE record_id=? AND kind=?", (record_id, KIND), path=path)
     return rows[0] if rows else None
+
+
+def records_for_jobs(person_id: str, job_ids: Iterable[str], *, after: int, now: int,
+                     path: Path | None = None) -> dict[str, str]:
+    """The person's own kept request that created each of these jobs (a page of them, at most), by job id. A job whose
+    request was not kept, was erased or has expired is not in the answer."""
+    ids = sorted(set(job_ids))
+    if not ids:
+        return {}
+    rows = _rows(
+        f"SELECT job_id, record_id FROM kept_requests WHERE job_id IN ({','.join('?' for _ in ids)}) "
+        "AND person_id=? AND kind=? AND created_at>? AND (kept_until IS NULL OR kept_until>?) "
+        "ORDER BY created_at, record_id",
+        (*ids, person_id, KIND, after, now), path=path)
+    return {str(row["job_id"]): str(row["record_id"]) for row in rows}
 
 
 def chats_for_person(person_id: str, *, after: int, now: int, limit: int, path: Path | None = None) -> list[dict[str, Any]]:

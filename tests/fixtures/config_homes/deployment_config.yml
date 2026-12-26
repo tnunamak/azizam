@@ -864,7 +864,6 @@ images:
     # manifest declares a `denoise` input; otherwise its own default stands.
     denoise: 0.75
 model_routing:
-  switch_timeout: 60
   # Per-chunk (idle) read timeout for /v1/chat/completions and /v1/completions
   # forwarding. NOT a wall-clock cap — this is the max silence between bytes
   # from the backend. Covers prompt-processing latency on reasoning/vision

@@ -81,6 +81,7 @@ FIELDS_THE_GATEWAY_READS = {
     "api_key_env": "the router's api_key reference (test_engine_admin_routes)",
     "headers": "router extra_headers and native passthrough (test_engine_dispatch_wiring, test_runtime_route_policy)",
     "reply_timeout_s": "router timeout (test_engine_dispatch_wiring)",
+    "concurrency_limit": "the turns of chats on the gateway's own hop (test_chats_at_once_route)",
     "transforms": "per-backend request adjustments on the chat path",
     "lifecycle_mode": "the command lifecycle driver",
     "lifecycle_start": "the command lifecycle driver",

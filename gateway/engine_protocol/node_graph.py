@@ -472,7 +472,12 @@ class GraphSession:
             raise failure(error) from error
         return reply_from(response, want_text=want_text)
 
+    async def _before_work(self) -> None:
+        if self.conn.before_work is not None:
+            await self.conn.before_work()
+
     async def submit(self, payload: Mapping[str, Any], *, headers: Any = UNSET, timeout: Any = UNSET) -> WireReply:
+        await self._before_work()
         return await self._send(self.client.post, "/prompt", want_text=True, **supplied(headers=headers, json=payload, timeout=timeout))
 
     async def history(self, prompt_id: str, *, headers: Any = UNSET, timeout: Any = UNSET) -> WireReply:
@@ -497,6 +502,7 @@ class GraphSession:
             raise failure(error) from error
 
     async def upload(self, files: Mapping[str, Any], *, headers: Any = UNSET) -> WireReply:
+        await self._before_work()
         return await self._send(self.client.post, UPLOAD_PATH, want_text=True, **supplied(headers=headers, files=files))
 
     async def cancel(self, prompt_id: str, *, headers: Any = UNSET, timeout: Any = UNSET) -> WireReply:

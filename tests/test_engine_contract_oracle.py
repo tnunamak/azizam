@@ -165,6 +165,7 @@ def test_public_catalog_surfaces_are_frozen(tmp_path: Path) -> None:
     old_engine = {key: engine[key] for key in ("service_id", "definition", "name", "enabled", "locked", "editable", "values", "key", "capabilities", "models")}
     assert old_engine["values"].pop("dispatch") == ""
     assert old_engine["values"].pop("protocol_description") == ""
+    assert old_engine["values"].pop("concurrency_limit") == 1  # chats at once, added 2026-12-25
     assert old_engine["key"].pop("entry_id").startswith("ent_")
     assert old_engine["key"].pop("availability") == "unavailable"
     # Re-captured 2026-10-26: ace-step-1.5-2b-base left the catalog; nothing else in this digest moved.

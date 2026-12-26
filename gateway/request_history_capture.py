@@ -505,7 +505,7 @@ class _Capture:
             "app_id": getattr(identity, "app_id", None), "origin_kind": getattr(identity, "auth_kind", "app_key"),
             "origin_id": _origin_id(identity), "created_at": self.started, "parts": parts,
             "omissions_by_part": omissions_by_part, "policy_version": int(retention.bundled().data["format_version"]),
-            "summary": summary,
+            "summary": summary, "job_id": slot.job_id if slot is not None else None,
         }
         held = slot.recording if slot is not None else None
         if held is not None:

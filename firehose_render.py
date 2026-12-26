@@ -425,7 +425,7 @@ def render_html(
         ("Repo state", _render_repo_state(payload.get("repo_state") or {})),
         ("Backend readiness", _render_backend_readiness(payload)),
         ("Recent errors (4xx/5xx)", _render_recent_errors(payload.get("recent_events") or []), True),
-        ("Quick test endpoints", _render_quick_test(payload.get("catalog_rows") or ()), True),
+        ("Quick test endpoints", _render_quick_test(payload.get("catalog_rows")), True),
         (f'{_GRAPH_WORDS["label"]} custom nodes', _render_graph_custom_nodes(payload.get(_GRAPH_WORDS["custom_nodes_key"]) or []), True),
     ])
 
@@ -2477,16 +2477,17 @@ def _render_recent_errors(events: list[dict]) -> str:
     return "".join(rows)
 
 
-def _render_quick_test(catalog_rows=()) -> str:
-    """Static copy-pasteable curl examples. Kept inside collapsed <details> by
+def _render_quick_test(catalog_rows=None) -> str:
+    """Copy-pasteable curl examples, each with a model this install has; one it has no model for is left out. Without
+    a catalog (it could not be read) the examples keep their sample names. Kept inside collapsed <details> by
     the caller so it doesn't dominate the main view."""
     from gateway.models_catalog import status_example_rows
     rows = status_example_rows()
     examples = []
     for row in rows:
-        eligible = [item for item in catalog_rows if item.get("intent") == row["intent"] and item.get("id")
+        eligible = [item for item in catalog_rows or () if item.get("intent") == row["intent"] and item.get("id")
                     and set(row["input_modalities"]) <= set(item.get("input_modalities") or ())]
-        if catalog_rows and row["input_modalities"] and not eligible:
+        if catalog_rows is not None and not eligible:
             continue
         model = eligible[0]["id"] if eligible else row["model"]
         examples.append((row["title"], row["template"].replace("$selected_model", str(model))))

@@ -641,6 +641,7 @@ Selected successful workflows are exercised separately.
 | `GET /me/api/jobs` | session-only | denied | `gateway.me_media.list_jobs`; Browser session; own jobs only | account |
 | `POST /me/api/jobs/dismiss` | session-only | denied | `gateway.me_media.dismiss_jobs`; Browser session; mutations require CSRF/action header; own jobs only | account |
 | `GET /me/api/jobs/{job_id}` | session-only | denied | `gateway.me_media.job_detail`; Browser session; own jobs only | account |
+| `POST /me/api/jobs/{job_id}/cancel` | session-only | denied | `gateway.me_media.cancel_own_job`; Browser session; mutations require CSRF/action header; own jobs only | account |
 | `GET /me/api/make/jobs` | session-only | denied | `gateway.me_make.list_jobs`; Browser session; mutations require CSRF/action header | account |
 | `POST /me/api/make/jobs` | session-only | denied | `gateway.me_make.submit`; Browser session; mutations require CSRF/action header | account |
 | `GET /me/api/make/jobs/{job_id}` | session-only | denied | `gateway.me_make.get_job`; Browser session; mutations require CSRF/action header | account |

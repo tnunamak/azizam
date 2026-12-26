@@ -24,6 +24,7 @@ import {
   type OutputKind,
 } from "./workflow-input-meta";
 import { MediaInput } from "@/components/media-input/media-input";
+import { hasRemovedPart, withoutRemovedParts } from "@/lib/request-history";
 import { isMediaInput, mediaKindOf } from "@/lib/workflow-media-input";
 
 type WorkflowItemProperty = {
@@ -180,6 +181,47 @@ export function workflowDefaults(
 }
 
 /**
+ * Puts a request that was sent before into a form's values: each input is read from the place where a run writes it. A
+ * form sends text only, so numbers and switches are read back by the input's type. Files and fixed values are not filled
+ * in. An input that was not sent, or that the history removed (keys, parts of links), is left empty: its start value
+ * would look like a choice the person made. Only a required input that was not sent keeps its start value.
+ */
+export function fillFromRequest(
+  values: JsonObject,
+  inputs: WorkflowInput[],
+  request: JsonObject,
+  mapping: WorkflowInputMapping = {},
+) {
+  for (const input of inputs) {
+    if (isFileInput(input, mapping) || input.ignored || input.accepted === false || input.enum?.length === 1) continue;
+    let raw: unknown;
+    let sent: unknown;
+    try {
+      raw = readWorkflowInputValue(request, inputs, input, mapping);
+      sent = sentValue(input, raw);
+    } catch {
+      sent = undefined; // A part of the request that cannot be read.
+    }
+    if (raw === undefined && input.required) continue;
+    // Clearing what is empty already would leave the empty holders of its place in the request.
+    if (sent === undefined && readWorkflowInputValue(values, inputs, input, mapping) === undefined) continue;
+    setWorkflowInputValue(values, inputs, input, sent, mapping);
+  }
+}
+
+function sentValue(input: WorkflowInput, value: unknown): unknown {
+  if (value === null || value === undefined) return undefined;
+  if (typeof value !== "string") return hasRemovedPart(value) ? undefined : value;
+  const type = normalizedType(input);
+  const text = withoutRemovedParts(value).trim();
+  if (!text) return undefined;
+  if (type === "number" || type === "integer") return Number.isFinite(Number(text)) ? Number(text) : undefined;
+  if (type === "boolean") return text === "true" ? true : text === "false" ? false : undefined;
+  if (type === "array" || type === "object") return JSON.parse(text);
+  return hasRemovedPart(value) ? text : value;
+}
+
+/**
  * What is missing or unusable before Run sends anything, by input name, in
  * words a member can act on. Unreadable JSON is reported by the form itself.
  */
@@ -304,7 +346,7 @@ export function WorkflowInputs({
   return (
     <div className="rounded-lg border">
       <div className="border-b p-3">
-        <h3 className="text-sm font-medium">Inputs</h3>
+        <h2 className="text-sm font-medium">Inputs</h2>
         {parseError && (
           <p className="text-destructive mt-2 flex items-center gap-2 text-xs">
             <AlertCircle aria-hidden="true" className="size-3.5" />

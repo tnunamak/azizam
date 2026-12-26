@@ -6,14 +6,16 @@ in its queue. So the runner writes down when it saw the engine begin (``MAKING_S
 really reported (``PROGRESS_READING_KEY``). The store's own ``progress`` column also moves on a hand-over and on a retry, so
 it is never shown as a reading.
 
-The usual time comes from the workflow's own ``typical_seconds``. A job that has no usual time, or has already taken longer
+The usual time comes from the workflow's own ``typical_seconds``; a workflow without one is measured by its own last runs
+(``usual_from_runs``). A job that has no usual time, or has already taken longer
 than it, gives no estimate: then a fixed, unhurried poll time is the honest answer.
 """
 
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
+import statistics
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 # Keys of a job's metadata. Internal: a caller reads the fields that ``public_facts`` makes from them.
@@ -28,6 +30,9 @@ TIME_FIELDS = ("phase", "making_started_at", "elapsed_seconds")
 POLL_S = 10                # no estimate, or the estimate is used up
 POLL_MIN_S = 5
 POLL_MAX_S = 120           # an estimate is a middle value: a faster run must not wait long for its reader
+
+RUNS_MIN = 3               # fewer runs say nothing about the usual time
+RUNS_SPREAD = 2            # the middle half of the runs must lie within this factor
 
 
 def _seconds(value: Any) -> float | None:
@@ -61,6 +66,15 @@ def public_facts(job: Mapping[str, Any], now_s: float) -> dict[str, Any]:
         if end is not None:
             facts["elapsed_seconds"] = max(0, int(end - since))
     return facts
+
+
+def usual_from_runs(seconds: Sequence[float]) -> int | None:
+    """The usual time of a workflow whose data names none: the median of its last runs, in whole seconds. None when there
+    are too few, or when they differ so much (a short and a long video) that one number would be wrong for most."""
+    if len(seconds) < RUNS_MIN:
+        return None
+    low, middle, high = statistics.quantiles([max(1.0, value) for value in seconds], n=4, method="inclusive")
+    return round(middle) if high <= RUNS_SPREAD * low else None
 
 
 def ask_again_after_s(typical_s: Any, started_at_s: Any, now_s: float) -> int:

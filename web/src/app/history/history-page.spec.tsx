@@ -8,6 +8,7 @@ import HistoryPage from "./page";
 
 const mocks = vi.hoisted(() => ({
   viewer: { authenticated: true, serviceAdmin: false },
+  params: new URLSearchParams(),
   modelName: (id: string) => id,
   requestHistory: vi.fn(),
   requestHistoryPage: vi.fn(),
@@ -23,6 +24,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/components/shell/session", () => ({
   useViewer: () => mocks.viewer,
 }));
+vi.mock("next/navigation", () => ({ useSearchParams: () => mocks.params }));
 vi.mock("@/lib/toast", () => ({ toast: mocks.toast }));
 vi.mock("@/lib/use-model-name", () => ({
   useModelName: () => mocks.modelName,
@@ -99,6 +101,7 @@ function renderPage(client = new QueryClient({
 beforeEach(() => {
   mocks.viewer = { authenticated: true, serviceAdmin: false };
   mocks.modelName = (id: string) => id;
+  mocks.params = new URLSearchParams();
   mocks.requestHistory.mockResolvedValue(choice(true));
   mocks.requestHistoryPage.mockResolvedValue({ requests: [], next_cursor: null });
   mocks.requestHistoryRecord.mockResolvedValue(recordBody());
@@ -118,6 +121,16 @@ afterEach(() => {
 });
 
 describe("History list", () => {
+  it("opens the request a job links to, and lets the person close it", async () => {
+    mocks.params = new URLSearchParams("request=kr_9");
+    mocks.requestHistoryPage.mockResolvedValue({ requests: [item("a", "chat-a")], next_cursor: null });
+    renderPage();
+    await waitFor(() => expect(mocks.requestHistoryRecord).toHaveBeenCalledWith("kr_9"));
+    expect(await screen.findByRole("dialog")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
   it("keeps the first occurrence of overlapping page records in page order", async () => {
     mocks.requestHistoryPage
       .mockResolvedValueOnce({

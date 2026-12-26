@@ -8,7 +8,7 @@
  * capability lists all read from here, so they cannot disagree.
  */
 
-import { availabilityReason } from "@/lib/status-copy";
+import { availabilityReason, NEEDS_ENGINE } from "@/lib/status-copy";
 
 export type CapabilityStateKey =
   | "ready"
@@ -113,6 +113,8 @@ export interface CapabilityView {
   failing: EngineSignal[];
   /** Off only for now: the owner keeps it out of use and will bring it back. */
   held?: boolean;
+  /** Off because no engine of this install can do it, whatever state the engines are in. */
+  needsEngine?: boolean;
 }
 
 const TERMINAL_FAILURE = new Set(["failed", "error", "timeout", "timed_out"]);
@@ -298,6 +300,8 @@ export function capabilityView(
     return make("off", "Turned off by the owner.");
   if (code === "unavailable_held")
     return make("off", input.message || "Out of use for now.", { held: true });
+  if (code === "engine_not_connected")
+    return make("off", `${NEEDS_ENGINE}.`, { needsEngine: true });
   if (code === "unavailable_unconfigured")
     return make("off", "Not set up yet.");
   if (code === "policy_denied")

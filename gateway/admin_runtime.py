@@ -38,7 +38,6 @@ from gateway.admin_api import (
     AdminKeyNameTaken,
     NotYourApp,
     ServiceLeftOut,
-    access_model_summary,
 )
 from gateway.admin_oidc import (
     SERVICE_ACCOUNT_SESSION_PREFIX,
@@ -53,6 +52,7 @@ from gateway.admin_oidc import (
 from gateway.access_plans import PERSON, CategoryLabels, PlanError, plan_from_document, plan_summary
 from gateway.category_enforcement import category_labels
 from gateway.policy import EffectiveAccess
+from gateway.registry_version import RegistryVersion
 from gateway.litellm_runtime import write_litellm_config_artifact  # a privileged write to a restricted file, never a response
 from gateway.provider_admin import (
     provider_admin_setting_from_store,
@@ -273,6 +273,8 @@ class AdminSQLiteStore:
 
     def __init__(self, path: Path = admin_store.DB_PATH) -> None:
         self.path = path
+        self._overrides_watch: RegistryVersion | None = None
+        self._overrides_kept: tuple[Any, dict[str, Any]] | None = None
         # Optional zero-argument callable invoked after every service-registry
         # mutation (add/update/remove/enable/toggle/bulk-replace).  Set this
         # from outside (e.g. proxy.py after ADMIN_STORE is created) to trigger
@@ -837,6 +839,21 @@ class AdminSQLiteStore:
         return config_fold.service_availability(self.path)
 
     def operator_overrides(self) -> dict[str, Any]:
+        """The owner's settings that every request looks at, several times. They are read again only after a commit to the
+        database, by this process or another one; the caller gets a copy."""
+        path = Path(self.path)
+        if self._overrides_watch is None or self._overrides_watch.path != path:
+            self._overrides_watch, self._overrides_kept = RegistryVersion(path), None
+        try:
+            now = (self._overrides_watch.version(), config_fold.home())  # taken before the read, so a commit during it counts
+        except (OSError, sqlite3.Error):
+            return self._read_operator_overrides()
+        kept = self._overrides_kept
+        if kept is None or kept[0] != now:
+            kept = self._overrides_kept = (now, self._read_operator_overrides())
+        return copy.deepcopy(kept[1])
+
+    def _read_operator_overrides(self) -> dict[str, Any]:
         media, media_revision = config_fold.media_job_admission(self.path)
         return {
             "service_availability": config_fold.service_availability(self.path),
@@ -2303,47 +2320,6 @@ class AdminSQLiteStore:
             "next_cursor": next_cursor,
             "automated_count": admin_store.count_service_account_audit(path=self.path),
         }
-
-    def dashboard_snapshot(self, actor: AdminContext) -> dict[str, Any]:
-        users = self.list_users()
-        apps = self.list_apps()
-        plans = self.list_access_plans()
-        credentials = self.list_credentials()
-        audit = self.recent_audit(limit=50)
-        return {
-            "actor": {
-                "subject": actor.subject,
-                "email": actor.email,
-                "roles": sorted(actor.roles),
-                "csrf_token": actor.csrf_token or "",
-            },
-            "counts": {
-                "users": len(users),
-                "apps": len(apps),
-                "access_plans": len(plans),
-                "credentials": len(credentials),
-                "active_credentials": sum(1 for c in credentials if not c.get("revoked_at")),
-            },
-            "access_model": access_model_summary(),
-            "users": users,
-            "apps": apps,
-            "access_plans": plans,
-            "credentials": credentials,
-            "audit": audit,
-            "discovery_links": [
-                {"label": "Account", "href": "/"},
-                {"label": "Gateway metadata", "href": "/.well-known/azizam"},
-                {
-                    "label": "Agent skill",
-                    "href": "/.well-known/skills/azizam-gateway/SKILL.md",
-                },
-                {"label": "Admin overview", "href": "/admin/api/overview"},
-                {"label": "Apps JSON", "href": "/admin/api/apps"},
-                {"label": "Access plans JSON", "href": "/admin/api/access-plans"},
-                {"label": "Audit JSON", "href": "/admin/api/audit"},
-            ],
-        }
-
 
 class AdminAuthenticator:
     """Authenticate admin API requests from signed sessions or admin keys."""

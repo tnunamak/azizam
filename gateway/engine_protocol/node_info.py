@@ -3,9 +3,9 @@
 The gateway derives the UI workflow it embeds in generated media from each
 node type's slot definitions (see ``gateway.engine_protocol.node_ui_graph``). A successful
 answer is cached for the life of the process. A failure is remembered only for
-``FAILURE_TTL`` seconds, so a ComfyUI that is down costs one short attempt per
-node type per minute, and a transient error does not disable the lookup until
-restart.
+``FAILURE_TTL`` seconds, so a transient error does not disable the lookup until
+restart. An engine that does not answer at all costs one attempt per minute, not
+one for each node type of a graph.
 """
 
 from __future__ import annotations
@@ -30,6 +30,7 @@ DISK_CACHE_DIR: Optional[Path] = None
 
 _CACHE: dict[tuple[str, str], dict[str, Any]] = {}
 _FAILED_AT: dict[tuple[str, str], float] = {}
+_UNANSWERED_AT: dict[str, float] = {}  # by host: the engine itself did not answer
 
 
 def _disk_path(class_type: str) -> Optional[Path]:
@@ -61,12 +62,15 @@ def lookup(host: str, class_type: str) -> Optional[dict[str, Any]]:
     key = (host, class_type)
     if key in _CACHE:
         return _CACHE[key]
-    failed_at = _FAILED_AT.get(key)
-    if failed_at is not None and time.monotonic() - failed_at < FAILURE_TTL:
-        return _disk_read(class_type)
+    for failed_at in (_FAILED_AT.get(key), _UNANSWERED_AT.get(host)):
+        if failed_at is not None and time.monotonic() - failed_at < FAILURE_TTL:
+            return _disk_read(class_type)
     info: Optional[dict[str, Any]] = None
     try:
         info = _fetch(host, class_type, only_200=True)
+        _UNANSWERED_AT.pop(host, None)
+    except httpx.TransportError:
+        _UNANSWERED_AT[host] = time.monotonic()
     except Exception:  # noqa: BLE001 - best effort, never fail a render
         info = None
     if info is None:

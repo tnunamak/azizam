@@ -162,6 +162,20 @@ describe("inProgressMedia", () => {
     expect(inProgressMedia([{ request_id: "other", status: "ok" }, { ...accepted, job_id: null }])).toHaveLength(1);
   });
 
+  test("a running job without a media receipt is in progress once, and an ended one is not", () => {
+    const song = { job_id: "job-2", intent: "music.generate", created_at: 7 };
+    const model = { job_id: "job-3", intent: "mesh.generate", created_at: 8 };
+    const accepted = { request_id: "asked", job_id: "job-1", status: "accepted", intent: "image.generate", _stored_at: 5 };
+    const ended = { request_id: "ran", job_id: "job-2", status: "ok", intent: "audio.generate" };
+    const asked = { job_id: "job-1", intent: "image.generate", created_at: 5 };
+    expect(inProgressMedia([accepted], [asked, model])).toEqual([
+      { id: "asked", kind: "image", startedAt: 5, jobId: "job-1" },
+      { id: "job-3", kind: null, startedAt: 8, jobId: "job-3" },
+    ]);
+    expect(inProgressMedia([], [song])).toHaveLength(1);
+    expect(inProgressMedia([ended], [song])).toEqual([]);
+  });
+
   test("keeps only running media requests and reads their kind and start", () => {
     expect(
       inProgressMedia([

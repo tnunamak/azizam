@@ -23,6 +23,7 @@ current_loaded_fast_model_description: "Use the currently loaded local LLM with 
 transition_unsupported: "This engine can't do this kind of request yet. Retrying won't help."
 engine_transitioning: This engine is starting or stopping. Try again later.
 engine_transitioning_retry: "This engine is starting or stopping. Try again in {n} seconds."
+models_need_engine: These models need an engine that is not connected yet. The owner can connect one under Engines, Add engine.
 chat_engine_off: Chat has been off since at least {since}. We don't know when it will be back.
 paused_until: '{kinds} {be} paused until about {end}: {reason}'
 paused_no_end: '{kinds} {have} been paused since {since}: {reason} No end time is set.'
@@ -415,6 +416,28 @@ tables:
     make_unavailable:
       layer: gateway
       message: Making pictures isn't set up on this gateway. Ask the owner to set it up.
+    # A job that failed and whose own text is not for people: its category still says why (ERROR_CATEGORIES in media_jobs).
+    job_capacity:
+      layer: gateway
+      message: The gateway was too busy to make this. Try again later.
+    job_timeout:
+      layer: engine
+      message: This took too long, so it was stopped. Try again, or ask for something smaller.
+    job_invalid_input:
+      layer: request
+      message: The gateway couldn't use something in this request. Change it and try again.
+    job_safety:
+      layer: model
+      message: The model refused to make this. Change your words and try again.
+    job_authorization:
+      layer: account
+      message: Your account can't make this. Ask the owner for access.
+    job_upstream:
+      layer: engine
+      message: The engine stopped before this was finished. Try again.
+    job_internal:
+      layer: gateway
+      message: This stopped unexpectedly. Try again.
     make_busy:
       layer: gateway
       message: The gateway is busy making other things. Try again in a minute.

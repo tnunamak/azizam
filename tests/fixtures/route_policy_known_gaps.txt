@@ -42,6 +42,7 @@ GET /gateway/v1/media/jobs/{job_id}/results/{name:path} 404         # not exerci
 POST /gateway/v1/media/jobs/{job_id}/events 400                # not exercised: {"error": {"code": "invalid_media_job_event", "message": "event payloa
 POST /gateway/v1/media/jobs/{job_id}/cancel 404                # not exercised: was: HTTP status in DENIED
 GET /me/api/make/jobs/{job_id} 404                             # not exercised: was: HTTP status in DENIED
+POST /me/api/jobs/{job_id}/cancel 404                           # not exercised: the inventory names no job of the caller
 POST /me/api/make/jobs/{job_id}/cancel 404                     # not exercised: was: HTTP status in DENIED
 GET /me/api/jobs/{job_id} 404                                  # not exercised: was: HTTP status in DENIED
 GET /me/api/media/{asset_id} 404                               # not exercised: was: HTTP status in DENIED
@@ -105,6 +106,7 @@ GET /gateway/v1/media/jobs/{job_id}/results/{name:path} 404         # not exerci
 POST /gateway/v1/media/jobs/{job_id}/events 400                # not exercised: {"error": {"code": "invalid_media_job_event", "message": "event payloa
 POST /gateway/v1/media/jobs/{job_id}/cancel 404                # not exercised: was: HTTP status in DENIED
 GET /me/api/make/jobs/{job_id} 404                             # not exercised: was: HTTP status in DENIED
+POST /me/api/jobs/{job_id}/cancel 404                           # not exercised: the inventory names no job of the caller
 POST /me/api/make/jobs/{job_id}/cancel 404                     # not exercised: was: HTTP status in DENIED
 GET /me/api/jobs/{job_id} 404                                  # not exercised: was: HTTP status in DENIED
 GET /me/api/media/{asset_id} 404                               # not exercised: was: HTTP status in DENIED

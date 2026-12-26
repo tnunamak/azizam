@@ -925,6 +925,55 @@
    ]
   ],
   [
+   "job_capacity",
+   [
+    "gateway",
+    "The gateway was too busy to make this. Try again later."
+   ]
+  ],
+  [
+   "job_timeout",
+   [
+    "engine",
+    "This took too long, so it was stopped. Try again, or ask for something smaller."
+   ]
+  ],
+  [
+   "job_invalid_input",
+   [
+    "request",
+    "The gateway couldn't use something in this request. Change it and try again."
+   ]
+  ],
+  [
+   "job_safety",
+   [
+    "model",
+    "The model refused to make this. Change your words and try again."
+   ]
+  ],
+  [
+   "job_authorization",
+   [
+    "account",
+    "Your account can't make this. Ask the owner for access."
+   ]
+  ],
+  [
+   "job_upstream",
+   [
+    "engine",
+    "The engine stopped before this was finished. Try again."
+   ]
+  ],
+  [
+   "job_internal",
+   [
+    "gateway",
+    "This stopped unexpectedly. Try again."
+   ]
+  ],
+  [
    "make_busy",
    [
     "gateway",
@@ -3142,6 +3191,230 @@
    [
     "gateway",
     "Making pictures isn't set up on this gateway. Ask the owner to set it up."
+   ]
+  ],
+  [
+   "job_capacity",
+   "api",
+   [
+    "gateway",
+    "The gateway was too busy to make this. Try again later."
+   ]
+  ],
+  [
+   "job_capacity",
+   "api",
+   [
+    "gateway",
+    "The gateway was too busy to make this. Try again later."
+   ]
+  ],
+  [
+   "job_capacity",
+   "ui",
+   [
+    "gateway",
+    "The gateway was too busy to make this. Try again later."
+   ]
+  ],
+  [
+   "job_capacity",
+   "ui",
+   [
+    "gateway",
+    "The gateway was too busy to make this. Try again later."
+   ]
+  ],
+  [
+   "job_timeout",
+   "api",
+   [
+    "engine",
+    "This took too long, so it was stopped. Try again, or ask for something smaller."
+   ]
+  ],
+  [
+   "job_timeout",
+   "api",
+   [
+    "engine",
+    "This took too long, so it was stopped. Try again, or ask for something smaller."
+   ]
+  ],
+  [
+   "job_timeout",
+   "ui",
+   [
+    "engine",
+    "This took too long, so it was stopped. Try again, or ask for something smaller."
+   ]
+  ],
+  [
+   "job_timeout",
+   "ui",
+   [
+    "engine",
+    "This took too long, so it was stopped. Try again, or ask for something smaller."
+   ]
+  ],
+  [
+   "job_invalid_input",
+   "api",
+   [
+    "request",
+    "The gateway couldn't use something in this request. Change it and try again."
+   ]
+  ],
+  [
+   "job_invalid_input",
+   "api",
+   [
+    "request",
+    "The gateway couldn't use something in this request. Change it and try again."
+   ]
+  ],
+  [
+   "job_invalid_input",
+   "ui",
+   [
+    "request",
+    "The gateway couldn't use something in this request. Change it and try again."
+   ]
+  ],
+  [
+   "job_invalid_input",
+   "ui",
+   [
+    "request",
+    "The gateway couldn't use something in this request. Change it and try again."
+   ]
+  ],
+  [
+   "job_safety",
+   "api",
+   [
+    "model",
+    "The model refused to make this. Change your words and try again."
+   ]
+  ],
+  [
+   "job_safety",
+   "api",
+   [
+    "model",
+    "The model refused to make this. Change your words and try again."
+   ]
+  ],
+  [
+   "job_safety",
+   "ui",
+   [
+    "model",
+    "The model refused to make this. Change your words and try again."
+   ]
+  ],
+  [
+   "job_safety",
+   "ui",
+   [
+    "model",
+    "The model refused to make this. Change your words and try again."
+   ]
+  ],
+  [
+   "job_authorization",
+   "api",
+   [
+    "account",
+    "Your account can't make this. Ask the owner for access."
+   ]
+  ],
+  [
+   "job_authorization",
+   "api",
+   [
+    "account",
+    "Your account can't make this. Ask the owner for access."
+   ]
+  ],
+  [
+   "job_authorization",
+   "ui",
+   [
+    "account",
+    "Your account can't make this. Ask the owner for access."
+   ]
+  ],
+  [
+   "job_authorization",
+   "ui",
+   [
+    "account",
+    "Your account can't make this. Ask the owner for access."
+   ]
+  ],
+  [
+   "job_upstream",
+   "api",
+   [
+    "engine",
+    "The engine stopped before this was finished. Try again."
+   ]
+  ],
+  [
+   "job_upstream",
+   "api",
+   [
+    "engine",
+    "The engine stopped before this was finished. Try again."
+   ]
+  ],
+  [
+   "job_upstream",
+   "ui",
+   [
+    "engine",
+    "The engine stopped before this was finished. Try again."
+   ]
+  ],
+  [
+   "job_upstream",
+   "ui",
+   [
+    "engine",
+    "The engine stopped before this was finished. Try again."
+   ]
+  ],
+  [
+   "job_internal",
+   "api",
+   [
+    "gateway",
+    "This stopped unexpectedly. Try again."
+   ]
+  ],
+  [
+   "job_internal",
+   "api",
+   [
+    "gateway",
+    "This stopped unexpectedly. Try again."
+   ]
+  ],
+  [
+   "job_internal",
+   "ui",
+   [
+    "gateway",
+    "This stopped unexpectedly. Try again."
+   ]
+  ],
+  [
+   "job_internal",
+   "ui",
+   [
+    "gateway",
+    "This stopped unexpectedly. Try again."
    ]
   ],
   [

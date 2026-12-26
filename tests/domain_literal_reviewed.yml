@@ -87,9 +87,9 @@ sites:
     reason: Names the audio payload field of the OpenAI Audio speech.audio.delta streaming event.
   - file: gateway/video_media_jobs.py
     literal: video
-    count: 2
+    count: 1
     category: wire_enum
-    reason: Names the video discriminators in the gateway-published video response contract, both the OpenAI Video object's object field and the gateway assets[].kind extension; neither occurrence selects a workflow, model, engine or intent.
+    reason: Names the assets[].kind value in the video response the gateway publishes; it selects no workflow, model, engine or intent.
   - file: gateway/custom_voices.py
     literal: audio.voice_consent
     count: 1
@@ -100,16 +100,6 @@ sites:
     count: 1
     category: wire_enum
     reason: Names the audio.voice discriminator of the OpenAI Audio Voice object's object field.
-  - file: gateway/video_media_jobs.py
-    literal: video.generation
-    count: 1
-    category: wire_enum
-    reason: Names the azizam_object discriminator the gateway publishes on its /v1/videos job responses; changing it is an API change, not configuration.
-  - file: gateway/video_media_job_http.py
-    literal: video.content
-    count: 1
-    category: wire_enum
-    reason: Names the object discriminator the gateway publishes on its signed video content-URL response; changing it is an API change, not configuration.
   - file: gateway/manifests.py
     literal: audio
     count: 1

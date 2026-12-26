@@ -622,8 +622,7 @@ tested with an enabled remote record present. They preserve its authority inputs
 so no system actor with extra permissions is needed. Layered and pre-layering
 startup paths both succeed; the second boot leaves the registry generation alone.
 
-The two callers of _is_local_swap_backend are _build_role_catalog_entries (which
-has no callers) and _first_servable_loaded_llm_target. The latter's only
+The one caller of _is_local_swap_backend is _first_servable_loaded_llm_target. Its only
 local_swap_only caller is decide_image_background_removal; current-model paths
 also call it without that flag. Classification treats a refused remote driver
 as non-local; legacy HTTP boundaries return sanitized typed refusals. The speech

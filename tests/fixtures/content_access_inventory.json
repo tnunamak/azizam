@@ -1852,6 +1852,13 @@
       "note": "Job status is limited to the signed-in user's own Apps for every role."
     },
     {
+      "handler": "gateway.me_media.create_me_media_router.<locals>.cancel_own_job",
+      "method": "POST",
+      "path": "/me/api/jobs/{job_id}/cancel",
+      "access": "content:job:read",
+      "note": "Only the signed-in user's own jobs, by the maker stamped on the job; it cancels the one job and answers with its status."
+    },
+    {
       "handler": "gateway.me_media.create_me_media_router.<locals>.dismiss_jobs",
       "method": "POST",
       "path": "/me/api/jobs/dismiss",

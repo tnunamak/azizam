@@ -113,6 +113,9 @@ class ProcessDriver:
         self._commands_allowed = commands_allowed or _operator_allows_commands
         self._observations = observations or ObservationReader()
         self._locks: dict[str, asyncio.Lock] = {}
+        # The start each engine is in, with the record it was asked for: who comes while it runs waits for the same answer.
+        self._attempts: dict[str, tuple[Mapping[str, Any], asyncio.Task[bool]]] = {}
+        self._starting: set[asyncio.Task[bool]] = set()  # keeps a start alive after ``_forget_start``
         self._children: dict[str, subprocess.Popen] = {}
         self._services: dict[str, Mapping[str, Any]] = {}
         self._starts: dict[str, deque[float]] = {}
@@ -122,6 +125,21 @@ class ProcessDriver:
         self._unhealthy: set[str] = set()
 
     async def ensure_ready(self, svc: Mapping[str, Any], timeout_s: float) -> bool:
+        """Make the engine answer. Callers that come while one start runs share that start and its one answer, so none
+        waits for more than one. A caller that is cancelled leaves; the start goes on for the others."""
+        try:
+            ident = _identifier(svc)
+        except ValueError:
+            return False
+        asked, task = self._attempts.get(ident, (None, None))
+        if task is None or task.done() or task.get_loop() is not asyncio.get_running_loop() or asked != svc:
+            task = asyncio.create_task(self._make_ready(svc, timeout_s))
+            self._attempts[ident] = (svc, task)
+            self._starting.add(task)
+            task.add_done_callback(self._starting.discard)
+        return await asyncio.shield(task)
+
+    async def _make_ready(self, svc: Mapping[str, Any], timeout_s: float) -> bool:
         if os.name != "posix" or not Path("/proc").exists():
             return False
         # Off blocks new starts. An engine already running keeps serving.
@@ -194,11 +212,20 @@ class ProcessDriver:
             self._schedule_idle(ident, svc)
             return True
 
+    def _forget_start(self, svc: Mapping[str, Any]) -> None:
+        """A start asked for after a stop is a new one: it must not take the answer of the start that the stop ended."""
+        try:
+            self._attempts.pop(_identifier(svc), None)
+        except ValueError:
+            pass
+
     def stop(self, svc: Mapping[str, Any]) -> None:
+        self._forget_start(svc)
         self._stop(svc, reset_budget=True)
 
     async def stop_async(self, svc: Mapping[str, Any]) -> None:
         """``stop`` for a caller on the event loop: the wait for the process group runs off the loop."""
+        self._forget_start(svc)
         await self._stop_async(svc, reset_budget=True)
 
     def _stop(self, svc: Mapping[str, Any], *, reset_budget: bool) -> None:

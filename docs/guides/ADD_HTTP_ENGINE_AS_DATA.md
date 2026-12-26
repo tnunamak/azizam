@@ -332,7 +332,7 @@ Only the owner can add an engine this way. Members and app keys cannot.
 Stable Diffusion's web API, speech and transcription engines offer this choice.
 A speech engine on another computer must return the whole answer in one response.
 A transcription or picture engine must also return one complete response.
-Node graph engines such as ComfyUI stay on this computer. The dialog tells you this.
+Node graph engines such as ComfyUI stay on the computer that runs Azizam. Azizam starts one from its folder, or uses one that already runs at an address there.
 Use the existing provider route for paid-provider records.
 
 ### Technical note
@@ -416,10 +416,11 @@ Callers then choose the adapter only by choosing the model name.
   the trusted value on the adapter model. You need no `drop-params` rule for
   this. A `drop-params` rule for `lora` in `config.transforms` does no harm, but
   it adds nothing.
-- **One engine, one request at a time.** Plain and adapter requests are two
-  models of one record, so they share the record's turn at the engine. The engine
-  applies one adapter scale to all its slots, so they must not overlap. The turn
-  is kept per engine address (scheme, host and port), so two records that point
+- **A plain and an adapter request never overlap.** They are two models of one
+  record, so they share the record's turn at the engine. The engine applies one
+  adapter scale to all its slots, so requests with different adapter values wait
+  for each other, also when [several chats at once](#let-an-engine-answer-several-chats-at-once)
+  are allowed. The turn is kept per engine address (scheme, host and port), so two records that point
   at one address also take turns. Records at different addresses do not wait for
   each other. The turn is taken in the gateway's own hop between LiteLLM and the
   engine, and a record gets that hop only when it sets `"gateway_lifecycle": true`.
@@ -437,3 +438,30 @@ the same host and port as the plain record. Give it `capabilities` that include
 gateway only health-checks). Set its `config.transforms` to one `default-params`
 rule with the adapter value. Only the plain record owns the engine's start, stop
 and unload.
+
+## Let an engine answer several chats at once
+
+The gateway sends one chat at a time to a local engine, and the next one waits
+for the whole answer. If you started the engine with room for more, set
+`config.concurrency_limit` on its service record, for example `2`. In the
+website it is **Chats at once**, under **More options** on the engine's page.
+
+- A whole number from 1 to 64. Without it, or with 1, chats go one at a time.
+  Embedding requests take turns with chats and count as one.
+- It works only for a record with `"gateway_lifecycle": true`. Chats for other
+  engines go straight to the engine, and the gateway does not count them.
+- First come, first served. The next chat in line starts when a place is free.
+- A saved change counts from the next chat on, without a restart. A lower number
+  ends no running chat.
+- When two records point at one address, they share the turns, and the smallest
+  number among the chats that would run together counts. Set it on both records.
+- Requests with different adapters never run together, whatever the number.
+- With `llm.swap_drain` on, a model change waits for all running chats. With it
+  off, a model change ends them, as it ends a single chat.
+
+Do not set it higher than the number of places the engine was started with. An
+engine often divides its context window among its places, and each chat is
+slower while others run, so measure before you raise it.
+
+A paid provider uses the same field with a default of 2; see
+[Remote providers](../REMOTE_PROVIDERS.md).

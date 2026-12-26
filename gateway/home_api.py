@@ -23,7 +23,8 @@ from gateway import admin_store, asset_types, providers, sqlite_startup, workflo
 from gateway.admin_api import AdminAuthError
 from gateway.admin_runtime import access_for_person, identity_from_access_row, person_for_app_credential
 from gateway.alias_policy import service_model_records
-from gateway.availability import availability_evidence_snapshot, project_service, project_capabilities
+from gateway.availability import (NOT_CONNECTED, AvailabilityProjection, availability_evidence_snapshot, project_capabilities,
+                                  project_capability, project_service)
 from gateway.capabilities import Capability, _derive_input_modalities, summarize_capability, capability_with_policy_view
 from gateway.capability_ids import POLICY_PROTOCOLS as _PROTOCOLS
 from gateway.model_presentation import (product_capability, capability_presentation,
@@ -72,15 +73,14 @@ def _new_app_identity(path: Path, *, person_id: str) -> RuntimeIdentity:
                            person_id=person_id, accountable_person_id=person_id)
 
 
-def _availability(capability: Capability, evidence: Mapping[str, Mapping[str, Any]], registry: Mapping[str, Any] | None = None) -> tuple[str, str]:
-    projection = project_service(capability.backend, service_records=registry, evidence=evidence, fallback_capability=capability)
+def _availability_code(projection: AvailabilityProjection) -> str:
     evidence_kind = (projection.evidence or {}).get("kind")
-    code = {
+    return {
         ("unavailable", "disabled"): "unavailable_disabled",
         ("unavailable", "unconfigured"): "unavailable_unconfigured",
         ("unavailable", "maintenance"): "unavailable_held",
+        ("unavailable", NOT_CONNECTED): NOT_CONNECTED,
     }.get((projection.status, evidence_kind), projection.status)
-    return projection.status, code
 
 
 def _has_success(receipts_path: Path) -> bool:
@@ -248,6 +248,8 @@ def _declared_local_fast(cap: Capability, registry: Mapping[str, Any]) -> bool:
 
 def _capability_rows(capabilities, evidence, registry=None, alias_views=None, workflow_records=()) -> list[dict[str, Any]]:
     rows = []
+    workflow_records = tuple(workflow_records)
+    records = {record.id: record for record in workflow_records}
     visible = project_capabilities(capabilities, service_records=registry, evidence=evidence,
                                    workflow_records=workflow_records)
     for cap in visible:
@@ -262,9 +264,9 @@ def _capability_rows(capabilities, evidence, registry=None, alias_views=None, wo
             reason = str(composed.get("reason_code") or state)
             product_availability = dict(composed)
         else:
-            state, reason = _availability(cap, evidence, registry)
-            product_availability = project_service(cap.backend, service_records=registry, evidence=evidence,
-                                                   fallback_capability=cap).to_public_dict()
+            projection = project_capability(cap, service_records=registry or {}, evidence=evidence, records=records)
+            state, reason = projection.status, _availability_code(projection)
+            product_availability = projection.to_public_dict()
         metadata = next((alias for view in (alias_views or {}).values() for alias in view.get("stable", [])
                          if alias.get("alias") == cap.model and "alias" in cap.tags), None)
         summary = summarize_capability(cap, "client")
@@ -392,12 +394,14 @@ def create_home_router(*, store, receipts_path: Callable[[], Path], require_sess
                        spend_ledger_path: Callable[[], Path | None] = lambda: None,
                        availability_services: Callable[[Mapping[str, Any]], Mapping[str, Any]] = lambda registry: registry,
                        workflow_records: Callable[[], Any] = lambda: (),
+                       usual_seconds: Callable[[str], float | None] = lambda workflow: None,
                        recent_chats: Callable[[str], list[dict[str, Any]]] = lambda person_id: []) -> APIRouter:
     """Register session discovery, connection checks and owner setup evidence.
 
     ``availability_services`` adds engines that only composed workflows use
     (such as the face sidecar) to the registry view availability reads;
     ``workflow_records`` lets those workflows project from their engines.
+    ``usual_seconds`` says how long a workflow whose data names no time usually takes, from its own last runs.
     ``recent_chats`` returns the person's kept chats with titles read at read time.
 
     ``spend_ledger_path`` returns the provider spend ledger that cap
@@ -456,6 +460,9 @@ def create_home_router(*, store, receipts_path: Callable[[], Path], require_sess
             new_identity = _new_app_identity(store.path, person_id=session.subject)
             new_caps = _resolved_capabilities(new_identity, capabilities, registry)
             rows = _capability_rows(new_caps, availability_evidence, rows_registry, alias_views, records)
+            for row in rows:
+                if row["typical_seconds"] is None and row.get("workflow"):
+                    row["typical_seconds"] = usual_seconds(row["workflow"])
             places = {record.id: workflow_policy.rank_of(record.facts) for record in records}
             rows = group_product_capabilities(rows, selection_rank=lambda name: places.get(name, workflow_policy.UNRANKED))
             summary = product_status_summary(rows)

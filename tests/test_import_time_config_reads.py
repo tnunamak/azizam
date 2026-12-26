@@ -234,7 +234,6 @@ _STARTUP_STRINGS = ("proxy_config.yml", "AZIZAM_CONFIG_PATH")
 # Modules that read the startup file or receive its contents today, and why. The final design keeps only
 # gateway/bootstrap_config.py. A module may leave this list; a new one needs a reviewer's decision.
 STARTUP_FILE_READERS = {
-    "bench/run.py": "names AZIZAM_CONFIG_PATH for its benchmark gateway",
     "gateway/admin_catalog.py": "takes proxy_config to find the catalog directory",
     "gateway/bootstrap_config.py": "the loader: the one module that should read the file",
     "gateway/provider_sidecar.py": "resolve_admin_db_path reads the file for the admin db path",
