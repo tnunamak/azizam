@@ -59,7 +59,7 @@
   "audio-separate": {
     "observe": {"feature": "observe", "steps": [{"method": "GET", "path": "/v1/models", "stream": false}]}
   },
-  "long-video": {
+  "video-compose": {
     "observe": {"feature": "observe", "steps": [{"method": "GET", "path": "/v1/models", "stream": false}]}
   }
 }

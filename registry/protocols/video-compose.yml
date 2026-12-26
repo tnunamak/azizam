@@ -1,7 +1,7 @@
 # One picture in, one long video out. The engine orders many short clips, checks them and joins them, so a job can run for
 # hours; the gateway only polls it. The recipe is the offering row, not part of this file.
 protocol_version: 1
-id: long-video
+id: video-compose
 title: Long video (one picture in, one joined video out)
 executor: http-v1
 

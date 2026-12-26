@@ -36,9 +36,10 @@ def _first_differences(expected: list, actual: list, limit: int = 3) -> list:
 # 2026-12-11: ACE Music V1 Flash is the music default and ACE 1.5 XL Turbo is retired (its manifest stays, closed by
 # policy). Ideogram 4.6 joins the catalog. The goldens stay the pre-C10 capture, so the intended moves are written here:
 # every string that names the retired music target reads the Flash id, and the two new ids join the model list.
+# 2026-12-25: so do the two video workflows that follow a given sound.
 RETIRED_MUSIC_TARGET = "ace-step-1.5-xl-turbo"
 FLASH_MUSIC_TARGET = "ace-music-v1-flash"
-NEW_MODEL_IDS = ("ace-music-v1-flash", "ideogram-4.6")
+NEW_MODEL_IDS = ("ace-music-v1-flash", "ideogram-4.6", "video-ltx-2.5-keyframes-sound", "video-minimax-h3-keyframes-sound")
 
 
 def _retargeted(value: Any) -> Any:

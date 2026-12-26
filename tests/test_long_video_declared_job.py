@@ -1,6 +1,6 @@
 """One picture in, one long video out, through the generic declared media job: ``video.compose``.
 
-The operation comes from the shipped description ``registry/protocols/long-video.yml``; the engine is a synthetic one. No
+The operation comes from the shipped description ``registry/protocols/video-compose.yml``; the engine is a synthetic one. No
 product code names the operation, the service or a recipe. The shipped recipes are held against the shipped workflows here,
 because a recipe that orders something a workflow refuses would fail an hour's work at its first clip.
 """
@@ -26,7 +26,7 @@ from tests.test_owner_engine_chain_smell import EmptyModelCatalog, SmellEngine, 
 from tests.test_signin_who_can_enter import gateway  # noqa: F401
 
 ROOT = Path(__file__).resolve().parent.parent
-SHIPPED = ROOT / "registry" / "protocols" / "long-video.yml"
+SHIPPED = ROOT / "registry" / "protocols" / "video-compose.yml"
 ENGINE_ADDRESS = "127.0.0.1:18345"
 
 
@@ -74,7 +74,7 @@ def rig(owner, gateway, fake_upstreams):  # noqa: F811 - fixtures
     fake_upstreams.router.add(ENGINE_ADDRESS, engine)
     fake_upstreams.router.add("127.0.0.1:4011", EmptyModelCatalog())
     created = _add_engine(client, capabilities=["video.compose"], models=[{"id": "still-minute", "public_name": "still-minute"}],
-                          values={"address": f"http://{ENGINE_ADDRESS}", "dispatch": "protocol", "protocol_description": "long-video"})
+                          values={"address": f"http://{ENGINE_ADDRESS}", "dispatch": "protocol", "protocol_description": "video-compose"})
     assert created.status_code == 201, created.text
     enabled = client.patch("/admin/api/operator/services/smell-box", headers=_write_headers(client), json={"enabled": True})
     assert enabled.status_code == 200, enabled.text

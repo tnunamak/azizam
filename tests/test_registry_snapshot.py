@@ -388,9 +388,9 @@ def test_a_frontend_row_keeps_selects_as_written_and_refuses_a_bad_selector():
 
 def test_the_release_files_build_one_snapshot_whose_digest_is_stable():
     release = rs.bundled_release()
-    # The release ships 20 reviewed workflows. 2026-12-11: ACE Music V1 Flash and Ideogram 4.6 join the 18; the retired
-    # ACE 1.5 manifest stays in the release, disabled by policy.
-    assert len(release.workflows) == 20 and release.frontends
+    # The release ships 22 reviewed workflows. 2026-12-11: ACE Music V1 Flash and Ideogram 4.6 join the 18; the retired
+    # ACE 1.5 manifest stays in the release, disabled by policy. 2026-12-25: two video workflows that follow a given sound.
+    assert len(release.workflows) == 22 and release.frontends
     first = rs.build({}, release, generation=1)
     assert rs.build({}, release, generation=1).digest == first.digest
     assert all(not e.needs_configuration and e.published for e in first.workflows.values())
@@ -409,8 +409,8 @@ def test_load_current_reads_the_stored_document_and_uses_its_generation_as_the_r
     path = tmp_path / "admin.db"
     admin_store.init_db(path)
     first = rs.load_current(path)
-    # An empty store serves the 20 bundled workflows. 2026-12-11: ACE Music V1 Flash and Ideogram 4.6 join the 18.
-    assert first.revision == 0 and len(first.workflows) == 20
+    # An empty store serves the 22 bundled workflows.
+    assert first.revision == 0 and len(first.workflows) == 22
     written = admin_store.get_service_registry_with_generation(path=path)
     from gateway import service_registry
     value = service_registry.load_service_registry(path=path) if written else service_registry.effective_registry({})[0]

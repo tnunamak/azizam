@@ -1830,7 +1830,7 @@
       }
     },
     {
-      "definition": "long-video",
+      "definition": "video-compose",
       "timeouts": {
         "probe_s": 5,
         "real_test_s": 120
@@ -1940,11 +1940,11 @@
         }
       ],
       "record": {
-        "protocol": "long-video",
+        "protocol": "video-compose",
         "native_passthrough": false,
         "base_path": "",
         "dispatch": {
-          "protocol": "long-video",
+          "protocol": "video-compose",
           "offering": {
             "task": "video.compose",
             "selection": {

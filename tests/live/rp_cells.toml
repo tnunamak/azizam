@@ -107,7 +107,7 @@ reason = "the song separation server ships in this repository (engines/audio_sep
 expires_on = 2027-01-08
 
 [[cell]]
-protocol = "long-video"
+protocol = "video-compose"
 set = "observe"
 status = "pending"
 owner = "azizam maintainers"

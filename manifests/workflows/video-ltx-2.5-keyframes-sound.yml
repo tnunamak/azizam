@@ -85,7 +85,7 @@ inputs:
     maximum: 1
     default: 1
   sound:
-    label: a voice or a song
+    label: a voice or song
     help: The sound the video moves to. It should be as long as the video.
     type: asset
     accepts:

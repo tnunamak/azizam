@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Make one long video from one picture: many short clips, each kept, checked and made again when it is bad, then joined.
 
-The wire is the one ``registry/protocols/long-video.yml`` describes:
+The wire is the one ``registry/protocols/video-compose.yml`` describes:
 
     GET    /v1/models                       the recipes this install offers
     POST   /v1/videos                       multipart ``image``, optional ``sound``, ``model`` (a recipe id), ``prompt``,
