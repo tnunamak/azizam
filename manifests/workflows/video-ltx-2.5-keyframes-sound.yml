@@ -13,7 +13,7 @@ annotations:
   azizam.dev/backfill:
     capability: intent-prefix rule, schema 1 to 2
 display_name: LTX 2.5 Distilled Keyframes with a Given Sound
-purpose: Move to a voice or a song, between two pictures
+purpose: Animate a picture to a given sound
 prompt_hint: Describe the clip you want
 description: Make a video that starts on one picture and ends on another, and moves to a voice or a song you give. The sound stays exactly as it is.
 typical_seconds: 40

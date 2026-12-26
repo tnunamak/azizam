@@ -146,7 +146,7 @@ def test_loaded_maps_equal_literal_base_tables_including_order(tmp_path):
     assert dict(module.INTENT_CAPABILITIES) == EXPECTED_INTENTS
     assert list(module.INTENT_CAPABILITIES.items()) == list(EXPECTED_INTENTS.items())
     assert len(module.PROTOCOL_CAPABILITIES) == 35
-    assert len(module.INTENT_CAPABILITIES) == 60
+    assert len(module.INTENT_CAPABILITIES) == 61
     for word, capability in EXPECTED_INTENTS.items():
         assert module.capability_of_word(word) == capability
 

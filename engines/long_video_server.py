@@ -52,6 +52,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import wave
 from collections import deque
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -327,7 +328,7 @@ class Maker:
                     str(self.folder / "start.png"))
         lengths = sorted(length - self.skip for length in self.recipe["clip"]["frames"])  # what a clip adds is what is kept
         if (self.folder / "sound").is_file():
-            self.ffmpeg("-i", str(self.folder / "sound"), "-map", "0:a:0", "-ac", "2", "-ar", "48000", str(self.folder / "sound.wav"))
+            self._stereo(self.folder / "sound", self.folder / "sound.wav")
             frames = checks.cut_points(checks.quiet_curve(self.config.ffmpeg, self.folder / "sound.wav"), lengths,
                                        fps=self.fps, overlap=self.shared)
         else:
@@ -344,6 +345,16 @@ class Maker:
         plan = {"width": width, "height": height, "clips": clips}
         write_json(self.folder / "plan.json", plan)
         return plan
+
+    def _stereo(self, source: Path, target: Path) -> None:
+        """The sound as 48 kHz stereo, as loud as it was. ffmpeg's own step from one channel to two takes 3 dB away."""
+        self.ffmpeg("-i", str(source), "-map", "0:a:0", "-ar", "48000", "-c:a", "pcm_s16le", str(target))
+        with wave.open(str(target)) as sound:
+            channels = sound.getnchannels()
+        if channels != 2:
+            mixed = target.with_suffix(".two.wav")
+            self.ffmpeg("-i", str(target), *(("-af", "pan=stereo|c0=c0|c1=c0") if channels == 1 else ("-ac", "2")), str(mixed))
+            mixed.replace(target)
 
     def _canvas(self) -> tuple[int, int]:
         """The recipe's size whose shape is nearest to the picture's."""

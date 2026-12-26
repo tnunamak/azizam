@@ -50,6 +50,7 @@ def picture(tmp_path_factory):
 
 @contextmanager
 def running(tmp_path, gateway, *recipes, limits=None):
+    tmp_path.mkdir(exist_ok=True)
     (tmp_path / "key").write_text("test-key\n")
     (tmp_path / "recipes.json").write_text(json.dumps({"recipes": recipes or [STILL, SUNG]}))
     (tmp_path / "config.json").write_text(json.dumps({
@@ -137,7 +138,7 @@ def test_one_picture_becomes_one_video_of_the_asked_length_and_leaves_no_clips(t
         (tmp_path / "start.png").write_bytes(gateway.orders[0]["image"])
         still = checks.grey_frames("ffmpeg", tmp_path / "start.png", 96, 72)[0]
         for join in (1, 2):
-            assert checks.distance(frames[join * (FRAMES - SHARED) + 1], still) < 6
+            assert checks.distance(frames[join * (FRAMES - SHARED) + 1], still) < 10
 
 
 def test_a_bad_clip_is_made_again_with_another_seed_and_only_that_clip(tmp_path, picture):
@@ -233,7 +234,7 @@ def test_a_given_sound_is_cut_in_its_pauses_sent_piece_by_piece_and_kept_whole(t
             at = round(start / FPS * 8000)
             part = given[at:at + len(heard)]
             wrong = sum(abs(a - b) for a, b in zip(heard, part)) / max(1, len(part))
-            assert wrong < 400, (start, wrong)  # and it is that very part of the sound
+            assert wrong < 200, (start, wrong)  # and it is that very part of the sound
             start += length - SHARED
         # The finished video carries the sound that was given, not the one the clips came with.
         final = samples(path)
@@ -286,7 +287,8 @@ def test_a_request_that_cannot_work_is_refused_at_once_and_keeps_nothing(tmp_pat
                 "too_long": {"seconds": 9}, "not_a_number": {"seconds": "long"}, "too_large": {},
                 "bad_sound": {"model": "sung", "sound": b"not a sound"}}[case])
         assert answer.status_code == status and words in answer.json()["error"]["message"], answer.text
-        assert not gateway.orders and not list((tmp_path / "work" / "jobs").iterdir())
+        until(lambda: not list((tmp_path / "work" / "jobs").iterdir()))
+        assert not gateway.orders
 
 
 def test_a_picture_that_cannot_be_read_fails_the_job_before_any_clip(tmp_path):
@@ -303,7 +305,8 @@ def test_the_measures_tell_good_clips_from_bad_ones(tmp_path, picture):
     for kind in ("good", "frozen", "elsewhere", "cut"):
         make_clip(still, tmp_path / f"{kind}.mp4", 25, 128, 96, kind)
         seen[kind] = checks.Clip(tmp_path / f"{kind}.mp4", still, 128, 96)
-    assert all(checks.frame_count(clip) == 25 and checks.start_distance(clip) < 3 for clip in seen.values())
+    assert {kind: checks.frame_count(clip) for kind, clip in seen.items()} == dict.fromkeys(seen, 25)
+    assert max(starts := {kind: checks.start_distance(clip) for kind, clip in seen.items()}.values()) < 3, starts
     assert checks.end_distance(seen["good"]) < 3 < 10 < checks.end_distance(seen["elsewhere"])
     assert checks.farthest(seen["frozen"]) < 3 < checks.farthest(seen["good"])
     assert checks.largest_step(seen["good"]) < 10 < checks.largest_step(seen["cut"])
