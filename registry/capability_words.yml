@@ -171,6 +171,7 @@ route_intents:
   "realtime.session": "transcribe"
   "music.analyze": "music"
   "audio.separate": "music"
+  "video.compose": "video"
 
 type_capabilities:
   language: chat

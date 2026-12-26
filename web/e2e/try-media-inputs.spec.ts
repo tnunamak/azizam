@@ -60,8 +60,8 @@ test("every picture and video input on Try is one picker, in plain words", async
     (workflow) =>
       workflow.capability !== MESH_CAPABILITY && workflow.inputs.some(isMedia),
   );
-  // The retained edit, image-to-video, keyframe and video-edit workflows.
-  expect(withMedia).toHaveLength(10);
+  // The retained edit, image-to-video, keyframe (two of them with a given sound) and video-edit workflows.
+  expect(withMedia).toHaveLength(12);
 
   for (const workflow of withMedia) {
     await test.step(workflow.id, async () => {

@@ -223,7 +223,8 @@ def test_the_openapi_document_is_unchanged(monkeypatch) -> None:
     # operation declares (API reference security; the route graph leaves that security out of each route's extra).
     added = {"video.generate.minimax-h3-keyframes", "video.generate.minimax-h3-keyframes-mid",
              "video.generate.ltx-2.5-keyframes", "video.generate.ltx-2.5-keyframes-mid",
-             "video.edit.video-mux", "audio.generate.ace-music-v1-flash", "image.generate.ideogram-4.6"}
+             "video.edit.video-mux", "audio.generate.ace-music-v1-flash", "image.generate.ideogram-4.6",
+             "video.generate.ltx-2.5-keyframes-sound", "video.generate.minimax-h3-keyframes-sound"}
     records = {record.id: record for record in proxy.GATEWAY_WORKFLOW_REGISTRY.records() if record.id not in added}
     with monkeypatch.context() as patch:
         patch.setattr(proxy, "GATEWAY_REGISTRY_PROVIDER", rs.Provider(rs.build({}, rs.BundledRelease(records, ()), generation=1)))
@@ -283,5 +284,7 @@ def test_the_openapi_document_is_unchanged(monkeypatch) -> None:
     # Re-captured 2026-12-25: 28c17904... to 6ff735a3... for the same LTX 2.5 size changes; nothing else moved.
     # Re-captured 2026-12-25: 6ff735a3... to b9b4ffce... for POST /me/api/jobs/dismiss.
     # Re-captured 2026-12-25: b9b4ffce... to c698196a... for POST /me/api/jobs/{job_id}/cancel.
+    # Re-captured 2026-12-26: c698196a... to f8fdfba3... for the two workflows that follow a given sound, and the upright sizes and
+    # default size of the two workflows between two pictures.
     proxy.app.openapi_schema = None
     assert route_graph.openapi_digest(proxy.app) == _frozen()["openapi_sha256"]

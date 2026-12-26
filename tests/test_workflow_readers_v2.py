@@ -19,6 +19,11 @@ Review every existing entry that changes before replacing it.
 Re-captured 2026-12-26 for the ten video workflows with a largest size as a whole: their width and height rows now carry it
 as ``paired_size``. No other value changed.
 
+Re-captured 2026-12-25 for two added workflows that hold a given sound (``video.generate.ltx-2.5-keyframes-sound`` and
+``video.generate.minimax-h3-keyframes-sound``). ``video.generate.ltx-2.5-keyframes`` and ``video.generate.minimax-h3-keyframes``
+also take upright sizes and now state the size they already made without one, in their inputs, schemas and examples; their
+manifest hashes move. No other value changed.
+
 Re-captured 2026-12-24 for the two sound workflows whose limits moved into their manifests: ``yue2-song`` now states the
 length the audio routes already used (120 seconds, at most 240; its manifest said 180 and 360), in its inputs, schemas and
 examples, and ``sa3-small-sfx`` states its output level. Their manifest hashes move. No other value changed.

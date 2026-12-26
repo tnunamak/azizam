@@ -30,7 +30,7 @@ def test_release_status_declarations_preserve_graph_promises():
             nodes = [node for node in json.loads(path.read_text()).values() if isinstance(node,dict)]
             old = {
                 'supports_i2v':any(node.get('class_type') == 'LoadImage' or 'image_node' in (node.get('_meta') or {}) for node in nodes),
-                'supports_audio':any(node.get('class_type') == 'LTXVAudioVAEDecode' for node in nodes),
+                'supports_audio':any(node.get('class_type') in ('LTXVAudioVAEDecode', 'LTXVAudioVAEEncode') for node in nodes),
                 'two_stage':any(node.get('class_type') == 'LTXVCropGuides' for node in nodes),
             }
             assert graph_status_capabilities(path, contracts) == old

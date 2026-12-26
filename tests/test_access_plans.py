@@ -302,11 +302,13 @@ _VIDEO_WORKFLOW_IDS = [
     ("video-ltx-2.5-i2v", "video.generate.ltx-2.5-i2v", "video.generate"),
     ("video-ltx-2.5-keyframes", "video.generate.ltx-2.5-keyframes", "video.generate"),
     ("video-ltx-2.5-keyframes-mid", "video.generate.ltx-2.5-keyframes-mid", "video.generate"),
+    ("video-ltx-2.5-keyframes-sound", "video.generate.ltx-2.5-keyframes-sound", "video.generate"),
     ("video-ltx-2.5-long", "video.generate.ltx-2.5-long", "video.generate"),
     ("video-minimax-h3-t2v", "video.generate.minimax-h3-t2v", "video.generate"),
     ("video-minimax-h3-i2v", "video.generate.minimax-h3-i2v", "video.generate"),
     ("video-minimax-h3-keyframes", "video.generate.minimax-h3-keyframes", "video.generate"),
     ("video-minimax-h3-keyframes-mid", "video.generate.minimax-h3-keyframes-mid", "video.generate"),
+    ("video-minimax-h3-keyframes-sound", "video.generate.minimax-h3-keyframes-sound", "video.generate"),
     ("video-minimax-h3-long", "video.generate.minimax-h3-long", "video.generate"),
 ]
 
@@ -317,7 +319,7 @@ def test_video_workflow_id_oracle_covers_every_shipped_key():
 
     shipped = {(compatibility_name(contract), workflow_id, contract["intent"])
                for workflow_id, contract in discovery.bundled_workflow_manifests().items() if video_grid.video_facts(contract)}
-    assert len(_VIDEO_WORKFLOW_IDS) == len({row[0] for row in _VIDEO_WORKFLOW_IDS}) == 10
+    assert len(_VIDEO_WORKFLOW_IDS) == len({row[0] for row in _VIDEO_WORKFLOW_IDS}) == 12
     assert set(_VIDEO_WORKFLOW_IDS) == shipped
 
 

@@ -25,7 +25,7 @@ video:
     frame_rate: frame_rate
     image: image
     last_image: last_frame
-  size: {default: 960x544, max: 1344x768, multiple: 32}
+  size: {default: 960x544, max: 1344x768, multiple: 32, may_turn: true}
   length: {min_seconds: 2, max_seconds: 10}
   grid: {fps: 24, step: 17, offset: 5}
   requires: [image, extensions]
@@ -79,12 +79,14 @@ inputs:
     type: integer
     minimum: 64
     maximum: 1344
+    default: 960
   height:
     label: Height
     help: Video height in pixels.
     type: integer
     minimum: 64
-    maximum: 768
+    maximum: 1344
+    default: 544
   frame_rate:
     label: Frames per second
     help: How many frames the video shows each second.

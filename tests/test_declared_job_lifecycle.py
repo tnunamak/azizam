@@ -146,7 +146,8 @@ def _run(model="model-b", *, caller=None, cancel_after_submit=False):
             tasks = list(proxy._declared_operation_job_tasks)
             if cancel_after_submit:
                 for _ in range(200):
-                    if world_fake.submitted_with:
+                    row = media_jobs.get(response.json()["id"], audience="internal", path=media_jobs.DB_PATH)
+                    if (row["metadata"] or {}).get("protocol_job"):
                         break
                     await asyncio.sleep(0.01)
                 for task in tasks:
@@ -193,7 +194,7 @@ def test_the_lease_is_released_when_the_job_fails(world):
 def test_the_lease_is_released_when_the_job_is_canceled(world):
     world.fake.poll_state = "working"
     _, job = _run("model-b", cancel_after_submit=True)
-    assert job["status"] == "canceled"
+    assert job["status"] == "running"                    # the gateway stopped; the next one goes on with it
     assert world.fake.in_flight == [1]
     assert proxy._swap_drain.in_flight(ENGINE) == 0
 
