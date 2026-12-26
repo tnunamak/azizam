@@ -22,6 +22,10 @@ it.each([
   ["operator.receipt_retention.update", "Changed how long request records are kept"],
   ["people.remove", "Removed a person"],
   ["credential.replace", "Replaced a key"],
+  ["credential.management_key.expiry", "Changed when a management key expires"],
+  ["account.session.reuse_detected", "Detected reuse of a sign-in session"],
+  ["operator.service_registry.workflow_schema_2", "Updated workflow definitions"],
+  ["setup.external_client_confirmed", "Confirmed an external app works"],
 ])("describes %s in plain words", (action, words) => {
   expect(auditDescription(entry(action))).toBe(words);
 });

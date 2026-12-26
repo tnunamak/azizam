@@ -1645,6 +1645,8 @@ def _render_video_caps(caps: list[dict]) -> str:
         node_count = c.get("node_count")
         if node_count is None and isinstance(c.get("class_types"), dict):
             node_count = sum(c["class_types"].values())
+        stages = c.get("stages") or []
+        stage_label = f"{len(stages)}: " + ", ".join(stage["name"] for stage in stages) if stages else ("yes" if c.get("two_stage") else "no")
         details_html = (
             '<details><summary class="muted small">show</summary>'
             f'<pre class="small">{_esc(json.dumps(all_ct, indent=2))}</pre>'
@@ -1659,7 +1661,7 @@ def _render_video_caps(caps: list[dict]) -> str:
             f'<td>{_esc(c.get("frame_rate"))}</td>'
             f'<td>{_esc("yes" if c.get("supports_i2v") else "no")}</td>'
             f'<td>{_esc("yes" if c.get("supports_audio") else "no")}</td>'
-            f'<td>{_esc("yes" if c.get("two_stage") else "no")}</td>'
+            f'<td>{_esc(stage_label)}</td>'
             f'<td class="mono">{_esc(node_count) if node_count is not None else "—"}</td>'
             f'<td>{_format_top_classes(top)}</td>'
             f'<td>{details_html}</td>'

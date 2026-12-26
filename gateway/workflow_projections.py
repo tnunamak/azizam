@@ -156,7 +156,7 @@ class _Projections:
 PROJECTIONS = _Projections()
 
 
-def graph_status_capabilities(path: Path, contracts: Mapping[str, Any]) -> dict[str, bool]:
+def graph_status_capabilities(path: Path, contracts: Mapping[str, Any]) -> dict[str, Any]:
     """Project declared status facts from the contract bound to a graph file.
 
     Undeclared graphs publish no capability promises. Graph inventory remains diagnostic only.
@@ -167,5 +167,18 @@ def graph_status_capabilities(path: Path, contracts: Mapping[str, Any]) -> dict[
                and (root / binding["workflow"]).resolve() == path.resolve()
                for binding in contract.get("bindings", {}).values()):
             facts = contract.get("annotations", {}).get("azizam.dev/status-capabilities", {})
-            return {name: facts.get(name) is True for name in ("supports_i2v", "supports_audio", "two_stage")}
+            result: dict[str, Any] = {name: facts.get(name) is True for name in ("supports_i2v", "supports_audio", "two_stage")}
+            stages = []
+            seen_nodes = set()
+            for stage in facts.get("stages", []) if isinstance(facts.get("stages"), list) else []:
+                if not isinstance(stage, Mapping):
+                    continue
+                name, node = stage.get("name"), stage.get("node")
+                if not isinstance(name, str) or not name or not isinstance(node, str) or not node or node in seen_nodes:
+                    continue
+                seen_nodes.add(node)
+                stages.append({"name": name, "node": node})
+            if stages:
+                result["stages"] = stages
+            return result
     return {name: False for name in ("supports_i2v", "supports_audio", "two_stage")}

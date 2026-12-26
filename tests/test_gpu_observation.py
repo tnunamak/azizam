@@ -410,3 +410,15 @@ def test_status_budget_reads_exported_and_quoted_values(monkeypatch, tmp_path):
     monkeypatch.setattr(status, "_BUDGET_CACHE", {"ts": 0.0, "data": None})
     assert 'export GPU_TOTAL_GB="24"' in path.read_text()
     assert status._read_gpu_budget() == plain
+
+def test_status_budget_distinguishes_set_missing_and_zero(monkeypatch, tmp_path):
+    status = _status_budget_fixture(monkeypatch, tmp_path)
+    status._GPU_BUDGET_PATH.write_text("GPU_TOTAL_GB=24\nGPU0_HEADROOM=0\n", encoding="utf-8")
+    monkeypatch.setattr(status, "_BUDGET_CACHE", {"ts": 0.0, "data": None})
+    assert status._read_gpu_budget()["gpu0"]["total_gb"] == 24
+    assert status._read_gpu_budget()["gpu0"]["headroom_gb"] == 0
+    assert status._read_gpu_budget()["gpu1"]["headroom_gb"] is None
+    rows = _headroom_rows(status, [0, 1])
+    headroom = [next(row for row in device["services"] if row["service"] == "__headroom") for device in rows]
+    assert [row["budget_gb"] for row in headroom] == [0, None]
+    assert [row["pct_of_budget"] for row in headroom] == [None, None]

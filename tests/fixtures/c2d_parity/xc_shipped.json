@@ -555,7 +555,7 @@
         },
         "identity": {
           "id": "video.generate.ltx-2.5-i2v",
-          "manifest_hash": "93a6453cec2b6c51ae89795aba020bcae58a0e45af64db32ca993ce02b2a0f5c",
+          "manifest_hash": "8b28150b95a3c399f2a1cff6a017f6d052fb318c9fb82a49d807c84e2a646690",
           "source": null,
           "trusted": false,
           "version": "0.1.0"
@@ -662,7 +662,7 @@
         },
         "identity": {
           "id": "video.generate.ltx-2.5-keyframes-mid",
-          "manifest_hash": "2eaf6aceca96d40cbc6edfa499df3ef7e76b3fbff8a13cec763275132e7ce4dc",
+          "manifest_hash": "58d27d016fe3eb5f8b3624015d979bbe0bfded851db892591fc6b1f6a415ad5e",
           "source": null,
           "trusted": false,
           "version": "0.1.0"
@@ -834,7 +834,7 @@
         },
         "identity": {
           "id": "video.generate.ltx-2.5-keyframes-sound",
-          "manifest_hash": "2159eab51e51e0ff65fe5127732234438e43d4db407467c589604097b797b99b",
+          "manifest_hash": "4e385dcbcdddcdcc21ea899daba845d4b02db27454e2394adc6e90c99b6a0c9c",
           "source": null,
           "trusted": false,
           "version": "0.1.0"
@@ -973,7 +973,7 @@
         },
         "identity": {
           "id": "video.generate.ltx-2.5-keyframes",
-          "manifest_hash": "d445bd1624dd279ba7e8855a21ac07e221e3cc3532b769b3a1a1cbbb406b3119",
+          "manifest_hash": "e0cc237ac3a1b06194fb3f98e173bf80b179c8188fd6bd84c72961a7f2efeba4",
           "source": null,
           "trusted": false,
           "version": "0.1.0"
@@ -1169,7 +1169,7 @@
         },
         "identity": {
           "id": "video.generate.ltx-2.5-t2v",
-          "manifest_hash": "012278b7c872ea7cb2a5d446a11d5cccf89af20b367cadf90d3bc62b2a401646",
+          "manifest_hash": "1ecb1aa1d9847a7b27edfe20179f019b82753f7547c470d9697a1ade5684dda6",
           "source": null,
           "trusted": false,
           "version": "0.1.0"
@@ -1259,7 +1259,7 @@
         },
         "identity": {
           "id": "video.generate.minimax-h3-i2v",
-          "manifest_hash": "cacae18d2f312bca2c3db889dcc3b223976c2f145818bf91269ce48203be15c8",
+          "manifest_hash": "eee23c50f8b6581bf9095f133bb3c6e30b8580f9169e7a21ab29afb7555bfc17",
           "source": null,
           "trusted": false,
           "version": "0.1.0"
@@ -1349,7 +1349,7 @@
         },
         "identity": {
           "id": "video.generate.minimax-h3-keyframes-mid",
-          "manifest_hash": "09db12a0be92cdd0e1927e162b077a6f76579c87ddadfde5f548239b77164726",
+          "manifest_hash": "1b333d5431ee60d94bb852828ec9badf8186c38f4d5db0d02adde49a7dabb388",
           "source": null,
           "trusted": false,
           "version": "0.1.0"
@@ -1456,7 +1456,7 @@
         },
         "identity": {
           "id": "video.generate.minimax-h3-keyframes-sound",
-          "manifest_hash": "5bac9a689ead27d52918cee619ddab7b43cd30e7b7a0b25e32e04f22063f5b06",
+          "manifest_hash": "f8044ab8ce9e6326df79a12b151188b023bf5447a6b6b869e4f416bbe6e53867",
           "source": null,
           "trusted": false,
           "version": "0.1.0"
@@ -1556,7 +1556,7 @@
         },
         "identity": {
           "id": "video.generate.minimax-h3-keyframes",
-          "manifest_hash": "b3c9a9d2639afe89dcddc74dd8107e053c1f52e35fb1e61c41002d06ee2a78a2",
+          "manifest_hash": "c53bc8aca5e7014059fecfc2a72cb8b3b3e027a7629688f78bf436b50ede84c2",
           "source": null,
           "trusted": false,
           "version": "0.1.0"
@@ -1647,7 +1647,7 @@
         },
         "identity": {
           "id": "video.generate.minimax-h3-long",
-          "manifest_hash": "2aaffcf7d30f94411fe7c9a68420b35ed6542472ecf45856614a2dfa7cb4cf45",
+          "manifest_hash": "fe6bd3e9feda756cd3e6ff46f471b7fbecb194bf96cc4c49ea36804861fa6c85",
           "source": null,
           "trusted": false,
           "version": "0.1.0"
@@ -1701,7 +1701,7 @@
         },
         "identity": {
           "id": "video.generate.minimax-h3-t2v",
-          "manifest_hash": "5777c1a5ddd8dfc144b2677ce47545efdef48e7d54a6035f16b4a3a8b9fcf42d",
+          "manifest_hash": "37bd8c99a4d79639fd5760f44abc66cd13de12cbe945b7c681bfe394619a2150",
           "source": null,
           "trusted": false,
           "version": "0.1.0"

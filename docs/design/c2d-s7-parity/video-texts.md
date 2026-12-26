@@ -51,7 +51,7 @@ Every refusal the old create, edit, extend, status, content, list and delete rou
 | remix_source_video_extension | 400 | `invalid_request_error` | `extensions.com.azizam.workflow.source_video` | `invalid_workflow_extension` | source_video is set by the remix route; do not pass it as a workflow extension |
 | create_unknown_extension_input | 400 | `invalid_request_error` | `nope` | `invalid_workflow_extension` | unknown input |
 | invalid_shots_not_json | 400 | `invalid_request_error` | `shots` | `invalid_shots` | shots must be a JSON list of {prompt, seconds} objects |
-| long_video_not_supported_shots | 400 | `invalid_request_error` | `shots` | `long_video_not_supported` | Model video-ltx-2.5-t2v cannot render shots or clips longer than 10 s; use ltx-2.5-long or minimax-h3 |
+| long_video_not_supported_shots | 400 | `invalid_request_error` | `shots` | `long_video_not_supported` | Model video-ltx-2.5-t2v cannot render shots or clips longer than 10 s; select a model that supports longer videos |
 | invalid_shots_empty | 400 | `invalid_request_error` | `shots` | `invalid_shots` | shots must be a list of 1 to 12 {prompt, seconds} objects |
 | invalid_shots_not_object | 400 | `invalid_request_error` | `shots[0]` | `invalid_shots` | shots[0] must be an object |
 | invalid_shots_no_prompt | 400 | `invalid_request_error` | `shots[0].prompt` | `invalid_shots` | shots[0].prompt is required |
