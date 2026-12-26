@@ -33989,6 +33989,16 @@ async def v1_status(request: Request):
 # admin-guarded at `/status/raw`. `/me/api/*` stays the user account API.
 # -----------------------------------------------------------------------------
 
+def _quick_test_rows() -> list[dict[str, Any]]:
+    """The models of this install the example commands may name: every one an engine is connected for."""
+    registry, base = _gateway_catalog_base()
+    rows = availability.project_capabilities(
+        _gateway_catalog_finish(registry, base, []), service_records=_workflow_availability_services(registry), evidence={},
+        workflow_records=GATEWAY_WORKFLOW_REGISTRY.records())
+    return [{"id": row.model, "intent": row.intent, "input_modalities": list(row.input_modalities)} for row in rows
+            if row.model and (row.availability or {}).get("reason_code") != availability.NOT_CONNECTED]
+
+
 async def _render_status_html(request: Request) -> Response:
     """Build a payload from /v1/status and render the dashboard HTML."""
     try:
@@ -34016,6 +34026,10 @@ async def _render_status_html(request: Request) -> Response:
     except Exception as e:  # noqa: BLE001
         print(f"[proxy] status render fatal: {e}", flush=True)
         payload = {"error": "status build failed"}
+    try:
+        payload = {**payload, "catalog_rows": await asyncio.to_thread(_quick_test_rows)}
+    except Exception as e:  # noqa: BLE001 - the page still renders, with the sample names
+        print(f"[proxy] example commands: {log_scrub.describe_error(e)}", flush=True)
     try:
         from firehose_render import render_html
         # Use the request's Host header so the page header reflects the
