@@ -61,9 +61,12 @@ def test_the_release_file_states_the_facts_of_every_bundled_workflow_and_the_dem
     bundled = {yaml.safe_load(path.read_text(encoding="utf-8"))["id"] for path in BUNDLED.glob("*.yml")}
     policy = release_policy()
     assert set(policy) == bundled and len(policy) == 22   # the demo package's row is a package row: not a bundled workflow's
-    # The one retired workflow stays listed with exposure ``disabled`` (its manifest and graph stay); every other is ``default``.
+    # The one retired workflow stays listed with exposure ``disabled`` (its manifest and graph stay); every other is ``default``, but
+    # the two video workflows that follow a given sound: nobody has seen a result of them yet, so a plan must name them.
     assert {record_id: facts.exposure for record_id, facts in policy.items() if facts.exposure != "default"} == {
         "audio.generate.ace-step-1.5-xl-turbo": "disabled",
+        "video.generate.ltx-2.5-keyframes-sound": "opt_in",
+        "video.generate.minimax-h3-keyframes-sound": "opt_in",
     }
     # Only the video records carry a ``selection_rank``: MiniMax H3 first, LTX second.
     assert {(facts.trust_tier, facts.resource_tier) for facts in policy.values()} == {("stable", "batch")}
