@@ -106,8 +106,14 @@ def start_distance(clip: Clip) -> float:
 
 
 def end_distance(clip: Clip) -> float:
-    """How far the last frame is from the picture. The next clip starts on the picture, so this is the visible join."""
+    """How far the last frame is from the picture."""
     return distance(clip.frames[-1], clip.picture)
+
+
+def end_from_start(clip: Clip) -> float:
+    """How far the last frame is from the clip's own first one. A model may show every picture a little darker, the same in
+    each clip: nobody sees that. The next clip begins as this one did, so this is the visible join."""
+    return distance(clip.frames[-1], clip.frames[0])
 
 
 def end_worst_place(clip: Clip) -> float:
@@ -153,9 +159,8 @@ def colour_drift(clip: Clip) -> float:
 
 
 def light_drift(clip: Clip) -> float:
-    """The largest difference of brightness between a frame and the picture."""
-    base = sum(clip.picture) / len(clip.picture)
-    return max(abs(value - base) for value in clip.light)
+    """The largest change of brightness since the clip's first frame."""
+    return max(abs(value - clip.light[0]) for value in clip.light)
 
 
 def sharpness(clip: Clip) -> float:
@@ -175,7 +180,7 @@ def sound_mean_db(clip: Clip) -> float | None:
 
 MEASURES: dict[str, Callable[[Clip], float | None]] = {
     measure.__name__: measure for measure in (
-        start_distance, end_distance, end_worst_place, movement, colour_drift, farthest, largest_step, flash, light_drift, sharpness,
+        start_distance, end_distance, end_from_start, end_worst_place, movement, colour_drift, farthest, largest_step, flash, light_drift, sharpness,
         sound_peak_db, sound_mean_db)}
 
 

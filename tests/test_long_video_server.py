@@ -439,6 +439,7 @@ def test_the_measures_tell_good_clips_from_bad_ones(tmp_path, picture):
     assert {kind: len(clip.all_frames) for kind, clip in seen.items()} == dict.fromkeys(seen, 25)
     assert max(starts := {kind: checks.start_distance(clip) for kind, clip in seen.items()}.values()) < 5, starts
     assert checks.end_distance(seen["good"]) < 5 < 10 < checks.end_distance(seen["elsewhere"])
+    assert checks.end_from_start(seen["good"]) < 4 < 10 < checks.end_from_start(seen["elsewhere"])
     assert checks.end_worst_place(seen["good"]) < 20 < 60 < checks.end_worst_place(seen["elsewhere"])
     assert len(checks.Clip(tmp_path / "good.mp4", still, 128, 96, skip=4).frames) == 21  # what the join drops does not count
     assert checks.farthest(seen["frozen"]) < 5 < checks.farthest(seen["good"])
@@ -466,6 +467,22 @@ def test_a_frozen_clip_and_a_drift_of_colour_are_seen(colours, moves, drifts):
     limits = {rule["measure"]: rule for recipe in service.load_recipes(service.RECIPES).values() for rule in recipe["checks"]}
     assert (checks.movement(clip) >= min(1.0, limits["movement"]["min"])) == moves
     assert (checks.colour_drift(clip) > limits["colour_drift"]["max"]) == drifts
+
+
+def test_a_model_that_shows_every_picture_darker_passes_and_one_that_gets_darker_does_not():
+    """The first real film: all of every clip was 4 levels darker than its picture, and the limits took that for a fault."""
+    class Darker(Frames):
+        picture = bytes([107]) * 96 * 72 * 3
+
+    rules = [rule for rule in service.load_recipes(service.RECIPES)["still-minute"]["checks"]
+             if rule["measure"] in ("start_distance", "end_distance", "end_from_start", "light_drift", "farthest")]
+
+    def faults(*light):
+        clip = Darker([(value,) * 3 for value in light], Path("unused"), 128, 96)
+        return {rule["measure"] for rule in rules if checks.MEASURES[rule["measure"]](clip) > rule["max"]}
+
+    assert faults(100, 102, 101) == set()
+    assert faults(107, 104, 101) == {"end_from_start", "light_drift"}  # near the picture all the time, but the join would show
 
 
 def test_a_disk_that_is_full_ends_the_job_and_not_the_service(tmp_path, picture, monkeypatch):
