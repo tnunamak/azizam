@@ -387,6 +387,14 @@ def test_the_size_check_reads_width_by_height_and_holds_each_side_to_its_declare
     assert proxy._image_size_grid_problem(ideogram, "1000x1000") == "width must be a multiple of 16"
 
 
+def test_a_picture_without_a_grid_is_refused_above_its_declared_size_only():
+    krea = MANIFESTS["krea2-turbo"]
+    for size in ("1x1", "64x64", "2048x2048"):
+        assert proxy._image_size_grid_problem(krea, size) is None, size
+    for size in ("2049x1024", "1024x9999"):
+        assert proxy._image_size_grid_problem(krea, size) == "This model makes pictures up to 2048 x 2048. Ask for a smaller size."
+
+
 def test_an_upper_case_x_is_read_as_the_size_it_names_and_passes_the_grid():
     # parse_size used to look for a lower-case x before it lowered the case, so 1184X1760 was read as the 1024 square.
     assert proxy.parse_size("1184X1760") == (1184, 1760)

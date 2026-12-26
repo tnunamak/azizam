@@ -27,14 +27,15 @@ def read_size(text: Any) -> tuple[int, int] | None | bool:
     return (width, height) if width > 0 and height > 0 else False
 
 
-def dimension_problem(manifest: Mapping[str, Any] | None, width: Any, height: Any) -> str | None:
-    """Validate only dimension constraints declared by the selected workflow."""
+def dimension_problem(manifest: Mapping[str, Any] | None, width: Any, height: Any, *, only_too_large: bool = False) -> str | None:
+    """Validate only dimension constraints declared by the selected workflow; ``only_too_large`` leaves out all but the largest size."""
     inputs = (manifest or {}).get("inputs") or {}
     specs = [inputs.get(name) or {} for name in ("width", "height")]
     for name, value, spec in zip(("width", "height"), (width, height), specs):
         if value is None or not isinstance(spec, Mapping):
             continue
-        rules = {key: spec[key] for key in ("minimum", "maximum", "step", "offset") if key in spec}
+        checked = ("maximum",) if only_too_large else ("minimum", "maximum", "step", "offset")
+        rules = {key: spec[key] for key in checked if key in spec}
         if not rules:
             continue
         reason = validate_input_value(name, value, {"type": "integer", **rules})

@@ -7671,13 +7671,13 @@ def _picture_size_dimensions(size: str) -> tuple[int, int] | None:
 def _image_size_grid_problem(manifest: Mapping[str, Any] | None, size: Any) -> str | None:
     """Why ``size`` is not a size the picture can be made at, or None. A picture whose manifest declares a grid (a step on
     its width or height) takes WIDTHxHEIGHT in whole numbers, and each side it declares a step for must sit within the
-    declared minimum and maximum and on the step. A picture with no grid is checked for one thing: a side of zero or less is
-    refused, since the engine cannot make a picture of that size."""
+    declared minimum and maximum and on the step. A picture with no grid is checked for two things: a side of zero or less is
+    refused, since the engine cannot make a picture of that size, and so is a side above the declared maximum."""
     stepped = _image_size_grid(manifest)
     if not stepped:
         if isinstance(size, str) and min(parse_size(size)) <= 0:
             return f"size must be WIDTHxHEIGHT with positive sides such as {_image_route_default_size(manifest)}, or auto"
-        return dimension_problem(manifest, *parse_size(size)) if isinstance(size, str) else None
+        return dimension_problem(manifest, *parse_size(size), only_too_large=True) if isinstance(size, str) else None
     default = _image_route_default_size(manifest)
     if not isinstance(size, str):
         return f"size must be text such as {default}, or auto"
