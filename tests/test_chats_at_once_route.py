@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import gc
 import json
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from typing import Any
 
@@ -23,8 +24,12 @@ FIRST, SECOND = b"data: first\n\n", b"data: second\n\n"
 
 
 async def _settle() -> None:
-    for _ in range(30):
-        await asyncio.sleep(0)
+    """Let everything go as far as it can. A chat does one step in a thread; ``_run`` gives the loop one thread, so an
+    empty step ends only after every step asked for before it."""
+    for _ in range(5):
+        await asyncio.to_thread(int)
+        for _ in range(10):
+            await asyncio.sleep(0)
 
 
 class _Engine:
@@ -127,7 +132,11 @@ def engine(monkeypatch):
 
 
 def _run(test) -> None:
-    asyncio.run(asyncio.wait_for(test, GUARD_S))
+    async def guarded():
+        asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(1))
+        await asyncio.wait_for(test, GUARD_S)
+
+    asyncio.run(guarded())
 
 
 def test_with_two_a_short_chat_answers_while_a_long_stream_runs_and_a_third_waits_in_order(engine):
