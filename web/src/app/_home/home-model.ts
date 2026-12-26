@@ -4,6 +4,7 @@ import {
   requestCapability,
   type CapabilityView,
 } from "@/lib/capability-state";
+import { ADD_ENGINE } from "@/lib/status-copy";
 import { capabilityTryHelp } from "@/lib/capability-words";
 import { formatWait } from "@/lib/format";
 import { fileFitsTypes } from "@/lib/media-pick";
@@ -429,6 +430,17 @@ export function offeredRows(rows: HomeCapability[], views: CapabilityView[]): Ho
   });
 }
 
+/** The kinds of work no engine of this install can do, by name. */
+export function needingEngine(views: CapabilityView[]): string[] {
+  return views.filter((view) => view.needsEngine).map((view) => view.label);
+}
+
+/** "Images, Video and Music need a picture engine". */
+export function needsEngineLine(names: string[]): string {
+  const plural = names.length > 1 || / are$/.test(capabilityIs(names[0] ?? "", "").trim());
+  return `${joinNames(names)} ${plural ? "need" : "needs"} a picture engine`;
+}
+
 /**
  * What the owner must act on, one item each with one place to fix it. Only operational facts: an
  * engine or provider that is failing, no engine yet, a capability that is down or degraded, and
@@ -470,7 +482,10 @@ export function gatewayNeeds(input: {
   const held = input.capabilities.filter((view) => view.held).map((view) => view.label);
   if (held.length)
     needs.push({ key: "capability:held", tone: "off", fact: capabilityIs(joinNames(held), "off for now"), action: engines });
-  const off = input.capabilities.filter((view) => view.state === "off" && !view.held).map((view) => view.label);
+  const lacking = needingEngine(input.capabilities);
+  if (lacking.length && !input.noEngine)
+    needs.push({ key: "capability:needs-engine", tone: "off", fact: needsEngineLine(lacking), action: ADD_ENGINE });
+  const off = input.capabilities.filter((view) => view.state === "off" && !view.held && !view.needsEngine).map((view) => view.label);
   if (off.length && !input.noEngine)
     needs.push({ key: "capability:off", tone: "off", fact: capabilityIs(joinNames(off), "off"), action: engines });
   return needs;

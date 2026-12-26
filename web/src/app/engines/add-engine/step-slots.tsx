@@ -22,6 +22,7 @@ export function StepSlots({
   onChange,
   state,
   folders,
+  commandsOff,
   serverErrors,
   onChangeKind,
   headingRef,
@@ -32,6 +33,8 @@ export function StepSlots({
   state: PreviewState;
   /** The folders engines may run from. Undefined while they load. */
   folders: string[] | undefined;
+  /** The owner has not allowed Azizam to run commands, so it would save the engine and never start it. */
+  commandsOff: boolean;
   /** A refusal the gateway sent when the engine was saved, by slot. */
   serverErrors: Record<string, string>;
   onChangeKind?: () => void;
@@ -63,6 +66,15 @@ export function StepSlots({
         </span>
         {onChangeKind && <LinkButton onClick={onChangeKind}>Change kind</LinkButton>}
       </div>
+      {commandsOff && (
+        <Note tone="warn" role="status">
+          Azizam may not start programs on this computer yet, so it could not start this engine.{" "}
+          <Link href="/settings#computer-commands" target="_blank" className="text-link underline-offset-4 hover:underline">
+            Allow it in Settings, under Computer commands
+          </Link>
+          .
+        </Note>
+      )}
       {noFolders && (
         <Note tone="warn" role="status">
           Azizam may not start engines from any folder yet.{" "}

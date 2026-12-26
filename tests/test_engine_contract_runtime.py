@@ -222,9 +222,12 @@ def test_process_idle_stop_only_with_gateway_owner_and_shutdown(tmp_path):
         gated_asyncio = GatedAsyncio()
         try:
             assert await driver.ensure_ready(svc, 2)
-            initial_idle_task = driver._idle_tasks["fixture"]
+            assert not driver._idle_tasks["fixture"].done()
 
             with patch.object(engine_process, "asyncio", gated_asyncio.proxy()):
+                # The start runs in its own task, so its timer already waits on the real clock: set it again on this one.
+                driver._schedule_idle("fixture", svc)
+                initial_idle_task = driver._idle_tasks["fixture"]
                 driver.request_started(svc)
                 _delay, release_timer = await gated_asyncio.wait_for_sleep(
                     0, while_running=initial_idle_task

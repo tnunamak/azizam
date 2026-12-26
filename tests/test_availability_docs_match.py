@@ -10,6 +10,7 @@ CODE_CELL = re.compile(r"`([a-z][a-z0-9_]*)`")
 # What the table must say per code: the states a caller can see with it, and whether it gives `retry_after_s`.
 STATES = {
     "backend_unavailable": ("unavailable", "unknown"),
+    "engine_not_connected": ("unavailable",),
     "engine_transitioning": ("unknown",),
     "model_not_deployed": ("unavailable",),
     "current_model_unavailable": ("unavailable",),

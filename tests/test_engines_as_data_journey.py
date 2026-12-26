@@ -117,9 +117,8 @@ def test_four_engines_added_without_code(gateway, fake_upstreams, monkeypatch, t
     assert created.status_code == 201, created.text
 
     # 4. the workflow engine: check lists the shipped workflows it can run, then save with the folder and port slots.
-    # The fake lists nodes only, no model files, so its capabilities stay unticked (outcome "warning"); the workflow
-    # listing is the result this step reads. A workflow needing a model file the engine does not list says so.
-    check = _check(owner, "workflow-image-engine", {"address": graph.base_url}, outcome="warning")
+    # The fake lists nodes only, no model files; a workflow needing a model file the engine does not list says so.
+    check = _check(owner, "workflow-image-engine", {"address": graph.base_url})
     workflows = check["workflows"]
     offered = {row["id"] for row in workflows["offered"]}
     assert offered, "no shipped workflow is offered although the engine lists every custom node they need"

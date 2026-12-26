@@ -180,11 +180,9 @@ class ProxyAdminIntegrationTests(AdminAppFixtures, unittest.TestCase):
                 patch.object(proxy, "ADMIN_OIDC_CONFIG", fallback),
                 patch.object(proxy.ADMIN_STORE, "get_oidc_config_setting_raw", return_value=malformed),
             ):
-                snapshot = proxy._admin_oidc_config_snapshot()
-            self.assertIsNotNone(snapshot)
-            self.assertEqual(snapshot["issuer"], "https://bootstrap.example")  # type: ignore[index]
-            self.assertEqual(snapshot["provenance"]["fields"]["issuer"], "bootstrap")  # type: ignore[index]
-            self.assertEqual(snapshot["provenance"]["fields"]["scopes"], "bootstrap")  # type: ignore[index]
+                effective = proxy._effective_admin_oidc_config()
+            self.assertEqual(effective.issuer, "https://bootstrap.example")
+            self.assertEqual(list(effective.scopes), list(fallback.scopes))
 
     def test_admin_api_is_mounted_and_separates_app_keys(self) -> None:
         overview = self.client.get("/admin/api/overview", headers=self._auth())

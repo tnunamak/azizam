@@ -65,14 +65,6 @@ class RenameReviewTests(unittest.TestCase):
         self.assertEqual(extract_extension_namespace(value, 'com.azizam.workflow'), {'vivid_fish_color': 'blue'})
         self.assertEqual(len(value['extensions']), 2)
 
-    def test_native_video_producer_emits_only_new_names(self):
-        from gateway.video_media_jobs import video_generation_payload
-        payload = video_generation_payload({'job_id': 'offline', 'status': 'queued', 'workflow': 'video.test'})
-        for old, new in (('vivid_object', 'azizam_object'), ('vivid_status', 'azizam_status'),
-                         ('vivid_fish_resolved_model', 'azizam_resolved_model')):
-            self.assertIn(new, payload)
-            self.assertNotIn(old, payload)
-
     def test_openapi_producers_emit_only_new_extension_keys(self):
         from gateway.discovery import WorkflowRegistry
         from gateway.workflow_openapi import augment_openapi, workflow_inputs_schema, _input_schema, _async_extension

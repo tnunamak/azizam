@@ -80,7 +80,7 @@ Classes:
 | 598, 599 | `PROXY_HOST`, `PROXY_PORT` | `proxy.*`, env `AZIZAM_PORT` | S | C10 |
 | 653 | `LLM_BACKEND_HOSTS` | `backends` (registry) | A | C9 |
 | 807 | `GGUF_DIR` | removed: nothing read it (train 45) | S (storage root) | C10 |
-| 808 | `SWITCH_TIMEOUT` | `model_routing.switch_timeout` | C | C7 |
+| 808 | `SWITCH_TIMEOUT` | removed: nothing read `model_routing.switch_timeout` | C | C7 |
 | 820 | `UPSTREAM_READ_TIMEOUT` | `model_routing.upstream_read_timeout`, env | C | C7 |
 | 824 | `ROLES` | `roles` | C | C7 |
 | 875 | `MODELS_CATALOG` | `models` | C | C7 |

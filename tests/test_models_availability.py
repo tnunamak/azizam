@@ -534,7 +534,7 @@ class ModelAvailabilityTests(unittest.TestCase):
         name = "current"
         registry = {"services": {
             **REGISTRY["services"],
-            "svc-off": {"enabled": False, "config": {"protocol": "openai", "model": name}},
+            "svc-off": {"enabled": False, "config": {"protocol": "openai", "model": name, "capabilities": ["chat"]}},
         }}
         data = [{"id": name, "object": "model", "owned_by": "gateway"}]
         for target, expected in (("svc-up", "available"), ("svc-down", "unavailable")):

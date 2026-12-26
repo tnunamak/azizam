@@ -355,7 +355,8 @@
                 "path": {"type": "string", "pattern": "^/"},
                 "expect": {"type": "integer", "minimum": 100, "maximum": 599}
               }
-            }
+            },
+            "timeout_s": {"type": "number", "minimum": 5, "maximum": 120, "description": "How long a start may take before it has failed, for the Start button and for the first job alike."}
           }
         },
         "stop": {

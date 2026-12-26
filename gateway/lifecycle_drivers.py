@@ -580,6 +580,22 @@ def readiness_failure_text(svc: Mapping[str, Any]) -> Optional[str]:
     return f"the engine did not answer its readiness check{where}"
 
 
+# How long a process the gateway starts may take to answer when its record names no time (its definition usually does).
+OWNED_PROCESS_READY_S = 120
+
+
+def start_limit_s(svc: Mapping[str, Any]) -> Any:
+    """The time a start of this record may take, for the Start button and for work that needs the engine, or ``None``
+    when the record names none and something else starts it."""
+    from gateway.engine_contract_view import process_config
+
+    process = process_config(svc)
+    if process.get("driver") == "process":
+        return process.get("ready_timeout_s", OWNED_PROCESS_READY_S)
+    declared = process.get("ready_timeout_s")
+    return declared if declared is not None else ((svc.get("lifecycle") or {}).get("driver_config") or {}).get("health_timeout_s")
+
+
 def process_config_driver(svc: Mapping[str, Any]) -> str:
     from gateway.engine_contract_view import process_config
 

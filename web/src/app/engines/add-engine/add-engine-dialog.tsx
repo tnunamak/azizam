@@ -14,6 +14,8 @@ import {
   checkFromError,
   engineFoldersApi,
   engineFoldersKey,
+  hostCommandsApi,
+  hostCommandsKey,
   enginesApi,
   fieldFromError,
   type CheckResult,
@@ -38,7 +40,7 @@ import {
   type TestState,
 } from "../parts/capabilities";
 import { FindingCard } from "../parts/finding-card";
-import { FormField, Note, Tag, focusFirstInvalid } from "../parts/form";
+import { FormField, NativeSelect, Note, Tag, focusFirstInvalid } from "../parts/form";
 import { ModelsBlock, draftsFromCheck, duplicateNames, kindRefusal, modelsBody, type ModelDraft } from "../parts/models-block";
 import { AccessAsk, accessModels } from "../parts/access-answer";
 import { addedMessage, fieldOf, keptOffMessage, looksLikeAddress, trimAddress } from "./draft";
@@ -88,8 +90,11 @@ export function AddEngineDialog({
   onAdded,
   onOpenEngine,
   checkRevealMs = 600,
+  initialSearch = "",
 }: {
   open: boolean;
+  /** What the search over the kinds starts with. */
+  initialSearch?: string;
   onOpenChange: (open: boolean) => void;
   onAdded: (added: AddedEngine) => void;
   onOpenEngine: (serviceId: string) => void;
@@ -100,7 +105,7 @@ export function AddEngineDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       {open && (
         <ReturnFocusScope>
-          <Wizard onAdded={onAdded} onOpenEngine={onOpenEngine} checkRevealMs={checkRevealMs} />
+          <Wizard onAdded={onAdded} onOpenEngine={onOpenEngine} checkRevealMs={checkRevealMs} initialSearch={initialSearch} />
         </ReturnFocusScope>
       )}
     </Dialog>
@@ -135,7 +140,9 @@ function Wizard({
   onAdded,
   onOpenEngine,
   checkRevealMs,
+  initialSearch,
 }: {
+  initialSearch: string;
   onAdded: (added: AddedEngine) => void;
   onOpenEngine: (serviceId: string) => void;
   checkRevealMs: number;
@@ -152,7 +159,7 @@ function Wizard({
 
   const [step, setStep] = useState<Step>("kind");
   const [def, setDef] = useState<EngineDefinition | null>(null);
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(initialSearch);
   const [conn, setConn] = useState<ConnectionDraft>({ address: "", key: "", envOpen: false, envName: "", where: "this" });
   const [protocol, setProtocol] = useState<ProtocolDraft>({ dispatch: "", protocol: "" });
   const [tasks, setTasks] = useState<string[]>([]);
@@ -185,10 +192,18 @@ function Wizard({
   const [slotValues, setSlotValues] = useState<SlotValues>({});
   const [slotErrors, setSlotErrors] = useState<Record<string, string>>({});
   const portSearch = useRef<AbortController | null>(null);
-  const startsItself = Boolean(def?.process_slots);
+  /** The owner said that this engine already runs, so it is added by its address like any other server. */
+  const [alreadyRuns, setAlreadyRuns] = useState(false);
+  const startsItself = Boolean(def?.process_slots) && !alreadyRuns;
   const { data: engineFolders } = useQuery({
     queryKey: engineFoldersKey,
     queryFn: engineFoldersApi.get,
+    enabled: owner && startsItself,
+    retry: false,
+  });
+  const { data: hostCommands } = useQuery({
+    queryKey: hostCommandsKey,
+    queryFn: hostCommandsApi.get,
     enabled: owner && startsItself,
     retry: false,
   });
@@ -246,6 +261,7 @@ function Wizard({
     setDef(d);
     setFinding(null);
     setErrors({});
+    setAlreadyRuns(false);
     if (d.process_slots) {
       setSlotValues({});
       setSlotErrors({});
@@ -256,6 +272,17 @@ function Wizard({
       return;
     }
     setStep("address");
+  }
+
+  /** Switch between the folder Azizam starts an engine from and the address of one that runs. */
+  function chooseStart(runs: boolean) {
+    if (!def) return;
+    setAlreadyRuns(runs);
+    setFinding(null);
+    setCreateError(null);
+    setErrors({});
+    setTicked(new Set(runs ? [] : def.capabilities.map((c) => c.id)));
+    setStep(runs ? "address" : "slots");
   }
 
   /** Fill the port with one the gateway says is free, unless the owner has typed one by then. */
@@ -403,7 +430,7 @@ function Wizard({
     if (!def) return;
     const finalName = engineName || suggested;
     let body: CreateEngineBody;
-    if (def.process_slots) {
+    if (startsItself) {
       body = { definition: def.definition, name: finalName, values: {}, slots: slotsBody(def, slotValues) };
       if (options.acknowledge || acknowledged) body.acknowledge_warnings = true;
     } else if (options.keepOff) {
@@ -445,7 +472,7 @@ function Wizard({
         setErrors({ where: message });
         focusInvalid();
         setStep("address");
-      } else if (def.process_slots && field && field in def.process_slots) {
+      } else if (startsItself && def.process_slots && field && field in def.process_slots) {
         setSlotErrors({ [field]: error instanceof Error ? error.message : "Azizam could not use this value." });
         setStep("slots");
       } else if (first && (first.code === "dup" || first.severity === "warning")) {
@@ -576,6 +603,7 @@ function Wizard({
           />
         }
       >
+        <StartChoice runs={false} onChange={chooseStart} />
         <StepSlots
           definition={def}
           values={slotValues}
@@ -585,6 +613,7 @@ function Wizard({
           }}
           state={previewState}
           folders={engineFolders?.folders}
+          commandsOff={hostCommands?.enabled === false}
           serverErrors={Object.fromEntries(Object.entries(slotErrors).filter(([, message]) => message))}
           onChangeKind={() => setStep("kind")}
           headingRef={headingRef}
@@ -700,6 +729,7 @@ function Wizard({
             </p>
           </div>
         )}
+        {def.process_slots && <StartChoice runs onChange={chooseStart} disabled={checking} />}
         {f && <SummaryLine finding={f} />}
         {errorCallout}
         <ConnectionFields
@@ -726,14 +756,14 @@ function Wizard({
           onRecheck={() => runCheck()}
           protocolDispatch={protocol.dispatch === "protocol"}
         />
-        <ProtocolChoice value={protocol} disabled={checking} tasks={{ picked: tasks, onChange: setTasks }} onChange={(value) => {
+        {!def.process_slots && <ProtocolChoice value={protocol} disabled={checking} tasks={{ picked: tasks, onChange: setTasks }} onChange={(value) => {
           // Tasks belong to the description they were read from.
           if (value.protocol !== protocol.protocol || value.dispatch !== protocol.dispatch) setTasks([]);
           setProtocol(value);
           setProtocolError(null);
           setFinding(null);
           setAcknowledged(false);
-        }} />
+        }} />}
         {protocolError && <p role="alert" className="text-meta text-danger">{protocolError}</p>}
         {!checking && <p className="text-meta text-muted-foreground">{fine}</p>}
       </Frame>
@@ -785,9 +815,12 @@ function Wizard({
           </Note>
         ) : (
           <Note tone="ok">
-            {`Reached the server. ${keyWord}. Found ${check.models.length} models.`}
+            {check.workflows
+              ? `Reached the engine. It can run ${check.workflows.offered.length} of the ${check.workflows.offered.length + check.workflows.unavailable.length} workflows that come with Azizam.`
+              : `Reached the server. ${keyWord}. Found ${check.models.length} models.`}
           </Note>
         )}
+        {check.workflows && check.workflows.unavailable.length > 0 && <LackingWorkflows rows={check.workflows.unavailable} />}
         {check.remote && (
           <NetworkTrust
             remote={check.remote}
@@ -983,7 +1016,7 @@ function Wizard({
 
   function recapRows(): [string, string][] {
     if (!def) return [];
-    if (def.process_slots) {
+    if (startsItself && def.process_slots) {
       const folder = Object.entries(def.process_slots).find(([, slot]) => slot.type === "path")?.[0];
       const port = previewState.preview?.port;
       return [
@@ -1009,6 +1042,44 @@ function Wizard({
     rows.push(["Models", `${on} offered${added ? ` (${on - added} the server listed, ${added} you added)` : ""}`]);
     return rows;
   }
+}
+
+/** What each workflow still needs on the engine: the files and nodes to install there. */
+function LackingWorkflows({ rows }: { rows: NonNullable<CheckResult["workflows"]>["unavailable"] }) {
+  return (
+    <details className="text-meta">
+      <summary className="cursor-pointer">What the others need</summary>
+      <ul className="mt-2 max-h-48 space-y-1.5 overflow-y-auto" tabIndex={0} aria-label="Missing files and nodes">
+        {rows.map((row) => (
+          <li key={row.id} className="[overflow-wrap:anywhere]">
+            <b className="font-medium">{row.name}</b>: {row.missing.map((item) => item.name).join(", ")}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+/** An engine Azizam can start may also run already: in a container, or because something else starts it. */
+function StartChoice({ runs, onChange, disabled }: { runs: boolean; onChange: (runs: boolean) => void; disabled?: boolean }) {
+  return (
+    <FormField
+      label="Who starts it?"
+      help="If Azizam runs in Docker, choose “It already runs”. Azizam cannot start programs outside its container."
+    >
+      {(control) => (
+        <NativeSelect
+          {...control}
+          value={runs ? "runs" : "starts"}
+          disabled={disabled}
+          onChange={(event) => onChange(event.target.value === "runs")}
+        >
+          <option value="starts">Azizam starts it from its folder</option>
+          <option value="runs">It already runs, at an address</option>
+        </NativeSelect>
+      )}
+    </FormField>
+  );
 }
 
 function Frame({

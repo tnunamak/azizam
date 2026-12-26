@@ -119,6 +119,7 @@ const remedyCases = [
   ["policy_denied", "setup", "changing access"],
   ["model_not_deployed", "setup", "not installed"],
   ["current_model_unavailable", "setup", "load one"],
+  ["engine_not_connected", "setup", "Ask the owner to add one"],
   ["service_disabled", "setup", "turn the service on"],
   ["required_file_missing", "setup", "install it"],
 ] as const;

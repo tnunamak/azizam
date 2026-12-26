@@ -568,9 +568,11 @@ def test_alias_of_a_model_outside_the_plan_is_not_available():
 
 
 def test_declared_healthy_capability_without_measured_service_is_unknown():
-    from gateway.home_api import _availability
+    from gateway.availability import project_capability
+    from gateway.home_api import _availability_code
     cap = Capability(intent="image.generate", backend="not-running", health="healthy")
-    state, reason_code = _availability(cap, {})
+    projection = project_capability(cap, service_records={}, evidence={}, records={})
+    state, reason_code = projection.status, _availability_code(projection)
     assert state == "unknown" and reason_code == "unknown"
 
 
@@ -1091,7 +1093,7 @@ def test_owner_name_never_publishes_an_email(home_case):
 def _required_media_case(manifest, monkeypatch):
     from gateway import home_api
 
-    record = SimpleNamespace(id=manifest["id"], contract=manifest)
+    record = SimpleNamespace(id=manifest["id"], contract=manifest, supported_backends=tuple(manifest.get("bindings") or ()))
     cap = Capability(intent=manifest["intent"], backend="service", workflow=record.id, policy_available=True,
                      input_modalities=home_api._derive_input_modalities(
                          home_api.settable_inputs(manifest), intent=manifest["intent"]))
@@ -1211,10 +1213,18 @@ def test_home_manifest_without_required_media_has_an_empty_list(monkeypatch):
 _BASE_HOME_ROW_PROJECTION = "def _capability_rows(capabilities, evidence, registry=None, alias_views=None, workflow_records=()) -> list[dict[str, Any]]:\n    rows = []\n    visible = project_capabilities(capabilities, service_records=registry, evidence=evidence,\n                                   workflow_records=workflow_records)\n    for cap in visible:\n        if not cap.policy_available:\n            continue\n        composed = (cap.availability if isinstance(cap.availability, Mapping)\n                    and (cap.availability.get(\"evidence\") or {}).get(\"source\") == \"dependencies\" else None)\n        if composed is not None:\n            # A gateway-composed workflow is as available as the engines it\n            # needs; the \"gateway\" pseudo-backend itself is never checked.\n            state = str(composed.get(\"status\") or \"unknown\")\n            reason = str(composed.get(\"reason_code\") or state)\n            product_availability = dict(composed)\n        else:\n            state, reason = _availability(cap, evidence, registry)\n            product_availability = project_service(cap.backend, service_records=registry, evidence=evidence,\n                                                   fallback_capability=cap).to_public_dict()\n        metadata = next((alias for view in (alias_views or {}).values() for alias in view.get(\"stable\", [])\n                         if alias.get(\"alias\") == cap.model and \"alias\" in cap.tags), None)\n        summary = summarize_capability(cap, \"client\")\n        summary.pop(\"reason\", None)\n        service = ((registry or {}).get(\"services\") or {}).get(cap.backend) or {}\n        remote = (\"remote\" in cap.tags or cap.backend_kind == \"remote\"\n                  or cap.cost_class not in {None, \"free-local\"}\n                  or is_remote_provider_config(service.get(\"config\") or {}))\n        if not remote and _declared_local_fast(cap, registry or {}):\n            summary[\"backend_kind\"] = \"local\"\n        elif remote:\n            summary[\"backend_kind\"] = \"remote\"\n        product_availability.pop(\"reason\", None)\n        product_availability.pop(\"engine\", None)\n        product_availability[\"reason_code\"] = reason\n        rows.append({**summary, **capability_presentation(cap, metadata),\n                     \"status\": state, \"available\": state in {\"ready\", \"idle\"}, \"reason_code\": reason,\n                     \"availability\": product_availability,\n                     \"typical_seconds\": _typical_seconds(cap, registry, workflow_records),\n                     \"required_input_modalities\": _required_input_modalities(cap, workflow_records),\n                     \"action_label\": _action_label(cap),\n                     \"prompt_hint\": cap.prompt_hint,\n                     \"input_words\": {modality: asset_types.input_word(modality)\n                                     for modality in cap.input_modalities if modality != \"text\"},\n                     \"recordable_input_modalities\": list(cap.recordable_inputs),\n                     \"cost_hint\": _cost_hint(summary.get(\"backend_kind\"), cap, registry)})\n    return rows\n\ndef _required_input_modalities(cap: Capability, workflow_records) -> list[str]:\n    \"\"\"The input modalities a request must carry, in the order the capability lists its inputs.\n\n    A workflow says so in its manifest: an input is required when it declares ``required: true``. A capability with no\n    manifest (a model on an engine) has no such flags, so a request is about its text when it takes text, and otherwise\n    needs everything it takes. The rest of ``input_modalities`` is optional.\n    \"\"\"\n    declared = list(cap.input_modalities)\n    record = next((item for item in workflow_records if item.id == cap.workflow), None) if cap.workflow else None\n    inputs = settable_inputs(record.contract or {}) if record is not None else None\n    if isinstance(inputs, Mapping) and inputs:\n        required = _derive_input_modalities(\n            {name: spec for name, spec in inputs.items() if isinstance(spec, Mapping) and spec.get(\"required\") is True},\n            intent=cap.intent)\n        return [modality for modality in declared if modality in required]\n    return [\"text\"] if \"text\" in declared else declared\n"
 
 
+def _base_availability(cap, evidence, registry=None):
+    from gateway.availability import project_service
+    from gateway.home_api import _availability_code
+    projection = project_service(cap.backend, service_records=registry, evidence=evidence, fallback_capability=cap)
+    return projection.status, _availability_code(projection)
+
+
 def test_every_other_home_row_field_is_unchanged_for_all_shipped_workflows(monkeypatch):
     from pathlib import Path
     import yaml
     from gateway import home_api
+    from gateway.availability import project_service
 
     root = Path(__file__).resolve().parents[1] / "manifests" / "workflows"
     paths = sorted({*root.rglob("*.yml"), *root.rglob("*.yaml")})
@@ -1225,7 +1235,7 @@ def test_every_other_home_row_field_is_unchanged_for_all_shipped_workflows(monke
         home, cap, record = _required_media_case(manifest, monkeypatch)
         assert record.id not in seen
         seen.add(record.id)
-        namespace = dict(vars(home_api))
+        namespace = {**vars(home_api), "_availability": _base_availability, "project_service": project_service}
         exec(_BASE_HOME_ROW_PROJECTION, namespace)
         before = namespace["_capability_rows"]([cap], {}, workflow_records=(record,))
         after = home._capability_rows([cap], {}, workflow_records=(record,))

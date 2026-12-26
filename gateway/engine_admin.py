@@ -336,6 +336,42 @@ def refuse_network_for_adapters(definition: Mapping[str, Any], where: Any) -> No
                          "as other engines. Run it on this computer.", field="where")
 
 
+# The name a container reaches the computer it runs on by (docker-compose.yml maps it for the gateway).
+CONTAINER_HOST = "host.docker.internal"
+
+
+async def refuse_another_computer(definition: Mapping[str, Any], address: str, *, resolve: Any = None) -> None:
+    """Refuse the address of a running engine that is not on this computer, for a kind the gateway cannot use over a network.
+
+    In a container, "this computer" is also the one that runs the container: an address ``CONTAINER_HOST`` answers.
+    """
+    from urllib.parse import urlsplit
+
+    if definition.get("process_template") is None or definition["record"].get("remote"):
+        return
+    parts = urlsplit(address)
+    lookup = resolve or engine_check._default_resolve
+
+    async def addresses(host: str) -> list[Any]:
+        try:
+            return [engine_check.plain_address(ipaddress.ip_address(host))]
+        except ValueError:
+            pass
+        try:
+            return [engine_check.plain_address(ipaddress.ip_address(str(a).split("%")[0])) for a in await lookup(host, parts.port or 80)]
+        except Exception:  # noqa: BLE001 - a name that cannot be looked up has no address
+            return []
+
+    found = await addresses((parts.hostname or "").strip("[]"))
+    if not found:
+        return  # The check that follows says that the name was not found.
+    outer = await addresses(CONTAINER_HOST)
+    if not all([a in outer or await asyncio.to_thread(engine_check.is_this_computer, a) for a in found]):
+        raise DraftError("Azizam does not yet use this kind of server on another computer. Run it on the computer that "
+                         f"runs Azizam. If Azizam or the server runs in a container, publish the server's port on that "
+                         f"computer and use the name {CONTAINER_HOST}.", field="address")
+
+
 def clean_values(definition: Mapping[str, Any], values: Mapping[str, Any], *,
                  stored_headers: Iterable[Any] = ()) -> dict[str, Any]:
     """Validate draft values against the definition's field list."""
@@ -1377,6 +1413,8 @@ class EngineService:
             if (_test_binding(definition, clean, key, str(service_id), models)
                     != _test_binding(definition, saved_clean, saved_key, str(service_id), models)):
                 raise _owner_only("Only the owner can change service settings.")
+        if record is None:
+            await refuse_another_computer(definition, clean["address"])
         existing = _existing_engines(registry, exclude=service_id)
         if record is not None:
             saved = engine_view(catalog, record, db_path=self.db_path, hop_timeout=self.hop_timeout(), env=self.env)["values"]
@@ -1604,15 +1642,19 @@ class EngineService:
         _refuse_reserved_texts(values)
         refuse_network_for_adapters(definition, values.get("where"))
         resolved = None
-        if definition.get("process_template") is not None:
+        startable = definition.get("process_template") is not None
+        if startable and not _is_owner(ctx):
+            raise _owner_only("Only the owner can add an engine that Azizam starts.")
+        # An address and no slot values: the engine already runs, so it is checked and saved like any other server.
+        if startable and (body.get("slots") is not None or not values.get("address")):
             # An engine Azizam starts: the slot values become the literal process block now, with the address they imply.
-            if not _is_owner(ctx):
-                raise _owner_only("Only the owner can add an engine that Azizam starts.")
             resolved = await asyncio.to_thread(self._resolve_process, definition, body.get("slots"))
             if values.get("address") not in (None, "", resolved.address):
                 raise DraftError("Azizam gives this engine its address from the port. Leave the address out.", field="address")
             values = {**values, "address": resolved.address}
         clean = clean_values(definition, values)
+        if startable and resolved is None:
+            await refuse_another_computer(definition, clean["address"])
         _refuse_unused_chats_at_once(values, None)
         _admin_limits(ctx, {**values, **clean}, definition, before=None)
         registry = self.store.get_service_registry()

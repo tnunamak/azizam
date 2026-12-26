@@ -275,11 +275,9 @@ Initial endpoints:
 Video durable integration contract: after `proxy.py` stores completed bytes via
 the generic asset cache and receives a `vid_*` handle, call
 `video_media_job_http.completed_asset_from_stored_video(filename=...,
-asset_id=..., content_url=build_signed_asset_url(...))`, then pass the result
-as `VideoExecutionResult.assets` into `update_from_execution_result`. Completed
-video jobs must persist an asset with `asset_id`, `filename`, `media_type`, and
-a fresh signed `content_url`; `content_response_from_job` intentionally rejects
-succeeded jobs that have no dereferenceable content URL.
+asset_id=..., content_url=build_signed_asset_url(...))`, then add the result
+to the job. Completed video jobs must persist an asset with `asset_id`,
+`filename`, `media_type`, and a fresh signed `content_url`.
 
 ### 6. SDK/App Harness — executable harness landed
 

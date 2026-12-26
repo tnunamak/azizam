@@ -72,6 +72,8 @@ class Resolved:
         """The literal block ProcessDriver reads (``engine_process._validated``). No env values, no template text."""
         block: dict[str, Any] = {"driver": "process", "start": list(self.argv), "port": {"fixed": self.port},
                                  "stop_timeout_s": self.stop_timeout_s}
+        if self.ready.get("timeout_s"):
+            block["ready_timeout_s"] = self.ready["timeout_s"]
         if self.cwd:
             block["cwd"] = self.cwd
         return block
@@ -354,7 +356,7 @@ def resolve(template: Mapping[str, Any], values: Any, *, allowed_folders: Iterab
     stop = template.get("stop") or {}
     timeout = min(float(stop.get("timeout_s", 5)), MAX_STOP_S)
     idle = template.get("idle_stop_s")
-    return Resolved(argv=argv, cwd=cwd, port=port, ready={"http": dict(template["ready"]["http"])},
+    return Resolved(argv=argv, cwd=cwd, port=port, ready={**template["ready"], "http": dict(template["ready"]["http"])},
                     stop_timeout_s=timeout, idle_stop_s=float(idle) if idle else None,
                     env_names=list(template.get("env") or ()))
 

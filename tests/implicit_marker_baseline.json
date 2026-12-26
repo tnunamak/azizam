@@ -68,7 +68,7 @@
       "activation_": 44,
       "class_type": 2,
       "mmproj": 5,
-      "model_path": 7,
+      "model_path": 2,
       "nvidia-smi": 2,
       "x-litellm": 7
     },

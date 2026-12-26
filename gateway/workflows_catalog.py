@@ -18,6 +18,7 @@ from fastapi import APIRouter, Request, status
 from fastapi.responses import JSONResponse, Response
 
 from gateway import asset_types, video_grid, video_subject
+from gateway.availability_reasons import NOT_CONNECTED
 from gateway.capabilities import Capability, summarize_capability
 from gateway.discovery import WorkflowRecord, summarize_workflow
 from gateway.manifests import choice_key
@@ -928,6 +929,7 @@ def _availability(capabilities: list[Capability]) -> dict[str, Any]:
             ("unavailable", "disabled"): "unavailable_disabled",
             ("unavailable", "unconfigured"): "unavailable_unconfigured",
             ("unavailable", "maintenance"): "unavailable_held",
+            ("unavailable", NOT_CONNECTED): NOT_CONNECTED,
         }.get((status, evidence.get("kind")), status)
         if evidence.get("source") == "dependencies":
             # A composed workflow carries its own code: an engine it needs

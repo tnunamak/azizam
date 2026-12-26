@@ -210,7 +210,7 @@ name `host.docker.internal` instead.
   Docker Desktop provides it too.
 - Listener: start the engine so it accepts connections on all interfaces, not
   only loopback. Examples: llama.cpp `llama-server --host 0.0.0.0 --port 8080`,
-  vLLM `--host 0.0.0.0`, LM Studio **Serve on Local Network**, Ollama
+  vLLM `--host 0.0.0.0`, ComfyUI `--listen 0.0.0.0`, LM Studio **Serve on Local Network**, Ollama
   `OLLAMA_HOST=0.0.0.0:11434`. If Ollama runs as a service, run
   `sudo systemctl edit ollama`, add `Environment="OLLAMA_HOST=0.0.0.0:11434"`
   under the `[Service]` line, then restart it. Check your engine's
