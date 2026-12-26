@@ -113,6 +113,8 @@ class ProcessDriver:
         self._commands_allowed = commands_allowed or _operator_allows_commands
         self._observations = observations or ObservationReader()
         self._locks: dict[str, asyncio.Lock] = {}
+        # The start each engine is in, with the record it was asked for: who comes while it runs waits for the same answer.
+        self._attempts: dict[str, tuple[Mapping[str, Any], asyncio.Task[bool]]] = {}
         self._children: dict[str, subprocess.Popen] = {}
         self._services: dict[str, Mapping[str, Any]] = {}
         self._starts: dict[str, deque[float]] = {}
@@ -122,6 +124,19 @@ class ProcessDriver:
         self._unhealthy: set[str] = set()
 
     async def ensure_ready(self, svc: Mapping[str, Any], timeout_s: float) -> bool:
+        """Make the engine answer. Callers that come while one start runs share that start and its one answer, so none
+        waits for more than one. A caller that is cancelled leaves; the start goes on for the others."""
+        try:
+            ident = _identifier(svc)
+        except ValueError:
+            return False
+        asked, task = self._attempts.get(ident, (None, None))
+        if task is None or task.done() or task.get_loop() is not asyncio.get_running_loop() or asked != svc:
+            task = asyncio.create_task(self._make_ready(svc, timeout_s))
+            self._attempts[ident] = (svc, task)
+        return await asyncio.shield(task)
+
+    async def _make_ready(self, svc: Mapping[str, Any], timeout_s: float) -> bool:
         if os.name != "posix" or not Path("/proc").exists():
             return False
         # Off blocks new starts. An engine already running keeps serving.

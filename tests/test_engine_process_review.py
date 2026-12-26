@@ -72,6 +72,35 @@ def test_failed_probe_never_stops_an_engine_with_active_requests(tmp_path):
         driver.stop(svc)
 
 
+def test_requests_that_wait_for_one_start_share_its_failure(tmp_path):
+    """An engine that never answers is started once for everybody who waits, so nobody waits for more than one start."""
+    svc = process_service(tmp_path)
+    svc["process"]["ready_timeout_s"] = 0.3
+    driver = ProcessDriver(state_dir=tmp_path / "state", commands_allowed=lambda: True, observations=Probe(False))
+    launches = []
+    launch = subprocess.Popen
+
+    def counted(argv, *args, **kwargs):
+        launches.append(argv)
+        return launch(argv, *args, **kwargs)
+
+    async def scenario():
+        gone = asyncio.create_task(driver.ensure_ready(svc, 1))
+        waiting = [asyncio.create_task(driver.ensure_ready(dict(svc), 1)) for _ in range(4)]
+        await asyncio.sleep(0.05)
+        gone.cancel()  # a request that gives up does not take the start away from the others
+        assert await asyncio.gather(*waiting) == [False] * 4
+        assert len(launches) == 1
+        assert await driver.ensure_ready(svc, 1) is False  # a later request may try again
+        assert len(launches) == 2
+
+    try:
+        with patch("gateway.engine_process.subprocess.Popen", counted):
+            run(scenario())
+    finally:
+        driver.stop(svc)
+
+
 def test_unhealthy_live_engine_is_replaced_by_the_restart_policy_after_drain(tmp_path):
     svc = process_service(tmp_path)
     svc["residency"]["idle_owner"] = "engine"
