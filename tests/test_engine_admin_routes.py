@@ -1483,3 +1483,14 @@ def test_an_engine_that_does_not_answer_its_readiness_route_fails_naming_that_ro
     assert "could not start" not in error["message"]
     assert "the engine did not answer its readiness check (GET /openapi.json)" in error["message"]
     assert "127.0.0.1" not in error["message"] and "http://" not in error["message"]
+
+
+def test_a_plain_patch_cannot_move_a_workflow_engine_to_another_computer(gateway):  # noqa: F811
+    owner, *_ = owner_and_admin(gateway)
+    created = owner.post("/admin/api/operator/services", headers=_write_headers(owner), json={
+        "definition": "workflow-image-engine", "name": "studio", "values": {"address": "http://127.0.0.1:40123"},
+        "capabilities": ["images"], "disabled": True})
+    assert created.status_code == 201, created.text
+    path = f"/admin/api/operator/services/{created.json()['service_id']}"
+    moved = owner.patch(path, headers=_write_headers(owner), json={"base_url": "http://203.0.113.9:40123"})
+    assert moved.status_code == 400 and "another computer" in moved.text, moved.text

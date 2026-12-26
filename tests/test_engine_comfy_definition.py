@@ -543,6 +543,37 @@ def test_a_saved_engine_cannot_move_to_another_computer(live, install, names, ad
     edit(values={"address": "http://host.docker.internal:40123"})  # this computer under another name is fine
 
 
+def test_a_name_that_leads_to_another_computer_later_gets_no_work(live, install, names):
+    """Saved while it is off and its name is unknown, then turned on: no job goes there, whatever the name says by then."""
+    from gateway.engine_protocol.errors import TransportFailure
+
+    fetch, _seen = fetch_for(object_info(*FULL_LIST))
+    service = service_over(live, install, workflow_manifests=lambda: MANIFESTS, fetch=fetch)
+    service_id = add_running(service, "http://later.example:40123", disabled=True)["service_id"]
+    service.store.set_service_enabled(service_id=service_id, enabled=True, actor=OWNER,
+                                      expected_generation=service.store.get_service_registry_snapshot()[1])
+    proxy.reload_runtime_config()
+    start = proxy._graph_starter(service_id)
+    for found, words in ((None, "could not find"), (["203.0.113.9"], "another computer")):
+        if found:
+            names["later.example"] = found
+        with pytest.raises(TransportFailure, match=words):
+            asyncio.run(start())
+    names["later.example"] = ["127.0.0.1"]
+    asyncio.run(start())
+
+
+def test_the_plain_edit_of_an_address_refuses_another_computer_too(live, install, names):
+    fetch, _seen = fetch_for(object_info(*FULL_LIST))
+    service = service_over(live, install, workflow_manifests=lambda: MANIFESTS, fetch=fetch)
+    service_id = add_running(service, "http://127.0.0.1:40123")["service_id"]
+    for form in ({"base_url": "http://203.0.113.9:40123"}, {"host": "studio.example"}, {"host": "203.0.113.9", "port": 40123}):
+        with pytest.raises(engine_admin.DraftError, match="another computer"):
+            asyncio.run(service.refuse_moved_form(service_id, form))
+    for form in ({"base_url": "http://127.0.0.1:40124"}, {"name": "Other name"}, {"port": 40125}):
+        asyncio.run(service.refuse_moved_form(service_id, form))
+
+
 def test_slots_and_an_address_that_differs_are_still_refused(live, install):
     service = service_over(live, install)
     with pytest.raises(engine_admin.DraftError, match="Leave the address out"):

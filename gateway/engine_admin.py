@@ -338,19 +338,19 @@ def refuse_network_for_adapters(definition: Mapping[str, Any], where: Any) -> No
 
 # The name a container reaches the computer it runs on by (docker-compose.yml maps it for the gateway).
 CONTAINER_HOST = "host.docker.internal"
+ANOTHER_COMPUTER = (
+    "Azizam does not yet use this kind of server on another computer. Run it on the computer that runs Azizam. If Azizam or "
+    f"the server runs in a container, publish the server's port on that computer and use the name {CONTAINER_HOST}.")
 
 
-async def refuse_another_computer(definition: Mapping[str, Any], address: str, *, resolve: Any = None) -> None:
-    """Refuse the address of a running engine that is not on this computer, for a kind the gateway cannot use over a network.
+async def on_this_computer(address: str) -> bool | None:
+    """Whether every address the name in ``address`` leads to is this computer; ``None`` when the name is not found.
 
     In a container, "this computer" is also the one that runs the container: an address ``CONTAINER_HOST`` answers.
     """
     from urllib.parse import urlsplit
 
-    if definition.get("process_template") is None or definition["record"].get("remote"):
-        return
     parts = urlsplit(address)
-    lookup = resolve or engine_check._default_resolve
 
     async def addresses(host: str) -> list[Any]:
         try:
@@ -358,18 +358,37 @@ async def refuse_another_computer(definition: Mapping[str, Any], address: str, *
         except ValueError:
             pass
         try:
-            return [engine_check.plain_address(ipaddress.ip_address(str(a).split("%")[0])) for a in await lookup(host, parts.port or 80)]
+            return [engine_check.plain_address(ipaddress.ip_address(str(a).split("%")[0]))
+                    for a in await engine_check._default_resolve(host, parts.port or 80)]
         except Exception:  # noqa: BLE001 - a name that cannot be looked up has no address
             return []
 
     found = await addresses((parts.hostname or "").strip("[]"))
     if not found:
-        return  # The check that follows says that the name was not found.
-    outer = await addresses(CONTAINER_HOST)
-    if not all([a in outer or await asyncio.to_thread(engine_check.is_this_computer, a) for a in found]):
-        raise DraftError("Azizam does not yet use this kind of server on another computer. Run it on the computer that "
-                         f"runs Azizam. If Azizam or the server runs in a container, publish the server's port on that "
-                         f"computer and use the name {CONTAINER_HOST}.", field="address")
+        return None
+    away = [a for a in found if not await asyncio.to_thread(engine_check.is_this_computer, a)]
+    return not away or set(away) <= set(await addresses(CONTAINER_HOST))
+
+
+def only_on_this_computer(definition: Mapping[str, Any] | None) -> bool:
+    """Whether the gateway uses this kind of engine only on its own computer."""
+    return definition is not None and definition.get("process_template") is not None and not definition["record"].get("remote")
+
+
+async def refuse_another_computer(definition: Mapping[str, Any], address: str) -> None:
+    """Refuse to save an address on another computer, for a kind the gateway cannot use over a network. A name that is not
+    found yet can be saved; ``address_problem`` judges it again before work goes there."""
+    if only_on_this_computer(definition) and await on_this_computer(address) is False:
+        raise DraftError(ANOTHER_COMPUTER, field="address")
+
+
+async def address_problem(record: Mapping[str, Any], address: str) -> str | None:
+    """Why no work may go to the saved engine ``record`` at ``address`` now, or ``None``. A saved name can lead somewhere else
+    today than when it was checked. An engine that names no definition was not added here and is not judged."""
+    if not record.get("definition") or not only_on_this_computer(load_engine_catalog().definition(record["definition"])):
+        return None
+    here = await on_this_computer(address)
+    return None if here else ANOTHER_COMPUTER if here is False else "Azizam could not find the engine's address."
 
 
 def _moves(definition: Mapping[str, Any], clean: Mapping[str, Any], before: Mapping[str, Any]) -> bool:
@@ -1787,6 +1806,17 @@ class EngineService:
 
         record = (self.store.get_service_registry().get("services") or {}).get(service_id)
         return isinstance(record, Mapping) and bool(offerings_config(record))
+
+    async def refuse_moved_form(self, service_id: str, form: Mapping[str, Any]) -> None:
+        """The address rule of ``update`` for an edit that names a plain base URL, host or port instead of field values."""
+        record = (self.store.get_service_registry().get("services") or {}).get(service_registry.normalize_id(service_id))
+        stored = (record or {}).get("config") or {}
+        named = {key: form[key] for key in ("base_url", "host", "port", "scheme") if form.get(key) not in (None, "")}
+        definition = self.catalog().definition(stored.get("definition"))
+        if not named or not only_on_this_computer(definition):
+            return
+        kept = {key: value for key, value in stored.items() if "base_url" not in named and key in ("host", "port", "scheme")}
+        await refuse_another_computer(definition, service_registry.service_base_url({**kept, **named}))
 
     async def update(self, ctx: Any, service_id: str, body: Mapping[str, Any], *, expected_generation: int) -> dict[str, Any]:
         if body.get("recheck") is True and not _is_owner(ctx):

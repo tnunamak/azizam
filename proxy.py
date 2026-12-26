@@ -1328,17 +1328,27 @@ def _graph_adapter(capability: str):
 
 
 def _graph_starter(service_id: str) -> Callable[[], Awaitable[None]] | None:
-    """What a graph session awaits before it sends work: the start of an engine whose process this gateway owns, else ``None``.
+    """What a graph session awaits before it sends work: that a saved engine is still on this computer, and the start of an
+    engine whose process this gateway owns. ``None`` when neither applies.
 
     An address that answers is used as it is, whoever started the program there, so the gateway never starts a second copy
     (``ProcessDriver`` refuses a taken port as well). An engine something else starts is left alone, as before."""
+    from gateway import engine_admin
     from gateway.engine_contract_view import process_config
     record = (config.get("backends") or {}).get(service_id)
-    if not isinstance(record, Mapping) or process_config(record).get("driver") != "process":
+    if not isinstance(record, Mapping):
+        return None
+    owned = process_config(record).get("driver") == "process"
+    if not owned and not record.get("definition"):
         return None
 
     async def start() -> None:
-        parts = urlsplit(service_registry.engine_origin(record))
+        origin = service_registry.engine_origin(record)
+        if problem := await engine_admin.address_problem(record, origin):
+            raise TransportFailure("unreachable", problem)
+        if not owned:
+            return
+        parts = urlsplit(origin)
         try:
             _, writer = await asyncio.wait_for(asyncio.open_connection(parts.hostname, parts.port), 1)
         except (OSError, asyncio.TimeoutError):
