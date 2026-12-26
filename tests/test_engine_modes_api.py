@@ -159,6 +159,22 @@ def test_status_shows_the_same_sentence(rig):
     assert sentence not in json.dumps(client.get("/admin/api/status").json(), ensure_ascii=False)
 
 
+def test_status_provider_failure_logs_only_exception_type(rig, monkeypatch, caplog):
+    import status_endpoint
+
+    async def fail(_config):
+        raise RuntimeError("fixture details")
+
+    monkeypatch.setattr(status_endpoint, "get_cached_status", fail)
+    client, *_ = rig
+    with caplog.at_level("ERROR", logger="gateway.admin_api"):
+        shown = client.get("/admin/api/status")
+    assert shown.status_code == 200, shown.text
+    assert shown.json()["status"]["current_health"]["state"] == "unavailable"
+    assert "admin status provider failed: RuntimeError" in caplog.text
+    assert "fixture details" not in caplog.text
+
+
 def _engine(client):
     return client.get(URL).json()["running"]["engines"][0]
 

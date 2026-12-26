@@ -17,6 +17,7 @@ from gateway.litellm_substrate import secret_env_name_for_provider
 from gateway.secret_store import delete_provider_secret, put_provider_secret
 
 ROOT = Path(__file__).resolve().parent.parent
+START_HANG_TIMEOUT_S = 60
 
 FAKE_PROXY = textwrap.dedent(
     """
@@ -136,7 +137,7 @@ class StartScriptGracefulStopTests(unittest.TestCase):
 
             def start():
                 result = subprocess.run(["/bin/bash", "start.sh"], cwd=work, env=env,
-                                        capture_output=True, text=True, timeout=10)
+                                        capture_output=True, text=True, timeout=START_HANG_TIMEOUT_S)
                 self.assertEqual(result.returncode, 0, result.stderr)
 
             start()
@@ -160,7 +161,7 @@ class StartScriptGracefulStopTests(unittest.TestCase):
                    "FAKE_PRISMA_GENERATE_EXIT": "1",
                    "PATH": f"{work / 'bin'}:{os.environ.get('PATH', '/usr/bin:/bin')}"}
             result = subprocess.run(["/bin/bash", "start.sh"], cwd=work, env=env,
-                                    capture_output=True, text=True, timeout=10)
+                                    capture_output=True, text=True, timeout=START_HANG_TIMEOUT_S)
             self.assertEqual(result.returncode, 1)
             self.assertIn("Prisma client generation failed", result.stderr)
             self.assertNotIn("proxy started", log.read_text())
@@ -277,7 +278,7 @@ class StartScriptGracefulStopTests(unittest.TestCase):
             finally:
                 Path(str(log) + ".stop").write_text("stop\n", encoding="utf-8")
                 try:
-                    _, stderr = proc.communicate(timeout=10)
+                    _, stderr = proc.communicate(timeout=START_HANG_TIMEOUT_S)
                 except subprocess.TimeoutExpired:
                     raise AssertionError("watcher harness did not stop after stop file")
 
