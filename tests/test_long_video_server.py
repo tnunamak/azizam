@@ -221,6 +221,19 @@ def test_clips_with_only_soft_faults_still_give_a_video_and_the_report_tells_the
         assert [row["part"] for row in body["report"]["parts_with_faults"]] == [2, 3], body
 
 
+def test_a_part_keeps_its_own_faulty_try_once_enough_parts_are_repeats(tmp_path, picture):
+    """One good clip of six used to fail the whole video, although every other part had a try that only stood still."""
+    with ClipGateway() as gateway, running(tmp_path, gateway) as client:
+        gateway.default, gateway.script = "frozen", {0: "good"}
+        job_id = job_of(submit(client, picture, seconds=5))
+        body = wait(client, job_id)
+        assert body["state"] == "ready" and body["report"]["repeated_parts"] == [5, 6], body  # a third of six
+        assert [row["part"] for row in body["report"]["parts_with_faults"]] == [2, 3, 4], body
+        said = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format_tags=comment", "-of", "csv=p=0",
+                               str(film(client, job_id, tmp_path))], capture_output=True, text=True, check=True).stdout
+        assert "These parts repeat another part: 5, 6." in said
+
+
 def test_a_clip_of_the_wrong_length_is_made_again_and_a_silent_one_does_not_stop_the_join(tmp_path, picture, monkeypatch):
     monkeypatch.setattr(service, "JOIN_AT_ONCE", 2)  # and a long row of clips is joined in groups, to the same frame count
     with ClipGateway() as gateway, running(tmp_path, gateway) as client:
@@ -260,6 +273,21 @@ def test_the_same_request_after_a_failure_goes_on_with_the_finished_clips(tmp_pa
         assert client.get(f"/v1/jobs/{first}").status_code == 404
 
 
+def test_a_failed_job_stays_until_the_one_that_goes_on_is_written(tmp_path, picture, monkeypatch):
+    recipe = {**STILL, "bad_clip": {"tries": 1, "then": "fail"}}
+    with ClipGateway() as gateway, running(tmp_path, gateway, recipe) as client:
+        gateway.script = {1: "elsewhere"}
+        first = job_of(submit(client, picture))
+        assert wait(client, first)["state"] == "failed"
+        with monkeypatch.context() as full:
+            full.setattr(service.Job, "save", lambda job: (_ for _ in ()).throw(OSError(28, "No space left on device")))
+            refused = submit(client, picture)
+            assert refused.status_code == 503 and "Try again later" in refused.json()["error"]["message"]
+        assert client.get(f"/v1/jobs/{first}").json()["state"] == "failed"
+        assert wait(client, job_of(submit(client, picture)))["state"] == "ready"
+        assert len(gateway.orders) == 4  # the good clip was still there
+
+
 def test_a_restart_goes_on_where_the_work_stopped_and_orders_nothing_twice(tmp_path, picture):
     with ClipGateway() as gateway:
         gateway.script = {1: "slow"}
@@ -283,6 +311,33 @@ def test_a_cancel_stops_the_clip_at_the_gateway_and_drops_the_work(tmp_path, pic
         until(lambda: gateway.canceled == ["job-0"])
         until(lambda: not list((tmp_path / "work" / "jobs").iterdir()))
         assert client.get(f"/v1/jobs/{job_id}").status_code == 404
+
+
+def test_a_canceled_job_does_not_start_again_when_the_service_stops_before_its_folder_is_gone(tmp_path, picture, monkeypatch):
+    with ClipGateway() as gateway:
+        gateway.default = "slow"
+        with running(tmp_path, gateway) as client:
+            job_id = job_of(submit(client, picture))
+            until(lambda: gateway.orders)
+            with monkeypatch.context() as stopped:
+                stopped.setattr(service.shutil, "rmtree", lambda *_, **__: None)
+                assert client.delete(f"/v1/jobs/{job_id}").status_code == 200
+                until(lambda: gateway.canceled)
+        assert (tmp_path / "work" / "jobs" / job_id / "job.json").is_file()
+        with running(tmp_path, gateway) as client:
+            assert client.get(f"/v1/jobs/{job_id}").status_code == 404
+        assert len(gateway.orders) == 1 and not list((tmp_path / "work" / "jobs").iterdir())
+
+
+def test_a_job_nobody_asks_for_stops_its_clip_and_can_go_on_later(tmp_path, picture):
+    with ClipGateway() as gateway, running(tmp_path, gateway, limits={"unwatched_s": 0.5}) as client:
+        gateway.default = "slow"
+        job_id = job_of(submit(client, picture))
+        until(lambda: gateway.canceled == ["job-0"])
+        body = until(lambda: (found := client.get(f"/v1/jobs/{job_id}").json())["state"] == "failed" and found)
+        assert body["error"]["message"] == service.UNWATCHED
+        gateway.default = "good"
+        assert wait(client, job_of(submit(client, picture)))["state"] == "ready"
 
 
 def test_a_given_sound_is_cut_in_its_pauses_sent_piece_by_piece_and_kept_whole(tmp_path, picture):

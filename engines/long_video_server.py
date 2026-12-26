@@ -26,7 +26,8 @@ Config file (JSON)::
       "work_dir": "~/.cache/long-video",
       "recipes": "<recipe file; the shipped one when absent>",
       "offer": ["<recipe id>", "..."],
-      "limits": {"max_upload_mb": 64, "max_queued": 4, "keep_s": 172800, "clip_timeout_s": 7200, "patience_s": 21600}
+      "limits": {"max_upload_mb": 64, "max_queued": 4, "keep_s": 172800, "clip_timeout_s": 7200, "patience_s": 21600,
+                 "unwatched_s": 3600}
     }
 
 Only ``port``, ``gateway_url``, ``key_file`` and ``work_dir`` are required. Without ``offer`` the service offers the recipes that
@@ -66,7 +67,8 @@ from python_multipart.multipart import MultipartParser, parse_options_header
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import long_video_checks as checks  # noqa: E402 - a sibling file; this service is started by its path
 
-LIMITS = {"max_upload_mb": 64, "max_queued": 4, "keep_s": 172800, "clip_timeout_s": 7200, "patience_s": 21600}
+LIMITS = {"max_upload_mb": 64, "max_queued": 4, "keep_s": 172800, "clip_timeout_s": 7200, "patience_s": 21600,
+          "unwatched_s": 3600}
 RECIPES = Path(__file__).with_name("long_video_recipes.json")
 FILES = {"image": "picture", "sound": "sound"}
 FIELDS = ("model", "prompt", "seconds", "seed")
@@ -79,6 +81,7 @@ GATEWAY_REFUSED = "Azizam refused to make a clip for this video. The recipe or t
 GATEWAY_GONE = "Azizam did not answer for too long. The finished clips are kept: send the same request again to go on."
 ENGINE_GONE = "The engine that makes the clips was not there for too long. The finished clips are kept: send the same request again to go on."
 STOPPED = "The video could not be made."
+UNWATCHED = "Nobody asked for this video for too long, so the work stopped. The finished clips are kept: send the same request again to go on."
 
 
 class Refusal(Exception):
@@ -91,6 +94,10 @@ class Refusal(Exception):
 
 class Canceled(Exception):
     pass
+
+
+class Unwatched(Refusal):
+    """Nobody asked for the job for ``unwatched_s``: its order was lost, or the gateway is gone."""
 
 
 class Failed(Exception):
@@ -243,7 +250,7 @@ class Gateway:
                     raise ClipFailed("timeout")
                 self._pause(self.config.poll_s)
                 job = self.json("GET", address)
-        except (Canceled, ClipFailed):
+        except (Canceled, ClipFailed, Unwatched):
             try:
                 urllib.request.urlopen(urllib.request.Request(  # noqa: S310 - the configured gateway
                     self.config.gateway_url + address + "/cancel", data=b"{}", method="POST",
@@ -299,6 +306,7 @@ class Job:
     error: str | None = None
     finished_at: float = 0.0
     canceled: threading.Event = field(default_factory=threading.Event)
+    asked_at: float = field(default_factory=time.monotonic)  # the last time somebody asked how it goes
 
     def save(self) -> None:
         write_json(self.folder / "job.json", {"id": self.id, "recipe": self.recipe_id, "state": self.state, "error": self.error,
@@ -375,13 +383,20 @@ class Maker:
             if len(waiting) >= HOPELESS and not self._good(plan) and not any(self._usable(clips[one]) for one in waiting):
                 break  # and the first of them ends the job below
         good = sum(clip["use"] is not None for clip in clips)
-        repeated = waiting if self._good(plan) else [index for index in waiting if not self._usable(clips[index])]
-        most = len(clips) * self.recipe["bad_clip"].get("most_repeated", 1 / 3)
+        # A repeat of a good clip is seen less than a fault, but only so many: after that a part keeps its own best try, faults named.
+        repeated = [index for index in waiting if not self._usable(clips[index])]
+        most = int(len(clips) * self.recipe["bad_clip"].get("most_repeated", 1 / 3))
         if len(repeated) > most and (good or len(repeated) < len(waiting)):
             raise Refusal(502, "too_few_clips", f"Only {good} of {len(clips)} parts could be made well enough, and the rest would repeat "
                           "them. The good parts are kept: send the same request again to go on.")
-        for index in sorted(waiting, key=lambda index: not self._usable(clips[index])):
-            self._settle(plan, index)
+        own = sorted((index for index in waiting if index not in repeated), key=lambda index: min(self._usable(clips[index])))
+        if self._good(plan):  # the worst of them are repeats too, as far as the limit allows
+            own = own[:max(0, len(own) - (most - len(repeated)))]
+        for index in own:
+            self._settle(plan, index, own=True)
+        for index in waiting:
+            if clips[index]["use"] is None:
+                self._settle(plan, index)
         return self._join(plan)
 
     @staticmethod
@@ -541,13 +556,14 @@ class Maker:
                 found.append({"measure": rule["measure"], "hard": bool(rule.get("hard")), "value": round(value, 3), "says": rule["says"]})
         return found
 
-    def _settle(self, plan: dict[str, Any], index: int) -> None:
-        """No try passed. A clip that starts and ends on the picture can stand in for another; a clip made to a sound cannot."""
+    def _settle(self, plan: dict[str, Any], index: int, *, own: bool = False) -> None:
+        """No try passed. A clip that starts and ends on the picture can stand in for another; a clip made to a sound cannot.
+        ``own``: keep the part's own best try, whose faults the report names."""
         clip, then = plan["clips"][index], self.recipe["bad_clip"]["then"]
         usable, good = self._usable(clip), self._good(plan)
         if not good and not usable:
             good = [other for other in plan["clips"] if other.get("with_faults")]
-        if then == "reuse" and good:
+        if then == "reuse" and good and not own:
             used = [other["use"] for other in plan["clips"]]  # the least repeated one, and of those the farthest away
             other = min(good, key=lambda other: (used.count(other["use"]), -abs(other["start"] - clip["start"])))
             clip.update(use=other["use"], frames=other["frames"], kept=other["kept"], stand_in=True)
@@ -590,7 +606,7 @@ class Maker:
                      for number, group in enumerate(groups)]
             level += 1
         partial = self.folder / "video.part.mp4"
-        frames = self._merge(plan, parts, partial, [*join["encode"], "-metadata", f"comment={MACHINE_MADE}"],
+        frames = self._merge(plan, parts, partial, [*join["encode"], "-metadata", f"comment={self._remark()}"],
                              given if given.is_file() else None).frames
         made = checks.small_frames(self.config.ffmpeg, partial, 16, 16, kind="gray")
         sound = len(checks.quiet_curve(self.config.ffmpeg, partial)) * 0.02
@@ -598,6 +614,11 @@ class Maker:
             raise Failed(f"the joined video has {len(made)} frames and {sound:.2f} s of sound, not {frames} frames")
         partial.replace(done)
         return done
+
+    def _remark(self) -> str:
+        """What the file says about itself: a machine made it, and which parts show the same clip as another."""
+        again = ", ".join(map(str, self.report().get("repeated_parts") or ()))
+        return MACHINE_MADE + (f" These parts repeat another part: {again}." if again else "")
 
     def _merge(self, plan: dict[str, Any], parts: list["Part"], target: Path, encode: list[str], given: Path | None = None) -> "Part":
         """Join ``parts`` into ``target``. Frames are counted, not timed, so the time stamps of a clip cannot shift anything."""
@@ -658,8 +679,8 @@ class Jobs:
         self.stopping = threading.Event()
         for folder in sorted(self.root.iterdir(), key=lambda path: path.stat().st_mtime):
             saved = read_json(folder / "job.json")
-            if saved is None or saved["recipe"] not in config.recipes:
-                shutil.rmtree(folder, ignore_errors=True)  # an upload that never became a job, or a recipe that is gone
+            if saved is None or saved["state"] == "canceled" or saved["recipe"] not in config.recipes:
+                shutil.rmtree(folder, ignore_errors=True)  # an upload that never became a job, a canceled one, or a recipe that is gone
                 continue
             job = Job(saved["id"], folder, saved["recipe"], saved["state"], saved["error"], saved["finished_at"])
             self.jobs[job.id] = job
@@ -680,26 +701,34 @@ class Jobs:
             job_id = secrets.token_hex(16)
             folder = self.root / job_id
             if old is not None:
-                del self.jobs[old.id]
                 old.folder.rename(folder)
+                old.folder = folder
+                self._renew(folder, job_id)
                 shutil.rmtree(upload, ignore_errors=True)
-                plan = read_json(folder / "plan.json")
-                for index, clip in enumerate((plan or {}).get("clips") or []):
-                    if clip["use"] is None:  # new chances for the part that failed, with seeds it has not had
-                        clip.update(tries=[], seed=random.Random(f"{job_id}{index}").randrange(2**32))
-                        for path in folder.glob(f"clip-{index:03}-*"):
-                            path.unlink()
-                if plan:
-                    write_json(folder / "plan.json", plan)
-                    write_json(folder / "request.json", {**read_json(folder / "request.json"), "token": job_id})
             else:
                 upload.rename(folder)
             job = Job(job_id, folder, recipe_id)
             job.save()
+            if old is not None:  # only now: until the new job is written, the old one stays, with all its clips
+                del self.jobs[old.id]
             self.jobs[job.id] = job
             self.waiting.append(job)
             self.lock.notify_all()
             return job
+
+    @staticmethod
+    def _renew(folder: Path, token: str) -> None:
+        """New chances for the parts that failed, with seeds they have not had."""
+        plan = read_json(folder / "plan.json")
+        if not plan:
+            return
+        failed = [index for index, clip in enumerate(plan["clips"]) if clip["use"] is None]
+        for index in failed:
+            plan["clips"][index].update(tries=[], seed=random.Random(f"{token}{index}").randrange(2**32))
+            for path in folder.glob(f"clip-{index:03}-*"):  # first the files: a new try must never find an old clip under its name
+                path.unlink()
+        write_json(folder / "request.json", {**read_json(folder / "request.json"), "token": token})
+        write_json(folder / "plan.json", plan)
 
     def cancel(self, job_id: str) -> bool:
         with self.lock:
@@ -707,7 +736,9 @@ class Jobs:
             if job is None:
                 return False
             job.canceled.set()
-            if job.state == "working":
+            working, job.state = job.state == "working", "canceled"
+            job.note()  # so that a restart before the folder is gone does not start the work again
+            if working:
                 return True  # the worker drops the folder when it lets go of it
             if job in self.waiting:
                 self.waiting.remove(job)
@@ -729,6 +760,8 @@ class Jobs:
             def stop(job: Job = job) -> None:
                 if job.canceled.is_set() or self.stopping.is_set():
                     raise Canceled
+                if time.monotonic() - job.asked_at > self.config.limits["unwatched_s"]:
+                    raise Unwatched(503, "unwatched", UNWATCHED)  # else hours of card time for nobody
 
             try:
                 Maker(self.config, job, self.config.recipes[job.recipe_id], stop).make()
@@ -878,6 +911,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         with jobs.lock:
             job = jobs.jobs.get(pieces[0]) if pieces else None
+            if job is not None:
+                job.asked_at = time.monotonic()
         if job is None or len(pieces) not in (1, 3):
             self._refuse(Refusal(404, "not_found", "Not found."))
         elif len(pieces) == 1:
@@ -928,6 +963,9 @@ class Handler(BaseHTTPRequestHandler):
             self._refuse(refusal)
         except ValueError:
             self._refuse(Refusal(400, "invalid_request", "The upload is not valid multipart data."))
+        except OSError as error:  # a full disk
+            print(f"a request was not kept: {error}", file=sys.stderr)
+            self._refuse(Refusal(503, "not_kept", "The video could not be started. Try again later."))
         finally:
             shutil.rmtree(folder, ignore_errors=True)
 
