@@ -13,7 +13,7 @@
         "scene": "A fixed camera holds the framing of the picture. The light stays the same.",
         "moves": [
           "The subject breathes and shifts slightly, then returns to the first pose.",
-          "A light breeze moves what is loose in the scene, then everything settles as at the start.",
+          "The subject lifts the chest a little with one slow breath, then returns to the first pose.",
           "The subject looks a little to the side, then back to the first pose.",
           "Small movements run through the background, then the scene rests as at the start."
         ],
@@ -61,7 +61,7 @@
         "scene": "A fixed camera holds the framing of the picture. The light stays the same.",
         "moves": [
           "The subject breathes and shifts slightly, then returns to the first pose.",
-          "A light breeze moves what is loose in the scene, then everything settles as at the start.",
+          "The subject lifts the chest a little with one slow breath, then returns to the first pose.",
           "The subject looks a little to the side, then back to the first pose.",
           "Small movements run through the background, then the scene rests as at the start."
         ],
@@ -102,14 +102,14 @@
       "sizes": [[960, 512], [512, 960], [704, 704]],
       "words": {
         "model": "vision",
-        "ask": "This picture is the first and the last frame of a short video clip in which the person speaks or sings to a sound that is already there. Describe it for a video model, and give {count} different small natural gestures that begin and end in exactly this pose and framing. The wish of the person: {wish}\nRules: the camera is fixed; nobody and nothing enters or leaves; loose hair, curtains and cloth stay still, and hands stay where they are; no text; say what is there, never what is not; each gesture is one sentence that ends with the return to the first pose.\nAnswer only with JSON: {\"scene\": \"...\", \"moves\": [\"...\"]}",
+        "ask": "This picture is the first and the last frame of a short video clip in which the person speaks or sings to a sound that is already there. Describe it for a video model, and give {count} different small natural movements that begin and end in exactly this pose and framing. The wish of the person: {wish}\nRules: the camera is fixed; nobody and nothing enters or leaves; loose hair, curtains and cloth stay still, and hands stay where they are; no text; say what is there, never what is not; each movement is one sentence that ends with the return to the first pose.\nAnswer only with JSON: {\"scene\": \"...\", \"moves\": [\"...\"]}",
         "no_wish": "none, choose what fits the picture",
         "hears": "whisper-1",
         "said": " The words are: \"{words}\"",
         "scene": "A fixed camera holds the framing of the picture. The light stays the same.",
         "moves": [
           "The head tilts a little with the words, then returns to the first pose.",
-          "One hand makes a small gesture, then returns to the first pose.",
+          "The shoulders rise a little with a breath, then return to the first pose.",
           "The person looks into the camera and nods slightly, then rests as at the start."
         ],
         "prompt": "{scene} The person says or sings exactly the words of the given sound; lips and jaw follow every syllable, and the mouth rests closed in the pauses.{said} {move}\n\nAudio: the given voice."
@@ -150,14 +150,14 @@
       "sizes": [[960, 544], [544, 960], [736, 736]],
       "words": {
         "model": "vision",
-        "ask": "This picture is the first and the last frame of a short video clip in which the person speaks or sings to a sound that is already there. Describe it for a video model, and give {count} different small natural gestures that begin and end in exactly this pose and framing. The wish of the person: {wish}\nRules: the camera is fixed; nobody and nothing enters or leaves; loose hair, curtains and cloth stay still, and hands stay where they are; no text; say what is there, never what is not; each gesture is one sentence that ends with the return to the first pose.\nAnswer only with JSON: {\"scene\": \"...\", \"moves\": [\"...\"]}",
+        "ask": "This picture is the first and the last frame of a short video clip in which the person speaks or sings to a sound that is already there. Describe it for a video model, and give {count} different small natural movements that begin and end in exactly this pose and framing. The wish of the person: {wish}\nRules: the camera is fixed; nobody and nothing enters or leaves; loose hair, curtains and cloth stay still, and hands stay where they are; no text; say what is there, never what is not; each movement is one sentence that ends with the return to the first pose.\nAnswer only with JSON: {\"scene\": \"...\", \"moves\": [\"...\"]}",
         "no_wish": "none, choose what fits the picture",
         "hears": "whisper-1",
         "said": " The words are: \"{words}\"",
         "scene": "A fixed camera holds the framing of the picture. The light stays the same.",
         "moves": [
           "The head tilts a little with the words, then returns to the first pose.",
-          "One hand makes a small gesture, then returns to the first pose.",
+          "The shoulders rise a little with a breath, then return to the first pose.",
           "The person looks into the camera and nods slightly, then rests as at the start."
         ],
         "prompt": "[Shot 1] {scene} The person says or sings exactly the words of the given sound; lips and jaw follow every syllable, and the mouth rests closed in the pauses.{said} {move}\n\nAudio: the given voice."

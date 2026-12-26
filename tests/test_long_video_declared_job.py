@@ -210,6 +210,14 @@ def test_a_shipped_recipe_checks_both_ends_of_every_clip(name):
     assert recipe["words"]["prompt"].format(scene="S", move="M", said="") and "{count}" in recipe["words"]["ask"] and "{wish}" in recipe["words"]["ask"]
 
 
+@pytest.mark.parametrize("name", RECIPES)
+def test_a_shipped_recipe_asks_for_no_movement_of_hands_or_loose_things(name):
+    """In the first film "her fingers tighten around the cup" became a thumbs-up, and a breeze blew a curtain through the picture."""
+    words = RECIPES[name]["words"]
+    assert "hands stay where they are" in words["ask"] and "loose hair, curtains and cloth stay still" in words["ask"]
+    assert not [move for move in words["moves"] if any(word in move.lower() for word in ("hand", "finger", "loose", "breeze", "wind"))]
+
+
 def test_only_the_recipe_that_everybody_may_use_is_offered_without_being_named():
     """The others need a licence that covers you, or a first good run; the owner names them in the config of the service."""
     assert [name for name, recipe in RECIPES.items() if recipe.get("offered", True)] == ["still-minute"]
