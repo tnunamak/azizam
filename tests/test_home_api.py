@@ -49,7 +49,7 @@ def home_case(tmp_path):
                            other_cred=other_cred, calls=[], logged_in=True, owner=True,
                            health={"backends": [{"key": "service", "live_status": "up"}]},
                            fast=True, health_error=False, plan=everything, ledger=tmp_path / "provider_spend.db",
-                           capabilities_override=None, aliases_override=None,
+                           capabilities_override=None, aliases_override=None, usual={},
                            registry={"services": {"service": {"enabled": True, "config": {"gateway_lifecycle": True}}}})
     def require_session(request):
         if not case.logged_in:
@@ -82,7 +82,8 @@ def home_case(tmp_path):
                                          aliases=lambda: case.aliases_override or {"chat": {"stable": [{"alias": "fast", "resolves_to": "demo"}]}, "images": {"stable": [{"alias": "image", "resolves_to": "picture"}]}},
                                          public_base_url=lambda _request: "https://gateway.example",
                                          status_provider=status, admin_auth=admin_auth,
-                                         spend_ledger_path=lambda: case.ledger))
+                                         spend_ledger_path=lambda: case.ledger,
+                                         usual_seconds=lambda workflow: case.usual.get(workflow)))
     @app.post("/v1/chat/completions")
     async def chat(request: Request):
         case.calls.append((request.url.path, dict(request.headers), await request.json()))
@@ -141,6 +142,16 @@ def test_home_uses_allowed_capabilities_and_owned_last_five(home_case):
     assert c.key not in response.text and "sha256:" not in response.text
     assert admin_store.get_credential(c.cred["id"], path=c.db)["last_used_at"] is None
     assert response.headers["cache-control"] == "no-store"
+
+
+def test_home_says_how_long_a_workflow_usually_takes_from_its_own_runs(home_case):
+    c = home_case
+    c.capabilities_override = lambda _identity: [Capability(
+        intent="audio.generate", backend="service", workflow="audio.generate.song", policy_available=True,
+        input_modalities=("text",), output_modalities=("audio",))]
+    assert [row["typical_seconds"] for row in c.http.get("/me/api/home").json()["capabilities"]] == [None]
+    c.usual = {"audio.generate.song": 42}
+    assert [row["typical_seconds"] for row in c.http.get("/me/api/home").json()["capabilities"]] == [42]
 
 
 def test_a_home_row_carries_its_prompt_hint_and_the_words_for_the_files_it_takes(home_case):

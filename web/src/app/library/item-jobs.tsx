@@ -1,8 +1,11 @@
 "use client";
 
 import { useRef, useState, type ReactNode } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Blocks } from "lucide-react";
+import { CancelWork } from "@/components/jobs/job-result";
+import { KEEPS_GOING } from "@/components/jobs/job-view";
+import { workNoun } from "@/components/jobs/sent-work";
 import { useFileJob } from "@/components/jobs/use-file-job";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -44,6 +47,8 @@ export function ItemJobs({ assetId, mediaType, personId, enabled, children, made
   const offers = enabled ? offersForFile(offered, mediaType) : [];
   const [asking, setAsking] = useState<JobOffer | null>(null);
   const { started, job, running, follow } = useFileJob(personId, assetId);
+  const queryClient = useQueryClient();
+  const stopping = job?.cancel_requested === true;
   const startedOffer = offers.find((offer) => offer.id === started?.offerId);
   const failed = job?.status === "failed" ? job.error?.trim() || "This couldn’t finish. Try again." : null;
   return (
@@ -61,10 +66,17 @@ export function ItemJobs({ assetId, mediaType, personId, enabled, children, made
         <div role="status" className="bg-muted rounded-control flex items-start gap-3 p-3">
           <Spinner className="mt-0.5 size-4 shrink-0" />
           <div className="min-w-0">
-            <p className="text-meta font-medium">{startedOffer ? jobRunning(startedOffer) : "Working on it…"}</p>
-            <p className="text-muted-foreground text-meta">You can close this. The result will be in your Library.</p>
+            <p className="text-meta font-medium">{stopping ? "Stopping…" : startedOffer ? jobRunning(startedOffer) : "Working on it…"}</p>
+            <p className="text-muted-foreground text-meta">{KEEPS_GOING}</p>
           </div>
         </div>
+      ) : null}
+      {running && job && !stopping ? (
+        <CancelWork
+          jobId={job.job_id}
+          noun={workNoun(personId, job)}
+          onAsked={() => void queryClient.invalidateQueries({ queryKey: ["person-job", personId, job.job_id] })}
+        />
       ) : null}
       {failed ? <p role="alert" className="text-destructive text-meta">{failed}</p> : null}
       {made}

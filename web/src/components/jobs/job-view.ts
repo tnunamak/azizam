@@ -29,6 +29,8 @@ const WAITING = ["queued", "pending", "waiting", "submitted"];
 const DONE = ["succeeded", "completed"];
 const FAILED = ["failed", "error", "expired"];
 const CANCELED = ["canceled", "cancelled"];
+/** Failures of what was asked, or of who asked (`ERROR_CATEGORIES` in gateway/media_jobs.py): the same request fails again. */
+const NOT_AS_IT_WAS = ["invalid_input", "authorization", "safety"];
 
 /** A run that was handed over but has reported nothing yet has this progress. The video route calls it queued too. */
 const HANDED_OVER_PROGRESS = 5;
@@ -58,7 +60,7 @@ export function jobView(job: LongJob, typicalSeconds?: number | null): JobView {
     typicalSeconds: isPositiveSeconds(typical) ? typical : null,
     progress: typeof reading === "number" && reading >= 1 && reading <= 100 ? reading : null,
     reason: job.error_details?.layer === "unknown" ? null : sentenceForPeople(job.error),
-    sameCanWork: job.error_category !== "client" && job.error_category !== "policy",
+    sameCanWork: !NOT_AS_IT_WAS.includes(job.error_category ?? ""),
     stopping: !hasEnded(state) && (job.cancel_requested === true || job.status === "cancel_requested"),
   };
 }

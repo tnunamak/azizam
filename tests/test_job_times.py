@@ -140,5 +140,5 @@ def test_the_fixed_marks_of_the_gateways_own_steps_are_not_shown_as_progress(run
 def test_a_persons_own_jobs_say_how_long_the_work_usually_takes(running):
     job_id, db, _clock, _shown = running
     job = media_jobs.get(job_id, audience="internal", path=db)
-    assert me_make._client_view(job, typical_seconds=lambda _workflow: 90)["typical_seconds"] == 90
-    assert "typical_seconds" not in me_make._client_view(job, typical_seconds=lambda _workflow: None)
+    assert me_make._client_view(job, workflow_facts=lambda _workflow: {"typical_seconds": 90})["typical_seconds"] == 90
+    assert "typical_seconds" not in me_make._client_view(job, workflow_facts=lambda _workflow: {})

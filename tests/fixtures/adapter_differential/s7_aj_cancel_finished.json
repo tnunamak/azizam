@@ -224,7 +224,7 @@
   "gateway_sleeps": [
     {
       "after_engine_requests": 1,
-      "delay": 2.0,
+      "delay": 0.25,
       "step": 0
     }
   ],

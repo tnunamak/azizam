@@ -7,6 +7,7 @@ import {
   hasAdministrators,
   type AdministratorsOnRecord,
 } from "./account-api";
+import { rememberCsrf } from "./page-csrf";
 import { requestReauth } from "./reauth";
 
 vi.mock("./reauth", async (importOriginal) => ({
@@ -39,7 +40,10 @@ beforeEach(() => {
     }),
   );
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  rememberCsrf(null);
+  vi.unstubAllGlobals();
+});
 
 it("renameApp sends PATCH {name} with the user-action and csrf headers and returns the saved app", async () => {
   reply.body = { app: { id: "app/1", name: "Saved name" } };
@@ -268,4 +272,25 @@ it("readdTrustedAddress posts to the entry's readd route with the same headers, 
   expect(sent[0].path).toBe("/me/api/apps/app-1/trusted-addresses/tad-1/readd");
   expect(sent[0].headers.get("x-azizam-user-action")).toBe("1");
   expect(sent[0].headers.get("x-azizam-csrf")).toBe("csrf-1");
+});
+
+it("a dismissal is on its way before the person can leave the page, and the browser finishes it", async () => {
+  rememberCsrf("csrf-page");
+  const done = accountApi.dismissFailures(["mj_1"]);
+  // Nothing was awaited yet: a page that closes now has already handed the request to the browser.
+  expect(vi.mocked(fetch).mock.calls.map(([path]) => path)).toEqual(["/me/api/jobs/dismiss"]);
+  expect(vi.mocked(fetch).mock.calls[0][1]?.keepalive).toBe(true);
+  await done;
+  expect(sent[0].headers.get("x-azizam-csrf")).toBe("csrf-page");
+});
+
+it("a dismissal with an old token asks for a new one and goes again", async () => {
+  rememberCsrf("csrf-old");
+  const answer = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation(async (input, init) =>
+    new Headers(init?.headers).get("x-azizam-csrf") === "csrf-old"
+      ? new Response(JSON.stringify({ error: { code: "user_csrf_required" } }), { status: 403 })
+      : answer(input, init));
+  await accountApi.dismissFailures(["mj_1"]);
+  expect(sent.map((one) => one.headers.get("x-azizam-csrf"))).toEqual(["csrf-1"]);
 });

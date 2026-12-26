@@ -108,15 +108,15 @@ export async function runOnLibraryItem(secret: string, offer: JobOffer, model: s
   return submit(secret, offer, model, { [offer.files.find((file) => file.required)!.name]: assetId });
 }
 
-export async function cancelJob(secret: string, jobId: string): Promise<void> {
-  const response = await networkFetch(`${JOBS_PATH}/${encodeURIComponent(jobId)}/cancel`, {
-    method: "POST",
-    headers: bearer(secret),
-  });
-  if (response.status === 404)
-    throw new JobRefusal("This was started in another app, so you can only cancel it there.", "not_found");
-  // 409: it has already ended, and the next read says how.
-  if (!response.ok && response.status !== 409) throw new JobRefusal("Couldn’t cancel this. Try again.", "");
+/** Cancel a job of the signed-in person, also one that another of their apps or an assistant started. */
+export async function cancelJob(jobId: string): Promise<void> {
+  try {
+    await accountApi.cancelJob(jobId);
+  } catch (error) {
+    // 409: it has already ended, and the next read says how.
+    if ((error as { status?: number }).status === 409) return;
+    throw new JobRefusal("Couldn’t cancel this. Try again.", "");
+  }
 }
 
 // The Library's Try key, in this page's memory only: the gateway ends it with the sign-in.

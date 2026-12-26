@@ -344,6 +344,10 @@ The engine preset list is gone. Engine kinds are data in
     direct record with no saved timeout (the page shows the `source` alone and
     invents no number). `values.reply_timeout_s` is the effective number, or
     `""` when absent; saving it unchanged keeps it absent.
+  - `values.concurrency_limit`: how many chats the gateway sends to the engine at
+    once, a whole number from 1 to 64 (1 when none is saved). It is used only when
+    `request_path.mode` is `gateway_lifecycle`; the page hides it otherwise, and a
+    save that changes it there answers 400.
   - `stt_chunking`: `null` for a record with no `chunking` settings, else the long-audio numbers in force
     (`cut_files_longer_than_seconds`, `target_seconds`, `search_seconds`, `max_segment_seconds`,
     `native_long_audio_offline`, `native_long_audio_streaming`, `enabled`),

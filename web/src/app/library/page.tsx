@@ -2668,11 +2668,11 @@ export default function LibraryPage() {
   const folder = removalState?.media_folder ?? null;
   // The viewer's own media requests still running. They show only where the
   // viewer's own work belongs and when no filter they cannot answer is set.
-  const runningMedia = useMemo(
-    () => inProgressMedia(home?.receipts),
-    [home?.receipts],
-  );
   const activeJobs = useActiveJobs();
+  const runningMedia = useMemo(
+    () => inProgressMedia(home?.receipts, activeJobs.values()),
+    [home?.receipts, activeJobs],
+  );
   const workOf = (jobId?: string) => {
     if (!jobId) return null;
     const job = activeJobs.get(jobId);
@@ -2685,7 +2685,7 @@ export default function LibraryPage() {
       kindFilterOptions([
         ...(mediaPages[0]?.kinds ?? []).map((item) => item.kind),
         ...assets.map((asset) => asset.kind),
-        ...runningMedia.map((item) => item.kind),
+        ...runningMedia.flatMap((item) => item.kind ?? []),
         ...(kind === "all" ? [] : [kind]),
       ]),
     [assets, kind, mediaPages, runningMedia],
@@ -3126,7 +3126,7 @@ export default function LibraryPage() {
               {inProgress.map((item) => (
                 <MakingTile
                   key={item.id}
-                  kind={item.kind}
+                  kind={item.kind ?? "file"}
                   askedAt={item.startedAt}
                   {...workOf(item.jobId)}
                 />

@@ -16,6 +16,7 @@ export class JobFailedError extends Error {
   constructor(
     public reason: string | null,
     public sameCanWork: boolean,
+    public jobId?: string,
   ) {
     super(reason ?? UNKNOWN_REASON);
   }

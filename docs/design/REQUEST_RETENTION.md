@@ -2014,7 +2014,8 @@ that they pin now passes with its mark removed. The tests the review did not pin
     is a follow-up.
 - **List (sections 4, 10).** The list selects metadata columns only. Two columns are new, `parts_kept` and
   `byte_size`, in `kept_requests` in `media_jobs.db`. A database made before them gains them on connect, and their
-  values are derived from the stored parts. Pages are keyset pages (created_at, record id), cut in SQL in batches of 100.
+  values are derived from the stored parts. A third, `job_id`, names the media job the request created, so that
+  person's page finds the words of a job (JOB_TRUTH.md). Pages are keyset pages (created_at, record id), cut in SQL in batches of 100.
   The viewer's own rows are cut from each batch. A malformed cursor is `400 invalid_cursor`. A well-formed cursor
   always pages, including one whose row was deleted. Before this, that cursor was a 400.
 - **Byte cap (section 12).** `kinds.request_history.max_bytes_per_person` is 268435456 (256 MiB), in

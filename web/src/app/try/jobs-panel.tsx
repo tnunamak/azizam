@@ -140,8 +140,7 @@ function JobPanel({ offer, choice, personId, getSecret }: PanelProps & { offer: 
     setCancelling(true);
     setError(null);
     try {
-      const secret = await getSecret();
-      if (secret) await cancelJob(secret, started.jobId);
+      await cancelJob(started.jobId);
       await queryClient.invalidateQueries({ queryKey: ["person-job", personId, started.jobId] });
     } catch (failure) {
       if (mounted.current) setError(failure instanceof Error ? failure.message : "Couldn’t cancel this. Try again.");

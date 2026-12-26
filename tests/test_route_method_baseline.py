@@ -49,6 +49,8 @@ baseline's paths and its own. Only these differences are allowed:
   /me/api/media/{asset_id} did before, as for remove-missing;
 * POST /me/api/jobs/dismiss is new (a person puts failures of their own jobs away; tests/test_me_media.py covers it):
   that method is its own route, and every other method answers as /me/api/jobs/{job_id} did before;
+* POST /me/api/jobs/{job_id}/cancel is new (a person cancels one job of their own, whichever app asked for it;
+  tests/test_me_media.py covers it): HEAD gets that route's 405, and no other method reaches a handler;
 * /me/api/profile/avatar, /me/api/profile/avatars and /me/api/profile/avatar/picture are new (a person's avatar and the
   sign-in picture served from the gateway; tests/test_me_avatar.py covers them): each answers with its own
   route or that route's 405, and no other method reaches a handler;
@@ -141,6 +143,7 @@ DELETED_PRESETS = "/admin/api/operator/service-presets"
 HOST_COMMANDS = "/admin/api/operator/host-commands"
 MANAGEMENT_KEYS_PATH = "/me/api/management-keys"  # docs/design/HEADLESS_MANAGEMENT_KEYS.md
 ADAPTER_UPLOAD_PATH = "/me/api/adapters"  # a member's adapter upload; tests/test_adapter_upload_route.py covers it
+CANCEL_OWN_JOB_PATH = "/me/api/jobs/sample/cancel"  # one job of the person's own; tests/test_me_media.py covers it
 USE_IN_TRY_PATH = "/me/api/media/sample/use-in-try"  # one Library item for the person's own Try app; tests/test_declared_jobs_member.py covers it
 ADAPTER_UPLOADS = "/admin/api/operator/adapter-uploads"  # the owner's switch for member adapter uploads; tests/test_adapter_upload_setting.py covers it
 MODEL_ROUTES = "/admin/api/operator/model-routes"  # the owner's ordered targets of one model, saved as one registry edit; tests/test_model_route_editor.py covers it
@@ -305,6 +308,8 @@ def _deliberate(key: str) -> str | None:
         return "adapter_upload"
     if path == USE_IN_TRY_PATH:
         return "use_in_try"
+    if path == CANCEL_OWN_JOB_PATH:
+        return "cancel_own_job"
     if _method in {"GET", "HEAD"} and ui_routes.first_segment(path) not in proxy.WEB_UI_ROUTE.registered_segments:
         return "html404"
     return None
@@ -455,6 +460,11 @@ def test_routing_differs_from_baseline_only_where_reviewed(current):
             expected = {"POST": template, "HEAD": f"405 allow=POST via {template}"}.get(_method_of(key))
             if outcome == expected or (expected is None and route_matrix.is_catch_all(outcome)):
                 continue
+        if kind == "cancel_own_job" and key not in old:
+            template = "/me/api/jobs/{job_id}/cancel cancel_own_job"
+            expected = {"POST": template, "HEAD": f"405 allow=POST via {template}"}.get(_method_of(key))
+            if outcome == expected or (expected is None and route_matrix.is_catch_all(outcome)):
+                continue
         if kind == "request_history" and key not in old:
             continue  # new maker routes and the member choice; tests/test_request_history_*.py cover them
         if _now_needs_a_key(old.get(key), new.get(key)):
@@ -547,7 +557,7 @@ def test_live_outcomes_differ_from_baseline_only_where_reviewed(current, live_cl
         if old.get(key) == new.get(key):
             continue
         kind = _deliberate(key)
-        if kind in {"ui", "deleted", "new", "access-plans", "mcp_oauth", "trusted-addresses", "signed-names", "backup_use", "adopt", "rename", "signin", "engines", "host_commands", "sessions", "session_end_token", "browser_people", "secret_entries", "native", "avatar", "adapter_upload", "use_in_try", "remembered", "request_history", "provider_sign_out", "problem_report_rest", "management_keys"}:
+        if kind in {"ui", "deleted", "new", "access-plans", "mcp_oauth", "trusted-addresses", "signed-names", "backup_use", "adopt", "rename", "signin", "engines", "host_commands", "sessions", "session_end_token", "browser_people", "secret_entries", "native", "avatar", "adapter_upload", "use_in_try", "cancel_own_job", "remembered", "request_history", "provider_sign_out", "problem_report_rest", "management_keys"}:
             continue
         if kind == "retention_ledger" and key not in old:
             continue

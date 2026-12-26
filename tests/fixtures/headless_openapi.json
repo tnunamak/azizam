@@ -24235,6 +24235,69 @@
         ]
       }
     },
+    "/me/api/jobs/{job_id}/cancel": {
+      "post": {
+        "description": "Your own account: needs a management key, made under Account, or your sign-in. A read-only key is refused with 403 `read_only_key`. A browser sign-in must also send the CSRF token and the action header; a key needs neither.\n\nCancel one job the person made, whichever of their apps or assistants asked for it.",
+        "operationId": "account_post_jobs_job_id_cancel",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "No valid management key or sign-in"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "ManagementKey": []
+          },
+          {
+            "BrowserSession": []
+          }
+        ],
+        "summary": "Cancel own job",
+        "tags": [
+          "Your account"
+        ]
+      }
+    },
     "/me/api/make/jobs": {
       "get": {
         "description": "Your own account: needs a management key, made under Account, or your sign-in.",

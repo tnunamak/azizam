@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import TryPage from "./page";
 import { JobsMode } from "./jobs-panel";
 
-const mocks = vi.hoisted(() => ({ tryKey: vi.fn(), useInTry: vi.fn() }));
+const mocks = vi.hoisted(() => ({ tryKey: vi.fn(), useInTry: vi.fn(), cancelJob: vi.fn() }));
 vi.mock("@google/model-viewer", () => ({}));
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams() }));
 vi.mock("@/components/shell/session", () => ({
@@ -16,6 +16,7 @@ vi.mock("@/lib/account-api", () => ({
     session: async () => ({ authenticated: true, apps: [] }),
     tryKey: mocks.tryKey,
     useInTry: mocks.useInTry,
+    cancelJob: mocks.cancelJob,
     promptMemory: async () => ({ prompt_memory: null }),
     requestHistory: async () => ({ keep: true, retention: "7_days", parts: [], choices: [], allowed_parts: [], notice_due: false }),
   },
@@ -63,10 +64,6 @@ beforeEach(() => {
     if (url === "/gateway/v1/media/jobs") {
       submitted.push(JSON.parse(String(init!.body)));
       return refusal ?? Response.json({ id: "job-1", status: "queued" }, { status: 202 });
-    }
-    if (url === "/gateway/v1/media/jobs/job-1/cancel") {
-      job = { ...job, status: "canceled" };
-      return Response.json({});
     }
     if (url === "/me/api/jobs/job-1") return Response.json({ job });
     if (url.startsWith("/me/api/media/")) {
@@ -118,7 +115,9 @@ test("a run in progress is found again after a reload, and can be canceled", asy
   panel();
   expect(await screen.findByText(/Splitting your song/)).toBeVisible();
   expect(screen.getByRole("button", { name: "Split into parts" })).toBeDisabled();
+  mocks.cancelJob.mockImplementation(async () => { job = { ...job, status: "canceled" }; });
   await user.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(mocks.cancelJob).toHaveBeenCalledExactlyOnceWith("job-1");
   expect(await screen.findByText("Canceled.")).toBeVisible();
   expect(submitted).toHaveLength(1);
 });

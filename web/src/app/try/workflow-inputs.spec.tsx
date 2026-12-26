@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   WorkflowInputs, parseWorkflowInputs, workflowDefaults, workflowInputProblems,
-  setWorkflowInputValue, readWorkflowInputValue,
+  setWorkflowInputValue, readWorkflowInputValue, fillFromRequest,
   type WorkflowInput, type WorkflowInputMapping,
 } from "./workflow-inputs";
 
@@ -351,5 +351,52 @@ describe("workflow combined size parts", () => {
     expect(readWorkflowInputValue({ size: "x480" }, inputs, inputs[0], {})).toBeUndefined();
     expect(readWorkflowInputValue({ size: "x480" }, inputs, inputs[1], {})).toBe(480);
     expect(readWorkflowInputValue({ size: "0x480" }, inputs, inputs[0], {})).toBe(0);
+  });
+});
+
+describe("a form filled in from a request that was sent", () => {
+  const inputs: WorkflowInput[] = [
+    { name: "prompt", type: "string", required: true },
+    { name: "seconds", type: "integer" },
+    { name: "loop", type: "boolean" },
+    { name: "seed", type: "integer", applies: "workflow extension" },
+    { name: "image", type: "string", asset: true, media_type: "image/*" },
+    { name: "mode", type: "string", required: true, enum: ["one"] },
+    { name: "link", type: "object" },
+  ];
+  const mapping: WorkflowInputMapping = { image: { in: "file", field: "input_reference" } };
+
+  it("gives back the words and settings, whichever way they were sent", () => {
+    const body: Record<string, unknown> = {};
+    for (const [name, value] of Object.entries({ prompt: "a fox", seconds: 5, loop: false, seed: 7 }))
+      setWorkflowInputValue(body, inputs, inputs.find((input) => input.name === name)!, value, mapping);
+    const form = { ...body, seconds: "5", loop: "false", extensions: JSON.stringify(body.extensions) };
+    for (const sent of [body, form]) {
+      const values = workflowDefaults(inputs, {}, mapping);
+      fillFromRequest(values, inputs, sent, mapping);
+      const read = (name: string) => readWorkflowInputValue(values, inputs, inputs.find((input) => input.name === name)!, mapping);
+      expect(["prompt", "seconds", "loop", "seed", "mode"].map(read)).toEqual(["a fox", 5, false, 7, "one"]);
+    }
+  });
+
+  it("leaves out what was removed or cannot be read, and the photo", () => {
+    const values: Record<string, unknown> = {};
+    fillFromRequest(values, inputs, {
+      prompt: "like [url removed] this", seconds: "soon", link: { key: "[removed]" }, input_reference: "x", mode: "two", extensions: "{",
+    }, mapping);
+    expect(values).toEqual({ prompt: "like this" });
+  });
+
+  it("leaves an input empty that was not sent or was removed, instead of showing the form's start value", () => {
+    const withStart: WorkflowInput[] = [
+      { name: "prompt", type: "string", required: true, default: "a start" },
+      { name: "avoid", type: "string", default: "rain" },
+      { name: "link", type: "string", default: "https://example.test/start" },
+      { name: "steps", type: "integer", required: true, default: 8 },
+    ];
+    const values = workflowDefaults(withStart);
+    expect(values).toMatchObject({ avoid: "rain", steps: 8 });
+    fillFromRequest(values, withStart, { prompt: "a fox", link: "[url removed]" });
+    expect(values).toEqual({ prompt: "a fox", steps: 8 });
   });
 });

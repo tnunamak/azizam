@@ -413,7 +413,11 @@ function useGatewayHealth() {
               : busy
                 ? { label: "Busy", tone: "busy" as const }
                 : model.verdict.tone === "off"
-                  ? { label: "Nothing turned on", tone: "off" as const }
+                  ? {
+                      // While the owner keeps something out of use, the rest still works.
+                      label: model.views.some((view) => view.held) ? model.verdict.text : "Nothing turned on",
+                      tone: "off" as const,
+                    }
                   : { label: "All working", tone: "ok" as const };
   const checking = label === "Checking";
   // The capabilities behind the count: tapping the pill must explain it.

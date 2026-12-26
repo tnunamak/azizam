@@ -1,11 +1,10 @@
 import { type Page } from "@playwright/test";
 import { expect, test } from "./fixtures/isolation";
 import { fulfilJson } from "./fixtures/intercept";
-import { seedWork } from "./fixtures/work-seed";
+import { failedAs, seedWork, TOO_BUSY, TOO_SLOW } from "./fixtures/work-seed";
 
 // What a person asked for and did not get stays on Home and in the Library until they dismiss it, and work in
 // progress can be opened: its time and Cancel, which asks first.
-const reason = "The engine couldn't finish this request. Try a smaller request.";
 const seconds = () => Math.floor(Date.now() / 1000);
 // The time so far needs `making_started_at`, which the gateway does not send yet: job-card.spec.tsx has it.
 const making = () => ({
@@ -33,38 +32,37 @@ test.afterEach(async ({ page }) => {
 
 for (const [width, scheme] of [[390, "light"], [390, "dark"], [1440, "light"], [1440, "dark"]] as const) {
   test(`a failure stays on Home and in the Library until it is dismissed at ${width} ${scheme}`, async ({ isolated, baseURL }) => {
-    // Real failures of a real person: the gateway keeps the dismissal, so a made-up list would bring them back.
     const { page, userId: person, appId: app } = await isolated.member({ name: "Robin" });
     await show(page, width, scheme);
     const failed = { person, app, intent: "video.generate", status: "failed" };
     seedWork(baseURL!, { add: [
-      { ...failed, ago: 3600, error: "CUDA out of memory" }, // told as `reason`
-      { ...failed, ago: 7200, error: "Stopped at step 4" }, // no words for people, so no reason
+      { ...failed, ago: 3600, error: TOO_BUSY, ...failedAs("capacity", "capacity", true) },
+      { ...failed, ago: 7200, error: TOO_SLOW, ...failedAs("timeout", "timeout", true) },
     ] });
     await page.goto("/");
     const cards = page.getByRole("region", { name: "Not finished" });
     await expect(cards.getByText("Your video didn’t finish:")).toHaveCount(2);
-    await expect(cards.getByText(reason)).toBeVisible();
+    await expect(cards.getByText("The gateway was too busy to make this.")).toBeVisible();
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(overflow, "no sideways scroll").toBeLessThanOrEqual(0);
     await page.screenshot({ path: test.info().outputPath(`home-unfinished-${width}-${scheme}.png`) });
 
-    // The card goes before the gateway has answered, so each dismissal is awaited before the page is left.
-    const kept = () => page.waitForResponse((answer) => answer.url().endsWith("/me/api/jobs/dismiss") && answer.ok());
-    let answered = kept();
+    // The card goes at once; the gateway has kept the dismissal when it answers.
+    const dismissed = () => page.waitForResponse((response) => response.url().endsWith("/me/api/jobs/dismiss"));
+    const first = dismissed();
     await cards.getByRole("button", { name: /^Dismiss: / }).first().press("Enter");
     await expect(cards.getByText("Your video didn’t finish:")).toHaveCount(1);
     await expect(cards.getByRole("button", { name: /^Dismiss: / })).toBeFocused();
-    await answered;
+    expect((await first).ok()).toBe(true);
 
     await page.goto("/library/");
-    await expect(cards.getByText("Your video didn’t finish:")).toHaveCount(1);
-    await expect(cards.getByText(reason)).toHaveCount(0);
+    await expect(cards.getByText("This took too long, so it was stopped.")).toBeVisible();
+    await expect(cards.getByText("The gateway was too busy to make this.")).toHaveCount(0);
     await page.screenshot({ path: test.info().outputPath(`library-unfinished-${width}-${scheme}.png`) });
-    answered = kept();
+    const second = dismissed();
     await cards.getByRole("button", { name: /^Dismiss: / }).click();
     await expect(cards).toHaveCount(0);
-    await answered;
+    expect((await second).ok()).toBe(true);
     await page.reload();
     await expect(page.getByRole("heading", { level: 1, name: "Library" })).toBeVisible();
     await expect(cards).toHaveCount(0);

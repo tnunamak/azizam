@@ -51,6 +51,10 @@ describe("making tiles for a new capability kind", () => {
     expect(waiting).toContain("2 ahead of you");
     expect(waiting).not.toContain("animate-pulse");
     expect(tile({ phase: "making", making_started_at: now - 40 })).toMatch(/Making your song.*4\d s so far/);
+    // "Stopping your song" says it all: the line under it does not repeat it.
+    const stopping = tile({ phase: "making", making_started_at: now - 40, cancel_requested: true });
+    expect(stopping.match(/Stopping/g)).toHaveLength(1);
+    expect(stopping).toContain("Asked for ");
     // The start is not known, so only the time it was asked for is told.
     expect(tile({ phase: "making" })).toContain("Asked for ");
   });

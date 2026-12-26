@@ -4,7 +4,7 @@ import re
 
 import pytest
 
-from gateway import public_failure
+from gateway import media_jobs, public_failure
 from gateway.public_failure import LAYERS, PublicFailure, describe
 
 # Words a member never reads (docs/design/VOICE.md); they belong in details.
@@ -179,3 +179,19 @@ def test_shared_ui_copy_does_not_erase_specific_api_reason():
     ui = public_failure.project_failure(api, audience="ui")
     restored = public_failure.project_failure(ui)
     assert restored["message"] == describe("file_base64_invalid", audience="api")[1]
+
+
+@pytest.mark.parametrize("category", sorted(media_jobs.ERROR_CATEGORIES))
+def test_a_failed_job_says_what_kind_of_failure_it_was_when_its_text_is_not_ours(category):
+    view = public_failure.project_job({"status": "failed", "error": "The backend said private_id.", "error_category": category})
+    layer, message = describe(f"job_{category}")
+    assert (view["error"], view["error_details"]["layer"], view["error_details"]["ui_message"]) == (message, layer, message)
+    assert layer != "unknown"
+
+
+def test_a_failed_job_keeps_a_reason_of_ours_and_stays_unknown_without_a_category():
+    ours = describe("input_lost")[1]
+    assert public_failure.project_job({"status": "failed", "error": ours, "error_category": "internal"})["error"] == ours
+    for more in ({}, {"error_category": None}, {"error_category": "something_else"}):
+        view = public_failure.project_job({"status": "failed", "error": "private_id broke", **more})
+        assert (view["error"], view["error_details"]["layer"]) == (describe("unknown")[1], "unknown")

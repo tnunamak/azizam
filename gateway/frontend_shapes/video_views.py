@@ -116,10 +116,16 @@ class VideoViews:
             body["error"] = {"code": f"{self.wire_name}_generation_failed", "message": public_failure_message(view.failure)}
             if isinstance(view.result_metadata.get("chain_error"), Mapping):
                 body["error"] = dict(view.result_metadata["chain_error"])
+        elif view.status == "failed":
+            # Nothing recorded why. A program still learns that it failed and that nothing more will come.
+            body["error"] = {"code": f"{self.wire_name}_generation_failed", "message": self._unexplained_message()}
         return body
 
     def _canceled_message(self) -> str:
         return _wire.ended_message(self.wire_name, "canceled", None)
+
+    def _unexplained_message(self) -> str:
+        return _wire.ended_message(self.wire_name, "failed", None)
 
     def list_item(self, view: RunJobView, facts: Mapping[str, Any] | None = None) -> dict[str, Any]:
         """One job as the list route shows an item: the status word of the job's own status body, the error as its text, and
@@ -132,6 +138,8 @@ class VideoViews:
             item["error"] = self._canceled_message()
         elif view.failure is not None:
             item["error"] = public_failure_message(view.failure)
+        elif view.status == "failed":
+            item["error"] = self._unexplained_message()
         item["status"] = body["status"]
         item["progress"] = body["progress"]
         return item

@@ -979,9 +979,9 @@ class InternalLitellmLocalSerialTests(unittest.IsolatedAsyncioTestCase):
         release_threads: list[int] = []
         real_release = lock.release
 
-        def recording_release() -> None:
+        def recording_release(service: str = "") -> None:
             release_threads.append(threading.get_ident())
-            real_release()
+            real_release(service)
 
         lock.release = recording_release
 

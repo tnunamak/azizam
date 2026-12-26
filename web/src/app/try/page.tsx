@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  useContext,
   useEffect,
   useLayoutEffect,
   useId,
@@ -11,6 +12,7 @@ import {
   type ReactNode,
 } from "react";
 import { useSearchParams } from "next/navigation";
+import { QueryClientContext } from "@tanstack/react-query";
 import {
   AudioLines,
   MessageSquare,
@@ -30,6 +32,7 @@ import {
 import {
   WorkflowInputs,
   fileFieldOf,
+  fillFromRequest,
   isFileInput,
   parseWorkflowInputs,
   workflowDefaults,
@@ -90,6 +93,7 @@ import { intentKind, jobView, madeNoun } from "@/components/jobs/job-view";
 import { jobRequest, type LongJob } from "@/components/jobs/job-notices";
 import { MUCH_LONGER, sentenceForPeople } from "@/lib/failure-words";
 import { JobFailedError, noAnswerYet, runFailure, StillMakingError } from "./run-failure";
+import { putRetriedAway } from "@/components/jobs/dismissed-failures";
 import { rememberSent } from "@/components/jobs/sent-work";
 import { personJobId } from "@/components/jobs/use-watched-job";
 import { acceptedJob } from "./accepted-job";
@@ -133,6 +137,8 @@ type TryError = {
   library?: boolean;
   /** The same request can work the next time: offer to send it again. */
   again?: boolean;
+  /** The person's own job that failed, so that its failure goes when they send it again. */
+  jobId?: string;
   /** Where the request stopped, when the gateway said (P3). */
   layer?: string;
   receiptId?: string | null;
@@ -593,7 +599,7 @@ async function recentCreation(
 async function pictureFailure(jobId: string, message: string | undefined) {
   const own = await jobRequest<{ job: LongJob }>(`/me/api/jobs/${encodeURIComponent(jobId)}`).catch(() => null);
   const view = own?.job ? jobView(own.job) : null;
-  return new JobFailedError(view ? view.reason : sentenceForPeople(message), view?.sameCanWork ?? true);
+  return new JobFailedError(view ? view.reason : sentenceForPeople(message), view?.sameCanWork ?? true, personJobId(jobId));
 }
 
 /**
@@ -1381,6 +1387,7 @@ export default function TryPage() {
   const [keyError, setKeyError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<TryTab>("chat");
   const viewer = useViewer();
+  const queryClient = useContext(QueryClientContext);
   const personViewer = viewer.authenticated && !viewer.serviceAdmin;
   // Whether this person's requests are kept in History; the keep-history switch's note says what would be.
   // Undefined while loading, null when it cannot be read.
@@ -1485,7 +1492,7 @@ export default function TryPage() {
   );
   // A link that names a 3D workflow opens the Photo to 3D tab: those workflows are listed under mesh, not Workflow.
   const requestedMeshWorkflow = Boolean(requestedWorkflow) &&
-    (catalog.mesh ?? []).some((option) => option.id === requestedWorkflow);
+    (catalog.mesh ?? []).some(({ workflow }) => workflow && isNamed(workflow, requestedWorkflow ?? ""));
   const shownLastRun = selectedWorkflow ? (lastRunFiles[selectedWorkflow.id] ?? {}) : {};
   // The workflow tab is unsent while the workflow on screen has changed words or a picture since its last run, and also
   // while a workflow left behind has either: those drafts are shown again only when that workflow is opened.
@@ -1590,6 +1597,8 @@ export default function TryPage() {
   const [openedForm, setOpenedForm] = useState<TryTab | null>(null);
   const [handoffNotice, setHandoffNotice] = useState<string | null>(null);
   const handoffWorkflowId = useRef<string | null>(null);
+  // The failed job that the filled-in form sends again. Its failure stays until the gateway accepts the new request.
+  const retried = useRef<{ jobId: string; tab: TryTab; workflowId?: string } | null>(null);
   // Files Home sent to a workflow: they take the workflow's file inputs once that workflow's form is set up.
   const handoffFiles = useRef<File[]>([]);
   useEffect(() => {
@@ -1600,6 +1609,7 @@ export default function TryPage() {
       homeHandoff.current = null;
       return;
     }
+    if (taken.failedJob) retried.current = { jobId: taken.failedJob, tab: requestedTab };
     const files = taken.files ?? [];
     if (taken.prompt && requestedTab !== "workflow") {
       const words = taken.prompt;
@@ -1618,7 +1628,7 @@ export default function TryPage() {
     }
     if (requestedTab === "workflow") handoffFiles.current = files;
     // Nothing to send (a hand-off to record in Try, say): the tab opens ready and the person presses Run.
-    if (!taken.prompt && !files.length) {
+    if (!taken.prompt && !files.length && !taken.request) {
       homeHandoff.current = null;
       return;
     }
@@ -1734,7 +1744,10 @@ export default function TryPage() {
     const target = handoff?.model ?? requestedWorkflow;
     const takesHandoff = requestedTab === "workflow" && Boolean(handoff) &&
       (!target || isNamed(selectedWorkflow, target));
-    if (takesHandoff) handoffWorkflowId.current = selectedWorkflow.id;
+    if (takesHandoff) {
+      handoffWorkflowId.current = selectedWorkflow.id;
+      if (retried.current) retried.current.workflowId = selectedWorkflow.id;
+    }
     const body = workflowExampleBody(selectedWorkflow);
     const inputs = workflowDefaults(
       selectedWorkflow.inputs,
@@ -1743,11 +1756,14 @@ export default function TryPage() {
     );
     const example = JSON.stringify(inputs, null, 2);
     // Keep the example's other fields, but never replace the person's prompt with its sample words.
-    if (takesHandoff && handoff?.values) Object.assign(inputs, handoff.values);
-    else if (takesHandoff && handoff?.prompt) inputs.prompt = handoff.prompt;
+    // `values` is the whole form as it was sent: an input the person had emptied stays empty.
+    const filled = (takesHandoff && handoff?.values) || inputs;
+    if (takesHandoff && handoff?.request)
+      fillFromRequest(inputs, selectedWorkflow.inputs, handoff.request, selectedWorkflow.inputMapping);
+    else if (takesHandoff && !handoff?.values && handoff?.prompt) inputs.prompt = handoff.prompt;
     setPrompt((current) => ({
       ...current,
-      workflow: JSON.stringify(inputs, null, 2),
+      workflow: JSON.stringify(filled, null, 2),
     }));
     setBaseWords((current) => ({ ...current, workflow: example }));
     const files = takesHandoff ? handoffFiles.current : [];
@@ -1961,11 +1977,12 @@ export default function TryPage() {
         tab.value === "chat" ? chatDefaultChoice : recommendedChoice,
       );
     }
-    if (
-      requestedWorkflow &&
-      grouped.workflow?.some((option) => option.id === requestedWorkflow)
-    ) {
-      next.workflow = requestedWorkflow;
+    // A request that is sent again names its workflow as an app may: by its short id or an alias.
+    const named = requestedWorkflow
+      ? grouped.workflow?.find(({ workflow }) => workflow && isNamed(workflow, requestedWorkflow))
+      : undefined;
+    if (named) {
+      next.workflow = named.id;
     } else if (
       requestedWorkflow &&
       (sourceModel.workflow === "" || sourceModel.workflow === requestedWorkflow)
@@ -2338,8 +2355,10 @@ export default function TryPage() {
         requestId?: string;
       };
       if (tab === "image") {
-        const finished = await runImageAsJob(request, runKey.secret, (jobId) =>
-          rememberRun(jobId, { tab, model: selectedModel.image, prompt: prompt.image, forgotten: forgetRun }));
+        const finished = await runImageAsJob(request, runKey.secret, (jobId) => {
+          rememberRun(jobId, { tab, model: selectedModel.image, prompt: prompt.image, forgotten: forgetRun });
+          retryAccepted(tab);
+        });
         if (!finished) return;
         result = finished;
       } else if (request.multipart) {
@@ -2390,6 +2409,7 @@ export default function TryPage() {
         const send = () => publicRequest(kept?.path ?? request.path, runKey.secret, init);
         result = await (kept ? sendKept(send, isNetworkFailure) : send());
       }
+      if (tab === "workflow") retryAccepted(tab, runWorkflow?.id);
       if (superseded()) return;
       const lookup = receiptLookup(result.response, result.payload, result.requestId);
       if (superseded()) return;
@@ -2448,7 +2468,7 @@ export default function TryPage() {
           ? { heading: "Your picture is still being made", message: MUCH_LONGER, library: true, lost: true }
           : error instanceof LostRequestError || isNetworkFailure(error)
             ? { ...lostCopy(tab), lost: true }
-            : runFailure(tab, error);
+            : { ...runFailure(tab, error), ...(error instanceof JobFailedError ? { jobId: error.jobId } : {}) };
       setErrors((current) => ({
         ...current,
         [tab]: {
@@ -2628,6 +2648,24 @@ export default function TryPage() {
     target?.focus({ preventScroll: true });
   }
 
+  /** The person sends a job that failed on this page once more, as "Try again" on Home does. */
+  function sendsAgain(tab: TryTab, jobId: string | undefined, workflowId?: string) {
+    if (jobId) retried.current = { jobId, tab, workflowId };
+  }
+
+  function sendsWorkflowAgain() {
+    const { job, making } = results.workflow ?? {};
+    sendsAgain("workflow", job && personJobId(job.id), making?.workflowId);
+  }
+
+  /** The gateway took the request on. If it sends a failed one again, that failure is dealt with, on every device. */
+  function retryAccepted(tab: TryTab, workflowId?: string) {
+    const again = retried.current;
+    if (!viewer.id || again?.tab !== tab || again.workflowId !== workflowId) return;
+    retried.current = null;
+    void putRetriedAway(queryClient, viewer.id, again.jobId);
+  }
+
   /** What was sent, so Home and the Library can show its words and send it again. */
   function rememberRun(jobId: string, run: { tab: "image" | "workflow"; model: string; kind?: string; prompt: string; forgotten: boolean }) {
     if (!viewer.id) return;
@@ -2686,6 +2724,7 @@ export default function TryPage() {
 
   /** The same words and pictures once more. They are still in the form of the workflow that ran. */
   function runWorkflowAgain() {
+    sendsWorkflowAgain();
     const ran = results.workflow?.making?.workflowId;
     if (ran && ran !== selectedWorkflow?.id) {
       setModel((current) => ({ ...current, workflow: ran }));
@@ -3022,7 +3061,7 @@ export default function TryPage() {
                     />
                   )}
                   {tab.value === "workflow" && listed && requestedWorkflow &&
-                  !model.workflow && !choices.some((option) => option.id === requestedWorkflow) ? (
+                  !model.workflow && !choices.some(({ workflow }) => workflow && isNamed(workflow, requestedWorkflow)) ? (
                     <p role="status" className="text-muted-foreground text-sm">
                       That workflow is not available here.
                     </p>
@@ -3330,11 +3369,17 @@ export default function TryPage() {
                             : currentError.again
                               ? {
                                   label: "Try again",
-                                  onClick: () => formRefs.current[tab.value]?.requestSubmit(),
+                                  onClick: () => {
+                                    sendsAgain(tab.value, currentError.jobId);
+                                    formRefs.current[tab.value]?.requestSubmit();
+                                  },
                                 }
                               : {
                                   label: "Edit and run again",
-                                  onClick: () => editFailedRun(tab.value),
+                                  onClick: () => {
+                                    sendsAgain(tab.value, currentError.jobId);
+                                    editFailedRun(tab.value);
+                                  },
                                 }
                         }
                       />
@@ -3357,7 +3402,10 @@ export default function TryPage() {
                       }}
                       onJobEnded={(job, done) => void settleWorkflowJob(job, done)}
                       onTryAgain={runWorkflowAgain}
-                      onEdit={() => editFailedRun("workflow")}
+                      onEdit={() => {
+                        sendsWorkflowAgain();
+                        editFailedRun("workflow");
+                      }}
                       // The card is shown again, sees the end again and asks for the files again.
                       onLoadAgain={() => setResults((current) => current.workflow
                         ? { ...current, workflow: { ...current.workflow, jobNotLoaded: false } }

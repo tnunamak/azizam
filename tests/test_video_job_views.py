@@ -61,7 +61,12 @@ def test_status_uses_the_openai_word_beside_the_job_stores_own(shape, status, wi
         "video_mj_a", "video", wire, own, progress)
     assert answer["created_at"] == 100
     # A program that asks how the video is doing learns that it was cancelled, as one that asks for the file does.
-    assert answer["error"] == ({"code": "video_canceled", "message": "This video was cancelled."} if status == "canceled" else None)
+    # A failure that nothing explains says at least that, so no failed video looks like one without a problem.
+    assert answer["error"] == {
+        "canceled": {"code": "video_canceled", "message": "This video was cancelled."},
+        "failed": {"code": "video_generation_failed",
+                   "message": "This video failed: it stopped unexpectedly. Send the request again to make a new one."},
+    }.get(status)
     assert (answer["completed_at"] is not None) == (status != "queued" and status != "running")
 
 

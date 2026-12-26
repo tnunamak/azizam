@@ -386,14 +386,14 @@ def test_audio_18_submit_without_prompt_id_is_502(tmp_path):
         assert r.json()["error"]["message"] == "No prompt_id returned"
 
 
-def test_audio_19_polling_sleeps_two_seconds_and_asks_for_the_history(tmp_path):
-    """audio-19: each poll is preceded by a 2 s sleep and asks /history/<prompt id>."""
+def test_audio_19_polling_waits_a_little_longer_each_time_and_asks_for_the_history(tmp_path):
+    """audio-19: a poll waits first, 0.25 s and then a little longer each time, up to 2 s, and asks /history/<prompt id>."""
     with GatewayRig("audio-19", tmp_path) as rig:
         base._comfy(rig, comfy_exchanges(history=history_done("audio", "tone_00001_.wav", node="8"),
                                          views=[(base._wav(), "audio/wav")], running_polls=2))
         r = asyncio.run(rig.call("POST", SYNC, label="generate", json_body=BODY))
         assert r.status_code == 200
-        assert [s["delay"] for s in rig.recorder.sleeps][:3] == [2, 2, 2]
+        assert [s["delay"] for s in rig.recorder.sleeps][:3] == [0.25, 0.5, 0.75]
         assert "/history/p1" in _engine_paths(rig)
 
 
@@ -1626,13 +1626,15 @@ def test_s7_audio_normalize_peak_db_preserves_output_samples(tmp_path):
         assert pcm_samples(stored[0].read_bytes()) == delivered
 
 
-def test_s7_audio_poll_schedule_is_two_seconds_with_six_hundred_polls(tmp_path):
-    """6.8: audio polls every 2 s and gives up after 600 polls. The rig records each sleep the audio code makes; an
-    engine that never finishes shows exactly 600 polls, each 2 s, and then the timeout answer."""
+def test_s7_audio_poll_schedule_grows_to_two_seconds_with_six_hundred_polls(tmp_path):
+    """6.8: audio looks after 0.25 s, then a quarter of a second later each time up to every 2 s, and gives up after 600
+    polls. The rig records each sleep the audio code makes; an engine that never finishes shows them all, and then the
+    timeout answer."""
     with GatewayRig("s7-audio-poll", tmp_path) as rig:
         _never(rig)
         r = asyncio.run(rig.call("POST", SYNC, label="engine never finishes", json_body=BODY))
         assert r.status_code == 504
         polls = [entry["delay"] for entry in rig.recorder.sleeps]
         assert len(polls) == 600
-        assert set(polls) == {2.0}
+        assert polls[:8] == [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0]
+        assert set(polls[7:]) == {2.0}

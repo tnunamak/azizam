@@ -194,6 +194,10 @@ def _content_to_chat_content(content: Any, *, param: str = "input") -> Any:
     return parts
 
 
+# The parts the API allows in a tool's output list. A list with anything else is the tool's own data.
+_TOOL_OUTPUT_PARTS = frozenset({"input_text", "output_text", "text", "input_image"})
+
+
 def _input_item_to_messages(item: dict, *, param: str = "input") -> list[dict]:
     """Map one Responses input item to one or more Chat Completions messages.
 
@@ -260,11 +264,16 @@ def _input_item_to_messages(item: dict, *, param: str = "input") -> list[dict]:
     if itype in ("function_call_output", "custom_tool_call_output"):
         call_id = item.get("call_id") or item.get("id") or ""
         output = item.get("output", "")
+        content = None
         if isinstance(output, (list, dict)):
             # Apply the same attachment validation as message content before
             # retaining the existing JSON representation of structured results.
-            _content_to_chat_content(output, param=f"{param}.output")
-        if not isinstance(output, str):
+            content = _content_to_chat_content(output, param=f"{param}.output")
+        if (isinstance(output, list) and isinstance(content, list)
+                and all(isinstance(part, dict) and part.get("type") in _TOOL_OUTPUT_PARTS for part in output)):
+            # A screenshot stays a picture. As JSON text the model would read its base64 letters.
+            output = content
+        elif not isinstance(output, str):
             try:
                 output = json.dumps(output)
             except Exception:
@@ -700,21 +709,18 @@ def to_chat_completions(
     if prior_messages:
         messages.extend(prior_messages)
 
-    # `instructions` is the Responses-specific system message. It overrides
-    # any system message inherited from the prior chain (per the OpenAI docs:
-    # "instructions from a previous response will not be carried over").
+    # `instructions` belong to this call only (per the OpenAI docs: "instructions
+    # from a previous response will not be carried over"), and
+    # stored_chain_to_messages never brings an earlier call's back. So a system
+    # message in the history is one the caller sent as input: it stays.
     instructions = req.get("instructions")
     if isinstance(instructions, str) and instructions:
-        # Drop any leading system messages inherited from prior_messages so the
-        # new instructions take precedence.
-        messages = [m for m in messages if m.get("role") != "system"]
         messages.insert(0, {"role": "system", "content": instructions})
     elif isinstance(instructions, list):
         # Less common: instructions can be a list of input items in newer
         # Stainless schemas. Flatten to text.
         text = _coerce_content_to_text(instructions)
         if text:
-            messages = [m for m in messages if m.get("role") != "system"]
             messages.insert(0, {"role": "system", "content": text})
 
     messages.extend(_input_to_messages(req.get("input")))

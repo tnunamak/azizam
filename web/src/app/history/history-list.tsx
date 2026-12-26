@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { useEffect, useState } from "react";
 import {
   useInfiniteQuery,
   useMutation,
@@ -37,7 +38,10 @@ const rowClass =
 export function HistoryList() {
   const queryClient = useQueryClient();
   const nameModel = useModelName();
+  const linkedId = useSearchParams()?.get("request") ?? null;
   const [openId, setOpenId] = useState<string | null>(null);
+  // A job links to its own request here.
+  useEffect(() => setOpenId(linkedId), [linkedId]);
   const [confirm, setConfirm] = useState<"all" | { one: string } | null>(null);
   const { data: choice } = useQuery({
     queryKey: requestHistoryKey,

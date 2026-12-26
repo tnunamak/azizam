@@ -99,6 +99,9 @@ export const requestHistoryKey = ["account", "request-history"] as const;
 /** The react-query key for the person's kept requests. */
 export const requestHistoryListKey = ["account", "request-history", "list"] as const;
 
+/** The History page with one request open. */
+export const historyRecordHref = (recordId: string) => `/history/?request=${encodeURIComponent(recordId)}`;
+
 /** "7_days" reads "7 days". The words are the gateway's ids, spelled out; the screens add no others. */
 export function periodWords(id: string): string {
   return id.replaceAll("_", " ");

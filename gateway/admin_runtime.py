@@ -53,6 +53,7 @@ from gateway.admin_oidc import (
 from gateway.access_plans import PERSON, CategoryLabels, PlanError, plan_from_document, plan_summary
 from gateway.category_enforcement import category_labels
 from gateway.policy import EffectiveAccess
+from gateway.registry_version import RegistryVersion
 from gateway.litellm_runtime import write_litellm_config_artifact  # a privileged write to a restricted file, never a response
 from gateway.provider_admin import (
     provider_admin_setting_from_store,
@@ -273,6 +274,8 @@ class AdminSQLiteStore:
 
     def __init__(self, path: Path = admin_store.DB_PATH) -> None:
         self.path = path
+        self._overrides_watch: RegistryVersion | None = None
+        self._overrides_kept: tuple[Any, dict[str, Any]] | None = None
         # Optional zero-argument callable invoked after every service-registry
         # mutation (add/update/remove/enable/toggle/bulk-replace).  Set this
         # from outside (e.g. proxy.py after ADMIN_STORE is created) to trigger
@@ -837,6 +840,21 @@ class AdminSQLiteStore:
         return config_fold.service_availability(self.path)
 
     def operator_overrides(self) -> dict[str, Any]:
+        """The owner's settings that every request looks at, several times. They are read again only after a commit to the
+        database, by this process or another one; the caller gets a copy."""
+        path = Path(self.path)
+        if self._overrides_watch is None or self._overrides_watch.path != path:
+            self._overrides_watch, self._overrides_kept = RegistryVersion(path), None
+        try:
+            now = (self._overrides_watch.version(), config_fold.home())  # taken before the read, so a commit during it counts
+        except (OSError, sqlite3.Error):
+            return self._read_operator_overrides()
+        kept = self._overrides_kept
+        if kept is None or kept[0] != now:
+            kept = self._overrides_kept = (now, self._read_operator_overrides())
+        return copy.deepcopy(kept[1])
+
+    def _read_operator_overrides(self) -> dict[str, Any]:
         media, media_revision = config_fold.media_job_admission(self.path)
         return {
             "service_availability": config_fold.service_availability(self.path),

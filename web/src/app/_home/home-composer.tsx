@@ -83,7 +83,8 @@ function stateNotice(
   const who = ownerName ?? "the gateway owner";
   if (view.held)
     return {
-      text: `${capabilityIs(label, "off for now")}. ${view.detail}`,
+      // The gateway's sentence says what is paused, until when and why.
+      text: view.detail ?? `${capabilityIs(label, "off for now")}.`,
       action: owner ? { label: "Open Engines", href: "/engines/" } : null,
     };
   if (owner) {

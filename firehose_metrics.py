@@ -45,6 +45,9 @@ from typing import Any, Optional
 
 # 24h window in seconds.
 _WINDOW_S = 24 * 3600
+_COUNT_BUCKET_S = 5 * 60
+# Keep two extra buckets for slight clock rollback and replayed future rows.
+_COUNT_BUCKETS = _WINDOW_S // _COUNT_BUCKET_S + 2
 _MAX_FUTURE_S = 5 * 60
 _LAST_REPLAY_SKIPPED = 0
 
@@ -63,7 +66,8 @@ _PROCESS_STARTED_AT: float = time.time()
 _KEY_ACTIVITY: dict[str, dict[str, Any]] = defaultdict(lambda: {
     "endpoints": defaultdict(int),
     "last_seen": 0.0,
-    "events": deque(maxlen=2000),  # bounded to keep memory finite
+    "events": deque(maxlen=2000),  # bounded latency sample
+    "count_buckets": {},
 })
 
 # Recent activity timeline (mixed event types). Bounded ring.
@@ -171,6 +175,29 @@ def flush_persisted(timeout: float = 5.0) -> None:
         _WRITES_DONE.wait_for(lambda: _writes_pending == 0, timeout)
 
 
+def _prune_count_buckets(rec: dict[str, Any], bucket: int) -> dict[int, list[int]]:
+    buckets = rec.setdefault("count_buckets", {})
+    previous = rec.get("count_high_water")
+    if previous is None or bucket > previous:
+        rec["count_high_water"] = bucket
+        oldest = bucket - _COUNT_BUCKETS
+        for key in list(buckets):
+            if key < oldest:
+                del buckets[key]
+    return buckets
+
+
+def _count_request(rec: dict[str, Any], ts: float, status: int, now: float) -> None:
+    bucket = math.floor(ts / _COUNT_BUCKET_S)
+    buckets = _prune_count_buckets(rec, max(bucket, math.floor(now / _COUNT_BUCKET_S)))
+    if bucket < rec["count_high_water"] - _COUNT_BUCKETS:
+        return
+    counts = buckets.setdefault(bucket, [0, 0, 0])
+    counts[0] += 1
+    counts[1] += int(400 <= status < 500)
+    counts[2] += int(500 <= status < 600)
+
+
 def record_request(
     key_name: Optional[str],
     path: str,
@@ -192,6 +219,7 @@ def record_request(
         rec["endpoints"][path] = rec["endpoints"].get(path, 0) + 1
         rec["last_seen"] = now
         rec["events"].append((now, int(status), float(latency_ms) if latency_ms is not None else None))
+        _count_request(rec, now, int(status), now)
     _persist_event({
         "kind": "request",
         "ts": now,
@@ -305,6 +333,7 @@ def replay_persisted(window_s: int = _WINDOW_S, path: Optional[Path] = None) -> 
                         if ts > keyrec["last_seen"]:
                             keyrec["last_seen"] = ts
                         keyrec["events"].append((ts, status, latency))
+                        _count_request(keyrec, ts, status, now)
                     stats["requests_replayed"] += 1
                     oldest_kept = ts if oldest_kept is None else min(oldest_kept, ts)
                 elif kind == "event":
@@ -411,16 +440,23 @@ def compact_log(window_s: int = _WINDOW_S, path: Optional[Path] = None) -> Optio
 
 def snapshot_per_key(known_names: list[str]) -> list[dict[str, Any]]:
     """Return per-key activity, including names that have never been seen."""
-    cutoff_24h = time.time() - _WINDOW_S
+    now = time.time()
+    cutoff_24h = now - _WINDOW_S
     out: list[dict[str, Any]] = []
     seen = set()
     with _lock:
         for name, rec in _KEY_ACTIVITY.items():
             seen.add(name)
             evts = [e for e in rec["events"] if e[0] >= cutoff_24h]
-            total = len(evts)
-            errs_4xx = sum(1 for _, s, _ in evts if 400 <= s < 500)
-            errs_5xx = sum(1 for _, s, _ in evts if 500 <= s < 600)
+            buckets = _prune_count_buckets(rec, math.floor(now / _COUNT_BUCKET_S))
+            # Include the partial oldest bucket: only that bucket can overcount.
+            first = math.floor(cutoff_24h / _COUNT_BUCKET_S)
+            total = errs_4xx = errs_5xx = 0
+            for bucket, counts in buckets.items():
+                if bucket >= first:
+                    total += counts[0]
+                    errs_4xx += counts[1]
+                    errs_5xx += counts[2]
             lat = sorted([l for _, _, l in evts if l is not None])
             p50 = _percentile(lat, 0.50)
             p95 = _percentile(lat, 0.95)
@@ -476,9 +512,12 @@ def snapshot_video_meta() -> dict[str, dict[str, Any]]:
 
 
 def gc_old_state() -> None:
-    """Drop video meta entries older than 6h. Keep request events bounded by deque maxlen."""
-    cutoff = time.time() - 6 * 3600
+    """Drop old video metadata and prune request count buckets."""
+    now = time.time()
+    cutoff = now - 6 * 3600
     with _lock:
+        for rec in _KEY_ACTIVITY.values():
+            _prune_count_buckets(rec, math.floor(now / _COUNT_BUCKET_S))
         stale = [pid for pid, meta in _VIDEO_META.items() if meta.get("submitted_at", 0) < cutoff]
         for pid in stale:
             _VIDEO_META.pop(pid, None)

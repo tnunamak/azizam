@@ -10,14 +10,15 @@ import { Button } from "@/components/ui/button";
 import { unfinishedKey, useDismissFailures } from "./dismissed-failures";
 import { jobRequest, type LongJob } from "./job-notices";
 import { jobView } from "./job-view";
-import { againLink, filesAreGone, handOver, readSent, workNoun } from "./sent-work";
+import { againLink, filesAreGone, handOver, workNoun } from "./sent-work";
+import { useSentWork } from "./use-sent-work";
 
 const SHOWN = 3;
 /** A failure older than a week is old news: it stays in the history and is not brought up again. */
 const RECENT_S = 7 * 86_400;
 
 /**
- * What a person asked for and did not get, on Home and in the Library, until they dismiss it or try it again. The
+ * What a person asked for and did not get, on Home and in the Library, until they dismiss it or send it again. The
  * notice in the corner goes after seconds, so a person who was away would never learn of it.
  */
 export function UnfinishedWork({ except, className }: { /** Shown elsewhere on this page. */ except?: string | null; className?: string }) {
@@ -59,7 +60,6 @@ function Failures({ personId, except, className }: { personId: string; except?: 
               job={job}
               personId={personId}
               onDismiss={() => putAway([job.job_id])}
-              onSentAgain={() => void dismiss([job.job_id])}
             />
           </li>
         ))}
@@ -93,17 +93,14 @@ export function UnfinishedCard({
   job,
   personId,
   onDismiss,
-  onSentAgain,
 }: {
   job: LongJob;
   personId: string;
   onDismiss: () => void;
-  /** The same request is on its way again, so this failure is dealt with. */
-  onSentAgain: () => void;
 }) {
   const noun = workNoun(personId, job);
   const { reason, sameCanWork } = jobView(job);
-  const sent = readSent(personId, job.job_id);
+  const { sent, loading } = useSentWork(personId, job);
   const edit = !sameCanWork && reason !== null;
   const lostFiles = sent !== null && !sent.forgotten && filesAreGone(sent);
   return (
@@ -128,18 +125,22 @@ export function UnfinishedCard({
         </p>
       </div>
       <div className="flex flex-wrap gap-2">
-        <Button asChild variant="outline" size="sm">
-          <Link
-            prefetch={false}
-            href={againLink(sent, job.intent)}
-            // Sent again: this failure is dealt with. Try shows how the new one goes.
-            onClick={() => {
-              if (handOver(sent, edit)) onSentAgain();
-            }}
-          >
+        {loading ? (
+          // The words are on their way: the link would open Try without them.
+          <Button variant="outline" size="sm" disabled>
             {edit ? "Edit and run again" : "Try again"}
-          </Link>
-        </Button>
+          </Button>
+        ) : (
+          <Button asChild variant="outline" size="sm">
+            <Link
+              prefetch={false}
+              href={againLink(sent, job.intent)}
+              onClick={() => handOver(sent, job.intent, edit)}
+            >
+              {edit ? "Edit and run again" : "Try again"}
+            </Link>
+          </Button>
+        )}
         <Button variant="ghost" size="sm" data-dismiss aria-label={`Dismiss: your ${noun} didn’t finish`} onClick={onDismiss}>
           Dismiss
         </Button>
