@@ -96,6 +96,7 @@
     "likely_metadata": "Its {document} lists {path}, and the route answered.",
     "likely_metadata_only": "Its {document} lists {path}.",
     "likely_test": "A real test passed at {time}. That shows the server can do this.",
+    "likely_workflows": "It runs workflows. {count} of the {total} that come with Azizam can run on it now.",
     "likely_list": "Its {document} answered with {count} entries.",
     "likely_route": "The {noun} route answered an empty request with “{status_text}”. This kind of server only serves {noun}, so the route is there.",
     "possible": "The {noun} route answered an empty request with “{status_text}”. That shows the route exists.",
@@ -1439,7 +1440,7 @@
       "definition_version": 1,
       "title": "Workflow image engine",
       "example": "For example, ComfyUI",
-      "summary": "Makes pictures, video and sound by running workflows. Azizam starts it from its install folder, then lists which of the workflows that come with Azizam it can run.",
+      "summary": "Makes pictures, video and sound by running workflows. Azizam starts it from its install folder, or uses one that already runs, then lists which of the workflows that come with Azizam it can run.",
       "keywords": [
         "workflow",
         "node graph",
@@ -1465,7 +1466,7 @@
           "required": true,
           "order": 1,
           "placeholder": "http://127.0.0.1:8188",
-          "help": "Where the engine listens. When Azizam starts the engine, it gives this address from the port you choose."
+          "help": "Where the engine listens, on the computer that runs Azizam. If Azizam runs in Docker, type http://host.docker.internal:8188 and start the engine so that containers can reach it. The guide “Set up Azizam the first time” shows how, and which port to close in your firewall."
         }
       ],
       "probes": {

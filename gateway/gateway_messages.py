@@ -18,7 +18,7 @@ _MESSAGE_FIELDS = frozenset({
     "routing_namespace_description",
     "long_video_not_supported", "video_extend_not_supported", "surface_existing_clients", "surface_new_setup",
     "current_loaded_model_description", "current_loaded_fast_model_description",
-    "transition_unsupported", "engine_transitioning", "chat_engine_off", "audio_translation_unsupported",
+    "transition_unsupported", "engine_transitioning", "chat_engine_off", "models_need_engine", "audio_translation_unsupported",
     "engine_transitioning_retry",
     "paused_until", "paused_no_end", "paused_past_end", "paused_still_work", "paused_unknown_kind",
     "video_extend_shots_unsupported", "video_extend_not_configured", "voice_design_not_configured",
@@ -31,7 +31,7 @@ _MESSAGE_FIELDS = frozenset({
 _FLAT_SLOTS: Mapping[str, frozenset[str]] = {
     **{name: frozenset() for name in (
         "tts_stream_failed", "current_loaded_model_description", "current_loaded_fast_model_description",
-        "transition_unsupported", "engine_transitioning", "audio_translation_unsupported",
+        "transition_unsupported", "engine_transitioning", "models_need_engine", "audio_translation_unsupported",
         "video_extend_shots_unsupported", "video_extend_not_configured", "voice_design_not_configured",
         "measurement_backend_unavailable", "mcp_reconnect_required", "definition_unavailable",
         "protocol_failure_default", "protocol_upstream_refused",

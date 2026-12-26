@@ -4,7 +4,7 @@
  * owner only) where to fix it. The Workflows page and Try both read it, so
  * they cannot word the same state two ways.
  */
-import { availabilityReason } from "@/lib/status-copy";
+import { ADD_ENGINE, availabilityReason, NEEDS_ENGINE } from "@/lib/status-copy";
 
 export interface WorkflowAvailability {
   status?: string;
@@ -176,6 +176,14 @@ function baseAvailabilityView(
       pickerNote: "Off for now",
       text: availability.message?.trim() || reason || "Out of use for now.",
       fix: owner ? { href: "/engines", action: "Open Engines" } : null,
+    };
+  if (code === "engine_not_connected")
+    return {
+      readiness: "setup",
+      runnable: false,
+      pickerNote: NEEDS_ENGINE,
+      text: owner ? `${NEEDS_ENGINE}. Add one in Engines.` : availabilityReason(code) ?? null,
+      fix: owner ? { href: ADD_ENGINE.href, action: ADD_ENGINE.label } : null,
     };
   if (code === "engine_transitioning")
     return {

@@ -16405,14 +16405,38 @@ def _with_transcription_facts(capability: Capability) -> Capability:
     return replace(capability, limits=tuple(stt_declared_options.capability_limits(execution).items()))
 
 
+def _workflow_engines(services: Mapping[str, Any]) -> dict[str, dict[str, str]]:
+    """``{binding: {workflow id: engine id}}`` for ``availability.workflow_engine``: the engine a new job of each workflow
+    would go to, by the selector the job path uses (``_workflow_engine``), or "" when no record of this install can run it.
+
+    Read from the registry alone, so it does not change while an engine stops, starts or works. A record that bears the
+    binding's own name always counts as connected, whatever it lacks: its own state says what is wrong with it."""
+    from gateway.engine_protocol import description as protocol_description
+    bindings = {doc.binding for doc in protocol_description.load_registry().values() if doc.binding}
+    selected = _graph_services_of(config.get("backends") or {})
+    chosen: dict[tuple[str, str | None], str] = {}
+    out: dict[str, dict[str, str]] = {}
+    for record in GATEWAY_WORKFLOW_REGISTRY.records():
+        for binding in bindings.intersection(record.supported_backends):
+            key = (binding, _workflow_graph_family(record.contract))
+            if key not in chosen:
+                engine = _workflow_engine(binding, family=key[1])
+                # A record that names no protocol is selected for the family's own routes, so it is an engine too.
+                family = selected[key[1]].service_id if key[1] in selected else ""
+                chosen[key] = engine[0] if engine is not None else binding if binding in services else family
+            out.setdefault(binding, {})[record.id] = chosen[key]
+    return out
+
+
 def _workflow_availability_services(registry: Mapping[str, Any]) -> dict[str, Any]:
-    """Add the on-demand sidecar declaration to the availability-only registry view."""
+    """The registry view availability reads: the records, the on-demand sidecar's declaration, and which engine runs each
+    workflow."""
     services = dict(registry.get("services") or {})
     face_config = _identity_face_cfg()
     if face_config:
         services["faces"] = {"enabled": True, "name": str(face_config.get("name") or "Face service"),
                              "config": dict(face_config)}
-    return {**registry, "services": services}
+    return {**registry, "services": services, "workflow_engines": _workflow_engines(services)}
 
 
 def _engine_inventory_sources() -> dict[str, engine_inventory.Source]:
@@ -33291,6 +33315,7 @@ def _model_entry_availability(
     internal_route_targets: Mapping[str, list[str]] | None = None,
     overrides: Mapping[str, Mapping[str, Any]] | None = None,
     inventories: Mapping[str, Any] | None = None,
+    chat_connected: bool = True,
 ) -> dict[str, Any] | None:
     """The `azizam_availability` value for one model entry, or None when no service can be mapped to it.
 
@@ -33298,7 +33323,8 @@ def _model_entry_availability(
     `retry_after_s`. `overrides` are the operator's per-service availability settings. `inventories` are the engines'
     fresh node lists by service id (`gateway.engine_inventory.fresh_all`): a workflow that an otherwise available engine
     lacks a declared model file or node for reads `required_file_missing`, with `missing` beside it; an engine with no
-    fresh list is not judged.
+    fresh list is not judged. A name no engine of this install can run reads `engine_not_connected`
+    (`availability.needs_engine`); `chat_connected` says the same for the names that follow the loaded chat model.
 
     A name maps through a workflow it is (the services the workflow needs, all at once), through the services
     that serve it by name, or through the names an alias resolves to. An engine-operation alias maps to the services
@@ -33322,11 +33348,14 @@ def _model_entry_availability(
 
     registry_services = service_records.get("services") if isinstance(service_records.get("services"), Mapping) else {}
 
-    def by_backend(backend: str | None, requirements: Mapping[str, Any]) -> dict[str, Any] | None:
+    def by_backend(workflow_id: str, binding: str | None, requirements: Mapping[str, Any]) -> dict[str, Any] | None:
         # One way to run the workflow: its engine, when that is a registry service (the gateway composing it itself is
         # none), and every service it requires, all at once. A known-down part decides, even when another requirement
         # cannot be resolved.
-        engine = judge([backend]) if backend is not None and backend in registry_services else None
+        backend = availability.workflow_engine(service_records, binding, workflow_id) if binding is not None else None
+        if binding is not None and backend is None:
+            return {"state": "unavailable", "reason": availability.NOT_CONNECTED}
+        engine = judge([backend]) if backend in registry_services else None
         needed = [str(service) for service in requirements.get("services") or ()]
         unresolved = False
         for required_id in requirements.get("workflows") or ():
@@ -33334,7 +33363,8 @@ def _model_entry_availability(
             if required is None or len(required.supported_backends) != 1:
                 unresolved = True
                 continue
-            needed.append(required.supported_backends[0])
+            required_backend = required.supported_backends[0]
+            needed.append(availability.workflow_engine(service_records, required_backend, required.id) or required_backend)
         judged = [state for state in (engine, judge(needed, require_all=True)) if state is not None]
         down = next((state for state in judged if state["state"] == "unavailable"), None)
         if down is not None:
@@ -33354,6 +33384,8 @@ def _model_entry_availability(
         record = workflows.get(workflow_id)
         if record is None:
             return None
+        if availability.needs_engine(record, service_records, workflows):
+            return {"state": "unavailable", "reason": availability.NOT_CONNECTED}
         # Any one of its backends can run the workflow, each with the requirements its own binding declares (all of
         # them, when no binding is named after the backend).
         bindings = record.contract.get("bindings") if isinstance(record.contract.get("bindings"), Mapping) else {}
@@ -33362,7 +33394,7 @@ def _model_entry_availability(
         for backend in backends:
             own = bindings.get(backend) if backend is not None else None
             requirements = requirements_of({"bindings": {backend: own}} if isinstance(own, Mapping) else record.contract)
-            states.append(by_backend(backend, requirements or {}))
+            states.append(by_backend(record.id, backend, requirements or {}))
         if all(state is None for state in states):
             return None
         # A backend nothing can be judged for counts as unknown beside the others.
@@ -33373,7 +33405,8 @@ def _model_entry_availability(
         if any(state["state"] == "available" for state in states):
             return {"state": "available"}
         if all(state["state"] == "unavailable" for state in states):
-            return states[0]
+            # Only when no alternative has an engine is the name one this install cannot serve at all.
+            return next((state for state in states if state["reason"] != availability.NOT_CONNECTED), states[0])
         return next(state for state in states if state["state"] == "unknown")
 
     def by_name_or_workflow(name: str) -> dict[str, Any] | None:
@@ -33383,7 +33416,9 @@ def _model_entry_availability(
         routed = internal_route_targets.get(normalize_model_id(name))
         if routed is not None:
             # The route resolves its target at request time. With none to resolve to, a request is refused.
-            return judge(routed) or {"state": "unavailable", "reason": "current_model_unavailable"}
+            # With no chat engine registered at all, connecting one is what is missing.
+            return judge(routed) or {"state": "unavailable", "reason": "current_model_unavailable" if chat_connected
+                                     else availability.NOT_CONNECTED}
         return judge(by_name.get(normalize_model_id(name), []))
 
     def engine_state(rows: list[Mapping[str, Any]]) -> dict[str, Any] | None:
@@ -33491,6 +33526,10 @@ def _annotate_model_availability(
     # The names the gateway's own `current` route answers resolve at request time, to the backends it tries.
     candidates = _llm_backend_candidates()
     internal_route_targets = {normalize_model_id(name): candidates for name in USE_LOADED_MODEL_ALIASES}
+    # A chat engine that is turned off is still one of this install's engines.
+    engines = {**{service_id: service.get("config") for service_id, service in services.items()}, **(config.get("backends") or {})}
+    chat_connected = any(_is_chat_capable_native_backend(service_id, {**record, "enabled": True})
+                         for service_id, record in engines.items() if isinstance(record, Mapping))
     try:
         overrides = _operator_service_availability_overrides()
     except Exception:  # noqa: BLE001
@@ -33506,6 +33545,7 @@ def _annotate_model_availability(
                 service_records=service_records, evidence=evidence, snapshot_fresh=snapshot_fresh,
                 services=services, projected=projected, engines_by_op=engines_by_op,
                 internal_route_targets=internal_route_targets, overrides=overrides, inventories=inventories,
+                chat_connected=chat_connected,
             )
             if state is None:
                 item.pop("azizam_availability", None)
@@ -33818,6 +33858,15 @@ async def list_models(request: Request):
         only_available=request.query_params.get("available") == "true",
         status_payload=status_payload,
     )
+
+    # A name no engine of this install can run is not a model it has: leave it out, and say beside the list what is
+    # missing. Only the registry decides this, so a stopped, busy or restarting engine never shortens the list.
+    needs_engine = [item["id"] for item in data if isinstance(item, dict)
+                    and (item.get("azizam_availability") or {}).get("reason") == availability.NOT_CONNECTED]
+    if needs_engine:
+        data = [item for item in data if not (isinstance(item, dict) and item.get("id") in needs_engine)]
+        upstream_payload["azizam_needs_engine"] = {
+            "message": gateway_messages.GATEWAY_MESSAGES["models_need_engine"], "models": sorted(needs_engine)}
 
     # Resolve metadata against the full catalog, then hide target IDs that the
     # caller cannot see. This does not change which alias entries are listed.

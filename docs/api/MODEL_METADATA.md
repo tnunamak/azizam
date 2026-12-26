@@ -101,9 +101,22 @@ as `unknown`. Each list request keeps the snapshot refreshing, so after a quiet 
   entries stay (fail open). Any other value, or no parameter, changes nothing. Per-caller profile filtering runs
   first. Routing is unchanged: a left-out name still works if called.
 
+### Models that need an engine
+
+A model that no registered engine of this install can run is not in `data`. The answer names those models beside the list,
+and leaves the member out when there are none:
+
+```json
+{"object": "list", "data": [], "azizam_needs_engine": {"message": "These models need an engine that is not connected yet. …", "models": ["<id>"]}}
+```
+
+Only the engine registry decides this, never a health check. An engine that is stopped, busy, restarting, paused or turned
+off is registered, so its models stay in `data` with their state. The list does not get shorter while an engine restarts.
+The workflow catalog and the product catalog keep these rows and mark them with the reason code `engine_not_connected`.
+
 ### Reason codes
 
-The set is closed: these eight words are all a caller sees in `azizam_availability.reason`, and a refusal the gateway
+The set is closed: these nine words are all a caller sees in `azizam_availability.reason`, and a refusal the gateway
 makes for that model carries the same word in `error.reason` (next to `error.code`, which keeps its own value). A
 name that is also a refusal code, such as `backend_unavailable`, has that meaning in both places. Read the reason, not
 the message. A name the key may not use is not listed, and nothing here says that it exists.
@@ -123,6 +136,7 @@ example `required_file_missing`. In `/v1/models`, the machine-readable code is `
 |---|---|---|---|
 | `backend_unavailable` | `unavailable`, `unknown` | Use another model or retry once the engine is reachable. | no |
 | `engine_transitioning` | `unknown` | Wait for the engine to finish starting or loading before retrying. | no |
+| `engine_not_connected` | `unavailable` | Choose another model or ask the owner to connect an engine that can run it. | no |
 | `model_not_deployed` | `unavailable` | Choose a deployed model or ask the owner to deploy this one. | no |
 | `current_model_unavailable` | `unavailable` | Choose an explicitly named model or wait for a backend to load one. | no |
 | `service_disabled` | `unavailable`, `unknown` | Choose another model or ask the owner to enable this service. | no |

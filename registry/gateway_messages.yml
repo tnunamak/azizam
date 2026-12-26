@@ -23,6 +23,7 @@ current_loaded_fast_model_description: "Use the currently loaded local LLM with 
 transition_unsupported: "This engine can't do this kind of request yet. Retrying won't help."
 engine_transitioning: This engine is starting or stopping. Try again later.
 engine_transitioning_retry: "This engine is starting or stopping. Try again in {n} seconds."
+models_need_engine: These models need an engine that is not connected yet. The owner can connect one under Engines, Add engine.
 chat_engine_off: Chat has been off since at least {since}. We don't know when it will be back.
 paused_until: '{kinds} {be} paused until about {end}: {reason}'
 paused_no_end: '{kinds} {have} been paused since {since}: {reason} No end time is set.'

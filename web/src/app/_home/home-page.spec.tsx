@@ -376,6 +376,35 @@ describe("H2 the chooser offers only what the person can use", () => {
   });
 });
 
+describe("a first visit says what this install could also make", () => {
+  const lacking = (kind: string) => capability(kind, { status: "unavailable", available: false, reason_code: "engine_not_connected" });
+  const home = (capabilities: unknown[], role = "member") => stubFetch({
+    "/me/api/home": () => homePayload({ capabilities, user: { id: "robin", name: "Robin Okafor", email: null, role } }), "/me/api/media": () => ({ assets: [] }),
+  });
+
+  it("offers chat alone, and tells a member whom to ask for the rest", async () => {
+    home([capability("chat"), lacking("image"), lacking("video")]);
+    renderHome();
+    expect(await screen.findByText(/Images and Video need a picture engine\. Ask Sam to add one\./)).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Images|Video/ })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Add a picture engine" })).toBeNull();
+  });
+
+  it("gives the owner of an empty install the way to add an engine", async () => {
+    home([lacking("image")], "owner");
+    renderHome({ role: "owner", admin: true });
+    expect(await screen.findByText("Nothing is available yet.")).toBeVisible();
+    expect((await screen.findAllByRole("link", { name: "Add a picture engine" }))[0]).toHaveAttribute("href", expect.stringMatching(/^\/engines\/?\?add=picture$/));
+  });
+
+  it("says nothing while every kind has an engine, also one that is down", async () => {
+    home([capability("chat"), capability("image", { status: "unavailable", available: false, reason_code: "unavailable" })]);
+    renderHome();
+    await screen.findByRole("textbox", { name: "Ask anything" });
+    expect(screen.queryByText(/picture engine/)).toBeNull();
+  });
+});
+
 describe("H4 the facts line says what a run costs and how long it takes", () => {
   it("reads a local model as no charge with its time", async () => {
     stubFetch({ "/me/api/home": () => homePayload({ capabilities: [capability("image", { typical_seconds: 9 })] }), "/me/api/media": () => ({ assets: [] }) });

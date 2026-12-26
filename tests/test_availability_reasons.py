@@ -31,6 +31,7 @@ from tests.test_model_metadata_endpoints import _start_model_list_patches  # noq
 CLOSED_SET = {
     "backend_unavailable",
     "current_model_unavailable",
+    "engine_not_connected",
     "engine_transitioning",
     "health_unknown",
     "model_not_deployed",
@@ -150,10 +151,11 @@ class ClosedSetTests(unittest.TestCase):
         self.assertEqual(set(availability_reasons.REASONS), CLOSED_SET)
 
     def test_a_reason_that_is_also_a_refusal_code_is_a_known_code(self) -> None:
-        # A code the gateway already puts in `error.code` keeps its name; only the owner, health and engine-file words are
+        # A code the gateway already puts in `error.code` keeps its name; only the owner, engine, health and file words are
         # new (a run that finds a file missing fails inside the engine, so no refusal carries `required_file_missing`).
         new = CLOSED_SET - ERROR_CODES
-        self.assertEqual(new, {"health_unknown", "required_file_missing", "service_disabled", "service_maintenance"})
+        self.assertEqual(new, {"engine_not_connected", "health_unknown", "required_file_missing", "service_disabled",
+                               "service_maintenance"})
 
     def test_the_client_doc_lists_exactly_the_closed_set(self) -> None:
         text = (ROOT / "docs" / "api" / "MODEL_METADATA.md").read_text()

@@ -332,7 +332,7 @@ Only the owner can add an engine this way. Members and app keys cannot.
 Stable Diffusion's web API, speech and transcription engines offer this choice.
 A speech engine on another computer must return the whole answer in one response.
 A transcription or picture engine must also return one complete response.
-Node graph engines such as ComfyUI stay on this computer. The dialog tells you this.
+Node graph engines such as ComfyUI stay on the computer that runs Azizam. Azizam starts one from its folder, or uses one that already runs at an address there.
 Use the existing provider route for paid-provider records.
 
 ### Technical note
