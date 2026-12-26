@@ -1,23 +1,20 @@
-"""Audio-route workflow extension binding glue.
+"""Audio-route workflow extension checks.
 
 This module keeps ``POST /v1/audio/generate`` strict without coupling the route
 to manifest internals. Standard audio request fields stay at the top level;
 gateway workflow controls live under ``extensions.com.azizam.workflow`` and
-are validated/bound through the workflow manifest.
+are validated against the workflow manifest.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 from typing import Any, Iterable, Mapping
 
 from gateway.extensions import (
     ExtensionError,
     ExtensionValidationResult,
-    record_extension_result,
     validate_extension_inputs,
 )
-from gateway.manifests import BackendBindingResult, bind_backend_request
 
 WORKFLOW_EXTENSION_NAMESPACE = "com.azizam.workflow"
 
@@ -47,22 +44,6 @@ ROUTE_MANAGED_AUDIO_INPUTS: frozenset[str] = frozenset(
         "seed",
     }
 )
-
-
-@dataclass
-class AudioExtensionBinding:
-    namespace: str
-    validation: ExtensionValidationResult
-    binding: BackendBindingResult
-    unknown_top_level: dict[str, str] = field(default_factory=dict)
-
-    @property
-    def request(self) -> dict[str, Any]:
-        return self.binding.request
-
-    @property
-    def ok(self) -> bool:
-        return self.validation.ok and not self.unknown_top_level
 
 
 def detect_unknown_audio_fields(
@@ -142,45 +123,3 @@ def validate_audio_workflow_extensions(
     )
     validation.rejected.update(route_managed_rejected)
     return validation
-
-
-def bind_audio_workflow_extensions(
-    request_body: Mapping[str, Any],
-    manifest: Mapping[str, Any],
-    backend: str,
-    backend_request: Mapping[str, Any],
-    *,
-    namespace: str = WORKFLOW_EXTENSION_NAMESPACE,
-    standard_fields: Iterable[str] = STANDARD_AUDIO_GENERATE_FIELDS,
-) -> AudioExtensionBinding:
-    validation = validate_audio_workflow_extensions(request_body, manifest, namespace=namespace)
-    binding = bind_backend_request(
-        dict(manifest),
-        backend,
-        dict(backend_request),
-        validation.accepted,
-    )
-    return AudioExtensionBinding(
-        namespace=namespace,
-        validation=validation,
-        binding=binding,
-        unknown_top_level=detect_unknown_audio_fields(request_body, standard_fields),
-    )
-
-
-def record_audio_extension_binding(receipt: Any, result: AudioExtensionBinding) -> None:
-    record_extension_result(receipt, result.validation)
-
-    reject = getattr(receipt, "reject_input", None)
-    ignore = getattr(receipt, "ignore_input", None)
-    if not (callable(reject) and callable(ignore)):
-        raise ExtensionError(
-            "receipt must expose reject_input/ignore_input methods"
-        )
-
-    for name, reason in result.unknown_top_level.items():
-        reject(name, reason)
-
-    prefix = f"{result.namespace}." if result.namespace else ""
-    for name, reason in result.binding.ignored_inputs.items():
-        ignore(f"{prefix}{name}", reason)

@@ -26,9 +26,6 @@ OPENAI_STATUS_BY_INTERNAL = {
     media_jobs.STATUS_CANCELED: "failed",
 }
 
-_OUTPUT_KEYS = ("videos", "gifs", "images")
-
-
 @dataclass(frozen=True)
 class VideoJobSpec:
     """Safe, prompt-free parameters for a durable video job record."""
@@ -135,56 +132,6 @@ def normalize_video_asset(
             normalized["source"] = source_payload
     media_jobs.MediaJob(intent=INTENT_VIDEO_GENERATE, assets=[normalized])
     return normalized
-
-
-def extract_graph_video_assets(history_job: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """Extract normalized video assets from a ComfyUI history job.
-
-    The ComfyUI-specific name is intentional: this is a binding adapter around
-    the backend-agnostic ``normalize_video_asset`` shape.
-    """
-
-    outputs = history_job.get("outputs") if isinstance(history_job, Mapping) else None
-    if not isinstance(outputs, Mapping):
-        return []
-
-    assets: list[dict[str, Any]] = []
-    seen: set[tuple[str, str, str]] = set()
-    for node_id, node_output in outputs.items():
-        if not isinstance(node_output, Mapping):
-            continue
-        for output_key in _OUTPUT_KEYS:
-            entries = node_output.get(output_key) or []
-            if not isinstance(entries, list):
-                continue
-            for entry in entries:
-                if not isinstance(entry, Mapping):
-                    continue
-                filename = str(entry.get("filename") or "").strip()
-                if not filename:
-                    continue
-                media_type = media_type_for_video_filename(filename)
-                if not media_type.startswith("video/"):
-                    continue
-                subfolder = str(entry.get("subfolder") or "")
-                output_type = str(entry.get("type") or "output")
-                dedupe_key = (filename, subfolder, output_type)
-                if dedupe_key in seen:
-                    continue
-                seen.add(dedupe_key)
-                assets.append(
-                    normalize_video_asset(
-                        filename=filename,
-                        media_type=media_type,
-                        source={
-                            "node_id": node_id,
-                            "output_key": output_key,
-                            "subfolder": subfolder,
-                            "type": output_type,
-                        },
-                    )
-                )
-    return assets
 
 
 def video_status_event(

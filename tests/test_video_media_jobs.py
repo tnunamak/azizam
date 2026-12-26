@@ -62,48 +62,6 @@ class VideoMediaJobMetadataTests(unittest.TestCase):
 
 
 class VideoAssetExtractionTests(unittest.TestCase):
-    def test_extracts_and_normalizes_comfyui_video_outputs(self) -> None:
-        history_job = {
-            "outputs": {
-                "10": {
-                    "videos": [
-                        {
-                            "filename": "clip.mp4",
-                            "subfolder": "run-a",
-                            "type": "output",
-                        },
-                        {
-                            "filename": "clip.mp4",
-                            "subfolder": "run-a",
-                            "type": "output",
-                        },
-                    ],
-                    "images": [{"filename": "frame.png", "type": "output"}],
-                },
-                "11": {
-                    "gifs": [{"filename": "preview.webm", "type": "temp"}],
-                },
-            }
-        }
-
-        assets = video_media_jobs.extract_graph_video_assets(history_job)
-
-        self.assertEqual(len(assets), 2)
-        self.assertEqual(assets[0]["kind"], "video")
-        self.assertEqual(assets[0]["filename"], "clip.mp4")
-        self.assertEqual(assets[0]["media_type"], "video/mp4")
-        self.assertEqual(
-            assets[0]["source"],
-            {
-                "node_id": "10",
-                "output_key": "videos",
-                "subfolder": "run-a",
-                "type": "output",
-            },
-        )
-        self.assertEqual(assets[1]["filename"], "preview.webm")
-        self.assertEqual(assets[1]["media_type"], "video/webm")
-
     def test_normalized_asset_rejects_empty_filename(self) -> None:
         with self.assertRaises(ValueError):
             video_media_jobs.normalize_video_asset(filename="")
