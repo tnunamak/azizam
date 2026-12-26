@@ -29,6 +29,8 @@ export type LongJob = {
   /** When the making itself began (epoch seconds), not when the job was handed over. */
   making_started_at?: number | null;
   typical_seconds?: number | null;
+  /** What its workflow makes, in the catalog's word: "music" where the intent only says "audio". */
+  capability?: string | null;
   request_id?: string | null;
   /** The person put this failure away, on this device or another. */
   dismissed?: boolean;

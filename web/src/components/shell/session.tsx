@@ -7,6 +7,7 @@ import { REAUTH_REQUIRED_CODE } from "@/lib/reauth";
 import { networkFetch } from "@/lib/network-error";
 import { observeViewer, personOf } from "@/lib/session-end";
 import { formatPersonName } from "@/lib/format";
+import { rememberCsrf } from "@/lib/page-csrf";
 
 export interface Viewer {
   authenticated: boolean;
@@ -54,6 +55,7 @@ export async function fetchViewer(): Promise<Viewer> {
     epoch: typeof snapshot.session_view_id === "string" ? snapshot.session_view_id : null,
     person: personOf(snapshot),
   });
+  rememberCsrf(snapshot.csrf_token);
   if (snapshot.authenticated && snapshot.user) {
     const role = snapshot.user.role;
     return {

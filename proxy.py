@@ -17495,7 +17495,7 @@ app.include_router(
         make_runtime=_SESSION_MAKE_RUNTIME,
         asset_granter=_grant_asset_to_app,
         asset_storage_provider=lambda: me_media.create_storage_snapshot_provider(IMAGE_CACHE_DIR)(),
-        typical_seconds=lambda workflow: _workflow_typical_seconds(workflow),
+        workflow_facts=lambda workflow: _workflow_facts(workflow),
         job_canceler=lambda job_id: _cancel_media_job(job_id, audience="internal"),
         **_PERSON_LIBRARY,
     )
@@ -31302,14 +31302,27 @@ async def _video_job_view(shape, video_id: str, auth_context: AuthContext):
                    result_metadata={**view.result_metadata, **counts})
 
 
-def _workflow_typical_seconds(workflow: Any) -> int | None:
-    """How long the making usually takes: as the workflow's own data says, else as its last runs took; None when neither
-    says."""
+def _snapshot_workflow(workflow: Any) -> Any:
+    """The published workflow a job names, by its id or by a name an app may use; None when it is gone."""
     snapshot = WORKFLOW_SNAPSHOTS.current() if WORKFLOW_SNAPSHOTS is not None and workflow else None
     if snapshot is None:
         return None
-    entry = snapshot.get(str(workflow)) or next(
+    return snapshot.get(str(workflow)) or next(
         (item for item in snapshot.workflows.values() if matches_name(item.contract, str(workflow))), None)
+
+
+def _workflow_facts(workflow: Any) -> dict[str, Any]:
+    """What a person's job list says from the workflow: what it makes, in the catalog's word, and its usual time."""
+    entry = _snapshot_workflow(workflow)
+    facts = {"capability": entry.contract.get("capability") if entry is not None else None,
+             "typical_seconds": _workflow_typical_seconds(workflow)}
+    return {name: value for name, value in facts.items() if value is not None}
+
+
+def _workflow_typical_seconds(workflow: Any) -> int | None:
+    """How long the making usually takes: as the workflow's own data says, else as its last runs took; None when neither
+    says."""
+    entry = _snapshot_workflow(workflow)
     typical = entry.contract.get("typical_seconds") if entry is not None else None
     if isinstance(typical, (int, float)) and typical > 0:
         return max(1, round(typical))

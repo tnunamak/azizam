@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { takeHomeHandoff } from "@/app/_home/handoff";
 import type { RequestHistoryRecord } from "@/lib/request-history";
-import { againLink, filesAreGone, handOver, readSent, rememberSent, sentFromHistory, type SentWork } from "./sent-work";
+import { againLink, filesAreGone, handOver, readSent, rememberSent, sentFromHistory, workNoun, type SentWork } from "./sent-work";
 
 const photo = new File(["p"], "fox.png", { type: "image/png" });
 const video: SentWork = {
@@ -116,4 +116,10 @@ test("a kept picture request without a model fills the picture form in", () => {
   expect(againLink(picture, "image.generate")).toBe("/try/?capability=image");
   handOver(picture, "image.generate", false);
   expect(takeHomeHandoff("image")).toMatchObject({ model: null, prompt: "a fox", hold: true });
+});
+
+test("a song that another device or app asked for is called a song", () => {
+  const job = { job_id: "mj_far", intent: "audio.generate" };
+  expect(workNoun("alice", { ...job, capability: "music" })).toBe("song");
+  expect(workNoun("alice", job)).toBe("audio");
 });

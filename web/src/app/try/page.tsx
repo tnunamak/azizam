@@ -137,6 +137,8 @@ type TryError = {
   library?: boolean;
   /** The same request can work the next time: offer to send it again. */
   again?: boolean;
+  /** The person's own job that failed, so that its failure goes when they send it again. */
+  jobId?: string;
   /** Where the request stopped, when the gateway said (P3). */
   layer?: string;
   receiptId?: string | null;
@@ -597,7 +599,7 @@ async function recentCreation(
 async function pictureFailure(jobId: string, message: string | undefined) {
   const own = await jobRequest<{ job: LongJob }>(`/me/api/jobs/${encodeURIComponent(jobId)}`).catch(() => null);
   const view = own?.job ? jobView(own.job) : null;
-  return new JobFailedError(view ? view.reason : sentenceForPeople(message), view?.sameCanWork ?? true);
+  return new JobFailedError(view ? view.reason : sentenceForPeople(message), view?.sameCanWork ?? true, personJobId(jobId));
 }
 
 /**
@@ -2466,7 +2468,7 @@ export default function TryPage() {
           ? { heading: "Your picture is still being made", message: MUCH_LONGER, library: true, lost: true }
           : error instanceof LostRequestError || isNetworkFailure(error)
             ? { ...lostCopy(tab), lost: true }
-            : runFailure(tab, error);
+            : { ...runFailure(tab, error), ...(error instanceof JobFailedError ? { jobId: error.jobId } : {}) };
       setErrors((current) => ({
         ...current,
         [tab]: {
@@ -2646,6 +2648,16 @@ export default function TryPage() {
     target?.focus({ preventScroll: true });
   }
 
+  /** The person sends a job that failed on this page once more, as "Try again" on Home does. */
+  function sendsAgain(tab: TryTab, jobId: string | undefined, workflowId?: string) {
+    if (jobId) retried.current = { jobId, tab, workflowId };
+  }
+
+  function sendsWorkflowAgain() {
+    const { job, making } = results.workflow ?? {};
+    sendsAgain("workflow", job && personJobId(job.id), making?.workflowId);
+  }
+
   /** The gateway took the request on. If it sends a failed one again, that failure is dealt with, on every device. */
   function retryAccepted(tab: TryTab, workflowId?: string) {
     const again = retried.current;
@@ -2712,6 +2724,7 @@ export default function TryPage() {
 
   /** The same words and pictures once more. They are still in the form of the workflow that ran. */
   function runWorkflowAgain() {
+    sendsWorkflowAgain();
     const ran = results.workflow?.making?.workflowId;
     if (ran && ran !== selectedWorkflow?.id) {
       setModel((current) => ({ ...current, workflow: ran }));
@@ -3356,11 +3369,17 @@ export default function TryPage() {
                             : currentError.again
                               ? {
                                   label: "Try again",
-                                  onClick: () => formRefs.current[tab.value]?.requestSubmit(),
+                                  onClick: () => {
+                                    sendsAgain(tab.value, currentError.jobId);
+                                    formRefs.current[tab.value]?.requestSubmit();
+                                  },
                                 }
                               : {
                                   label: "Edit and run again",
-                                  onClick: () => editFailedRun(tab.value),
+                                  onClick: () => {
+                                    sendsAgain(tab.value, currentError.jobId);
+                                    editFailedRun(tab.value);
+                                  },
                                 }
                         }
                       />
@@ -3383,7 +3402,10 @@ export default function TryPage() {
                       }}
                       onJobEnded={(job, done) => void settleWorkflowJob(job, done)}
                       onTryAgain={runWorkflowAgain}
-                      onEdit={() => editFailedRun("workflow")}
+                      onEdit={() => {
+                        sendsWorkflowAgain();
+                        editFailedRun("workflow");
+                      }}
                       // The card is shown again, sees the end again and asks for the files again.
                       onLoadAgain={() => setResults((current) => current.workflow
                         ? { ...current, workflow: { ...current.workflow, jobNotLoaded: false } }

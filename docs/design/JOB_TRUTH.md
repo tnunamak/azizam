@@ -27,6 +27,7 @@ every screen (Try, Home, Library, the notice) reads a job through it.
 | what was asked for | the person's request history (`kept_requests`) | the job record: it never holds words |
 | the photo that was sent | the browser tab that sent it | the gateway does not keep it |
 | how long it usually takes | the workflow's `typical_seconds`; without one, its own last runs | a list in code |
+| what it makes ("music", not only "audio") | the workflow's `capability` | the job's intent, which says only the kind of file |
 | until when chat is paused | the running mode (`gateway/engine_modes.py`) | a guess from the time already off |
 
 ## Words of a job, on every device

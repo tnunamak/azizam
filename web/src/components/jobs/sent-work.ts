@@ -89,8 +89,8 @@ export function sentFromHistory(jobId: string, record: RequestHistoryRecord): Se
 }
 
 /** The word for what a job makes. The tab that sent it knows it best, so the card, the notice and the tiles agree. */
-export const workNoun = (personId: string | null | undefined, job: { job_id: string; intent: string }) =>
-  madeNoun(readSent(personId, job.job_id)?.kind, intentKind(job.intent));
+export const workNoun = (personId: string | null | undefined, job: { job_id: string; intent: string; capability?: string | null }) =>
+  madeNoun(readSent(personId, job.job_id)?.kind, job.capability, intentKind(job.intent));
 
 /** Files this request had that are gone, since a reload drops them. */
 export const filesAreGone = (sent: SentWork) => Boolean(sent.fileInputs?.length) && !filesOf.has(sent.jobId);

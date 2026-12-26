@@ -1,6 +1,7 @@
 import { networkFetch } from "./network-error";
 import { ApiError, type AdministratorsOnRecord, type Credential, type MintedCredential } from "./api";
 import type { KeyAccess } from "./management-keys";
+import { knownCsrf } from "./page-csrf";
 import { parseReauth, requestReauth } from "./reauth";
 import {
   REQUEST_HISTORY_PAGE_SIZE,
@@ -125,7 +126,8 @@ export interface AccountSnapshot {
 
 async function accountRequest<T>(
   path: string,
-  init: { method?: string; body?: unknown } = {},
+  /** `outlivesPage`: the browser finishes the request when the person leaves the page right after it. */
+  init: { method?: string; body?: unknown; outlivesPage?: boolean } = {},
   retried = false,
   confirmed = false,
   renewed = false,
@@ -133,15 +135,17 @@ async function accountRequest<T>(
   const headers = new Headers();
   if (init.body !== undefined) headers.set("content-type", "application/json");
   if (init.method && init.method !== "GET") {
-    const session = await accountApi.session();
+    // An old token is refused, and the second try asks for a new one.
+    const known = init.outlivesPage && !retried && !renewed ? knownCsrf() : null;
     headers.set("x-azizam-user-action", "1");
-    headers.set("x-azizam-csrf", session.csrf_token);
+    headers.set("x-azizam-csrf", known ?? (await accountApi.session()).csrf_token);
   }
   const response = await networkFetch(path, {
     method: init.method,
     headers,
     credentials: "same-origin",
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
+    ...(init.outlivesPage ? { keepalive: true } : {}),
   });
   const payload = await response.json().catch(() => null);
   if (!response.ok) {
@@ -351,6 +355,7 @@ export const accountApi = {
     accountRequest<{ dismissed: string[] }>("/me/api/jobs/dismiss", {
       method: "POST",
       body: { job_ids: jobIds },
+      outlivesPage: true,
     }),
   /** Cancel one job this person made, whichever of their apps asked for it. */
   cancelJob: (jobId: string) =>

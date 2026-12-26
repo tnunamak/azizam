@@ -136,7 +136,7 @@ def create_me_media_router(
     prompt_memory_path: PathProvider = prompt_memory.DB_PATH,
     make_runtime: me_make.MakeRuntime | None = None,
     asset_granter: Callable[[str, str], None] | None = None,
-    typical_seconds: me_make.TypicalSeconds | None = None,
+    workflow_facts: me_make.WorkflowFacts | None = None,
     job_canceler: Callable[[str], Any] | None = None,
 ) -> APIRouter:
     router = APIRouter(prefix="/me/api", tags=["me"])
@@ -164,7 +164,7 @@ def create_me_media_router(
         receipts_path=receipts_path,
         runtime=make_runtime,
         asset_path_resolver=asset_path_resolver,
-        typical_seconds=typical_seconds,
+        workflow_facts=workflow_facts,
     )
 
     def kept_records(person_id: str, job_ids: list[str], admin_path: Path, jobs_path: Path) -> dict[str, str]:
@@ -218,7 +218,7 @@ def create_me_media_router(
             dismissed = media_jobs.dismissed_failures(
                 actor.user_id, [job["job_id"] for job in page if job.get("status") == media_jobs.STATUS_FAILED], path=jobs_path)
             kept = kept_records(actor.user_id, [job["job_id"] for job in page], admin_path, jobs_path)
-            return _json({"jobs": [{**me_make._client_view(job, asset_path_resolver=asset_path_resolver, typical_seconds=typical_seconds),
+            return _json({"jobs": [{**me_make._client_view(job, asset_path_resolver=asset_path_resolver, workflow_facts=workflow_facts),
                                     **({"dismissed": True} if job["job_id"] in dismissed else {}),
                                     **({"history_id": kept[job["job_id"]]} if job["job_id"] in kept else {})} for job in page],
                           "next_cursor": next_cursor, **({"polled_at": polled_at} if watch else {})})
@@ -275,7 +275,7 @@ def create_me_media_router(
             if job is None:
                 raise PublicFailure("job_not_found", 404, job_id=job_id)
             return _json({"job": me_make._client_view(job, asset_path_resolver=asset_path_resolver,
-                                                      typical_seconds=typical_seconds)})
+                                                      workflow_facts=workflow_facts)})
         except (PublicFailure, UserPortalError) as exc:
             return _error_response(exc)
 
@@ -292,7 +292,7 @@ def create_me_media_router(
             if not _job_in_library(job, scope):
                 raise PublicFailure("job_not_found", 404, job_id=job_id)
             kept = kept_records(actor.user_id, [job_id], admin_path, jobs_path)
-            return _json({"job": {**me_make._client_view(job, asset_path_resolver=asset_path_resolver, typical_seconds=typical_seconds),
+            return _json({"job": {**me_make._client_view(job, asset_path_resolver=asset_path_resolver, workflow_facts=workflow_facts),
                                   **({"history_id": kept[job_id]} if job_id in kept else {})}})
         except (PublicFailure, UserPortalError) as exc:
             return _error_response(exc)

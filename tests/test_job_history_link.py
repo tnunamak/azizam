@@ -12,7 +12,7 @@ import time
 import pytest
 
 import proxy
-from gateway import job_times, media_jobs, request_history, request_history_capture, request_history_slot
+from gateway import job_times, me_make, media_jobs, request_history, request_history_capture, request_history_slot
 from gateway.request_history_capture import IDENTITY_STATE_KEY, RequestHistoryMiddleware
 from gateway.usual_times import KEPT_S, UsualTimes
 from starlette.responses import JSONResponse
@@ -171,3 +171,16 @@ def test_the_usual_time_comes_from_finished_runs_of_that_workflow_and_is_kept_fo
     assert times.of("song", "audio.generate.song") is None, "asked a moment ago"
     clock["look"] = KEPT_S
     assert times.of("song", "audio.generate.song") == 42
+
+
+def test_a_persons_job_list_names_the_kind_from_the_workflow(monkeypatch):
+    """A song and a sound are both "audio.generate": only the workflow says which, whatever device or app sent it."""
+    monkeypatch.setattr(proxy, "WORKFLOW_SNAPSHOTS", proxy.GATEWAY_REGISTRY_PROVIDER)
+    workflows = proxy.GATEWAY_REGISTRY_PROVIDER.current().workflows
+    song = next(name for name, entry in workflows.items() if entry.contract.get("capability") == "music")
+    view = me_make._client_view({"job_id": "mj_1", "status": "queued", "intent": "audio.generate", "workflow": song},
+                                workflow_facts=proxy._workflow_facts)
+    assert view["capability"] == "music"
+    gone = me_make._client_view({"job_id": "mj_1", "status": "queued", "intent": "audio.generate", "workflow": "gone"},
+                                workflow_facts=proxy._workflow_facts)
+    assert "capability" not in gone and "typical_seconds" not in gone

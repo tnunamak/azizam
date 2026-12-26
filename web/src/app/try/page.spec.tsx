@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   revokeKey: vi.fn(),
   promptMemory: vi.fn().mockResolvedValue({ prompt_memory: null }),
   requestHistory: vi.fn(),
+  dismissFailures: vi.fn(),
 }));
 vi.mock("next/navigation", () => ({ useSearchParams: () => mocks.params }));
 vi.mock("@/lib/account-api", () => ({
@@ -29,6 +30,7 @@ vi.mock("@/lib/account-api", () => ({
     revokeKey: mocks.revokeKey,
     promptMemory: mocks.promptMemory,
     requestHistory: mocks.requestHistory,
+    dismissFailures: mocks.dismissFailures,
   },
 }));
 const response = (body: unknown, ok = true) =>
@@ -1188,11 +1190,15 @@ test("a video that failed gives the reason, and Try again sends the same request
   let look = 0;
   const seen = serveWorkflowJob(() => look++ % 2 === 0
     ? { status: "queued" }
-    : { status: "failed", error: { message: "The photo is too small." } });
+    : { status: "failed", error: { message: "The photo is too small." } }, "alice");
+  mocks.dismissFailures.mockReset().mockResolvedValue({ dismissed: ["mj_1"] });
   await pressRun();
   expect(await screen.findByText("The photo is too small.")).toBeVisible();
+  expect(mocks.dismissFailures).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   await waitFor(() => expect(seen.filter((call) => call.startsWith("POST"))).toHaveLength(2));
+  // The failure is dealt with, so Home does not show it either.
+  await waitFor(() => expect(mocks.dismissFailures).toHaveBeenCalledWith(["mj_1"]));
 });
 
 test.each([false, true])("accepted work is remembered for Home and the Library; words not to be kept (%s) are not", async (forgotten) => {
@@ -1330,12 +1336,19 @@ test("a failed picture gives the reason from the person's own jobs, never the en
     if (url.endsWith("/image-generations")) submitted += 1;
     return tryJson({ object: "media.job", id: "mj_1", status: "failed", error: "media job executor error: sampler_node" });
   });
-  render(<TryPage />);
+  mocks.dismissFailures.mockReset().mockResolvedValue({ dismissed: ["mj_1"] });
+  render(
+    <ViewerContext.Provider value={{ authenticated: true, id: "alice", name: "", email: null, role: "member", admin: false }}>
+      <TryPage />
+    </ViewerContext.Provider>,
+  );
   await pressRun();
   expect(await screen.findByText("There was not enough room to make this picture. Try again in a minute.")).toBeVisible();
+  expect(mocks.dismissFailures).not.toHaveBeenCalled();
   expect(screen.queryByText(/sampler_node/)).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   await waitFor(() => expect(submitted).toBe(2));
+  await waitFor(() => expect(mocks.dismissFailures).toHaveBeenCalledWith(["mj_1"]));
 });
 
 test("image blocked by a plan keeps its explanation and offers another run", async () => {
