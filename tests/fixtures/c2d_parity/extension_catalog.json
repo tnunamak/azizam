@@ -917,6 +917,16 @@
                       "id": "video.generate.ltx-2.5-keyframes-mid"
                     },
                     {
+                      "controls": [
+                        "frames",
+                        "img_compression",
+                        "last_frame",
+                        "last_frame_strength",
+                        "sound"
+                      ],
+                      "id": "video.generate.ltx-2.5-keyframes-sound"
+                    },
+                    {
                       "controls": [],
                       "id": "video.generate.ltx-2.5-long"
                     },
@@ -947,6 +957,15 @@
                         "steps"
                       ],
                       "id": "video.generate.minimax-h3-keyframes-mid"
+                    },
+                    {
+                      "controls": [
+                        "frames",
+                        "last_frame",
+                        "sound",
+                        "steps"
+                      ],
+                      "id": "video.generate.minimax-h3-keyframes-sound"
                     },
                     {
                       "controls": [],
@@ -1301,6 +1320,16 @@
                       "id": "video.generate.ltx-2.5-keyframes-mid"
                     },
                     {
+                      "controls": [
+                        "frames",
+                        "img_compression",
+                        "last_frame",
+                        "last_frame_strength",
+                        "sound"
+                      ],
+                      "id": "video.generate.ltx-2.5-keyframes-sound"
+                    },
+                    {
                       "controls": [],
                       "id": "video.generate.ltx-2.5-long"
                     },
@@ -1331,6 +1360,15 @@
                         "steps"
                       ],
                       "id": "video.generate.minimax-h3-keyframes-mid"
+                    },
+                    {
+                      "controls": [
+                        "frames",
+                        "last_frame",
+                        "sound",
+                        "steps"
+                      ],
+                      "id": "video.generate.minimax-h3-keyframes-sound"
                     },
                     {
                       "controls": [],
@@ -1685,6 +1723,16 @@
                       "id": "video.generate.ltx-2.5-keyframes-mid"
                     },
                     {
+                      "controls": [
+                        "frames",
+                        "img_compression",
+                        "last_frame",
+                        "last_frame_strength",
+                        "sound"
+                      ],
+                      "id": "video.generate.ltx-2.5-keyframes-sound"
+                    },
+                    {
                       "controls": [],
                       "id": "video.generate.ltx-2.5-long"
                     },
@@ -1715,6 +1763,15 @@
                         "steps"
                       ],
                       "id": "video.generate.minimax-h3-keyframes-mid"
+                    },
+                    {
+                      "controls": [
+                        "frames",
+                        "last_frame",
+                        "sound",
+                        "steps"
+                      ],
+                      "id": "video.generate.minimax-h3-keyframes-sound"
                     },
                     {
                       "controls": [],

@@ -4,21 +4,23 @@ You give one picture. You get one finished video of more than 60 seconds, with s
 
 This note says which chain makes it for each kind of video, what the choice rests on, what has never been shown, and what
 happens when a clip is bad. State of the evidence: 25 December 2026. **No recipe here has had its first full run yet.** The
-engine side below was measured per clip (October 2026, RTX 3090); the joining and checking were tested with synthetic clips.
+engine side below was measured per clip (October 2026, RTX 3090). The joining was tried with one real clip of each model, repeated
+to 65 and 66 seconds: every frame is there, and no join shows a bigger step than an ordinary movement.
 
 ## The answer per kind of video
 
 | Kind | Chain | State |
 |---|---|---|
-| Still subject: portrait, animal, landscape, product | Loops on one picture: `still-minute` (LTX 2.5), or `still-minute-fine` (MiniMax H3) | Built. First run open |
-| One person who speaks or sings to a sound | The same loop, each clip moved by its own part of the sound: `voice-minute`, `voice-minute-fine` | Built, not offered (`ready: false`). First run open; lips are the risk |
+| Still subject: portrait, animal, landscape, product | Loops on one picture: `still-minute` (LTX 2.5), or `still-minute-fine` (MiniMax H3) | Built. First run open. Only `still-minute` is offered unless you name the other |
+| One person who speaks or sings to a sound | The same loop, each clip moved by its own part of the sound: `voice-minute`, `voice-minute-fine` | Built, not offered unless you name them (`offered: false`). First run open; lips are the risk |
 | Movement: a walk, a ride, a camera that travels | None that works unattended today | Not built. One candidate, see below |
 | A film with cuts | Shots made separately from one master picture, then hard cuts | Not built. People report "watchable, not flawless", with retakes chosen by hand |
 
 ## Why a loop on one picture
 
-A chain that starts each clip on the last frame of the one before adds the errors of every clip. All published chains of
-that kind lose the face or the colours after about 40 seconds. A clip that **starts and ends on the picture you gave** cannot
+A chain that starts each clip on the last frame of the one before adds the errors of every clip. The published chains that do
+only that lose the face or the colours, most of them within the first minute; one that was tied to its first clip again and
+again held a face for 104 seconds (see "Movement"). A clip that **starts and ends on the picture you gave** cannot
 hand an error on: every clip starts clean. The price is that the scene comes back to its first pose at every join, so it
 suits subjects that stay where they are.
 
@@ -31,7 +33,12 @@ suits subjects that stay where they are.
 | MiniMax H3 | 0.4 | 0.55 | 6.4 | 1.9 | small |
 
 (Mean difference in grey levels, 0 to 255, on 96-pixel pictures.) A clip that ends on another picture reads about 21, so the
-limit of 5 separates the two clearly. LTX 2.5 makes its first four frames darker; the recipe drops them.
+limit of 5 separates the two clearly. LTX 2.5 makes its first four frames darker; the recipe drops them. The service compares in
+colour, and after those dropped frames: the same clips then read 2.5 (LTX 2.5) and 1.2 (H3) at the start, 2.1 and 1.2 at the end,
+and 5.3 and 4.8 in the place of the last frame that differs most.
+
+This is the best-supported chain, not a proven best one: no publication compares these chains on the same picture. The first run
+should therefore put `still-minute` beside `still-minute-fine` and beside one long clip of each model.
 
 ## Which model: the licence decides
 
@@ -40,10 +47,10 @@ limit of 5 separates the two clearly. LTX 2.5 makes its first four frames darker
 gives the better picture. Anyone there needs a written licence from MiniMax first. So the recipes come in pairs:
 
 - `still-minute`, `voice-minute`: LTX 2.5. Its licence has no excluded countries and is free below USD 10 million yearly
-  revenue. A published video must say that a machine made it.
+  revenue. A published video must say that a machine made it, and the model may not serve a product that competes with the maker's.
 - `still-minute-fine`, `voice-minute-fine`: MiniMax H3. Offer them only where its licence, or a written one, covers you.
 
-Which recipes a service offers is one line of its config (`offer`).
+Without `offer` in its config the service offers `still-minute` only. The others must be named there.
 
 ## The steps of a loop
 
@@ -56,30 +63,38 @@ Which recipes a service offers is one line of its config (`offer`).
 3. **With a sound:** cut it at its quietest places into parts that the model's frame grid allows (3 to 6 s for LTX 2.5, 5 to 7 s
    for H3), and transcribe each part once for the prompt.
 4. **Make each clip** as an ordinary gateway job. Clips are kept on disk; a restart continues.
-5. **Check each clip** at once, on the processor (about a second each):
+5. **Check each clip** at once, on the processor (a few seconds each):
 
 | Check | Limit | Hard |
 |---|---|---|
-| Number of frames | exact | yes |
-| First and last frame against the picture | 5 | yes |
-| Farthest moment | at least 1.2 (moves), at most 40 (keeps the framing) | upper limit |
+| Number of frames | exactly the ordered ones | yes |
+| First kept frame and last frame against the picture | 5 | yes |
+| The place of the last frame that differs most (an eighth of the picture each way) | 30 | no |
+| Farthest moment | at least 1.2 (it moves), at most 40 (keeps the framing) | upper limit |
 | Largest step between two frames, over the usual step | 12 | no |
 | Flash of one frame | 2 | no |
 | Brightness drift (LTX 2.5) | 8 | no |
 
    The limits come from the few clips above. The first full run must confirm them.
 6. **A bad clip** is made again with another seed: up to 3 tries, 4 with a sound. After that:
-   - loop without sound: a good clip from elsewhere in the video stands in for it. It starts and ends on the same picture, so it fits;
+   - loop without sound: a good clip from elsewhere in the video stands in for it, also one that is made later: the least used one,
+     and of those the farthest away. It starts and ends on the same picture, so it fits. If three places have no usable clip and none
+     is good yet, the job ends there, because the picture does not suit the recipe;
    - with a sound: the try with the fewest soft faults is used, and the report names it. If all tries have a hard fault, the
      job fails in plain words, keeps the good clips, and the same request goes on from there.
 7. **Join.** Neighbours overlap by 4 frames and are blended there; both rest on the picture. A clip's own sound is blended over the
    same 4 frames, so sound and picture stay together, after each clip's loudness moved at most 6 dB towards the middle one. A given
-   sound is laid over the whole untouched.
-8. **Encode** once: H.264, crf 16, AAC 256 kbit/s, ready for streaming.
+   sound is laid over the whole untouched, and the picture ends half a second after it. A clip without sound gets silence. More than
+   12 clips are joined in groups first, without loss, so that memory does not grow with the length.
+8. **Encode** once: H.264, crf 16, AAC 256 kbit/s, ready for streaming. The file is called ready only when it has exactly the
+   expected frames and a sound of the same length.
+
+Without a sound the length goes up to whole clips: 62 s asked gives 66 s with LTX 2.5 and 70 s with H3.
 
 No model judges how good a clip looks: in a published test, choosing the more realistic of two videos was at chance for every
 such model tried (45 to 51 %, people 86 %; Artifact-Bench). What no check here sees: a face that slowly turns glossy, weak
-acting, a wrong hand, and lips that miss the sound.
+acting, a wrong hand in the middle of a clip, and lips that miss the sound. So a person looks once at the finished video before it
+is published.
 
 ## Settings, files and time
 
@@ -179,4 +194,4 @@ Give it an app key of the gateway, then add it in the gateway as a "Long video s
 
     python engines/long_video_server.py --config <config file>
 
-The work folder needs about 200 MB per video. Finished clips leave the Library again; only the finished video stays there.
+The work folder needs about 200 MB per video, and up to a few GB for a moment while many clips are joined. Finished clips leave the Library again; only the finished video stays there.
