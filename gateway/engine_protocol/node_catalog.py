@@ -15,7 +15,7 @@ from typing import Any, Callable, Mapping, Optional
 import yaml
 
 from gateway.engine_protocol import node_ui_graph
-from gateway.engine_protocol.node_validation import validate_workflow_graph
+from gateway.engine_protocol.node_validation import input_refusals, validate_workflow_graph
 
 # Hidden engine inputs that make a save node embed `prompt` and `workflow`.
 _EMBEDS_WORKFLOW = "EXTRA_PNGINFO"
@@ -50,8 +50,31 @@ def catalog_workflow_paths(root: Path, binding: str) -> list[Path]:
 
 
 def class_types(workflow: Mapping[str, Any]) -> set[str]:
-    return {n["class_type"] for k, n in workflow.items()
-            if isinstance(n, Mapping) and "class_type" in n and not str(k).startswith("_")}
+    return {kind for k, n in workflow.items() if isinstance(n, Mapping) and not str(k).startswith("_")
+            and (kind := n.get("class_type")) is not None}
+
+
+def absent_parts(body: Mapping[str, Any] | None, graph: Mapping[str, Any], files: frozenset[str]) -> tuple[str, ...]:
+    """The node type or model files a refusal proves the engine does not have, by the names this gateway sent.
+
+    ``graph`` is the graph that was submitted and ``files`` the names of the model files its workflow declares. A refused
+    value counts only when it is one of them: any other refused choice is a fault of the request or of the workflow. A name
+    is read from ``graph``, never from the engine's answer.
+    """
+    error = body.get("error") if isinstance(body, Mapping) else None
+    if isinstance(error, Mapping) and error.get("type") == "missing_node_type":
+        extra = error.get("extra_info")
+        node_id = extra.get("node_id") if isinstance(extra, Mapping) else None
+        return tuple(class_types({node_id: graph.get(node_id)})) if isinstance(node_id, str) else ()
+    names: list[str] = []
+    for fact in input_refusals(body):
+        node = graph.get(fact.node_id)
+        value = (node.get("inputs") or {}).get(fact.input_name) if isinstance(node, Mapping) else None
+        name = value.replace("\\", "/").rsplit("/", 1)[-1] if isinstance(value, str) else ""
+        if name not in files:
+            return ()
+        names.append(name)
+    return tuple(dict.fromkeys(names))
 
 
 def embedding_output_nodes(

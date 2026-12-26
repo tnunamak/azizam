@@ -37,7 +37,7 @@ from typing import Any, Callable, Iterable, Iterator, Mapping
 from fastapi import APIRouter, Request, status
 from fastapi.responses import JSONResponse
 
-from gateway import log_scrub, process_template
+from gateway import engine_inventory, log_scrub, process_template
 from gateway import admin_store, category_enforcement, chat_turns, egress, projection, protocol_description_store, record_carriers, secret_commands, secret_store, service_registry, stt_chunking, transforms, url_binding
 from gateway.compat import positive_int_env
 from gateway.access_plans import PlanError, plan_from_document
@@ -1159,6 +1159,23 @@ def _gate(check: Mapping[str, Any], *, acknowledge_warnings: bool) -> None:
                                field=warnings[0].get("field"), check=check)
 
 
+def _starts_it(record: Mapping[str, Any]) -> bool:
+    """Whether Azizam starts this engine itself, by a saved process or a saved command."""
+    drivers = (record.get("process") or {}).get("driver"), service_registry.legacy_lifecycle_from_service(record).get("driver")
+    return any(driver in ("process", "command", "systemd", "docker") for driver in drivers)
+
+
+def _say_not_running(check: Mapping[str, Any]) -> None:
+    """An engine Azizam starts itself and that does not answer is most likely off: say so, not how to set it up again."""
+    for finding in check.get("findings") or ():
+        if finding.get("code") == "down":
+            finding.update(
+                title="This engine isn’t running",
+                why="Azizam starts this engine when somebody first uses it, and nothing answers at its address now.",
+                fix="Use something this engine makes in Try, then check again. "
+                    "If it doesn’t start, look at the start command under How it runs.")
+
+
 def _check_summary(check: Mapping[str, Any] | None, *, address: str, disabled: bool, reason: str = "") -> dict[str, Any]:
     if disabled or check is None:
         summary = {"status": "not_started", "origin": origin_of(address)}
@@ -1429,6 +1446,9 @@ class EngineService:
         result = await run_check(catalog, definition, clean, key=key, fetch=self.fetch, existing=existing,
                                  viewer_role="owner" if _is_owner(ctx) else "admin",
                                  workflows=self._workflows_for(definition))
+        if record is not None and _starts_it(record):
+            _say_not_running(result)
+        engine_inventory.wake()     # the owner looks at this engine now: the lists follow within seconds
         return projection.scrub_value(result)
 
     async def test(self, ctx: Any, body: Mapping[str, Any]) -> dict[str, Any]:

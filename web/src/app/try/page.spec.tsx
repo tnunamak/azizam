@@ -257,8 +257,10 @@ test("a dropped connection is asked for once more before the page says the model
   expect(reads.filter((read) => read.includes("catalog"))).toHaveLength(2);
 });
 
-test("a model whose file is not on this machine is no choice, and an installed one keeps its plain name", async () => {
-  const missing = { availability: { available: false, status: "unavailable", evidence: { kind: "missing_model_file" } } };
+test.each([
+  { evidence: { kind: "missing_model_file" } }, { reason_code: "required_file_missing" },
+])("a model whose file is not on this machine is no choice, and an installed one keeps its plain name: %o", async (why) => {
+  const missing = { availability: { available: false, status: "unavailable", ...why } };
   const chat = { capabilities: ["chat"], locality: "local", provider: "engine-a" };
   fetchMock.mockImplementation(async (url: string) => response(url.includes("workflows") ? { workflows: [] } : {
     aliases: [{ ...chat, id: "default", name: "Default", alias: true }],

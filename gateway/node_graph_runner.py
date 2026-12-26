@@ -30,12 +30,13 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any, AsyncIterator, Awaitable, Callable, Mapping, Protocol, Sequence
 
-from gateway import asset_types, card_jobs, generated_defaults, generated_media_retention, host_memory_admission, media_delivery, media_jobs, media_metadata, memory_failure_words, pinned_runtime, result_bundle
+from gateway import asset_types, card_jobs, engine_inventory, generated_defaults, generated_media_retention, host_memory_admission, media_delivery, media_jobs, media_metadata, memory_failure_words, pinned_runtime, result_bundle
 from gateway.gpu_admission import AdmissionScope, AdmissionPlan, AdmissionExpired, AdmissionWithdrawn, pin_plan
 from gateway.frontend_shapes.media_job import GPU_BUSY_COPY
 from gateway.engine_protocol import graph_round
 from gateway.engine_protocol import jobs as protocol_jobs
 from gateway.engine_protocol.errors import ProtocolError
+from gateway.engine_protocol.node_catalog import absent_parts
 from gateway.engine_protocol.node_validation import input_refusals
 from gateway.engine_protocol.types import AssetsResult, CanonicalRequest, ResultBundle, ResultContext
 from gateway.transition_gate import TransitionUnavailable
@@ -238,7 +239,8 @@ def _input_bindings(binding: Mapping[str, Any]) -> Mapping[tuple[str, str], str]
 def failure_of(failed: graph_round.RoundFailure, adapter: Any, conn: Any, binding_key: str,
                outputs: Mapping[str, Any] | None = None, *,
                input_bindings: Mapping[tuple[str, str], str] | None = None,
-               supplied_inputs: frozenset[str] = frozenset()) -> RunFailed:
+               supplied_inputs: frozenset[str] = frozenset(),
+               graph: Mapping[str, Any] | None = None, requires: Mapping[str, Any] | None = None) -> RunFailed:
     """The job failure a round that produced no files becomes (its HTTP status is the one the old route answered with)."""
     from gateway import client_errors
     kind = failed.kind
@@ -263,6 +265,13 @@ def failure_of(failed: graph_round.RoundFailure, adapter: Any, conn: Any, bindin
                 return RunFailed("invalid_input", "invalid_input",
                                  f"Input {name!r} is not accepted. Choose a value from the workflow input schema.",
                                  upstream_status=failed.status, retryable=False)
+        files = frozenset(str(entry.get("path") or "").rsplit("/", 1)[-1] for entry in (requires or {}).get("models") or ()
+                          if isinstance(entry, Mapping)) - {""}
+        absent = absent_parts(failed.refusal_body, graph or {}, files)
+        if absent:
+            engine_inventory.wake()     # the lists that say what an engine can run learn it now, not minutes later
+            return RunFailed("required_file_missing", "upstream", f"{engine} does not have what this needs: {', '.join(absent)}.",
+                             upstream_status=502, retryable=False)
         out = memory_failure_words.node_graph_says(failed.excerpt, plain=True)
         text = client_errors.REASONS["upstream_out_of_memory" if out else "upstream_refused"]
         return RunFailed("upstream_out_of_memory" if out else "upstream_refused", "upstream", f"{engine}: {text}",
@@ -568,7 +577,8 @@ class NodeGraphRunner:
             if failed.kind == graph_round.DISCONNECTED:
                 raise media_jobs.CancellationPending() from failed
             failure = failure_of(failed, adapter, conn, failure_binding, outputs,
-                                 input_bindings=attribution, supplied_inputs=supplied_inputs)
+                                 input_bindings=attribution, supplied_inputs=supplied_inputs,
+                                 graph=graph, requires=binding.get("requires"))
             if (failure.category != "invalid_input" and batching is not None and failed.out_of_memory and not retry_freed()
                     and await batching.free_after_refusal(plan, session)):
                 return None

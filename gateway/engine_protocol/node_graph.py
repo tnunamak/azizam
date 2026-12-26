@@ -1256,7 +1256,11 @@ __all__ = [
 
 
 def select_graph_link(workflow: dict, config: Mapping[str, Any], enabled: bool) -> bool:
-    """Select a declared graph link. Legacy bindings identify the sink input by its link value."""
+    """Select a declared graph link. Legacy bindings identify the sink input by its link value.
+
+    The engine refuses a whole graph over one node type it does not know, also when nothing uses that node. So the
+    optional step leaves the graph when the plain link is chosen: only a request for the step needs its add-on.
+    """
     node = workflow.get(str(config.get("save_node") or ""))
     inputs = node.get("inputs") if isinstance(node, dict) else None
     if not isinstance(inputs, dict):
@@ -1274,4 +1278,11 @@ def select_graph_link(workflow: dict, config: Mapping[str, Any], enabled: bool) 
             or type(selected[1]) is not int or selected[0] not in workflow):
         return False
     inputs[name] = list(selected)
+    optional = config.get("transparent_image")
+    if not enabled and isinstance(optional, list) and optional and optional[0] != selected[0]:
+        used = any(isinstance(value, list) and len(value) == 2 and value[0] == optional[0]
+                   for other in workflow.values() if isinstance(other, Mapping)
+                   for value in (other.get("inputs") or {}).values())
+        if not used:
+            workflow.pop(optional[0], None)
     return True

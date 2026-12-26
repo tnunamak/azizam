@@ -1008,7 +1008,7 @@ function RecordForm({
                     {nativeMode
                       ? "Capabilities shown here are declared only. Protocol requests are not tested from this page."
                       : notStarted
-                      ? "Not known yet. Azizam looks the first time the engine starts, or when you press Check now."
+                      ? "Not known yet. Use the engine once, or start it, then press Check now."
                       : settingsLocked
                         ? "What is turned on. Run a test to check one request with the selected model."
                         : "Tick what you want to use. Run a test to check one request with the selected model."}
