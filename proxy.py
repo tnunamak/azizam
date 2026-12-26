@@ -22469,7 +22469,8 @@ DRAIN_STATE.register_job_counter(domain_rows.AUDIO, lambda: len(_audio_media_job
 DRAIN_STATE.register_job_counter(domain_rows.VIDEO, lambda: len(_video_media_job_tasks))
 # Work of these kinds keeps no open request either, so the restart waits for it only because it is counted here.
 DRAIN_STATE.register_job_counter("identity", lambda: len(_identity_job_tasks))
-DRAIN_STATE.register_job_counter("declared_operation", lambda: len(_declared_operation_job_tasks))
+DRAIN_STATE.register_job_counter("declared_operation", lambda: sum(
+    declared_operation_job.holds_up_a_restart(_declared_job_id(task)) for task in _declared_operation_job_tasks))
 DRAIN_STATE.register_job_counter("workflow_run", lambda: len(_workflow_run_tasks))
 
 
@@ -26570,13 +26571,14 @@ def _recover_media_jobs() -> None:
     _resume_pending_audio_media_jobs()
     _resume_pending_video_media_jobs()
     _recover_workflow_runs()
+    resumed = _resume_declared_operation_jobs()
     me_make.resume_jobs(runtime=_SESSION_MAKE_RUNTIME, jobs_path=media_jobs.DB_PATH,
                         enabled=_image_media_job_resume_on_start())
     supported = {"async_image_generation", "async_audio_generation", "async_video_generation", me_make.JOB_MODE,
                  workflow_run.RUN_INTENT}
     for job in media_jobs.unfinished(path=media_jobs.DB_PATH):
         mode = (job.get("metadata") or {}).get("mode")
-        if mode not in supported:
+        if mode not in supported and job["job_id"] not in resumed:
             media_jobs.update_status(job["job_id"], media_jobs.STATUS_FAILED,
                                      error="The gateway restarted; this job cannot be resumed",
                                      path=media_jobs.DB_PATH)
@@ -28560,6 +28562,55 @@ def _unsupported_gateway_media_job_response(intent: str, *, declared: Iterable[s
 
 
 _declared_operation_job_tasks: set[asyncio.Task] = set()
+
+
+def _declared_job_id(task: Any) -> str:
+    return task.get_name() if isinstance(task, asyncio.Task) else ""
+
+
+def _resume_declared_operation_jobs() -> set[str]:
+    """After a restart, follow every declared job its engine still has. Returns their ids."""
+    resumed = set()
+    for job in media_jobs.unfinished(path=media_jobs.DB_PATH):
+        if declared_operation_job.resumes(job):
+            task = asyncio.create_task(_follow_declared_operation_job(job), name=job["job_id"])
+            _declared_operation_job_tasks.add(task)
+            task.add_done_callback(_declared_operation_job_tasks.discard)
+            resumed.add(job["job_id"])
+    return resumed
+
+
+async def _follow_declared_operation_job(job: Mapping[str, Any]) -> None:
+    """The rest of a declared job that an earlier gateway submitted: poll, fetch, keep the files, close its receipt."""
+    from gateway.engine_protocol import dispatch as protocol_dispatch
+    from gateway.engine_protocol.media import GatewayAssetStore
+    job_id, intent, lease = job["job_id"], str(job["intent"]), None
+    ended, error = "succeeded", None
+    try:
+        target = await asyncio.to_thread(lambda: declared_operation_job.resolve(
+            ADMIN_STORE.get_service_registry(), intent, (job.get("metadata") or {}).get("model")))
+        if target is None or target.engine_id != job.get("backend"):
+            raise ProtocolError("The engine that has this job is not there any more.", code="engine_disabled")
+        store = GatewayAssetStore(store=store_claimed_asset_bytes, path_for=asset_cache_path, owner=job.get("owner_key_hash"))
+        runtime = await asyncio.to_thread(protocol_dispatch.Runtime, target, assets=store,
+                                          egress=lambda: _require_egress_lease(target.engine_id))
+        runtime.resumes = True
+        lease = await runtime.lease(drain=_swap_drain, lock_for=swap_lock_for, may_switch=False)
+        await declared_operation_job.run(runtime, intent, {}, job_id=job_id)
+    except asyncio.CancelledError:
+        raise       # the gateway stops again; the next one goes on
+    except BaseException as exc:  # noqa: BLE001 - the job records how it ended
+        logging.getLogger('gateway.engine_protocol').warning('Resumed operation job ended: %s', type(exc).__name__)
+        canceled = isinstance(exc, media_jobs.CancellationPending)
+        ended, error = "canceled" if canceled else "failed", None if canceled else _public_protocol_advice(exc) or "The engine job failed"
+        media_jobs.update_status(job_id, media_jobs.STATUS_CANCELED if canceled else media_jobs.STATUS_FAILED, error=error,
+                                 path=media_jobs.DB_PATH)
+    finally:
+        if lease is not None:
+            lease.release()
+    receipt_store.close_recovered(str(job.get("request_id") or ""), ended, error or ("completed" if ended == "succeeded" else "canceled"))
+
+
 _DECLARED_JOB_FIELDS = frozenset({"intent", "model", "input", "files"})
 
 
@@ -28665,6 +28716,7 @@ async def _submit_declared_operation_job(*, request: Request, payload: Mapping[s
             runtime = await asyncio.to_thread(
                 protocol_dispatch.Runtime, target, assets=store, egress=lambda: _require_egress_lease(target.engine_id),
                 files=bound.refs if bound is not None else None, **remote_options)
+            runtime.resumes = not remote_options
             # The same lifecycle as a synchronous protocol call: check the operation's key before a selection call can
             # change state, then hold the serving lease (the transition domain's, or the offering's selection) for the
             # whole run. The finally releases it on success, failure and cancellation.
@@ -28685,6 +28737,8 @@ async def _submit_declared_operation_job(*, request: Request, payload: Mapping[s
             receipt_owner.report(status="succeeded", reason="completed")
             await receipt_owner.settle()
         except BaseException as exc:  # noqa: BLE001 - the job records how it ended, then the task ends
+            if isinstance(exc, asyncio.CancelledError) and not declared_operation_job.holds_up_a_restart(job_id):
+                raise       # the gateway stops; the next one goes on with this job and closes its receipt
             logging.getLogger('gateway.engine_protocol').warning('Declared operation job ended: %s', type(exc).__name__)
             canceled = (isinstance(exc, (asyncio.CancelledError, media_jobs.CancellationPending))
                         or bool(remote_options and isinstance(exc, ProtocolError) and exc.code == 'protocol_dispatch_refused'))
@@ -28700,7 +28754,7 @@ async def _submit_declared_operation_job(*, request: Request, payload: Mapping[s
             if lease is not None:
                 lease.release()
 
-    task = asyncio.create_task(work())
+    task = asyncio.create_task(work(), name=created.job_id)
     _declared_operation_job_tasks.add(task)
     task.add_done_callback(_declared_operation_job_tasks.discard)
     return _image_media_job_response(created.to_dict("internal"), request, status_code=202)

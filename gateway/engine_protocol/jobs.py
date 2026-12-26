@@ -366,6 +366,8 @@ async def _run(runtime, op, body, *, job_id, follow_events: bool = False, caller
                 detail += f' {_CLEANUP_UNKNOWN}'
             raise BudgetExceeded('max_wait_s', detail + (f' Last poll failure: {last_error}' if last_error else '')) from None
         except asyncio.CancelledError:
+            if getattr(runtime, 'resumes', False):
+                raise       # the gateway stops, and the next one follows this saved job again: the engine goes on with it
             # A disconnected caller gets a bounded cleanup attempt, never an assertion that upstream stopped.
             try:
                 cleaned = await asyncio.shield(_cancel_with_deadline(adapter, conn, ref, max_wait_s))

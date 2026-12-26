@@ -9,6 +9,7 @@ from __future__ import annotations
 import email.parser
 import email.policy
 import json
+import time
 from functools import lru_cache
 from pathlib import Path
 
@@ -116,6 +117,48 @@ def test_a_cancel_reaches_the_service(rig):
         canceled = public.post(f"/gateway/v1/media/jobs/{answer.json()['id']}/cancel", headers=headers(key))
         assert canceled.status_code == 202, canceled.text
         assert wait(public, key, answer.json())["status"] == "canceled"
+
+
+def test_a_restart_of_the_gateway_goes_on_with_the_same_job(rig):
+    import proxy
+    from gateway import media_jobs
+    gateway, engine, app_id, key = rig  # noqa: F811
+    engine.state = "working"
+    with gateway.client() as public:
+        answer = submit(public, key, compose(picture_in_library(app_id)))
+        assert answer.status_code == 202, answer.text
+        job_id = answer.json()["id"]
+        for _ in range(300):
+            row = media_jobs.get(job_id, audience="internal", path=media_jobs.DB_PATH)
+            if (row["metadata"] or {}).get("protocol_job"):
+                break
+            time.sleep(0.02)
+        assert row["metadata"]["protocol_job"] == "long-1"
+        # A restart need not wait for it: the service goes on by itself, and the next gateway follows the job again.
+        assert proxy.DRAIN_STATE.snapshot()["active"]["async_media_jobs"]["declared_operation"] == 0
+    assert engine.cancels == [] and media_jobs.get(job_id, path=media_jobs.DB_PATH)["status"] == "running"
+    engine.state = "ready"
+    with gateway.client() as public:  # the next gateway
+        job = wait(public, key, answer.json())
+    assert job["status"] == "succeeded" and len(job["assets"]) == 1, job
+    assert len(engine.submits) == 1 and engine.cancels == []
+
+
+def test_a_person_can_still_cancel_after_a_restart(rig):
+    from gateway import media_jobs
+    gateway, engine, app_id, key = rig  # noqa: F811
+    engine.state = "working"
+    with gateway.client() as public:
+        answer = submit(public, key, compose(picture_in_library(app_id)))
+        job_id = answer.json()["id"]
+        for _ in range(300):
+            if (media_jobs.get(job_id, audience="internal", path=media_jobs.DB_PATH)["metadata"] or {}).get("protocol_job"):
+                break
+            time.sleep(0.02)
+    with gateway.client() as public:
+        assert public.post(f"/gateway/v1/media/jobs/{job_id}/cancel", headers=headers(key)).status_code == 202
+        assert wait(public, key, answer.json())["status"] == "canceled"
+    assert engine.cancels == ["/v1/jobs/long-1"]
 
 
 def test_the_shipped_description_waits_for_hours_and_names_its_files():
