@@ -20,7 +20,7 @@ const LOOKS = [[1440, "light"], [1440, "dark"], [390, "light"], [390, "dark"]] a
 type Scheme = "light" | "dark";
 type Json = Record<string, unknown>;
 
-/** Sentences the gateway stores for a job that failed (gateway/frontend_shapes/media_job.py). */
+/** What the gateway stores for a job that failed (gateway/frontend_shapes/media_job.py). The page tells it in words for people. */
 const TOO_BUSY = "The gateway is too busy to run this job now. Try again later.";
 const TOO_SLOW = "The backend did not finish this job in time.";
 const NOT_ACCEPTED = "The gateway did not accept this job's inputs.";
@@ -150,9 +150,9 @@ for (const [width, scheme] of LOOKS) {
       await expect(cardOf(page, SONG_WORDS)).toBeVisible();
     }
     await shot(second, "1-home-failed", width, scheme);
-    await expect.soft(cardOf(second, PICTURE_WORDS)).toContainText(TOO_SLOW);
-    await expect.soft(cardOf(second, VIDEO_WORDS)).toContainText(TOO_BUSY);
-    await expect.soft(cardOf(second, SONG_WORDS)).toContainText(NOT_ACCEPTED);
+    await expect.soft(cardOf(second, PICTURE_WORDS)).toContainText("This took too long, so it was stopped.");
+    await expect.soft(cardOf(second, VIDEO_WORDS)).toContainText("The gateway was too busy to make this.");
+    await expect.soft(cardOf(second, SONG_WORDS)).toContainText("Change it and try again.");
     // The same request can work later when the gateway was busy. One it did not accept has to be changed.
     await expect.soft(cardOf(second, VIDEO_WORDS).getByRole("link", { name: "Try again" })).toBeVisible();
     await expect.soft(cardOf(second, SONG_WORDS).getByRole("link", { name: "Edit and run again" })).toBeVisible();
@@ -329,7 +329,7 @@ for (const [width, scheme] of [LOOKS[0], LOOKS[3]] as const) {
         { job_id: first, status: "running" },
         { job_id: first, status: "failed", error: TOO_BUSY, ...failedAs("capacity", "capacity", true) },
       ] });
-      await expect.soft(page.getByText(TOO_BUSY)).toBeVisible({ timeout: 40_000 });
+      await expect.soft(page.getByText("The gateway was too busy to make this.")).toBeVisible({ timeout: 40_000 });
       await shot(page, "5-try-picture-failed", width, scheme);
 
       const home = page.getByRole("link", { name: "Home", exact: true }).first();

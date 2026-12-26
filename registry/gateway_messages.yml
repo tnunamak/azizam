@@ -415,6 +415,28 @@ tables:
     make_unavailable:
       layer: gateway
       message: Making pictures isn't set up on this gateway. Ask the owner to set it up.
+    # A job that failed and whose own text is not for people: its category still says why (ERROR_CATEGORIES in media_jobs).
+    job_capacity:
+      layer: gateway
+      message: The gateway was too busy to make this. Try again later.
+    job_timeout:
+      layer: engine
+      message: This took too long, so it was stopped. Try again, or ask for something smaller.
+    job_invalid_input:
+      layer: request
+      message: The gateway couldn't use something in this request. Change it and try again.
+    job_safety:
+      layer: model
+      message: The model refused to make this. Change your words and try again.
+    job_authorization:
+      layer: account
+      message: Your account can't make this. Ask the owner for access.
+    job_upstream:
+      layer: engine
+      message: The engine stopped before this was finished. Try again.
+    job_internal:
+      layer: gateway
+      message: This stopped unexpectedly. Try again.
     make_busy:
       layer: gateway
       message: The gateway is busy making other things. Try again in a minute.
