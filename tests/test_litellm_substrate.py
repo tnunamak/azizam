@@ -23,7 +23,6 @@ from gateway.litellm_substrate import (
     compile_litellm_substrate_config,
     litellm_config_path_from_registry,
     litellm_known_model_names,
-    litellm_provider_key_statuses,
     litellm_provider_model_lookup,
     secret_env_name_for_provider,
 )
@@ -534,49 +533,6 @@ def test_remote_provider_lookup_exposes_paid_model_facts() -> None:
         "api_key_env": "OPENROUTER_API_KEY",
         "upstream_model": "openai/gpt-4.1-mini",
     }
-
-
-def test_remote_provider_key_status_reports_only_set_or_missing() -> None:
-    registry = {
-        "services": {
-            "openai": {
-                "id": "openai",
-                "kind": "provider",
-                "capabilities": ["openai"],
-                "config": {
-                    "provider_id": "openai",
-                    "provider_type": "paid-remote",
-                    "protocol": "openai",
-                    "base_url": "https://api.openai.com/v1",
-                    "credential_origin": "https://api.openai.com:443",
-                    "api_key_env": "OPENAI_API_KEY",
-                    "models": [{"id": "gpt-4.1-mini"}],
-                },
-            }
-        }
-    }
-
-    missing = litellm_provider_key_statuses(registry, environ={})
-    present = litellm_provider_key_statuses(
-        registry,
-        environ={"OPENAI_API_KEY": "sk-test-secret"},
-    )
-
-    assert missing["openai"] == {
-        "service_id": "openai",
-        "api_key_env": "OPENAI_API_KEY",
-        "api_key_secret_id": "",
-        "key_status": "missing",
-    }
-    assert present["openai"]["key_status"] == "set"
-    assert "sk-test-secret" not in repr(present)
-
-    registry["services"]["openai"]["config"].pop("credential_origin")
-    unbound = litellm_provider_key_statuses(
-        registry,
-        environ={"OPENAI_API_KEY": "sk-test-secret"},
-    )
-    assert unbound["openai"]["key_status"] == "missing"
 
 
 def test_remote_provider_rejects_unprefixed_alias_rows() -> None:

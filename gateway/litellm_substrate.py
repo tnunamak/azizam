@@ -332,44 +332,6 @@ def litellm_public_model_service_ids(
     return out
 
 
-def litellm_provider_key_statuses(
-    registry: Mapping[str, Any],
-    *,
-    environ: Mapping[str, str] | None = None,
-) -> dict[str, dict[str, Any]]:
-    """Report whether remote provider env-key references are set, without values."""
-
-    environ = os.environ if environ is None else environ
-    services = registry.get("services") if isinstance(registry, Mapping) else {}
-    service_records = _normalize_services(services if isinstance(services, Mapping) else {})
-    statuses: dict[str, dict[str, Any]] = {}
-    for service in service_records:
-        config = service.get("config") if isinstance(service.get("config"), Mapping) else {}
-        if not is_remote_provider_config(config):
-            continue
-        provider_id = _provider_id(service, config)
-        env_name = str(config.get("api_key_env") or "")
-        secret_id = str(config.get("api_key_secret_id") or "")
-        env_usable = False
-        if env_name and get_env(env_name, environ=environ):
-            expected_origin_raw = str(config.get("credential_origin") or "").strip()
-            if expected_origin_raw:
-                try:
-                    env_usable = (
-                        credential_origin_from_url(str(config.get("base_url") or ""))
-                        == credential_origin_from_url(expected_origin_raw)
-                    )
-                except Exception:
-                    env_usable = False
-        statuses[provider_id] = {
-            "service_id": service["id"],
-            "api_key_env": env_name,
-            "api_key_secret_id": secret_id,
-            "key_status": "set" if env_usable else "unknown" if secret_id else "missing",
-        }
-    return statuses
-
-
 def litellm_config_path_from_registry(
     registry: Mapping[str, Any],
     *,

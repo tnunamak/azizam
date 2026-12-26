@@ -38,7 +38,6 @@ from gateway.admin_api import (
     AdminKeyNameTaken,
     NotYourApp,
     ServiceLeftOut,
-    access_model_summary,
 )
 from gateway.admin_oidc import (
     SERVICE_ACCOUNT_SESSION_PREFIX,
@@ -2321,47 +2320,6 @@ class AdminSQLiteStore:
             "next_cursor": next_cursor,
             "automated_count": admin_store.count_service_account_audit(path=self.path),
         }
-
-    def dashboard_snapshot(self, actor: AdminContext) -> dict[str, Any]:
-        users = self.list_users()
-        apps = self.list_apps()
-        plans = self.list_access_plans()
-        credentials = self.list_credentials()
-        audit = self.recent_audit(limit=50)
-        return {
-            "actor": {
-                "subject": actor.subject,
-                "email": actor.email,
-                "roles": sorted(actor.roles),
-                "csrf_token": actor.csrf_token or "",
-            },
-            "counts": {
-                "users": len(users),
-                "apps": len(apps),
-                "access_plans": len(plans),
-                "credentials": len(credentials),
-                "active_credentials": sum(1 for c in credentials if not c.get("revoked_at")),
-            },
-            "access_model": access_model_summary(),
-            "users": users,
-            "apps": apps,
-            "access_plans": plans,
-            "credentials": credentials,
-            "audit": audit,
-            "discovery_links": [
-                {"label": "Account", "href": "/"},
-                {"label": "Gateway metadata", "href": "/.well-known/azizam"},
-                {
-                    "label": "Agent skill",
-                    "href": "/.well-known/skills/azizam-gateway/SKILL.md",
-                },
-                {"label": "Admin overview", "href": "/admin/api/overview"},
-                {"label": "Apps JSON", "href": "/admin/api/apps"},
-                {"label": "Access plans JSON", "href": "/admin/api/access-plans"},
-                {"label": "Audit JSON", "href": "/admin/api/audit"},
-            ],
-        }
-
 
 class AdminAuthenticator:
     """Authenticate admin API requests from signed sessions or admin keys."""

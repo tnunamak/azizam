@@ -496,51 +496,6 @@ class AdminRuntimeTests(unittest.TestCase):
         self.assertEqual(resp.status_code, 400, resp.text)
         self.assertEqual(resp.json()["error"]["code"], "invalid_app")
 
-    def test_dashboard_snapshot_does_not_expose_hashes(self) -> None:
-        admin_key, _, _ = create_admin_service_account_key(
-            "owner-cli", path=self.db
-        )
-        client = self._client(admin_key)
-        app_id = self._create_app(client, "runtime-app").json()["app"]["id"]
-        issue_app_key(self.db, app_id)
-        snapshot = self.store.dashboard_snapshot(
-            AdminContext(
-                subject="svc_test",
-                roles=frozenset({"owner"}),
-                csrf_token="csrf-token",
-            )
-        )
-        self.assertNotIn("hash", repr(snapshot))
-        self.assertEqual(snapshot["actor"]["csrf_token"], "csrf-token")
-        self.assertEqual(snapshot["counts"]["access_plans"], 1)
-        self.assertEqual(
-            snapshot["access_model"]["nouns"],
-            ["user", "app", "access_plan", "key", "admin_role"],
-        )
-        self.assertNotIn("runtime_profile_mappings", snapshot)
-        self.assertIn(
-            "separate",
-            snapshot["access_model"]["admin_roles"]["relationship"],
-        )
-
-    def test_dashboard_links_are_admin_or_public_routes(self) -> None:
-        snapshot = self.store.dashboard_snapshot(
-            AdminContext(subject="svc_test", roles=frozenset({"owner"}))
-        )
-        hrefs = {link["href"] for link in snapshot["discovery_links"]}
-        self.assertIn("/", hrefs)
-        self.assertIn("/.well-known/azizam", hrefs)
-        self.assertIn("/admin/api/overview", hrefs)
-        self.assertNotIn("/gateway/v1/capabilities", hrefs)
-        self.assertTrue(
-            all(
-                h == "/"
-                or h.startswith("/admin/")
-                or h.startswith("/.well-known/")
-                for h in hrefs
-            )
-        )
-
     def test_operator_overrides_persist_and_are_audited(self) -> None:
         admin_key, _, _ = create_admin_service_account_key(
             "owner-cli", path=self.db

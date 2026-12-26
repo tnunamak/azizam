@@ -262,7 +262,6 @@ from gateway.admin_runtime import (
     ADMIN_CONTROL_ROLES,
     AdminAuthenticator,
     AdminSQLiteStore,
-    OIDC_PROVIDER_FIELDS,
     RegistryNotApplied,
     access_for_person,
     create_admin_service_account_key,
@@ -20983,58 +20982,6 @@ async def user_portal_key_privacy_permission(credential_id: str, request: Reques
     return JSONResponse(status_code=200, content={"credential": credential}, headers={"cache-control": "no-store"})
 
 
-def _admin_oidc_config_snapshot() -> Mapping[str, Any] | None:
-    bootstrap = _bootstrap_admin_oidc_cfg()
-    cfg, accepted_db_setting = _resolved_admin_oidc_config()
-    if not accepted_db_setting and not (
-        cfg.enabled
-        or cfg.display_name
-        or cfg.issuer
-        or cfg.client_id
-        or cfg.redirect_uri
-        or cfg.authorization_endpoint
-        or cfg.token_endpoint
-        or cfg.jwks_uri
-    ):
-        return None
-    field_sources: dict[str, str] = {}
-    for field_name in OIDC_PROVIDER_FIELDS:
-        if field_name in accepted_db_setting:
-            field_sources[field_name] = "database"
-        elif field_name in bootstrap or (
-            field_name == "client_secret" and bootstrap.get("client_secret_env")
-        ):
-            field_sources[field_name] = "bootstrap"
-        else:
-            field_sources[field_name] = "runtime_default"
-    configured_sources = set(field_sources.values()) - {"runtime_default"}
-    source = "merged" if len(configured_sources) > 1 else (
-        next(iter(configured_sources), "runtime_default")
-    )
-    return {
-        "source": source,
-        "apply_mode": "live",
-        "provenance": {"summary": source, "fields": field_sources},
-        "enabled": cfg.enabled,
-        "issuer": cfg.issuer,
-        "client_id": cfg.client_id,
-        "client_secret": "<redacted>" if cfg.client_secret else "",
-        "client_secret_set": bool(cfg.client_secret),
-        "display_name": cfg.display_name,
-        "redirect_uri": cfg.redirect_uri,
-        "scopes": list(cfg.scopes),
-        "authorization_endpoint": cfg.authorization_endpoint,
-        "token_endpoint": cfg.token_endpoint,
-        "jwks_uri": cfg.jwks_uri,
-        "clock_skew_seconds": cfg.clock_skew_seconds,
-        "groups_claim": cfg.groups_claim,
-        "updated_at": (
-            (ADMIN_STORE.get_oidc_config_setting() or {}).get("updated_at")
-            if accepted_db_setting else None
-        ),
-    }
-
-
 # Set while a listing checks many entries at once: the operator overrides read once for the whole list.
 _OPERATOR_OVERRIDE_SNAPSHOT: contextvars.ContextVar[dict[str, Any] | None] = contextvars.ContextVar(
     "operator_override_snapshot", default=None)
@@ -32864,90 +32811,6 @@ def _with_loaded_model_inheritance(
     windows = [served_windows[model_id] for model_id in declared_ids if model_id in served_windows]
     context_windows = {alias: min(windows) for alias in inherited} if windows else {}
     return replace(sources, inherited=inherited), context_windows
-
-
-def _build_role_catalog_entries() -> list[dict]:
-    """Return configured LLM role handles for admin inventory and policy checks.
-
-    Accepts any backend that is known in config["backends"].  Unknown backends
-    are silently skipped so that a typo in the config does not crash the listing.
-
-    For local-swap backends (or any role entry with a ``path``
-    key), ``model`` is a GGUF file path and is surfaced as
-    ``azizam_model_path``.  For remote/routed backends the ``model`` field
-    is the upstream model name and is surfaced as ``azizam_model``.  Remote
-    role entries that omit ``model`` entirely are skipped (malformed).
-    """
-    known_backends: frozenset[str] = frozenset((config.get("backends") or {}).keys())
-    entries: list[dict] = []
-
-    for role_name, role_def in _roles().items():
-        if not isinstance(role_def, dict):
-            continue
-        backend = role_def.get("backend")
-        # Skip entries whose backend is not known in the registry.
-        if not backend or backend not in known_backends:
-            continue
-        is_local_swap = _is_local_swap_backend(backend) or bool(role_def.get("path"))
-        model_value = role_def.get("model")
-        if is_local_swap:
-            # Local-swap: model is a GGUF path.
-            model_path = model_value if isinstance(model_value, str) else None
-            entry = {
-                "id": str(role_name),
-                "object": "model",
-                "created": _entry_created_ts(model_path),
-                "owned_by": catalog_names.catalog_owner(role_def.get("owned_by")),
-                "description": str(role_def.get("description", "") or ""),
-                "azizam_role": True,
-                "azizam_backend": backend,
-            }
-            if model_path:
-                entry["azizam_model_path"] = model_path
-        else:
-            # Remote/routed backend: model is the upstream model name (required).
-            if not model_value or not str(model_value).strip():
-                # Skip malformed remote role entry (no model name to route to).
-                continue
-            upstream_model = str(model_value).strip()
-            entry = {
-                "id": str(role_name),
-                "object": "model",
-                "created": _entry_created_ts(None),
-                "owned_by": catalog_names.catalog_owner(role_def.get("owned_by")),
-                "description": str(role_def.get("description", "") or ""),
-                "azizam_role": True,
-                "azizam_backend": backend,
-                "azizam_model": upstream_model,
-            }
-        entries.append(entry)
-
-    for mid, cat in _models_catalog().items():
-        entries.append({
-            "id": mid,
-            "object": "model",
-            "created": _entry_created_ts(cat.get("path")),
-            "owned_by": catalog_names.catalog_owner(),
-            "description": cat.get("description", ""),
-            "azizam_alias": True,
-            "azizam_backend": cat.get("backend"),
-            "azizam_model_path": cat.get("path"),
-        })
-
-    if DERIVED.EMBEDDINGS_ENABLED and embeddings_model():
-        entries.append({
-            "id": embeddings_model(),
-            "object": "model",
-            "created": int(time.time()),
-            "owned_by": catalog_names.catalog_owner(),
-            "description": "CPU embedding model",
-            "azizam_alias": True,
-            "azizam_backend": "embeddings",
-            "azizam_intent": "text.embeddings",
-            "capabilities": ["embedding"],
-        })
-
-    return entries
 
 
 def _workflow_model_entry_created(workflow_artifact: str) -> int:
