@@ -17,7 +17,7 @@ import pytest
 
 from engines import long_video_checks as checks
 from engines import long_video_server as service
-from tests.support.clip_gateway import WORDS, ClipGateway, make_clip
+from tests.support.fake_upstream.clip_gateway import WORDS, ClipGateway, make_clip
 
 pytestmark = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="the service joins and measures with ffmpeg")
 
