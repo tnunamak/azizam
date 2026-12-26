@@ -2948,7 +2948,6 @@ def create_admin_router(
                 has_url = bool(str(body.get("base_url") or "").strip())
                 require_endpoint = has_host or has_url
                 form = _validate_service_form(body, require_endpoint=require_endpoint, require_name=False)
-                await engine_service.refuse_moved_form(service_id, form)
                 record = store.update_service(
                     service_id=service_id,
                     data=form,

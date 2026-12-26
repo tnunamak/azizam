@@ -120,8 +120,10 @@ Azizam in a container cannot start a program on the computer around it.
    has the firewall rule.
 4. Select **Continue**. Azizam reads the engine's nodes and shows what it can do.
 
-The engine must be on the computer that runs Azizam. Azizam refuses an address
-on another computer. Azizam does not start or stop an engine added this way.
+The engine must be on the computer that runs Azizam. You cannot add one on
+another computer here: for this kind of engine, Azizam does not yet have the
+network protection that it uses for other engines on your network. Azizam does
+not start or stop an engine added this way.
 
 ## Add remote providers
 
