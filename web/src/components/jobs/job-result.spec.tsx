@@ -70,10 +70,13 @@ test("Cancel asks first, and keeping it cancels nothing", async () => {
 
 test("after a confirmed cancel it says that it is stopping, then that it was canceled", async () => {
   open();
+  clients[0].setQueryData(["person-jobs", "alice"], [job]);
   fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
   job = { ...job, status: "cancel_requested", cancel_requested: true };
   fireEvent.click(screen.getByRole("button", { name: "Cancel the video" }));
   expect(await screen.findByText("Stopping your video.")).toBeVisible();
+  // The tiles read this list, so they stop saying that it is being made.
+  await waitFor(() => expect(clients[0].getQueryState(["person-jobs", "alice"])?.isInvalidated).toBe(true));
   expect(screen.queryByText(/Nothing of it will be kept/)).not.toBeInTheDocument();
   expect(mocks.cancelJob).toHaveBeenCalledExactlyOnceWith("mj_1");
   expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();

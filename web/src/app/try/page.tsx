@@ -1490,7 +1490,7 @@ export default function TryPage() {
   );
   // A link that names a 3D workflow opens the Photo to 3D tab: those workflows are listed under mesh, not Workflow.
   const requestedMeshWorkflow = Boolean(requestedWorkflow) &&
-    (catalog.mesh ?? []).some((option) => option.id === requestedWorkflow);
+    (catalog.mesh ?? []).some(({ workflow }) => workflow && isNamed(workflow, requestedWorkflow ?? ""));
   const shownLastRun = selectedWorkflow ? (lastRunFiles[selectedWorkflow.id] ?? {}) : {};
   // The workflow tab is unsent while the workflow on screen has changed words or a picture since its last run, and also
   // while a workflow left behind has either: those drafts are shown again only when that workflow is opened.
@@ -1975,11 +1975,12 @@ export default function TryPage() {
         tab.value === "chat" ? chatDefaultChoice : recommendedChoice,
       );
     }
-    if (
-      requestedWorkflow &&
-      grouped.workflow?.some((option) => option.id === requestedWorkflow)
-    ) {
-      next.workflow = requestedWorkflow;
+    // A request that is sent again names its workflow as an app may: by its short id or an alias.
+    const named = requestedWorkflow
+      ? grouped.workflow?.find(({ workflow }) => workflow && isNamed(workflow, requestedWorkflow))
+      : undefined;
+    if (named) {
+      next.workflow = named.id;
     } else if (
       requestedWorkflow &&
       (sourceModel.workflow === "" || sourceModel.workflow === requestedWorkflow)
@@ -3047,7 +3048,7 @@ export default function TryPage() {
                     />
                   )}
                   {tab.value === "workflow" && listed && requestedWorkflow &&
-                  !model.workflow && !choices.some((option) => option.id === requestedWorkflow) ? (
+                  !model.workflow && !choices.some(({ workflow }) => workflow && isNamed(workflow, requestedWorkflow)) ? (
                     <p role="status" className="text-muted-foreground text-sm">
                       That workflow is not available here.
                     </p>

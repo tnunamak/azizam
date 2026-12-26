@@ -217,11 +217,15 @@ for (const [width, scheme] of LOOKS) {
       await question.getByRole("button", { name: /^Cancel the/ }).click();
       await expect(question).toHaveCount(0);
       await expect(job.getByText(/^Stopping your/)).toBeVisible();
+      await expect(page.getByRole("link", { name: /^Stopping your/ }), "its tile says it too").toBeVisible();
       await shot(page, "2-stopping", width, scheme);
       seed(baseURL!, { end: [{ job_id: song, status: "canceled" }] });
       await second.reload();
       await expect(second.getByRole("heading", { name: /was canceled/ })).toBeVisible();
       await expect(second.getByRole("link", { name: "Make it again" })).toBeVisible();
+      const make = (await second.getByRole("link", { name: "Make it again" }).boundingBox())!;
+      const sent = (await second.getByRole("link", { name: "See what you sent" }).boundingBox())!;
+      expect.soft(sent.x - (make.x + make.width), "the two links stand apart").toBeGreaterThanOrEqual(8);
       await shot(second, "2-canceled", width, scheme);
 
       await page.goto(`/library/?job=${waiting}`);
@@ -240,7 +244,7 @@ for (const [width, scheme] of LOOKS) {
       await shot(other.page, "2-other-person", width, scheme);
       const session = await (await other.context.request.get("/me/api/session")).json();
       const refused = await other.context.request.post(`/me/api/jobs/${picture}/cancel`, {
-        headers: { "x-azizam-admin-action": "1", "x-azizam-csrf": session.csrf_token ?? session.user?.csrf_token ?? "" },
+        headers: { "x-azizam-user-action": "1", "x-azizam-csrf": session.csrf_token },
       });
       expect(refused.status(), "another person's job is not there").toBe(404);
     } finally {
@@ -292,6 +296,9 @@ for (const [width, scheme] of LOOKS) {
         await member.page.goto(address);
         await expect(member.page.getByRole("heading", { level: 1 })).toBeVisible();
         await member.page.waitForLoadState("networkidle");
+        // One of the two copies of the gateway's state is on screen at each width; Home on a phone shows neither.
+        await expect.soft(member.page.getByText("Nothing turned on")).toHaveCount(0);
+        if (name !== "models") await expect.soft(member.page.getByText(/^Chat is paused until about .+: The computer is needed for a film\.$/).first()).toBeVisible();
         await shot(member.page, `4-${name}-paused`, width, scheme);
       }
       await member.page.goto("/try/");
@@ -329,7 +336,7 @@ for (const [width, scheme] of [LOOKS[0], LOOKS[3]] as const) {
         { job_id: first, status: "running" },
         { job_id: first, status: "failed", error: TOO_BUSY, ...failedAs("capacity", "capacity", true) },
       ] });
-      await expect.soft(page.getByText("The gateway was too busy to make this.")).toBeVisible({ timeout: 40_000 });
+      await expect.soft(page.getByText(/^The gateway was too busy to make this\./).first()).toBeVisible({ timeout: 40_000 });
       await shot(page, "5-try-picture-failed", width, scheme);
 
       const home = page.getByRole("link", { name: "Home", exact: true }).first();
@@ -337,7 +344,7 @@ for (const [width, scheme] of [LOOKS[0], LOOKS[3]] as const) {
       await expect(cardOf(page, PICTURE_WORDS)).toBeVisible();
       answer = { status: 503, body: { error: { message: "Pictures are paused until about 9:00 PM: A film is on.", type: "server_error", code: "engine_held" } } };
       await cardOf(page, PICTURE_WORDS).getByRole("link", { name: "Try again" }).click();
-      await expect(page.getByText("Pictures are paused until about 9:00 PM: A film is on.")).toBeVisible();
+      await expect(page.getByText("Pictures are paused until about 9:00 PM: A film is on.", { exact: true }).first()).toBeVisible();
       await expect(page.getByRole("textbox", { name: /^prompt/i })).toHaveValue(PICTURE_WORDS);
       await shot(page, "5-try-again-refused", width, scheme);
       await home.click();

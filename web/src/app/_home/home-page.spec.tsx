@@ -350,6 +350,22 @@ describe("H3 a capability that is down explains itself where the choice is made"
   });
 });
 
+describe("H3 a capability the owner paused says so once", () => {
+  it("shows the gateway's sentence alone", async () => {
+    const message = "Chat is paused until about 9:00 PM: A film is on.";
+    stubFetch({
+      "/me/api/home": () => homePayload({ capabilities: [
+        capability("chat", { status: "unavailable", available: false, reason_code: "unavailable_held", availability: { message } }), capability("image"),
+      ] }),
+      "/me/api/media": () => ({ assets: [] }),
+    });
+    renderHome();
+    fireEvent.click(within(await screen.findByRole("group", { name: "What to make" })).getByRole("button", { name: /Chat/ }));
+    expect(await screen.findByText(message)).toBeVisible();
+    expect(screen.queryByText(/Chat is off for now/)).toBeNull();
+  });
+});
+
 describe("H2 the chooser offers only what the person can use", () => {
   it("leaves out a capability that is off, and gives a working option no state word", async () => {
     stubFetch({ "/me/api/home": () => homePayload(), "/me/api/media": () => ({ assets: [] }) });

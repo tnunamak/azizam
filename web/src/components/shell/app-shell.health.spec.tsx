@@ -216,6 +216,18 @@ describe("shell health pill", () => {
     );
   });
 
+  it("names what the owner paused while the rest works", async () => {
+    const paused = { ...capability("chat", "Chat", "down"), reason_code: "unavailable_held" };
+    install({ user: member, rows: [paused, capability("image", "Images", "ready")] });
+    render(
+      <AppShell>
+        <h1>Models</h1>
+      </AppShell>,
+    );
+    expect((await screen.findAllByRole("button", { name: "Gateway status: Chat off for now" }))[0]).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Nothing turned on/ })).toBeNull();
+  });
+
   it("reads one Down capability as '1 issue' with the red dot", async () => {
     install({
       user: member,

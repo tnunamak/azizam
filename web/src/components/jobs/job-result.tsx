@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useViewer } from "@/components/shell/session";
 import { RelativeTime } from "@/components/product/relative-time";
 import { Button } from "@/components/ui/button";
@@ -45,6 +46,11 @@ export function JobResult({ jobId }: { jobId: string }) {
       : "Checking your job…";
   const { sent, loading } = useSentWork(known ? viewer.id : null, job);
   if (hidden.includes(jobId)) return null;
+  const sentLink = job.history_id ? (
+    <Link prefetch={false} className="text-link text-meta inline-flex min-h-11 items-center underline" href={historyRecordHref(job.history_id)}>
+      See what you sent
+    </Link>
+  ) : null;
   return (
     <>
       {/* One region for the whole life of the job, without the time, so a screen reader hears each change once. */}
@@ -86,27 +92,26 @@ export function JobResult({ jobId }: { jobId: string }) {
                   </div>
                 </div>
               )}
-              {view.state === "done" && jobAssetId(job) ? (
-                <Link prefetch={false} className="text-link inline-flex min-h-11 min-w-11 items-center underline" href={jobLink(job)}>
-                  Open result
-                </Link>
-              ) : null}
-              {view.state === "canceled" && loading ? (
-                <Button variant="outline" size="sm" className="mt-3" disabled>Make it again</Button>
-              ) : view.state === "canceled" ? (
-                <Button asChild variant="outline" size="sm" className="mt-3">
-                  <Link prefetch={false} href={againLink(sent, job.intent)} onClick={() => handOver(sent, job.intent, true)}>
-                    Make it again
+              <div className="mt-2 flex flex-wrap items-center gap-x-4">
+                {view.state === "done" && jobAssetId(job) ? (
+                  <Link prefetch={false} className="text-link inline-flex min-h-11 min-w-11 items-center underline" href={jobLink(job)}>
+                    Open result
                   </Link>
-                </Button>
-              ) : null}
+                ) : null}
+                {view.state === "canceled" && loading ? (
+                  <Button variant="outline" size="sm" disabled>Make it again</Button>
+                ) : view.state === "canceled" ? (
+                  <Button asChild variant="outline" size="sm">
+                    <Link prefetch={false} href={againLink(sent, job.intent)} onClick={() => handOver(sent, job.intent, true)}>
+                      Make it again
+                    </Link>
+                  </Button>
+                ) : null}
+                {sentLink}
+              </div>
             </>
           )}
-          {job.history_id ? (
-            <Link prefetch={false} className="text-link text-meta inline-flex min-h-11 items-center underline" href={historyRecordHref(job.history_id)}>
-              See what you sent
-            </Link>
-          ) : null}
+          {view.state === "failed" ? sentLink : null}
         </section>
       ) : null}
     </>
@@ -114,6 +119,7 @@ export function JobResult({ jobId }: { jobId: string }) {
 }
 
 export function CancelWork({ jobId, noun, onAsked }: { jobId: string; noun: string; onAsked: () => void }) {
+  const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   return (
@@ -142,6 +148,8 @@ export function CancelWork({ jobId, noun, onAsked }: { jobId: string; noun: stri
             throw error;
           }
           onAsked();
+          // Its tile on Home and in the Library says that it is stopping now, not at the next look.
+          void queryClient.invalidateQueries({ queryKey: ["person-jobs"] });
         }}
       />
     </>

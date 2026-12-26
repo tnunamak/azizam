@@ -52,7 +52,7 @@ const models = { aliases: [], models: [
   { id: "stt", name: "Words", capability: "transcribe" },
 ] };
 const startWorkflow = {
-  id: "wf-start", title: "Start workflow", capability: "video",
+  id: "wf-start", short_id: "start", title: "Start workflow", capability: "video",
   inputs: [
     { name: "prompt", type: "string", required: true },
     { name: "avoid", type: "string", label: "what to avoid", default: "rain" },
@@ -264,6 +264,15 @@ test("an input the person had emptied stays empty when the request is sent again
   render(<TryPage />);
   await waitFor(() => expect(posts()).toHaveLength(1));
   expect(JSON.parse(String(posts()[0][1].body))).not.toHaveProperty("avoid");
+});
+
+test("a request that names its workflow by the short name an app may use fills that workflow's form in", async () => {
+  mocks.params = new URLSearchParams("capability=workflow&workflow=start");
+  storeHomeHandoff({ capability: "workflow", model: null, prompt: "a red fox", request: { model: "start", prompt: "a red fox" }, hold: true });
+  render(<TryPage />);
+  expect(await screen.findByDisplayValue("a red fox")).toBeVisible();
+  expect(screen.queryByText("That workflow is not available here.")).toBeNull();
+  expect(posts()).toHaveLength(0);
 });
 
 test("a request that names no workflow opens the same kind of work with its words", async () => {
