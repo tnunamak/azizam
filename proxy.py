@@ -1143,21 +1143,6 @@ def _embeddings_service() -> tuple[str, Mapping[str, Any]] | None:
     return _selected_service(config.get("backends") or {}, _EMBEDDINGS_CAPABILITY)
 
 
-def host_for_capability(capability: str) -> str | None:
-    """Return the host URL of the highest-priority enabled backend for *capability*.
-
-    Returns the first backend's base address (scheme, host, port or base URL) from backends_for_capability,
-    or None if no enabled backend declares the capability.  Health-checking is
-    out of scope for this step; the caller should fall back to the legacy constant
-    when None is returned.
-    """
-    selected = service_for_capability(capability)
-    if selected is not None:
-        _service_id, service = selected
-        return service_registry.engine_base_address(service) or None
-    return None
-
-
 # Idle (inter-chunk) timeout when forwarding /v1/chat/completions and /v1/completions
 # to the LLM backend. This is the max silence between bytes — NOT a wall-clock cap.
 # It governs:

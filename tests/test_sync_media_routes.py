@@ -361,7 +361,6 @@ class SyncMediaRouteTests(unittest.TestCase):
 
         client = TestClient(proxy.app)
         with derived_patch("TTS_ENABLED", True), \
-             patch.object(proxy, "host_for_capability", lambda _capability: "http://tts.test"), \
              patch.object(proxy, "_ensure_speech_service_ready", return_value=None), \
              patch.object(proxy, "resolve_model_for_operation", lambda operation, requested: proxy.ModelResolution(requested, "tts-backend", operation)), \
              patch.object(proxy.httpx, "AsyncClient", _FakeAsyncClient), \
