@@ -13,7 +13,6 @@
         "method": "POST",
         "path": "/v1/chat/completions",
         "json": {
-          "model": "openai/gpt-4.1-mini",
           "stream": true
         }
       },
