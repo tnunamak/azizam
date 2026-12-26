@@ -31,7 +31,8 @@
         {"measure": "end_distance", "max": 5, "hard": true, "says": "it does not end on the picture"},
         {"measure": "end_worst_place", "max": 30, "says": "a part of the picture did not come back"},
         {"measure": "light_drift", "max": 8, "says": "it gets lighter or darker"},
-        {"measure": "farthest", "min": 1.2, "says": "nothing moves"},
+        {"measure": "movement", "min": 1.2, "says": "nothing moves"},
+        {"measure": "colour_drift", "max": 8, "says": "its colours change"},
         {"measure": "farthest", "max": 40, "hard": true, "says": "it leaves the framing of the picture"},
         {"measure": "largest_step", "max": 12, "says": "it jumps"},
         {"measure": "flash", "max": 2, "says": "it flashes"}
@@ -75,7 +76,8 @@
         {"measure": "start_distance", "max": 5, "hard": true, "says": "it does not start on the picture"},
         {"measure": "end_distance", "max": 5, "hard": true, "says": "it does not end on the picture"},
         {"measure": "end_worst_place", "max": 30, "says": "a part of the picture did not come back"},
-        {"measure": "farthest", "min": 1.2, "says": "nothing moves"},
+        {"measure": "movement", "min": 1.2, "says": "nothing moves"},
+        {"measure": "colour_drift", "max": 8, "says": "its colours change"},
         {"measure": "farthest", "max": 40, "hard": true, "says": "it leaves the framing of the picture"},
         {"measure": "largest_step", "max": 12, "says": "it jumps"},
         {"measure": "flash", "max": 2, "says": "it flashes"}
@@ -120,7 +122,8 @@
         {"measure": "start_distance", "max": 5, "hard": true, "says": "it does not start on the picture"},
         {"measure": "end_distance", "max": 5, "hard": true, "says": "it does not end on the picture"},
         {"measure": "end_worst_place", "max": 30, "says": "a part of the picture did not come back"},
-        {"measure": "farthest", "min": 1.2, "says": "nothing moves"},
+        {"measure": "movement", "min": 1.2, "says": "nothing moves"},
+        {"measure": "colour_drift", "max": 8, "says": "its colours change"},
         {"measure": "farthest", "max": 40, "hard": true, "says": "it leaves the framing of the picture"},
         {"measure": "largest_step", "max": 12, "says": "it jumps"},
         {"measure": "flash", "max": 2, "says": "it flashes"}
@@ -165,7 +168,8 @@
         {"measure": "start_distance", "max": 5, "hard": true, "says": "it does not start on the picture"},
         {"measure": "end_distance", "max": 5, "hard": true, "says": "it does not end on the picture"},
         {"measure": "end_worst_place", "max": 30, "says": "a part of the picture did not come back"},
-        {"measure": "farthest", "min": 1.2, "says": "nothing moves"},
+        {"measure": "movement", "min": 1.2, "says": "nothing moves"},
+        {"measure": "colour_drift", "max": 8, "says": "its colours change"},
         {"measure": "farthest", "max": 40, "hard": true, "says": "it leaves the framing of the picture"},
         {"measure": "largest_step", "max": 12, "says": "it jumps"},
         {"measure": "flash", "max": 2, "says": "it flashes"}

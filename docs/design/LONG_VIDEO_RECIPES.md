@@ -70,23 +70,31 @@ Without `offer` in its config the service offers `still-minute` only. The others
 | Number of frames | exactly the ordered ones | yes |
 | First kept frame and last frame against the picture | 5 | yes |
 | The place of the last frame that differs most (an eighth of the picture each way) | 30 | no |
-| Farthest moment | at least 1.2 (it moves), at most 40 (keeps the framing) | upper limit |
+| Movement: farthest from the clip's own first frame | at least 1.2 | no |
+| Change of the mean red, green or blue since the first frame | 8 | no |
+| Farthest moment from the picture | at most 40 (keeps the framing) | yes |
 | Largest step between two frames, over the usual step | 12 | no |
 | Flash of one frame | 2 | no |
 | Brightness drift (LTX 2.5) | 8 | no |
 
-   The limits come from the few clips above. The first full run must confirm them.
+   The limits come from the few clips above. The first full run must confirm them. Known to pass today, and left open until real
+   output gives numbers: a face or another small place that changes in mid-clip, a slow change to another picture and back (the
+   limit of 40 is probably too wide; real clips read 5 to 6), a flash of two frames, and the join in the finished file, which is
+   measured only for its length.
 6. **A bad clip** is made again with another seed: up to 3 tries, 4 with a sound. After that:
    - loop without sound: a good clip from elsewhere in the video stands in for it, also one that is made later: the least used one,
      and of those the farthest away. It starts and ends on the same picture, so it fits. If three places have no usable clip and none
-     is good yet, the job ends there, because the picture does not suit the recipe;
+     is good yet, the job ends there, because the picture does not suit the recipe. It also fails when more than a third of the parts would be
+     stand-ins (`most_repeated`);
    - with a sound: the try with the fewest soft faults is used, and the report names it. If all tries have a hard fault, the
      job fails in plain words, keeps the good clips, and the same request goes on from there.
 7. **Join.** Neighbours overlap by 4 frames and are blended there; both rest on the picture. A clip's own sound is blended over the
    same 4 frames, so sound and picture stay together, after each clip's loudness moved at most 6 dB towards the middle one. A given
    sound is laid over the whole untouched, and the picture ends half a second after it. A clip without sound gets silence. More than
    12 clips are joined in groups first, without loss, so that memory does not grow with the length.
-8. **Encode** once: H.264, crf 16, AAC 256 kbit/s, ready for streaming. The file is called ready only when it has exactly the
+   An engine that is away, full or stopped says nothing about a clip: the service waits, up to six hours, and uses no try. Waiting
+   behind other people's work does not count against a clip either. If Azizam itself restarts, the next one follows the same job.
+8. **Encode** once: H.264, crf 16, AAC 256 kbit/s, ready for streaming, with a comment in the file that a machine made it. The file is called ready only when it has exactly the
    expected frames and a sound of the same length.
 
 Without a sound the length goes up to whole clips: 62 s asked gives 66 s with LTX 2.5 and 70 s with H3.

@@ -1838,7 +1838,7 @@
       "definition_version": 1,
       "title": "Long video service",
       "example": "For example, the service in engines/long_video_server.py",
-      "summary": "Makes one video of a minute or more from one picture. It orders many short clips from Azizam, checks them and joins them.",
+      "summary": "Makes one video of a minute or more from one picture. It orders many short clips from Azizam, checks them and joins them. If you publish it, say that a machine made it.",
       "keywords": [
         "video",
         "long video",

@@ -139,6 +139,19 @@ def flash(clip: Clip) -> float:
     return max(abs(light[i] - (light[i - 1] + light[i + 1]) / 2) for i in range(1, len(light) - 1))
 
 
+def movement(clip: Clip) -> float:
+    """The largest distance of any frame from the clip's own first one: near 0 is a frozen clip, also when all of it is a
+    little off the picture."""
+    return max(distance(frame, clip.frames[0]) for frame in clip.frames)
+
+
+def colour_drift(clip: Clip) -> float:
+    """The largest change of the mean red, green or blue since the clip's first frame. A picture that turns redder and
+    less blue is just as light, so ``light_drift`` does not see it."""
+    means = [[sum(frame[channel::3]) / (len(frame) // 3) for channel in range(3)] for frame in clip.frames]
+    return max(abs(value - base) for mean in means for value, base in zip(mean, means[0]))
+
+
 def light_drift(clip: Clip) -> float:
     """The largest difference of brightness between a frame and the picture."""
     base = sum(clip.picture) / len(clip.picture)
@@ -162,7 +175,7 @@ def sound_mean_db(clip: Clip) -> float | None:
 
 MEASURES: dict[str, Callable[[Clip], float | None]] = {
     measure.__name__: measure for measure in (
-        start_distance, end_distance, end_worst_place, farthest, largest_step, flash, light_drift, sharpness,
+        start_distance, end_distance, end_worst_place, movement, colour_drift, farthest, largest_step, flash, light_drift, sharpness,
         sound_peak_db, sound_mean_db)}
 
 

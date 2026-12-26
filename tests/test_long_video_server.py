@@ -117,6 +117,9 @@ def test_one_picture_becomes_one_video_of_the_asked_length_and_leaves_no_clips(t
         assert body["state"] == "ready" and body["files"] == ["video"], body
         assert body["report"] == {"parts": 3, "ready": 3, "tries": 3, "repeated_parts": [], "parts_with_faults": []}
         path = film(client, job_id, tmp_path)
+        tags = json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format_tags", "-of", "json", str(path)],
+                                         capture_output=True, check=True).stdout)["format"]["tags"]
+        assert tags["comment"] == service.MACHINE_MADE
         joined = 3 * FRAMES - 2 * SHARED
         assert joined / FPS >= 2.5
         frames = checks.small_frames("ffmpeg", path, 96, 72)
@@ -377,6 +380,47 @@ def test_the_measures_tell_good_clips_from_bad_ones(tmp_path, picture):
     assert -40 < checks.sound_mean_db(seen["good"]) < -10
     with pytest.raises(checks.Unreadable):
         checks.start_distance(checks.Clip(tmp_path / "raw.txt", still, 128, 96))
+
+
+class Frames(checks.Clip):
+    """A clip whose small frames are given, not read."""
+
+    @property
+    def all_frames(self):
+        return [bytes(value for _ in range(96 * 72) for value in colour) for colour in self.path]
+
+
+@pytest.mark.parametrize(("colours", "moves", "drifts"), [
+    ([(102, 102, 102)] * 9, False, False),                                    # frozen, and a little off the picture all the time
+    ([(100 + 5 * i, 100, 100 - 5 * i) for i in range(5)], True, True),        # redder and less blue, just as light
+    ([(100 + i % 4, 100, 100) for i in range(9)], True, False)])
+def test_a_frozen_clip_and_a_drift_of_colour_are_seen(colours, moves, drifts):
+    clip = Frames(colours, Path("unused"), 128, 96)
+    limits = {rule["measure"]: rule for recipe in service.load_recipes(service.RECIPES).values() for rule in recipe["checks"]}
+    assert (checks.movement(clip) >= min(1.0, limits["movement"]["min"])) == moves
+    assert (checks.colour_drift(clip) > limits["colour_drift"]["max"]) == drifts
+
+
+def test_a_disk_that_is_full_ends_the_job_and_not_the_service(tmp_path, picture, monkeypatch):
+    with ClipGateway() as gateway, running(tmp_path, gateway) as client:
+        real = service.write_json
+        full = threading.Event()
+
+        def write(path, value):
+            if full.is_set():
+                raise OSError(28, "No space left on device")
+            real(path, value)
+
+        monkeypatch.setattr(service, "write_json", write)
+        gateway.script = {0: "slow"}
+        first = job_of(submit(client, picture))
+        until(lambda: gateway.orders)
+        full.set()
+        gateway.jobs["job-0"]["status"] = "succeeded"
+        gateway.jobs["job-0"]["bytes"] = b"no video"
+        assert wait(client, first)["state"] == "failed"
+        full.clear()
+        assert wait(client, job_of(submit(client, picture, prompt="another")))["state"] == "ready"
 
 
 def test_a_sound_is_cut_where_it_is_quietest_and_covered_to_its_end():

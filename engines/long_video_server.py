@@ -71,6 +71,7 @@ RECIPES = Path(__file__).with_name("long_video_recipes.json")
 FILES = {"image": "picture", "sound": "sound"}
 FIELDS = ("model", "prompt", "seconds", "seed")
 RESULT = "video"
+MACHINE_MADE = "This video was made by a machine (generative AI)."
 HOPELESS = 3  # so many places without one good clip: the picture does not suit the recipe, and more tries only cost hours
 JOIN_AT_ONCE = 12  # clips in one ffmpeg graph; more are joined in groups first, so that memory does not grow with the length
 
@@ -300,6 +301,13 @@ class Job:
     def save(self) -> None:
         write_json(self.folder / "job.json", {"id": self.id, "recipe": self.recipe_id, "state": self.state, "error": self.error,
                                               "finished_at": self.finished_at})
+
+    def note(self) -> None:
+        """``save`` for the worker: a full disk must not end the one thread that does all jobs."""
+        try:
+            self.save()
+        except OSError as error:
+            print(f"the state of a job was not written: {error}", file=sys.stderr)
 
 
 @dataclass(frozen=True)
@@ -562,6 +570,13 @@ class Maker:
 
     def _join(self, plan: dict[str, Any]) -> Path:
         """One MP4. Neighbours share ``shared_frames`` frames, which are blended; so is the sound a model made with its clip."""
+        try:
+            return self._joined(plan)
+        finally:  # a few GB, also when a step failed
+            for path in self.folder.glob("joined-*"):
+                path.unlink(missing_ok=True)
+
+    def _joined(self, plan: dict[str, Any]) -> Path:
         clips, join, done = plan["clips"], self.recipe["join"], self.folder / "video.mp4"
         given = self.folder / "sound.wav"
         parts = [Part(self.folder / clip["use"], self.skip, clip["kept"], gain) for clip, gain in zip(clips, self._gains(plan))]
@@ -573,9 +588,8 @@ class Maker:
                      for number, group in enumerate(groups)]
             level += 1
         partial = self.folder / "video.part.mp4"
-        frames = self._merge(plan, parts, partial, join["encode"], given if given.is_file() else None).frames
-        for path in self.folder.glob("joined-*"):
-            path.unlink()
+        frames = self._merge(plan, parts, partial, [*join["encode"], "-metadata", f"comment={MACHINE_MADE}"],
+                             given if given.is_file() else None).frames
         made = checks.small_frames(self.config.ffmpeg, partial, 16, 16, kind="gray")
         sound = len(checks.quiet_curve(self.config.ffmpeg, partial)) * 0.02
         if len(made) != frames or abs(sound - frames / self.fps) > 0.1:
@@ -707,7 +721,7 @@ class Jobs:
                     return
                 job = self.waiting.popleft()
                 job.state = "working"
-                job.save()
+                job.note()
             error = None
 
             def stop(job: Job = job) -> None:
@@ -727,7 +741,7 @@ class Jobs:
             with self.lock:
                 if not job.canceled.is_set():
                     job.error, job.state, job.finished_at = error, "failed" if error else "ready", time.time()
-                    job.save()
+                    job.note()
                     continue
             shutil.rmtree(job.folder, ignore_errors=True)
 
