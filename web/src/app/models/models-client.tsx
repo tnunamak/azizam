@@ -22,7 +22,7 @@ import { ApiError } from "@/lib/api";
 import { isNetworkFailure } from "@/lib/network-error";
 import { preferredTerms } from "@/lib/terms";
 import { capabilityMemberLabels, capabilityModelsExplainers } from "@/lib/capability-words";
-import { availabilityReason } from "@/lib/status-copy";
+import { ADD_ENGINE, availabilityReason, NEEDS_ENGINE } from "@/lib/status-copy";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -258,6 +258,11 @@ function isHeld(row: CatalogRow): boolean {
   return availabilityState(row) === "unavailable" && row.availability.reason_code === "unavailable_held";
 }
 
+/** No engine of this install can run it. */
+function needsEngine(row: CatalogRow): boolean {
+  return row.availability.reason_code === "engine_not_connected";
+}
+
 /** When the owner plans to give the model back, if they said so. */
 function plannedEnd(row: CatalogRow): string | undefined {
   return (row.availability as CatalogRow["availability"] & { resumes_at?: string }).resumes_at;
@@ -287,6 +292,7 @@ const quietStates: Record<
 function statusWords(row: CatalogRow): { label: string; icon: typeof Check; tone: string } {
   const state = availabilityState(row);
   if (isHeld(row)) return { label: "Off for now", icon: CircleSlash, tone: "text-muted-foreground" };
+  if (needsEngine(row)) return { label: NEEDS_ENGINE, icon: CircleSlash, tone: "text-muted-foreground" };
   if (state === "unknown" && row.availability.measured) {
     return { label: "Couldn't check", icon: CircleHelp, tone: "text-muted-foreground" };
   }
@@ -310,6 +316,7 @@ function availabilityAction(
 ): { label: string; href: string } | null {
   const configHref = row.locality === "remote" ? "/providers/" : "/engines/";
   if (viewerAdmin) {
+    if (needsEngine(row)) return ADD_ENGINE;
     if (row.availability.configured === false) {
       return {
         label: row.locality === "remote" ? "Connect a provider" : "Connect an engine",
@@ -342,7 +349,7 @@ function Availability({ row }: { row: CatalogRow }) {
       </div>
     );
   }
-  if (state === "unknown" || state === "not_measured") {
+  if (needsEngine(row) || state === "unknown" || state === "not_measured") {
     return (
       <span className="text-muted-foreground text-meta">
         {statusWords(row).label}

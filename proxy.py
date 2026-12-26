@@ -262,7 +262,6 @@ from gateway.admin_runtime import (
     ADMIN_CONTROL_ROLES,
     AdminAuthenticator,
     AdminSQLiteStore,
-    OIDC_PROVIDER_FIELDS,
     RegistryNotApplied,
     access_for_person,
     create_admin_service_account_key,
@@ -1328,6 +1327,28 @@ def _graph_adapter(capability: str):
 # derives it from the images family's record (``DERIVED._GRAPH_BINDING``; catalog listings read it per workflow record).
 
 
+def _graph_starter(service_id: str) -> Callable[[], Awaitable[None]] | None:
+    """What a graph session awaits before it sends work: the start of an engine whose process this gateway owns, else ``None``.
+
+    An address that answers is used as it is, whoever started the program there, so the gateway never starts a second copy
+    (``ProcessDriver`` refuses a taken port as well). An engine something else starts is left alone, as before."""
+    from gateway.engine_contract_view import process_config
+    record = (config.get("backends") or {}).get(service_id)
+    if not isinstance(record, Mapping) or process_config(record).get("driver") != "process":
+        return None
+
+    async def start() -> None:
+        parts = urlsplit(service_registry.engine_origin(record))
+        try:
+            _, writer = await asyncio.wait_for(asyncio.open_connection(parts.hostname, parts.port), 1)
+        except (OSError, asyncio.TimeoutError):
+            if not await ensure_target(service_id, None):
+                raise TransportFailure("unreachable", "The engine could not be started.") from None
+        else:
+            writer.close()
+    return start
+
+
 def _graph_connection(first_byte_s: float | None = None, *, capability: str, probe: bool = False) -> AdapterConnection:
     """The connection to the engine selected for family *capability*. A request send needs a serving lease for its
     residency domain; ``probe=True`` is for a health read, a metadata read, or an address that is only named in a message."""
@@ -1336,7 +1357,7 @@ def _graph_connection(first_byte_s: float | None = None, *, capability: str, pro
         if not service.service_id:
             raise RuntimeError(f"no service is selected for {capability}")
         _require_egress_lease(service.service_id)
-    return AdapterConnection(address=service.host, timeouts=AdapterTimeouts(
+    return AdapterConnection(address=service.host, before_work=None if probe else _graph_starter(service.service_id), timeouts=AdapterTimeouts(
         connect_s=10, first_byte_s=first_byte_s or service.timeout, total_s=first_byte_s or service.timeout))
 
 
@@ -2497,7 +2518,7 @@ async def _make_target_ready(
     The lease is granted in the same hold of the swap lock that made the
     target ready, so no other swap can land between the two.
     """
-    from gateway.lifecycle_drivers import driver_for_service, supports_swap, SwapContext
+    from gateway.lifecycle_drivers import driver_for_service, start_limit_s, supports_swap, SwapContext
     from gateway.engine_contract_view import offerings_config, process_config, residency_config
 
     bcfg = (config.get("backends") or {}).get(backend) or {}
@@ -2524,8 +2545,7 @@ async def _make_target_ready(
     if not (supports_swap(driver) and model):
         # A service that declares a start budget (driver_config.health_timeout_s: engines that load
         # a model in 30-60 s) gets it; the 5 s default only covers services that declare none.
-        declared = (process_config(bcfg).get("ready_timeout_s") if owned_process else
-                    ((bcfg.get("lifecycle") or {}).get("driver_config") or {}).get("health_timeout_s"))
+        declared = start_limit_s(bcfg)
         try:
             budget = max(HEALTH_CHECK_TIMEOUT, float(declared)) if declared is not None else HEALTH_CHECK_TIMEOUT
         except (TypeError, ValueError):
@@ -16405,14 +16425,38 @@ def _with_transcription_facts(capability: Capability) -> Capability:
     return replace(capability, limits=tuple(stt_declared_options.capability_limits(execution).items()))
 
 
+def _workflow_engines(services: Mapping[str, Any]) -> dict[str, dict[str, str]]:
+    """``{binding: {workflow id: engine id}}`` for ``availability.workflow_engine``: the engine a new job of each workflow
+    would go to, by the selector the job path uses (``_workflow_engine``), or "" when no record of this install can run it.
+
+    Read from the registry alone, so it does not change while an engine stops, starts or works. A record that bears the
+    binding's own name always counts as connected, whatever it lacks: its own state says what is wrong with it."""
+    from gateway.engine_protocol import description as protocol_description
+    bindings = {doc.binding for doc in protocol_description.load_registry().values() if doc.binding}
+    selected = _graph_services_of(config.get("backends") or {})
+    chosen: dict[tuple[str, str | None], str] = {}
+    out: dict[str, dict[str, str]] = {}
+    for record in GATEWAY_WORKFLOW_REGISTRY.records():
+        for binding in bindings.intersection(record.supported_backends):
+            key = (binding, _workflow_graph_family(record.contract))
+            if key not in chosen:
+                engine = _workflow_engine(binding, family=key[1])
+                # A record that names no protocol is selected for the family's own routes, so it is an engine too.
+                family = selected[key[1]].service_id if key[1] in selected else ""
+                chosen[key] = engine[0] if engine is not None else binding if binding in services else family
+            out.setdefault(binding, {})[record.id] = chosen[key]
+    return out
+
+
 def _workflow_availability_services(registry: Mapping[str, Any]) -> dict[str, Any]:
-    """Add the on-demand sidecar declaration to the availability-only registry view."""
+    """The registry view availability reads: the records, the on-demand sidecar's declaration, and which engine runs each
+    workflow."""
     services = dict(registry.get("services") or {})
     face_config = _identity_face_cfg()
     if face_config:
         services["faces"] = {"enabled": True, "name": str(face_config.get("name") or "Face service"),
                              "config": dict(face_config)}
-    return {**registry, "services": services}
+    return {**registry, "services": services, "workflow_engines": _workflow_engines(services)}
 
 
 def _engine_inventory_sources() -> dict[str, engine_inventory.Source]:
@@ -20933,58 +20977,6 @@ async def user_portal_key_privacy_permission(credential_id: str, request: Reques
     except UserPortalError as exc:
         return _user_action_response_error(exc)
     return JSONResponse(status_code=200, content={"credential": credential}, headers={"cache-control": "no-store"})
-
-
-def _admin_oidc_config_snapshot() -> Mapping[str, Any] | None:
-    bootstrap = _bootstrap_admin_oidc_cfg()
-    cfg, accepted_db_setting = _resolved_admin_oidc_config()
-    if not accepted_db_setting and not (
-        cfg.enabled
-        or cfg.display_name
-        or cfg.issuer
-        or cfg.client_id
-        or cfg.redirect_uri
-        or cfg.authorization_endpoint
-        or cfg.token_endpoint
-        or cfg.jwks_uri
-    ):
-        return None
-    field_sources: dict[str, str] = {}
-    for field_name in OIDC_PROVIDER_FIELDS:
-        if field_name in accepted_db_setting:
-            field_sources[field_name] = "database"
-        elif field_name in bootstrap or (
-            field_name == "client_secret" and bootstrap.get("client_secret_env")
-        ):
-            field_sources[field_name] = "bootstrap"
-        else:
-            field_sources[field_name] = "runtime_default"
-    configured_sources = set(field_sources.values()) - {"runtime_default"}
-    source = "merged" if len(configured_sources) > 1 else (
-        next(iter(configured_sources), "runtime_default")
-    )
-    return {
-        "source": source,
-        "apply_mode": "live",
-        "provenance": {"summary": source, "fields": field_sources},
-        "enabled": cfg.enabled,
-        "issuer": cfg.issuer,
-        "client_id": cfg.client_id,
-        "client_secret": "<redacted>" if cfg.client_secret else "",
-        "client_secret_set": bool(cfg.client_secret),
-        "display_name": cfg.display_name,
-        "redirect_uri": cfg.redirect_uri,
-        "scopes": list(cfg.scopes),
-        "authorization_endpoint": cfg.authorization_endpoint,
-        "token_endpoint": cfg.token_endpoint,
-        "jwks_uri": cfg.jwks_uri,
-        "clock_skew_seconds": cfg.clock_skew_seconds,
-        "groups_claim": cfg.groups_claim,
-        "updated_at": (
-            (ADMIN_STORE.get_oidc_config_setting() or {}).get("updated_at")
-            if accepted_db_setting else None
-        ),
-    }
 
 
 # Set while a listing checks many entries at once: the operator overrides read once for the whole list.
@@ -29890,7 +29882,7 @@ def _graph_service_connection(service_id: str, record: Mapping[str, Any], family
     run's read bound. A request is about to go to ``service_id``, so this needs its serving lease."""
     _require_egress_lease(service_id)
     wait = float(_graph_timeout(record, family))
-    return AdapterConnection(address=_backend_address(record) or "", timeouts=AdapterTimeouts(
+    return AdapterConnection(address=_backend_address(record) or "", before_work=_graph_starter(service_id), timeouts=AdapterTimeouts(
         connect_s=10, first_byte_s=wait, total_s=wait))
 
 
@@ -32818,90 +32810,6 @@ def _with_loaded_model_inheritance(
     return replace(sources, inherited=inherited), context_windows
 
 
-def _build_role_catalog_entries() -> list[dict]:
-    """Return configured LLM role handles for admin inventory and policy checks.
-
-    Accepts any backend that is known in config["backends"].  Unknown backends
-    are silently skipped so that a typo in the config does not crash the listing.
-
-    For local-swap backends (or any role entry with a ``path``
-    key), ``model`` is a GGUF file path and is surfaced as
-    ``azizam_model_path``.  For remote/routed backends the ``model`` field
-    is the upstream model name and is surfaced as ``azizam_model``.  Remote
-    role entries that omit ``model`` entirely are skipped (malformed).
-    """
-    known_backends: frozenset[str] = frozenset((config.get("backends") or {}).keys())
-    entries: list[dict] = []
-
-    for role_name, role_def in _roles().items():
-        if not isinstance(role_def, dict):
-            continue
-        backend = role_def.get("backend")
-        # Skip entries whose backend is not known in the registry.
-        if not backend or backend not in known_backends:
-            continue
-        is_local_swap = _is_local_swap_backend(backend) or bool(role_def.get("path"))
-        model_value = role_def.get("model")
-        if is_local_swap:
-            # Local-swap: model is a GGUF path.
-            model_path = model_value if isinstance(model_value, str) else None
-            entry = {
-                "id": str(role_name),
-                "object": "model",
-                "created": _entry_created_ts(model_path),
-                "owned_by": catalog_names.catalog_owner(role_def.get("owned_by")),
-                "description": str(role_def.get("description", "") or ""),
-                "azizam_role": True,
-                "azizam_backend": backend,
-            }
-            if model_path:
-                entry["azizam_model_path"] = model_path
-        else:
-            # Remote/routed backend: model is the upstream model name (required).
-            if not model_value or not str(model_value).strip():
-                # Skip malformed remote role entry (no model name to route to).
-                continue
-            upstream_model = str(model_value).strip()
-            entry = {
-                "id": str(role_name),
-                "object": "model",
-                "created": _entry_created_ts(None),
-                "owned_by": catalog_names.catalog_owner(role_def.get("owned_by")),
-                "description": str(role_def.get("description", "") or ""),
-                "azizam_role": True,
-                "azizam_backend": backend,
-                "azizam_model": upstream_model,
-            }
-        entries.append(entry)
-
-    for mid, cat in _models_catalog().items():
-        entries.append({
-            "id": mid,
-            "object": "model",
-            "created": _entry_created_ts(cat.get("path")),
-            "owned_by": catalog_names.catalog_owner(),
-            "description": cat.get("description", ""),
-            "azizam_alias": True,
-            "azizam_backend": cat.get("backend"),
-            "azizam_model_path": cat.get("path"),
-        })
-
-    if DERIVED.EMBEDDINGS_ENABLED and embeddings_model():
-        entries.append({
-            "id": embeddings_model(),
-            "object": "model",
-            "created": int(time.time()),
-            "owned_by": catalog_names.catalog_owner(),
-            "description": "CPU embedding model",
-            "azizam_alias": True,
-            "azizam_backend": "embeddings",
-            "azizam_intent": "text.embeddings",
-            "capabilities": ["embedding"],
-        })
-
-    return entries
-
-
 def _workflow_model_entry_created(workflow_artifact: str) -> int:
     path = Path(workflow_artifact)
     if not path.is_absolute():
@@ -33291,6 +33199,7 @@ def _model_entry_availability(
     internal_route_targets: Mapping[str, list[str]] | None = None,
     overrides: Mapping[str, Mapping[str, Any]] | None = None,
     inventories: Mapping[str, Any] | None = None,
+    chat_connected: bool = True,
 ) -> dict[str, Any] | None:
     """The `azizam_availability` value for one model entry, or None when no service can be mapped to it.
 
@@ -33298,7 +33207,8 @@ def _model_entry_availability(
     `retry_after_s`. `overrides` are the operator's per-service availability settings. `inventories` are the engines'
     fresh node lists by service id (`gateway.engine_inventory.fresh_all`): a workflow that an otherwise available engine
     lacks a declared model file or node for reads `required_file_missing`, with `missing` beside it; an engine with no
-    fresh list is not judged.
+    fresh list is not judged. A name no engine of this install can run reads `engine_not_connected`
+    (`availability.needs_engine`); `chat_connected` says the same for the names that follow the loaded chat model.
 
     A name maps through a workflow it is (the services the workflow needs, all at once), through the services
     that serve it by name, or through the names an alias resolves to. An engine-operation alias maps to the services
@@ -33322,11 +33232,14 @@ def _model_entry_availability(
 
     registry_services = service_records.get("services") if isinstance(service_records.get("services"), Mapping) else {}
 
-    def by_backend(backend: str | None, requirements: Mapping[str, Any]) -> dict[str, Any] | None:
+    def by_backend(workflow_id: str, binding: str | None, requirements: Mapping[str, Any]) -> dict[str, Any] | None:
         # One way to run the workflow: its engine, when that is a registry service (the gateway composing it itself is
         # none), and every service it requires, all at once. A known-down part decides, even when another requirement
         # cannot be resolved.
-        engine = judge([backend]) if backend is not None and backend in registry_services else None
+        backend = availability.workflow_engine(service_records, binding, workflow_id) if binding is not None else None
+        if binding is not None and backend is None:
+            return {"state": "unavailable", "reason": availability.NOT_CONNECTED}
+        engine = judge([backend]) if backend in registry_services else None
         needed = [str(service) for service in requirements.get("services") or ()]
         unresolved = False
         for required_id in requirements.get("workflows") or ():
@@ -33334,7 +33247,8 @@ def _model_entry_availability(
             if required is None or len(required.supported_backends) != 1:
                 unresolved = True
                 continue
-            needed.append(required.supported_backends[0])
+            required_backend = required.supported_backends[0]
+            needed.append(availability.workflow_engine(service_records, required_backend, required.id) or required_backend)
         judged = [state for state in (engine, judge(needed, require_all=True)) if state is not None]
         down = next((state for state in judged if state["state"] == "unavailable"), None)
         if down is not None:
@@ -33354,6 +33268,8 @@ def _model_entry_availability(
         record = workflows.get(workflow_id)
         if record is None:
             return None
+        if availability.needs_engine(record, service_records, workflows):
+            return {"state": "unavailable", "reason": availability.NOT_CONNECTED}
         # Any one of its backends can run the workflow, each with the requirements its own binding declares (all of
         # them, when no binding is named after the backend).
         bindings = record.contract.get("bindings") if isinstance(record.contract.get("bindings"), Mapping) else {}
@@ -33362,7 +33278,7 @@ def _model_entry_availability(
         for backend in backends:
             own = bindings.get(backend) if backend is not None else None
             requirements = requirements_of({"bindings": {backend: own}} if isinstance(own, Mapping) else record.contract)
-            states.append(by_backend(backend, requirements or {}))
+            states.append(by_backend(record.id, backend, requirements or {}))
         if all(state is None for state in states):
             return None
         # A backend nothing can be judged for counts as unknown beside the others.
@@ -33373,7 +33289,8 @@ def _model_entry_availability(
         if any(state["state"] == "available" for state in states):
             return {"state": "available"}
         if all(state["state"] == "unavailable" for state in states):
-            return states[0]
+            # Only when no alternative has an engine is the name one this install cannot serve at all.
+            return next((state for state in states if state["reason"] != availability.NOT_CONNECTED), states[0])
         return next(state for state in states if state["state"] == "unknown")
 
     def by_name_or_workflow(name: str) -> dict[str, Any] | None:
@@ -33383,7 +33300,9 @@ def _model_entry_availability(
         routed = internal_route_targets.get(normalize_model_id(name))
         if routed is not None:
             # The route resolves its target at request time. With none to resolve to, a request is refused.
-            return judge(routed) or {"state": "unavailable", "reason": "current_model_unavailable"}
+            # With no chat engine registered at all, connecting one is what is missing.
+            return judge(routed) or {"state": "unavailable", "reason": "current_model_unavailable" if chat_connected
+                                     else availability.NOT_CONNECTED}
         return judge(by_name.get(normalize_model_id(name), []))
 
     def engine_state(rows: list[Mapping[str, Any]]) -> dict[str, Any] | None:
@@ -33491,6 +33410,10 @@ def _annotate_model_availability(
     # The names the gateway's own `current` route answers resolve at request time, to the backends it tries.
     candidates = _llm_backend_candidates()
     internal_route_targets = {normalize_model_id(name): candidates for name in USE_LOADED_MODEL_ALIASES}
+    # A chat engine that is turned off is still one of this install's engines.
+    engines = {**{service_id: service.get("config") for service_id, service in services.items()}, **(config.get("backends") or {})}
+    chat_connected = any(_is_chat_capable_native_backend(service_id, {**record, "enabled": True})
+                         for service_id, record in engines.items() if isinstance(record, Mapping))
     try:
         overrides = _operator_service_availability_overrides()
     except Exception:  # noqa: BLE001
@@ -33506,6 +33429,7 @@ def _annotate_model_availability(
                 service_records=service_records, evidence=evidence, snapshot_fresh=snapshot_fresh,
                 services=services, projected=projected, engines_by_op=engines_by_op,
                 internal_route_targets=internal_route_targets, overrides=overrides, inventories=inventories,
+                chat_connected=chat_connected,
             )
             if state is None:
                 item.pop("azizam_availability", None)
@@ -33819,6 +33743,15 @@ async def list_models(request: Request):
         status_payload=status_payload,
     )
 
+    # A name no engine of this install can run is not a model it has: leave it out, and say beside the list what is
+    # missing. Only the registry decides this, so a stopped, busy or restarting engine never shortens the list.
+    needs_engine = [item["id"] for item in data if isinstance(item, dict)
+                    and (item.get("azizam_availability") or {}).get("reason") == availability.NOT_CONNECTED]
+    if needs_engine:
+        data = [item for item in data if not (isinstance(item, dict) and item.get("id") in needs_engine)]
+        upstream_payload["azizam_needs_engine"] = {
+            "message": gateway_messages.GATEWAY_MESSAGES["models_need_engine"], "models": sorted(needs_engine)}
+
     # Resolve metadata against the full catalog, then hide target IDs that the
     # caller cannot see. This does not change which alias entries are listed.
     visible_ids = {normalize_model_id(str(item.get("id") or "")) for item in data if isinstance(item, dict)}
@@ -33916,6 +33849,16 @@ async def v1_status(request: Request):
 # admin-guarded at `/status/raw`. `/me/api/*` stays the user account API.
 # -----------------------------------------------------------------------------
 
+def _quick_test_rows() -> list[dict[str, Any]]:
+    """The models of this install the example commands may name: every one an engine is connected for."""
+    registry, base = _gateway_catalog_base()
+    rows = availability.project_capabilities(
+        _gateway_catalog_finish(registry, base, []), service_records=_workflow_availability_services(registry), evidence={},
+        workflow_records=GATEWAY_WORKFLOW_REGISTRY.records())
+    return [{"id": row.model, "intent": row.intent, "input_modalities": list(row.input_modalities)} for row in rows
+            if row.model and (row.availability or {}).get("reason_code") != availability.NOT_CONNECTED]
+
+
 async def _render_status_html(request: Request) -> Response:
     """Build a payload from /v1/status and render the dashboard HTML."""
     try:
@@ -33943,6 +33886,10 @@ async def _render_status_html(request: Request) -> Response:
     except Exception as e:  # noqa: BLE001
         print(f"[proxy] status render fatal: {e}", flush=True)
         payload = {"error": "status build failed"}
+    try:
+        payload = {**payload, "catalog_rows": await asyncio.to_thread(_quick_test_rows)}
+    except Exception as e:  # noqa: BLE001 - the page still renders, with the sample names
+        print(f"[proxy] example commands: {log_scrub.describe_error(e)}", flush=True)
     try:
         from firehose_render import render_html
         # Use the request's Host header so the page header reflects the

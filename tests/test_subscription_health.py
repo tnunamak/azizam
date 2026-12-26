@@ -276,11 +276,19 @@ def test_the_list_read_does_not_wait_for_the_network_and_refreshes_in_the_backgr
     upstream.routes[("GET", "/v1/models")] = json_route({"models": [{"slug": "gpt-later", "visibility": "list"}]})
 
     async def scenario():
+        release, refresh = asyncio.Event(), service.refresh_models
+
+        async def held(kind_id):  # the network answers only after the reads: a read that waited for it would hang
+            await release.wait()
+            return await refresh(kind_id)
+
+        service.refresh_models = held
         before = upstream.count("/v1/models")
-        first = await service.status()
+        first = await asyncio.wait_for(service.status(), 30)
         assert upstream.count("/v1/models") == before  # no call inside the read
         assert first[0]["models"] == ["gpt-test"]  # the stored list answers at once
         await service.status()  # a second read while one is in flight starts no second refresh
+        release.set()
         await asyncio.gather(*service._refreshing.values())
         assert upstream.count("/v1/models") == before + 1
         return (await service.status())[0]

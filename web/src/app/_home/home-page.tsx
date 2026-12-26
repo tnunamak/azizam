@@ -5,6 +5,7 @@ import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronRight, Pause, Play, Video } from "lucide-react";
 import { useViewer } from "@/components/shell/session";
+import { ADD_ENGINE } from "@/lib/status-copy";
 import { api, queryKeys } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { formatAppName } from "@/lib/format";
@@ -34,6 +35,8 @@ import {
   chooserRows,
   firstNameOf,
   gatewayNeeds,
+  needingEngine,
+  needsEngineLine,
   greetingParts,
   kindOf,
   listFacts,
@@ -325,6 +328,23 @@ function FirstVisitList({
   );
 }
 
+/** What this install could also make, and the way there: said once, on a first visit or while nothing works yet. */
+function NeedsEngine({ names, owner, ownerName }: { names: string[]; owner: boolean; ownerName: string | null }) {
+  if (!names.length) return null;
+  return (
+    <p className="text-meta text-muted-foreground text-center">
+      {needsEngineLine(names)}.{" "}
+      {owner ? (
+        <Link prefetch={false} href={ADD_ENGINE.href} className="text-foreground underline underline-offset-4">
+          {ADD_ENGINE.label}
+        </Link>
+      ) : (
+        `Ask ${ownerName ?? "the gateway owner"} to add one.`
+      )}
+    </p>
+  );
+}
+
 /** A member with no access plan can make nothing; an owner is told to choose one. */
 function NoPlanNotice({ owner, ownerName }: { owner: boolean; ownerName: string | null }) {
   const [state, setState] = useState<"idle" | "sending" | "sent" | "failed">("idle");
@@ -448,6 +468,7 @@ export default function HomePage() {
     !Object.values(registry.services).some((service) => service.source !== "builtin" && service.enabled);
   const ownerViews = model.views.filter((view) => !appPlumbingCapabilities.has(view.key));
   const needs = gatewayNeeds({ engineFault, providerFault, providerWorks, noEngine, capabilities: ownerViews });
+  const lacking = home?.authenticated && home.has_access_plan !== false ? needingEngine(ownerViews) : [];
   const chosenRow = selectedRow(rows, model.views, kind);
   // A first visit's cards are the chooser when there is a choice to make; one mode stays a single chip.
   const cardsChoose = firstVisit && rows.length > 1;
@@ -565,6 +586,7 @@ export default function HomePage() {
               {/* Who set this up: a quiet centred line over the row, not a section intro. */}
               {lead ? <p className="text-muted-foreground text-label text-center font-normal">{lead}</p> : null}
               {cardsChoose ? <FirstVisitList rows={rows} chosen={chosenRow ? kindOf(chosenRow) : null} onChoose={setKind} /> : null}
+              <NeedsEngine names={lacking} owner={isOwner} ownerName={ownerName} />
             </div>
           ) : (
             <Recent

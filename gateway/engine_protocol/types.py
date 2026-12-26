@@ -49,6 +49,8 @@ class Connection:
     # The guarded transport the capability was bound to; a reviewed adapter sends every request through it (bound_wire).
     remote_transport: Any = field(default=None, repr=False, compare=False)
     remote_enabled: bool = False
+    # Awaited before work is sent, never before a status read: the gateway starts an engine it owns here.
+    before_work: Callable[[], Awaitable[None]] | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         parts = urlsplit(self.address)

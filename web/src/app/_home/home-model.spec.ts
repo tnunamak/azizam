@@ -9,6 +9,7 @@ import {
   mediaPhrase,
   formatWait,
   gatewayNeeds,
+  needsEngineLine,
   greetingFor,
   greetingParts,
   kindOf,
@@ -298,6 +299,19 @@ describe("the chooser offers only what the person can use", () => {
     expect(offeredRows([row({ icon_key: "chat" })], [held]).map(kindOf)).toEqual(["chat"]);
     expect(gatewayNeeds({ ...NO_FAULTS, capabilities: [held, view("image", "Images", "off", "Off")] }).map((need) => need.fact))
       .toEqual(["Chat is off for now", "Images are off"]);
+  });
+
+  it("says which kinds need an engine and where to add one, apart from what the owner turned off", () => {
+    const lacks = (key: string, label: string) => ({ ...view(key, label, "off", "Off"), needsEngine: true });
+    const views = [view("chat", "Chat", "ready", "Ready"), lacks("image", "Images"), lacks("video", "Video"), view("sfx", "Sound effects", "off", "Off")];
+    expect(offeredRows([row({ icon_key: "chat" }), row({ icon_key: "image" })], views).map(kindOf)).toEqual(["chat"]);
+    expect(gatewayNeeds({ ...NO_FAULTS, capabilities: views }).map((need) => [need.fact, need.action.href])).toEqual([
+      ["Images and Video need a picture engine", "/engines/?add=picture"],
+      ["Sound effects are off", "/engines/"],
+    ]);
+    expect(gatewayNeeds({ ...NO_FAULTS, noEngine: true, capabilities: views }).map((need) => need.key)).toEqual(["engine-added"]);
+    expect(needsEngineLine(["Images"])).toBe("Images need a picture engine");
+    expect(needsEngineLine(["Video"])).toBe("Video needs a picture engine");
   });
 
   it("offers a row no view knows yet", () => {

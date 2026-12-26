@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from gateway import availability_reasons, receipt_store, service_registry
+from gateway.availability_reasons import NOT_CONNECTED
 from gateway.capabilities import Capability, resolve_capability_targets
 from gateway.discovery import WorkflowRecord
 from gateway.workflow_view import requirements_of
@@ -66,6 +67,11 @@ class AvailabilityProjection:
         return self.status == "unavailable" and (self.evidence.get("kind") == "maintenance" or "since" in self.evidence)
 
     @property
+    def not_connected(self) -> bool:
+        """No engine of this install can run it."""
+        return self.evidence.get("kind") == NOT_CONNECTED
+
+    @property
     def message(self) -> str | None:
         """The sentence the owner's mode gives everyone: why, and since when. The other reasons are not for callers."""
         return self.reason if self.status == "unavailable" and "since" in self.evidence else None
@@ -91,9 +97,66 @@ class AvailabilityProjection:
             "evidence": _public_evidence(self.evidence),
             **self.pause,
             **({"engine": self.engine} if self.engine else {}),
-            **({"reason_code": composed_reason_code(self.status, self.enabled, self.configured, self.held)}
+            **({"reason_code": NOT_CONNECTED} if self.not_connected else
+               {"reason_code": composed_reason_code(self.status, self.enabled, self.configured, self.held)}
                if self.engine or self.held else {}),
         }
+
+
+def workflow_engine(service_records: Mapping[str, Any] | None, binding: str, workflow_id: str) -> str | None:
+    """The id of the registered engine that runs ``workflow_id`` through ``binding``, or ``None`` when none is connected.
+
+    A manifest names a binding, a word of the engine protocol; an engine is chosen by what it offers and may have any
+    id. ``service_records["workflow_engines"]`` holds that choice, made by the selector requests use
+    (``proxy._workflow_engines``): ``{binding: {workflow id: engine id, or "" for none}}``. A binding it does not list
+    is a service id itself.
+    """
+    chosen = ((service_records or {}).get("workflow_engines") or {}).get(binding) or {}
+    return chosen.get(workflow_id, binding) or None
+
+
+def needs_engine(
+    record: WorkflowRecord, service_records: Mapping[str, Any], records: Mapping[str, WorkflowRecord] | None = None,
+) -> bool:
+    """Whether this install has no engine that could run the workflow: the one answer Home and every list read.
+
+    True when no binding of it has a connected engine, or when a workflow it is built on needs one.
+    """
+    return _needs_engine(record, service_records, records or {}, frozenset())
+
+
+def _needs_engine(record: WorkflowRecord, service_records: Mapping[str, Any], records: Mapping[str, WorkflowRecord],
+                  seen: frozenset[str]) -> bool:
+    bindings = record.supported_backends
+    if bindings and all(workflow_engine(service_records, binding, record.id) is None for binding in bindings):
+        return True
+    requirements = requirements_of(record.contract)
+    needed = (requirements.get("workflows") or ()) if isinstance(requirements, Mapping) else ()
+    seen = seen | {record.id}
+    return any(_needs_engine(records[name], service_records, records, seen)
+               for name in map(str, needed) if name in records and name not in seen)
+
+
+def project_capability(
+    capability: Capability,
+    *,
+    service_records: Mapping[str, Any],
+    evidence: Mapping[str, Mapping[str, Any]],
+    records: Mapping[str, WorkflowRecord],
+) -> AvailabilityProjection:
+    """The state of one capability: of the engine that runs it, or of the engines a gateway-composed workflow needs."""
+    record = records.get(capability.workflow or capability.resolved_workflow or "")
+    if record is not None and needs_engine(record, service_records, records):
+        return AvailabilityProjection(
+            capability.backend, True, False, False, "unavailable", "No engine that can run it is connected.", True,
+            {"source": "registry", "kind": NOT_CONNECTED},
+        )
+    requirements = requirements_of(record.contract) if record else None
+    if capability.backend == "gateway" and isinstance(requirements, Mapping):
+        return _project_required_dependencies(capability, requirements, records, service_records, evidence)
+    engine = workflow_engine(service_records, capability.backend, record.id) if record else None
+    return project_service(engine or capability.backend, service_records=service_records, evidence=evidence,
+                           fallback_capability=capability)
 
 
 def project_capabilities(
@@ -117,19 +180,7 @@ def project_capabilities(
                 health="unhealthy",
             ))
             continue
-        record = records.get(capability.workflow or capability.resolved_workflow or "")
-        requirements = requirements_of(record.contract) if record else None
-        if capability.backend == "gateway" and isinstance(requirements, Mapping):
-            projection = _project_required_dependencies(
-                capability, requirements, records, service_records, evidence,
-            )
-        else:
-            projection = project_service(
-                capability.backend,
-                service_records=service_records,
-                evidence=evidence,
-                fallback_capability=capability,
-            )
+        projection = project_capability(capability, service_records=service_records, evidence=evidence, records=records)
         lifecycle, health = _capability_states(projection)
         out.append(replace(
             capability,
@@ -157,7 +208,8 @@ def _project_required_dependencies(
                 "A workflow it builds on is not set up to run on one engine.", False,
                 {"source": "dependencies", "kind": "missing_workflow"},
             )
-        dependencies.append(record.supported_backends[0])
+        backend = record.supported_backends[0]
+        dependencies.append(workflow_engine(service_records, backend, record.id) or backend)
     dependencies = list(dict.fromkeys(dependencies))
     if not dependencies:
         return project_service(capability.backend, service_records=service_records,
@@ -223,17 +275,20 @@ def workflow_availability(
     ``reason_code: "required_file_missing"`` and ``missing``, the ``{"kind", "name"}`` of each file or node. An engine that
     is down keeps its own reason, and a binding with no fresh list is not judged (fail open).
     """
+    if needs_engine(record, service_records, records):
+        return {"available": False, "reason": "No engine that can run it is connected.", "reason_code": NOT_CONNECTED,
+                "last_healthy_at": None}
     services = _services_mapping(service_records)
-    groups = _dependency_groups(record, records or {}, set())
+    groups = _dependency_groups(record, records or {}, set(), service_records)
     direct = not isinstance(requirements_of(record.contract), Mapping) or not any(groups)
-    bindings = _binding_file_gaps(record, inventories)
+    bindings = _binding_file_gaps(record, inventories, service_records)
     if direct and bindings:
         bound = [service_id for service_id, _ in bindings if service_id in services]
         if bound:
             groups = [bound]
     if not any(groups):
         # Bindings commonly declare the files and nodes they need but no services; the engines they run on still decide.
-        own = [backend for backend in dict.fromkeys(record.supported_backends) if backend in services]
+        own = [engine for engine in _engines_of(record, service_records) if engine in services]
         groups = [own] if own else []
     if not any(groups):
         return {"available": True, "reason": "Not measured yet", "last_healthy_at": None}
@@ -290,13 +345,23 @@ def missing_files_state(missing: list[dict[str, str]]) -> dict[str, Any]:
     return {"state": "unavailable", "reason": "required_file_missing", "missing": missing}
 
 
-def _binding_file_gaps(record: WorkflowRecord, inventories: Mapping[str, Any] | None) -> list[tuple[str, list[dict[str, str]]]]:
+def _engines_of(record: WorkflowRecord, service_records: Mapping[str, Any]) -> list[str]:
+    """The connected engines that can run the workflow, one for each of its bindings."""
+    found = (workflow_engine(service_records, binding, record.id) for binding in record.supported_backends)
+    return [engine for engine in dict.fromkeys(found) if engine]
+
+
+def _binding_file_gaps(record: WorkflowRecord, inventories: Mapping[str, Any] | None,
+                       service_records: Mapping[str, Any]) -> list[tuple[str, list[dict[str, str]]]]:
     bindings = record.contract.get("bindings")
     if not isinstance(bindings, Mapping):
         return []
     out = []
     for key, spec in bindings.items():
-        service = str(spec.get("service") or key) if isinstance(spec, Mapping) else str(key)
+        named = spec.get("service") if isinstance(spec, Mapping) else None
+        service = str(named) if named else workflow_engine(service_records, str(key), record.id)
+        if service is None:
+            continue
         missing = required_files_missing(spec.get("requires") if isinstance(spec, Mapping) else None,
                                          (inventories or {}).get(service))
         out.append((service, missing))
@@ -320,17 +385,18 @@ def lacking_files(contract: Mapping[str, Any], inventories: Mapping[str, Any] | 
     return found
 
 
-def _dependency_groups(record: WorkflowRecord, records: Mapping[str, WorkflowRecord], seen: set[str]) -> list[list[str]]:
+def _dependency_groups(record: WorkflowRecord, records: Mapping[str, WorkflowRecord], seen: set[str],
+                       service_records: Mapping[str, Any]) -> list[list[str]]:
     """The engines a workflow needs, as groups of interchangeable engines: each required service is a group of one; a
     required workflow adds its own groups (recursively); a workflow with no requirements is one group of its backends."""
     requirements = requirements_of(record.contract)
     if not isinstance(requirements, Mapping):
-        return [list(dict.fromkeys(record.supported_backends))]
+        return [_engines_of(record, service_records)]
     groups = [[str(service)] for service in dict.fromkeys(requirements.get("services") or ())]
     for workflow_id in requirements.get("workflows") or ():
         needed = records.get(str(workflow_id))
         if needed is not None and needed.id not in seen:
-            groups += _dependency_groups(needed, records, seen | {record.id})
+            groups += _dependency_groups(needed, records, seen | {record.id}, service_records)
     return groups
 
 
@@ -980,7 +1046,10 @@ def _public_evidence(evidence: Mapping[str, Any]) -> dict[str, Any]:
 
 __all__ = [
     "AvailabilityProjection",
+    "NOT_CONNECTED",
+    "needs_engine",
     "project_capabilities",
+    "project_capability",
     "project_service",
     "evidence_from_receipts",
     "evidence_from_receipt_store",

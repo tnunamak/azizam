@@ -22,7 +22,7 @@ from typing import Any, Callable, Mapping
 from gateway import host_commands, service_registry
 from gateway.engine_contract_view import process_config
 from gateway.engine_protocol.errors import ProtocolError
-from gateway.lifecycle_drivers import ProcessState, driver_for_service
+from gateway.lifecycle_drivers import ProcessState, driver_for_service, start_limit_s
 from gateway.transition_gate import TransitionUnavailable, policy_for, require_supported
 
 ACTIONS = ("start", "stop", "restart")
@@ -185,10 +185,7 @@ class EngineLifecycle:
 
     @staticmethod
     def _start_budget(svc: Mapping[str, Any]) -> float:
-        declared = process_config(svc).get("ready_timeout_s")
-        if declared is None:
-            declared = ((svc.get("lifecycle") or {}).get("driver_config") or {}).get("health_timeout_s")
-        return _number(declared, _DEFAULT_START_S, _MIN_START_S, _MAX_START_S)
+        return _number(start_limit_s(svc), _DEFAULT_START_S, _MIN_START_S, _MAX_START_S)
 
     @staticmethod
     async def _state(driver: Any, svc: Mapping[str, Any]) -> str:

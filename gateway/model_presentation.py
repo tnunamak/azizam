@@ -483,10 +483,14 @@ def group_product_capabilities(rows: list[dict[str, Any]], *,
     the composer that asks for that file can run every one of them: a 3D model made from a picture and a step that edits
     a 3D model file are not offered as choices of each other. A recommendation that needs no file keeps every name of
     its kind, because its composer attaches files as the person goes (image edit, image-to-video).
+
+    A row whose engine is not connected is no choice beside one that has an engine; a kind with only such rows keeps them,
+    so the page can say what is missing.
     """
     grouped: dict[str, list[dict[str, Any]]] = {}
     for row in rows:
         grouped.setdefault(row["capability"], []).append(row)
+    grouped = {kind: [row for row in found if not needs_engine(row)] or found for kind, found in grouped.items()}
     rank = {"ready": 6, "idle": 5, "starting": 4, "busy": 3, "degraded": 2, "unknown": 1, "unavailable": 0}
     result = []
     for kind, candidates in grouped.items():
@@ -508,8 +512,15 @@ def group_product_capabilities(rows: list[dict[str, Any]], *,
     return sorted(result, key=lambda row: order.index(row["capability"]) if row["capability"] in order else len(order))
 
 
+def needs_engine(row: Mapping[str, Any]) -> bool:
+    """Whether no engine of this install can run a product row (``gateway.availability.NOT_CONNECTED``)."""
+    return row.get("reason_code") == "engine_not_connected"
+
+
 def product_status_summary(rows: list[Mapping[str, Any]]) -> dict[str, Any]:
-    """Return status facts for the client presentation layer to phrase."""
+    """Return status facts for the client presentation layer to phrase. A kind that was never connected is not a fault,
+    so it is not counted."""
+    rows = [row for row in rows if not needs_engine(row)]
     issues = [row for row in rows if not row.get("available")]
     if not rows:
         reason_code = "no_capabilities"

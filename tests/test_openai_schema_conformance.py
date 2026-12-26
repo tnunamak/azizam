@@ -31,7 +31,7 @@ from tests.support.access import authenticated  # noqa: E402
 import _fake_comfy_video as rr_fake  # noqa: E402
 import test_video_remix_replace as rr  # noqa: E402
 from test_video_remix_replace import RemixReplaceBase  # noqa: E402,F401
-from gateway import media_jobs, receipt_store, video_inputs, video_media_jobs  # noqa: E402
+from gateway import media_jobs, receipt_store, video_inputs  # noqa: E402
 from tests.voice_test_audio import speechlike  # noqa: E402
 
 
@@ -195,26 +195,6 @@ class OpenAISchemaConformanceTests(unittest.TestCase):
             )
 
         assert_openai_schema(self, "ImagesResponse", json.loads(response.body))
-
-    def test_video_job_response_serializer_conforms(self) -> None:
-        payload = video_media_jobs.video_generation_payload(
-            {
-                "job_id": "video_hermetic",
-                "workflow": "video-ltx-2.5-t2v",
-                "status": media_jobs.STATUS_RUNNING,
-                "progress": 42,
-                "created_at": 1_700_000_000,
-                "updated_at": 1_700_000_030,
-                "metadata": {
-                    "model": "ltx-2.5",
-                    "size": "1280x720",
-                    "seconds": "5",
-                    "prompt": "a short synthetic clip",
-                },
-                "assets": [],
-            }
-        )
-        assert_openai_schema(self, "VideoResource", payload)
 
     def test_audio_transcription_response_schema_accepts_gateway_shape(self) -> None:
         async def dispatch(_request, _auth_context, *, operation):

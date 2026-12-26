@@ -690,23 +690,10 @@ def test_a_run_gives_the_adapter_the_request_the_job_answers(db, tmp_path):
 # ------------------------------------------------------------------------------------------- M1: receipt fields
 
 
-def test_receipt_writes_name_the_inputs_the_workflow_and_the_adapters_receipt_facts():
-    """writers-03, writers-04, writers-07, images-14, images-31, images-E21."""
-    e = entry({**CONTRACT, "version": "0.1.0"})
-    req = request(options={"size": "512x512", "n": 1})
-    writes = workflow_run.receipt_writes(e, req, {"receipt": {"comfyui_models_freed_for_vram": True}, "rounds": 2})
-    assert writes["accepted_inputs"] == ["size", "n", "prompt"]
-    assert (writes["resolved_workflow"], writes["manifest_id"], writes["manifest_version"]) == ("demo.run", "demo.run", "0.1.0")
-    assert writes["metadata"] == {"comfyui_models_freed_for_vram": True}
-
-
 def test_a_shape_states_the_receipts_accepted_inputs_in_wire_order():
     """images-29, writers-03: the image golden lists wire fields that are neither inputs nor options (model,
     response_format); the shape states them, and they do not change run identity."""
-    e = entry({**CONTRACT, "version": "0.1.0"})
     stated = request(options={"n": 1}, accepted_inputs=("model", "prompt", "n", "response_format"))
-    writes = workflow_run.receipt_writes(e, stated, {})
-    assert writes["accepted_inputs"] == ["model", "prompt", "n", "response_format"]
     from gateway.workflow_kernel import run_identity
     assert run_identity("o", "m", stated) == run_identity("o", "m", request(options={"n": 1}))
 

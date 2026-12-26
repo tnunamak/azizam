@@ -18,6 +18,7 @@ import asyncio
 import io
 import json
 import os
+import socket
 import sys
 from pathlib import Path
 
@@ -206,7 +207,8 @@ def test_a_first_image_goes_through_the_added_record_to_the_engine(live, install
     proxy.reload_runtime_config()
     png = _png()
 
-    with GatewayRig("comfy-definition", tmp_path / "rig") as rig:
+    # The fake answers inside this process, so a plain listener stands for the engine's open port: Azizam sees it run.
+    with socket.create_server(("127.0.0.1", port)), GatewayRig("comfy-definition", tmp_path / "rig") as rig:
         fake = rig.engine("comfy", scenario("comfyui", "comfy-definition", comfy_exchanges(views=[(png, "image/png")])),
                           host=f"127.0.0.1:{port}")
         assert proxy._graph_service("images").service_id == created["service_id"]
@@ -468,3 +470,161 @@ def test_the_status_read_fails_on_a_500(live, install):
 def test_the_status_read_fails_on_a_200_without_its_key(live, install):
     result, _calls = run_status_test(live, install, status=200, body=b'{"devices": []}')
     assert result["ok"] is False and "system" in result["reply"]
+
+
+# -- 6. an engine that already runs is added by its address --------------------------------------------------------
+
+
+def add_running(service: engine_admin.EngineService, address: str, **extra) -> dict:
+    generation = service.store.get_service_registry_snapshot()[1]
+    body = {"definition": DEFINITION, "name": "Studio pictures", "values": {"address": address}, "capabilities": ["images"], **extra}
+    return asyncio.run(service.create(OWNER, body, expected_generation=generation))
+
+
+@pytest.fixture
+def names(monkeypatch):
+    """What each host name answers; ``host.docker.internal`` is the computer around the container."""
+    table = {"host.docker.internal": ["203.0.113.7"], "studio.example": ["203.0.113.9"], "outer.example": ["203.0.113.7"]}
+
+    async def resolve(host, port=None):
+        if host not in table:
+            raise OSError("not found")
+        return table[host]
+
+    monkeypatch.setattr(engine_check, "_default_resolve", resolve)
+    return table
+
+
+@pytest.mark.parametrize("address", [
+    "http://127.0.0.1:40123", "http://host.docker.internal:40123", "http://203.0.113.7:40123", "http://outer.example:40123"])
+def test_an_engine_that_already_runs_is_checked_and_serves_from_its_address(live, install, names, address):
+    fetch, seen = fetch_for(object_info(*FULL_LIST))
+    service = service_over(live, install, workflow_manifests=lambda: MANIFESTS, fetch=fetch)
+    service_id = add_running(service, address)["service_id"]
+    assert "GET /system_stats" in seen  # it runs, so it is asked before it is saved
+    stored = service.store.get_service_registry()["services"][service_id]
+    assert stored["enabled"] is True and stored["config"]["address"] == address
+    assert (stored.get("process") or {}).get("driver", "none") == "none"  # nothing of it is Azizam's to start or stop
+    proxy.reload_runtime_config()
+    assert (proxy._graph_service("images").service_id, proxy._graph_service("images").host) == (service_id, address)
+
+
+@pytest.mark.parametrize("address", ["http://203.0.113.9:40123", "http://studio.example:40123"])
+def test_an_engine_on_another_computer_is_refused_before_anything_is_sent(live, install, names, address):
+    fetch, seen = fetch_for(object_info(*FULL_LIST))
+    service = service_over(live, install, workflow_manifests=lambda: MANIFESTS, fetch=fetch)
+    for attempt in (lambda: add_running(service, address), lambda: add_running(service, address, disabled=True),
+                    lambda: asyncio.run(service.check(OWNER, {"definition": DEFINITION, "values": {"address": address}}))):
+        with pytest.raises(engine_admin.DraftError, match="another computer") as caught:
+            attempt()
+        assert caught.value.field == "address"
+    assert seen == [] and not saved_ids(service)
+
+
+def test_slots_and_an_address_that_differs_are_still_refused(live, install):
+    service = service_over(live, install)
+    with pytest.raises(engine_admin.DraftError, match="Leave the address out"):
+        add_running(service, "http://127.0.0.1:40123", slots={"folder": str(install.folder), "port": free_port()})
+
+
+# -- 7. an engine Azizam starts is started when work is sent, and never twice ---------------------------------------
+
+
+STUB_ENGINE = '''
+import http.server, json, os, sys
+class Handler(http.server.BaseHTTPRequestHandler):
+    def answer(self):
+        body = json.dumps({"system": {}, "prompt_id": "p1", "pid": os.getpid()}).encode()
+        self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+    def do_GET(self): self.answer()
+    def do_POST(self):
+        if self.path == "/stop": os._exit(0)
+        self.rfile.read(int(self.headers.get("Content-Length") or 0)); self.answer()
+    def log_message(self, *args): pass
+http.server.HTTPServer(("127.0.0.1", int(sys.argv[sys.argv.index("--port") + 1])), Handler).serve_forever()
+'''
+
+
+@pytest.fixture
+def owned(live, install, monkeypatch, tmp_path):
+    """An added engine whose main.py really runs, and the driver that would run it. ``allowed`` is the owner's permission."""
+    from types import SimpleNamespace
+
+    from gateway import lifecycle_drivers
+    from gateway.engine_process import ProcessDriver
+
+    (install.folder / "main.py").write_text(STUB_ENGINE)
+    case = SimpleNamespace(port=free_port(), allowed=True, main=install.folder / "main.py")
+    case.driver = ProcessDriver(state_dir=tmp_path / "processes", commands_allowed=lambda: case.allowed)
+    monkeypatch.setattr(lifecycle_drivers, "_process_driver", case.driver)
+    case.service_id = add_engine(service_over(live, install), install.folder, case.port)["service_id"]
+    proxy.reload_runtime_config()
+    case.started = lambda: sorted(path.stem for path in (tmp_path / "processes").glob("*.json"))
+    yield case
+    case.driver.shutdown()
+
+
+async def send(*calls):
+    """Each call on one session, as the picture, video and song routes make them."""
+    import httpx
+
+    async with httpx.AsyncClient() as client:
+        return [await getattr(proxy._graph(client, "images", probe=probe), name)(*args) for name, args, probe in calls]
+
+
+def test_the_first_work_starts_the_engine_and_the_next_uses_the_same_one(owned):
+    assert owned.started() == []
+    first, second = asyncio.run(send(("submit", ({},), False), ("submit", ({},), False)))
+    assert first.status == 200 and first.json()["pid"] == second.json()["pid"]
+    assert owned.started() == [owned.service_id]
+
+
+def test_the_start_button_and_the_first_work_wait_equally_long(owned, monkeypatch):
+    """The time comes from the definition through the saved record; a record that names none gets one shared time."""
+    from gateway import engine_lifecycle, lifecycle_drivers
+
+    wanted = load_engine_catalog().definition(DEFINITION)["process_template"]["ready"]["timeout_s"]
+    record = proxy.config["backends"][owned.service_id]
+    older = {**record, "process": {k: v for k, v in record["process"].items() if k != "ready_timeout_s"}}
+    asked = []
+
+    async def ensure_ready(_svc, timeout_s):
+        asked.append(timeout_s)
+        return True
+
+    monkeypatch.setattr(owned.driver, "ensure_ready", ensure_ready)
+    for saved, expected in ((record, wanted), (older, lifecycle_drivers.OWNED_PROCESS_READY_S)):
+        monkeypatch.setitem(proxy.config["backends"], owned.service_id, saved)
+        assert asyncio.run(proxy.ensure_target(owned.service_id, None))
+        assert asked.pop() == engine_lifecycle.EngineLifecycle._start_budget(saved) == expected
+
+
+def test_a_program_that_already_answers_there_is_used_and_no_second_copy_starts(owned):
+    import subprocess
+    import time
+
+    import httpx
+
+    theirs = subprocess.Popen([sys.executable, str(owned.main), "--port", str(owned.port)])
+    try:
+        for _ in range(100):
+            if owned.driver._port_in_use("127.0.0.1", owned.port):
+                break
+            time.sleep(0.05)
+        reply, = asyncio.run(send(("submit", ({},), False)))
+        assert reply.json()["pid"] == theirs.pid and owned.started() == []
+    finally:
+        with pytest.raises(httpx.HTTPError):  # it leaves without an answer; tests may not signal a process
+            httpx.post(f"http://127.0.0.1:{owned.port}/stop")
+        theirs.wait(timeout=5)
+
+
+def test_a_status_read_starts_nothing_and_neither_does_work_without_the_owners_permission(owned):
+    from gateway.engine_protocol.errors import TransportFailure
+
+    with pytest.raises(TransportFailure):
+        asyncio.run(send(("stats", (), True)))
+    owned.allowed = False
+    with pytest.raises(TransportFailure) as caught:
+        asyncio.run(send(("submit", ({},), False)))
+    assert caught.value.kind == "unreachable" and owned.started() == []

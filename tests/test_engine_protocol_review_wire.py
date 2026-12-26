@@ -46,7 +46,10 @@ def test_rv_wire(monkeypatch, tmp_path):
             n = len(wire)
             r = client.post(path, json=body)
             out.append({'path': path, 'status': r.status_code, 'resp': r.content.decode(), 'ct': r.headers.get('content-type'), 'wire': wire[n:]})
-        r = client.get('/v1/models'); out.append({'models': r.status_code, 'ids': sorted(m['id'] for m in r.json().get('data', []))})
+        r = client.get('/v1/models')
+        # No engine is connected here, so the list is empty and the same names stand beside it.
+        assert r.json()['data'] == []
+        out.append({'models': r.status_code, 'ids': r.json()['azizam_needs_engine']['models']})
     rows=receipt_store.recent()
     print('RVRECEIPT='+json.dumps([{k:v for k,v in r.items() if k not in ('request_id','queued_at_ms','started_at_ms','first_output_at_ms','finished_at_ms','accepted_at_ms','updated_at_ms','_stored_at','latency_ms')} for r in rows[:6]],sort_keys=True,default=str))
     print('RVWIRE=' + json.dumps(out, sort_keys=True))

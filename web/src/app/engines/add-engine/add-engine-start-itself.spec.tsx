@@ -4,12 +4,14 @@ import userEvent from "@testing-library/user-event";
 import { ApiError } from "@/lib/api";
 import {
   engineFoldersApi,
+  hostCommandsApi,
+  type CheckResult,
   enginesApi,
   type EngineDefinition,
   type EngineDefinitions,
   type ProcessPreview,
 } from "@/lib/engines-api";
-import { definition, definitions, renderWithClient } from "../__fixtures__/test-utils";
+import { check as checkFixture, definition, definitions, renderWithClient } from "../__fixtures__/test-utils";
 import { AddEngineDialog } from "./add-engine-dialog";
 
 const viewer = vi.hoisted(() => ({
@@ -186,6 +188,57 @@ describe("an engine Azizam starts", () => {
     await user.click(within(dialog).getByRole("button", { name: "Add engine" }));
     expect(await within(dialog).findByText("Step 2 of 3 · Start")).toBeVisible();
     expect(within(dialog).getByLabelText(/^Folder/)).toHaveAccessibleDescription(/not inside a folder Azizam may run engines from/);
+  });
+
+  it("adds one that already runs by its address, with a check and no folder", async () => {
+    const check = vi.spyOn(enginesApi, "check").mockRejectedValue(
+      new ApiError("invalid_engine_draft", "Run it on the computer that runs Azizam.", 400, { error: { field: "address" } }),
+    );
+    const user = userEvent.setup();
+    mount();
+    const dialog = await openSlots(user);
+    await user.selectOptions(within(dialog).getByLabelText(/^Who starts it/), "runs");
+    expect(within(dialog).getByText("Step 2 of 5 · Address")).toBeVisible();
+    expect(within(dialog).queryByLabelText(/^Folder/)).toBeNull();
+    await user.type(within(dialog).getByLabelText(/^Address/), "http://host.docker.internal:8188");
+    await user.click(within(dialog).getByRole("button", { name: "Continue" }));
+    await waitFor(() => expect(check).toHaveBeenCalledTimes(1));
+    expect(check.mock.calls[0][0]).toEqual({
+      definition: "workflow-image-engine", values: { address: "http://host.docker.internal:8188" },
+    });
+    // A refused address is explained at its own field, and the owner can still go back to the folder.
+    expect(await within(dialog).findByLabelText(/^Address/)).toHaveAccessibleDescription(/computer that runs Azizam/);
+    await user.selectOptions(within(dialog).getByLabelText(/^Who starts it/), "starts");
+    expect(within(dialog).getByLabelText(/^Folder/)).toBeVisible();
+  });
+
+  it("says before saving that the owner has not let Azizam start programs", async () => {
+    vi.spyOn(hostCommandsApi, "get").mockResolvedValue({ enabled: false, revision: "1" });
+    const user = userEvent.setup();
+    mount();
+    const dialog = await openSlots(user);
+    expect(await within(dialog).findByText(/could not start this engine/)).toBeVisible();
+    expect(within(dialog).getByRole("link", { name: /under Computer commands/ })).toHaveAttribute("href", expect.stringContaining("/settings"));
+  });
+
+  it("counts the workflows a running engine can run and names what the others lack", async () => {
+    vi.spyOn(enginesApi, "check").mockResolvedValue({
+      ...checkFixture("oai_ok"),
+      capabilities: [{ id: "images", label: "Pictures", level: "likely", evidence: "It runs workflows.", ticked: true }],
+      models: [],
+      workflows: {
+        offered: [],
+        unavailable: [{ id: "draw", name: "Draw", missing: [{ kind: "model", name: "draw.safetensors" }] }],
+      },
+    } as CheckResult);
+    const user = userEvent.setup();
+    mount();
+    const dialog = await openSlots(user);
+    await user.selectOptions(within(dialog).getByLabelText(/^Who starts it/), "runs");
+    await user.type(within(dialog).getByLabelText(/^Address/), "http://127.0.0.1:8188");
+    await user.click(within(dialog).getByRole("button", { name: "Continue" }));
+    expect(await within(dialog).findByText(/It can run 0 of the 1 workflows/)).toBeVisible();
+    expect(within(dialog).getByText(/draw\.safetensors/)).toBeInTheDocument();
   });
 
   it("does not offer the kind to anyone but the owner", async () => {

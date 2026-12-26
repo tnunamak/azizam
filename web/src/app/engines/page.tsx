@@ -98,7 +98,9 @@ function EnginesContents() {
   const [showNotInUse, setShowNotInUse] = useState(false);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [showInfrastructure, setShowInfrastructure] = useState<boolean>();
-  const [addOpen, setAddOpen] = useState(false);
+  /** `?add=<word>` opens the Add engine dialog with its search on that word: the link a missing engine gives. */
+  const addSearch = searchParams.get("add");
+  const [addOpen, setAddOpen] = useState(addSearch !== null);
   const [removeTarget, setRemoveTarget] = useState<Service | null>(null);
   const removeInvoker = useRef<HTMLElement | null>(null);
   const addEngineButton = useRef<HTMLButtonElement | null>(null);
@@ -621,7 +623,11 @@ function EnginesContents() {
       </div>
       <AddEngineDialog
         open={addOpen}
-        onOpenChange={setAddOpen}
+        onOpenChange={(open) => {
+          setAddOpen(open);
+          if (!open && addSearch !== null) router.replace("/engines/");
+        }}
+        initialSearch={addSearch ?? ""}
         onAdded={({ serviceId, message, registry }) => {
           updateRegistry(registry);
           setAddOpen(false);

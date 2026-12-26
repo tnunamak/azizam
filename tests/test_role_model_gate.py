@@ -6,10 +6,6 @@ Covers:
 - _normalize_models_catalog: a NEW enabled backend's entry now parses (was dropped).
 - _normalize_models_catalog: an UNKNOWN/disabled backend is still skipped.
 - _normalize_models_catalog: a swap-backend entry without a path is still skipped.
-- _build_role_catalog_entries: kobold roles identical to before.
-- _build_role_catalog_entries: a new backend's role now lists.
-- _build_role_catalog_entries: unknown backend role still skipped.
-- _build_role_catalog_entries: remote role with no model field skipped (malformed).
 - role-is-alarm-only pin: in the admin health projection a standby failure is
   still observed "down" but warns instead of alarming; the role field does NOT
   affect routing/resolution functions.
@@ -27,7 +23,6 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 import proxy  # noqa: E402
-from tests.support.config_snapshot import derived_patch
 from gateway.admin_api import derive_admin_health_projection  # noqa: E402
 from tests.support.config_snapshot import section_published
 
@@ -63,17 +58,6 @@ def _normalize(raw_models: dict, backends: dict | None = None) -> dict:
     """Call _normalize_models_catalog under a patched config["backends"]."""
     with patch.dict(proxy.config, {"backends": backends or {}}):
         return proxy._normalize_models_catalog(raw_models)
-
-
-def _role_entries(roles: dict, backends: dict | None = None) -> list[dict]:
-    """Call _build_role_catalog_entries under a published roles section + config["backends"]."""
-    with (
-        patch.dict(proxy.config, {"backends": backends or {}}),
-        section_published("roles", roles),
-        patch.object(proxy, "_models_catalog", lambda: {}),
-        derived_patch("EMBEDDINGS_ENABLED", False),
-    ):
-        return proxy._build_role_catalog_entries()
 
 
 # ---------------------------------------------------------------------------
@@ -160,122 +144,7 @@ class TestNormalizeModelsCatalog(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
-# 2. _build_role_catalog_entries (ROLES gate)
-# ---------------------------------------------------------------------------
-
-class TestBuildRoleCatalogEntries(unittest.TestCase):
-    """Gate-2: ROLES dict → /v1/models listing."""
-
-    # --- Golden for kobold (byte-identical) ----------------------------
-
-    def test_kobold_role_with_model_path_listed(self) -> None:
-        """kobold role with model path produces azizam_model_path (unchanged)."""
-        roles = {
-            "default": {
-                "backend": "kobold",
-                "model": "/models/q4.gguf",
-                "description": "Default model",
-            }
-        }
-        entries = _role_entries(roles, backends=_swap_backends("kobold"))
-        ids = {e["id"] for e in entries}
-        self.assertIn("default", ids)
-        entry = next(e for e in entries if e["id"] == "default")
-        self.assertEqual(entry["azizam_backend"], "kobold")
-        self.assertEqual(entry["azizam_model_path"], "/models/q4.gguf")
-        self.assertTrue(entry["azizam_role"])
-
-    def test_kobold_role_without_model_listed(self) -> None:
-        """A local-swap role without a pinned model is still listed (unpinned backend role)."""
-        roles = {"assistant": {"backend": "kobold"}}
-        entries = _role_entries(roles, backends=_swap_backends("kobold"))
-        ids = {e["id"] for e in entries}
-        self.assertIn("assistant", ids)
-        entry = next(e for e in entries if e["id"] == "assistant")
-        self.assertNotIn("azizam_model_path", entry)
-        self.assertEqual(entry["azizam_backend"], "kobold")
-
-    # --- New backend now participates ----------------------------------------
-
-    def test_new_backend_role_with_model_listed(self) -> None:
-        """A new enabled registry backend role now appears — was silently dropped before."""
-        roles = {
-            "coder": {
-                "backend": "my-vllm",
-                "model": "meta-llama/Llama-3-8B-Instruct",
-                "description": "Code assistant",
-            }
-        }
-        entries = _role_entries(roles, backends=_backends_with("my-vllm"))
-        ids = {e["id"] for e in entries}
-        self.assertIn("coder", ids)
-        entry = next(e for e in entries if e["id"] == "coder")
-        self.assertEqual(entry["azizam_backend"], "my-vllm")
-        self.assertEqual(entry["azizam_model"], "meta-llama/Llama-3-8B-Instruct")
-        self.assertNotIn("azizam_model_path", entry)
-        self.assertTrue(entry["azizam_role"])
-
-    # --- Unknown backend still skipped ----------------------------------------
-
-    def test_unknown_backend_role_skipped(self) -> None:
-        """Role pointing at a backend not in the registry is silently skipped."""
-        roles = {
-            "ghost": {
-                "backend": "ghost-backend",
-                "model": "ghost-model",
-            }
-        }
-        entries = _role_entries(roles, backends={})
-        ids = {e["id"] for e in entries}
-        self.assertNotIn("ghost", ids)
-
-    def test_none_backend_role_skipped(self) -> None:
-        roles = {"nobackend": {"model": "/models/q4.gguf"}}
-        entries = _role_entries(roles, backends=_swap_backends("kobold"))
-        ids = {e["id"] for e in entries}
-        self.assertNotIn("nobackend", ids)
-
-    # --- Remote role without model field skipped (malformed) ------------------
-
-    def test_remote_role_without_model_skipped(self) -> None:
-        """Remote backend role with no model name is skipped — nothing to route to."""
-        roles = {"no-model-remote": {"backend": "my-vllm"}}
-        entries = _role_entries(roles, backends=_backends_with("my-vllm"))
-        ids = {e["id"] for e in entries}
-        self.assertNotIn("no-model-remote", ids)
-
-    def test_remote_role_with_empty_model_skipped(self) -> None:
-        roles = {"empty-model": {"backend": "my-vllm", "model": "  "}}
-        entries = _role_entries(roles, backends=_backends_with("my-vllm"))
-        self.assertNotIn("empty-model", {e["id"] for e in entries})
-
-    def test_non_dict_role_def_skipped(self) -> None:
-        roles = {"bad": "not-a-dict", "good": {"backend": "kobold"}}
-        entries = _role_entries(roles, backends=_swap_backends("kobold"))
-        ids = {e["id"] for e in entries}
-        self.assertNotIn("bad", ids)
-        self.assertIn("good", ids)
-
-    def test_swap_lifecycle_data_makes_any_service_id_a_local_swap_role(self) -> None:
-        """A new service id with a swap driver gets the kobold role shape (data, not the name)."""
-        roles = {"mine": {"backend": "brand-new-llm", "model": "/models/a.gguf"}}
-        entry = _role_entries(roles, backends=_swap_backends("brand-new-llm"))[0]
-        self.assertEqual(entry["azizam_model_path"], "/models/a.gguf")
-        self.assertNotIn("azizam_model", entry)
-
-    def test_non_swap_lifecycle_keeps_the_remote_role_shape_even_when_named_kobold(self) -> None:
-        roles = {"mine": {"backend": "kobold", "model": "remote-name"}}
-        entry = _role_entries(roles, backends=_backends_with("kobold"))[0]
-        self.assertEqual(entry["azizam_model"], "remote-name")
-        self.assertNotIn("azizam_model_path", entry)
-
-    def test_empty_roles_produces_no_role_entries(self) -> None:
-        entries = _role_entries({}, backends=_swap_backends("kobold"))
-        self.assertEqual(entries, [])
-
-
-# ---------------------------------------------------------------------------
-# 3. role-is-alarm-only pin
+# 2. role-is-alarm-only pin
 # ---------------------------------------------------------------------------
 
 class TestRoleIsAlarmOnly(unittest.TestCase):

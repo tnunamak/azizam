@@ -1490,7 +1490,11 @@ async def _run_check(
         noun = cap["noun"]
         route_level, answer = route_levels.get(cap_id, ("none_transport", None))
         level, evidence, why = "none", "", ""
-        if route_level == "against" and answer is not None:
+        if "workflows" in result:
+            # Its node list was read, so it is this kind of engine: what a workflow still lacks is said per workflow.
+            offered, lacking = (len(result["workflows"][key]) for key in ("offered", "unavailable"))
+            level, evidence = "likely", _fill(evidence_text["likely_workflows"], {"count": offered, "total": offered + lacking})
+        elif route_level == "against" and answer is not None:
             level, evidence, why = "against", _fill(evidence_text["against"], {"noun": noun, "excerpt": _error_message(answer)}), evidence_text["against_why"]
         elif route_level == "needs_key" and answer is not None:
             level, evidence, why = "needs_key", _fill(evidence_text["needs_key"], {"status_text": answer.status_text}), evidence_text.get("needs_key_why", "")
