@@ -19,15 +19,17 @@ workflows:
     output: audio
   # The four picture definitions moved when the bindings took their graph_roles (the cut-out step and the picture order).
   # Without that field each binding gives the digest reviewed before; the graphs and the output selectors are unchanged.
+  # Reviewed 2026-12-26: three of them no longer require the cut-out add-on for a plain picture. With that requirement put
+  # back each gives the digest reviewed before.
   image.generate.ideogram-4.6:
     definition: sha256:97e0d6ebd05683d48f022ad85d36f0fcb636d88367899b834704e75410ffdb9a
     output: image
   image.generate.krea2-turbo:
-    definition: sha256:df54cb92f66fe286fc362298039d6d9e549eb6e45443705ed86744d7bb105df7
+    definition: sha256:d7b852888f041e7463cdb3cc04f73c5cdf27a55a9db954462710031ae9185ad8
     output: image
   image.edit.qwen-image-2.1-edit:
-    definition: sha256:d99fc557427fc96b7edb9319d8ba165f50fd0253942df572da8c07f700ed7f0a
+    definition: sha256:26c0e378e6c3ad865e64ba6844b8840ceca9ecfe3669954883a7528c73f5817b
     output: image
   image.edit.seedvr2-upscale:
-    definition: sha256:d19e58dedf990c75e630bb7403ba462747550d1fd6257da55252d80deda8d3da
+    definition: sha256:16c1b6f8015ae982566a3024d99b954770af162f1ba1dbb84386d704b9dd701f
     output: image

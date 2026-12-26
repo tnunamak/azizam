@@ -16586,6 +16586,7 @@ async def _gateway_capabilities_provider(request: Request) -> list[Capability]:
             service_records=service_records,
             evidence=await _capabilities_availability_evidence(capabilities, service_records),
             workflow_records=GATEWAY_WORKFLOW_REGISTRY.records(),
+            inventories=engine_inventory.fresh_all(),
         )
     except Exception:  # noqa: BLE001
         return capabilities
@@ -20212,7 +20213,8 @@ async def _user_models_catalog_payload(request: Request) -> dict[str, Any]:
         projected_sets = [
             project_capabilities(group, service_records=service_records,
                                  evidence=availability_evidence,
-                                 workflow_records=GATEWAY_WORKFLOW_REGISTRY.records())
+                                 workflow_records=GATEWAY_WORKFLOW_REGISTRY.records(),
+                                 inventories=engine_inventory.fresh_all())
             for group in capability_sets
         ]
         return _models_catalog_from(
@@ -20404,6 +20406,7 @@ async def _user_workflows_catalog_payload(request: Request) -> dict[str, Any]:
             capabilities, service_records=service_records,
             evidence=evidence,
             workflow_records=published_records,
+            inventories=engine_inventory.fresh_all(),
         )
         return build_workflows_catalog(
             records=published_records,

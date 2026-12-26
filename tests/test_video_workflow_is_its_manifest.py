@@ -22,6 +22,7 @@ from tests.registry_test_helpers import deployment_config, seed_registry_from_ba
 from tests.support import video_main_oracle as main_video
 from tests.support.access import access_context, authenticated, everything, identity, plan_for
 from tests.support.config_snapshot import publish_section
+from tests.support.saved_workflows import save_once
 from tests.test_frontend_mount_reload import live  # noqa: F401 - the fixture ``client`` asks for
 from tests.test_frontend_shapes import json_request
 from tests.test_s7_parity_video_create import await_status, submit_job, submitted, terminal_job, world  # noqa: F401
@@ -161,6 +162,22 @@ def family(saved_family, request):
     return made
 
 
+@pytest.fixture(scope="module")
+def published_family_document():
+    """The saved workflow rows of the family, for one worker."""
+    return {}
+
+
+@pytest.fixture
+def ordinary_family(live, client, request, published_family_document):  # noqa: F811
+    """``family`` without saving it again for each case. The permission, disabled-variant and legacy-chain cases keep ``family``."""
+    ids = [f"video.generate.paper-kite-{role}" for role in ("text", "picture", "long")]
+    save_once(live, published_family_document, ids, lambda: request.getfixturevalue("saved_family"))
+    made = request.getfixturevalue("world")
+    made.rig.set(proxy, "_WORKFLOW_JOB_SPOOL", None)
+    return made
+
+
 @pytest.mark.parametrize("route", ROUTES)
 @pytest.mark.parametrize("asked,size,frames,segments", [
     ({}, [640, 384], 121, 0),
@@ -168,8 +185,8 @@ def family(saved_family, request):
     ({"seconds": 12}, [640, 384], None, 3),
     ({"size": "4000x4000"}, [448, 448], 121, 0),
 ], ids=["text", "picture", "long", "size"])
-def test_a_new_workflow_family_runs_from_its_manifests_alone(family, route, asked, size, frames, segments):
-    world = family  # noqa: F811
+def test_a_new_workflow_family_runs_from_its_manifests_alone(ordinary_family, route, asked, size, frames, segments):
+    world = ordinary_family  # noqa: F811
     body = {"model": "paper-kite-text", "prompt": "a paper kite", "seed": 7, "seconds": 5, **asked}
 
     async def drive():
@@ -195,7 +212,7 @@ def test_a_new_workflow_family_runs_from_its_manifests_alone(family, route, aske
     asyncio.run(drive())
 
 
-def test_a_new_family_publishes_its_limits_and_its_long_variant(family, client):  # noqa: F811
+def test_a_new_family_publishes_its_limits_and_its_long_variant(ordinary_family, client):  # noqa: F811
     from gateway.workflow_openapi import ROOT_EXTENSION
 
     catalog = {row["id"]: row for row in client.get("/openapi.json").json()[ROOT_EXTENSION]}
@@ -232,7 +249,9 @@ async def _graph(world, route, **asked) -> dict:  # noqa: F811
     ({"max_seconds": 900}, {"seconds": 12}, [640, 384], None),          # more than the length input takes
     ({"max_size": "9000x9000"}, {"size": "9000x9000"}, [704, 704], 121),
 ], ids=["shorter", "shorter-long", "shorter-default", "default-seconds", "smaller", "default-size", "longer", "beyond", "beyond-size"])
-def test_the_limit_an_owner_sets_wins_on_both_routes(family, route, row, asked, size, frames):
+def test_the_limit_an_owner_sets_wins_on_both_routes(ordinary_family, route, row, asked, size, frames):
+    family = ordinary_family
+
     async def drive():
         _limit(family, **{"paper-kite-text": row})
         graph = await _graph(family, route, **asked)
@@ -245,10 +264,10 @@ def test_the_limit_an_owner_sets_wins_on_both_routes(family, route, row, asked, 
 
 
 @pytest.mark.parametrize("name", ["paper-kite-text", "video-paper-kite-text", "video.generate.paper-kite-text"])
-def test_the_limits_an_owner_sets_are_the_published_ones(family, client, name):  # noqa: F811
+def test_the_limits_an_owner_sets_are_the_published_ones(ordinary_family, client, name):  # noqa: F811
     from gateway.workflow_openapi import ROOT_EXTENSION
 
-    _limit(family, **{name: {"max_seconds": 900, "max_size": "512x320", "node_roles": {"prompt_node": "9"}}})
+    _limit(ordinary_family, **{name: {"max_seconds": 900, "max_size": "512x320", "node_roles": {"prompt_node": "9"}}})
     limits, = (row["limits"] for row in client.get("/openapi.json").json()[ROOT_EXTENSION] if row["id"] == "video.generate.paper-kite-text")
     assert (limits["max_size"], limits["chain_workflow"]) == ("512x320", "paper-kite-long")
     assert limits["max_seconds"] == 10.04                               # 241 frames, the most the length input takes, at 24 a second

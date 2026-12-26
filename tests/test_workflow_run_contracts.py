@@ -126,6 +126,15 @@ def template_of(manifest: dict) -> dict:
     return json.loads((discovery_root() / manifest["bindings"]["comfyui"]["workflow"]).read_text(encoding="utf-8"))
 
 
+def plain_graph(manifest: dict, inputs: dict) -> dict:
+    """The graph the binding compiles, without the optional cut-out step: a plain picture does not send it."""
+    graph = compile_workflow(manifest, "comfyui", template_of(manifest), inputs)
+    optional = manifest["bindings"]["comfyui"].get("graph_roles", {}).get("background")
+    if optional:
+        del graph[optional["processor"]]
+    return graph
+
+
 def generated_of(world, job_id: str) -> dict:
     envelope = DefinitionStore(world.media).envelope(job_id)
     return {name: entry["value"] for name, entry in envelope.generated.items() if "value" in entry}
@@ -151,7 +160,7 @@ def test_a_bundled_workflow_runs_through_the_core_and_the_engine_gets_the_adapte
     # The engine got one prompt: the graph the binding compiles for these inputs and the generated values the core drew.
     assert len(engine.prompts) == 1
     drawn = generated_of(world, view["job_id"])
-    expected = compile_workflow(manifest, "comfyui", template_of(manifest), {**inputs, **drawn})
+    expected = plain_graph(manifest, {**inputs, **drawn})
     assert engine.prompts[0]["prompt"] == expected
     assert set(engine.prompts[0]) <= {"prompt", "client_id", "extra_data"}
     # The node-graph round may read the engine's capacity first (the old image route's probe), so the prompt is the first submit.
@@ -191,7 +200,7 @@ def test_a_workflow_with_an_inline_template_runs_that_template(world):  # W2: th
                     headers={"Prefer": "wait=20"})
     assert response.status_code == 200 and response.json()["status"] == "succeeded", response.text
     drawn = generated_of(world, response.json()["job_id"])
-    expected = compile_workflow(source, "comfyui", template_of(source), {"prompt": "a red fox", **drawn})
+    expected = plain_graph(source, {"prompt": "a red fox", **drawn})
     assert engine.prompts[0]["prompt"] == expected
 
 
@@ -504,7 +513,7 @@ def test_owner_control_changes_between_submit_and_dispatch_for_each_capability(
         # Design 5.2 check 4 and its table explicitly do not re-check published at dispatch.
         assert job["status"] == "succeeded", job
         assert len(engine.prompts) == 1
-        expected_graph = compile_workflow(manifest, "comfyui", template_of(manifest), {**inputs, **generated_of(world, job_id)})
+        expected_graph = plain_graph(manifest, {**inputs, **generated_of(world, job_id)})
         assert engine.prompts[0]["prompt"] == expected_graph
         assert engine.calls.count("POST /prompt") == 1
         retained = definitions.envelope(job_id)

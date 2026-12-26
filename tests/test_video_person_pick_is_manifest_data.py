@@ -16,6 +16,7 @@ from gateway import video_grid, video_subject
 from gateway.manifests import ContractErrors, enforce_contract
 from tests.support import video_main_oracle as main_video
 from tests.support.access import access_context, everything
+from tests.support.saved_workflows import save_once
 from tests.test_frontend_mount_reload import live  # noqa: F401 - the fixture ``client`` asks for
 from tests.test_frontend_shapes import json_request
 from tests.test_s7_parity_video_create import await_status, submitted, terminal_job, world  # noqa: F401
@@ -63,6 +64,22 @@ def old_row(folder) -> dict:
     }
 
 
+@pytest.fixture(scope="session")
+def published_person_workflows():
+    """The saved workflow rows of each family, for one worker."""
+    return {}
+
+
+def _prepare_person_workflows(live, client, cache, documents):
+    save_once(live, cache, [document["id"] for document in documents], lambda: save(live, client, *documents))
+
+
+@pytest.fixture
+def ordinary_saved(live, client, request, published_person_workflows):  # noqa: F811
+    _prepare_person_workflows(live, client, published_person_workflows, [contract()])
+    return request.getfixturevalue("world")
+
+
 @pytest.fixture
 def saved(live, client, request):  # noqa: F811
     save(live, client, contract())
@@ -76,7 +93,8 @@ def saved(live, client, request):  # noqa: F811
     {"subject_index": "1", "source_subject": "a person in blue"},
     {"reference_fit": False},
 ], ids=["largest", "point", "second", "no-fit"])
-def test_a_saved_workflow_picks_the_person_its_manifest_says_how_to_pick(saved, tmp_path, clip, route, pick):
+def test_a_saved_workflow_picks_the_person_its_manifest_says_how_to_pick(ordinary_saved, tmp_path, clip, route, pick):
+    saved = ordinary_saved
     saved.rig.set(proxy, "_WORKFLOW_JOB_SPOOL", None)
     body = {"model": NAME, "prompt": "a paper moon", "seed": 7,
             **extension(reference_image=PICTURE, source_video=clip, **pick)}
@@ -167,9 +185,9 @@ def with_long(document) -> list[dict]:
 
 
 @pytest.fixture
-def named_with_long(live, client, request):  # noqa: F811
+def named_with_long(live, client, request, published_person_workflows):  # noqa: F811
     """A workflow that can pick a person, and whose long clips run on one that cannot."""
-    save(live, client, *with_long(contract()))
+    _prepare_person_workflows(live, client, published_person_workflows, with_long(contract()))
     made = request.getfixturevalue("world")
     made.rig.set(proxy, "_WORKFLOW_JOB_SPOOL", None)
     return made
