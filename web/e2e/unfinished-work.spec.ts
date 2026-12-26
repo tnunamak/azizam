@@ -5,6 +5,7 @@ import { seedWork } from "./fixtures/work-seed";
 
 // What a person asked for and did not get stays on Home and in the Library until they dismiss it, and work in
 // progress can be opened: its time and Cancel, which asks first.
+const reason = "The engine couldn't finish this request. Try a smaller request.";
 const seconds = () => Math.floor(Date.now() / 1000);
 // The time so far needs `making_started_at`, which the gateway does not send yet: job-card.spec.tsx has it.
 const making = () => ({
@@ -37,13 +38,13 @@ for (const [width, scheme] of [[390, "light"], [390, "dark"], [1440, "light"], [
     await show(page, width, scheme);
     const failed = { person, app, intent: "video.generate", status: "failed" };
     seedWork(baseURL!, { add: [
-      { ...failed, ago: 3600, error: "There was not enough room to make this video. Try again in a minute." },
-      { ...failed, ago: 7200, error: "This took too long, so it was stopped." },
+      { ...failed, ago: 3600, error: "CUDA out of memory" }, // told as `reason`
+      { ...failed, ago: 7200, error: "Stopped at step 4" }, // no words for people, so no reason
     ] });
     await page.goto("/");
     const cards = page.getByRole("region", { name: "Not finished" });
     await expect(cards.getByText("Your video didn’t finish:")).toHaveCount(2);
-    await expect(cards.getByText("There was not enough room to make this video. Try again in a minute.")).toBeVisible();
+    await expect(cards.getByText(reason)).toBeVisible();
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(overflow, "no sideways scroll").toBeLessThanOrEqual(0);
     await page.screenshot({ path: test.info().outputPath(`home-unfinished-${width}-${scheme}.png`) });
@@ -53,8 +54,8 @@ for (const [width, scheme] of [[390, "light"], [390, "dark"], [1440, "light"], [
     await expect(cards.getByRole("button", { name: /^Dismiss: / })).toBeFocused();
 
     await page.goto("/library/");
-    await expect(cards.getByText("This took too long, so it was stopped.")).toBeVisible();
-    await expect(cards.getByText("There was not enough room to make this video. Try again in a minute.")).toHaveCount(0);
+    await expect(cards.getByText("Your video didn’t finish:")).toHaveCount(1);
+    await expect(cards.getByText(reason)).toHaveCount(0);
     await page.screenshot({ path: test.info().outputPath(`library-unfinished-${width}-${scheme}.png`) });
     await cards.getByRole("button", { name: /^Dismiss: / }).click();
     await expect(cards).toHaveCount(0);
