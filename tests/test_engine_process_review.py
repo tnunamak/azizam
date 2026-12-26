@@ -101,6 +101,30 @@ def test_requests_that_wait_for_one_start_share_its_failure(tmp_path):
         driver.stop(svc)
 
 
+def test_a_restart_during_a_start_that_fails_starts_the_engine_again(tmp_path):
+    """Restart stops the engine and starts it. That start must not take the answer of the one the stop ended."""
+    svc = process_service(tmp_path)
+    svc["process"]["ready_timeout_s"] = 1
+    probe = Probe(False)
+    driver = ProcessDriver(state_dir=tmp_path / "state", commands_allowed=lambda: True, observations=probe)
+
+    async def scenario():
+        first = asyncio.create_task(driver.ensure_ready(svc, 1))
+        async with asyncio.timeout(5):
+            while svc["id"] not in driver._services:
+                await asyncio.sleep(0.01)
+        await driver.stop_async(svc)
+        second = asyncio.create_task(driver.ensure_ready(svc, 1))
+        assert await first is False
+        probe.ready = True
+        assert await second is True
+
+    try:
+        run(scenario())
+    finally:
+        driver.stop(svc)
+
+
 def test_unhealthy_live_engine_is_replaced_by_the_restart_policy_after_drain(tmp_path):
     svc = process_service(tmp_path)
     svc["residency"]["idle_owner"] = "engine"
