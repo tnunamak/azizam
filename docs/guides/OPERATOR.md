@@ -93,7 +93,8 @@ Only the owner can do this.
 3. Turn on **Settings → Computer commands**. Without it Azizam starts no
    engine, and the dialog says so.
 4. Saving does not start the engine. Azizam starts it for the first picture,
-   video or song, and waits up to two minutes until it answers. If a program
+   video or song, and waits up to two minutes for it to respond to a health
+   check. If a program
    already answers on that port, Azizam uses it and starts no second copy.
    Azizam lists which of
    the bundled workflows the engine can run. For a workflow that needs a
