@@ -152,6 +152,8 @@ def test_a_call_cut_by_the_output_limit_is_left_out_and_the_rest_is_kept(name, c
         assert response["output"][1]["input"] == PATCH_INPUT
 
     # Only the last call can be cut: one before it that cannot be read is still the engine's fault.
+    if name == "lookup" and not cut:
+        return  # a finished plain call without arguments, see the test of the plain function below
     with pytest.raises(ValueError, match="Upstream"):
         results({"tool_calls": [call(name, cut), call("apply_patch", whole["function"]["arguments"], 1)]})
 
@@ -220,14 +222,16 @@ def test_custom_output_retains_file_input_rejection():
     assert raised.value.param == "input[0].output[0]"
 
 
-def test_plain_function_cut_leaves_text_and_no_half_call():
+@pytest.mark.parametrize("first", ['{"id":"one"}', ""])
+def test_plain_function_cut_leaves_text_and_no_half_call(first):
+    # Some engines send a finished call without arguments as an empty string: only the last call can be half written.
     req = {"input": "Look up two things", "tools": [
         {"type": "function", "name": "lookup", "parameters": {"type": "object"}}]}
     message = {"content": "I found the first.", "tool_calls": [
-        call("lookup", '{"id":"one"}'), call("lookup", '{"id":"tw', 1)]}
+        call("lookup", first), call("lookup", '{"id":"tw', 1)]}
     body = rt.from_chat_completions({"choices": [{"message": message, "finish_reason": "length"}]},
                                     response_id="resp_test", created_at=123, original_request=req)
     assert body["status"] == "incomplete"
     assert body["output_text"] == "I found the first."
     assert [item["type"] for item in body["output"]] == ["message", "function_call"]
-    assert body["output"][1]["arguments"] == '{"id":"one"}'
+    assert body["output"][1]["arguments"] == first

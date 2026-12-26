@@ -939,7 +939,8 @@ def _build_output_items_from_message(msg: dict, custom_names: set[str], tool_map
             items.append(_tool_call_item(
                 item_id=("ctc_" if name in custom_names else "fc_") + secrets.token_hex(12),
                 call_id=tc.get("id") or ("call_" + secrets.token_hex(8)),
-                name=name, arguments=fn.get("arguments", "") or "", custom_names=custom_names, tool_mapping=tool_mapping, cut=cut,
+                name=name, arguments=fn.get("arguments", "") or "", custom_names=custom_names, tool_mapping=tool_mapping,
+                cut=cut and bool(tc is tool_calls[-1] or fn.get("arguments")),  # an earlier empty one has no arguments
             ))
         except UpstreamShapeError:
             if not (cut and tc is tool_calls[-1]):
@@ -1589,7 +1590,7 @@ class StreamTranslator:
                     entry["item"] = _tool_call_item(
                         item_id=entry["item_id"], call_id=entry["call_id"], name=entry["name"],
                         arguments=entry["arguments"], custom_names=self._custom_names, tool_mapping=self._tool_mapping,
-                        cut=self._finish_reason == "length" and self._tool_mapping.buffer_calls,
+                        cut=self._finish_reason == "length" and bool(tc_index == last or entry["arguments"]),
                     )
                 except ValueError as error:
                     if self._finish_reason == "length" and tc_index == last and isinstance(error, UpstreamShapeError):
