@@ -1573,8 +1573,6 @@ admin_cfg = config.get("admin", {}) or {}
 
 # Health
 HEALTH_CHECK_TIMEOUT = 5
-# How long a process this gateway starts may take to answer when its record names no time. One that ends sooner fails at once.
-OWNED_PROCESS_READY_S = 120
 
 
 # =============================================================================
@@ -2520,7 +2518,7 @@ async def _make_target_ready(
     The lease is granted in the same hold of the swap lock that made the
     target ready, so no other swap can land between the two.
     """
-    from gateway.lifecycle_drivers import driver_for_service, supports_swap, SwapContext
+    from gateway.lifecycle_drivers import driver_for_service, start_limit_s, supports_swap, SwapContext
     from gateway.engine_contract_view import offerings_config, process_config, residency_config
 
     bcfg = (config.get("backends") or {}).get(backend) or {}
@@ -2547,8 +2545,7 @@ async def _make_target_ready(
     if not (supports_swap(driver) and model):
         # A service that declares a start budget (driver_config.health_timeout_s: engines that load
         # a model in 30-60 s) gets it; the 5 s default only covers services that declare none.
-        declared = (process_config(bcfg).get("ready_timeout_s", OWNED_PROCESS_READY_S) if owned_process else
-                    ((bcfg.get("lifecycle") or {}).get("driver_config") or {}).get("health_timeout_s"))
+        declared = start_limit_s(bcfg)
         try:
             budget = max(HEALTH_CHECK_TIMEOUT, float(declared)) if declared is not None else HEALTH_CHECK_TIMEOUT
         except (TypeError, ValueError):

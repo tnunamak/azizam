@@ -579,6 +579,26 @@ def test_the_first_work_starts_the_engine_and_the_next_uses_the_same_one(owned):
     assert owned.started() == [owned.service_id]
 
 
+def test_the_start_button_and_the_first_work_wait_equally_long(owned, monkeypatch):
+    """The time comes from the definition through the saved record; a record that names none gets one shared time."""
+    from gateway import engine_lifecycle, lifecycle_drivers
+
+    wanted = load_engine_catalog().definition(DEFINITION)["process_template"]["ready"]["timeout_s"]
+    record = proxy.config["backends"][owned.service_id]
+    older = {**record, "process": {k: v for k, v in record["process"].items() if k != "ready_timeout_s"}}
+    asked = []
+
+    async def ensure_ready(_svc, timeout_s):
+        asked.append(timeout_s)
+        return True
+
+    monkeypatch.setattr(owned.driver, "ensure_ready", ensure_ready)
+    for saved, expected in ((record, wanted), (older, lifecycle_drivers.OWNED_PROCESS_READY_S)):
+        monkeypatch.setitem(proxy.config["backends"], owned.service_id, saved)
+        assert asyncio.run(proxy.ensure_target(owned.service_id, None))
+        assert asked.pop() == engine_lifecycle.EngineLifecycle._start_budget(saved) == expected
+
+
 def test_a_program_that_already_answers_there_is_used_and_no_second_copy_starts(owned):
     import subprocess
     import time
