@@ -146,10 +146,13 @@ def test_gateway_messages_require_mapping_and_exact_version(tmp_path):
 
 
 def test_gateway_messages_require_nonempty_text(tmp_path):
+    document = _document()
     for field in MESSAGE_FIELDS:
-        for value in (None, False, 1, [], {}, "", "   "):
+        with pytest.raises(ValueError, match=field):
+            gateway_messages.load_gateway_messages(_write(tmp_path, {**document, field: ""}))
+        for value in (None, False, 1, [], {}, "   "):  # the same check, without writing and reading a file each time
             with pytest.raises(ValueError, match=field):
-                gateway_messages.load_gateway_messages(_write(tmp_path, {**_document(), field: value}))
+                gateway_messages._messages_from({**document, field: value})
 
 
 def test_gateway_message_templates_refuse_nonliteral_fields(tmp_path):
