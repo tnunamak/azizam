@@ -1,28 +1,27 @@
 import { type Page } from "@playwright/test";
 import { expect, test } from "./fixtures/isolation";
 import { fulfilJson } from "./fixtures/intercept";
+import { seedWork } from "./fixtures/work-seed";
 
 // What a person asked for and did not get stays on Home and in the Library until they dismiss it, and work in
 // progress can be opened: its time and Cancel, which asks first.
 const seconds = () => Math.floor(Date.now() / 1000);
-const failed = (id: string, error: string) => ({
-  job_id: id, intent: "video.generate", status: "failed", created_at: seconds() - 7200, updated_at: seconds() - 3600, assets: [], error,
-});
 // The time so far needs `making_started_at`, which the gateway does not send yet: job-card.spec.tsx has it.
 const making = () => ({
   job_id: "mj_making", intent: "video.generate", status: "running", phase: "making", created_at: seconds() - 90,
   updated_at: seconds(), typical_seconds: 120, assets: [],
 });
 
-async function serve(page: Page, width: number, scheme: "light" | "dark") {
+async function show(page: Page, width: number, scheme: "light" | "dark") {
   await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
   await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
   await page.addInitScript((theme) => localStorage.setItem("theme", theme), scheme);
+}
+
+async function serve(page: Page, width: number, scheme: "light" | "dark") {
+  await show(page, width, scheme);
   await page.route(/\/me\/api\/jobs(\?.*)?$/, (route) => fulfilJson(route, {
-    jobs: [
-      failed("mj_a", "There was not enough room to make this video. Try again in a minute."),
-      failed("mj_b", "This took too long, so it was stopped."),
-    ],
+    jobs: [],
     next_cursor: null,
   }));
 }
@@ -32,8 +31,15 @@ test.afterEach(async ({ page }) => {
 });
 
 for (const [width, scheme] of [[390, "light"], [390, "dark"], [1440, "light"], [1440, "dark"]] as const) {
-  test(`a failure stays on Home and in the Library until it is dismissed at ${width} ${scheme}`, async ({ page }) => {
-    await serve(page, width, scheme);
+  test(`a failure stays on Home and in the Library until it is dismissed at ${width} ${scheme}`, async ({ isolated, baseURL }) => {
+    // Real failures of a real person: the gateway keeps the dismissal, so a made-up list would bring them back.
+    const { page, userId: person, appId: app } = await isolated.member({ name: "Robin" });
+    await show(page, width, scheme);
+    const failed = { person, app, intent: "video.generate", status: "failed" };
+    seedWork(baseURL!, { add: [
+      { ...failed, ago: 3600, error: "There was not enough room to make this video. Try again in a minute." },
+      { ...failed, ago: 7200, error: "This took too long, so it was stopped." },
+    ] });
     await page.goto("/");
     const cards = page.getByRole("region", { name: "Not finished" });
     await expect(cards.getByText("Your video didn’t finish:")).toHaveCount(2);
