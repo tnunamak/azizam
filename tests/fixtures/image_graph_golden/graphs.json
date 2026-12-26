@@ -19,24 +19,6 @@
       ]
      }
     },
-    "11": {
-     "class_type": "RMBG",
-     "inputs": {
-      "background": "Alpha",
-      "background_color": "#00000000",
-      "image": [
-       "9",
-       0
-      ],
-      "invert_output": false,
-      "mask_blur": 2,
-      "mask_offset": 0,
-      "model": "RMBG-2.0",
-      "process_res": 1024,
-      "refine_foreground": true,
-      "sensitivity": 1.0
-     }
-    },
     "2": {
      "class_type": "CLIPLoader",
      "inputs": {
@@ -154,24 +136,6 @@
        "9",
        0
       ]
-     }
-    },
-    "11": {
-     "class_type": "RMBG",
-     "inputs": {
-      "background": "Alpha",
-      "background_color": "#00000000",
-      "image": [
-       "9",
-       0
-      ],
-      "invert_output": false,
-      "mask_blur": 2,
-      "mask_offset": 0,
-      "model": "RMBG-2.0",
-      "process_res": 1024,
-      "refine_foreground": true,
-      "sensitivity": 1.0
      }
     },
     "2": {
@@ -658,24 +622,6 @@
       ]
      }
     },
-    "11": {
-     "class_type": "RMBG",
-     "inputs": {
-      "background": "Alpha",
-      "background_color": "#00000000",
-      "image": [
-       "9",
-       0
-      ],
-      "invert_output": false,
-      "mask_blur": 2,
-      "mask_offset": 0,
-      "model": "RMBG-2.0",
-      "process_res": 1024,
-      "refine_foreground": true,
-      "sensitivity": 1.0
-     }
-    },
     "2": {
      "class_type": "CLIPLoader",
      "inputs": {
@@ -940,24 +886,6 @@
        0
       ]
      }
-    },
-    "99": {
-     "class_type": "RMBG",
-     "inputs": {
-      "background": "Alpha",
-      "background_color": "#00000000",
-      "image": [
-       "10",
-       0
-      ],
-      "invert_output": false,
-      "mask_blur": 2,
-      "mask_offset": 0,
-      "model": "RMBG-2.0",
-      "process_res": 1024,
-      "refine_foreground": true,
-      "sensitivity": 1.0
-     }
     }
    }
   ],
@@ -991,24 +919,6 @@
      "inputs": {
       "unet_name": "krea2_turbo_int8_convrot.safetensors",
       "weight_dtype": "default"
-     }
-    },
-    "10": {
-     "class_type": "RMBG",
-     "inputs": {
-      "background": "Alpha",
-      "background_color": "#00000000",
-      "image": [
-       "8",
-       0
-      ],
-      "invert_output": false,
-      "mask_blur": 2,
-      "mask_offset": 0,
-      "model": "RMBG-2.0",
-      "process_res": 1024,
-      "refine_foreground": true,
-      "sensitivity": 1.0
      }
     },
     "2": {
@@ -1109,24 +1019,6 @@
      "inputs": {
       "unet_name": "krea2_turbo_int8_convrot.safetensors",
       "weight_dtype": "default"
-     }
-    },
-    "10": {
-     "class_type": "RMBG",
-     "inputs": {
-      "background": "Alpha",
-      "background_color": "#00000000",
-      "image": [
-       "8",
-       0
-      ],
-      "invert_output": false,
-      "mask_blur": 2,
-      "mask_offset": 0,
-      "model": "RMBG-2.0",
-      "process_res": 1024,
-      "refine_foreground": true,
-      "sensitivity": 1.0
      }
     },
     "2": {
@@ -1371,24 +1263,6 @@
      "class_type": "PrimitiveInt",
      "inputs": {
       "value": 1760
-     }
-    },
-    "21": {
-     "class_type": "RMBG",
-     "inputs": {
-      "background": "Alpha",
-      "background_color": "#00000000",
-      "image": [
-       "14",
-       0
-      ],
-      "invert_output": false,
-      "mask_blur": 2,
-      "mask_offset": 0,
-      "model": "RMBG-2.0",
-      "process_res": 1024,
-      "refine_foreground": true,
-      "sensitivity": 1.0
      }
     },
     "3": {
@@ -1639,24 +1513,6 @@
       "value": 768
      }
     },
-    "21": {
-     "class_type": "RMBG",
-     "inputs": {
-      "background": "Alpha",
-      "background_color": "#00000000",
-      "image": [
-       "14",
-       0
-      ],
-      "invert_output": false,
-      "mask_blur": 2,
-      "mask_offset": 0,
-      "model": "RMBG-2.0",
-      "process_res": 1024,
-      "refine_foreground": true,
-      "sensitivity": 1.0
-     }
-    },
     "3": {
      "class_type": "VAELoader",
      "inputs": {
@@ -1880,24 +1736,6 @@
       "value": 768
      }
     },
-    "21": {
-     "class_type": "RMBG",
-     "inputs": {
-      "background": "Alpha",
-      "background_color": "#00000000",
-      "image": [
-       "14",
-       0
-      ],
-      "invert_output": false,
-      "mask_blur": 2,
-      "mask_offset": 0,
-      "model": "RMBG-2.0",
-      "process_res": 1024,
-      "refine_foreground": true,
-      "sensitivity": 1.0
-     }
-    },
     "3": {
      "class_type": "VAELoader",
      "inputs": {
@@ -2017,24 +1855,6 @@
       "weight_dtype": "default"
      }
     },
-    "10": {
-     "class_type": "RMBG",
-     "inputs": {
-      "background": "Alpha",
-      "background_color": "#00000000",
-      "image": [
-       "8",
-       0
-      ],
-      "invert_output": false,
-      "mask_blur": 2,
-      "mask_offset": 0,
-      "model": "RMBG-2.0",
-      "process_res": 1024,
-      "refine_foreground": true,
-      "sensitivity": 1.0
-     }
-    },
     "2": {
      "class_type": "CLIPLoader",
      "inputs": {
@@ -2133,24 +1953,6 @@
      "inputs": {
       "unet_name": "krea2_turbo_int8_convrot.safetensors",
       "weight_dtype": "default"
-     }
-    },
-    "10": {
-     "class_type": "RMBG",
-     "inputs": {
-      "background": "Alpha",
-      "background_color": "#00000000",
-      "image": [
-       "8",
-       0
-      ],
-      "invert_output": false,
-      "mask_blur": 2,
-      "mask_offset": 0,
-      "model": "RMBG-2.0",
-      "process_res": 1024,
-      "refine_foreground": true,
-      "sensitivity": 1.0
      }
     },
     "2": {
@@ -2397,24 +2199,6 @@
       "value": 1024
      }
     },
-    "21": {
-     "class_type": "RMBG",
-     "inputs": {
-      "background": "Alpha",
-      "background_color": "#00000000",
-      "image": [
-       "14",
-       0
-      ],
-      "invert_output": false,
-      "mask_blur": 2,
-      "mask_offset": 0,
-      "model": "RMBG-2.0",
-      "process_res": 1024,
-      "refine_foreground": true,
-      "sensitivity": 1.0
-     }
-    },
     "3": {
      "class_type": "VAELoader",
      "inputs": {
@@ -2537,24 +2321,6 @@
      "inputs": {
       "unet_name": "krea2_turbo_int8_convrot.safetensors",
       "weight_dtype": "default"
-     }
-    },
-    "10": {
-     "class_type": "RMBG",
-     "inputs": {
-      "background": "Alpha",
-      "background_color": "#00000000",
-      "image": [
-       "8",
-       0
-      ],
-      "invert_output": false,
-      "mask_blur": 2,
-      "mask_offset": 0,
-      "model": "RMBG-2.0",
-      "process_res": 1024,
-      "refine_foreground": true,
-      "sensitivity": 1.0
      }
     },
     "2": {
@@ -3215,24 +2981,6 @@
       "value": 768
      }
     },
-    "21": {
-     "class_type": "RMBG",
-     "inputs": {
-      "background": "Alpha",
-      "background_color": "#00000000",
-      "image": [
-       "14",
-       0
-      ],
-      "invert_output": false,
-      "mask_blur": 2,
-      "mask_offset": 0,
-      "model": "RMBG-2.0",
-      "process_res": 1024,
-      "refine_foreground": true,
-      "sensitivity": 1.0
-     }
-    },
     "3": {
      "class_type": "VAELoader",
      "inputs": {
@@ -3355,24 +3103,6 @@
      "inputs": {
       "unet_name": "krea2_turbo_int8_convrot.safetensors",
       "weight_dtype": "default"
-     }
-    },
-    "10": {
-     "class_type": "RMBG",
-     "inputs": {
-      "background": "Alpha",
-      "background_color": "#00000000",
-      "image": [
-       "8",
-       0
-      ],
-      "invert_output": false,
-      "mask_blur": 2,
-      "mask_offset": 0,
-      "model": "RMBG-2.0",
-      "process_res": 1024,
-      "refine_foreground": true,
-      "sensitivity": 1.0
      }
     },
     "2": {
