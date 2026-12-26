@@ -12,7 +12,7 @@
       "minLength": 1
     },
     "remix_workflow": {
-      "description": "Workflow of POST /v1/videos/{id}/remix and /v1/videos/edits. Unset: both answer 501.",
+      "description": "Set a nonempty workflow name to enable POST /v1/videos/{id}/remix and /v1/videos/edits. Both submit as video-remix; that alias must point to the intended workflow. Unset: both answer 501.",
       "type": "string",
       "minLength": 1
     },

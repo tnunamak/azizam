@@ -1283,6 +1283,25 @@ class TestProxyComfyEditRequestMask(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(captured["image_response_headers"]["X-Image-Mask"], "workflow")
         self.assertNotIn("mask_mode:post_composite", captured.get("warnings", []))
 
+    async def test_null_edit_options_are_treated_as_omitted(self) -> None:
+        # An already parsed multipart form can contain None. Validate options
+        # before any downstream operation, and stop at the model lookup.
+        request = _MultipartRequest([
+            ("prompt", "edit this image"),
+            ("model", "no-such-edit-model"),
+            ("n", None),
+            ("response_format", None),
+        ])
+        with derived_patch("GRAPH_ENABLED", True), patch.object(
+            proxy, "_graph_media_admission", return_value=None
+        ), patch.object(proxy, "_service_availability_response", return_value=None):
+            response = await proxy.proxy_graph_image_edit_request(
+                request, OWNER_CONTEXT,
+                intents=proxy.frontend_mount.ExecutionIntents(admission="image.edit"),
+            )
+        self.assertEqual(response.status_code, 404, response.body)
+        self.assertEqual(json.loads(response.body)["error"]["code"], "model_not_found")
+
     async def test_unknown_edit_model_returns_model_not_found(self) -> None:
         request = _MultipartRequest(
             [
