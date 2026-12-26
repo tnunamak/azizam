@@ -16,6 +16,13 @@ export type WorkflowJob = {
   pollPath: string;
   contentPath: string;
   error?: string;
+  created_at?: number;
+  updated_at?: number;
+  phase?: "waiting" | "making";
+  queue_position?: number;
+  making_started_at?: number;
+  typical_seconds?: number;
+  progress?: number;
 };
 
 export type WorkflowJobRoutes = {
@@ -108,6 +115,10 @@ export function mediaFrom(
   return items;
 }
 
+function finiteJobNumber(value: unknown, min: number, max = Number.MAX_SAFE_INTEGER): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= min && value <= max ? value : undefined;
+}
+
 export function workflowJob(
   payload: unknown,
   routes?: WorkflowJobRoutes,
@@ -143,6 +154,13 @@ export function workflowJob(
     id,
     status,
     requestId: stringValue(record.request_id),
+    created_at: finiteJobNumber(record.created_at, 1),
+    updated_at: finiteJobNumber(record.updated_at, 1),
+    phase: record.phase === "waiting" || record.phase === "making" ? record.phase : undefined,
+    queue_position: finiteJobNumber(record.queue_position, 0),
+    making_started_at: finiteJobNumber(record.making_started_at, 1),
+    typical_seconds: finiteJobNumber(record.typical_seconds, 1),
+    progress: finiteJobNumber(record.progress, 0, 100),
     pollPath,
     contentPath,
     error:
