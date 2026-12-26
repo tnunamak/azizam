@@ -1,10 +1,9 @@
-import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
 import path from "node:path";
 import AxeBuilder from "@axe-core/playwright";
 import type { BrowserContext, Locator, Page } from "@playwright/test";
-import { expect, fixtureStateDir, GLOBAL_STATE_TAG, ownerApi, test, type Member } from "./fixtures/isolation";
+import { expect, GLOBAL_STATE_TAG, ownerApi, test, type Member } from "./fixtures/isolation";
 import { fulfilJson } from "./fixtures/intercept";
+import { failedAs, NOT_ACCEPTED, seedWork as seed, TOO_BUSY, TOO_SLOW } from "./fixtures/work-seed";
 
 /*
  * What a person meets when work fails, runs or is paused, walked as they would: on a computer and a phone, in light and
@@ -13,27 +12,9 @@ import { fulfilJson } from "./fixtures/intercept";
  * models and workflows in Try, and the answer to a new request.
  */
 
-const repo = path.resolve(__dirname, "../..");
-const localPython = path.join(repo, "venv/bin/python");
-const python = process.env.UI_E2E_PYTHON ?? (existsSync(localPython) ? localPython : "python3");
 const LOOKS = [[1440, "light"], [1440, "dark"], [390, "light"], [390, "dark"]] as const;
 type Scheme = "light" | "dark";
 type Json = Record<string, unknown>;
-
-/** What the gateway stores for a job that failed (gateway/frontend_shapes/media_job.py). The page tells it in words for people. */
-const TOO_BUSY = "The gateway is too busy to run this job now. Try again later.";
-const TOO_SLOW = "The backend did not finish this job in time.";
-const NOT_ACCEPTED = "The gateway did not accept this job's inputs.";
-const failedAs = (code: string, category: string, retryable: boolean) => ({
-  error_info: { error_code: code, error_category: category, retryable },
-});
-
-function seed(baseURL: string, commands: { add?: Json[]; end?: Json[] }): string[] {
-  const state = fixtureStateDir(Number(new URL(baseURL).port));
-  return JSON.parse(execFileSync(python, [path.join(__dirname, "job_walks_seed.py"), state], {
-    input: JSON.stringify(commands), encoding: "utf8", cwd: repo,
-  }));
-}
 
 async function look(page: Page, width: number, scheme: Scheme) {
   await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
@@ -159,7 +140,7 @@ for (const [width, scheme] of LOOKS) {
 
     for (const [name, words, extra] of [["picture", PICTURE_WORDS, null], ["video", VIDEO_WORDS, "12"], ["song", SONG_WORDS, "White on the roof"]] as const) {
       await cardOf(second, words).getByRole("link", { name: /again/ }).click();
-      await expect(second.getByRole("textbox", { name: /^prompt/i })).toHaveValue(words);
+      await expect(second.getByRole("textbox", { name: /^(prompt|describe the)/i })).toHaveValue(words);
       await expect(second.getByRole("button", { name: "Run", exact: true })).toBeEnabled();
       if (extra) {
         const more = second.getByText("More options", { exact: true });
@@ -327,6 +308,12 @@ for (const [width, scheme] of [LOOKS[0], LOOKS[3]] as const) {
     const [first, again] = [queued(), queued()];
     let answer: { status: number; body: Json } = { status: 202, body: { id: first, job_id: first, status: "queued" } };
     await page.route("**/gateway/v1/media/jobs/image-generations", (route) => fulfilJson(route, answer.body, { status: answer.status }));
+    // The key of Try is of another app than the job written here, so its question about the job is answered here. The
+    // reason comes from the person's own list of jobs, which is real.
+    let status = "running";
+    await page.route(`**/gateway/v1/media/jobs/${first}`, (route) => fulfilJson(route, {
+      object: "media.job", id: first, job_id: first, status, ...(status === "failed" ? { error: TOO_BUSY } : {}),
+    }));
     try {
       await page.goto("/try/?capability=image&model=demo-picture");
       await page.getByRole("textbox", { name: /^prompt/i }).fill(PICTURE_WORDS);
@@ -336,6 +323,7 @@ for (const [width, scheme] of [LOOKS[0], LOOKS[3]] as const) {
         { job_id: first, status: "running" },
         { job_id: first, status: "failed", error: TOO_BUSY, ...failedAs("capacity", "capacity", true) },
       ] });
+      status = "failed";
       await expect.soft(page.getByText(/^The gateway was too busy to make this\./).first()).toBeVisible({ timeout: 40_000 });
       await shot(page, "5-try-picture-failed", width, scheme);
 

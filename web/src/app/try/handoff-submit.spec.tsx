@@ -250,7 +250,8 @@ test("a failure stays when the request sent again is refused, and goes with the 
     ? new Response(JSON.stringify({ error: { message: "Videos are paused until about 9:00 PM." } }), { status: 503 })
     : answer(url, init));
   showSignedIn();
-  expect(await screen.findByText("Videos are paused until about 9:00 PM.")).toBeVisible();
+  // The whole run goes by first; a busy machine needs more than the usual second.
+  expect(await screen.findByText("Videos are paused until about 9:00 PM.", undefined, { timeout: 5000 })).toBeVisible();
   expect(screen.getByDisplayValue("a red fox")).toBeVisible();
   expect(mocks.dismissFailures).not.toHaveBeenCalled();
   refuse = false;
