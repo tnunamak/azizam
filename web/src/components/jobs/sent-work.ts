@@ -122,6 +122,6 @@ export function handOver(sent: SentWork | null, intent: string, edit: boolean): 
     ...(sent.request ? { request: sent.request } : {}),
     ...(files ? { files, file_inputs: sent.fileInputs } : {}),
     ...(hold ? { hold: true } : {}),
-    retries: sent.jobId,
+    failedJob: sent.jobId,
   });
 }

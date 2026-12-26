@@ -102,7 +102,7 @@ test("Try again hands over the same words and photo, and the failure stays until
   const again = screen.getByRole("link", { name: "Try again" });
   expect(again).toHaveAttribute("href", "/try?capability=workflow&workflow=wf-video");
   fireEvent.click(again);
-  expect(takeHomeHandoff("workflow")).toMatchObject({ values: { prompt: "a red fox" }, files: [photo], retries: "mj_1" });
+  expect(takeHomeHandoff("workflow")).toMatchObject({ values: { prompt: "a red fox" }, files: [photo], failedJob: "mj_1" });
   expect(screen.getByText("Your video didn’t finish:")).toBeVisible();
   expect(mocks.dismissFailures).not.toHaveBeenCalled();
 });

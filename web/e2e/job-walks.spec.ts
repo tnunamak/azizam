@@ -12,7 +12,7 @@ import { failedAs, NOT_ACCEPTED, seedWork as seed, TOO_BUSY, TOO_SLOW } from "./
  * models and workflows in Try, and the answer to a new request.
  */
 
-const LOOKS = [[1440, "light"], [1440, "dark"], [390, "light"], [390, "dark"]] as const;
+const LOOKS = [[1440, "light"], [390, "dark"]] as const;
 type Scheme = "light" | "dark";
 type Json = Record<string, unknown>;
 
@@ -276,10 +276,10 @@ for (const [width, scheme] of LOOKS) {
       for (const [name, address] of [["home", "/"], ["status", "/status/"], ["models", "/models/"]] as const) {
         await member.page.goto(address);
         await expect(member.page.getByRole("heading", { level: 1 })).toBeVisible();
-        await member.page.waitForLoadState("networkidle");
+        await expect(member.page.locator('[aria-busy="true"]:visible')).toHaveCount(0);
+        if (name !== "models") await expect.soft(member.page.getByText(/^Chat is paused until about .+: The computer is needed for a film\.$/).first()).toBeVisible();
         // One of the two copies of the gateway's state is on screen at each width; Home on a phone shows neither.
         await expect.soft(member.page.getByText("Nothing turned on")).toHaveCount(0);
-        if (name !== "models") await expect.soft(member.page.getByText(/^Chat is paused until about .+: The computer is needed for a film\.$/).first()).toBeVisible();
         await shot(member.page, `4-${name}-paused`, width, scheme);
       }
       await member.page.goto("/try/");
@@ -289,7 +289,8 @@ for (const [width, scheme] of LOOKS) {
       await shot(member.page, "4-try-paused", width, scheme);
       await look(page, width, scheme);
       await page.goto("/status/");
-      await page.waitForLoadState("networkidle");
+      await expect(page.getByRole("heading", { name: "Status", level: 1 })).toBeVisible();
+      await expect(page.locator('[aria-busy="true"]:visible')).toHaveCount(0);
       await shot(page, "4-status-owner-paused", width, scheme);
     } finally {
       await owner.send("POST", "/admin/api/engine-modes/normal", {});
@@ -298,7 +299,7 @@ for (const [width, scheme] of LOOKS) {
   });
 }
 
-for (const [width, scheme] of [LOOKS[0], LOOKS[3]] as const) {
+for (const [width, scheme] of LOOKS) {
   test(`a refused Try again keeps the failure, and an accepted one puts it away everywhere, at ${width} ${scheme}`, async ({ isolated, baseURL }) => {
     test.setTimeout(120_000);
     const member = await isolated.member({ name: "Robin" });

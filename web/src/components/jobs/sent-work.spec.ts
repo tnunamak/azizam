@@ -25,7 +25,7 @@ test("the same words, settings and photo go back to Try, which sends them", () =
   expect(handed).toMatchObject({ values: video.values, file_inputs: ["image"] });
   expect(handed?.files?.[0]).toBe(photo);
   expect(handed?.hold).toBeUndefined();
-  expect(handed?.retries).toBe("mj_1");
+  expect(handed?.failedJob).toBe("mj_1");
 });
 
 test("a request that cannot work as it was only fills the form in", () => {
