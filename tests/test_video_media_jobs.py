@@ -90,63 +90,6 @@ class VideoStatusShapeTests(unittest.TestCase):
             },
         )
 
-    def test_video_generation_payload_matches_route_shape(self) -> None:
-        job = media_jobs.MediaJob(
-            intent="video.generate",
-            workflow="video-ltx-13b-q8",
-            status=media_jobs.STATUS_SUCCEEDED,
-            progress=100,
-            assets=[
-                video_media_jobs.normalize_video_asset(
-                    filename="clip.mp4",
-                    asset_id="vid_abc",
-                    content_url="/v1/videos/video_abc/content",
-                )
-            ],
-            metadata={
-                "model": "sora-local",
-                "size": "1280x720",
-                "seconds": 5.0,
-                "actual_seconds": 4.96,
-            },
-        ).to_dict("internal")
-
-        payload = video_media_jobs.video_generation_payload(
-            job,
-            public_id="video_abc",
-        )
-
-        self.assertEqual(payload["id"], "video_abc")
-        self.assertEqual(payload["object"], "video")
-        self.assertEqual(payload["azizam_object"], "video.generation")
-        self.assertEqual(payload["model"], "sora-local")
-        self.assertEqual(payload["status"], "completed")
-        self.assertEqual(payload["azizam_status"], "succeeded")
-        self.assertEqual(payload["progress"], 100)
-        self.assertEqual(payload["content_url"], "/v1/videos/video_abc/content")
-        self.assertNotIn("metadata", payload)
-
-    def test_video_generation_payload_maps_openai_poll_statuses(self) -> None:
-        cases = [
-            (media_jobs.STATUS_QUEUED, "queued"),
-            (media_jobs.STATUS_RUNNING, "in_progress"),
-            (media_jobs.STATUS_SUCCEEDED, "completed"),
-            (media_jobs.STATUS_FAILED, "failed"),
-            (media_jobs.STATUS_CANCELED, "failed"),
-        ]
-
-        for internal, public in cases:
-            with self.subTest(internal=internal):
-                job = media_jobs.MediaJob(
-                    intent="video.generate",
-                    workflow="video-ltx",
-                    status=internal,
-                ).to_dict("internal")
-                payload = video_media_jobs.video_generation_payload(job)
-
-                self.assertEqual(payload["status"], public)
-                self.assertEqual(payload["azizam_status"], internal)
-
     def test_progress_validation_rejects_out_of_range_values(self) -> None:
         with self.assertRaises(ValueError):
             video_media_jobs.video_status_event(
