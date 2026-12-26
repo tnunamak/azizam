@@ -112,12 +112,14 @@ inputs:
     type: integer
     minimum: 64
     maximum: 1280
+    default: 960
   height:
     label: Height
     help: Video height in pixels.
     type: integer
     minimum: 64
     maximum: 1280
+    default: 512
 outputs:
   video:
     media_type: video/mp4

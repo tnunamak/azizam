@@ -159,10 +159,14 @@ def test_a_shipped_recipe_orders_only_what_its_workflow_accepts(name):
 
 
 @pytest.mark.parametrize("name", RECIPES)
-def test_a_shipped_recipe_checks_the_length_and_both_ends_of_every_clip(name):
+def test_a_shipped_recipe_checks_both_ends_of_every_clip(name):
     recipe = RECIPES[name]
     rules = {rule["measure"]: rule for rule in recipe["checks"] if rule.get("hard")}
-    assert {"frame_count", "start_distance", "end_distance"} <= set(rules) <= set(checks.MEASURES)
-    assert (rules["frame_count"]["min"], rules["frame_count"]["max"]) == (min(recipe["clip"]["frames"]), max(recipe["clip"]["frames"]))
+    assert {"start_distance", "end_distance"} <= set(rules) <= set(checks.MEASURES)
     assert recipe["seconds"]["default"] > 60
     assert recipe["words"]["prompt"].format(scene="S", move="M", said="") and "{count}" in recipe["words"]["ask"] and "{wish}" in recipe["words"]["ask"]
+
+
+def test_only_the_recipe_that_everybody_may_use_is_offered_without_being_named():
+    """The others need a licence that covers you, or a first good run; the owner names them in the config of the service."""
+    assert [name for name, recipe in RECIPES.items() if recipe.get("offered", True)] == ["still-minute"]

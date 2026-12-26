@@ -13,7 +13,7 @@ annotations:
   azizam.dev/backfill:
     capability: intent-prefix rule, schema 1 to 2
 display_name: MiniMax H3 Keyframes with a Given Sound
-purpose: Animate a picture to a given sound
+purpose: Animate a picture to a given stereo sound
 prompt_hint: Describe the clip you want
 description: Make a video that starts on one picture and ends on another, and moves to a voice or a song you give. The sound stays exactly as it is.
 typical_seconds: 120
@@ -86,12 +86,14 @@ inputs:
     type: integer
     minimum: 64
     maximum: 1344
+    default: 960
   height:
     label: Height
     help: Video height in pixels.
     type: integer
     minimum: 64
     maximum: 1344
+    default: 544
   frame_rate:
     label: Frames per second
     help: How many frames the video shows each second.

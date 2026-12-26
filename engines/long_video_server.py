@@ -29,7 +29,8 @@ Config file (JSON)::
       "limits": {"max_upload_mb": 64, "max_queued": 4, "keep_s": 172800, "clip_timeout_s": 7200, "patience_s": 21600}
     }
 
-Only ``port``, ``gateway_url``, ``key_file`` and ``work_dir`` are required.
+Only ``port``, ``gateway_url``, ``key_file`` and ``work_dir`` are required. Without ``offer`` the service offers the recipes that
+do not say ``"offered": false``: one with a licence that not everybody may use, or without a first good run, must be named.
 """
 from __future__ import annotations
 
@@ -70,6 +71,8 @@ RECIPES = Path(__file__).with_name("long_video_recipes.json")
 FILES = {"image": "picture", "sound": "sound"}
 FIELDS = ("model", "prompt", "seconds", "seed")
 RESULT = "video"
+HOPELESS = 3  # so many places without one good clip: the picture does not suit the recipe, and more tries only cost hours
+JOIN_AT_ONCE = 12  # clips in one ffmpeg graph; more are joined in groups first, so that memory does not grow with the length
 
 GATEWAY_REFUSED = "Azizam refused to make a clip for this video. The recipe or the key of this service needs a look."
 GATEWAY_GONE = "Azizam did not answer for too long. The finished clips are kept: send the same request again to go on."
@@ -86,6 +89,10 @@ class Refusal(Exception):
 
 class Canceled(Exception):
     pass
+
+
+class Failed(Exception):
+    """ffmpeg could not do a step."""
 
 
 class ClipFailed(Exception):
@@ -143,7 +150,7 @@ def load_config(path: str | os.PathLike[str]) -> Config:
     if unknown:
         raise ValueError(f"unknown limits: {', '.join(sorted(unknown))}")
     recipes = load_recipes(Path(os.path.expanduser(raw["recipes"])) if raw.get("recipes") else RECIPES)
-    offered = raw.get("offer") or [name for name, recipe in recipes.items() if recipe.get("ready", True)]
+    offered = raw.get("offer") or [name for name, recipe in recipes.items() if recipe.get("offered", True)]
     if not offered or set(offered) - set(recipes):
         raise ValueError(f"offer names recipes that do not exist: {sorted(set(offered) - set(recipes))}")
     key = Path(os.path.expanduser(raw["key_file"])).read_text(encoding="utf-8").strip()
@@ -285,6 +292,16 @@ class Job:
                                               "finished_at": self.finished_at})
 
 
+@dataclass(frozen=True)
+class Part:
+    """``frames`` frames of a file, after its first ``skip``; ``gain`` in dB for its sound, None when it has none."""
+
+    path: Path
+    skip: int
+    frames: int
+    gain: float | None
+
+
 def write_json(path: Path, value: Any) -> None:
     partial = path.with_suffix(".part")
     partial.write_text(json.dumps(value, indent=1, ensure_ascii=False), encoding="utf-8")
@@ -308,16 +325,47 @@ class Maker:
         self.skip = int(recipe["join"].get("skip_frames", 0))  # the first frames of a clip that a model never gets right
 
     def ffmpeg(self, *args: str) -> None:
+        """One step of ffmpeg. A cancel or a stop of the service ends it at once."""
         self.stop()
-        subprocess.run([self.config.ffmpeg, "-nostdin", "-v", "error", "-y", *args], check=True, timeout=3600,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        step = subprocess.Popen([self.config.ffmpeg, "-nostdin", "-v", "error", "-y", *args], stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL)
+        try:
+            while True:
+                try:
+                    if step.wait(timeout=0.25):
+                        raise Failed(f"ffmpeg ended with {step.returncode}")
+                    return
+                except subprocess.TimeoutExpired:
+                    self.stop()
+        finally:
+            if step.poll() is None:
+                step.kill()
+                step.wait()
 
     def make(self) -> Path:
         plan = read_json(self.folder / "plan.json") or self._plan()
-        for index, clip in enumerate(plan["clips"]):
-            if clip.get("use") is None:
-                self._clip(plan, index)
+        clips, waiting = plan["clips"], []
+        for index, clip in enumerate(clips):
+            if clip["use"] is not None or self._clip(plan, index):
+                continue
+            if self.recipe["bad_clip"]["then"] != "reuse":
+                self._settle(plan, index)
+                continue
+            waiting.append(index)  # the clip that can stand in for this one may still come
+            if len(waiting) >= HOPELESS and not self._good(plan) and not any(self._usable(clips[one]) for one in waiting):
+                break  # and the first of them ends the job below
+        for index in sorted(waiting, key=lambda index: not self._usable(clips[index])):
+            self._settle(plan, index)
         return self._join(plan)
+
+    @staticmethod
+    def _good(plan: dict[str, Any]) -> list[dict[str, Any]]:
+        return [clip for clip in plan["clips"] if clip["use"] and not clip.get("stand_in") and not clip.get("with_faults")]
+
+    @staticmethod
+    def _usable(clip: dict[str, Any]) -> list[tuple[int, int]]:
+        """The tries without a hard fault, as (number of faults, number of the try)."""
+        return [(len(one["faults"]), number) for number, one in enumerate(clip["tries"]) if not any(f["hard"] for f in one["faults"])]
 
     # -- plan
 
@@ -384,14 +432,13 @@ class Maker:
 
     # -- one clip
 
-    def _clip(self, plan: dict[str, Any], index: int) -> None:
-        """Make clip ``index`` until one passes; then the recipe says what to do with the best of the bad ones."""
+    def _clip(self, plan: dict[str, Any], index: int) -> bool:
+        """Make clip ``index`` until one passes. False: none of the tries did, and the recipe says what happens now."""
         clip, rule = plan["clips"][index], self.recipe["bad_clip"]
         while clip["use"] is None:
             number = len(clip["tries"])
             if number >= rule["tries"]:
-                self._settle(plan, index)
-                break
+                return False
             seed = (clip["seed"] + number) % 2**32
             target = self.folder / f"clip-{index:03}-{number}.mp4"
             try:
@@ -405,6 +452,7 @@ class Maker:
             if not faults:
                 clip["use"] = target.name
             write_json(self.folder / "plan.json", plan)
+        return True
 
     def _said(self, plan: dict[str, Any], clip: dict[str, Any], part: Path) -> str:
         """The sentence with the words of this clip's part of the sound; kept, because a repeated order must be the same one."""
@@ -440,7 +488,9 @@ class Maker:
             done.replace(target)
 
     def _faults(self, plan: dict[str, Any], clip: dict[str, Any], path: Path) -> list[dict[str, Any]]:
-        seen, found = checks.Clip(path, self.folder / "start.png", plan["width"], plan["height"], self.config.ffmpeg), []
+        seen, found = checks.Clip(path, self.folder / "start.png", plan["width"], plan["height"], self.config.ffmpeg, self.skip), []
+        if len(seen.all_frames) != clip["frames"]:  # everything after this counts in frames, so no recipe can waive it
+            return [{"measure": "frames", "hard": True, "value": len(seen.all_frames), "says": "the clip has the wrong length"}]
         for rule in self.recipe["checks"]:
             if rule["measure"] == "words_heard":
                 sound = path.with_suffix(".heard.wav")
@@ -457,14 +507,16 @@ class Maker:
     def _settle(self, plan: dict[str, Any], index: int) -> None:
         """No try passed. A clip that starts and ends on the picture can stand in for another; a clip made to a sound cannot."""
         clip, then = plan["clips"][index], self.recipe["bad_clip"]["then"]
-        usable = [(len(one["faults"]), number) for number, one in enumerate(clip["tries"]) if not any(f["hard"] for f in one["faults"])]
-        if then == "reuse":
-            good = [other for at, other in enumerate(plan["clips"]) if at != index and other["use"] and not other.get("stand_in")]
-            if good:
-                far = max(good, key=lambda other: abs(other["start"] - clip["start"]))
-                clip.update(use=far["use"], frames=far["frames"], kept=far["kept"], stand_in=True)
+        usable, good = self._usable(clip), self._good(plan)
+        if not good and not usable:
+            good = [other for other in plan["clips"] if other.get("with_faults")]
+        if then == "reuse" and good:
+            used = [other["use"] for other in plan["clips"]]  # the least repeated one, and of those the farthest away
+            other = min(good, key=lambda other: (used.count(other["use"]), -abs(other["start"] - clip["start"])))
+            clip.update(use=other["use"], frames=other["frames"], kept=other["kept"], stand_in=True)
         if clip["use"] is None and then != "fail" and usable:
-            clip.update(use=f"clip-{index:03}-{min(usable)[1]}.mp4", with_faults=True)
+            chosen = min(usable)[1]
+            clip.update(use=f"clip-{index:03}-{chosen}.mp4", with_faults=[fault["says"] for fault in clip["tries"][chosen]["faults"]])
         if clip["use"] is None:
             raise Refusal(502, "clip_failed", f"Part {index + 1} of {len(plan['clips'])} could not be made well enough after "
                           f"{len(clip['tries'])} tries. The good parts are kept: send the same request again to go on.")
@@ -472,44 +524,66 @@ class Maker:
 
     # -- the whole
 
-    def _gains(self, plan: dict[str, Any]) -> list[float]:
-        """Each clip's own sound moved towards the middle loudness of all, by no more than ``even_sound_db``; silence stays."""
+    def _gains(self, plan: dict[str, Any]) -> list[float | None]:
+        """Each clip's own sound moved towards the middle loudness of all, by no more than ``even_sound_db``; silence stays.
+        None is a clip without a sound."""
         most = float(self.recipe["join"].get("even_sound_db", 0))
         loud = [checks.sound_mean_db(checks.Clip(self.folder / clip["use"], self.folder / "start.png", plan["width"], plan["height"],
                                                  self.config.ffmpeg)) for clip in plan["clips"]]
         heard = [value for value in loud if value is not None and value > -70]
-        return [max(-most, min(most, median(heard) - value)) if value in heard else 0.0 for value in loud]
+        return [None if value is None else max(-most, min(most, median(heard) - value)) if value > -70 else 0.0 for value in loud]
 
     def _join(self, plan: dict[str, Any]) -> Path:
         """One MP4. Neighbours share ``shared_frames`` frames, which are blended; so is the sound a model made with its clip."""
         clips, join, done = plan["clips"], self.recipe["join"], self.folder / "video.mp4"
-        given = (self.folder / "sound.wav").is_file()
-        share, args, graph = self.shared / self.fps, [], []
-        gains = [0.0] * len(clips) if given else self._gains(plan)
-        for number, clip in enumerate(clips):
-            length, skipped = clip["kept"] / self.fps, self.skip / self.fps
-            args += ["-i", str(self.folder / clip["use"])]
-            graph.append(f"[{number}:v]trim=start_frame={self.skip}:end_frame={clip['frames']},setpts=PTS-STARTPTS,fps={self.fps:g},format=yuv420p,settb=AVTB[v{number}]")
-            if not given:
-                graph.append(f"[{number}:a]aresample=48000,aformat=channel_layouts=stereo,volume={gains[number]:.2f}dB,atrim=start={skipped:.6f},"
-                             f"asetpts=PTS-STARTPTS,apad=whole_dur={length:.6f},atrim=end={length:.6f}[a{number}]")
-        video, sound, offset = "v0", "a0", 0.0
-        for number in range(1, len(clips)):
-            offset += clips[number - 1]["kept"] / self.fps - share
-            graph.append(f"[{video}][v{number}]xfade=transition=fade:duration={share:.6f}:offset={offset:.6f}[x{number}]")
-            video = f"x{number}"
-            if not given:
-                graph.append(f"[{sound}][a{number}]acrossfade=d={share:.6f}:c1=qsin:c2=qsin[y{number}]")
-                sound = f"y{number}"
-        total = offset + clips[-1]["kept"] / self.fps
-        if given:
-            args += ["-i", str(self.folder / "sound.wav")]
-            graph.append(f"[{len(clips)}:a]apad=whole_dur={total:.6f}[{(sound := 'given')}]")
+        given = self.folder / "sound.wav"
+        parts = [Part(self.folder / clip["use"], self.skip, clip["kept"], gain) for clip, gain in zip(clips, self._gains(plan))]
+        level = 0
+        while len(parts) > JOIN_AT_ONCE:  # lossless in between
+            groups = [parts[at:at + JOIN_AT_ONCE] for at in range(0, len(parts), JOIN_AT_ONCE)]
+            parts = [self._merge(plan, group, self.folder / f"joined-{level}-{number}.mkv",
+                                 ["-c:v", "libx264", "-preset", "ultrafast", "-qp", "0", "-c:a", "pcm_s16le"])
+                     for number, group in enumerate(groups)]
+            level += 1
         partial = self.folder / "video.part.mp4"
-        self.ffmpeg(*args, "-filter_complex", ";".join(graph), "-map", f"[{video}]", "-map", f"[{sound}]", "-t", f"{total:.6f}",
-                    *join["encode"], str(partial))
+        frames = self._merge(plan, parts, partial, join["encode"], given if given.is_file() else None).frames
+        for path in self.folder.glob("joined-*"):
+            path.unlink()
+        made = checks.small_frames(self.config.ffmpeg, partial, 16, 16, kind="gray")
+        sound = len(checks.quiet_curve(self.config.ffmpeg, partial)) * 0.02
+        if len(made) != frames or abs(sound - frames / self.fps) > 0.1:
+            raise Failed(f"the joined video has {len(made)} frames and {sound:.2f} s of sound, not {frames} frames")
         partial.replace(done)
         return done
+
+    def _merge(self, plan: dict[str, Any], parts: list["Part"], target: Path, encode: list[str], given: Path | None = None) -> "Part":
+        """Join ``parts`` into ``target``. Frames are counted, not timed, so the time stamps of a clip cannot shift anything."""
+        share, args, graph = self.shared / self.fps, [], []
+        for number, part in enumerate(parts):
+            length, skipped = part.frames / self.fps, part.skip / self.fps
+            args += ["-threads", "2", "-i", str(part.path)]
+            graph.append(f"[{number}:v]trim=start_frame={part.skip}:end_frame={part.skip + part.frames},setpts=N/({self.fps:g}*TB),"
+                         f"fps={self.fps:g},scale={plan['width']}:{plan['height']},setsar=1,format=yuv420p,settb=AVTB[v{number}]")
+            if given is None:
+                silent = part.gain is None  # a clip that came without sound gets silence, and the video goes on
+                graph.append((f"anullsrc=r=48000:cl=stereo," if silent else f"[{number}:a]aresample=48000,aformat=channel_layouts=stereo,"
+                              f"volume={part.gain:.2f}dB,atrim=start={skipped:.6f},asetpts=PTS-STARTPTS,apad=whole_dur={length:.6f},")
+                             + f"atrim=end={length:.6f}[a{number}]")
+        video, sound, frames = "v0", "a0", parts[0].frames
+        for number, part in enumerate(parts[1:], 1):
+            graph.append(f"[{video}][v{number}]xfade=transition=fade:duration={share:.6f}:offset={(frames - self.shared) / self.fps:.6f}[x{number}]")
+            video, frames = f"x{number}", frames + part.frames - self.shared
+            if given is None:
+                graph.append(f"[{sound}][a{number}]acrossfade=d={share:.6f}:c1=qsin:c2=qsin[y{number}]")
+                sound = f"y{number}"
+        if given is not None:  # the picture ends shortly after the sound, not at the end of a clip that was longer
+            args += ["-i", str(given)]
+            frames = min(frames, round((len(checks.quiet_curve(self.config.ffmpeg, given)) * 0.02 + 0.5) * self.fps))
+            graph.append(f"[{len(parts)}:a]apad=whole_dur={frames / self.fps:.6f}[given]")
+            sound = "given"
+        self.ffmpeg(*args, "-filter_complex", ";".join(graph), "-map", f"[{video}]", "-map", f"[{sound}]", "-frames:v", str(frames),
+                    "-t", f"{frames / self.fps:.6f}", *encode, str(target))
+        return Part(target, 0, frames, 0.0)
 
     def report(self) -> dict[str, Any]:
         plan = read_json(self.folder / "plan.json")
@@ -519,9 +593,8 @@ class Maker:
         return {"parts": len(clips), "ready": sum(clip["use"] is not None for clip in clips),
                 "tries": sum(len(clip["tries"]) for clip in clips),
                 "repeated_parts": [i + 1 for i, clip in enumerate(clips) if clip.get("stand_in")],
-                "parts_with_faults": [{"part": i + 1, "faults": [f["says"] for f in min(
-                    (one["faults"] for one in clip["tries"] if one["faults"]), key=len)]}
-                    for i, clip in enumerate(clips) if clip.get("with_faults")]}
+                "parts_with_faults": [{"part": i + 1, "faults": clip["with_faults"]} for i, clip in enumerate(clips)
+                                      if clip.get("with_faults")]}
 
 
 class Jobs:

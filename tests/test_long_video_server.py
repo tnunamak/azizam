@@ -28,9 +28,8 @@ STILL = {
               "moves": ["It breathes.", "It rests."], "prompt": "{scene} | {move}"},
     "clip": {"workflow": "video.generate.test", "fps": FPS, "frames": [FRAMES], "picture_inputs": ["image", "last_frame"],
              "inputs": {"steps": 2}},
-    "checks": [{"measure": "frame_count", "min": FRAMES, "max": FRAMES, "hard": True, "says": "wrong length"},
-               {"measure": "end_distance", "max": 6, "hard": True, "says": "it does not come back"},
-               {"measure": "farthest", "min": 1.0, "says": "nothing moves"},
+    "checks": [{"measure": "end_distance", "max": 6, "hard": True, "says": "it does not come back"},
+               {"measure": "farthest", "min": 5.0, "says": "nothing moves"},
                {"measure": "largest_step", "max": 20, "says": "it jumps"}],
     "bad_clip": {"tries": 2, "then": "reuse"},
     "join": {"shared_frames": SHARED, "even_sound_db": 6,
@@ -38,7 +37,7 @@ STILL = {
 SUNG = {**STILL, "id": "sung", "name": "To a sound", "sound": "required", "seconds": {"default": 2, "max": 8},
         "clip": {**STILL["clip"], "frames": [17, 25, 33], "sound_input": "audio"},
         "words": {**STILL["words"], "prompt": "{scene}{said} | {move}", "hears": "ears", "said": " Words: {words}"},
-        "checks": STILL["checks"][1:2], "bad_clip": {"tries": 2, "then": "best"}}
+        "checks": STILL["checks"][:1], "bad_clip": {"tries": 2, "then": "best"}}
 
 
 @pytest.fixture(scope="module")
@@ -96,8 +95,8 @@ def film(client, job_id, tmp_path) -> Path:
     return path
 
 
-def samples(path) -> array:
-    done = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-map", "0:a:0", "-ac", "1", "-ar", "8000", "-f", "s16le", "pipe:1"],
+def samples(path, rate=8000) -> array:
+    done = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-map", "0:a:0", "-ac", "1", "-ar", str(rate), "-f", "s16le", "pipe:1"],
                           capture_output=True, check=True)
     return array("h", done.stdout)
 
@@ -120,7 +119,7 @@ def test_one_picture_becomes_one_video_of_the_asked_length_and_leaves_no_clips(t
         path = film(client, job_id, tmp_path)
         joined = 3 * FRAMES - 2 * SHARED
         assert joined / FPS >= 2.5
-        frames = checks.grey_frames("ffmpeg", path, 96, 72)
+        frames = checks.small_frames("ffmpeg", path, 96, 72)
         assert len(frames) == joined  # not one frame lost or doubled at a join
         assert abs(len(samples(path)) / 8000 - joined / FPS) < 0.06
         for order in gateway.orders:
@@ -136,7 +135,7 @@ def test_one_picture_becomes_one_video_of_the_asked_length_and_leaves_no_clips(t
         assert not list((tmp_path / "work").rglob("clip-*"))
         # Every join rests on the picture: the frames in the middle of a join are the picture itself.
         (tmp_path / "start.png").write_bytes(gateway.orders[0]["image"])
-        still = checks.grey_frames("ffmpeg", tmp_path / "start.png", 96, 72)[0]
+        still = checks.small_frames("ffmpeg", tmp_path / "start.png", 96, 72)[0]
         for join in (1, 2):
             assert checks.distance(frames[join * (FRAMES - SHARED) + 1], still) < 10
 
@@ -155,12 +154,43 @@ def test_a_clip_that_never_passes_is_replaced_by_a_good_one_of_the_same_loop(tmp
     with ClipGateway() as gateway, running(tmp_path, gateway) as client:
         gateway.script = {1: "elsewhere", 2: "elsewhere"}
         body = wait(client, job_of(submit(client, picture)))
-        assert body["state"] == "ready" and body["report"]["ready"] == 3, body
-    # Nothing to stand in: the first clip has no good neighbour yet, and leaving the picture is a hard fault.
+        assert body["state"] == "ready" and body["report"]["repeated_parts"] == [2], body
+    # The place of the bad clip makes no difference: the first one waits for a good one that comes later.
+    with ClipGateway() as gateway, running(tmp_path / "1", gateway) as client:
+        gateway.script = {0: "elsewhere", 1: "elsewhere"}
+        body = wait(client, job_of(submit(client, picture)))
+        assert body["state"] == "ready" and body["report"]["repeated_parts"] == [1], body
+    # No clip is good, and leaving the picture is a hard fault: the job ends after three places, not after all of them.
     with ClipGateway() as gateway, running(tmp_path / "2", gateway) as client:
         gateway.default = "elsewhere"
+        body = wait(client, job_of(submit(client, picture, seconds=5)))
+        assert body["state"] == "failed" and "Part 1 of 6" in body["error"]["message"], body
+        assert len(gateway.orders) == service.HOPELESS * STILL["bad_clip"]["tries"]
+
+
+def test_clips_with_only_soft_faults_still_give_a_video_and_the_report_tells_them(tmp_path, picture):
+    with ClipGateway() as gateway, running(tmp_path, gateway) as client:
+        gateway.default = "frozen"
+        gateway.script = {0: "elsewhere", 1: "elsewhere"}
         body = wait(client, job_of(submit(client, picture)))
-        assert body["state"] == "failed" and "Part 1 of 3" in body["error"]["message"], body
+        assert body["state"] == "ready" and body["report"]["repeated_parts"] == [1], body
+        assert [row["part"] for row in body["report"]["parts_with_faults"]] == [2, 3], body
+
+
+def test_a_clip_of_the_wrong_length_is_made_again_and_a_silent_one_does_not_stop_the_join(tmp_path, picture, monkeypatch):
+    monkeypatch.setattr(service, "JOIN_AT_ONCE", 2)  # and a long row of clips is joined in groups, to the same frame count
+    with ClipGateway() as gateway, running(tmp_path, gateway) as client:
+        gateway.script = {0: "short", 2: "mute"}
+        job_id = job_of(submit(client, picture))
+        body = wait(client, job_id)
+        assert body["state"] == "ready" and body["report"]["tries"] == 4, body
+        path = film(client, job_id, tmp_path)
+        joined = 3 * FRAMES - 2 * SHARED
+        assert len(checks.small_frames("ffmpeg", path, 96, 72)) == joined
+        heard = samples(path)
+        assert abs(len(heard) / 8000 - joined / FPS) < 0.06
+        middle, end = heard[len(heard) // 2 - 400:len(heard) // 2 + 400], heard[-2400:-800]
+        assert max(map(abs, middle)) < 100 < max(map(abs, end))
 
 
 def test_a_soft_fault_is_kept_as_the_best_try_and_told(tmp_path, picture):
@@ -225,19 +255,21 @@ def test_a_given_sound_is_cut_in_its_pauses_sent_piece_by_piece_and_kept_whole(t
         start = 0
         whole = tmp_path / "whole.wav"
         whole.write_bytes(sound)
-        given = samples(whole)
+        given = samples(whole, 48000)  # 2000 samples to a frame, so that a cut never falls between two samples
         for order, length in zip(gateway.orders, lengths):
             piece = tmp_path / "piece.wav"
             piece.write_bytes(order["audio"])
-            heard = samples(piece)
-            assert abs(len(heard) / 8000 - length / FPS) < 0.01  # exactly as long as its clip
-            at = round(start / FPS * 8000)
+            heard = samples(piece, 48000)
+            assert abs(len(heard) / 48000 - length / FPS) < 0.01  # exactly as long as its clip
+            at = start * 2000
             part = given[at:at + len(heard)]
             wrong = sum(abs(a - b) for a, b in zip(heard, part)) / max(1, len(part))
             assert wrong < 200, (start, wrong)  # and it is that very part of the sound
             start += length - SHARED
         # The finished video carries the sound that was given, not the one the clips came with.
-        final = samples(path)
+        # It ends half a second after that sound, and not with the last clip.
+        final, given = samples(path), samples(whole)
+        assert len(checks.small_frames("ffmpeg", path, 96, 72)) == min(round(4.9 * FPS), start + SHARED)
         loud = [sum(map(abs, final[i:i + 800])) / 800 > 500 for i in range(0, len(given) - 800, 800)]
         want = [sum(map(abs, given[i:i + 800])) / 800 > 500 for i in range(0, len(given) - 800, 800)]
         assert sum(a != b for a, b in zip(loud, want)) <= 4
@@ -250,7 +282,7 @@ def test_a_clip_whose_first_frames_are_never_right_can_lose_them(tmp_path, pictu
         body = wait(client, job_id)
         assert body["state"] == "ready", body
         count = len(gateway.orders)
-        assert len(checks.grey_frames("ffmpeg", film(client, job_id, tmp_path), 96, 72)) == count * (FRAMES - 4) - (count - 1) * SHARED
+        assert len(checks.small_frames("ffmpeg", film(client, job_id, tmp_path), 96, 72)) == count * (FRAMES - 4) - (count - 1) * SHARED
 
 
 def test_the_recipes_own_words_serve_when_no_model_can_see_the_picture(tmp_path, picture):
@@ -305,15 +337,17 @@ def test_the_measures_tell_good_clips_from_bad_ones(tmp_path, picture):
     for kind in ("good", "frozen", "elsewhere", "cut"):
         make_clip(still, tmp_path / f"{kind}.mp4", 25, 128, 96, kind)
         seen[kind] = checks.Clip(tmp_path / f"{kind}.mp4", still, 128, 96)
-    assert {kind: checks.frame_count(clip) for kind, clip in seen.items()} == dict.fromkeys(seen, 25)
-    assert max(starts := {kind: checks.start_distance(clip) for kind, clip in seen.items()}.values()) < 3, starts
-    assert checks.end_distance(seen["good"]) < 3 < 10 < checks.end_distance(seen["elsewhere"])
-    assert checks.farthest(seen["frozen"]) < 3 < checks.farthest(seen["good"])
+    assert {kind: len(clip.all_frames) for kind, clip in seen.items()} == dict.fromkeys(seen, 25)
+    assert max(starts := {kind: checks.start_distance(clip) for kind, clip in seen.items()}.values()) < 5, starts
+    assert checks.end_distance(seen["good"]) < 5 < 10 < checks.end_distance(seen["elsewhere"])
+    assert checks.end_worst_place(seen["good"]) < 20 < 60 < checks.end_worst_place(seen["elsewhere"])
+    assert len(checks.Clip(tmp_path / "good.mp4", still, 128, 96, skip=4).frames) == 21  # what the join drops does not count
+    assert checks.farthest(seen["frozen"]) < 5 < checks.farthest(seen["good"])
     assert checks.largest_step(seen["good"]) < 10 < checks.largest_step(seen["cut"])
     assert checks.sharpness(seen["frozen"]) == pytest.approx(1, abs=0.15)
     assert -40 < checks.sound_mean_db(seen["good"]) < -10
     with pytest.raises(checks.Unreadable):
-        checks.frame_count(checks.Clip(tmp_path / "raw.txt", still, 128, 96))
+        checks.start_distance(checks.Clip(tmp_path / "raw.txt", still, 128, 96))
 
 
 def test_a_sound_is_cut_where_it_is_quietest_and_covered_to_its_end():

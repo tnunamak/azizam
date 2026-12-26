@@ -20,26 +20,26 @@ FPS = 24
 WORDS = {"scene": "A lamp on a table.", "moves": ["The light flickers softly.", "The lamp sways and rests."]}
 
 
-def make_clip(picture: Path, target: Path, frames: int, width: int, height: int, kind: str = "good", tone: int = 440) -> None:
-    """One clip of ``frames`` frames. ``kind``: good, frozen, elsewhere (does not come back) or cut (one hard jump)."""
+def make_clip(picture: Path, target: Path, frames: int, width: int, height: int, kind: str = "good") -> None:
+    """One clip of ``frames`` frames. ``kind``: good, frozen, elsewhere (does not come back), cut (one hard jump) or mute."""
+    mute, kind = kind == "mute", "good" if kind == "mute" else kind
     last = frames - 1
     box = width // 4
-    path = {"good": f"-{box}+{width // 2}*sin(PI*n/{last})", "frozen": f"-{box}",
-            "elsewhere": f"-{box}+{width}*n/{last}*0.8", "cut": f"if(between(n,{frames // 2},{frames // 2 + 3}),{box},-{box})"}[kind]
-    size = f"{box}x{height}" if kind != "cut" else f"{width}x{height}"
-    if kind == "cut":
-        path = f"if(between(n,{frames // 2},{frames // 2 + 3}),0,-{width})"
+    n = f"round(t*{FPS})"  # overlay's own n starts at 0 in some versions of ffmpeg and at 1 in others
+    path = {"good": f"-{box}+{width // 2}*sin(PI*{n}/{last})", "frozen": f"-{box}", "elsewhere": f"-{box}+{width}*{n}/{last}*0.8",
+            "cut": f"if(between({n},{frames // 2},{frames // 2 + 3}),0,-{width})"}[kind]
+    size = f"{width if kind == 'cut' else box}x{height}"
     subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-loop", "1", "-framerate", str(FPS), "-i", str(picture),
-                    "-f", "lavfi", "-i", f"color=white:s={size}:r={FPS}", "-f", "lavfi", "-i", f"sine={tone}:r=48000",
+                    "-f", "lavfi", "-i", f"color=white:s={size}:r={FPS}", "-f", "lavfi", "-i", "sine=440:r=48000",
                     "-filter_complex", f"[0:v]scale={width}:{height}[p];[p][1:v]overlay=x='{path}':y=0:eval=frame[v]",
-                    "-map", "[v]", "-map", "2:a", "-frames:v", str(frames), "-t", f"{frames / FPS:.6f}",
+                    "-map", "[v]", *(() if mute else ("-map", "2:a")), "-frames:v", str(frames), "-t", f"{frames / FPS:.6f}",
                     "-c:v", "libx264", "-preset", "ultrafast", "-crf", "8", "-pix_fmt", "yuv420p", "-c:a", "aac", str(target)],
                    check=True)
 
 
 class ClipGateway:
     def __init__(self) -> None:
-        self.script: dict[int, str] = {}  # order number -> good | frozen | elsewhere | cut | failed | slow | refused
+        self.script: dict[int, str] = {}  # order number -> good | frozen | elsewhere | cut | mute | short | failed | slow | refused
         self.default = "good"
         self.orders: list[dict[str, Any]] = []
         self.jobs: dict[str, dict[str, Any]] = {}
@@ -163,11 +163,12 @@ class ClipGateway:
             http.answer(422, {"error": {"message": "private detail /srv/engine"}})
             return
         job = {"id": f"job-{number}", "status": "queued", "kind": kind, "bytes": b""}
-        if kind in ("good", "frozen", "elsewhere", "cut"):
+        if kind in ("good", "frozen", "elsewhere", "cut", "mute", "short"):
             folder = Path(self.folder.name)
             picture, clip = folder / f"{number}.png", folder / f"{number}.mp4"
             picture.write_bytes(order["image"])
-            make_clip(picture, clip, int(order["frames"]), int(order["width"]), int(order["height"]), kind)
+            make_clip(picture, clip, int(order["frames"]) - (4 if kind == "short" else 0), int(order["width"]), int(order["height"]),
+                      "good" if kind == "short" else kind)
             job["bytes"] = clip.read_bytes()
         self.jobs[job["id"]] = job
         self.keys[once] = (job["id"], said)

@@ -1,8 +1,9 @@
 """Measures of one finished video clip, taken with ffmpeg on the processor. No graphics card, no model, no extra package.
 
 Each measure is one number with a plain meaning; which measures count and where the limits are is data in the recipe file
-(``long_video_recipes.json``), because the limits belong to the model that made the clip. Distances are mean absolute grey
+(``long_video_recipes.json``), because the limits belong to the model that made the clip. Distances are mean absolute colour
 levels (0 to 255) between small pictures of about 96 pixels, so they see a changed framing, a cut or a flash, and not grain.
+Only what is kept of a clip is measured: the first ``skip`` frames, which the join drops, do not count.
 """
 from __future__ import annotations
 
@@ -16,6 +17,7 @@ from pathlib import Path
 from statistics import median
 
 THUMB = 96
+TILE = 12  # pixels of a thumbnail: about an eighth of its long side
 SHARP_WIDTH = 480
 
 
@@ -34,12 +36,13 @@ def even(value: float) -> int:
     return max(2, round(value / 2) * 2)
 
 
-def grey_frames(ffmpeg: str, source: Path, width: int, height: int, *, before: str = "", after: str = "") -> list[bytes]:
-    """Every frame as ``width * height`` grey bytes. ``before`` and ``after`` are filters around the scaling."""
-    chain = ",".join(part for part in (before, f"scale={width}:{height}:flags=area", "format=gray", after) if part)
+def small_frames(ffmpeg: str, source: Path, width: int, height: int, *, kind: str = "rgb24", before: str = "",
+                 after: str = "") -> list[bytes]:
+    """Every frame as small raw pictures, in colour or ``gray``. ``before`` and ``after`` are filters around the scaling."""
+    chain = ",".join(part for part in (before, f"scale={width}:{height}:flags=area", f"format={kind}", after) if part)
     raw = _run(ffmpeg, "-i", str(source), "-map", "0:v:0", "-vf", chain, "-fps_mode", "passthrough",
-               "-f", "rawvideo", "-pix_fmt", "gray", "pipe:1").stdout
-    size = width * height
+               "-f", "rawvideo", "-pix_fmt", kind, "pipe:1").stdout
+    size = width * height * (3 if kind == "rgb24" else 1)
     return [raw[at:at + size] for at in range(0, len(raw) - size + 1, size)]
 
 
@@ -56,6 +59,7 @@ class Clip:
     width: int
     height: int
     ffmpeg: str = "ffmpeg"
+    skip: int = 0
 
     @property
     def _thumb(self) -> tuple[int, int]:
@@ -63,15 +67,19 @@ class Clip:
         return even(self.width * scale), even(self.height * scale)
 
     @cached_property
+    def all_frames(self) -> list[bytes]:
+        return small_frames(self.ffmpeg, self.path, *self._thumb)
+
+    @cached_property
     def frames(self) -> list[bytes]:
-        frames = grey_frames(self.ffmpeg, self.path, *self._thumb)
+        frames = self.all_frames[self.skip:]
         if len(frames) < 3:
             raise Unreadable("the clip has fewer than three frames")
         return frames
 
     @cached_property
     def picture(self) -> bytes:
-        return grey_frames(self.ffmpeg, self.still, *self._thumb)[0]
+        return small_frames(self.ffmpeg, self.still, *self._thumb)[0]
 
     @cached_property
     def light(self) -> list[float]:
@@ -84,16 +92,12 @@ class Clip:
     def _edges(self, source: Path, before: str = "") -> list[float]:
         height = even(self.height * SHARP_WIDTH / self.width)
         return [sum(frame) / len(frame)
-                for frame in grey_frames(self.ffmpeg, source, SHARP_WIDTH, height, before=before, after="sobel")]
+                for frame in small_frames(self.ffmpeg, source, SHARP_WIDTH, height, kind="gray", before=before, after="sobel")]
 
     @cached_property
     def loudness(self) -> dict[str, float]:
         said = _run(self.ffmpeg, "-i", str(self.path), "-map", "0:a:0?", "-af", "volumedetect", "-f", "null", "-").stderr
         return {name.decode(): float(value) for name, value in re.findall(rb"(max|mean)_volume: (-?[\d.]+) dB", said)}
-
-
-def frame_count(clip: Clip) -> float:
-    return float(len(clip.frames))
 
 
 def start_distance(clip: Clip) -> float:
@@ -104,6 +108,19 @@ def start_distance(clip: Clip) -> float:
 def end_distance(clip: Clip) -> float:
     """How far the last frame is from the picture. The next clip starts on the picture, so this is the visible join."""
     return distance(clip.frames[-1], clip.picture)
+
+
+def end_worst_place(clip: Clip) -> float:
+    """The same at the join, but only in the one place of the picture (about an eighth of it each way) where it is worst: a
+    hand or a cup that did not come back changes the whole picture too little to see it in ``end_distance``."""
+    width, height = clip._thumb
+    last, picture, row = clip.frames[-1], clip.picture, width * 3
+    worst = 0.0
+    for top in range(0, height - TILE + 1, TILE):
+        for left in range(0, row - TILE * 3 + 1, TILE * 3):
+            places = [slice(y * row + left, y * row + left + TILE * 3) for y in range(top, top + TILE)]
+            worst = max(worst, sum(distance(last[place], picture[place]) for place in places) / TILE)
+    return worst
 
 
 def farthest(clip: Clip) -> float:
@@ -145,7 +162,7 @@ def sound_mean_db(clip: Clip) -> float | None:
 
 MEASURES: dict[str, Callable[[Clip], float | None]] = {
     measure.__name__: measure for measure in (
-        frame_count, start_distance, end_distance, farthest, largest_step, flash, light_drift, sharpness,
+        start_distance, end_distance, end_worst_place, farthest, largest_step, flash, light_drift, sharpness,
         sound_peak_db, sound_mean_db)}
 
 
@@ -164,8 +181,8 @@ def word_error(expected: str, heard: str) -> float:
 
 def quiet_curve(ffmpeg: str, sound: Path, *, rate: int = 8000, window_s: float = 0.02) -> list[float]:
     """The energy of a sound in windows of ``window_s``, to find where a cut disturbs least."""
-    samples = array("h", _run(ffmpeg, "-i", str(sound), "-map", "0:a:0", "-ac", "1", "-ar", str(rate), "-f", "s16le", "pipe:1").stdout)
-    size = int(rate * window_s)
+    samples = array("h", _run(ffmpeg, "-i", str(sound), "-map", "0:a:0", "-ac", "2", "-ar", str(rate), "-f", "s16le", "pipe:1").stdout)
+    size = int(rate * window_s) * 2  # both channels count, so that opposite ones do not read as silence
     return [sum(value * value for value in samples[at:at + size]) / size for at in range(0, len(samples), size)]
 
 

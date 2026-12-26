@@ -27,9 +27,9 @@
         "inputs": {"frame_rate": 24, "image_strength": 0.7, "last_frame_strength": 1}
       },
       "checks": [
-        {"measure": "frame_count", "min": 121, "max": 121, "hard": true, "says": "the clip has the wrong length"},
         {"measure": "start_distance", "max": 5, "hard": true, "says": "it does not start on the picture"},
         {"measure": "end_distance", "max": 5, "hard": true, "says": "it does not end on the picture"},
+        {"measure": "end_worst_place", "max": 30, "says": "a part of the picture did not come back"},
         {"measure": "light_drift", "max": 8, "says": "it gets lighter or darker"},
         {"measure": "farthest", "min": 1.2, "says": "nothing moves"},
         {"measure": "farthest", "max": 40, "hard": true, "says": "it leaves the framing of the picture"},
@@ -47,6 +47,7 @@
     {
       "id": "still-minute-fine",
       "name": "Moving picture, one minute, finer",
+      "offered": false,
       "sound": "none",
       "seconds": {"default": 62, "max": 180},
       "sizes": [[960, 544], [544, 960], [736, 736]],
@@ -71,9 +72,9 @@
         "inputs": {"steps": 8}
       },
       "checks": [
-        {"measure": "frame_count", "min": 243, "max": 243, "hard": true, "says": "the clip has the wrong length"},
         {"measure": "start_distance", "max": 5, "hard": true, "says": "it does not start on the picture"},
         {"measure": "end_distance", "max": 5, "hard": true, "says": "it does not end on the picture"},
+        {"measure": "end_worst_place", "max": 30, "says": "a part of the picture did not come back"},
         {"measure": "farthest", "min": 1.2, "says": "nothing moves"},
         {"measure": "farthest", "max": 40, "hard": true, "says": "it leaves the framing of the picture"},
         {"measure": "largest_step", "max": 12, "says": "it jumps"},
@@ -89,7 +90,7 @@
     {
       "id": "voice-minute",
       "name": "Picture that speaks or sings",
-      "ready": false,
+      "offered": false,
       "sound": "required",
       "seconds": {"default": 62, "max": 300},
       "sizes": [[960, 512], [512, 960], [704, 704]],
@@ -116,9 +117,9 @@
         "inputs": {"frame_rate": 24, "image_strength": 0.7, "last_frame_strength": 1}
       },
       "checks": [
-        {"measure": "frame_count", "min": 73, "max": 145, "hard": true, "says": "the clip has the wrong length"},
         {"measure": "start_distance", "max": 5, "hard": true, "says": "it does not start on the picture"},
         {"measure": "end_distance", "max": 5, "hard": true, "says": "it does not end on the picture"},
+        {"measure": "end_worst_place", "max": 30, "says": "a part of the picture did not come back"},
         {"measure": "farthest", "min": 1.2, "says": "nothing moves"},
         {"measure": "farthest", "max": 40, "hard": true, "says": "it leaves the framing of the picture"},
         {"measure": "largest_step", "max": 12, "says": "it jumps"},
@@ -134,7 +135,7 @@
     {
       "id": "voice-minute-fine",
       "name": "Picture that speaks or sings, finer",
-      "ready": false,
+      "offered": false,
       "sound": "required",
       "seconds": {"default": 62, "max": 300},
       "sizes": [[960, 544], [544, 960], [736, 736]],
@@ -161,9 +162,9 @@
         "inputs": {"steps": 8}
       },
       "checks": [
-        {"measure": "frame_count", "min": 124, "max": 175, "hard": true, "says": "the clip has the wrong length"},
         {"measure": "start_distance", "max": 5, "hard": true, "says": "it does not start on the picture"},
         {"measure": "end_distance", "max": 5, "hard": true, "says": "it does not end on the picture"},
+        {"measure": "end_worst_place", "max": 30, "says": "a part of the picture did not come back"},
         {"measure": "farthest", "min": 1.2, "says": "nothing moves"},
         {"measure": "farthest", "max": 40, "hard": true, "says": "it leaves the framing of the picture"},
         {"measure": "largest_step", "max": 12, "says": "it jumps"},
