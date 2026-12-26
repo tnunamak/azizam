@@ -10813,7 +10813,8 @@ async def proxy_graph_image_edit_request(
     if output_shape_error is not None:
         return output_shape_error
     try:
-        n = int(form.get("n", 1))
+        n_raw = form.get("n")
+        n = int(1 if n_raw is None else n_raw)
     except (TypeError, ValueError):
         _record_image_input(receipt, "n", rejected_reason="not_integer")
         return Response(
@@ -10829,7 +10830,8 @@ async def proxy_graph_image_edit_request(
             media_type="application/json",
         )
     _record_image_input(receipt, "n")
-    response_format = str(form.get("response_format", "b64_json"))
+    response_format_raw = form.get("response_format")
+    response_format = str("b64_json" if response_format_raw is None else response_format_raw)
     if response_format not in ("b64_json", "url"):
         _record_image_input(receipt, "response_format", rejected_reason="unsupported_value")
         return Response(

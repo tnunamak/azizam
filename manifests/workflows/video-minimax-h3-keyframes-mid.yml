@@ -8,7 +8,7 @@ capability: video
 annotations:
   azizam.dev/status-capabilities:
     supports_i2v: true
-    supports_audio: false
+    supports_audio: true
     two_stage: false
   azizam.dev/backfill:
     capability: intent-prefix rule, schema 1 to 2
