@@ -3617,6 +3617,12 @@
       "access": "own-account"
     },
     {
+      "handler": "proxy.user_portal_change_management_key_expiry",
+      "method": "PATCH",
+      "path": "/me/api/management-keys/{credential_id}",
+      "access": "own-account"
+    },
+    {
       "handler": "proxy.user_portal_revoke_management_key",
       "method": "DELETE",
       "path": "/me/api/management-keys/{credential_id}",
