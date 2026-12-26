@@ -150,6 +150,10 @@ def test_a_shipped_recipe_orders_only_what_its_workflow_accepts(name):
             assert spec.get("minimum", value) <= value <= spec.get("maximum", value), (key, value)
             if spec.get("step"):
                 assert (value - spec.get("offset", 0)) % spec["step"] == 0, (key, value)
+        largest = sorted(map(int, video["size"]["max"].split("x")))
+        side = sorted((order["width"], order["height"]))
+        assert side[0] <= largest[0] and side[1] <= largest[1], order
+        assert video["size"].get("may_turn") or order["width"] >= order["height"], order
         assert order["width"] % video["size"]["multiple"] == order["height"] % video["size"]["multiple"] == 0, order
     assert clip["fps"] == video["grid"]["fps"]
 
@@ -161,4 +165,4 @@ def test_a_shipped_recipe_checks_the_length_and_both_ends_of_every_clip(name):
     assert {"frame_count", "start_distance", "end_distance"} <= set(rules) <= set(checks.MEASURES)
     assert (rules["frame_count"]["min"], rules["frame_count"]["max"]) == (min(recipe["clip"]["frames"]), max(recipe["clip"]["frames"]))
     assert recipe["seconds"]["default"] > 60
-    assert recipe["words"]["prompt"].format(scene="S", move="M") and "{count}" in recipe["words"]["ask"] and "{wish}" in recipe["words"]["ask"]
+    assert recipe["words"]["prompt"].format(scene="S", move="M", said="") and "{count}" in recipe["words"]["ask"] and "{wish}" in recipe["words"]["ask"]

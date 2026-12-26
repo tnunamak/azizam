@@ -532,9 +532,11 @@ class ShippedManifestInputModalityTests(unittest.TestCase):
         "video-ltx-2.5-i2v.yml": ("text", "image"),
         "video-ltx-2.5-keyframes-mid.yml": ("text", "image"),
         "video-ltx-2.5-keyframes.yml": ("text", "image"),
+        "video-ltx-2.5-keyframes-sound.yml": ("text", "image", "audio"),
         "video-minimax-h3-i2v.yml": ("text", "image"),
         "video-minimax-h3-keyframes-mid.yml": ("text", "image"),
         "video-minimax-h3-keyframes.yml": ("text", "image"),
+        "video-minimax-h3-keyframes-sound.yml": ("text", "image", "audio"),
     }
 
     def test_image_inputs_are_not_named_by_the_intent_family(self) -> None:

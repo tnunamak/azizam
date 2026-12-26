@@ -1397,5 +1397,68 @@
    "CONDITIONING",
    "LATENT"
   ]
+ },
+ "LoadAudio": {
+  "input": {
+   "optional": {},
+   "required": {
+    "audio": [
+     "azizam-sound.wav",
+     "example_1.wav"
+    ]
+   }
+  },
+  "output": [
+   "AUDIO"
+  ]
+ },
+ "SolidMask": {
+  "input": {
+   "optional": {},
+   "required": {
+    "height": "INT",
+    "value": "FLOAT",
+    "width": "INT"
+   }
+  },
+  "output": [
+   "MASK"
+  ]
+ },
+ "SetLatentNoiseMask": {
+  "input": {
+   "optional": {},
+   "required": {
+    "mask": "MASK",
+    "samples": "LATENT"
+   }
+  },
+  "output": [
+   "LATENT"
+  ]
+ },
+ "LTXVAudioVAEEncode": {
+  "input": {
+   "optional": {},
+   "required": {
+    "audio": "AUDIO",
+    "audio_vae": "VAE"
+   }
+  },
+  "output": [
+   "LATENT"
+  ]
+ },
+ "VAEEncodeAudio": {
+  "input": {
+   "optional": {},
+   "required": {
+    "audio": "AUDIO",
+    "vae": "VAE"
+   }
+  },
+  "output": [
+   "LATENT"
+  ]
  }
 }

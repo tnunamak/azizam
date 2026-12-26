@@ -37,6 +37,7 @@ STILL = {
              "encode": ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "10", "-pix_fmt", "yuv420p", "-c:a", "aac"]}}
 SUNG = {**STILL, "id": "sung", "name": "To a sound", "sound": "required", "seconds": {"default": 2, "max": 8},
         "clip": {**STILL["clip"], "frames": [17, 25, 33], "sound_input": "audio"},
+        "words": {**STILL["words"], "prompt": "{scene}{said} | {move}", "hears": "ears", "said": " Words: {words}"},
         "checks": STILL["checks"][1:2], "bad_clip": {"tries": 2, "then": "best"}}
 
 
@@ -212,10 +213,12 @@ def test_a_cancel_stops_the_clip_at_the_gateway_and_drops_the_work(tmp_path, pic
 def test_a_given_sound_is_cut_in_its_pauses_sent_piece_by_piece_and_kept_whole(tmp_path, picture):
     sound = beeps([300, 500, 700, 900])  # 4.4 s
     with ClipGateway() as gateway, running(tmp_path, gateway) as client:
+        gateway.heard = "la  la"
         job_id = job_of(submit(client, picture, "sung", sound))
         body = wait(client, job_id)
         assert body["state"] == "ready", body
         path = film(client, job_id, tmp_path)
+        assert all(order["prompt"].startswith(f"{WORDS['scene']} Words: la la | ") for order in gateway.orders)
         lengths = [int(order["frames"]) for order in gateway.orders]
         assert set(lengths) <= {17, 25, 33} and sum(lengths) - SHARED * (len(lengths) - 1) >= 4.4 * FPS - 1
         start = 0

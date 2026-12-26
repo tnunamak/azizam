@@ -107,6 +107,8 @@ def load_recipes(path: Path) -> dict[str, dict[str, Any]]:
             raise ValueError(f"{where}: needs sizes, and clips longer than their joins")
         if join["shared_frames"] < 1:
             raise ValueError(f"{where}: two clips share at least one frame, the picture itself")
+        if recipe["words"].get("hears") and "{words}" not in recipe["words"].get("said", ""):
+            raise ValueError(f"{where}: a recipe that hears the words says where they go")
         if not recipe["words"]["moves"]:
             raise ValueError(f"{where}: needs at least one move")
         for rule in recipe["checks"]:
@@ -337,7 +339,7 @@ class Maker:
         clips, start = [], 0
         for index, length in enumerate(frames):
             clips.append({"start": start, "kept": length, "frames": length + self.skip, "prompt": self.recipe["words"]["prompt"].format(
-                scene=scene, move=moves[index % len(moves)]), "seed": chance.randrange(2**32), "tries": [], "use": None})
+                scene=scene, move=moves[index % len(moves)], said="{said}"), "seed": chance.randrange(2**32), "tries": [], "use": None})
             start += length - self.shared
         plan = {"width": width, "height": height, "clips": clips}
         write_json(self.folder / "plan.json", plan)
@@ -393,8 +395,20 @@ class Maker:
                 clip["use"] = target.name
             write_json(self.folder / "plan.json", plan)
 
+    def _said(self, plan: dict[str, Any], clip: dict[str, Any], part: Path) -> str:
+        """The sentence with the words of this clip's part of the sound; kept, because a repeated order must be the same one."""
+        words = self.recipe["words"]
+        if "said" not in clip:
+            try:
+                heard = " ".join(self.gateway.heard(words["hears"], part).split())
+            except (Refusal, ValueError, AttributeError):
+                heard = ""  # nobody here can listen; the clip still gets the sound itself
+            clip["said"] = words["said"].replace("{words}", heard) if heard else ""
+            write_json(self.folder / "plan.json", plan)
+        return clip["said"]
+
     def _order(self, plan: dict[str, Any], clip: dict[str, Any], seed: int, target: Path, once: str) -> None:
-        spec, files = self.recipe["clip"], {}
+        spec, files, said = self.recipe["clip"], {}, ""
         for name in spec["picture_inputs"]:
             files[name] = self.folder / "start.png"
         if (self.folder / "sound.wav").is_file():
@@ -405,7 +419,8 @@ class Maker:
                         f"atrim=start={max(0.0, begin):.6f},asetpts=PTS-STARTPTS,{quiet}apad=whole_dur={length:.6f},atrim=end={length:.6f}",
                         str(part))
             files[spec["sound_input"]] = part
-        fields = {**spec["inputs"], "prompt": clip["prompt"], "seed": seed, "frames": clip["frames"],
+            said = self._said(plan, clip, part) if self.recipe["words"].get("hears") else ""
+        fields = {**spec["inputs"], "prompt": clip["prompt"].replace("{said}", said), "seed": seed, "frames": clip["frames"],
                   "width": plan["width"], "height": plan["height"]}
         self.gateway.run(spec["workflow"], fields, files, target, once=once)
         for number, step in enumerate(self.recipe.get("after_each_clip") or []):

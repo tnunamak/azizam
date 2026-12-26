@@ -26,7 +26,7 @@ video:
     image: image
     image_strength: image_strength
     last_image: last_frame
-  size: {default: 960x512, max: 1280x704, multiple: 64}
+  size: {default: 960x512, max: 1280x704, multiple: 64, may_turn: true}
   length: {min_seconds: 1, max_seconds: 10}
   grid: {fps: 24, step: 8, offset: 1}
   requires: [image, extensions]
@@ -110,7 +110,7 @@ inputs:
     help: Video height in pixels.
     type: integer
     minimum: 64
-    maximum: 704
+    maximum: 1280
 outputs:
   video:
     media_type: video/mp4
