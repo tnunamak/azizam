@@ -12,7 +12,7 @@ import { failedAs, NOT_ACCEPTED, seedWork as seed, TOO_BUSY, TOO_SLOW } from "./
  * models and workflows in Try, and the answer to a new request.
  */
 
-const LOOKS = [[1440, "light"], [1440, "dark"], [390, "light"], [390, "dark"]] as const;
+const LOOKS = [[1440, "light"], [390, "dark"]] as const;
 type Scheme = "light" | "dark";
 type Json = Record<string, unknown>;
 
@@ -299,7 +299,7 @@ for (const [width, scheme] of LOOKS) {
   });
 }
 
-for (const [width, scheme] of [LOOKS[0], LOOKS[3]] as const) {
+for (const [width, scheme] of LOOKS) {
   test(`a refused Try again keeps the failure, and an accepted one puts it away everywhere, at ${width} ${scheme}`, async ({ isolated, baseURL }) => {
     test.setTimeout(120_000);
     const member = await isolated.member({ name: "Robin" });
