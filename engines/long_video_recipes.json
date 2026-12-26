@@ -36,7 +36,7 @@
         {"measure": "largest_step", "max": 12, "says": "it jumps"},
         {"measure": "flash", "max": 2, "says": "it flashes"}
       ],
-      "bad_clip": {"tries": 3, "then": "reuse"},
+      "bad_clip": {"tries": 3, "then": "reuse", "most_repeated": 0.34},
       "join": {
         "skip_frames": 4,
         "shared_frames": 4,
@@ -80,7 +80,7 @@
         {"measure": "largest_step", "max": 12, "says": "it jumps"},
         {"measure": "flash", "max": 2, "says": "it flashes"}
       ],
-      "bad_clip": {"tries": 3, "then": "reuse"},
+      "bad_clip": {"tries": 3, "then": "reuse", "most_repeated": 0.34},
       "join": {
         "shared_frames": 4,
         "even_sound_db": 6,

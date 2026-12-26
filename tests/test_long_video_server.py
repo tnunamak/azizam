@@ -168,6 +168,35 @@ def test_a_clip_that_never_passes_is_replaced_by_a_good_one_of_the_same_loop(tmp
         assert len(gateway.orders) == service.HOPELESS * STILL["bad_clip"]["tries"]
 
 
+def test_an_engine_that_is_down_is_waited_for_and_costs_no_try(tmp_path, picture):
+    with ClipGateway() as gateway, running(tmp_path, gateway) as client:
+        gateway.script = dict.fromkeys(range(1, 8), "down")  # one good clip, then an outage longer than all tries of the rest
+        body = wait(client, job_of(submit(client, picture)))
+        assert body["state"] == "ready", body
+        assert body["report"]["repeated_parts"] == [] and body["report"]["tries"] == 3, body
+        assert len(gateway.orders) == 10
+
+
+def test_an_engine_that_stays_down_fails_the_job_in_plain_words_and_the_same_request_goes_on(tmp_path, picture):
+    with ClipGateway() as gateway, running(tmp_path, gateway, limits={"patience_s": 0.5}) as client:
+        gateway.default, gateway.script = "down", {0: "good"}
+        body = wait(client, job_of(submit(client, picture)))
+        assert body["state"] == "failed" and body["error"]["message"] == service.ENGINE_GONE, body
+        gateway.default, before = "good", len(gateway.orders)
+        assert wait(client, job_of(submit(client, picture)))["state"] == "ready"
+        assert len(gateway.orders) == before + 2
+
+
+def test_a_video_of_mostly_the_same_clip_is_not_called_ready(tmp_path, picture):
+    with ClipGateway() as gateway, running(tmp_path, gateway) as client:
+        gateway.default, gateway.script = "elsewhere", {0: "good"}
+        body = wait(client, job_of(submit(client, picture)))
+        assert body["state"] == "failed" and "Only 1 of 3 parts" in body["error"]["message"], body
+        gateway.default = "good"
+        body = wait(client, job_of(submit(client, picture)))
+        assert body["state"] == "ready" and body["report"]["repeated_parts"] == [], body
+
+
 def test_clips_with_only_soft_faults_still_give_a_video_and_the_report_tells_them(tmp_path, picture):
     with ClipGateway() as gateway, running(tmp_path, gateway) as client:
         gateway.default = "frozen"

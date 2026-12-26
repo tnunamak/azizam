@@ -76,6 +76,7 @@ JOIN_AT_ONCE = 12  # clips in one ffmpeg graph; more are joined in groups first,
 
 GATEWAY_REFUSED = "Azizam refused to make a clip for this video. The recipe or the key of this service needs a look."
 GATEWAY_GONE = "Azizam did not answer for too long. The finished clips are kept: send the same request again to go on."
+ENGINE_GONE = "The engine that makes the clips was not there for too long. The finished clips are kept: send the same request again to go on."
 STOPPED = "The video could not be made."
 
 
@@ -97,6 +98,10 @@ class Failed(Exception):
 
 class ClipFailed(Exception):
     """The gateway took the clip and could not make it. Another try may work."""
+
+
+class EngineGone(Exception):
+    """The clip was never made, because the engine was away, full or stopped. That says nothing about the clip."""
 
 
 # ---------------------------------------------------------------------------------------------------------- recipes
@@ -231,7 +236,9 @@ class Gateway:
         end = time.monotonic() + self.config.limits["clip_timeout_s"]
         try:
             while job["status"] not in ("succeeded", "failed", "canceled"):
-                if time.monotonic() > end:
+                if job["status"] == "queued":  # other people's work comes first; that is not the clip's time
+                    end = time.monotonic() + self.config.limits["clip_timeout_s"]
+                elif time.monotonic() > end:
                     raise ClipFailed("timeout")
                 self._pause(self.config.poll_s)
                 job = self.json("GET", address)
@@ -243,6 +250,9 @@ class Gateway:
             except (OSError, http.client.HTTPException):
                 pass
             raise
+        if job["status"] == "canceled" or (job["status"] == "failed" and (
+                job.get("retryable") is True or job.get("error_category") in ("capacity", "timeout"))):
+            raise EngineGone(str(job.get("error_code") or job["status"]))
         if job["status"] != "succeeded":
             raise ClipFailed(job["status"])
         headers, content = self.call("GET", address + "/content")
@@ -354,6 +364,12 @@ class Maker:
             waiting.append(index)  # the clip that can stand in for this one may still come
             if len(waiting) >= HOPELESS and not self._good(plan) and not any(self._usable(clips[one]) for one in waiting):
                 break  # and the first of them ends the job below
+        good = sum(clip["use"] is not None for clip in clips)
+        repeated = waiting if self._good(plan) else [index for index in waiting if not self._usable(clips[index])]
+        most = len(clips) * self.recipe["bad_clip"].get("most_repeated", 1 / 3)
+        if len(repeated) > most and (good or len(repeated) < len(waiting)):
+            raise Refusal(502, "too_few_clips", f"Only {good} of {len(clips)} parts could be made well enough, and the rest would repeat "
+                          "them. The good parts are kept: send the same request again to go on.")
         for index in sorted(waiting, key=lambda index: not self._usable(clips[index])):
             self._settle(plan, index)
         return self._join(plan)
@@ -435,6 +451,7 @@ class Maker:
     def _clip(self, plan: dict[str, Any], index: int) -> bool:
         """Make clip ``index`` until one passes. False: none of the tries did, and the recipe says what happens now."""
         clip, rule = plan["clips"][index], self.recipe["bad_clip"]
+        give_up, wait = time.monotonic() + self.config.limits["patience_s"], self.config.poll_s
         while clip["use"] is None:
             number = len(clip["tries"])
             if number >= rule["tries"]:
@@ -443,8 +460,18 @@ class Maker:
             target = self.folder / f"clip-{index:03}-{number}.mp4"
             try:
                 if not target.is_file():
-                    self._order(plan, clip, seed, target, f"{self.request['token']}-{index}-{number}")
+                    self._order(plan, clip, seed, target, f"{self.request['token']}-{index}-{number}" + (
+                        f"-{clip['waits']}" if clip.get("waits") else ""))
                 faults = self._faults(plan, clip, target)
+            except EngineGone as gone:
+                clip["waits"] = clip.get("waits", 0) + 1  # the next order needs a key of its own; the old one is that dead job
+                write_json(self.folder / "plan.json", plan)
+                print(f"clip {index + 1} waits for the engine: {gone}", file=sys.stderr)
+                if time.monotonic() + wait > give_up:
+                    raise Refusal(503, "engine_gone", ENGINE_GONE) from None
+                self.gateway._pause(wait)
+                wait = min(wait * 2, 60.0)
+                continue
             except (ClipFailed, checks.Unreadable) as error:
                 target.unlink(missing_ok=True)
                 faults = [{"measure": "made", "hard": True, "value": None, "says": f"the clip was not made ({type(error).__name__})"}]
