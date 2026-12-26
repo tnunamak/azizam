@@ -340,7 +340,7 @@ def messages_request_to_canonical(
             raise AnthropicTranslationError("'output_config.format.schema' must be an object")
         canonical["response_format"] = {
             "type": "json_schema",
-            "json_schema": {"name": "output_format", "schema": schema, "strict": True},
+            "json_schema": {"name": "output_format", "schema": schema},
         }
 
     return canonical

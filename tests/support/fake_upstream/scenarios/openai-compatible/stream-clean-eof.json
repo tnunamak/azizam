@@ -13,7 +13,7 @@
         "method": "POST",
         "path": "/v1/chat/completions",
         "json": {
-          "model": "{{model}}",
+          "model": "openai/gpt-4.1-mini",
           "stream": true
         }
       },
@@ -25,7 +25,7 @@
               "id": "chatcmpl-fk-drop",
               "object": "chat.completion.chunk",
               "created": 1767225600,
-              "model": "{{model}}",
+              "model": "openai/gpt-4.1-mini",
               "choices": [
                 {
                   "index": 0,
@@ -43,7 +43,7 @@
               "id": "chatcmpl-fk-drop",
               "object": "chat.completion.chunk",
               "created": 1767225600,
-              "model": "{{model}}",
+              "model": "openai/gpt-4.1-mini",
               "choices": [
                 {
                   "index": 0,

@@ -34,7 +34,7 @@ export interface Availability {
   idle_startable: boolean;
   evidence: AvailabilityEvidence;
   message?: string;
-  resumes_at?: string | null;
+  resumes_at?: string;
 }
 
 export interface CatalogAvailability {
@@ -49,7 +49,7 @@ export interface CatalogAvailability {
   idle_startable?: boolean;
   evidence?: AvailabilityEvidence;
   message?: string;
-  resumes_at?: string | null;
+  resumes_at?: string;
 }
 
 export interface CapabilitySummary {
@@ -157,7 +157,7 @@ export interface StatusSummary {
   state: "ready" | "idle" | "starting" | "busy" | "degraded" | "unknown" | "unavailable";
   reason_code: string;
   affected_capability_ids: Array<string>;
-  resumes_at?: string | null;
+  resumes_at?: string;
   counts: Record<string, number>;
 }
 
@@ -254,7 +254,7 @@ export interface SetupEvidenceResponse {
 export interface MemberStatusAvailability {
   evidence: AvailabilityEvidence;
   message?: string;
-  resumes_at?: string | null;
+  resumes_at?: string;
 }
 
 export interface MemberStatusCapability {
