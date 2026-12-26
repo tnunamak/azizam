@@ -314,6 +314,7 @@ from gateway.user_runtime import (
     adopt_user_app_key,
     adopt_user_trusted_address,
     list_management_keys,
+    change_management_key_expiry,
     mint_management_key,
     mint_user_app_key,
     revoke_management_key,
@@ -20613,15 +20614,47 @@ async def user_portal_list_management_keys(request: Request):
     return JSONResponse(status_code=200, content={"keys": keys}, headers={"cache-control": "no-store"})
 
 
+async def _browser_session_for_keys(request: Request, refusal: str) -> AdminSession:
+    """The browser sign-in behind a change to management keys. A caller with a key gets ``refusal``."""
+    try:
+        return await asyncio.to_thread(_require_browser_session, request)
+    except UserPortalError:
+        if _authorization_bearer(request):
+            raise UserPortalError("key_cannot_make_keys", refusal, status_code=403) from None
+        raise
+
+
+@app.patch("/me/api/management-keys/{credential_id}", include_in_schema=False)
+async def user_portal_change_management_key_expiry(credential_id: str, request: Request):
+    """Change when one of the person's own keys ends. A browser sign-in only: a key never moves the end of a key."""
+    try:
+        session = await _browser_session_for_keys(
+            request, "A key cannot change how long a key lasts; do it from a signed-in browser.")
+    except UserPortalError as exc:
+        return _user_action_response_error(exc)
+    header_error = _require_user_action_header(request, session)
+    if header_error is not None:
+        return header_error
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    fields = body if isinstance(body, Mapping) else {}
+    try:
+        credential = await asyncio.to_thread(
+            change_management_key_expiry, session, credential_id, expires_in_days=fields.get("expires_in_days"),
+            path=ADMIN_STORE.path)
+    except UserPortalError as exc:
+        return _user_action_response_error(exc)
+    return JSONResponse(status_code=200, content={"credential": credential}, headers={"cache-control": "no-store"})
+
+
 @app.post("/me/api/management-keys", include_in_schema=False)
 async def user_portal_mint_management_key(request: Request):
     """Make a key that acts as the signed-in person. A browser sign-in only: a key never makes a key."""
     try:
-        session = (await asyncio.to_thread(_require_browser_session, request))
+        session = await _browser_session_for_keys(request, "A key cannot make a key; make it from a signed-in browser.")
     except UserPortalError as exc:
-        if _authorization_bearer(request):
-            return _user_action_response_error(UserPortalError(
-                "key_cannot_make_keys", "A key cannot make a key; make it from a signed-in browser.", status_code=403))
         return _user_action_response_error(exc)
     header_error = _require_user_action_header(request, session)
     if header_error is not None:

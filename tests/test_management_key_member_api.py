@@ -118,6 +118,10 @@ def test_a_key_cannot_make_a_key_or_read_a_browser_session(gateway):
     made = client.post("/me/api/management-keys", json={"name": "more"}, headers=_bearer(key))
     assert (made.status_code, made.json()["error"]["code"]) == (403, "key_cannot_make_keys")
     assert "api_key" not in made.text
+    own = client.get("/me/api/management-keys", headers=_bearer(key)).json()["keys"][0]
+    longer = client.patch(f"/me/api/management-keys/{own['id']}", json={"expires_in_days": "never"}, headers=_bearer(key))
+    assert (longer.status_code, longer.json()["error"]["code"]) == (403, "key_cannot_make_keys")
+    assert client.get("/me/api/management-keys", headers=_bearer(key)).json()["keys"][0]["expires_at"] == own["expires_at"]
     tried = client.post("/me/api/try-key", json={}, headers=_bearer(key))
     assert tried.status_code == 401
     session = client.get("/me/api/session", headers=_bearer(key))
