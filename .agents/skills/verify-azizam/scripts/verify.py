@@ -23,8 +23,10 @@ from answers import answers_in_every_form, stand_in
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import agents_care  # noqa: E402
+import embeddings  # noqa: E402
 import media  # noqa: E402
 import pages  # noqa: E402
+import people  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[4]
 PUBLIC = "fixture-public"
@@ -120,6 +122,8 @@ class Run:
             def do_GET(self):
                 self.send(200,{"object":"list","data":[{"id":UPSTREAM,"object":"model","created":0,"owned_by":"fixture"}]})
             def do_POST(self):
+                if self.path=="/v1/embeddings":
+                    self.send(*embeddings.stand_in(json.loads(self.rfile.read(int(self.headers["Content-Length"])))));return
                 if self.path!="/v1/chat/completions":
                     self.send(404,{"error":{"message":"fixture route missing"}});return
                 body=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -199,6 +203,14 @@ class Run:
         config=self.source/"data/litellm.config.yaml"
         self.wait(lambda:config.is_file() and config.stat().st_size,"sidecar config")
         self.sidecar_reservation.close();self.sidecar_reservation=None
+        self.launch_sidecar()
+
+    def restart_sidecar(self):
+        """What start.sh does when the list of engines changes."""
+        stop(self.sidecar);self.processes.remove(self.sidecar)
+        self.launch_sidecar()
+
+    def launch_sidecar(self):
         self.sidecar=self.launch([sys.executable,"-m","gateway.provider_sidecar","run","--db","data/admin.db","--config","data/litellm.config.yaml",
                                   "--","litellm","--config","data/litellm.config.yaml","--host","127.0.0.1","--port",str(self.sideport)])
         self.wait(lambda:httpx.get(self.env["AZIZAM_LITELLM_BASE_URL"]+"/v1/models",headers={"X-Litellm-Key":"Bearer "+self.env["AZIZAM_LITELLM_API_KEY"]},trust_env=False,timeout=5).status_code==200,"local chat sidecar")
@@ -300,11 +312,8 @@ def survives_restart(run):
     subject=run.actor["subject"]
     # Stop only the gateway and sidecar started by this run, preserve disposable state.
     stop(run.gateway);run.processes.remove(run.gateway)
-    stop(run.sidecar);run.processes.remove(run.sidecar)
     run.start_gateway()
-    config=run.source/"data/litellm.config.yaml"
-    run.sidecar=run.launch([sys.executable,"-m","gateway.provider_sidecar","run","--db","data/admin.db","--config","data/litellm.config.yaml",
-                            "--","litellm","--config","data/litellm.config.yaml","--host","127.0.0.1","--port",str(run.sideport)])
+    run.restart_sidecar()
     q2="fixture-after-"+uuid.uuid4().hex
     r=run.success(q2,run.key)
     claim("survives-a-restart/old-key-and-engine",r.json()["choices"][0]["message"]["content"]==answer(q2) and (UPSTREAM,q2) in run.mock_calls,
@@ -438,6 +447,16 @@ def media_jobs(run):
     if red:raise Failed(f"{len(red)} of the claims above, the first {red[0]}")
 
 
+def step_by_step(name,walk):
+    """A journey that adds a row for each claim. What it had seen is reported also when it can't go on."""
+    def journey(run):
+        rows=[]
+        try:walk(run,rows)
+        except (Failed,KeyError,StopIteration) as error:rows.append({"name":"goes-on","ok":False,"expected":"the next step","saw":f"{type(error).__name__}: {error}"})
+        report(name,rows)
+    return journey
+
+
 def agents_and_everyday_care(run):
     red=agents_care.agents_care(run)
     if red:raise Failed(f"{len(red)} of the claims above, the first {red[0]}")
@@ -445,7 +464,8 @@ def agents_and_everyday_care(run):
 
 JOURNEYS={"first-start-and-first-answer":first_answer,"keys-keep-apart":keys_keep_apart,"shows-what-happened":shows_what_happened,"survives-a-restart":survives_restart,"answers-in-every-form":answers_in_every_form,
           "set-up-in-the-browser":set_up_in_the_browser,"work-in-the-browser":work_in_the_browser,"engine-out-of-use":engine_out_of_use,
-          "media-jobs-from-request-to-file":media_jobs,"agents-and-everyday-care":agents_and_everyday_care}
+          "media-jobs-from-request-to-file":media_jobs,"agents-and-everyday-care":agents_and_everyday_care,
+          "a-second-person":step_by_step("a-second-person",people.second_person),"embeddings":step_by_step("embeddings",embeddings.embeddings)}
 
 
 def main():

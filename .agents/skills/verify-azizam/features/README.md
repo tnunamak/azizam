@@ -9,6 +9,8 @@
 | [Survives a restart](survives-a-restart.md) | The same keys, people and records after a restart |
 | [Answers in every form](answers-in-every-form.md) | The engine's whole answer, in the form their program speaks |
 | [Media jobs from request to file](media-jobs-from-request-to-file.md) | A picture, a film, music, speech or a transcript, and a card that tells the truth on the way |
+| [A second person](a-second-person.md) | Their own keys, apps and requests beside the owner's, and an end when the owner says so |
+| [Embeddings](embeddings.md) | One row of numbers for each text, in order, in each form |
 | [Agents and everyday care](agents-and-everyday-care.md) | An agent that finds its way, a problem report that arrives, and names and settings that stay |
 | [Work in the browser](work-in-the-browser.md) | Pages that name what is finished, what failed and what to do |
 | [An engine is out of use](engine-out-of-use.md) | A reason and an end time in place of a mystery |
@@ -19,10 +21,10 @@
 | --- | --- | --- |
 | OpenAI, Responses, Anthropic and Ollama chat addresses | Answers in every form | Stored Responses, hosted tools, vendor-specific options: no journey yet |
 | Pictures, video, music, speech, transcripts | Media jobs from request to file, with a stand-in engine | What a real engine makes: needs a graphics card and models. Edits, variations, sound effects and meshes: no journey yet |
-| Embeddings | Nothing | No journey yet |
+| Embeddings | Embeddings | How good a real model is |
 | Quality checks of long videos | Nothing | Need the video engine. The automatic tests cover the rules |
 | Console: set-up, Home, Library, Activity, Try, Status, Models, Engines | Set up in the browser, Work in the browser, An engine is out of use | Changes on the pages Providers, Categories and Workflows: these pages are only opened |
-| People, invitations, sign-in of a second person | Invitation and its withdrawal | A second person at work: no journey yet. Sign-in with another service needs an account |
+| People, invitations, sign-in of a second person | A second person | Sign-in with another service needs an account. Sign-in rules: no journey yet |
 | Provider connections and subscriptions | Nothing | Need a paid account |
 | MCP server, problem reports, settings | Agents and everyday care | Media over MCP: the same work is covered over HTTP. An outside agent's sign-in: no journey yet |
 | Backup, updates | Nothing | No journey yet. An update changes an installed service |
