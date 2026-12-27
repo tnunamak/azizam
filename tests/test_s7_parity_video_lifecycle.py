@@ -1007,14 +1007,22 @@ def test_mixed_video_listing_keeps_legacy_and_durable_rows_when_engine_unavailab
         rows = result.json()["data"]
         assert [row["id"] for row in rows] == [old, vid]
         assert rows[0]["status"] not in ("completed", "failed")  # timestamp alone proves neither
+        assert rows[0]["azizam_status"] == "unknown"
         assert rows[1]["status"] == "completed"
         assert result.json()["has_more"] is False
         first = await w.listing(order="asc", limit="1")
         assert first.status_code == 200 and first.json()["last_id"] == old
         assert first.json()["has_more"] is True
+        assert first.json()["data"][0]["azizam_status"] == "unknown"
         rest = await w.listing(order="asc", after=old, limit="1")
         assert [row["id"] for row in rest.json()["data"]] == [vid]
         assert rest.json()["has_more"] is False
+        descending = await w.listing(order="desc", limit="1")
+        assert descending.json()["last_id"] == vid and descending.json()["has_more"] is True
+        older = await w.listing(order="desc", after=vid, limit="1")
+        assert [row["id"] for row in older.json()["data"]] == [old]
+        assert older.json()["data"][0]["azizam_status"] == "unknown"
+        assert older.json()["has_more"] is False
         assert [row["id"] for row in (await w.listing(owner=BOB)).json()["data"]] == [hidden]
 
     run(tmp_path, exercise)

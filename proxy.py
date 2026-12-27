@@ -14701,6 +14701,31 @@ async def proxy_graph_video_list(request: Request, auth_context: AuthContext) ->
 
     # The ledger already resolved ownership and pagination. When the engine cannot
     # answer, keep the same rows and use the last state that was actually observed.
+    def offline_legacy_row(prompt_id: str, record: dict[str, Any]) -> dict[str, Any]:
+        live = _video_progress_snapshot(prompt_id) or {}
+        known = live.get("status") or record.get("status")
+        if known not in ("queued", "running", "in_progress", "succeeded", "completed", "failed", "canceled", "cancelled"):
+            known = "unknown"
+        entry = {
+            "id": _video_id_from_prompt_id(prompt_id),
+            "object": shape.wire_name,
+            "model": record.get("model"),
+            "size": record.get("size"),
+            "seconds": record.get("seconds"),
+            "created_at": record.get("created_at"),
+            "completed_at": record.get("completed_at"),
+            "prompt": _tracked_video_fields(prompt_id, auth_context).get("prompt"),
+            # Preserve the existing wire fallback for an unobserved queue
+            # entry, but distinguish unknown from a verified queue state.
+            "status": _openai_video_status(known if known != "unknown" else "queued"),
+            "azizam_status": known,
+            "progress": 100 if known in ("succeeded", "completed", "failed")
+            else _live_video_percent(prompt_id) or 0,
+        }
+        if known == "failed" and record.get("error"):
+            entry["error"] = record["error"]
+        return entry
+
     async def offline_rows(data: list[dict[str, Any]]) -> Response:
         for item in page[len(data):]:
             if isinstance(item, JobHit):
@@ -14708,29 +14733,7 @@ async def proxy_graph_video_list(request: Request, auth_context: AuthContext) ->
                 data.append(shape.list_item(item.view, facts))
                 continue
             prompt_id, record = item
-            live = _video_progress_snapshot(prompt_id) or {}
-            known = live.get("status") or record.get("status")
-            if known not in ("queued", "running", "in_progress", "succeeded", "completed", "failed", "canceled", "cancelled"):
-                known = "unknown"
-            entry = {
-                "id": _video_id_from_prompt_id(prompt_id),
-                "object": shape.wire_name,
-                "model": record.get("model"),
-                "size": record.get("size"),
-                "seconds": record.get("seconds"),
-                "created_at": record.get("created_at"),
-                "completed_at": record.get("completed_at"),
-                "prompt": _tracked_video_fields(prompt_id, auth_context).get("prompt"),
-                # Preserve the existing wire fallback for an unobserved queue
-                # entry, but distinguish unknown from a verified queue state.
-                "status": _openai_video_status(known if known != "unknown" else "queued"),
-                "azizam_status": known,
-                "progress": 100 if known in ("succeeded", "completed", "failed")
-                else _live_video_percent(prompt_id) or 0,
-            }
-            if known == "failed" and record.get("error"):
-                entry["error"] = record["error"]
-            data.append(entry)
+            data.append(offline_legacy_row(prompt_id, record))
         return shape.render_listing(data, has_more)
 
     if not _graph_service(_VIDEO_GRAPH_CAPABILITY).enabled:
@@ -14779,7 +14782,13 @@ async def proxy_graph_video_list(request: Request, auth_context: AuthContext) ->
                         status = "running" if live.get("percent", 0) > 0 or live.get("node") else live.get("status", "running")
                     else:
                         queue_status = await _graph_queue_status(client, prompt_id, headers)
-                        status = queue_status if queue_status != "unknown" else "queued"
+                        if queue_status == "unknown":
+                            # History and queue returned no observation. The old
+                            # wire fallback is queued, but label it as unknown
+                            # instead of inventing an observed queue state.
+                            data.append(offline_legacy_row(prompt_id, record))
+                            continue
+                        status = queue_status
                     progress = 0
                 if status in ("queued", "running"):       # only what the engine said itself; 0 when it has said nothing
                     progress = _live_video_percent(prompt_id) or 0
