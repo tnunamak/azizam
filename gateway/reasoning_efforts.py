@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Collection, Mapping, Sequence
 
 import jsonschema
 
@@ -17,6 +17,8 @@ _SCHEMA = Path(__file__).resolve().parents[1] / "registry/defaults/reasoning.sch
 _RELEASE = _SCHEMA.with_name("reasoning.yml")
 EFFORTS = tuple(value for value in json.loads(_SCHEMA.read_text())["properties"]["default_effort"]["enum"]
                 if value is not None)
+# Every known level, weakest first. Some models take "max", which the shared policy list does not hold.
+LEVELS = (*EFFORTS, "max")
 
 
 def load_client_policy(path: Path = _RELEASE) -> dict[str, dict[str, Any]]:
@@ -66,8 +68,7 @@ def capped_effort(requested: str | None, advertised: list[str], top_effort: str 
     The ceiling only lowers: a request at or below it is left to the model's own checks. Above it, the request gets the
     highest level the model offers at or below the ceiling, else the model's least level.
     """
-    # Some models take "max", which the shared policy list does not hold. It asks for more than every level there.
-    rank = {effort: place for place, effort in enumerate((*EFFORTS, "max"))}
+    rank = {effort: place for place, effort in enumerate(LEVELS)}
     if top_effort is None or requested not in rank or rank[requested] <= rank[top_effort]:
         return None
     ordered = [effort for effort in rank if effort in advertised]
@@ -76,3 +77,36 @@ def capped_effort(requested: str | None, advertised: list[str], top_effort: str 
     effective = [effort for effort in ordered if rank[effort] <= rank[top_effort]]
     target = effective[-1] if effective else ordered[0]
     return target if target != requested else None
+
+
+def settled_effort(asked: Any, levels: Sequence[str]) -> str:
+    """The level a local model gets for ``asked``: that one, or the nearest of its own ``levels``.
+
+    Two equally near give the higher one, because less thinking than asked costs right answers. Off is given only when
+    off was asked; a model that cannot be off gets its lowest level. Raises ``ValueError`` for a word that is no level.
+    """
+    if asked not in LEVELS:
+        raise ValueError(f"{asked!r} is not a reasoning level. This model has: {', '.join(levels)}.")
+    if asked in levels:
+        return asked
+    place = LEVELS.index(asked)
+    return min((level for level in levels if level != "none"),
+               key=lambda level: (abs(LEVELS.index(level) - place), -LEVELS.index(level)))
+
+
+# They turn the level into a token limit by their own table, so nothing is left to settle after them.
+_TRANSLATE_THE_LEVEL = ("reasoning-effort", "reasoning-effort-final-chat")
+
+
+def level_problem(levels: Any, attached: Collection[Any]) -> str | None:
+    """Why a model record's ``reasoning_efforts`` cannot be used with the adjustments ``attached`` to it, or None."""
+    if levels is None:
+        return None
+    if (not isinstance(levels, list) or any(level not in LEVELS for level in levels)
+            or len(set(levels)) != len(levels) or not set(levels) - {"none"}):
+        return f"reasoning_efforts must list different levels out of {', '.join(LEVELS)}, with at least one besides none"
+    for name in _TRANSLATE_THE_LEVEL:
+        if name in attached:
+            return (f"reasoning_efforts does not work together with the adjustment {name!r}. "
+                    'Replace it with adjustments for each level that have "phase": "final"')
+    return None

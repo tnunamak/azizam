@@ -94,6 +94,31 @@ model_aliases:
 
 Design and reasons: `docs/design/MODEL_FALLBACKS.md`.
 
+### Thinking levels of a local model
+
+Apps ask how long a model should think with `reasoning_effort` (Messages and Ollama have words of their own, which
+Azizam translates). A local engine may know only some of the levels. Say which ones it tells apart and every app gets
+one of them. Tick them under the model on its engine's page (**Thinking levels**), or list them in the model's record:
+
+```json
+{"id": "house-model", "reasoning_efforts": ["none", "low", "high", "xhigh"]}
+```
+
+- A level the model has is passed on. Another one becomes the nearest; of two equally near, the higher one. Off stays
+  off. A model that cannot be off gets its lowest level. A word that is no level is refused, with the list.
+- It holds for every name of the model, for `current` while the model is loaded, and in every chat API. An app that
+  asks for no level gets the model's own default.
+- `/v1/models` shows the list as `reasoning_efforts`, and a list of backup models offers these levels for that model.
+- The receipt has the level asked and the level used. When they differ, the answer says so too, in
+  `x-azizam-reasoning-effort-asked` and `x-azizam-reasoning-effort-used`.
+- An adjustment that depends on the level needs `"phase": "final"`. It then runs after the level is settled, so it also
+  sees a level that came from the model's name. The adjustments `reasoning-effort` and `reasoning-effort-final-chat`
+  replace the level with a token limit of their own, so a model with a list cannot be saved together with them.
+- A model without a list gets what the app sent, unchanged. A connected plan or a paid provider keeps its own rule: a
+  level it lacks is refused.
+
+Design and reasons: `docs/design/REASONING_LEVELS.md`.
+
 ### An alias and the model behind it
 
 An alias is a name that points at a model (`fast` -> `default-fast`, `decide`

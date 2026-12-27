@@ -24,7 +24,7 @@ from typing import Any, Callable, Mapping
 from uuid import uuid4
 
 from gateway import stt_failure
-from gateway.reasoning_efforts import EFFORTS
+from gateway.reasoning_efforts import LEVELS
 from gateway.model_ids import display_model_id
 from gateway.resource_decisions import project_decision
 from gateway.backends.request_shape import (
@@ -779,8 +779,9 @@ def serialize_receipt_for_audience(
     if audience == "internal":
         return dict(data)
     metadata = data.get("metadata")
-    effort_facts = {key: metadata[key] for key in ("plan_effort_raised_from", "plan_effort_lowered_from")
-                    if isinstance(metadata, Mapping) and isinstance(metadata.get(key), str) and metadata[key] in EFFORTS}
+    effort_facts = {key: metadata[key] for key in ("plan_effort_raised_from", "plan_effort_lowered_from",
+                                                      "reasoning_effort_asked", "reasoning_effort_used")
+                    if isinstance(metadata, Mapping) and isinstance(metadata.get(key), str) and metadata[key] in LEVELS}
     if audience == "admin":
         out = {name: data[name] for name in ADMIN_VISIBLE_FIELDS if name in data}
         out.update(sanitize_admin_metadata(data.get("metadata")))

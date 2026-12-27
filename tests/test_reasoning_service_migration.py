@@ -30,7 +30,13 @@ OLD_REGISTRY = copy.deepcopy(REGISTRY)
 OLD_REGISTRY.register_builtin("reasoning-effort", OLD_TRANSFORM_NAMESPACE["ReasoningEffortTransform"]())
 BEFORE_NAMESPACE["_TRANSFORM_REGISTRY"] = OLD_REGISTRY
 exec(compile((FIXTURES / "prepare_before.py").read_text(), "d1-before-5f7ddc4b", "exec"), BEFORE_NAMESPACE)
-BEFORE = BEFORE_NAMESPACE["_prepare_resolved_openai_request"]
+
+
+def BEFORE(body, *, level_note=None, **kwargs):
+    """The frozen function. Today's callers also pass ``level_note``, which only a model that lists its levels uses."""
+    return BEFORE_NAMESPACE["_prepare_resolved_openai_request"](body, **kwargs)
+
+
 AFTER = proxy._prepare_resolved_openai_request
 
 

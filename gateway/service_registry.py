@@ -42,6 +42,7 @@ from gateway.capabilities import Capability, ResourceEstimate, summarize_capabil
 from gateway.capability_ids import MODEL_KIND_LABELS, capabilities_without_inner_endpoint, offered_model_kinds
 from gateway.discovery import WorkflowRecord, bundled_workflow_ids, bundled_workflow_manifests, summarize_workflow
 from gateway.manifests import Provenance, enforce_contract, manifest_identity
+from gateway.reasoning_efforts import level_problem
 from gateway.workflow_policy import FACT_NAMES, NEEDS_CONFIGURATION_CODE, release_facts, stored_facts
 from gateway.transition_gate import ServicePaths, domain_violations
 from gateway import frontend_profiles, transition_profiles
@@ -673,6 +674,21 @@ def _validate_model_policy_graphs(services: Mapping[str, Mapping[str, Any]]) -> 
 
         for model_id in records:
             visit(model_id)
+
+        from gateway.model_routes import is_local_service
+        if not is_local_service(config):
+            continue  # A provider or plan lists the levels its own API names; they are never settled here.
+        for model_id, record in records.items():
+            if record.get("reasoning_efforts") is None:
+                continue
+            if record.get("base_model_id") not in (None, ""):
+                raise ValueError(f"service {service_id!r} alias {model_id!r} uses its base model's reasoning_efforts, not its own")
+            names = [other.get("policy_overlay") for other in records.values() if other.get("base_model_id") == model_id]
+            attached = [spec for specs in (config.get("transforms"), record.get("transforms"), *names) for spec in specs or ()
+                        if isinstance(spec, str)]
+            problem = level_problem(record["reasoning_efforts"], attached)
+            if problem:
+                raise ValueError(f"service {service_id!r} model {model_id!r}: {problem}")
 
 
 def _public_aliases(service: Any) -> list[str]:

@@ -36,6 +36,7 @@ NO_REGISTRATION_NEEDED = {
     "gateway/realtime_transcription.py::TranscriptionSession._record_turn": "asks only whether config.keywords was set, to note it on the receipt; the words are not a credential",
     "gateway/subscription_oauth.py::SubscriptionService.status_one": "reads only credential_source kind and connection id from snapshot route config; never credential material",
     "proxy.py::_model_route_catalog": "reads credential_source kind and connection id, and the boolean SUBSCRIPTIONS.configured(); never credential material",
+    "gateway/model_routes.py::_uses_plan": "reads only the credential_source kind to tell a connected plan from a key; the kind is not credential material",
     "gateway/model_routes.py::route_step": "reads only the credential_source kind and the connection id to name what serves a route step; neither is credential material",
     "gateway/alias_policy.py::enters_route_dispatch": "reads only the credential_source kind to tell a connected plan's model from an ordinary singleton; never credential material",
     "gateway/providers.py::provider_refs": "reads only the credential source kind to retain service identity for connected credentials; no secret is resolved",

@@ -62,6 +62,7 @@ from gateway.engine_check import (
 from gateway import engine_check
 from gateway.engine_definitions import EngineCatalog, EngineDefinitionError, load_engine_catalog
 from gateway.engine_protocol import description as protocol_descriptions, reviewed as reviewed_adapters
+from gateway.reasoning_efforts import LEVELS, level_problem
 from gateway.service_priority import selected_service
 from gateway.engine_connection import inference_base_url
 from gateway.transition_gate import GATE_RETRY_AFTER_S, policy_for
@@ -620,6 +621,17 @@ def _models_config(definition: Mapping[str, Any], values: Mapping[str, Any], mod
                 raise DraftError(f"The context window of “{public}” must be a whole number.", field="models") from None
         else:
             item.pop("context_window", None)
+        if "reasoning_efforts" in row:
+            levels = row["reasoning_efforts"] or None
+            attached = [spec for spec in (*(values.get("transforms") or ()), *(item.get("transforms") or ())) if isinstance(spec, str)]
+            if levels == ["none"]:
+                raise DraftError(f"“{public}” needs at least one thinking level besides Off.", field="models")
+            problem = level_problem(levels, attached)
+            if problem:
+                raise DraftError(f"The thinking levels of “{public}” cannot be saved: {problem}.", field="models")
+            item.pop("reasoning_efforts", None)
+            if levels:
+                item["reasoning_efforts"] = [level for level in LEVELS if level in levels]
         if row.get("enabled") is False:
             item["enabled"] = False
         else:
@@ -954,6 +966,9 @@ def engine_view(catalog: EngineCatalog, stored: Mapping[str, Any], *, db_path: P
         # A model with no kind is shown as before: the key appears only when the operator set one.
         if m.get("kind"):
             row["kind"] = m["kind"]
+        # Another name of a model uses that model's levels, so it has none of its own to show.
+        if not m.get("base_model_id"):
+            row["reasoning_efforts"] = list(m.get("reasoning_efforts") or ())
         models.append(row)
     secret_id = str(stored_config.get("api_key_secret_id") or "")
     key: dict[str, Any] = {"state": "none"}

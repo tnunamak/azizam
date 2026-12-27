@@ -186,7 +186,7 @@ def test_a_service_that_drops_stream_options_removes_the_ask() -> None:
     asked, by_gateway = receipt_telemetry.with_usage_requested({"model": "m", "stream": True})
     assert by_gateway
     drop = {"kind": "drop-params", "drop": ["stream_options"], "phase": "request"}
-    target = SimpleNamespace(base_transform_specs=[drop], alias_overlay_specs=[])
+    target = SimpleNamespace(base_transform_specs=[drop], alias_overlay_specs=[], reasoning_efforts=())
     error, prepared, _ = proxy._prepare_resolved_openai_request(asked, request_path="/v1/chat/completions", target=target)
     assert error is None and "stream_options" not in prepared
 

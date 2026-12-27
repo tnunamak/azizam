@@ -8,9 +8,9 @@ from __future__ import annotations
 
 import copy
 from dataclasses import dataclass, replace
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
-from gateway.model_routes import ModelRouteIndex, RouteEdge, compile_model_routes, model_records
+from gateway.model_routes import ModelRouteIndex, RouteEdge, compile_model_routes, is_local_service, model_records
 
 
 @dataclass(frozen=True)
@@ -23,6 +23,9 @@ class ResolvedRequestTarget:
     base_transform_specs: tuple[str | dict[str, Any], ...]
     alias_overlay_specs: tuple[str | dict[str, Any], ...]
     routes: tuple[RouteEdge, ...] = ()
+    # The levels the base record of a local model lists. Empty for one that lists none, and for a plan's or a paid
+    # provider's model: that one refuses a level it lacks, and raising a level there would spend someone's money.
+    reasoning_efforts: tuple[str, ...] = ()
 
 
 class AliasPolicyResolutionError(ValueError):
@@ -155,7 +158,8 @@ def resolve_request_target(
             owner_sid, owner_mid = index.pin_owners[requested_model]
             owner = next(row for row in service_model_records(backends[owner_sid]) if row.get("id") == owner_mid)
             return ResolvedRequestTarget(requested_model, owner_sid, owner_mid,
-                                         tuple(transform_specs(owner.get("transforms"))), (), (edge,))
+                                         tuple(transform_specs(owner.get("transforms"))), (), (edge,),
+                                         _local_levels(backends[owner_sid], owner))
     if not matches:
         if required:
             raise AliasPolicyResolutionError(
@@ -177,7 +181,24 @@ def resolve_request_target(
         base_transform_specs=tuple(transform_specs(base.get("transforms"))),
         alias_overlay_specs=tuple(transform_specs(alias.get("policy_overlay"))),
         routes=index.by_model.get((logical_service_id, base_id), (RouteEdge(f"{logical_service_id}/{base_id}", logical_service_id, base_id),)),
+        reasoning_efforts=_local_levels(backends[logical_service_id], base),
     )
+
+
+def _local_levels(service: Mapping[str, Any], record: Mapping[str, Any]) -> tuple[str, ...]:
+    return tuple(record.get("reasoning_efforts") or ()) if is_local_service(service) else ()
+
+
+def request_adjustments(
+    target: ResolvedRequestTarget, service_specs: Sequence[str | dict[str, Any]],
+) -> list[str | dict[str, Any]]:
+    """A request's adjustments in order: the service's, the model's, the name's.
+
+    Settling the level stands first and runs in the final phase, so it sees what the name asked for and every other
+    final adjustment sees the settled level.
+    """
+    settle = ["settle-reasoning-effort"] if target.reasoning_efforts else []
+    return [*settle, *service_specs, *target.base_transform_specs, *target.alias_overlay_specs]
 
 
 def resolve_public_target(snapshot: Any, requested_model: Any) -> ResolvedRequestTarget | None:

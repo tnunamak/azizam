@@ -210,14 +210,24 @@ class RouteStep:
     paid_fallback: bool = False
 
 
+def _uses_plan(config: Mapping[str, Any]) -> bool:
+    return (config.get("credential_source") or {}).get("kind") in {"connection", "cli-session"}
+
+
+def is_local_service(config: Mapping[str, Any]) -> bool:
+    """Whether a service runs its models here: it is no connected plan and no paid provider."""
+    from gateway.service_registry import is_remote_provider_config
+
+    return not _uses_plan(config) and not is_remote_provider_config(config)
+
+
 def route_step(services: Mapping[str, Any], edge: RouteEdge) -> RouteStep:
     """What serves ``edge``: a connected plan, a paid provider, or a local engine."""
     from gateway.service_registry import canonical_provider_id, is_remote_provider_config
 
     config = services[edge.service_id].get("config") or {}
-    source = config.get("credential_source") or {"kind": "static-key"}
-    plan = source.get("kind") in {"connection", "cli-session"}
-    connection_id = source.get("connection_id") if plan else None
+    plan = _uses_plan(config)
+    connection_id = config["credential_source"].get("connection_id") if plan else None
     provider_id = (canonical_provider_id(config.get("provider_id") or edge.service_id)
                    if connection_id is None and is_remote_provider_config(config) else None)
     return RouteStep(edge, "plan" if plan else "paid" if provider_id else "local", connection_id, provider_id)

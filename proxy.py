@@ -203,6 +203,7 @@ from gateway.alias_policy import (
     AliasPolicyResolutionError,
     ResolvedRequestTarget,
     enters_route_dispatch,
+    request_adjustments,
     resolve_public_target,
     per_backend_transform_specs as _pure_per_backend_transform_specs,
     resolve_request_target as _pure_resolve_request_target,
@@ -4184,6 +4185,7 @@ async def _prepare_litellm_local_llm_request(
     body_json: Mapping[str, Any],
     enforce_gateway_policy: bool = True,
     activate_target: bool = True,
+    level_note: dict[str, Any] | None = None,
 ) -> tuple[Response | None, Mapping[str, Any]]:
     """Apply gateway-owned local readiness before LiteLLM execution.
 
@@ -4285,6 +4287,7 @@ async def _prepare_litellm_local_llm_request(
         request_path=request_path,
         target=resolved_target,
         execution_service_id=target_backend or "",
+        level_note=level_note,
     )
     if policy_error is not None:
         return policy_error, body
@@ -8679,11 +8682,13 @@ async def decide_image_background_removal(
         }
         resolved = _resolve_request_target(model_id, service_id=service)
         specs = _per_backend_transform_specs(service)
+        levels: tuple[str, ...] = ()
         if resolved is not None:
-            specs.extend(resolved.base_transform_specs)
-            specs.extend(resolved.alias_overlay_specs)
+            specs = request_adjustments(resolved, specs)
+            levels = resolved.reasoning_efforts
         payload = _run_request_pipeline(
-            specs, payload, _TransformContext({"request_path": "/v1/chat/completions"}), _TRANSFORM_REGISTRY,
+            specs, payload, _TransformContext({"request_path": "/v1/chat/completions", "reasoning_efforts": levels}),
+            _TRANSFORM_REGISTRY,
         )
         _require_egress_lease(service)
         async with engine_egress.async_client(timeout=httpx.Timeout(_image_background_removal_timeout(), connect=5)) as client:
@@ -19511,7 +19516,8 @@ async def _model_route_response(request: Request, auth_context: AuthContext, bod
                                                route_index=snapshot.model_routes, required=True)
         scoped = replace(scoped, alias_overlay_specs=target.alias_overlay_specs)
         error, prepared, _ = _prepare_resolved_openai_request(original, request_path=request.url.path,
-            target=scoped, execution_service_id=edge.service_id, runtime_config=runtime_view)
+            target=scoped, execution_service_id=edge.service_id, runtime_config=runtime_view,
+            level_note=_level_note(request))
         if error is not None:
             raise model_routes.RouteDispatchRefusal("route_transform_refused", error.status_code)
         return prepared
@@ -32880,6 +32886,15 @@ def _model_metadata_sources(
         raw = service.get("capabilities")
         if isinstance(raw, list):
             capabilities[model_id] = [str(c) for c in raw]
+
+    def levels(model_id: str) -> list[str] | None:
+        """The levels in the model's record, or in its base model's for another name of one."""
+        service, record = service_index.get(normalize_model_id(model_id)) or ({}, None)
+        base_id = (record or {}).get("base_model_id")
+        if base_id:
+            record = next((item for item in _service_model_records(service) if item.get("id") == base_id), None)
+        return (record or {}).get("reasoning_efforts")
+
     records = GATEWAY_WORKFLOW_REGISTRY.records()
     manifests = {record.id: record.manifest for record in records}
     by_model_id: dict[str, Mapping[str, Any]] = {}
@@ -32890,6 +32905,7 @@ def _model_metadata_sources(
     return model_metadata.MetadataSources(
         declared=lambda model_id: declared.get(normalize_model_id(model_id)),
         service_capabilities=lambda model_id: capabilities.get(normalize_model_id(model_id)),
+        reasoning_efforts=levels,
         manifest=manifests.get,
         workflow_for_model=by_model_id.get,
         origins=dict(origins or {}),
@@ -32917,6 +32933,27 @@ def _policy_turns_reasoning_off(model_id: str) -> bool:
     return body.get("reasoning_effort") == "none"
 
 
+async def _declarations_served_by(target: Any) -> set[str]:
+    """Declaration ids of what this loaded chat target serves; empty when none matches."""
+    if _backend_reports_loaded_model_as_path(target.backend):
+        loaded = await _off_the_loop(currently_loaded_model, target.backend)
+        return _declarations_for_loaded_model(target.backend, loaded) if loaded else set()
+    if not target.model:
+        return set()
+    return _declarations_for_loaded_model(
+        target.backend, target.model, _engine_aliases_of_loaded(target.backend, target.model))
+
+
+async def _levels_of_loaded_model(target: Any) -> tuple[str, ...]:
+    """The reasoning levels of the model that ``current`` runs on; empty when its records list none, or disagree."""
+    service = (config.get("backends") or {}).get(target.backend) or {}
+    if not any(record.get("reasoning_efforts") for record in _service_model_records(service)):
+        return ()
+    found = {resolved.reasoning_efforts for name in await _declarations_served_by(target)
+             if (resolved := _resolve_request_target(name, service_id=target.backend)) is not None}
+    return found.pop() if len(found) == 1 else ()
+
+
 async def _model_list_served_declarations() -> set[str]:
     """Declaration ids of the model `current` would serve: the one selector observation a listing makes.
 
@@ -32929,14 +32966,7 @@ async def _model_list_served_declarations() -> set[str]:
         target, _ = await _first_servable_loaded_llm_target()
         if target is None:
             return set()
-        if _backend_reports_loaded_model_as_path(target.backend):
-            loaded = await _off_the_loop(currently_loaded_model, target.backend)
-        else:
-            loaded = target.model
-        if not loaded:
-            return set()
-        aliases = () if _backend_reports_loaded_model_as_path(target.backend) else _engine_aliases_of_loaded(target.backend, loaded)
-        return _declarations_for_loaded_model(target.backend, loaded, aliases)
+        return await _declarations_served_by(target)
     except Exception:  # noqa: BLE001 - a failed probe leaves the aliases on their own declaration
         return set()
 
@@ -36620,8 +36650,12 @@ def _prepare_resolved_openai_request(
     target: ResolvedRequestTarget | None,
     execution_service_id: str = "",
     runtime_config: Mapping[str, Any] | None = None,
+    level_note: dict[str, Any] | None = None,
 ) -> tuple[Response | None, Mapping[str, Any], bytes | None]:
-    """Apply only the transforms attached to the resolved service and model."""
+    """Apply only the transforms attached to the resolved service and model.
+
+    ``level_note`` (see ``_level_note``) says how the caller asked for its reasoning level, and gets the level used.
+    """
     prepared = copy.deepcopy(dict(body))
     # Callers must not pick an adapter; only an operator's model row may (its overlay sets `lora`
     # below). Dropping it here, before any transform, keeps that true for every local record.
@@ -36629,18 +36663,16 @@ def _prepare_resolved_openai_request(
     if target is None:
         return None, prepared, None
     source = runtime_config if runtime_config is not None else config
-    specs = _per_backend_transform_specs(
+    specs = request_adjustments(target, _per_backend_transform_specs(
         execution_service_id, runtime_config=source,
-    )
-    specs.extend(target.base_transform_specs)
-    specs.extend(target.alias_overlay_specs)
+    ))
+    note = level_note if level_note is not None else {}
+    note.pop("settled", None)
+    context = _TransformContext({"request_path": request_path, "reasoning": source.get("reasoning") or {},
+                                 "reasoning_efforts": target.reasoning_efforts, **note})
     try:
-        prepared = _run_request_pipeline(
-            specs,
-            prepared,
-            _TransformContext({"request_path": request_path, "reasoning": source.get("reasoning") or {}}),
-            _TRANSFORM_REGISTRY,
-        )
+        prepared = _run_request_pipeline(specs, prepared, context, _TRANSFORM_REGISTRY)
+        note["settled"] = context.settled_effort
     except _TransformRequestError as error:
         return Response(
             content=json.dumps({"error": {
@@ -36653,6 +36685,28 @@ def _prepare_resolved_openai_request(
             media_type="application/json",
         ), prepared, None
     return None, prepared, None
+
+
+def _level_note(request: Request) -> dict[str, Any]:
+    """What this request's body does not say about its reasoning level; preparation adds the level used ("settled")."""
+    if getattr(request.state, "level_note", None) is None:
+        step = model_fallbacks.current()
+        request.state.level_note = {
+            "thinking_off": bool(request.headers.get(_THINKING_NOT_REQUESTED_HEADER)) and _is_internal_protocol_forward(request),
+            "owner_level": step is not None and step.reasoning_effort is not None,
+        }
+    return request.state.level_note
+
+
+def _disclose_level(request: Request, receipt: RouteReceipt) -> dict[str, str]:
+    """Record the level asked and the level used, and return the headers that say so when they differ."""
+    asked, used = _level_note(request).get("settled") or (None, None)
+    if used is None:
+        return {}
+    receipt.metadata.update({"reasoning_effort_asked": asked, "reasoning_effort_used": used})
+    if asked == used:
+        return {}
+    return {"X-Azizam-Reasoning-Effort-Asked": asked, "X-Azizam-Reasoning-Effort-Used": used}
 
 
 def _litellm_gateway_metadata(
@@ -37157,8 +37211,9 @@ async def _forward_current_loaded_openai_request(
             policy_error, body, execution_body = _prepare_resolved_openai_request(
                 body,
                 request_path=request_path,
-                target=logical_target,
+                target=replace(logical_target, reasoning_efforts=await _levels_of_loaded_model(target)),
                 execution_service_id=target.backend,
+                level_note=_level_note(request),
             )
             terminal_body = body
             if policy_error is not None:
@@ -37238,6 +37293,7 @@ async def _forward_current_loaded_openai_request(
                 "X-Azizam-Receipt-Id": receipt.request_id,
                 "X-Azizam-Backend": target.backend,
                 "X-Azizam-Resolved-Model": target.model,
+                **_disclose_level(request, receipt),
             }
             response_headers = {**_relayed_engine_headers(resp.headers), **gateway_headers}
 
@@ -37628,6 +37684,9 @@ async def _forward_litellm_proxy_request(
             "X-Azizam-Request-Id": receipt.request_id,
             "X-Azizam-Receipt-Id": receipt.request_id,
         }
+        if attempt_recorder is None or resp.status_code < 400:
+            # In a list of routes, only the one that answers says which level it used.
+            gateway_headers.update(_disclose_level(request, receipt))
         response_headers = {**_relayed_engine_headers(resp.headers), **gateway_headers}
         _attach_litellm_response_metadata(receipt, resp.headers)
         record_request_shape_stage(
@@ -38291,6 +38350,7 @@ async def _handle_openai_litellm_request(request: Request, request_path: str) ->
                 body_json=parsed_body,
                 enforce_gateway_policy=True,
                 activate_target=False,
+                level_note=_level_note(request),
             )
             if activation_error is not None:
                 return activation_error
