@@ -22,6 +22,8 @@ import httpx
 from answers import answers_in_every_form, stand_in
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import agents_care  # noqa: E402
+import media  # noqa: E402
 import pages  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -200,6 +202,10 @@ class Run:
         self.sidecar=self.launch([sys.executable,"-m","gateway.provider_sidecar","run","--db","data/admin.db","--config","data/litellm.config.yaml",
                                   "--","litellm","--config","data/litellm.config.yaml","--host","127.0.0.1","--port",str(self.sideport)])
         self.wait(lambda:httpx.get(self.env["AZIZAM_LITELLM_BASE_URL"]+"/v1/models",headers={"X-Litellm-Key":"Bearer "+self.env["AZIZAM_LITELLM_API_KEY"]},trust_env=False,timeout=5).status_code==200,"local chat sidecar")
+
+    def app_http(self,method,path,*,headers=None,**kwargs):
+        """A request of the first app, as a program sends it: its key, and nothing of the owner's browser."""
+        return httpx.request(method,self.url+path,headers={**(headers or {}),"Authorization":"Bearer "+self.key},trust_env=False,timeout=15,**kwargs)
 
     def models(self,key):
         return self.expect(self.client.get("/openai/v1/models",headers={"Authorization":"Bearer "+key}),200).json()["data"]
@@ -426,8 +432,20 @@ def engine_out_of_use(run):
     report(name,rows)
 
 
+def media_jobs(run):
+    if not shutil.which("ffmpeg"):raise Blocked("ffmpeg required to make the stand-in's film")
+    red=media.media_jobs(run)
+    if red:raise Failed(f"{len(red)} of the claims above, the first {red[0]}")
+
+
+def agents_and_everyday_care(run):
+    red=agents_care.agents_care(run)
+    if red:raise Failed(f"{len(red)} of the claims above, the first {red[0]}")
+
+
 JOURNEYS={"first-start-and-first-answer":first_answer,"keys-keep-apart":keys_keep_apart,"shows-what-happened":shows_what_happened,"survives-a-restart":survives_restart,"answers-in-every-form":answers_in_every_form,
-          "set-up-in-the-browser":set_up_in_the_browser,"work-in-the-browser":work_in_the_browser,"engine-out-of-use":engine_out_of_use}
+          "set-up-in-the-browser":set_up_in_the_browser,"work-in-the-browser":work_in_the_browser,"engine-out-of-use":engine_out_of_use,
+          "media-jobs-from-request-to-file":media_jobs,"agents-and-everyday-care":agents_and_everyday_care}
 
 
 def main():
