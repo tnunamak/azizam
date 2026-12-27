@@ -673,6 +673,12 @@ def test_when_no_decision_model_answers_the_first_refusal_is_given():
     assert result.fallback_reasons == ("large:a", "small:b", "another model:remote_provider_not_allowed")
 
 
+def test_when_the_first_decision_model_ran_out_of_time_its_error_says_what_was_tried():
+    _, error = walk({"large": "slow", "small": (503, "down"), "cloud/judge": (429, "overloaded")})
+    assert (error.status, error.code) == (504, "deadline_exceeded")
+    assert error.headers["x-azizam-fallback-reasons"] == "large:deadline_exceeded,small:down,cloud/judge:overloaded"
+
+
 def test_a_name_that_only_a_provider_can_answer_is_still_listed():
     cfg = ordered()
     for service in cfg["backends"].values():

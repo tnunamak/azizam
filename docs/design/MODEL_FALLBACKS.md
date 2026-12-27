@@ -70,7 +70,8 @@ This is different from [model routes](../REMOTE_PROVIDERS.md): routes are severa
 For the second and later steps every failure except a hang-up moves on: a later model may not take pictures, or this
 many tokens, or this app may not use it. Those are reasons to skip it, not the app's mistake. Access is never widened: an
 app reaches a step only if its own access plan reaches that model. A paid provider after step 1 also needs "paid
-fallback" in the access plan, as routes do.
+fallback" in the access plan, as routes do. The place in the list counts, not when the step is asked: a conversation
+that stays with a paid step 2 still needs the right, and step 1 never does.
 
 **Nothing runs twice.** A chat request makes text and tool *calls*; the app runs the tools. Azizam sends the next step
 only when no part of the answer has reached the app. After the first text or tool-call piece is sent, a failure is the
@@ -105,6 +106,10 @@ seconds they are sent and the step is final.
 says nothing uses its normal time limit, unless its step has `move_on_after_seconds`. Then the step is stopped like a
 request whose app hung up, the reason is `deadline_exceeded`, and the next one is asked. A request that only one model
 can continue is never cut short.
+
+A paid provider may charge for a request that was cut short, so one question can then cost twice. For a decision, the
+cut-short request stays in the spending records as "needs reconciliation" under the same request id; the receipt shows
+the cost of the answer only and names the model that was left.
 
 ## Decision names
 

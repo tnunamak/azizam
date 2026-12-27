@@ -70,6 +70,8 @@ class Attempt:
 
     @property
     def is_backup(self) -> bool:
+        """By its place in the owner's list, not by when it is asked: a later step a conversation stays with is still a
+        backup, and the first step never is."""
         return self.number > 1
 
 

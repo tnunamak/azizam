@@ -257,7 +257,7 @@ function OwnerBackupModels({ rows, onSaved }: Props) {
                     </Field>}
                     {/* Nothing follows the last model, so its saved time has no effect there. It is kept for when the order changes. */}
                     {(!last || !validWait(step.wait)) && <Field label="Move on after"
-                      help="Ask the next model if this one has not begun to answer by then. Empty: the usual time."
+                      help={`Ask the next model if this one has not begun to answer by then. Empty: the usual time.${row?.cost.kind === "paid" ? " Its provider may still charge for the request." : ""}`}
                       error={validWait(step.wait) ? undefined : "Enter 0.1 to 600 seconds."}>
                       <Input type="number" min={0.1} max={600} step="any" placeholder="Seconds" value={step.wait} onChange={(event) => replace({ wait: event.target.value })} />
                     </Field>}

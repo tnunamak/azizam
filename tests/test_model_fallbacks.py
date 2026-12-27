@@ -628,3 +628,27 @@ def test_a_request_only_one_model_can_continue_is_not_cut_short():
     run = Slow({"local": ok()}, steps=(ModelStep("local", move_on_after_seconds=0.1), CLOUD), responses=True,
                body={"model": "assistant", "previous_response_id": "resp_1", "input": "go on"})
     assert run.go()[0].status_code == 200 and run.models == ["local"]
+
+
+@pytest.mark.parametrize("cut", [1, 3, 5, 9])
+def test_an_event_that_arrives_in_pieces_still_moves_on(cut):
+    run = Run({"local": stream(ROLE[:cut], ROLE[cut:], ERROR[:cut], ERROR[cut:]), "cloud": ok()})
+    response, _ = run.go()
+    assert run.models == ["local", "cloud"] and response.headers["x-azizam-fallback"] == "local->cloud (engine_died)"
+
+
+def test_a_paid_right_goes_by_the_place_in_the_list_not_by_the_order_asked():
+    """The conversation is with step 2: it is still a backup when it is asked first, and step 1 is none when second."""
+    backups = {}
+
+    class Watched(Run):
+        async def handler(self, request):
+            response = await super().handler(request)
+            backups[self.asked[-1]["model"]] = model_fallbacks.is_backup()
+            return response
+    two, body = (CLOUD, LAST), {"model": "assistant", "messages": [{"role": "user", "content": "hi"}]}
+    Watched({"cloud": refused(503), "last": ok()}, steps=two, body=body).go()
+    backups.clear()
+    run = Watched({"last": refused(503), "cloud": ok()}, steps=two, body=body)
+    run.go()
+    assert run.models == ["last", "cloud"] and backups == {"last": True, "cloud": False}

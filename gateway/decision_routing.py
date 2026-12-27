@@ -76,6 +76,8 @@ async def ask_in_order(steps: Sequence[ModelStep], body: Mapping[str, Any], ask:
         # A model that the caller's access plan does not reach is not named to it.
         left.append(f"{'another model' if status in {401, 403} else step.model}:{code or f'http_{status}'}")
     if isinstance(first, DecisionsError):
+        if left:
+            first.headers["x-azizam-fallback-reasons"] = ",".join(left)
         raise first
     assert first is not None, "a list has at least one step"
     return replace(first, fallback_reasons=tuple(left))
