@@ -29,6 +29,7 @@ A step is a chat model name, or an object:
 | `model` | Any name `/v1/chat/completions` accepts, except another list. |
 | `reasoning_effort` | The effort for this step. It replaces what the app asked, because one app setting cannot fit every model. |
 | `max_plan_use_percent` | Skip this step when the connected plan behind it has used more than this share of any current limit. It keeps the rest for the owner's own work. It reads the plan's last known use, so it is a brake, not a hard cap: requests at the same moment can pass it together, and a plan with no reading yet is asked. |
+| `cache_life_seconds` | How long a conversation stays with this step after its last request. An hour where it is absent; 0 goes back to step 1 at the next request. |
 
 Speech names already take a list, so the shape is not new. The list is the owner's setting (admin.db, config API, one
 home). An OpenAI-name pattern may point to such a name.
@@ -82,9 +83,9 @@ kept with the step that answered it, in memory, per caller and list name:
 | Next request of the conversation | Starts at |
 | --- | --- |
 | Continues a turn (a tool result) | the step that answered, also when its plan passed `max_plan_use_percent` meanwhile |
-| A new message, within an hour | the step that answered |
+| A new message, within an hour (or the step's `cache_life_seconds`) | the step that answered |
 | A new message, and an earlier step is a local model that nobody saw fail for 10 minutes | that local model: going back costs nothing |
-| After an hour without a request, or after the app shortened the conversation to less than half | step 1: the cache is gone |
+| After that time without a request, or after the app shortened the conversation to less than half | step 1: the cache is gone |
 | Carries something only the last model can continue | the step that answered |
 
 When the kept step fails, the list is asked from step 1. The receipt and `x-azizam-fallback` say `conversation_kept` for
