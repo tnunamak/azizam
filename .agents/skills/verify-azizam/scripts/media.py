@@ -468,8 +468,9 @@ def media_jobs(run):
         signed = cdata.get("asset_url") or cdata.get("url") or ""
         download = None
         if signed:
-            url = signed if signed.startswith("http") else run.url + signed
-            download = httpx.get(url, trust_env=False, timeout=15, follow_redirects=True)
+            if signed.startswith("http") and not signed.startswith(run.url + "/"):
+                raise ValueError("the address of the picture leaves this gateway")
+            download = httpx.get(signed if signed.startswith("http") else run.url + signed, trust_env=False, timeout=15)
         claims.check("picture-job-download",
                      content is not None and content.status_code == 200
                      and cbody.get("job_id") == job_id

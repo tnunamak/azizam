@@ -190,14 +190,17 @@ def answers_in_every_form(run):
         return run.client.post(path or routes[protocol], headers={"Authorization": "Bearer " + run.key, "anthropic-version": "2023-06-01",
             "X-Azizam-Tag": "verify-" + uuid.uuid4().hex}, json=body)
 
-    def compare(name, expected, fn, known=False):
+    def compare(name, expected, fn, known=None):
+        """`known` is the exact wrong answer of today's gateway. Any other wrong answer is red."""
         try:
             seen = fn()
         except (ValueError, KeyError, TypeError, IndexError, httpx.HTTPError, AttributeError) as exc:
             seen = f"{type(exc).__name__}: {exc}"[:200]
         if seen == expected:
             print("PASS answers-in-every-form/" + name, flush=True)
-        elif known:
+            if known is not None:
+                print(f"NOTE answers-in-every-form/{name}: works now, take its known mark away", flush=True)
+        elif known is not None and seen == known:
             # A fault of today's gateway. It doesn't make the run red. Take `known` away in the change that repairs it.
             print(f"KNOWN answers-in-every-form/{name}: expected {str(expected)[:400]}; saw {str(seen)[:400]}", flush=True)
         else:
@@ -303,7 +306,7 @@ def answers_in_every_form(run):
     compare("chat/reasoning",(TEXT,"Synthetic preparation."),lambda:(lambda msg:(msg["content"],msg["reasoning_content"]))(success("chat","thinking").json()["choices"][0]["message"]))
     compare("responses/reasoning",[TEXT,"Synthetic preparation."],lambda:(lambda value:[plain_view("responses",value)[1],"".join(b["text"] for x in value["output"] if x["type"]=="reasoning" for b in x["content"] if b["type"]=="reasoning_text")])(success("responses","thinking").json()))
     compare("anthropic/reasoning",(TEXT,"Synthetic preparation."),lambda:(lambda value:(plain_view("anthropic",value)[1],"".join(b["thinking"] for b in value["content"] if b["type"]=="thinking")))(success("anthropic","thinking",extra={"thinking":{"type":"enabled","budget_tokens":1024},"max_tokens":2048}).json()))
-    compare("responses/refusal",["Fixture refusal."],lambda:[b["refusal"] for x in success("responses","refuse").json()["output"] if x["type"]=="message" for b in x["content"] if b["type"]=="refusal"],known=True)
+    compare("responses/refusal",["Fixture refusal."],lambda:[b["refusal"] for x in success("responses","refuse").json()["output"] if x["type"]=="message" for b in x["content"] if b["type"]=="refusal"],known=[])
     compare("responses/limit-reason",{"reason":"max_output_tokens"},lambda:success("responses","limit").json()["incomplete_details"])
 
     # The engine's stream ends in the middle. Each way in keeps the text so far, says that something went wrong, and never calls the answer complete.
@@ -336,7 +339,7 @@ def answers_in_every_form(run):
                 told = told or f"the connection broke ({type(error).__name__})"
             print(f"NOTE answers-in-every-form/{protocol}/interruption: text {text!r}; told {told or 'nothing'}{left}; shown as complete: {complete}", flush=True)
             return (text, bool(told), complete)
-        compare(protocol + "/interruption", (sent[:len(sent)//2] + sent[len(sent)//2:], True, False), interrupted, known=True)
+        compare(protocol + "/interruption", (sent[:len(sent)//2] + sent[len(sent)//2:], True, False), interrupted, known=(sent, False, True))
     # The same for a whole answer: the engine breaks off in the middle of it, or hands over a part without saying why it ended.
     for case in ("broken", "unfinished"):
         for protocol in routes:
@@ -344,8 +347,10 @@ def answers_in_every_form(run):
                 before = len(run.answer_requests)
                 response = post(protocol, case)
                 print(f"NOTE answers-in-every-form/{protocol}/{case}-whole: HTTP {response.status_code} {response.text[:420]}; the engine was asked {len(run.answer_requests) - before} times", flush=True)
-                return response.status_code >= 500 and bool(response.json().get("error"))
-            compare(f"{protocol}/{case}-whole", True, refused, known=True)
+                if response.status_code >= 500 and response.json().get("error"):
+                    return "refused with a reason"
+                return response.status_code, plain_view(protocol, response.json())[1]
+            compare(f"{protocol}/{case}-whole", "refused with a reason", refused, known=(200, CASES[case][0]["content"]) if case == "unfinished" else None)
     if failures:
         # ValueError is caught by verify's general journey exception handler.
         raise ValueError(f"{len(failures)} answer claims failed")

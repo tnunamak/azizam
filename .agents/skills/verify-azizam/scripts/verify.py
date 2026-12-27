@@ -62,12 +62,28 @@ def reserved():
 
 def stop(p):
     if p.poll() is None:
-        os.killpg(p.pid,signal.SIGTERM)
         try:
+            os.killpg(p.pid,signal.SIGTERM)
             p.wait(timeout=12)
         except subprocess.TimeoutExpired:
             os.killpg(p.pid,signal.SIGKILL)
             p.wait(timeout=10)
+        except ProcessLookupError:p.wait(timeout=10)
+
+
+def listens(p,port):
+    """True when the group of p itself holds the port. Another program that took it meanwhile gets no request from here."""
+    held=set()
+    for table in ("/proc/net/tcp","/proc/net/tcp6"):
+        for line in Path(table).read_text().splitlines()[1:]:
+            part=line.split()
+            if part[3]=="0A" and int(part[1].rsplit(":",1)[1],16)==port:held.add(f"socket:[{part[9]}]")
+    for pid in filter(str.isdigit,os.listdir("/proc")):
+        try:
+            if os.getpgid(int(pid))!=p.pid:continue
+            if any(os.readlink(f"/proc/{pid}/fd/{fd}") in held for fd in os.listdir(f"/proc/{pid}/fd")):return True
+        except OSError:continue  # it ended, or a file closed while we looked
+    return False
 
 
 class Run:
@@ -75,11 +91,11 @@ class Run:
         self.root,self.evidence=root,evidence
         self.source=root/"source"
         self.source.mkdir()
-        # Copy only checkout source; ignored data, settings, caches and secrets are not inputs.
-        for raw in subprocess.check_output(["git","ls-files","-z"],cwd=ROOT).decode().split("\0"):
+        # Copy only checkout source, also files not yet added to Git; ignored data, settings, caches and secrets are not inputs.
+        for raw in subprocess.check_output(["git","ls-files","-coz","--exclude-standard"],cwd=ROOT).decode().split("\0"):
             if not raw: continue
             rel=Path(raw)
-            if rel.parts[0] in {"data","cache",".git"} or rel.name.startswith(".env"): continue
+            if rel.parts[0] in {"data","cache",".git","artifacts"} or rel.name.startswith(".env"): continue
             src=ROOT/rel
             if not src.is_file() or src.is_symlink():continue
             dest=self.source/rel
@@ -95,7 +111,7 @@ class Run:
         self.conversation_fixture=None;self.media_fixture=None
         self.public_model,self.upstream_model=PUBLIC,UPSTREAM
         self.fail=False
-        self.processes=[]
+        self.processes=[];self.browser=None
         self.secrets=[self.password]
         self.log=(root/"process.log").open("wb")
         # Real package code, local stub ONLY; no caller environment/API tokens.
@@ -182,7 +198,7 @@ class Run:
         if self.gateway_reservation:
             self.gateway_reservation.close();self.gateway_reservation=None
         self.gateway=self.launch([sys.executable,"proxy.py"])
-        self.wait(lambda:self.client.get("/health").status_code==200,"gateway health")
+        self.wait(lambda:listens(self.gateway,self.port) and self.client.get("/health").status_code==200,"gateway health")
 
     def refresh_session(self):
         self.actor=self.expect(self.client.get("/admin/api/session"),200).json()["actor"]
@@ -230,7 +246,7 @@ class Run:
     def launch_sidecar(self):
         self.sidecar=self.launch([sys.executable,"-m","gateway.provider_sidecar","run","--db","data/admin.db","--config","data/litellm.config.yaml",
                                   "--","litellm","--config","data/litellm.config.yaml","--host","127.0.0.1","--port",str(self.sideport)])
-        self.wait(lambda:httpx.get(self.env["AZIZAM_LITELLM_BASE_URL"]+"/v1/models",headers={"X-Litellm-Key":"Bearer "+self.env["AZIZAM_LITELLM_API_KEY"]},trust_env=False,timeout=5).status_code==200,"local chat sidecar")
+        self.wait(lambda:listens(self.sidecar,self.sideport) and httpx.get(self.env["AZIZAM_LITELLM_BASE_URL"]+"/v1/models",headers={"X-Litellm-Key":"Bearer "+self.env["AZIZAM_LITELLM_API_KEY"]},trust_env=False,timeout=5).status_code==200,"local chat sidecar")
 
     def app_http(self,method,path,*,headers=None,**kwargs):
         """A request of the first app, as a program sends it: its key, and nothing of the owner's browser."""
@@ -269,6 +285,7 @@ class Run:
 
     def close(self):
         self.client.close()
+        if self.browser:stop(self.browser)
         for p in reversed(self.processes):stop(p)
         if self.gateway_reservation:self.gateway_reservation.close()
         if self.sidecar_reservation:self.sidecar_reservation.close()
@@ -378,8 +395,9 @@ def report(name,rows):
     """Report every claim of a walk, also after a red one."""
     red=[]
     for row in rows:
+        if row["ok"] and row.get("known"):print(f"NOTE {name}/{row['name']}: works now, take its known mark away",flush=True)
         if row.get("known") and not row["ok"]:
-            # A fault of today's gateway doesn't make the run red. Take the mark away in the change that repairs it.
+            # A fault of today's gateway doesn't make the run red, and only this exact fault: any other wrong answer is red.
             print(f"KNOWN {name}/{row['name']}: expected {row['expected']}; saw {row['saw']}",flush=True);continue
         try:claim(name+"/"+row["name"],row["ok"],row["expected"],row["saw"])
         except Failed as error:red.append(str(error))
@@ -493,6 +511,10 @@ def main():
     p.add_argument("--evidence-dir",type=Path,required=True)
     args=p.parse_args();args.evidence_dir.mkdir(parents=True,exist_ok=True)
     code=0
+    def stopped(*_):
+        # Clean up once; a second signal doesn't cut that short.
+        signal.signal(signal.SIGTERM,signal.SIG_IGN);raise SystemExit(143)
+    signal.signal(signal.SIGTERM,stopped)
     scratch=ROOT/"venv"
     scratch.mkdir(exist_ok=True)
     for name in JOURNEYS if args.journey=="all" else [args.journey]:

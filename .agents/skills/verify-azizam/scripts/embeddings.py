@@ -77,6 +77,8 @@ def embeddings(run, rows):
     row("model-that-nobody-has", (400, "model_not_found", "model"), (answer.status_code, refusal.get("code"), refusal.get("param")))
     answer, said = ask("/openai/v1/embeddings")
     # Today 500, "The engine failed while handling the request.": the caller's mistake looks like a broken engine.
-    row("no-text", "a refusal with a reason", "a refusal with a reason" if 400 <= answer.status_code < 500 and (said.get("error") or {}).get("message") else (answer.status_code, said), known=True)
+    refusal = said.get("error") or {}
+    row("no-text", "a refusal with a reason", "a refusal with a reason" if 400 <= answer.status_code < 500 and (said.get("error") or {}).get("message") else (answer.status_code, refusal.get("message")),
+        known=(answer.status_code, refusal.get("message")) == (500, "The engine failed while handling the request."))
     answer, said = ask("/openai/v1/embeddings", input=texts[0])
     row("works-after-the-refusals", (200, numbers(texts[0])), (answer.status_code, said["data"][0]["embedding"] if answer.status_code == 200 else said))

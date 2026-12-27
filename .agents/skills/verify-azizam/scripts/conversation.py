@@ -307,7 +307,7 @@ def a_long_conversation(run):
     kept={r.get("tag") for r in mine}
     for protocol in ROUTES:
         sent={tag for tag,of in tags if of==protocol}
-        checks.eq(name+protocol+"/label-is-kept",len(sent),len(sent&kept),known=protocol in ("anthropic","ollama"))  # row 509
+        checks.eq(name+protocol+"/label-is-kept",len(sent),len(sent&kept),known=protocol in ("anthropic","ollama") and not sent&kept and sum(r.get("tag") is None for r in mine)==sum(of in ("anthropic","ollama") for _,of in tags))  # row 509: today every label is lost there
     summary=run.client.get(usage_route,timeout=5).json()
     checks.eq(name+"usage/requests",before+len(tags),summary["requests"])
     shown={r["request_id"]:r.get("usage") for r in summary["receipts"]}
