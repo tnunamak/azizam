@@ -2,6 +2,16 @@
   "entries": [
     {
       "date": "2026-12-27",
+      "title": "An answer that breaks off says so",
+      "detail": "If an answer stops in the middle, your app now gets an error after the text so far. Before, half an answer looked complete."
+    },
+    {
+      "date": "2026-12-27",
+      "title": "Receipts show what a request cost",
+      "detail": "A receipt opened from its link now says the same about cost as the Usage page. It said \"Cost not recorded\" for requests that cost nothing."
+    },
+    {
+      "date": "2026-12-27",
       "title": "Examples with sound show a sound file",
       "detail": "The example for a video made from pictures and your own sound now shows a sound file where the sound goes. It showed a picture before."
     },
