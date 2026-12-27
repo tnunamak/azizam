@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { acceptedJobAnswer } from "@/lib/accepted-job-answer";
 import { useViewer } from "@/components/shell/session";
 import { jobPollInterval, jobRequest, useJobOnScreen, type LongJob } from "./job-notices";
 import { hasEnded, jobView } from "./job-view";
@@ -14,7 +15,7 @@ export const personJobId = (id: string) => id.replace(/^video_(?=mj_)/, "");
  * asks nothing and a page shown again asks at once. It reads the person's own list of jobs, as the notice does, so
  * both say the same. `readWithKey` is the other way to ask, for a visitor who has a key but no sign-in here.
  */
-export function useWatchedJob(first: LongJob, readWithKey?: (signal?: AbortSignal) => Promise<LongJob>) {
+export function useWatchedJob(first: LongJob, readWithKey?: (signal?: AbortSignal) => Promise<LongJob>, acceptedInitially = true) {
   const viewer = useViewer();
   const queryClient = useQueryClient();
   const jobId = first.job_id;
@@ -72,7 +73,9 @@ export function useWatchedJob(first: LongJob, readWithKey?: (signal?: AbortSigna
   }, [ended, over, queryClient]);
 
   // `known`: the job is an answer, not only what the caller started with.
-  return { job, known: over || data !== undefined, ended, gone: isGone(error), unreachable: isError && !isGone(error), refetch };
+  // A Library deep link supplies an ID, not evidence of an accepted job until the first read.
+  const temporaryReason = acceptedInitially || data !== undefined ? acceptedJobAnswer(error) : undefined;
+  return { job, known: over || data !== undefined, ended, gone: isGone(error), unreachable: isError && !isGone(error) && typeof temporaryReason !== "string", temporaryReason, refetch };
 }
 
 function isGone(error: unknown) {

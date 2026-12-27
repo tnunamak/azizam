@@ -109,7 +109,7 @@ def test_v2_bundle_keeps_the_runner_as_its_only_completion_owner(monkeypatch, jo
     adapter = SimpleNamespace(
         interface_version=protocol_jobs.ADAPTER_INTERFACE_VERSION_V2,
         start=AsyncMock(return_value=outcome),
-        poll=AsyncMock(return_value=SimpleNamespace(state=protocol_jobs.JobState.succeeded)),
+        poll=AsyncMock(return_value=SimpleNamespace(state=protocol_jobs.JobState.succeeded, remark=None)),
         results=AsyncMock(return_value=bundle),
     )
     runtime = _runtime(adapter)
@@ -216,7 +216,7 @@ def test_v1_fetches_and_completes_all_assets_in_engine_order(job_store):
         SimpleNamespace(id="result-m", content_type="application/octet-stream", size=5, name=None),
     ]
     upstream = SimpleNamespace(id="upstream-job")
-    observed = SimpleNamespace(state=protocol_jobs.JobState.succeeded)
+    observed = SimpleNamespace(state=protocol_jobs.JobState.succeeded, remark=None)
     adapter = SimpleNamespace(
         submit=AsyncMock(return_value=upstream),
         poll=AsyncMock(return_value=observed),
@@ -275,7 +275,7 @@ def test_persisted_cancel_resistant_cleanup_settles_without_success(job_store):
 
         adapter = SimpleNamespace(
             submit=AsyncMock(side_effect=submit),
-            poll=AsyncMock(return_value=SimpleNamespace(state=protocol_jobs.JobState.succeeded)),
+            poll=AsyncMock(return_value=SimpleNamespace(state=protocol_jobs.JobState.succeeded, remark=None)),
             fetch_assets=AsyncMock(return_value=[_file()]),
             cancel=AsyncMock(side_effect=cancel),
         )
@@ -336,7 +336,7 @@ def test_resistant_event_follower_cannot_hold_runner_exit(monkeypatch, job_store
             polled.set()
             state = (protocol_jobs.JobState.succeeded if exit_path == "success"
                      else protocol_jobs.JobState.pending)
-            return SimpleNamespace(state=state)
+            return SimpleNamespace(state=state, remark=None)
 
         adapter = SimpleNamespace(
             interface_version=protocol_jobs.ADAPTER_INTERFACE_VERSION_V2,

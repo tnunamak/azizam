@@ -1785,7 +1785,10 @@ gateway does not refuse the option). A `response_format` outside the list, or a 
 `max_audio_seconds` is the longest audio the engine takes in one piece (`null`: no declared maximum, or the engine takes
 long audio whole). `split_response_formats` lists the formats for which the gateway cuts audio longer than that into pieces
 and joins the answers; in any other format, audio over the maximum is refused. The row describes the alias's first
-engine; a fallback engine is held to its own record when it serves the request.
+engine; a fallback engine is held to its own record when it serves the request. A name with several engines behind it
+(`whisper-1`, `stt`, `stt-quality`) goes on to its next engine that lists the `response_format`, and refuses
+only when none does. A name of one engine is never switched: its refusal names an engine that lists the format,
+when your key may use one.
 
 ## Discovery and Debugging: `/gateway/v1/*`
 

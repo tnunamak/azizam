@@ -19,7 +19,7 @@ test("the gateway's sentence is shown, and the same request is offered again onl
 });
 
 test("without a sentence for people it says that nobody knows, and offers the same request", () => {
-  for (const error of [refused(500, "sampler_node failed"), refused(400, "bad input_reference"), new JobFailedError(null, false), "text"])
+  for (const error of [refused(500, "sampler_node failed"), refused(400, "bad input_reference"), "text"])
     expect(runFailure("image", error)).toMatchObject({ message: UNKNOWN_REASON, again: true });
 });
 
@@ -45,4 +45,10 @@ test("temporary answers about accepted work keep the gateway sentence", () => {
 test("an oversized picture is a parameter refusal, not a retryable engine failure", () => {
   const message = "This model makes pictures up to 2048 x 2048. Ask for a smaller size.";
   expect(runFailure("image", refused(400, message))).toMatchObject({ message, again: false });
+});
+
+test("a job failure without public words never recommends retry when the server says no",()=>{
+ const f=runFailure("image",new JobFailedError(null,false));
+ expect(f.again).toBe(false);
+ expect(f.message).not.toMatch(/try again/i);
 });

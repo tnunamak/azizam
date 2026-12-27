@@ -20,7 +20,8 @@ export type LongJob = {
   updated_at: number;
   error?: string;
   error_category?: string | null;
-  error_details?: { layer?: string | null } | null;
+  error_details?: { layer?: string | null; ui_message?: string | null } | null;
+  retryable?: boolean | null;
   progress?: number | null;
   /** Jobs ahead of this one while it waits. */
   queue_position?: number | null;
@@ -71,8 +72,10 @@ export async function jobRequest<T>(
     cache: "no-store",
     signal,
   });
-  if (!response.ok)
-    throw Object.assign(new Error("Couldn’t check your jobs. Try again."), { status: response.status });
+  if (!response.ok) {
+    const payload: unknown = await response.json().catch(() => null);
+    throw Object.assign(new Error("Couldn’t check your jobs. Try again."), { status: response.status, payload });
+  }
   return response.json();
 }
 

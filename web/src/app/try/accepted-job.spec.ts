@@ -19,3 +19,8 @@ test("no gateway timing evidence is not an invented making time", () => {
   expect(jobView(job)).toMatchObject({ makingSince: null, typicalSeconds: null, ahead: null, progress: null });
   expect(job.created_at).toBe(0);
 });
+
+test("key-only work preserves public failure and explicit retryability",()=>{
+ const job=acceptedJob(workflowJob({object:"media.job",job_id:"mj_fixture",status:"failed",error:"raw_error",error_category:"capacity",error_details:{layer:"gateway",ui_message:"The request cannot run again."},retryable:false})!,"music");
+ expect(jobView(job)).toMatchObject({state:"failed",reason:"The request cannot run again.",sameCanWork:false});
+});

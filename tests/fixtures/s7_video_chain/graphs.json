@@ -2541,7 +2541,7 @@
    "clip": {
     "class_type": "CLIPLoader",
     "inputs": {
-     "clip_name": "gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors",
+     "clip_name": "gemma4-12b-with-proj-ltx-2.5-nvfp4.safetensors",
      "device": "default",
      "type": "ltxv"
     }
@@ -3041,7 +3041,7 @@
    "clip": {
     "class_type": "CLIPLoader",
     "inputs": {
-     "clip_name": "gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors",
+     "clip_name": "gemma4-12b-with-proj-ltx-2.5-nvfp4.safetensors",
      "device": "default",
      "type": "ltxv"
     }
@@ -3562,7 +3562,7 @@
    "clip": {
     "class_type": "CLIPLoader",
     "inputs": {
-     "clip_name": "gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors",
+     "clip_name": "gemma4-12b-with-proj-ltx-2.5-nvfp4.safetensors",
      "device": "default",
      "type": "ltxv"
     }
@@ -3823,7 +3823,7 @@
    "clip": {
     "class_type": "CLIPLoader",
     "inputs": {
-     "clip_name": "gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors",
+     "clip_name": "gemma4-12b-with-proj-ltx-2.5-nvfp4.safetensors",
      "device": "default",
      "type": "ltxv"
     }
@@ -4438,7 +4438,7 @@
    "clip": {
     "class_type": "CLIPLoader",
     "inputs": {
-     "clip_name": "gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors",
+     "clip_name": "gemma4-12b-with-proj-ltx-2.5-nvfp4.safetensors",
      "device": "default",
      "type": "ltxv"
     }
@@ -4802,7 +4802,7 @@
    "clip": {
     "class_type": "CLIPLoader",
     "inputs": {
-     "clip_name": "gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors",
+     "clip_name": "gemma4-12b-with-proj-ltx-2.5-nvfp4.safetensors",
      "device": "default",
      "type": "ltxv"
     }

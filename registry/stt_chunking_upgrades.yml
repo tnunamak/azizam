@@ -1,6 +1,7 @@
 # One-time upgrades of stored transcription records from the silence-based cut planner (before D47).
 #
-# A record is upgraded only when every key under `when` equals its stored `chunking` value; nothing else changes.
+# A record is upgraded only when every key under `when` equals its stored `chunking` value; nothing else changes. A rule
+# may leave `when` out if it has a `step`: it then runs once, with that step, whatever the other values are.
 # `set` adds the listed keys when the record has none of its own; `drop` removes keys the planner no longer reads.
 # A record that does not match keeps its stored values (the dropped keys stay inert) and the engine page shows the
 # numbers in force.
@@ -68,3 +69,17 @@ upgrades:
     service_id: stt-nemotron
     when: {silence_search_seconds: 30}
     drop: [silence_search_seconds]
+  - note: >-
+      What the alternate CPU transcription service returns: plain text with timing, no segment list. Added only where the
+      operator has listed no formats.
+    service_id: stt-canary
+    step: canary-response-formats-v1
+    absent: [response_formats]
+    set: {response_formats: [json, text]}
+  - note: >-
+      What the default CPU transcription service returns, asked once per format on 2026-12-26: each of these in its own
+      shape, and plain JSON for any other. Added only where the operator has listed no formats.
+    service_id: stt
+    step: default-response-formats-v1
+    absent: [response_formats]
+    set: {response_formats: [json, text, srt, verbose_json, vtt]}

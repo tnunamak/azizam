@@ -349,7 +349,7 @@
     {
       "path": "gateway/engine_protocol/jobs.py",
       "function": "_run",
-      "source_sha256": "34441c7631825d4dcbd903dbd0a2922c9f45ee5bc60f165792832483eb2a9fd0",
+      "source_sha256": "35b0affa4db0723564c4d7299d0ba64283f7471cc0ae6d07288b56fabc6e5209",
       "call": "append_event",
       "event": "'attempt'",
       "access": "content:job:read"
@@ -4051,19 +4051,19 @@
     "waiting_for_gpu": "content:job:read"
   },
   "mcp_dispatch": {
-    "<module>": "f154b9093e1bd97741eda901583e84a7ff48a05d2cebde8cfdf319304da3cfbe",
+    "<module>": "2f7e701b2d87aa38b73ff2e6e2e904635c7a70bffc81e79dd41c2dc3795363c7",
     "ImagePreview": "8f44951015df28c66372989c4069505718b02231b49826bf7a57cd16b7e67350",
     "McpDeps": "74ffe036cbda01fb60e11fae0855c99357ce0f22f4b8887a0a9aa769d02df8f2",
     "McpJobProfile": "f472c2045b00112bb38d5489834312870b93f7bedfc064ca5361de0b5241e0f8",
     "McpRegistry": "11408d732b0e6dfc48065755bd363e67ea95a1236a6c83f0c2e53f3ea68148fb",
     "McpTarget": "42afb40adfc28ae672f14ffe3925163e2d23e686e00e32b0ff16202b9e649cb4",
-    "Tools": "e66e4bca0a61557f7fb798ee35e337624c32f7807e6dfcc43aca8699c852b11f",
+    "Tools": "8426130890ef3ead28fdb09e4ea0eec00d29bd833126f293de95ee08685c5ecf",
     "__init__": "0a016fe90dfe9a244de7100c3cfb558d5f48d8ecc692a80bca3d35ed2eff2479",
     "_after_a_failure": "472575d1b99782a08456fa246e74d568d08dc2328d486589aa7c832a811e12ad",
     "_asset": "bdeb44dadbbd2f2bb8186cf7a2112a938431337c60f64edb4569e44c46e49f7e",
     "_assets_from_response": "947c45c29f525cf19c33d3b53a2a633c97944bb5bdd39c510f0b72be8da4913e",
     "_availability": "cc2379ce25cd50a24606d5363d3e5492f47cfd7dea7da0aaddb133cb3502b246",
-    "_await": "57b8ce2aa66980841e97dfda5da03f6d0d1186e9bb031ec44e4c7b79cadea29f",
+    "_await": "62d71e49a2b9d7b317c8d9061819fb030e2a7cc33c3dbfc2d9e7d92ff2e3f939",
     "_bad_request": "a294e7977da5864ff89dd16e015edfcec2fa1d8e301de8da7bdd95120665f97a",
     "_catalog": "71ae813200fdc060939f2dba7acb9faa48c8f13abab0d60ece0dbeb2b2ad5dfe",
     "_closest": "8cdf2d4bb502addc7737792fef209a57ee43e47c5e1558391be5386251678a78",
