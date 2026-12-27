@@ -339,7 +339,7 @@ def answers_in_every_form(run):
                 told = told or f"the connection broke ({type(error).__name__})"
             print(f"NOTE answers-in-every-form/{protocol}/interruption: text {text!r}; told {told or 'nothing'}{left}; shown as complete: {complete}", flush=True)
             return (text, bool(told), complete)
-        compare(protocol + "/interruption", (sent[:len(sent)//2] + sent[len(sent)//2:], True, False), interrupted, known=(sent, False, True))
+        compare(protocol + "/interruption", (sent[:len(sent)//2] + sent[len(sent)//2:], True, False), interrupted)
     # The same for a whole answer: the engine breaks off in the middle of it, or hands over a part without saying why it ended.
     for case in ("broken", "unfinished"):
         for protocol in routes:
