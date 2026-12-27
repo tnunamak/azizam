@@ -44,6 +44,40 @@ def install_no_content_shim() -> None:
     DBSpendUpdateWriter._enqueue_tool_registry_upsert = no_tool_inventory
 
 
+def install_broken_stream_shim() -> None:
+    """Report an answer that broke off. Upstream ends it with "stop", so half an answer looks whole to the app.
+
+    An answer is whole when the engine gave a finish reason or sent ``[DONE]``. The OpenAI client drops ``[DONE]``, so
+    its stream notes it. Other clients' streams keep the upstream behaviour.
+    """
+    from litellm.exceptions import APIConnectionError
+    from litellm.litellm_core_utils.streaming_handler import CustomStreamWrapper
+    from openai import AsyncStream
+
+    read_events = getattr(AsyncStream, "_iter_events", None)
+    finish = getattr(CustomStreamWrapper, "finish_reason_handler", None)
+    if not inspect.isasyncgenfunction(read_events) or not inspect.isfunction(finish):
+        raise UnsupportedContentProfile("LiteLLM stream symbols changed; re-verify the broken-stream shim before starting.")
+
+    async def note_done(self):
+        async for event in read_events(self):
+            if event.data.startswith("[DONE]"):
+                self.azizam_done = True
+            yield event
+
+    def finish_or_report(self):
+        stream = self.completion_stream
+        if (isinstance(stream, AsyncStream) and not getattr(stream, "azizam_done", False)
+                and self.received_finish_reason is None and self.intermittent_finish_reason is None):
+            raise APIConnectionError(
+                message="The engine's stream ended before its answer was complete.",
+                llm_provider=self.custom_llm_provider or "", model=self.model or "")
+        return finish(self)
+
+    AsyncStream._iter_events = note_done
+    CustomStreamWrapper.finish_reason_handler = finish_or_report
+
+
 def require_single_process(argv, env) -> None:
     """Spawned interpreters would import the unpatched upstream application."""
     # LiteLLM also reads DEFAULT_NUM_WORKERS_LITELLM_PROXY as the --num_workers default.
@@ -74,6 +108,7 @@ def main(argv: list[str] | None = None) -> int:
         return 78
     try:
         install_no_content_shim()
+        install_broken_stream_shim()
         # Upstream applies LITELLM_LOG to the handler but readiness reports
         # logger levels. Set both sides of the effective diagnostic contract.
         for name in ("LiteLLM", "LiteLLM Router", "LiteLLM Proxy"):

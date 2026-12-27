@@ -25,6 +25,7 @@ from gateway import (
     media_metadata,
     me_make,
     me_media,
+    receipt_context,
     ownership,
     prompt_memory,
     provenance,
@@ -1889,7 +1890,7 @@ class MeMediaRouterTests(unittest.TestCase):
         self.assertEqual(me_media._capability({"intent": "audio.generate"}), "audio")
         self.assertIsNone(usage["receipts"][0]["remote_spend"])
         for invalid in ("NaN", "Infinity", "-1", "bad", True):
-            self.assertIsNone(me_media._receipt_cost({"metadata": {"litellm": {"response_cost": invalid}}}))
+            self.assertIsNone(receipt_context.receipt_cost({"metadata": {"litellm": {"response_cost": invalid}}}))
 
     def test_usage_summary_omits_route_when_model_is_not_recorded(self) -> None:
         # An intent word no row declares is classified by the route row of its exact path, never by its spelling.
@@ -2384,13 +2385,13 @@ class MeMediaRouterTests(unittest.TestCase):
         self.assertEqual([row["request_id"] for row in usage["receipts"]], ["audjob_erased"])
 
     def test_receipt_cost_prefers_the_provider_figure_then_the_recorded_cost(self) -> None:
-        self.assertEqual(me_media._receipt_cost({"metadata": {"litellm": {"response_cost": "0.01"}},
+        self.assertEqual(receipt_context.receipt_cost({"metadata": {"litellm": {"response_cost": "0.01"}},
                                                  "cost": {"usd": "0.02"}}), 0.01)
-        self.assertEqual(me_media._receipt_cost({"metadata": {"litellm": {"response_cost": "bad"}},
+        self.assertEqual(receipt_context.receipt_cost({"metadata": {"litellm": {"response_cost": "bad"}},
                                                  "cost": {"usd": "0.02"}}), 0.02)
-        self.assertEqual(me_media._receipt_cost({"cost": {"usd": "0.0042"}}), 0.0042)
-        self.assertIsNone(me_media._receipt_cost({"cost": {"usd": None}}))
-        self.assertIsNone(me_media._receipt_cost({"cost": {"usd": "NaN"}}))
+        self.assertEqual(receipt_context.receipt_cost({"cost": {"usd": "0.0042"}}), 0.0042)
+        self.assertIsNone(receipt_context.receipt_cost({"cost": {"usd": None}}))
+        self.assertIsNone(receipt_context.receipt_cost({"cost": {"usd": "NaN"}}))
 
     def test_missing_audio_job_asset_is_listed_unavailable_and_not_downloadable(self) -> None:
         asset_id = "aud_" + "0" * 64
