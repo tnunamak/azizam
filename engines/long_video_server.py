@@ -41,6 +41,7 @@ import fcntl
 import hashlib
 import http.client
 import json
+import math
 import os
 import random
 import re
@@ -120,6 +121,12 @@ def load_recipes(path: Path) -> dict[str, dict[str, Any]]:
     recipes = {}
     for recipe in json.loads(path.read_text(encoding="utf-8"))["recipes"]:
         where, clip, join = f"recipe {recipe.get('id')!r}", recipe["clip"], recipe["join"]
+        seconds = recipe["seconds"]
+        if "min" in seconds:
+            low = seconds["min"]
+            if (isinstance(low, bool) or not isinstance(low, (int, float)) or not math.isfinite(low)
+                    or not 0 < low <= seconds["default"] <= seconds["max"]):
+                raise ValueError(f"{where}: seconds.min must be positive and no greater than the default or maximum")
         if recipe["sound"] not in ("none", "required", "optional"):
             raise ValueError(f"{where}: sound is none, optional or required")
         if recipe["sound"] != "none" and not clip.get("sound_input"):
@@ -875,8 +882,9 @@ def accept(config: Config, fields: dict[str, str], folder: Path) -> tuple[str, s
             seconds = len(checks.quiet_curve(config.ffmpeg, folder / "sound")) * 0.02
         except checks.Unreadable:
             raise Refusal(400, "unreadable_sound", "The sound could not be read.") from None
-    if not 1 <= seconds <= limits["max"]:
-        raise Refusal(413, "too_long", f"The video can be 1 to {limits['max']:g} seconds long.")
+    minimum = limits.get("min", 1)
+    if not minimum <= seconds <= limits["max"]:
+        raise Refusal(413, "too_long", f"The video can be {minimum:g} to {limits['max']:g} seconds long.")
     digest = hashlib.sha256(json.dumps([recipe, fields.get("prompt", ""), seconds, seed], sort_keys=True).encode())
     for name in FILES.values():
         digest.update(hashlib.sha256((folder / name).read_bytes() if (folder / name).is_file() else b"").digest())

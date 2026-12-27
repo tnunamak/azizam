@@ -2400,7 +2400,7 @@ def _render_backend_readiness(payload: dict) -> str:
             cards.append((_GRAPH_WORDS["label"], _pill("down"), str(live or "?"), ""))
 
     # One card per declared health panel. A panel whose JSON names a default model reports that model; the others
-    # report whether the model is resident (more than 3 GB of VRAM) or only the service is up.
+    # report only the residency or healthy service status actually supplied.
     aux = payload.get("aux_health") or {}
     for panel in payload.get("aux_panels") or ():
         if not isinstance(panel, dict) or panel.get("kind") != "health_json":
@@ -2410,21 +2410,24 @@ def _render_backend_readiness(payload: dict) -> str:
         if not isinstance(health, dict):
             continue
         status = (health.get("status") or "").lower()
-        if "default_model" in health:
-            if status in ("ok", "healthy", "up"):
-                cards.append((name, _pill("warm"), str(health.get("default_model") or ""), ""))
-            else:
-                cards.append((name, _pill("down"), str(health.get("status") or "?"), ""))
-            continue
+        loaded = health.get("loaded_model") or health.get("loaded_model_name")
         vram = health.get("vram_gb")
         try:
-            vram_n = float(vram) if vram is not None else 0.0
-        except Exception:
-            vram_n = 0.0
-        if vram_n > 3.0:
+            vram_n = float(vram) if vram is not None else None
+        except (ValueError, TypeError):
+            vram_n = None
+        serving = status in ("ok", "healthy", "up")
+        if loaded and serving:
+            cards.append((name, _pill("warm"), str(loaded), ""))
+        elif vram_n is not None and vram_n > 0:
             cards.append((name, _pill("warm"), f"{vram} GB VRAM resident", ""))
-        elif status in ("ok", "healthy", "up"):
-            cards.append((name, _pill("cold"), "service up, model not resident", "first TTS warms cache"))
+        elif serving:
+            detail = "service up"
+            if vram_n == 0:
+                detail += ", 0 GB VRAM reported"
+            elif health.get("default_model"):
+                detail += f", default {health['default_model']}"
+            cards.append((name, _pill("up"), detail, ""))
         else:
             cards.append((name, _pill("down"), str(health.get("status") or "?"), ""))
 
