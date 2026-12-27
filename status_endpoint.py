@@ -1352,8 +1352,8 @@ def _vram_attribution(gpus: Optional[list[dict]], config: Optional[Mapping[str, 
     out_gpus: list[dict] = []
     for g in gpus:
         idx = g.get("index")
-        reading = g.get("memory_used_mb")
-        total_mb = int(g.get("memory_total_mb") or 0)
+        reading, total = g.get("memory_used_mb"), g.get("memory_total_mb")
+        total_mb = None if total is None else int(total)
         svc_map = per_gpu_svc.get(idx, {})
         services: list[dict] = []
 
@@ -1398,8 +1398,8 @@ def _vram_attribution(gpus: Optional[list[dict]], config: Optional[Mapping[str, 
             "services": services,
         }
         out_gpus.append(card)
-        # Without the card's own reading, its free and unattributed memory are unknown, not zero.
-        if reading is None:
+        # Without the card's own readings, its free and unattributed memory are unknown, not zero.
+        if reading is None or total_mb is None:
             continue
         total_used_mb = card["memory_used_mb"]
 

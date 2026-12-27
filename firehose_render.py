@@ -1136,7 +1136,7 @@ def _render_vram_attribution(va: dict) -> str:
                     f' <span class="pill {util_cls}">{util_pct:.0f}%</span>'
                 )
 
-        memory_text = "memory reading unavailable" if used_mb is None else f"{_esc(used_mb)}/{_esc(total_mb)} MiB"
+        memory_text = "memory reading unavailable" if used_mb is None or total_mb is None else f"{_esc(used_mb)}/{_esc(total_mb)} MiB"
         rows = [
             f'<h3>GPU{_esc(g.get("index"))} '
             f'({memory_text}){util_html}</h3>',
