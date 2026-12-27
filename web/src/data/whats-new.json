@@ -2,6 +2,11 @@
   "entries": [
     {
       "date": "2026-12-27",
+      "title": "Local models show their thinking levels",
+      "detail": "The Models page can now show how hard each local model can think. If an app asks for a level the model does not have, it gets the nearest one, and the receipt says so."
+    },
+    {
+      "date": "2026-12-27",
       "title": "Models think as long as your app asks",
       "detail": "An app can ask a model on this computer to think a little or a lot. That choice now reaches the model by every name it has."
     },
