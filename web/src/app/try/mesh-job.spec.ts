@@ -1,3 +1,4 @@
+import { ApiError } from "@/lib/api";
 import { describe, expect, test, vi } from "vitest";
 import { followMeshJob, waitingForGpu, type MeshJobDeps, type MeshJobStatus } from "./mesh-job";
 
@@ -134,11 +135,11 @@ describe("followMeshJob", () => {
 
   test("a failed job returns its message, or a plain one when it has none", async () => {
     expect(
-      await followMeshJob("mj_1", deps([{ status: "failed", error: " Out of memory. " }]).value),
-    ).toEqual({ kind: "failed", message: "Out of memory." });
+      await followMeshJob("mj_1", deps([{ status: "failed", error: " This machine has too little memory for the model. " }]).value),
+    ).toEqual({ kind: "failed", message: "This machine has too little memory for the model." });
     expect(await followMeshJob("mj_1", deps([{ status: "failed" }]).value)).toEqual({
       kind: "failed",
-      message: "The 3D model could not be made. Try again.",
+      message: "The 3D model could not be made.",
     });
   });
 
@@ -228,4 +229,12 @@ test("followMeshJob tells onGpuWait only when a poll knew the answer", async () 
   );
   await followMeshJob("mj_1", value);
   expect(told).toEqual([true, false]);
+});
+
+test("accepted busy and paused answers never start the outage clock or submit another job",async()=>{
+ const {value,reconnecting}=deps([new ApiError("busy","Busy",429),new ApiError("paused","Paused",503),{status:"succeeded"}],{unreachableAfterMs:1});
+ expect((await followMeshJob("mj_1",value)).kind).toBe("done");
+ expect(reconnecting).not.toContain(true);
+ expect(value.poll).toHaveBeenCalledTimes(3);
+ expect(value.poll).toHaveBeenCalledWith("mj_1");
 });

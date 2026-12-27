@@ -1,5 +1,6 @@
 "use client";
 
+import { acceptedJobAnswer } from "@/lib/accepted-job-answer";
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { readStartedJob, writeStartedJob, type StartedJob } from "@/lib/file-jobs";
@@ -59,5 +60,5 @@ export function useFileJob(personId: string, slot: string) {
     void queryClient.invalidateQueries({ queryKey: ["account", "home"] });
     void queryClient.invalidateQueries({ queryKey: ["person-jobs", personId] });
   }
-  return { started, job, running, unreachable: isError, follow };
+  return { started, job, running, unreachable: isError && !gone && typeof acceptedJobAnswer(error) !== "string", follow };
 }

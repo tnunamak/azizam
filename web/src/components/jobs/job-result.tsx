@@ -30,9 +30,9 @@ const STATE_WORDS = {
 /** One job, opened: what was asked for, how it is doing, and Cancel while it is not finished. */
 export function JobResult({ jobId }: { jobId: string }) {
   const viewer = useViewer();
-  const { job, known, ended, gone, unreachable, refetch } = useWatchedJob({
+  const { job, known, ended, gone, unreachable, temporaryReason, refetch } = useWatchedJob({
     job_id: jobId, intent: "", status: "queued", created_at: 0, updated_at: 0, assets: [],
-  });
+  }, undefined, false);
   const { hidden, problem, dismiss } = useDismissFailures(viewer.id ?? "");
   const view = jobView(job);
   const label = jobLabel(job, viewer.id);
@@ -83,7 +83,7 @@ export function JobResult({ jobId }: { jobId: string }) {
               {sent?.forgotten ? <p className="text-muted-foreground text-meta mt-1">You chose not to keep the words.</p> : null}
               {ended ? null : (
                 <div className="mt-3 max-w-prose space-y-3">
-                  <JobProgress view={view} noun={noun} unreachable={unreachable} />
+                  <JobProgress view={view} noun={noun} unreachable={unreachable} temporaryReason={temporaryReason} />
                   <div className="flex flex-wrap items-center gap-3">
                     {view.stopping ? null : <CancelWork jobId={jobId} noun={noun} onAsked={() => void refetch()} />}
                     <p className="text-muted-foreground text-meta">

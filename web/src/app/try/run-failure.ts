@@ -26,11 +26,7 @@ export class StillMakingError extends Error {
   constructor(public reason?: string) { super(reason); }
 }
 
-/** Accepted work may continue even if a status question is temporarily refused. */
-export function acceptedJobAnswer(error: unknown): string | null | undefined {
-  if (!(error instanceof ApiError) || ![429, 502, 503, 504].includes(error.status)) return undefined;
-  return refusalSentence(error.status, error.payload);
-}
+export { acceptedJobAnswer } from "@/lib/accepted-job-answer";
 
 export type RunFailure = {
   /** Absent when the tab has its own heading for it. */
@@ -45,7 +41,7 @@ export function runFailure(tab: string, error: unknown): RunFailure {
   const heading = MAKES.has(tab) ? COULD_NOT_MAKE : undefined;
   const told = (reason: string | null, canWork: boolean): RunFailure =>
     reason ? { heading, message: reason, again: canWork } : { heading, message: UNKNOWN_REASON, again: true };
-  if (error instanceof JobFailedError) return told(error.reason, error.sameCanWork);
+  if (error instanceof JobFailedError) return { heading, message: error.reason ?? (error.sameCanWork ? UNKNOWN_REASON : UNKNOWN_REASON.replace(/ Try again\.$/, "")), again: error.sameCanWork };
   if (error instanceof ApiError) {
     if (tab === "decide" && error.status === 404) return { message: "This isn’t set up here.", again: false };
     return told(

@@ -47,7 +47,7 @@ export function JobCard({
   /** Takes the person to the form, when the same request cannot work. */
   onEdit: () => void;
 }) {
-  const { job, ended, gone, unreachable } = useWatchedJob(first, readWithKey);
+  const { job, ended, gone, unreachable, temporaryReason } = useWatchedJob(first, readWithKey);
   const view = jobView(job, typicalSeconds);
   useKeptWork(ended || gone ? null : noun);
   const onEndedRef = useRef(onEnded);
@@ -67,12 +67,12 @@ export function JobCard({
         heading={view.state === "failed" ? COULD_NOT_MAKE : "This was canceled"}
         message={
           view.state === "failed"
-            ? (view.reason ?? UNKNOWN_REASON)
+            ? (view.reason ?? (view.sameCanWork ? UNKNOWN_REASON : UNKNOWN_REASON.replace(/ Try again\.$/, "")))
             : "Your words are still here."
         }
         severity={view.state === "failed" ? "critical" : "info"}
         action={
-          view.sameCanWork || !view.reason
+          view.sameCanWork
             ? { label: "Try again", onClick: onTryAgain }
             : { label: "Edit and run again", onClick: onEdit }
         }
@@ -92,11 +92,11 @@ export function JobCard({
   if (view.state === "done") {
     return <Line icon={<Spinner className="mt-0.5 size-4 shrink-0" />} words={`Your ${noun} is ready. Loading it here.`} />;
   }
-  return <JobProgress view={view} noun={noun} unreachable={unreachable} />;
+  return <JobProgress view={view} noun={noun} unreachable={unreachable} temporaryReason={temporaryReason} />;
 }
 
 /** How work that has not ended is doing: its place, or the time it has taken so far. */
-export function JobProgress({ view, noun, unreachable }: { view: JobView; noun: string; unreachable: boolean }) {
+export function JobProgress({ view, noun, unreachable, temporaryReason }: { view: JobView; noun: string; unreachable: boolean; temporaryReason?: string | null }) {
   const now = useNow(view.makingSince !== null);
   if (view.stopping) {
     return <Line icon={<Spinner className="mt-0.5 size-4 shrink-0" />} words={`Stopping your ${noun}.`} />;
@@ -133,6 +133,7 @@ export function JobProgress({ view, noun, unreachable }: { view: JobView; noun: 
       note={
         <>
           {KEEPS_GOING}
+          {temporaryReason ? ` ${temporaryReason}` : ""}
           {unreachable ? " We can’t see how it is doing right now. This page looks again by itself." : ""}
         </>
       }
