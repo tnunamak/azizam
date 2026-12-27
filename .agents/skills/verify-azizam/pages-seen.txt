@@ -4905,6 +4905,23 @@ no longer: - switch "Show not in use"
       - option "All the engine offers" [selected]
       - option "Chat"
     - paragraph: What apps may use this model for. Leave it on “All the engine offers” unless the engine serves this model for one thing only.
+    - group "Thinking levels of fixture-upstream":
+      - text: Thinking levels of fixture-upstream
+      - checkbox "Off"
+      - text: "Off"
+      - checkbox "Minimal"
+      - text: Minimal
+      - checkbox "Low"
+      - text: Low
+      - checkbox "Medium"
+      - text: Medium
+      - checkbox "High"
+      - text: High
+      - checkbox "Extra high"
+      - text: Extra high
+      - checkbox "Maximum"
+      - text: Maximum
+      - paragraph: Tick the levels this model really tells apart. An app that asks for another one gets the nearest. Leave all empty to pass on what apps ask, unchanged.
     - text: Add a model by name
     - textbox "Add a model by name":
       - /placeholder: The name the server uses
