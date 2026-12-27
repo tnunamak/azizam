@@ -4,9 +4,9 @@ A program sends texts and gets one row of numbers for each, for a search by mean
 
 ## Sub-features
 
-- One text, several texts in their order, and the short base64 form that the OpenAI library asks for.
+- One text, several texts in their order, and the short base64 form that the OpenAI library asks for. The engine receives exactly the texts that were asked, in order, under its own name for the model.
 - Both Ollama forms, `/api/embed` and `/api/embeddings`.
-- The amount used and the record with the right app.
+- The amount used and the record with the right app. The same request is looked for in Activity, Usage, the receipt's address and the app's request list, and every place names the same model, app and cost. The list of models holds exactly the models this gateway offers, no extra entry.
 - A text that the engine finds too long, an unknown model and a missing text are refused with a reason, and the next request works.
 
 ## How to get to it (user POV)

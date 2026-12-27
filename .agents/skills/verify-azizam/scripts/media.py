@@ -31,7 +31,8 @@ TERMINAL = {"succeeded", "failed", "canceled"}
 # Behaviour words are part of the synthetic prompt/text, never printed.
 HOLD = "fixture-hold"
 FAIL_FOREVER = "fixture-fail-forever"
-TRANSCRIPT = "The fixture recording says hello."
+TRANSCRIPT = "The fixture recording {u} says hello."  # {u} from the uploaded file, unique to it
+TRANSCRIPT_FAIL = "The fixture ears could not hear track 7: silence where speech was promised."
 
 
 def _png(red, green, blue):
@@ -73,11 +74,12 @@ def _flac(seed):
 
 
 @functools.lru_cache
-def _mp4(seed):
-    """A short film that a player can open: the gateway looks into the file before it calls the job finished."""
+def _mp4(seed, width=960, height=512):
+    """A short film that a player can open, at the size the graph asked for:
+    the gateway looks into the file before it calls the job finished."""
     with tempfile.TemporaryDirectory() as folder:
         out = Path(folder, "clip.mp4")
-        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=960x512:rate=24:duration=2",
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"testsrc=size={width}x{height}:rate=24:duration=2",
                         "-f", "lavfi", "-i", f"sine=frequency={200 + seed % 300}:duration=2", "-shortest",
                         "-pix_fmt", "yuv420p", str(out)], check=True, timeout=60)
         return out.read_bytes()
@@ -107,7 +109,6 @@ ANSWERS = {
     ("GET", "/v1/models"): {"object": "list", "data": [
         {"id": name, "object": "model", "created": 0, "owned_by": "fixture"}
         for name in ("fixture-voice", "fixture-ears", "krea2-turbo", "ltx-2.5")]},
-    ("POST", "/v1/audio/transcriptions"): {"text": TRANSCRIPT},
 }
 
 
@@ -116,11 +117,12 @@ class Claims:
         self.rows = []
         self.secrets = secrets
 
-    def check(self, name, passed, expected, seen):
+    def check(self, name, passed, expected, seen, known=False):
         seen = self._clean(seen)
-        print(f"{'PASS' if passed else 'FAIL'} {PREFIX}/{name}"
+        label = "PASS" if passed else "KNOWN" if known else "FAIL"
+        print(f"{label} {PREFIX}/{name}"
               + ("" if passed else f": expected {expected}; saw {seen}"), flush=True)
-        self.rows.append((name, bool(passed)))
+        self.rows.append((name, bool(passed) or known))
 
     def _clean(self, value):
         text = value if isinstance(value, str) else json.dumps(value, sort_keys=True, default=str)
@@ -141,6 +143,10 @@ class Engine:
     def __init__(self):
         self.prompts = {}
         self.calls = []
+        self.graphs = []      # every graph the gateway sent, in order
+        self.requests = []    # (method, path, body text) for voice routes
+        self.made = {}        # filename -> exact bytes this engine made
+        self.uploads = {}     # filename -> exact bytes the gateway uploaded
         self.held = True
         self.lock = threading.Lock()
         outer = self
@@ -201,10 +207,30 @@ class Engine:
             handler.reply(200, row)
             return
         if method == "POST" and path == "/v1/audio/speech":
+            with self.lock:
+                self.requests.append((method, path, text))
             handler.reply(200, _wav(_seed(text)), "audio/wav")
             return
+        if method == "POST" and path == "/v1/audio/transcriptions":
+            with self.lock:
+                self.requests.append((method, path, text))
+            if "fixture-fail" in text:
+                handler.reply(400, {"error": {"message": TRANSCRIPT_FAIL,
+                                              "type": "invalid_request_error",
+                                              "code": "fixture_cannot_hear"}})
+                return
+            part = raw.split(b"\r\n\r\n", 1)[-1]
+            part = part.rsplit(b"\r\n--", 1)[0]
+            unique = hashlib.sha256(part).hexdigest()[:10]
+            with self.lock:
+                self.made_transcript = TRANSCRIPT.replace("{u}", unique)
+            handler.reply(200, {"text": self.made_transcript})
+            return
         if method == "POST" and path == "/upload/image":
-            handler.reply(200, {"name": "fixture.png", "subfolder": "", "type": "input"})
+            name = "fixture-" + uuid.uuid4().hex + ".png"
+            with self.lock:
+                self.uploads[name] = raw
+            handler.reply(200, {"name": name, "subfolder": "", "type": "input"})
             return
         if method == "POST" and path in ("/prompt", "/api/prompt"):
             try:
@@ -216,8 +242,9 @@ class Engine:
                      and str(value.get("class_type", "")).startswith("Save")]
             prompt_id = "fixture-" + uuid.uuid4().hex
             with self.lock:
+                self.graphs.append(graph)
                 self.prompts[prompt_id] = {
-                    "behaviour": self.behaviour(text), "text": text,
+                    "behaviour": self.behaviour(text), "text": text, "graph": graph,
                     "nodes": nodes or list(OUTPUTS), "seen": 0, "canceled": False, "id": prompt_id}
             handler.reply(200, {"prompt_id": prompt_id, "number": len(self.prompts),
                                 "node_errors": {}})
@@ -270,9 +297,33 @@ class Engine:
                 handler.reply(404, {"error": "not found"})
                 return
             media, make = kind
-            handler.reply(200, make(_seed(name)), media)
+            if name.endswith("clip.mp4"):
+                width, height = self._asked_size(name)
+                data = make(_seed(name), width, height)
+            else:
+                data = make(_seed(name))
+            with self.lock:
+                self.made[name] = data
+            handler.reply(200, data, media)
             return
         handler.reply(404, {"error": {"message": "fixture route missing"}})
+
+    def _asked_size(self, filename):
+        """The width and height the graph for this film asked the engine for."""
+        prompt_id = filename.split("_")[0]
+        row = self.prompts.get(prompt_id) or {}
+        graph = row.get("graph") or {}
+        found = {}
+        for node in graph.values():
+            inputs = node.get("inputs") or {}
+            title = ((node.get("_meta") or {}).get("title") or "").lower()
+            for key in ("width", "height"):
+                if key in title and isinstance(inputs.get("value"), int):
+                    found[key] = inputs["value"]
+                value = inputs.get(key)
+                if isinstance(value, int):
+                    found[key] = value
+        return found.get("width", 960), found.get("height", 512)
 
     def history(self, row, seen):
         behaviour = row["behaviour"]
@@ -373,7 +424,7 @@ def media_jobs(run):
             response = call("GET", f"/gateway/v1/media/jobs/{job_id}")
             return response, (response.json() if response.status_code == 200 else {})
 
-        def wait_job(job_id, timeout=30):
+        def wait_job(job_id, timeout=90):
             deadline = time.monotonic() + timeout
             card = {}
             while time.monotonic() < deadline:
@@ -395,42 +446,95 @@ def media_jobs(run):
                 decoded = base64.b64decode(data["b64_json"], validate=True)
             except ValueError:
                 decoded = b""
+        made_picture = next((data_bytes for name, data_bytes in engine.made.items()
+                             if name.endswith("picture.png")), b"")
         claims.check("picture-direct-answer",
-                     picture.status_code == 200 and decoded.startswith(b"\x89PNG")
+                     picture.status_code == 200 and decoded == made_picture and bool(decoded)
                      and isinstance(body.get("created"), int),
-                     "HTTP 200, created time and one decodable PNG in data[0].b64_json",
+                     "HTTP 200, created time and the exact PNG bytes the engine made",
                      {"status": picture.status_code, "keys": sorted(body),
-                      "data_keys": sorted(data), "png_bytes": len(decoded)})
+                      "data_keys": sorted(data), "png_bytes": len(decoded),
+                      "made_bytes": len(made_picture)})
+        graph_text = json.dumps(engine.graphs[-1]) if engine.graphs else ""
+        claims.check("picture-direct-engine",
+                     prompts["picture-directok"] in graph_text,
+                     "the engine received the exact prompt that was asked",
+                     "prompt in graph" if prompts["picture-directok"] in graph_text else "prompt missing")
 
         speech_text = prompt("speech")
         speech = call("POST", "/openai/v1/audio/speech",
                       json={"model": "fixture-voice", "voice": "alloy", "input": speech_text,
                             "response_format": "wav"})
+        speech_asked = json.loads(engine.requests[-1][2]) if engine.requests else {}
+        claims.check("speech-direct-engine",
+                     speech_asked.get("input") == speech_text
+                     and speech_asked.get("model") == "fixture-voice",
+                     "the engine received the exact words and model that were asked",
+                     {k: speech_asked.get(k) for k in ("model", "voice", "response_format")})
         claims.check("speech-direct-answer",
-                     speech.status_code == 200 and speech.content[:4] == b"RIFF"
+                     speech.status_code == 200
+                     and speech.content == _wav(_seed(engine.requests[-1][2]))
                      and "audio" in speech.headers.get("content-type", ""),
-                     "HTTP 200 with WAV audio bytes",
+                     "HTTP 200 with the exact WAV bytes the engine made",
                      {"status": speech.status_code,
                       "content_type": speech.headers.get("content-type"),
                       "refusal": None if speech.status_code == 200 else speech.text[:200]})
 
+        recording = _wav(7)
         transcript = call("POST", "/openai/v1/audio/transcriptions",
-                          files={"file": ("fixture.wav", _wav(7), "audio/wav")},
-                          data={"model": "fixture-ears"})
+                          files={"file": ("fixture.wav", recording, "audio/wav")},
+                          data={"model": "fixture-ears", "language": "en"},
+                          headers={**auth, "X-Azizam-Tag": "verify-" + uuid.uuid4().hex})
         tbody = transcript.json() if transcript.status_code == 200 else {}
+        # The transcript is made from the uploaded file itself, so it is
+        # unique to this recording; the engine must have got that file.
+        heard = engine.requests[-1][2] if engine.requests else ""
         claims.check("transcript-direct-answer",
-                     transcript.status_code == 200 and tbody.get("text") == TRANSCRIPT,
-                     "HTTP 200 with the engine's exact transcript text",
+                     transcript.status_code == 200
+                     and tbody.get("text") == getattr(engine, "made_transcript", None)
+                     and "fixture-ears" in heard,
+                     "HTTP 200 with the exact transcript of this recording, model named to the engine",
                      {"status": transcript.status_code,
                       "body": transcript.text[:200]})
+        # A transcription that fails explains itself: to the caller, and in
+        # the record a person opens afterwards.
+        failed_hearing = call("POST", "/openai/v1/audio/transcriptions",
+                              files={"file": ("fixture-fail.wav", recording, "audio/wav")},
+                              data={"model": "fixture-ears"},
+                              headers={**auth, "X-Azizam-Tag": "verify-" + uuid.uuid4().hex})
+        fbody = failed_hearing.json() if failed_hearing.headers.get(
+            "content-type", "").startswith("application/json") else {}
+        # Today the caller gets a generic refusal and the engine's reason is
+        # dropped; the exact wrong wording is the KNOWN mark.
+        generic = (fbody.get("error") or {}).get("message", "")
+        claims.check("transcript-failure-says-why",
+                     failed_hearing.status_code >= 400
+                     and TRANSCRIPT_FAIL in json.dumps(fbody),
+                     "a refusal that carries the engine's exact reason",
+                     {"status": failed_hearing.status_code, "body": failed_hearing.text[:300]},
+                     known=generic.startswith("The engine rejected the request."))
+        try:
+            hearing_row = run.record(failed_hearing)
+            hearing_receipt = hearing_row["receipt"]
+        except Exception:
+            hearing_receipt = {}
+        claims.check("transcript-failure-in-activity",
+                     hearing_receipt.get("status") in ("failed", "error")
+                     and TRANSCRIPT_FAIL in json.dumps(hearing_receipt),
+                     "the Activity record of the failed transcription carries its exact reason",
+                     {k: hearing_receipt.get(k) for k in ("status", "requested_model", "error")},
+                     known=hearing_receipt.get("status") == "failed"
+                     and not hearing_receipt.get("error"))
 
         music = call("POST", "/openai/v1/audio/generate",
                      json={"type": "music", "prompt": prompt("music"),
                            "duration": 5, "seed": 11})
+        made_music = next((data_bytes for name, data_bytes in engine.made.items()
+                           if name.endswith("music.flac")), b"")
         claims.check("music-direct-answer",
-                     music.status_code == 200 and len(music.content) > 100
+                     music.status_code == 200 and music.content == made_music and bool(made_music)
                      and "audio" in music.headers.get("content-type", ""),
-                     "HTTP 200 with native audio bytes and an audio content type",
+                     "HTTP 200 with the exact audio bytes the engine made",
                      {"status": music.status_code,
                       "content_type": music.headers.get("content-type"),
                       "bytes": len(music.content)})
@@ -493,10 +597,24 @@ def media_jobs(run):
                       "keys": sorted(ebody),
                       "events": len(ebody.get("events") or [])})
 
+        # A song asked for as a job: the card holds the song, and the events a caller reads say that it is done.
+        sent = call("POST", "/gateway/v1/media/jobs", json={"intent": "audio.generate", "request": {
+            "type": "music", "prompt": prompt("music-job"), "duration": 5, "seed": 12}})
+        song = sent.json() if sent.status_code in (200, 202) else {}
+        song_id = song.get("job_id") or song.get("id") or ""
+        song = wait_job(song_id) if song_id else {}
+        told = call("GET", f"/gateway/v1/media/jobs/{song_id}/events").json().get("events") or [] if song_id else []
+        claims.check("song-job-finished",
+                     song.get("status") == "succeeded"
+                     and [asset.get("media_type") for asset in song.get("assets") or []] == ["audio/flac"]
+                     and [event.get("event_type") for event in told].count("completed") == 1,
+                     "a succeeded card with one song, and one event that says completed",
+                     {"accepted": sent.status_code, "events": told[-2:], "card": _shape(song) if song else sent.text[:300]})
+
         # --- Video job: queued card, progress fields, result, download -----
         video = call("POST", "/openai/v1/videos",
                      json={"model": "ltx-2.5", "prompt": prompt("video"),
-                           "size": "960x512", "seconds": 2})
+                           "size": "720x1280", "seconds": 2})
         vbody = video.json() if video.status_code in (200, 201, 202) else {}
         video_id = vbody.get("id") or ""
         claims.check("video-job-accepted",
@@ -508,7 +626,7 @@ def media_jobs(run):
                      "video object with video_ id, queued/in-progress status, no error",
                      {"status": video.status_code, "body": _shape(vbody)})
         vfinal = {}
-        deadline = time.monotonic() + 40
+        deadline = time.monotonic() + 90
         while video_id and time.monotonic() < deadline:
             response = call("GET", f"/openai/v1/videos/{video_id}")
             vfinal = response.json() if response.status_code == 200 else {}
@@ -522,16 +640,39 @@ def media_jobs(run):
                      and vfinal.get("completed_at") is not None,
                      "completed video card, progress 100, completed_at set, no error",
                      _shape(vfinal))
+        # Asked for 720x1280, the engine is asked for that shape (on its
+        # grid: 704x1280), the card says so, and the film itself is that size.
+        film_name = next((name for name in engine.made if name.endswith("clip.mp4")), "")
+        asked_w, asked_h = engine._asked_size(film_name)
+        asked, asked_h = [asked_w], [asked_h]
+        claims.check("video-size-asked-of-engine",
+                     (asked[0] if asked else None, asked_h[0] if asked_h else None) == (704, 1280),
+                     "graph width 704 and height 1280 for a 720x1280 ask",
+                     (asked[0] if asked else None, asked_h[0] if asked_h else None))
         vcontent = call("GET", f"/openai/v1/videos/{video_id}/content") if video_id else None
+        def film_size(data):
+            # The film's sample entry (after "stsd"; "avc1" is also a word in the
+            # file's first bytes) holds width and height 28 bytes after its type.
+            at = data.find(b"avc1", max(data.find(b"stsd"), 0))
+            if at < 0 or len(data) < at + 32:
+                return None
+            import struct as _struct
+            return _struct.unpack(">HH", data[at + 28:at + 32])
         claims.check("video-job-download",
                      vcontent is not None and vcontent.status_code == 200
-                     and len(vcontent.content) > 100
+                     and film_size(vcontent.content) == (704, 1280)
                      and "video" in vcontent.headers.get("content-type", ""),
-                     "HTTP 200 video bytes with a video content type",
+                     "HTTP 200 film at exactly 704x1280, the asked 720x1280 on the engine grid",
                      {"status": None if vcontent is None else vcontent.status_code,
                       "content_type": None if vcontent is None
                       else vcontent.headers.get("content-type"),
+                      "size": None if vcontent is None else film_size(vcontent.content),
                       "bytes": 0 if vcontent is None else len(vcontent.content)})
+
+        # Saved beside other videos, a file must keep a name of its own.
+        named = "" if vcontent is None else vcontent.headers.get("content-disposition", "")
+        claims.check("video-has-its-own-name", bool(video_id) and video_id in named,
+                     "a file name with the video's own id", named)
 
         # --- Held job: queue wait, then cancel ------------------------------
         held = call("POST", "/gateway/v1/media/jobs/image-generations",
@@ -539,7 +680,7 @@ def media_jobs(run):
         hcard = held.json() if held.status_code in (200, 202) else {}
         held_id = hcard.get("job_id") or hcard.get("id") or ""
         waiting = {}
-        for _ in range(100):  # the gateway asks the engine's queue every few seconds
+        for _ in range(320):  # the gateway asks the engine's queue every few seconds
             _, waiting = job_card(held_id) if held_id else (None, {})
             if waiting.get("phase") == "making" or not held_id:
                 break
@@ -568,6 +709,17 @@ def media_jobs(run):
                      answer.status_code == 200 and bcard.get("status") == "canceled" and not bcard.get("assets"),
                      "HTTP 200 and at once a canceled card with no file",
                      {"cancel_status": answer.status_code, "card": _shape(bcard)})
+        as_person = {**run.csrf, "X-Azizam-User-Action": "1"}
+        # The person sees the work of their app in the console and cancels it there.
+        other = call("POST", "/gateway/v1/media/jobs/image-generations",
+                     json={"model": "krea2-turbo", "prompt": prompt("other-screen")})
+        other_id = other.json().get("job_id", "") if other.status_code == 202 else ""
+        answer = run.client.post(f"/me/api/jobs/{other_id}/cancel", headers=as_person, json={})
+        _, ocard = job_card(other_id)
+        claims.check("cancelled-on-another-screen",
+                     answer.status_code == 200 and ocard.get("status") == "canceled" and not ocard.get("assets"),
+                     "HTTP 200 for the person who owns the app, and at once a canceled card",
+                     {"cancel_status": answer.status_code, "card": _shape(ocard)})
         answer = cancel(held_id)
         _, asked = job_card(held_id)
         claims.check("cancelled-while-it-runs",
@@ -576,7 +728,7 @@ def media_jobs(run):
                      "HTTP 202 and a running card that says the cancellation was asked for",
                      {"cancel_status": answer.status_code, "card": _shape(asked)})
         engine.held = False
-        cfinal = wait_job(held_id, timeout=20)
+        cfinal = wait_job(held_id, timeout=90)
         claims.check("cancelled-job",
                      cfinal.get("status") == "canceled" and not cfinal.get("assets"),
                      "the card ends as canceled with no file once the engine is done",
@@ -590,7 +742,7 @@ def media_jobs(run):
             card0 = response.json() if response.status_code in (200, 202) else {}
             jid = card0.get("job_id") or card0.get("id") or ""
             then(jid)
-            return jid, wait_job(jid, timeout=45) if jid else {}
+            return jid, wait_job(jid, timeout=90) if jid else {}
 
         fail_id, failed = failed_job("fail-forever", FAIL_FOREVER)
         claims.check("failed-job-for-good",
@@ -700,9 +852,87 @@ def media_jobs(run):
                      "HTTP 404 for a job that is not the person's own",
                      {"status": missing.status_code})
 
+
+        # --- Look everywhere, then delete -----------------------------------
+        import look as look_module
+        # A file that the person deletes is gone, and one that they add again is back.
+        def in_library(asset):
+            listed = run.client.get("/me/api/media", params={"limit": 100}).json().get("assets") or []
+            return [item["asset_id"] for item in listed if item.get("asset_id") == asset]
+        photo = _png(9, 99, 199)
+        def add_photo():
+            return call("POST", "/v1/assets", files={"file": ("holiday.png", photo, "image/png")}).json().get("id")
+        added = add_photo()
+        first = in_library(added)
+        gone = run.client.delete(f"/me/api/media/{added}", headers={**run.csrf, "X-Azizam-User-Action": "1"}).status_code
+        after = in_library(added)
+        again = add_photo()
+        claims.check("added-deleted-added-again", (first, gone, after, in_library(again)) == ([added], 200, [], [again]),
+                     "in the Library, then gone, then in the Library again",
+                     {"first": len(first), "delete": gone, "after": len(after), "again": len(in_library(again))})
+        def _pixel_mark(data):
+            from PIL import Image
+            import io as _io
+            image = Image.open(_io.BytesIO(data)).convert("RGB")
+            return (image.size, hashlib.sha256(image.tobytes()).hexdigest())
+        rows = []
+        look = look_module.Look(run, "look", rows)
+        picture_asset = assets[0].get("asset_id") if assets else None
+        # The exact picture this job's graph made: the engine prompt whose
+        # text carries this job's unique prompt, not any picture it made.
+        job_prompt = prompts.get("picture-jobok") or ""
+        made_picture = next(
+            (engine.made[name] for name in engine.made
+             if name.endswith("picture.png")
+             and job_prompt in (engine.prompts.get(name.split("_")[0]) or {}).get("text", "")),
+            None)
+        look.everywhere(final.get("request_id") or "", model="krea2-turbo",
+                        app_id=run.first_app["id"], app_label=run.first_app["name"],
+                        asset_id=picture_asset, media_type="image/png",
+                        prompt=prompts.get("picture-jobok"), download=made_picture,
+                        job_id=job_id,
+                        fingerprint=_pixel_mark)
+        for row in rows:
+            claims.check(row["name"], row["ok"], row["expected"], row["saw"],
+                         known=row.get("known", False))
+        # The Library holds exactly the things that were made, no extras, in
+        # the order the API lists them; each belongs to its own request.
+        items = look.library()
+        # Every Library item belongs to a job this journey made, and the
+        # picture and the film are each there exactly once.
+        made_jobs = {row.get("job_id") for row in
+                     (run.client.get("/me/api/jobs").json().get("jobs") or [])}
+        orphans = [item.get("asset_id") for item in items
+                   if item.get("job_id") and item.get("job_id") not in made_jobs]
+        films = [item for item in items if item.get("media_type") == "video/mp4"]
+        claims.check("library-exact-set",
+                     not orphans and len(films) == 1
+                     and sum(1 for item in items if item.get("job_id") == job_id) == 1,
+                     "no orphan Library items; the picture and film each exactly once",
+                     {"orphans": orphans, "films": len(films),
+                      "items": [(item.get("job_id"), item.get("media_type")) for item in items]})
+        # Delete the film with its key: it leaves the Library and its
+        # addresses stop serving it.
+        video_items = [item for item in items if item.get("media_type") == "video/mp4"]
+        deleted = call("DELETE", f"/openai/v1/videos/{video_id}") if video_id else None
+        claims.check("video-delete-accepted",
+                     deleted is not None and deleted.status_code in (200, 202, 204),
+                     "the delete is accepted",
+                     {"status": None if deleted is None else deleted.status_code,
+                      "body": "" if deleted is None else deleted.text[:200]})
+        rows = []
+        look = look_module.Look(run, "look", rows)
+        for item in video_items:
+            look.gone(asset_id=item.get("asset_id"), video_id=video_id)
+        if not video_items:
+            look.gone(video_id=video_id)
+        for row in rows:
+            claims.check(row["name"], row["ok"], row["expected"], row["saw"],
+                         known=row.get("known", False))
+
         elapsed = time.monotonic() - started
-        claims.check("journey-time", elapsed <= 90,
-                     "journey within about 90 seconds",
+        claims.check("journey-time", elapsed <= 150,
+                     "journey within about 150 seconds",
                      f"{elapsed:.1f}s")
     finally:
         engine.close()

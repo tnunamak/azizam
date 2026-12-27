@@ -22,12 +22,23 @@ def add(**fields):
     return made.job_id
 
 
+# Untidy on purpose: work that waits its turn, work part-way (40 percent),
+# work done and work failed. A job holds no words of a person: the store refuses them.
 print(json.dumps({
     "video": add(intent="video.generate", status="succeeded", progress=100, assets=[{"asset_id": f"vid_{digest}", "media_type": "video/mp4"}],
-                 metadata={"model": "fixture-video", "completion_remark": "Some parts of this fixture repeat."}, created_at=now - 900, updated_at=now - 600),
+                 metadata={"model": "fixture-video", "completion_remark": "Some parts of this fixture repeat."},
+                 created_at=now - 900, updated_at=now - 600),
     "busy": add(intent="video.generate", status="failed", error="The gateway is too busy to run this job now. Try again later.",
                 error_code="capacity", error_category="capacity", retryable=True, created_at=now - 500, updated_at=now - 400),
     "refused": add(intent="audio.generate", status="failed", error="The gateway did not accept this job's inputs.",
                    error_code="invalid_input", error_category="invalid_input", retryable=False, created_at=now - 300, updated_at=now - 200),
-    "running": add(intent="image.generate", status="running", created_at=now - 100, updated_at=now, metadata={"model": "fixture-image"}),
+    "running": add(intent="image.generate", status="running", progress=40, created_at=now - 100, updated_at=now,
+                   metadata={"model": "fixture-image"}),
+    "waiting": add(intent="image.generate", status="queued", created_at=now - 90, updated_at=now - 90,
+                   metadata={"model": "fixture-image"}),
+    "unknown": add(intent="audio.transcribe", status="failed",
+                   error="The fixture ears could not hear track 7: silence where speech was promised.",
+                   error_code="fixture_cannot_hear", error_category="invalid_input", retryable=False,
+                   created_at=now - 80, updated_at=now - 70,
+                   metadata={"model": "fixture-ears"}),
 }))

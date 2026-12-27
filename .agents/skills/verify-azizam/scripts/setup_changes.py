@@ -28,7 +28,8 @@ def change_the_setup(run, rows):
         return (reply.status_code, (said.get("choices") or [{}])[0].get("message", {}).get("content"), said.get("model")) == (200, run.answer(question), model), (reply.status_code, str(said)[:200])
 
     def names():
-        return {m["id"] for m in run.models(run.key)} & {FIRST, SECOND, RENAMED}
+                # Exactly the models offered, aliases included: no extra entry.
+        return {m["id"] for m in run.models(run.key)}
 
     def refusal(reply):
         error = reply.json().get("error") or {}
@@ -50,20 +51,20 @@ def change_the_setup(run, rows):
             tried = run.client.post("/admin/api/operator/services/test", headers=run.csrf, json={"base_url": address, "health_endpoint": "/v1/models"})
             row(name, tried.status_code == 200 and tried.json()["probe"].get("ok") is there, f"ok is {there}", tried.text)
     finally: free.close()
-    row("trying-adds-nothing", names() == {FIRST}, {FIRST}, names())
+    row("trying-adds-nothing", names() == {"current", "current-fast", FIRST}, {"current", "current-fast", FIRST}, names())
 
-    draft = {"name": "Fixture second engine", "protocol": "openai-compatible", "base_url": run.engine_address, "health_endpoint": "/v1/models",
+    draft = {"name": "Fixture second engine with a longer name", "protocol": "openai-compatible", "base_url": run.engine_address, "health_endpoint": "/v1/models",
              "capabilities": ["chat"], "gateway_lifecycle": False, "models": [{"public": SECOND, "upstream": run.upstream_model}]}
     added, old_page = change("POST", "/services", draft)
     row("second-engine-is-added", added.status_code == 201, 201, added.text)
     run.restart_sidecar(); second = engine(draft["name"])["id"]
     for model in (FIRST, SECOND):
         ok, saw = answers(model); row("both-answer/" + model, ok, "the engine's answer under this name", saw)
-    row("both-are-listed", names() == {FIRST, SECOND}, {FIRST, SECOND}, names())
+    row("both-are-listed", names() == {"current", "current-fast", FIRST, SECOND}, {"current", "current-fast", FIRST, SECOND}, names())
 
     late, _ = change("PATCH", "/services/" + second, {"models": [{"public": "fixture-late", "upstream": run.upstream_model}]}, etag=old_page)
     row("a-save-from-an-old-page-is-refused", late.status_code in (409, 412) and refusal(late)[2], "a conflict with a reason", late.text)
-    row("and-changes-nothing", names() == {FIRST, SECOND}, {FIRST, SECOND}, names())
+    row("and-changes-nothing", names() == {"current", "current-fast", FIRST, SECOND}, {"current", "current-fast", FIRST, SECOND}, names())
 
     renamed, _ = change("PATCH", "/services/" + second, {"models": [{"public": RENAMED, "upstream": run.upstream_model}]})
     row("model-is-renamed", renamed.status_code == 200, 200, renamed.text)
@@ -71,14 +72,14 @@ def change_the_setup(run, rows):
     ok, saw = answers(RENAMED); row("new-name-answers", ok, "the engine's answer under the new name", saw)
     code, reason, message = refusal(ask(SECOND)[0])
     row("old-name-is-unknown", code in (400, 404) and reason == "model_not_found" and message, "model_not_found, in words too", (code, reason, message))
-    row("list-has-the-new-name", names() == {FIRST, RENAMED}, {FIRST, RENAMED}, names())
+    row("list-has-the-new-name", names() == {"current", "current-fast", FIRST, RENAMED}, {"current", "current-fast", FIRST, RENAMED}, names())
 
     off, _ = change("POST", f"/services/{second}/enabled", {"enabled": False})
     row("switched-off", off.status_code == 200, 200, off.text)
     run.restart_sidecar()
     code, reason, message = refusal(ask(RENAMED)[0])
     row("off-says-so", 400 <= code < 600 and code != 200 and reason and message, "a refusal with a reason", (code, reason, message))
-    row("off-isnt-offered", RENAMED not in names(), "not in the list", names())
+    row("off-isnt-offered", names() == {"current", "current-fast", FIRST}, {"current", "current-fast", FIRST}, names())
     ok, saw = answers(FIRST); row("the-other-goes-on", ok, "the engine's answer", saw)
     on, _ = change("POST", f"/services/{second}/enabled", {"enabled": True}); run.restart_sidecar()
     ok, saw = answers(RENAMED); row("switched-on-again", on.status_code == 200 and ok, "the engine's answer", saw)

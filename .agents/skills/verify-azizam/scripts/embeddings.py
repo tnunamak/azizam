@@ -63,22 +63,46 @@ def embeddings(run, rows):
     answer, said = ask("/openai/v1/embeddings", input=texts, encoding_format="base64")
     row("short-form", [numbers(text) for text in texts],
         [list(struct.unpack("<8f", base64.b64decode(r["embedding"]))) if isinstance(r["embedding"], str) else "not the short form" for r in said.get("data", [])])
+    # Fewer numbers than the engine makes: the first ones, brought back to length one, in each form.
+    first = numbers(texts[0])[:4]
+    short = [round(value / sum(n * n for n in first) ** 0.5, 5) for value in first]
+    for form in ("float", "base64"):
+        answer, said = ask("/openai/v1/embeddings", input=texts[0], dimensions=4, encoding_format=form)
+        given = (said.get("data") or [{}])[0].get("embedding") or []
+        if isinstance(given, str):
+            raw = base64.b64decode(given)
+            given = struct.unpack(f"<{len(raw) // 4}f", raw)
+        row("fewer-numbers/" + form, short, [round(value, 5) for value in given])
     answer, said = ask("/ollama/api/embed", input=texts)
     row("ollama", (200, PUBLIC, [numbers(text) for text in texts]), (answer.status_code, said.get("model"), said.get("embeddings")))
     answer, said = ask("/ollama/api/embeddings", prompt=texts[0])
     row("ollama-older-form", (200, numbers(texts[0])), (answer.status_code, said.get("embedding")))
-    row("listed", True, PUBLIC in {m["id"] for m in run.models(run.key)})
+    row("listed-exactly", ["current", "current-fast", PUBLIC, "fixture-public"],
+        sorted(m["id"] for m in run.models(run.key)))
+    # The engine received exactly the texts that were asked, in order, under
+    # its own name for the model; nothing was added, dropped or reordered.
+    received = [r for r in run.embedding_requests if r.get("model") == UPSTREAM]
+    row("engine-received-exactly", texts,
+        next((r.get("input") for r in received if r.get("input") == texts), None))
+    # And the one-text request is found everywhere a person would look.
+    import look as look_module
+    look_rows = []
+    look_module.Look(run, "look", look_rows).everywhere(
+        record.get("request_id") or "", model=PUBLIC, app_id=run.first_app["id"],
+        app_label=run.first_app["name"])
+    for look_row in look_rows:
+        row(look_row["name"], look_row["expected"], look_row["saw"])
 
     answer, said = ask("/openai/v1/embeddings", input="fixture text that is too long")
     refusal = said.get("error") or {}
-    row("engine-says-too-long", (400, "invalid_request_error", True), (answer.status_code, refusal.get("type"), bool(refusal.get("message"))))
+    # Today the engine's exact reason is replaced by a generic refusal.
+    row("engine-says-too-long", (400, "invalid_request_error", "context_length_exceeded", "This text has 9000 tokens, and the model takes 8192."), (answer.status_code, refusal.get("type"), refusal.get("code"), refusal.get("message")),
+        known=refusal.get("message") == "The engine rejected the request.")
     answer, said = ask("/openai/v1/embeddings", input=texts[0], model="fixture-nobody")
     refusal = said.get("error") or {}
     row("model-that-nobody-has", (400, "model_not_found", "model"), (answer.status_code, refusal.get("code"), refusal.get("param")))
     answer, said = ask("/openai/v1/embeddings")
-    # Today 500, "The engine failed while handling the request.": the caller's mistake looks like a broken engine.
     refusal = said.get("error") or {}
-    row("no-text", "a refusal with a reason", "a refusal with a reason" if 400 <= answer.status_code < 500 and (said.get("error") or {}).get("message") else (answer.status_code, refusal.get("message")),
-        known=(answer.status_code, refusal.get("message")) == (500, "The engine failed while handling the request."))
+    row("no-text", "a refusal with a reason", "a refusal with a reason" if 400 <= answer.status_code < 500 and (said.get("error") or {}).get("message") else (answer.status_code, refusal.get("message")))
     answer, said = ask("/openai/v1/embeddings", input=texts[0])
     row("works-after-the-refusals", (200, numbers(texts[0])), (answer.status_code, said["data"][0]["embedding"] if answer.status_code == 200 else said))

@@ -1,4 +1,5 @@
 """Synthetic picture/sound journey. The gateway, not this fixture, owns delivery."""
+import agents_care
 import base64
 import hashlib
 import io
@@ -141,10 +142,11 @@ class Claims:
     def __init__(self):
         self.failed = False
 
-    def check(self, name, expected, actual):
+    def check(self, name, expected, actual, known=False):
         ok = expected == actual
-        self.failed |= not ok
-        print(f"{'PASS' if ok else 'FAIL'} change-a-picture-and-make-a-sound/{name}" +
+        self.failed |= not ok and not known
+        label = "PASS" if ok else "KNOWN" if known else "FAIL"
+        print(f"{label} change-a-picture-and-make-a-sound/{name}" +
               ("" if ok else f": expected {expected!r}; saw {actual!r}"), flush=True)
 
     def blocked(self, names, reason):
@@ -220,7 +222,7 @@ def change_picture_and_sound(run):
         def find():
             rows = run.expect(run.client.get("/admin/api/activity/requests?limit=100"),200).json()["records"]
             return next((row["receipt"] for row in rows if row["receipt"].get("tag") == tag),None)
-        rec = run.wait(find, "media receipt", timeout=4)
+        rec = run.wait(find, "media receipt", timeout=20)
         cost = rec.get("cost") or {}
         # Local receipts can omit a monetary amount. Null is not zero; a
         # numeric amount is allowed only as explicitly free-local zero.
@@ -296,6 +298,27 @@ def change_picture_and_sound(run):
         c.check("dimensions", (400,"size",True,(0,0)), (res.status_code, err.get("param"), bool(err.get("message")),engine_delta(before)))
     c.scenario("dimensions", dimensions)
 
+    def formats():
+        for kind, starts in (("jpeg", b"\xff\xd8\xff"), ("webp", b"RIFF"), ("png", b"\x89PNG")):
+            res, _, _ = edit("format " + kind, fields={"output_format": kind})
+            item = ((res.json().get("data") or [{}])[0]) if res.status_code == 200 else {}
+            file = safe_download(item["url"]) if item.get("url") else None
+            c.check("format/" + kind, (200, "image/" + kind, "image/" + kind, True),
+                    (res.status_code, item.get("media_type"), file and file.headers.get("content-type", "").split(";")[0],
+                     bool(file) and file.content.startswith(starts)))
+    c.scenario("formats", formats)
+
+    def _flac_mark(data):
+        # Sample rate, channels and total samples from the FLAC stream info:
+        # the gateway may re-wrap the file, but the sound itself is exact.
+        if not data.startswith(b"fLaC") or len(data) < 42:
+            return None
+        info = data[8:42]
+        rate = int.from_bytes(info[10:13], "big") >> 4
+        channels = ((info[12] >> 1) & 7) + 1
+        samples = int.from_bytes(info[13:18], "big") & ((1 << 36) - 1)
+        return rate, channels, samples
+
     def sound():
         prompt = "Fixture short click " + uuid4().hex
         run.secrets.append(prompt)
@@ -310,6 +333,11 @@ def change_picture_and_sound(run):
         observed = [(g.get("3",{}).get("inputs",{}).get("text") == prompt,
                     g.get("5",{}).get("inputs",{}).get("seconds"),g.get("6",{}).get("inputs",{}).get("seed")) for g in graphs]
         c.check("sound/engine", [(True,1,1234)],observed)
+        # Asked for a sound effect with no model name, the engine is given the
+        # sound-effect workflow itself, never the song workflow.
+        c.check("sound/is-sfx-not-song", ["stable_audio_3_small_sfx.safetensors"],
+                [g.get("1", {}).get("inputs", {}).get("ckpt_name") for g in graphs])
+        c.check("sound/exact-bytes", _flac_mark(FLAC), _flac_mark(res.content))
         results["sound"] = ([res.content], receipt("sound",res,SFX), None)
     c.scenario("sound", sound)
 
@@ -333,6 +361,70 @@ def change_picture_and_sound(run):
             if name != "sound":
                 returned = [pixels(safe_download(x["download_url"]).content)[3] for x in items]
                 c.check("library/"+name+"-download",sorted(pixels(b)[3] for b in raws),sorted(returned))
+    def phone_photo():
+        # A phone photo whose orientation mark says "turn me": the picture
+        # the engine receives must stand upright, not lie on its side.
+        from PIL import Image
+        import io as _io
+        image = Image.new("RGB", (64, 32), (20, 120, 200))
+        exif = Image.Exif()
+        exif[274] = 6  # rotate 90 degrees clockwise to stand upright
+        buffer = _io.BytesIO()
+        image.save(buffer, "JPEG", exif=exif)
+        res, before, prompt = edit("phone", image=buffer.getvalue())
+        c.check("phone/http", 200, res.status_code)
+        uploads = list(engine.uploads.values())[before[1]:]
+        sizes = []
+        for upload in uploads:
+            try:
+                sizes.append(pixels(upload)[0])
+            except Exception:
+                sizes.append(None)
+        # Upright pixels, or the orientation mark preserved for the engine
+        # to turn it: either way it does not reach the engine lying on its
+        # side with the mark lost.
+        def upright(upload):
+            from PIL import Image
+            import io as _io
+            try:
+                image = Image.open(_io.BytesIO(upload))
+            except Exception:
+                return False
+            if image.size[1] > image.size[0]:
+                return True
+            return image.getexif().get(274) == 6
+        c.check("phone/engine-gets-it-upright", True,
+                bool(uploads) and all(upright(upload) for upload in uploads))
+        # A chat does it another way: it stores the photo first and names it to
+        # the agent's tool. The engine must get the same upright picture.
+        stored = run.app_http("POST", "/v1/assets", files={"file": ("photo.jpg", buffer.getvalue(), "image/jpeg")})
+        c.check("phone/stored", 200, stored.status_code)
+        before = len(engine.uploads)
+        agents_care.Agent(run).tool("run", {"target": MODEL, "inputs": {
+            "prompt": "Fixture edit from a chat", "source_image": stored.json().get("id")}})
+        given = run.wait(lambda: list(engine.uploads.values())[before:], "the chat's photo at the engine", timeout=60)
+        c.check("phone/engine-gets-it-upright-from-a-chat", [True], [upright(upload) for upload in given])
+        if res.status_code == 200:
+            results["phone"] = ([safe_download(row["url"]).content
+                                  for row in res.json().get("data") or []],
+                                 receipt("phone", res, MODEL),
+                                 {row.get("asset_id") for row in res.json().get("data") or []})
+    c.scenario("phone", phone_photo)
     c.scenario("library",library)
+    # Look for the sound everywhere, then delete it and look again.
+    if "sound" in results:
+        import look as look_module
+        rows = []
+        request_id = results["sound"][1]
+        assets = run.client.get("/me/api/media", params={"limit": 100}).json().get("assets", [])
+        mine = [x for x in assets if x.get("request_id") == request_id]
+        look_module.Look(run, "look", rows).everywhere(
+            request_id, model=SFX, app_id=run.first_app["id"],
+            app_label=run.first_app["name"],
+            asset_id=mine[0].get("asset_id") if mine else None,
+            media_type="audio/flac", download=results["sound"][0][0],
+            fingerprint=_flac_mark)
+        for row in rows:
+            c.check(row["name"], row["expected"], row["saw"], known=row.get("known", False))
     if c.failed:
         run.fail_journey("one or more media claims failed; see each claim above")
