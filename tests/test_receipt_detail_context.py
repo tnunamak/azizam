@@ -149,7 +149,11 @@ LOCAL = {**CHAT_RECEIPT, "remote": False, "backend": "own-engine", "started_at_m
 @pytest.mark.parametrize("receipt,cost", [
     (LOCAL, (None, True, False)),
     ({**LOCAL, "cost": {"cost_class": "plan"}}, (None, False, True)),
-    ({**LOCAL, "remote": True, "cost": {"cost_class": "paid-remote", "usd": 0.25}}, (0.25, False, False)),
+    # What the provider reported wins over the recorded cost, as on the Usage page.
+    ({**LOCAL, "remote": True, "cost": {"cost_class": "paid-remote", "usd": 0.05},
+      "metadata": {"litellm": {"response_cost": 0.0123}}}, (0.0123, False, False)),
+    # Written before start times were recorded.
+    ({k: v for k, v in LOCAL.items() if k != "started_at_ms"}, (None, True, False)),
     # Nothing says where it ran, so no view may call it free.
     (CHAT_RECEIPT, (None, False, False)),
 ])

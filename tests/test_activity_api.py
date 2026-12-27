@@ -146,7 +146,7 @@ def test_a_page_shows_each_receipt_as_reading_it_alone_does_in_the_same_number_o
             routed += 1
             internal = receipt_store.get(row['request_id'], audience='internal', path=path)
             row.update(sanitize_route_metadata(internal['metadata'], owner=True))
-        row.update(cost_marks(row))
+        row.update(cost_marks(receipt_store.stored([row['request_id']], path=path)[0]))
         assert entry['receipt'] == json.loads(json.dumps(row))
     assert 0 < routed < len(records), 'both kinds of receipt are on the page'
 

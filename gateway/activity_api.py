@@ -87,6 +87,8 @@ def create_activity_router(
         )
         routed = receipt_store.get_many(
             [id for id, row in shown.items() if row.get("route_id")], audience="internal", path=receipts)
+        # The owner's view leaves out what the cost rule reads, so it gets the receipts as they are stored.
+        whole = {receipt["request_id"]: receipt for receipt in receipt_store.stored(shown, path=receipts)}
         records = []
         for id, timestamp in rows[:limit]:
             row = shown.get(id)
@@ -96,7 +98,7 @@ def create_activity_router(
                 internal = routed.get(id)
                 if internal is not None:
                     row.update(sanitize_route_metadata(internal.get("metadata"), owner=True))
-            records.append({"receipt": {**row, **cost_marks(row)}, **receipt_context(
+            records.append({"receipt": {**row, **cost_marks(whole.get(id, row))}, **receipt_context(
                 row, timestamp, app=apps.get(row.get("app_id"), {}), person_labels=labels)})
         cursor = None
         if len(rows) > limit:

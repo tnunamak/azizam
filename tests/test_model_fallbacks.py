@@ -532,6 +532,12 @@ def test_a_cache_life_of_zero_goes_back_at_the_next_message_but_never_inside_a_t
     places.clock += 5
     assert asked(both, TOOLS_RAN, steps=steps)[0] == ["backup"]
     assert asked(both, NEXT, steps=steps)[0] == ["primary"]
+    # A life longer than an hour also covers a tool that runs that long.
+    steps = (ModelStep("primary"), ModelStep("backup", cache_life_seconds=7200))
+    places.clear()
+    assert asked({"primary": refused(429), "backup": ok()}, ASK, steps=steps)[0] == ["primary", "backup"]
+    places.clock += 7000
+    assert asked(both, TOOLS_RAN, steps=steps)[0] == ["backup"]
 
 
 def test_cache_life_defaults_to_previous_hour(places):

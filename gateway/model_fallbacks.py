@@ -415,8 +415,10 @@ class Places:
             return usual, False
         new_message = _is_new_message(items)
         # A step's own cache life ends its stay between turns. Inside a turn, only the model that began it goes on.
-        life = place.step.cache_life_seconds if new_message else None
-        if now - place.at >= (self.STAY_SECONDS if life is None else life):
+        life = place.step.cache_life_seconds
+        if life is None or not new_message:
+            life = max(life or 0, self.STAY_SECONDS)
+        if now - place.at >= life:
             return usual, False
         start = place.number
         if new_message:

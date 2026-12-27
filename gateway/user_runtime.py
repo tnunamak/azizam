@@ -702,7 +702,9 @@ def get_user_receipt(
         person_labels={person["id"]: person_label(person)} if person else {},
         person_id=maker,
     )
-    return {**detail, **cost_marks(stored), **{key: context[key] for key in ("created_at", "person_label", "app_label")}}
+    # As it is stored, like the Usage list: reading it for an audience fills in fields an old receipt never had.
+    whole = next(iter(receipt_store.stored([request_id], path=receipts_path)), stored)
+    return {**detail, **cost_marks(whole), **{key: context[key] for key in ("created_at", "person_label", "app_label")}}
 
 
 def mint_user_app_key(
