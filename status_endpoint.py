@@ -1350,7 +1350,7 @@ def _vram_attribution(gpus: Optional[list[dict]], config: Optional[Mapping[str, 
     out_gpus: list[dict] = []
     for g in gpus:
         idx = g.get("index")
-        total_used_mb = int(g.get("memory_used_mb") or 0)
+        reading = g.get("memory_used_mb")
         total_mb = int(g.get("memory_total_mb") or 0)
         svc_map = per_gpu_svc.get(idx, {})
         services: list[dict] = []
@@ -1386,6 +1386,20 @@ def _vram_attribution(gpus: Optional[list[dict]], config: Optional[Mapping[str, 
                 row["top_contributors"] = tops
             services.append(row)
             accounted_mb += mb
+
+        card = {
+            "index": idx,
+            **({"role": "unknown"} if idx not in devices else {}),
+            "uuid": g.get("uuid"),
+            "memory_used_mb": None if reading is None else int(reading),
+            "memory_total_mb": total_mb,
+            "services": services,
+        }
+        out_gpus.append(card)
+        # Without the card's own reading, its free and unattributed memory are unknown, not zero.
+        if reading is None:
+            continue
+        total_used_mb = card["memory_used_mb"]
 
         # Synthesized rows.
         unattributed_mb = max(0, total_used_mb - accounted_mb)
@@ -1441,14 +1455,6 @@ def _vram_attribution(gpus: Optional[list[dict]], config: Optional[Mapping[str, 
             "note": "GPU memory.used (authoritative)",
         })
 
-        out_gpus.append({
-            "index": idx,
-            **({"role": "unknown"} if idx not in devices else {}),
-            "uuid": g.get("uuid"),
-            "memory_used_mb": total_used_mb,
-            "memory_total_mb": total_mb,
-            "services": services,
-        })
     return {
         "per_gpu": out_gpus,
         "raw_compute_apps": apps,

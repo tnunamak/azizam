@@ -249,3 +249,21 @@ def test_incomplete_compute_probe_does_not_label_residual_as_graphics(monkeypatc
     html = _render_vram_attribution(attribution)
     assert "compute process readings incomplete" in html
     assert "[graphics + system, no CUDA context]" not in html
+
+
+def test_unreadable_card_memory_is_unknown_in_the_attribution(monkeypatch):
+    from firehose_render import _render_vram_attribution
+    monkeypatch.setattr(status, "_run", lambda *args, **kwargs: (1, "", "measurement unavailable"))
+    monkeypatch.setattr(status, "_service_pids", lambda *args, **kwargs: {})
+    monkeypatch.setattr(status, "_read_gpu_budget", lambda: None)
+    unreadable, readable = ({**GPUS[0], "memory_used_mb": used} for used in (None, 0))
+    card = status._vram_attribution([unreadable], {})["per_gpu"][0]
+    assert card["memory_used_mb"] is None
+    assert not {"__headroom", "__unattributed", "__total"} & {row["service"] for row in card["services"]}
+    html = _render_vram_attribution({"per_gpu": [card]})
+    assert "memory reading unavailable" in html
+    assert "0/" not in html
+    # A measured zero stays a number.
+    empty = status._vram_attribution([readable], {})["per_gpu"][0]
+    assert empty["memory_used_mb"] == 0
+    assert "__headroom" in {row["service"] for row in empty["services"]}
