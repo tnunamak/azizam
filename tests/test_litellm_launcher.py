@@ -77,7 +77,7 @@ def test_launcher_sets_effective_logger_levels_before_server(monkeypatch):
     for name in names:
         monkeypatch.setattr(logging.getLogger(name), 'level', logging.WARNING)
     for shim in ('install_no_content_shim', 'install_broken_stream_shim', 'install_refusal_shim',
-                 'install_single_try_shim'):
+                 'install_single_try_shim', 'install_next_engine_shim'):
         monkeypatch.setattr(launcher, shim, lambda: None)
     def start():
         assert all(logging.getLogger(name).getEffectiveLevel() == logging.CRITICAL for name in names)
@@ -189,6 +189,84 @@ def test_an_embeddings_request_to_a_failing_engine_is_sent_once(monkeypatch):
 
     asyncio.run(ask())
     assert len(engine.calls('embed')) == 1
+
+
+ANSWER = b'{"id":"a","object":"chat.completion","created":1,"model":"m","choices":[{"index":0,"finish_reason":"stop",' \
+         b'"message":{"role":"assistant","content":"here"}}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}'
+STREAM = (b'data: {"id":"a","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":'
+          b'{"role":"assistant","content":"here"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n')
+VECTORS = b'{"object":"list","model":"m","data":[{"object":"embedding","index":0,"embedding":[0.5]}],"usage":{"prompt_tokens":1,"total_tokens":1}}'
+
+
+async def _ask_two_engines(monkeypatch, second, *, times=1):
+    """One model name on an engine that is off and on a ``second`` one: how each request ended, and what the second got."""
+    from litellm import Router
+
+    monkeypatch.setattr(Router, 'make_call', Router.make_call)
+    launcher.install_next_engine_shim()
+    got = []
+
+    async def serve(reader, writer):
+        head = (await reader.readuntil(b'\r\n\r\n')).decode().lower()
+        body = await reader.readexactly(int(head.split('content-length: ')[1].split('\r\n')[0]))
+        got.append(head.split(' ')[1])
+        if second == 'breaks':
+            writer.transport.abort()  # the engine had the whole request and may have charged for it
+            return
+        streamed = b'"stream":true' in body.replace(b' ', b'')
+        text = STREAM if streamed else VECTORS if 'embeddings' in got[-1] else ANSWER
+        status = b'500 Broken' if second == 'fails' else b'200 OK'
+        kind = b'text/event-stream' if streamed else b'application/json'
+        writer.write(b'HTTP/1.1 ' + status + b'\r\ncontent-type: ' + kind + b'\r\ncontent-length: ' + str(len(text)).encode()
+                     + b'\r\nconnection: close\r\n\r\n' + text)
+        await writer.drain()
+        writer.close()
+
+    server = await asyncio.start_server(serve, '127.0.0.1', 0)
+    closed = await asyncio.start_server(serve, '127.0.0.1', 0)
+    ports = [closed.sockets[0].getsockname()[1], server.sockets[0].getsockname()[1]]
+    closed.close()
+    await closed.wait_closed()
+    router = Router(num_retries=0, disable_cooldowns=True, model_list=[
+        {'model_name': 'shared', 'model_info': {'id': f'engine-{at}'}, 'litellm_params': {
+            'model': 'openai/m', 'api_key': 'fixture', 'api_base': f'http://127.0.0.1:{port}/v1', 'num_retries': 0, 'max_retries': 0}}
+        for at, port in enumerate(ports if second != 'off' else ports[:1] * 2)])
+    said = [{'role': 'user', 'content': 'x'}]
+    ended = []
+    try:
+        for _ in range(times):
+            for ask in ('whole', 'streamed', 'embeddings'):
+                try:
+                    if ask == 'embeddings':
+                        ended.append((await router.aembedding(model='shared', input=['x'])).data[0]['embedding'])
+                    elif ask == 'whole':
+                        ended.append((await router.acompletion(model='shared', messages=said)).choices[0].message.content)
+                    else:
+                        chunks = [c async for c in await router.acompletion(model='shared', messages=said, stream=True)]
+                        ended.append(''.join(c.choices[0].delta.content or '' for c in chunks if c.choices))
+                except Exception as error:
+                    ended.append(type(error).__name__)
+    finally:
+        server.close()
+    return ended, got
+
+
+def test_a_model_on_two_engines_is_answered_while_one_of_them_is_off(monkeypatch):
+    ended, got = asyncio.run(_ask_two_engines(monkeypatch, 'answers', times=8))
+    assert ended == ['here', 'here', [0.5]] * 8
+    assert len(got) == 24
+
+
+@pytest.mark.parametrize('second', ['fails', 'breaks'])
+def test_an_engine_that_was_reached_gets_each_request_once(monkeypatch, second):
+    ended, got = asyncio.run(_ask_two_engines(monkeypatch, second, times=8))
+    assert len(ended) == len(got) == 24
+    assert not {'here', ''} & {end for end in ended if isinstance(end, str)}
+
+
+def test_a_model_whose_engines_are_all_off_says_so(monkeypatch):
+    ended, got = asyncio.run(_ask_two_engines(monkeypatch, 'off'))
+    assert got == [] and len(ended) == 3 and 'here' not in ended
 
 
 def test_changed_stream_symbols_refuse_to_start(monkeypatch, capsys):

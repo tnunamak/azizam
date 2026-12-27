@@ -118,6 +118,64 @@ def install_single_try_shim() -> None:
     litellm.DEFAULT_MAX_RETRIES = 0
 
 
+def _never_connected(error: BaseException) -> bool:
+    """Whether no connection to the engine was made, so it cannot have seen the request.
+
+    Read from the first cause: upstream gives a connection that broke after the request was sent the same outer names.
+    """
+    import aiohttp
+    import httpcore
+
+    seen: set[int] = set()
+    cause: BaseException | None = error
+    while cause is not None and id(cause) not in seen:
+        if isinstance(cause, (aiohttp.ClientConnectorError, aiohttp.ConnectionTimeoutError,
+                              httpcore.ConnectError, httpcore.ConnectTimeout)):
+            return True
+        seen.add(id(cause))
+        cause = cause.__cause__ or cause.__context__
+    return False
+
+
+def install_next_engine_shim() -> None:
+    """When an engine cannot be reached, ask the next engine that offers the same model.
+
+    Upstream picks one of them for each request, and a request is sent once. This is no repeat: the engine that is off
+    never got the request. An engine that was reached is never asked again, because it may charge.
+    """
+    from litellm import Router
+
+    call = getattr(Router, "make_call", None)
+    if (not inspect.iscoroutinefunction(call) or list(inspect.signature(call).parameters)[:2] != ["self", "original_function"]
+            or not inspect.isfunction(getattr(Router, "get_model_list", None))
+            or not inspect.isfunction(getattr(Router, "has_model_id", None))):
+        raise UnsupportedContentProfile("LiteLLM router symbols changed; re-verify the next-engine shim before starting.")
+
+    @functools.wraps(call)
+    async def call_or_next(self, original_function, *args, **kwargs):
+        name = kwargs.get("model")
+        try:
+            return await call(self, original_function, *args, **kwargs)
+        except Exception as error:
+            if not isinstance(name, str) or self.has_model_id(name) or not _never_connected(error):
+                raise
+            tried = ((kwargs.get("litellm_metadata") or kwargs.get("metadata") or {}).get("model_info") or {}).get("id")
+            offered = [(row.get("model_info") or {}).get("id") for row in self.get_model_list(model_name=name) or []]
+            if tried not in offered:  # which engine was asked is not known, so none can be left out
+                raise
+            for engine in offered:
+                if engine == tried:
+                    continue
+                try:
+                    return await call(self, original_function, *args, **{**kwargs, "model": engine})
+                except Exception as next_error:
+                    if not _never_connected(next_error):
+                        raise next_error from None
+            raise
+
+    Router.make_call = call_or_next
+
+
 def require_single_process(argv, env) -> None:
     """Spawned interpreters would import the unpatched upstream application."""
     # LiteLLM also reads DEFAULT_NUM_WORKERS_LITELLM_PROXY as the --num_workers default.
@@ -151,6 +209,7 @@ def main(argv: list[str] | None = None) -> int:
         install_broken_stream_shim()
         install_refusal_shim()
         install_single_try_shim()
+        install_next_engine_shim()
         # Upstream applies LITELLM_LOG to the handler but readiness reports
         # logger levels. Set both sides of the effective diagnostic contract.
         for name in ("LiteLLM", "LiteLLM Router", "LiteLLM Proxy"):
