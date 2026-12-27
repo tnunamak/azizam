@@ -108,7 +108,7 @@ def sidecar(monkeypatch):
             'protocol': 'openai-compatible', 'name': 'answers',
             'provenance': {'source': 'hand-written', 'reference': 'backlog 486, 487'},
             'exchanges': [{'id': 'answer', 'match': {'method': 'POST', 'path': '/v1/chat/completions'},
-                           'response': {'status': 200, 'body': body}}],
+                           'response': {'status': 200, 'body' if stream else 'json': body}}],
         }), VirtualClock(), 'engine')
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=engine)) as http:
             client = AsyncOpenAI(api_key='fixture', base_url='http://engine.test/v1', http_client=http, max_retries=0)
