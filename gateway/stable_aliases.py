@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import copy
 import fnmatch
+import math
 import re
 from dataclasses import dataclass
 from typing import Any, Callable, Iterable, Mapping
@@ -124,11 +125,12 @@ class ModelStep:
     model: str
     reasoning_effort: str | None = None
     max_plan_use_percent: float | None = None
+    cache_life_seconds: float | None = None
 
 
 # A model names its own efforts ("max" is one that no shared list holds), so only the form is checked here.
 _EFFORT_WORD = re.compile(r"[a-z]{2,16}")
-_STEP_FIELDS = frozenset({"model", "reasoning_effort", "max_plan_use_percent"})
+_STEP_FIELDS = frozenset({"model", "reasoning_effort", "max_plan_use_percent", "cache_life_seconds"})
 
 
 def _model_step(raw: Any) -> ModelStep | None:
@@ -142,7 +144,17 @@ def _model_step(raw: Any) -> ModelStep | None:
         return None
     if limit is not None and (isinstance(limit, bool) or not isinstance(limit, (int, float)) or not 1 <= limit <= 100):
         return None
-    return ModelStep(model.strip(), effort, None if limit is None else float(limit))
+    life = item.get("cache_life_seconds")
+    if life is not None:
+        if isinstance(life, bool) or not isinstance(life, (int, float)) or life < 0:
+            return None
+        try:
+            if not math.isfinite(life):
+                return None
+        except OverflowError:
+            return None
+    return ModelStep(model.strip(), effort, None if limit is None else float(limit),
+                     None if life is None else float(life))
 
 
 def has_model_steps(cfg: Mapping[str, Any] | None) -> bool:
@@ -418,7 +430,7 @@ def _step_faults(spec: list[Any], name: str, cfg: Mapping[str, Any]) -> Iterable
         step = _model_step(raw)
         if step is None:
             yield (f"step {number} must be a model name, or model with reasoning_effort (a word such as high) "
-                   "and max_plan_use_percent (1 to 100)")
+                   "and max_plan_use_percent (1 to 100), and optional cache_life_seconds (finite non-negative number)")
             continue
         if _norm(step.model) == name or model_steps(cfg, step.model):
             yield f"step {number} ({step.model}) is itself a list of models"

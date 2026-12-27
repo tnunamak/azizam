@@ -147,7 +147,8 @@ MiniMax H3, repository `Comfy-Org/MiniMax-H3` at `7361244d1a5a44bb6d1b3e72b9b2fe
 
 | File | Bytes | SHA-256 |
 |---|---|---|
-| minimax_h3_fl2va_pruned_int8_convrot | 20970379616 | e889202c41dafb67b10d67b97f0d8541508036a6090af23425a5c2615d03c47a |
+| minimax_h3_fl2va_pruned_w6a8, in place of the next row since release 189; published at `4b53a35191437de05370da548e59aeabe2a5a09a` | 15983746636 | ac746a2e41628ab25afd44d2b22a7fab8d7e66cd07a01bf89ed9d74b0d3f0c35 |
+| minimax_h3_fl2va_pruned_int8_convrot, until release 188 | 20970379616 | e889202c41dafb67b10d67b97f0d8541508036a6090af23425a5c2615d03c47a |
 | qwen3vl_32b_minimax_h3_nvfp4_awq | 15687142551 | 35a88d51044231fe332301d7a62aa81e3f2cba62febeb446e2c1e3e0ef76f2c6 |
 | minimax_h3_video_vae_int8_convrot | 2811065184 | 52a2c8c73583c86e4f41cdcce3a6ad0ea562987bc0bf3d60a0cef5f5c8e60c0e |
 | minimax_h3_audio_vae_fp32 | 605254808 | 8e505d95dd1561d47abd43d4238fd40d9bb1ae9e147ed0a4cba778d76ae4db48 |

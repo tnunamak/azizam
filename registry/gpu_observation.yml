@@ -9,8 +9,8 @@ fields:
   - {key: index, type: int}
   - {key: uuid, type: str}
   - {key: name, type: str}
-  - {key: memory_used_mb, type: int}
-  - {key: memory_total_mb, type: int}
+  - {key: memory_used_mb, type: optional_int}
+  - {key: memory_total_mb, type: optional_int}
   - {key: instantaneous_util_pct, type: optional_int}
   - {key: temp_c, type: optional_int}
   - {key: power_draw_w, type: optional_float}

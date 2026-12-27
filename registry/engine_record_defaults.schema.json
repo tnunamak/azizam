@@ -58,6 +58,10 @@
                   "short_title": {
                     "type": "string",
                     "minLength": 1
+                  },
+                  "loaded_above_gb": {
+                    "type": "number",
+                    "minimum": 0
                   }
                 }
               }
@@ -108,6 +112,10 @@
                   "short_title": {
                     "type": "string",
                     "minLength": 1
+                  },
+                  "loaded_above_gb": {
+                    "type": "number",
+                    "minimum": 0
                   }
                 }
               }
