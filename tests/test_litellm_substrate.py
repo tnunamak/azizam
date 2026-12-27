@@ -847,3 +847,21 @@ def test_litellm_known_model_names_empty_for_non_openai_service() -> None:
     }
     names = litellm_known_model_names(registry)
     assert names == frozenset()
+
+
+@pytest.mark.parametrize("effort", ["low", "high", "xhigh"])
+def test_the_effort_reaches_a_local_engine_and_is_not_added_when_absent(effort: str) -> None:
+    """LiteLLM drops the effort of a model it does not know, so low and high once gave a local engine the same request."""
+    from litellm.utils import get_optional_params
+
+    services = {"local-chat": {"name": "Local chat", "capabilities": ["openai"], "config": {
+        "protocol": "openai-compatible", "base_url": "http://127.0.0.1:8081/v1", "gateway_lifecycle": True,
+        "pin_loaded_model": True, "models": ["my-own-model"]}}}
+    entries = compile_litellm_substrate_config(services)["model_list"]
+    assert {entry["model_name"] for entry in entries} >= {"my-own-model", "current"}
+    for entry in entries:
+        params = entry["litellm_params"]
+        sent = {"model": params["model"].partition("/")[2], "custom_llm_provider": "openai", "drop_params": True,
+                "allowed_openai_params": params.get("allowed_openai_params")}
+        assert get_optional_params(**sent, reasoning_effort=effort).get("reasoning_effort") == effort
+        assert "reasoning_effort" not in get_optional_params(**sent)
