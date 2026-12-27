@@ -35,7 +35,8 @@ def pending_steps(conn: sqlite3.Connection, upgrades: Sequence[Mapping[str, Any]
 
 def upgraded_chunking(service_id: str, chunking: Any, upgrades: Sequence[Mapping[str, Any]], *,
                       step: str | None = None) -> dict[str, Any] | None:
-    """The new ``chunking`` block, or None when no rule matches. With ``step``, only the rules that name that step apply."""
+    """The new ``chunking`` block, or None when no rule matches. With ``step``, only the rules that name that step apply;
+    a rule without ``when`` applies only that way."""
     if not isinstance(chunking, Mapping):
         return None
     result = copy.deepcopy(dict(chunking))
@@ -44,7 +45,7 @@ def upgraded_chunking(service_id: str, chunking: Any, upgrades: Sequence[Mapping
         if rule.get("service_id") != service_id or (step is not None and rule.get("step") != step):
             continue
         when = rule.get("when") or {}
-        if not when or any(chunking.get(key) != value for key, value in when.items()):
+        if not (when or step) or any(chunking.get(key) != value for key, value in when.items()):
             continue
         if any(key in chunking for key in rule.get("absent") or ()):
             continue

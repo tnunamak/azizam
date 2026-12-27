@@ -211,7 +211,7 @@ bindings:
         - role: diffusion_model
           path: diffusion_models/ltx-2.5-22b-distilled-transformer-comfy-int8-convrot.safetensors
         - role: text_encoder
-          path: text_encoders/gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors
+          path: text_encoders/gemma4-12b-with-proj-ltx-2.5-nvfp4.safetensors
         - role: vae
           path: vae/ltx-2.5-video-vae-bf16.safetensors
         - role: vae

@@ -435,6 +435,36 @@ class ResponsesTranslatorTests(unittest.TestCase):
         sent = rt.to_chat_completions({"input": tail}, prior_messages=prior)
         self.assertEqual(shape(sent["messages"]), expected)
 
+    def test_text_between_the_calls_of_one_turn_goes_in_front_of_them(self) -> None:
+        def call(name):
+            return {"type": "function_call", "call_id": f"call_{name}", "name": name, "arguments": "{}"}
+
+        def result(name):
+            return {"type": "function_call_output", "call_id": f"call_{name}", "output": name}
+
+        def text(words):
+            return {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": words}]}
+
+        turn = [call("a"), text("Now b."), call("b"), text("Both asked.")]
+        tail = [result("a"), result("b"), text("Then c."), call("c"), result("c"), text("Done."), {"role": "user", "content": "more"}]
+        body = {"input": [{"role": "user", "content": "go"}, *turn, *tail]}
+        sent = rt.to_chat_completions(body)["messages"]
+
+        self.assertEqual([m["role"] for m in sent],
+                         ["user", "assistant", "tool", "tool", "assistant", "assistant", "tool", "assistant", "user"])
+        self.assertEqual([c["id"] for c in sent[1]["tool_calls"]], ["call_a", "call_b"])
+        self.assertEqual(sent[1]["content"], "Now b.\n\nBoth asked.")
+        # Never across a result: the next step keeps its own words and its own call.
+        self.assertEqual(sent[4], {"role": "assistant", "content": "Then c."})
+        self.assertEqual([c["id"] for c in sent[5]["tool_calls"]], ["call_c"])
+        self.assertIsNone(sent[5]["content"])
+        self.assertEqual(sent[7]["content"], "Done.")
+
+        # The same bytes each time, and from the saved turn before, or a provider's prompt cache is lost.
+        prior = rt.stored_chain_to_messages([{"request_json": {"input": "go"}, "response_json": {"output": turn}}])
+        for again in (rt.to_chat_completions(body), rt.to_chat_completions({"input": tail}, prior_messages=prior)):
+            self.assertEqual(json.dumps(again["messages"]), json.dumps(sent))
+
     def test_multimodal_input_image_maps_to_chat_content_parts(self) -> None:
         out = rt.to_chat_completions(
             {

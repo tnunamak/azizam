@@ -79,3 +79,9 @@ test("a tile counts down only from the real start", () => {
     .toEqual({ title: "Your video", line: "Stopping" });
   expect(tileWords(null, "song", 900)).toEqual({ title: "Making your song", line: "Not finished yet" });
 });
+
+test("the gateway's own sentence is the reason, and its word that a retry cannot help is believed", () => {
+  const failed = { status: "failed", error: "engine_error", error_details: { layer: "gateway", ui_message: "This job cannot be made again." }, error_category: "capacity" };
+  expect(jobView(job({ ...failed, retryable: false }))).toMatchObject({ reason: "This job cannot be made again.", sameCanWork: false });
+  expect(jobView(job(failed)).sameCanWork).toBe(true); // a failure from before says nothing about it
+});

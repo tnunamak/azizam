@@ -672,7 +672,7 @@ describe("workflow jobs", () => {
         return json({ assets: [{ kind: "video", signed_url: "https://media.example.test/completed?sig=fixture", media_type: "video/mp4" }] });
       if (url.endsWith("/gateway/v1/media/jobs/signed_job"))
         return pollStatus === 503
-          ? json({ error: { message: "Job temporarily unavailable." } }, 503)
+          ? json({}, 503) // no words of its own, so the page can only say that it does not know
           : json({ object: "media.job", job_id: "signed_job", status: "succeeded" });
       return undefined;
     };

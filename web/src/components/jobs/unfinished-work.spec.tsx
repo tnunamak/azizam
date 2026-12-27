@@ -16,7 +16,7 @@ const HOUR = 3600;
 const now = Math.floor(Date.now() / 1000);
 const failed = (id: string, more: Partial<LongJob> = {}): LongJob => ({
   job_id: id, intent: "video.generate", status: "failed", created_at: now - 2 * HOUR, updated_at: now - HOUR,
-  assets: [], error: "There was not enough room to make this video.", ...more,
+  assets: [], error: "There was not enough room to make this video.", retryable: true, ...more,
 });
 let jobs: LongJob[] = [];
 /** What the gateway keeps: "person job". Each page that is opened is another device of that person. */
@@ -207,4 +207,11 @@ test("a history that cannot be read leaves the failure, its reason and Try again
   expect(await screen.findByText(/There was not enough room to make this video\./)).toBeVisible();
   await waitFor(() => expect(mocks.requestHistoryRecord).toHaveBeenCalledWith("kr_1"));
   expect(screen.getByRole("link", { name: "Try again" })).toHaveAttribute("href", "/try?capability=video");
+});
+
+test("a failure that cannot work a second time goes back to the form, also without a reason", async () => {
+  jobs = [failed("mj_1", { error: "raw_error", retryable: false })];
+  show();
+  expect(await screen.findByRole("link", { name: "Edit and run again" })).toBeVisible();
+  expect(screen.queryByRole("link", { name: "Try again" })).toBeNull();
 });

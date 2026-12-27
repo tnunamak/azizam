@@ -29,6 +29,7 @@ from __future__ import annotations
 
 from gateway import job_times, job_wake, media_input_leases, request_connections, request_history_slot, request_source
 from gateway.compat import get_env
+from gateway.job_remark import public_remark
 from gateway.sqlite_startup import connect, store_startup
 
 import json
@@ -346,7 +347,7 @@ def _filter_for_audience(data: Mapping[str, Any], audience: str) -> dict[str, An
     # OWNER_VISIBILITY_STEP3: admin job content needs Own or a closed owner operational projection.
     if audience == "admin":
         return {k: data[k] for k in ADMIN_VISIBLE_FIELDS if k in data}
-    return {k: data[k] for k in CLIENT_VISIBLE_FIELDS if k in data}
+    return {**{k: data[k] for k in CLIENT_VISIBLE_FIELDS if k in data}, **public_remark(data)}
 
 
 # ---------------------------------------------------------------------------

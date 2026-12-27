@@ -2,6 +2,16 @@
   "entries": [
     {
       "date": "2026-12-26",
+      "title": "Transcripts with times, from the usual names",
+      "detail": "When an app asks for a transcript with times or subtitles, the usual speech names now pass the request to a model that can make them. Before, it could be refused. If you choose one model yourself and it cannot do this, the answer says which one can."
+    },
+    {
+      "date": "2026-12-26",
+      "title": "Songs, sounds, videos and 3D models wait as calmly as pictures",
+      "detail": "When Azizam is only paused or busy, Try now says so and carries on by itself, as it already did for pictures. A finished long video also says when some of its parts repeat."
+    },
+    {
+      "date": "2026-12-26",
       "title": "Only what your Azizam can really make",
       "detail": "A new Azizam no longer offers pictures, video or music that it cannot make yet. Home and the Models page say that they need a picture engine, and the owner gets a link that adds one. Apps no longer see those models in the list either. An engine that is stopped, busy or restarting still counts, so nothing disappears while it starts."
     },
