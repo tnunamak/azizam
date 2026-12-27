@@ -8,7 +8,7 @@
 [ceilings]
 pytest = 35000
 vitest = 5250
-playwright = 800
+playwright = 820
 node = 150
 
 [ratchets]
