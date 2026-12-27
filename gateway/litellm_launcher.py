@@ -6,6 +6,7 @@ installed package. Re-verify the version and function fingerprint on upgrades.
 from __future__ import annotations
 
 import argparse
+import functools
 import hashlib
 import importlib.metadata
 import inspect
@@ -78,6 +79,36 @@ def install_broken_stream_shim() -> None:
     CustomStreamWrapper.finish_reason_handler = finish_or_report
 
 
+def install_refusal_shim() -> None:
+    """Keep the words of a refusal, which some models send in a field of their own.
+
+    Upstream drops every streamed piece that holds only a refusal, and moves the refusal of a whole answer into
+    ``provider_specific_fields``, where apps do not look.
+    """
+    from litellm.litellm_core_utils.streaming_handler import CustomStreamWrapper
+    from litellm.types.utils import Message
+
+    non_empty = getattr(CustomStreamWrapper, "is_chunk_non_empty", None)
+    build = Message.__init__
+    if (not inspect.isfunction(non_empty) or "model_response" not in inspect.signature(non_empty).parameters
+            or "provider_specific_fields" not in inspect.signature(build).parameters):
+        raise UnsupportedContentProfile("LiteLLM message symbols changed; re-verify the refusal shim before starting.")
+
+    def non_empty_or_refusal(self, completion_obj, model_response, response_obj):
+        return (non_empty(self, completion_obj, model_response, response_obj)
+                or bool(getattr(model_response.choices[0].delta, "refusal", None)))
+
+    @functools.wraps(build)
+    def build_with_refusal(self, *args, provider_specific_fields=None, **kwargs):
+        if provider_specific_fields and provider_specific_fields.get("refusal"):
+            provider_specific_fields = dict(provider_specific_fields)
+            kwargs["refusal"] = provider_specific_fields.pop("refusal")
+        build(self, *args, provider_specific_fields=provider_specific_fields, **kwargs)
+
+    CustomStreamWrapper.is_chunk_non_empty = non_empty_or_refusal
+    Message.__init__ = build_with_refusal
+
+
 def require_single_process(argv, env) -> None:
     """Spawned interpreters would import the unpatched upstream application."""
     # LiteLLM also reads DEFAULT_NUM_WORKERS_LITELLM_PROXY as the --num_workers default.
@@ -109,6 +140,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         install_no_content_shim()
         install_broken_stream_shim()
+        install_refusal_shim()
         # Upstream applies LITELLM_LOG to the handler but readiness reports
         # logger levels. Set both sides of the effective diagnostic contract.
         for name in ("LiteLLM", "LiteLLM Router", "LiteLLM Proxy"):

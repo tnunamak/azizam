@@ -410,6 +410,9 @@ def canonical_response_to_messages(
     text = splitter.feed(content) + splitter.finish() if isinstance(content, str) else None
     if splitter.opened:
         text = text.lstrip()  # the empty lines after a think block are not part of the answer
+    refusal = message.get("refusal")
+    if isinstance(refusal, str) and refusal:
+        text = (text or "") + refusal
     if (
         not text
         and not splitter.opened
@@ -695,6 +698,9 @@ class MessagesStreamTranslator:
 
         content = delta.get("content")
         text = self._splitter.feed(content) if isinstance(content, str) else ""
+        refusal = delta.get("refusal")
+        if isinstance(refusal, str):
+            text += refusal
         if text:
             if holding:
                 self._hold("text", text)
