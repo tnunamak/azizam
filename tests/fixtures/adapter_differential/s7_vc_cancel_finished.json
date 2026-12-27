@@ -412,7 +412,7 @@
             "id": "video.generate.ltx-2.5-t2v",
             "incarnation": "bundled",
             "kind": "workflow",
-            "record_revision": 1,
+            "record_revision": 3,
             "revision": "sha256:1e2a970422e3d27c9dbdb11860023a61cc573ad7b7ed8b9a59cf4de1c69ba2a6"
           },
           "upstream": {
