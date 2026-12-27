@@ -2044,18 +2044,20 @@ class MeMediaRouterTests(unittest.TestCase):
         self.assertEqual([row["local_requests"] for row in usage["by_model"]], [0])
         self.assertFalse(any(receipt["served_locally"] for receipt in usage["receipts"]))
 
-    def test_a_success_counts_as_local_also_without_a_start_time(self) -> None:
+    def test_background_work_counts_as_local_without_a_start_time_and_nothing_else_does(self) -> None:
         # A video or a split song ends after its request, and nothing writes a start time into its receipt.
         self._receipt(self.app_a["id"], "req_video", intent="video.generate", route_path="/v1/videos",
                       requested_model="ltx", resolved_model=None, backend="local-engine", job_id="mj_video")
         # A picture that was only taken in may still go to a paid provider: nothing says yet that it was free.
         self._receipt(self.app_a["id"], "req_taken_in", route_path="/me/api/make/jobs", backend="local-engine",
                       status="accepted", job_id="mj_picture")
+        # A Responses request: the paid provider answered the chat request under it, and this receipt says neither.
+        self._receipt(self.app_a["id"], "req_responses", intent="responses.create", route_path="/v1/responses", backend="provider")
         # A success on a provider is never local.
         self._receipt(self.app_a["id"], "req_provider", backend="provider", remote=True)
         usage = self.client.get("/me/api/usage/summary").json()
         self.assertEqual({row["request_id"]: row["served_locally"] for row in usage["receipts"]},
-                         {"req_video": True, "req_taken_in": False, "req_provider": False})
+                         {"req_video": True, "req_taken_in": False, "req_responses": False, "req_provider": False})
 
     def test_a_success_written_before_start_times_existed_still_counts_as_local(self) -> None:
         # Receipts stored before started_at_ms existed have no such key, and their success is their only evidence.

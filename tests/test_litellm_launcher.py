@@ -198,8 +198,8 @@ STREAM = (b'data: {"id":"a","object":"chat.completion.chunk","created":1,"model"
 VECTORS = b'{"object":"list","model":"m","data":[{"object":"embedding","index":0,"embedding":[0.5]}],"usage":{"prompt_tokens":1,"total_tokens":1}}'
 
 
-async def _ask_two_engines(monkeypatch, second, *, times=1):
-    """One model name on an engine that is off and on a ``second`` one: how each request ended, and what the second got."""
+async def _ask_engines(monkeypatch, second, *, times=1):
+    """One model name on an engine that is off and on two that do as ``second`` says: how each request ended, and what they got."""
     import litellm
     from litellm import Router
 
@@ -218,7 +218,7 @@ async def _ask_two_engines(monkeypatch, second, *, times=1):
             return
         streamed = b'"stream":true' in body.replace(b' ', b'')
         text = STREAM if streamed else VECTORS if 'embeddings' in got[-1] else ANSWER
-        status = b'500 Broken' if second == 'fails' else b'200 OK'
+        status = {'fails': b'500 Broken', 'refuses': b'400 Refused'}.get(second, b'200 OK')
         kind = b'text/event-stream' if streamed else b'application/json'
         writer.write(b'HTTP/1.1 ' + status + b'\r\ncontent-type: ' + kind + b'\r\ncontent-length: ' + str(len(text)).encode()
                      + b'\r\nconnection: close\r\n\r\n' + text)
@@ -227,7 +227,7 @@ async def _ask_two_engines(monkeypatch, second, *, times=1):
 
     server = await asyncio.start_server(serve, '127.0.0.1', 0)
     closed = await asyncio.start_server(serve, '127.0.0.1', 0)
-    ports = [closed.sockets[0].getsockname()[1], server.sockets[0].getsockname()[1]]
+    ports = [closed.sockets[0].getsockname()[1], *[server.sockets[0].getsockname()[1]] * 2]
     closed.close()
     await closed.wait_closed()
     router = Router(num_retries=0, disable_cooldowns=True, model_list=[
@@ -254,21 +254,22 @@ async def _ask_two_engines(monkeypatch, second, *, times=1):
     return ended, got
 
 
-def test_a_model_on_two_engines_is_answered_while_one_of_them_is_off(monkeypatch):
-    ended, got = asyncio.run(_ask_two_engines(monkeypatch, 'answers', times=8))
+def test_a_model_on_several_engines_is_answered_while_one_of_them_is_off(monkeypatch):
+    ended, got = asyncio.run(_ask_engines(monkeypatch, 'answers', times=8))
     assert ended == ['here', 'here', [0.5]] * 8
     assert len(got) == 24
 
 
-@pytest.mark.parametrize('second', ['fails', 'breaks'])
-def test_an_engine_that_was_reached_gets_each_request_once(monkeypatch, second):
-    ended, got = asyncio.run(_ask_two_engines(monkeypatch, second, times=8))
+@pytest.mark.parametrize('second,error', [
+    ('fails', 'InternalServerError'), ('breaks', 'InternalServerError'), ('refuses', 'BadRequestError')])
+def test_an_engine_that_was_reached_gets_each_request_once_and_its_own_error_arrives(monkeypatch, second, error):
+    ended, got = asyncio.run(_ask_engines(monkeypatch, second, times=8))
     assert len(ended) == len(got) == 24
-    assert not {'here', ''} & {end for end in ended if isinstance(end, str)}
+    assert set(ended) == {error}
 
 
 def test_a_model_whose_engines_are_all_off_says_so(monkeypatch):
-    ended, got = asyncio.run(_ask_two_engines(monkeypatch, 'off'))
+    ended, got = asyncio.run(_ask_engines(monkeypatch, 'off'))
     assert got == [] and len(ended) == 3 and 'here' not in ended
 
 

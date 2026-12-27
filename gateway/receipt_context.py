@@ -119,12 +119,16 @@ def served_on_plan(receipt: Mapping[str, Any]) -> bool:
 
 
 def served(receipt: Mapping[str, Any]) -> bool:
-    """Whether the request reached its backend: it succeeded, or its ``started_at_ms`` says when the backend began.
+    """Whether the request reached its backend, which ``started_at_ms`` records.
 
-    A success is enough. Work that ends after its request (a video, a split song) and some direct
-    routes write no start time, and what they did still ran on the backend the receipt names.
+    Two kinds of receipt have no start time, and there a success is the evidence: those written before start
+    times were recorded (no such key), and those of background work (a video, a split song), which begins after
+    its request was answered. Any other success without one proves nothing: the receipt of a Responses request
+    names the paid provider that the chat request under it used, and says neither ``remote`` nor a cost.
     """
-    return receipt.get("status") == "succeeded" or receipt.get("started_at_ms") is not None
+    if receipt.get("started_at_ms") is not None:
+        return True
+    return receipt.get("status") == "succeeded" and ("started_at_ms" not in receipt or bool(receipt.get("job_id")))
 
 
 def _at(data: Mapping[str, Any], *keys: str) -> Any:

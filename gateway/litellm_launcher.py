@@ -118,15 +118,17 @@ def install_single_try_shim() -> None:
     litellm.DEFAULT_MAX_RETRIES = 0
 
 
-def _never_connected(error: BaseException) -> bool:
+def _never_connected(error: BaseException, before: BaseException | None) -> bool:
     """Whether no connection to the engine was made, so it cannot have seen the request.
 
     Read from the first cause: upstream gives a connection that broke after the request was sent the same outer names.
+    ``before`` is the error that was already being handled when the engine was asked; Python links it to a new one,
+    and it says nothing about this engine.
     """
     import aiohttp
     import httpcore
 
-    seen: set[int] = set()
+    seen: set[int] = {id(before)}
     cause: BaseException | None = error
     while cause is not None and id(cause) not in seen:
         if isinstance(cause, (aiohttp.ClientConnectorError, aiohttp.ConnectionTimeoutError,
@@ -141,7 +143,8 @@ def install_next_engine_shim() -> None:
     """When an engine cannot be reached, ask the next engine that offers the same model.
 
     Upstream picks one of them for each request, and a request is sent once. This is no repeat: the engine that is off
-    never got the request. An engine that was reached is never asked again, because it may charge.
+    never got the request. An engine that was reached is never asked again, because it may charge. An engine that the
+    gateway itself starts and stops is reached through the gateway, so it is not left out here when it is off.
     """
     from litellm import Router
 
@@ -153,25 +156,27 @@ def install_next_engine_shim() -> None:
 
     @functools.wraps(call)
     async def call_or_next(self, original_function, *args, **kwargs):
-        name = kwargs.get("model")
+        name, before = kwargs.get("model"), sys.exception()
         try:
             return await call(self, original_function, *args, **kwargs)
         except Exception as error:
-            if not isinstance(name, str) or self.has_model_id(name) or not _never_connected(error):
+            if not isinstance(name, str) or self.has_model_id(name) or not _never_connected(error, before):
                 raise
             tried = ((kwargs.get("litellm_metadata") or kwargs.get("metadata") or {}).get("model_info") or {}).get("id")
-            offered = [(row.get("model_info") or {}).get("id") for row in self.get_model_list(model_name=name) or []]
-            if tried not in offered:  # which engine was asked is not known, so none can be left out
+            engines = [(row.get("model_info") or {}).get("id") for row in self.get_model_list(model_name=name) or []]
+            if tried not in engines:  # which engine was asked is not known, so none can be left out
                 raise
-            for engine in offered:
-                if engine == tried:
-                    continue
-                try:
-                    return await call(self, original_function, *args, **{**kwargs, "model": engine})
-                except Exception as next_error:
-                    if not _never_connected(next_error):
-                        raise next_error from None
-            raise
+            unreachable = error
+        # Outside the handler: an error of the next engine must not be linked to this one.
+        for engine in engines:
+            if engine == tried:
+                continue
+            try:
+                return await call(self, original_function, *args, **{**kwargs, "model": engine})
+            except Exception as error:
+                if not _never_connected(error, before):
+                    raise
+        raise unreachable
 
     Router.make_call = call_or_next
 
