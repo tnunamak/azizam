@@ -12,7 +12,6 @@ import functools
 import base64
 import json
 import logging
-import math
 import os
 import re
 import subprocess
@@ -36,7 +35,6 @@ from gateway.model_ids import display_model_id
 from gateway.capability_ids import CAPABILITY_LABELS, INTENT_CAPABILITIES
 from gateway.media_job_intents import MODALITY_BY_INTENT
 from gateway.public_failure import PublicFailure
-from gateway.receipts import REPORTED_COST_PATH
 from gateway.user_runtime import UserPortalError, get_user_try_app
 
 SessionProvider = Callable[[Request], AdminSession | None]
@@ -2305,7 +2303,7 @@ def _job_request(
     work_or_display = work or [display]
     newest = sorted(work_or_display, key=_attempt_order, reverse=True)
     started = [member["started_at_ms"] for member in work if isinstance(member.get("started_at_ms"), int)]
-    costs = [cost for cost in (_receipt_cost(member) for member in members) if cost is not None]
+    costs = [cost for cost in (receipt_context.receipt_cost(member) for member in members) if cost is not None]
     request = {
         **display,
         "status": "failed" if failed else newest[0].get("status"),
@@ -2315,7 +2313,7 @@ def _job_request(
         # One paid remote attempt reported no cost, so the summed cost above is only the known part of the request.
         # The submit copies no cost and is not an attempt, so it is checked only when it is the work itself.
         "_unpriced_remote": any(
-            _receipt_is_paid_remote(member) and _receipt_cost(member) is None for member in work_or_display
+            _receipt_is_paid_remote(member) and receipt_context.receipt_cost(member) is None for member in work_or_display
         ),
         "_outcome_request_id": newest[0]["request_id"],
     }
@@ -2457,7 +2455,7 @@ def _usage_summary(
                                           "unknown_paid_requests": 0, "local_requests": 0,
                                           "plan_requests": 0})
         row["requests"] += count
-        cost = _receipt_cost(receipt)
+        cost = receipt_context.receipt_cost(receipt)
         if cost is not None:
             measured += count
             spend += cost * count
@@ -2469,10 +2467,10 @@ def _usage_summary(
         if (cost is None and _receipt_is_paid_remote(receipt)) or receipt.get("_unpriced_remote"):
             unknown_paid_requests += count
             row["unknown_paid_requests"] += count
-        if _receipt_served_locally(receipt):
+        if receipt_context.served_locally(receipt):
             local_requests += count
             row["local_requests"] += count
-        elif _receipt_served_on_plan(receipt):
+        elif receipt_context.served_on_plan(receipt):
             plan_requests += count
             row["plan_requests"] += count
     hashes = owner_keys
@@ -2553,10 +2551,7 @@ def _usage_summary(
     for internal in shown:
         visible = visible_receipts.get(internal["request_id"])
         if visible:
-            visible["remote_spend"] = _receipt_cost(internal)
-            # The row reads the same rule as the totals; a client never sees the backend name.
-            visible["served_locally"] = _receipt_served_locally(internal)
-            visible["served_on_plan"] = _receipt_served_on_plan(internal)
+            visible.update(receipt_context.cost_marks(internal))
             # A media job's row shows the status and remote flag the fold counted, which may be the job's failure.
             if internal.get("_outcome_request_id"):
                 visible["status"] = internal.get("status")
@@ -2735,61 +2730,6 @@ def _annotate_receipt_source(
     receipt["source"] = source
     receipt.setdefault("source_kind", source["kind"])
     receipt.setdefault("source_label", source["label"])
-
-
-def _receipt_cost(receipt: Mapping[str, Any]) -> float | None:
-    """What a receipt says the request cost: the provider's reported figure, else the recorded cost.
-
-    The Usage row and the totals both read this, so a request counts the same way in each.
-    """
-    for value in (_nested(receipt, *REPORTED_COST_PATH), _nested(receipt, "cost", "usd")):
-        cost = _reported_amount(value)
-        if cost is not None:
-            return cost
-    return None
-
-
-def _reported_amount(value: Any) -> float | None:
-    if value is None or isinstance(value, bool):
-        return None
-    try:
-        parsed = float(value)
-        return parsed if math.isfinite(parsed) and parsed >= 0 else None
-    except (TypeError, ValueError):
-        return None
-
-
-def _receipt_served_locally(receipt: Mapping[str, Any]) -> bool:
-    """Whether the receipt positively shows the request ran on this machine.
-
-    ``remote: false`` alone is the default, so it is not enough. The receipt must also name
-    a backend, must not record a charge, and must show the request was served: it reached the
-    backend, which its ``started_at_ms`` records. A request that failed before routing never
-    reached one, so it is not counted local and reads as a cost not recorded.
-    """
-    backend = receipt.get("backend")
-    if receipt.get("remote") is not False or not isinstance(backend, str) or not backend.strip():
-        return False
-    # A subscription plan's receipt also says remote: false (no paid key ran), but the plan's provider served it.
-    return not _receipt_on_plan(receipt) and _receipt_served(receipt) and _receipt_cost(receipt) in (None, 0)
-
-
-def _receipt_on_plan(receipt: Mapping[str, Any]) -> bool:
-    """Whether a subscription plan (ChatGPT, Claude) served the request: its allowance, not a paid key."""
-    return _nested(receipt, "cost", "cost_class") == "plan"
-
-
-def _receipt_served_on_plan(receipt: Mapping[str, Any]) -> bool:
-    """Whether the receipt shows a plan served the request with no charge recorded (the plan's allowance paid)."""
-    return _receipt_on_plan(receipt) and _receipt_served(receipt) and _receipt_cost(receipt) in (None, 0)
-
-
-def _receipt_served(receipt: Mapping[str, Any]) -> bool:
-    """Whether the request reached its backend, which ``started_at_ms`` records."""
-    # Receipts written before start times were recorded have no started_at_ms key, so a success is their only
-    # evidence. Every receipt written since carries the key, so a success without a start time was not served.
-    before_start_times = "started_at_ms" not in receipt and receipt.get("status") == "succeeded"
-    return receipt.get("started_at_ms") is not None or before_start_times
 
 
 @functools.lru_cache(maxsize=1)
