@@ -669,6 +669,7 @@
      [
       "clip_l.safetensors",
       "gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors",
+      "gemma4-12b-with-proj-ltx-2.5-nvfp4.safetensors",
       "google-flan-t5-large/model.safetensors",
       "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors"
      ]
@@ -1253,6 +1254,7 @@
      [
       "clip_l.safetensors",
       "gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors",
+      "gemma4-12b-with-proj-ltx-2.5-nvfp4.safetensors",
       "google-flan-t5-large/model.safetensors",
       "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors"
      ]
@@ -1261,6 +1263,7 @@
      [
       "clip_l.safetensors",
       "gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors",
+      "gemma4-12b-with-proj-ltx-2.5-nvfp4.safetensors",
       "google-flan-t5-large/model.safetensors",
       "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors"
      ]

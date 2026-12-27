@@ -555,7 +555,7 @@
         },
         "identity": {
           "id": "video.generate.ltx-2.5-i2v",
-          "manifest_hash": "8b28150b95a3c399f2a1cff6a017f6d052fb318c9fb82a49d807c84e2a646690",
+          "manifest_hash": "231c3b5788c769383e04312326569f4c6c0b4398613525e25410f2f1dbdb0c99",
           "source": null,
           "trusted": false,
           "version": "0.1.0"
@@ -662,7 +662,7 @@
         },
         "identity": {
           "id": "video.generate.ltx-2.5-keyframes-mid",
-          "manifest_hash": "58d27d016fe3eb5f8b3624015d979bbe0bfded851db892591fc6b1f6a415ad5e",
+          "manifest_hash": "c584e9d9e6c77a4a35900aa5ae78acf4bf678d82d3867db2eb8ad8f4294b99e5",
           "source": null,
           "trusted": false,
           "version": "0.1.0"
@@ -834,7 +834,7 @@
         },
         "identity": {
           "id": "video.generate.ltx-2.5-keyframes-sound",
-          "manifest_hash": "4e385dcbcdddcdcc21ea899daba845d4b02db27454e2394adc6e90c99b6a0c9c",
+          "manifest_hash": "f5d86514ebe646ae829855f6f1afe7a44d486afd288c3c0af4ff5bc9d1c262cc",
           "source": null,
           "trusted": false,
           "version": "0.1.0"
@@ -973,7 +973,7 @@
         },
         "identity": {
           "id": "video.generate.ltx-2.5-keyframes",
-          "manifest_hash": "e0cc237ac3a1b06194fb3f98e173bf80b179c8188fd6bd84c72961a7f2efeba4",
+          "manifest_hash": "bbb52b0052239c689c64aa9ff895a1b8830da74bc9fe0c8a517ae9623db7b979",
           "source": null,
           "trusted": false,
           "version": "0.1.0"
@@ -1107,7 +1107,7 @@
         },
         "identity": {
           "id": "video.generate.ltx-2.5-long",
-          "manifest_hash": "b5a65ef945b548584e440c4261974d2280d0452d30655f3a3b0b8fde1c176aae",
+          "manifest_hash": "e700a43a24ae3d6cda7c58fae43cc87841853e546a802b9bbb100e711bdcc00e",
           "source": null,
           "trusted": false,
           "version": "0.1.0"
@@ -1169,7 +1169,7 @@
         },
         "identity": {
           "id": "video.generate.ltx-2.5-t2v",
-          "manifest_hash": "1ecb1aa1d9847a7b27edfe20179f019b82753f7547c470d9697a1ade5684dda6",
+          "manifest_hash": "3af02e58fe704883dd44c3551140d4b150716f8f11b78cc4bd60bbf4e962e979",
           "source": null,
           "trusted": false,
           "version": "0.1.0"
