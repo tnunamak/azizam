@@ -27,6 +27,7 @@ CASES = {
     "refuse": ({"content": None, "refusal": "Fixture refusal."}, "stop"),
     "reject": ({}, "stop"),
     "broken": ({"content": "A partial"}, "stop"),
+    "unfinished": ({"content": "A partial"}, None),
 }
 FUNCTIONS = [
     {"name": "lookup", "description": "Fixture lookup", "parameters": {"type": "object", "properties": {"number": {"type": "integer"}}, "required": ["number"]}},
@@ -47,6 +48,17 @@ def stand_in(handler, body, model, cases):
     message, finish = CASES[name]
     identifier = "chatcmpl-" + uuid.uuid4().hex
     base = {"id": identifier, "created": 1, "model": model}
+    if not body.get("stream") and name == "broken":
+        whole = json.dumps({**base, "object": "chat.completion", "choices": [{"index": 0, "message": {"role": "assistant", **message}, "finish_reason": finish}], "usage": USAGE}).encode()
+        handler.send_response(200)
+        handler.send_header("Content-Type", "application/json")
+        handler.send_header("Content-Length", str(len(whole)))
+        handler.end_headers()
+        handler.wfile.write(whole[:whole.index(b"partial") + 7])
+        handler.wfile.flush()
+        handler.close_connection = True
+        handler.connection.shutdown(socket.SHUT_WR)
+        return True
     if not body.get("stream"):
         handler.send(200, {**base, "object": "chat.completion", "choices": [
             {"index": 0, "message": {"role": "assistant", **message}, "finish_reason": finish}], "usage": USAGE})
@@ -325,6 +337,15 @@ def answers_in_every_form(run):
             print(f"NOTE answers-in-every-form/{protocol}/interruption: text {text!r}; told {told or 'nothing'}{left}; shown as complete: {complete}", flush=True)
             return (text, bool(told), complete)
         compare(protocol + "/interruption", (sent[:len(sent)//2] + sent[len(sent)//2:], True, False), interrupted, known=True)
+    # The same for a whole answer: the engine breaks off in the middle of it, or hands over a part without saying why it ended.
+    for case in ("broken", "unfinished"):
+        for protocol in routes:
+            def refused():
+                before = len(run.answer_requests)
+                response = post(protocol, case)
+                print(f"NOTE answers-in-every-form/{protocol}/{case}-whole: HTTP {response.status_code} {response.text[:420]}; the engine was asked {len(run.answer_requests) - before} times", flush=True)
+                return response.status_code >= 500 and bool(response.json().get("error"))
+            compare(f"{protocol}/{case}-whole", True, refused, known=True)
     if failures:
         # ValueError is caught by verify's general journey exception handler.
         raise ValueError(f"{len(failures)} answer claims failed")
