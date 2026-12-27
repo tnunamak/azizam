@@ -790,7 +790,7 @@ class MessagesStreamTranslator:
                     self._hold("thinking", self._splitter.reasoning)
                 else:
                     frames.extend(self._thinking_frames(self._splitter.reasoning))
-            elif self._finish_reason in (None, "stop") and not self._emitted_tool:
+            elif self._finish_reason in (None, "stop") and not self._emitted_tool and not self._emitted_text:
                 error = {"type": "api_error", "message": _UNFINISHED_REASONING}
                 frames.append(_anthropic_sse_frame("error", {"type": "error", "error": error}))
                 return frames

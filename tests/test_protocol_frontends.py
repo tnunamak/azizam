@@ -1598,6 +1598,10 @@ class RefusalTests(unittest.TestCase):
         # A think block that never closed does not swallow the refusal.
         unclosed = {"choices": [{"message": {"content": "<think>secret", "refusal": "No."}, "finish_reason": "stop"}]}
         self.assertEqual(anthro.canonical_response_to_messages(unclosed)["content"], [{"type": "text", "text": "No."}])
+        frames = "".join(anthro.canonical_stream_to_messages_sse([
+            {"choices": [{"delta": unclosed["choices"][0]["message"], "finish_reason": "stop"}]}]))
+        self.assertIn('"No."', frames)
+        self.assertNotIn("event: error", frames)
 
 
 class OllamaGenerateTranslationTests(unittest.TestCase):
