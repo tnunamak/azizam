@@ -535,6 +535,7 @@ def test_cuda_startup_failure_falls_back_to_cpu(monkeypatch):
         model_id="decider-test",
         ctx=4096,
         threads=8,
+        cache_ram=256,
         llama_port=18024,
         startup_timeout_s=0.01,
     )
@@ -545,6 +546,7 @@ def test_cuda_startup_failure_falls_back_to_cpu(monkeypatch):
     assert popen_calls[0][1]["CUDA_VISIBLE_DEVICES"] == "0"
     assert popen_calls[1][1]["CUDA_VISIBLE_DEVICES"] == ""
     assert popen_calls[0][0][popen_calls[0][0].index("-ngl") + 1] == "99"
+    assert all(cmd[cmd.index("--cache-ram") + 1] == "256" for cmd, _env in popen_calls)
     assert popen_calls[1][0][popen_calls[1][0].index("-ngl") + 1] == "0"
     assert procs[0].terminated and procs[0].wait_calls == 1 and not procs[0].killed
     assert current["process"] is procs[1]
@@ -758,6 +760,7 @@ def test_startup_rejects_health_from_unowned_server_after_child_exits(monkeypatc
         model_id="decider-test",
         ctx=4096,
         threads=8,
+        cache_ram=256,
         llama_port=18024,
         startup_timeout_s=0.01,
     )
@@ -1145,12 +1148,27 @@ def test_startup_checks_child_port_before_popen(monkeypatch):
         model_id="decider-test",
         ctx=4096,
         threads=8,
+        cache_ram=256,
         llama_port=18024,
         startup_timeout_s=0.01,
     )
 
     with pytest.raises(RuntimeError, match="port|occupied"):
         server.start_llama(args, current_process={"process": None})
+
+
+def test_memory_for_old_prompts_is_limited_unless_somebody_chooses_another_limit(monkeypatch, tmp_path, capsys):
+    model = tmp_path / "decider.gguf"
+    model.write_bytes(b"")
+    monkeypatch.setattr(sys, "argv", ["decision-engine", "--model", str(model), "--model-id", "decider-test"])
+    monkeypatch.delenv("DECIDER_CACHE_RAM", raising=False)
+    assert server.parse_args().cache_ram == 256
+    monkeypatch.setenv("DECIDER_CACHE_RAM", "0")
+    assert server.parse_args().cache_ram == 0
+    monkeypatch.setenv("DECIDER_CACHE_RAM", "-1")
+    with pytest.raises(SystemExit):
+        server.parse_args()
+    assert "--cache-ram must be 0 or more" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("model_given", [False, True])
@@ -1369,6 +1387,7 @@ def test_startup_rejects_foreign_same_model_listener_even_with_live_child(monkey
         model_id="decider-test",
         ctx=4096,
         threads=8,
+        cache_ram=256,
         llama_port=18024,
         startup_timeout_s=0.01,
     )

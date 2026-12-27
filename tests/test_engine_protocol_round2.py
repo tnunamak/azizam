@@ -103,7 +103,7 @@ def test_bad_description_disables_only_its_own_records(engine, monkeypatch, tmp_
     (tmp_path/'broken.yml').write_text('id: broken\n')
     # Recover the real loader from the fixture's closure.
     loader = description.load_registry.__closure__[0].cell_contents
-    monkeypatch.setattr(description, 'load_registry', lambda: loader(tmp_path))
+    monkeypatch.setattr(description, 'load_registry', lambda *_: loader(tmp_path))
     assert chat(engine).status_code == 200
     response = engine.client.get('/v1/models')
     assert response.status_code == 200, response.text
@@ -120,7 +120,7 @@ def test_bad_public_shape_returns_typed_502(engine, monkeypatch, op, payload):
     data = yaml.safe_load((FIXTURE/'prism.yml').read_text())
     data['operations'][op]['response'] = {'framing':'json'}
     doc = description.parse_description(data, source='prism.yml')
-    monkeypatch.setattr(description, 'load_registry', lambda: {'prism':doc})
+    monkeypatch.setattr(description, 'load_registry', lambda *_: {'prism':doc})
     wire(monkeypatch, lambda r: httpx.Response(200, json=payload))
     response = chat(engine) if op == 'chat' else engine.client.post('/v1/embeddings', json={'model':'prism-embed','input':'hi'})
     assert response.status_code == 502, response.text
@@ -174,7 +174,7 @@ def test_engine_description_is_loaded_outside_repo(engine, monkeypatch, tmp_path
     engine.record.clear()
     engine.record.update(json.loads((root/'engine.json').read_text()))
     loader = description.load_registry.__closure__[0].cell_contents
-    monkeypatch.setattr(description, 'load_registry', lambda: loader(root))
+    monkeypatch.setattr(description, 'load_registry', lambda *_: loader(root))
     assert not root.is_relative_to(Path(proxy.__file__).parent)
     assert chat(engine).status_code == 200
     assert engine.client.get('/v1/models').status_code == 200
@@ -303,7 +303,7 @@ def test_invalid_first_stream_chunk_is_a_typed_502(engine, monkeypatch):
     stream.pop('map')
     stream['terminal'] = {'sentinel':'[DONE]'}
     doc = description.parse_description(data, source='prism.yml')
-    monkeypatch.setattr(description, 'load_registry', lambda: {'prism':doc})
+    monkeypatch.setattr(description, 'load_registry', lambda *_: {'prism':doc})
     wire(monkeypatch, lambda r: httpx.Response(200, stream=Chunks([b'data: {}\n\ndata: [DONE]\n\n'])))
     response = chat(engine, stream=True)
     assert response.status_code == 502
@@ -380,7 +380,7 @@ def test_later_invalid_stream_event_is_typed_without_done_and_receipt_stays_fail
     stream = data['operations']['chat']['response']['stream']
     stream.pop('map'); stream['terminal'] = {'sentinel':'[DONE]'}
     doc = description.parse_description(data, source='prism.yml')
-    monkeypatch.setattr(description, 'load_registry', lambda: {'prism':doc})
+    monkeypatch.setattr(description, 'load_registry', lambda *_: {'prism':doc})
     good = {'object':'chat.completion.chunk','id':'a','created':0,'model':'m',
         'choices':[{'index':0,'delta':{'content':'hi'},'finish_reason':None}]}
     wire(monkeypatch, lambda r: httpx.Response(200, stream=Chunks([
@@ -409,7 +409,7 @@ def test_malformed_tool_calls_and_encoded_embeddings_are_typed_502(engine, monke
     data = yaml.safe_load((FIXTURE/'prism.yml').read_text())
     data['operations'][op]['response'] = {'framing':'json'}
     doc = description.parse_description(data, source='prism.yml')
-    monkeypatch.setattr(description, 'load_registry', lambda: {'prism':doc})
+    monkeypatch.setattr(description, 'load_registry', lambda *_: {'prism':doc})
     wire(monkeypatch, lambda r: httpx.Response(200, json=payload))
     response = chat(engine) if op == 'chat' else engine.client.post('/v1/embeddings', json={'model':'prism-embed','input':'hi'})
     assert response.status_code == 502, response.text
@@ -464,7 +464,7 @@ def test_status_issue_clears_when_engine_no_longer_lists_models(engine, monkeypa
     inventory._issues[engine.record['id']] = 'Old failure'
     doc = description.parse_description_text((FIXTURE/'prism.yml').read_text(), source='prism.yml')
     doc = replace(doc, operations={k:v for k,v in doc.operations.items() if k != 'models'})
-    monkeypatch.setattr(description, 'load_registry', lambda: {'prism':doc})
+    monkeypatch.setattr(description, 'load_registry', lambda *_: {'prism':doc})
     assert engine.client.get('/v1/models').status_code == 200
     assert not any(item['engine_id'] == engine.record['id'] for item in inventory.problems())
 
@@ -481,7 +481,7 @@ def test_requested_stream_cannot_silently_return_json(engine, monkeypatch):
     data = yaml.safe_load((FIXTURE/'prism.yml').read_text())
     data['operations']['chat']['response'].pop('stream')
     doc = description.parse_description(data, source='prism.yml')
-    monkeypatch.setattr(description, 'load_registry', lambda: {'prism':doc})
+    monkeypatch.setattr(description, 'load_registry', lambda *_: {'prism':doc})
     wire(monkeypatch, lambda r: httpx.Response(200, json={'result':{'id':'a','issued':0,'model':'m','output':{'text':'hi'},'why':'eos'},'meter':{'in':1,'out':1,'total':2}}))
     response = chat(engine, stream=True)
     assert response.status_code == 502, response.text
@@ -518,7 +518,7 @@ def test_protocol_issues_reach_the_status_page_existing_health_signal_contract(e
     (tmp_path/'prism.yml').write_text((FIXTURE/'prism.yml').read_text())
     (tmp_path/'broken.yml').write_text('id: broken\n')
     loader = description.load_registry.__closure__[0].cell_contents
-    monkeypatch.setattr(description, 'load_registry', lambda: loader(tmp_path))
+    monkeypatch.setattr(description, 'load_registry', lambda *_: loader(tmp_path))
     build = AsyncMock(return_value={'backends':[], 'health_sources':{}})
     monkeypatch.setattr(proxy.status_endpoint, 'build_status_payload', build)
     monkeypatch.setattr(proxy.status_endpoint, '_SNAPSHOT', {})

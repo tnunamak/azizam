@@ -153,8 +153,10 @@ def test_a_new_workflow_is_listed_with_its_lengths(paper_kite):
 def test_a_workflow_is_listed_only_while_the_engine_has_its_model_files(paper_kite, missing):
     wanted = _paper_kite()["bindings"]["comfyui"]["requires"]["models"]
     held = [Path(model["path"]).name for model in wanted][int(missing):]
+    source = engine_inventory.Source("http://engine.invalid/nodes")
+    paper_kite.monkeypatch.setattr(proxy, "_engine_inventory_sources", lambda: {GRAPH_SERVICE_ID: source})
     engine_inventory.store(GRAPH_SERVICE_ID, engine_inventory.from_node_list(
-        {"Loader": {"input": {"required": {"name": [held, {}]}}}}, fetched_at=time.time()))
+        {"Loader": {"input": {"required": {"name": [held, {}]}}}}, fetched_at=time.time(), url=source.url))
     try:
         listed = asyncio.run(paper_kite.call("GET", "/v1/audio/models")).json()["data"]
     finally:
