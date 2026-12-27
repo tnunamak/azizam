@@ -2,6 +2,26 @@
   "entries": [
     {
       "date": "2026-12-27",
+      "title": "Models think as long as your app asks",
+      "detail": "An app can ask a model on this computer to think a little or a lot. That choice now reaches the model by every name it has."
+    },
+    {
+      "date": "2026-12-27",
+      "title": "Backup models take over in time",
+      "detail": "A list of models can now say how many seconds a model gets before the next one is asked. Quick decisions, such as yes or no, can have such a list too."
+    },
+    {
+      "date": "2026-12-27",
+      "title": "Requests that cost nothing say so",
+      "detail": "Embeddings and other work done on this computer now show as free in Activity. They said \"Cost not recorded\"."
+    },
+    {
+      "date": "2026-12-27",
+      "title": "Transcriptions name their model",
+      "detail": "Activity now shows the model your app asked for and the one that wrote the transcript."
+    },
+    {
+      "date": "2026-12-27",
       "title": "A refusal arrives in full",
       "detail": "When a model refuses a request, your app now gets its words. Some models send them in a separate field, and the app then saw an empty or cut answer."
     },
