@@ -15,6 +15,7 @@
 | [Embeddings](embeddings.md) | One row of numbers for each text, in order, in each form |
 | [Agents and everyday care](agents-and-everyday-care.md) | An agent that finds its way, a problem report that arrives, and names and settings that stay |
 | [Work in the browser](work-in-the-browser.md) | Pages that name what is finished, what failed and what to do |
+| [Change the setup](change-the-setup.md) | Engines, names and workflows that can change while a program works |
 | [An engine is out of use](engine-out-of-use.md) | A reason and an end time in place of a mystery |
 
 ## Every way in, and what isn't covered
@@ -25,7 +26,7 @@
 | Pictures, video, music, speech, transcripts | Media jobs from request to file, Change a picture and make a sound, with a stand-in engine | What a real engine makes: needs a graphics card and models. 3D models: no journey yet |
 | Embeddings | Embeddings | How good a real model is |
 | Quality checks of long videos | Nothing | Need the video engine. The automatic tests cover the rules |
-| Console: set-up, Home, Library, Activity, Try, Status, Models, Engines | Set up in the browser, Work in the browser, An engine is out of use | Changes on the pages Providers, Categories and Workflows: these pages are only opened |
+| Console: set-up, Home, Library, Activity, Try, Status, Models, Engines | Set up in the browser, Work in the browser, An engine is out of use, Change the setup | Changes on the pages Providers and Categories, and to the content of a workflow: these pages are only opened |
 | People, invitations, sign-in of a second person | A second person | Sign-in with another service needs an account. Sign-in rules: no journey yet |
 | Provider connections and subscriptions | Nothing | Need a paid account |
 | MCP server, problem reports, settings | Agents and everyday care | Media over MCP: the same work is covered over HTTP. An outside agent's sign-in: no journey yet |

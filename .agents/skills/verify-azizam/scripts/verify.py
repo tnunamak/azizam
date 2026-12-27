@@ -29,6 +29,7 @@ import embeddings  # noqa: E402
 import media  # noqa: E402
 import pages  # noqa: E402
 import people  # noqa: E402
+import setup_changes  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[4]
 PUBLIC = "fixture-public"
@@ -166,6 +167,9 @@ class Run:
             except httpx.TransportError:pass
             time.sleep(.5)
         raise Blocked(f"timed out waiting for {description}")
+
+    @staticmethod
+    def answer(question):return answer(question)
 
     def fail_journey(self,message):
         raise Failed(message)
@@ -479,7 +483,8 @@ JOURNEYS={"first-start-and-first-answer":first_answer,"keys-keep-apart":keys_kee
           "set-up-in-the-browser":set_up_in_the_browser,"work-in-the-browser":work_in_the_browser,"engine-out-of-use":engine_out_of_use,
           "media-jobs-from-request-to-file":media_jobs,"agents-and-everyday-care":agents_and_everyday_care,
           "a-second-person":step_by_step("a-second-person",people.second_person),"embeddings":step_by_step("embeddings",embeddings.embeddings),
-          "a-long-conversation":conversation.a_long_conversation,"change-a-picture-and-make-a-sound":edits.change_picture_and_sound}
+          "a-long-conversation":conversation.a_long_conversation,"change-a-picture-and-make-a-sound":edits.change_picture_and_sound,
+          "change-the-setup":step_by_step("change-the-setup",setup_changes.change_the_setup)}
 
 
 def main():
