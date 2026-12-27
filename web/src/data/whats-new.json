@@ -12,6 +12,11 @@
     },
     {
       "date": "2026-12-27",
+      "title": "An embeddings request without text says so",
+      "detail": "If an app asks for embeddings and leaves out the text, the error now names the missing field."
+    },
+    {
+      "date": "2026-12-27",
       "title": "An answer that breaks off says so",
       "detail": "If an answer stops in the middle, your app now gets an error after the text so far. Before, half an answer looked complete."
     },
