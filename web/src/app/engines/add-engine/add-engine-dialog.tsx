@@ -200,12 +200,16 @@ function Wizard({
     queryFn: engineFoldersApi.get,
     enabled: owner && startsItself,
     retry: false,
+    // The notice links to Settings in another tab; re-read on return even
+    // inside the global stale window, keeping typed values and last answer on error.
+    refetchOnWindowFocus: "always",
   });
   const { data: hostCommands } = useQuery({
     queryKey: hostCommandsKey,
     queryFn: hostCommandsApi.get,
     enabled: owner && startsItself,
     retry: false,
+    refetchOnWindowFocus: "always",
   });
   const previewState = useProcessPreview(def, slotValues, owner && startsItself);
 

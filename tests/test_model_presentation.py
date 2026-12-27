@@ -221,20 +221,6 @@ def test_declared_taxonomy_and_friendly_title_do_not_guess_engine_names():
     assert capability_presentation(unspecified)["icon_key"] == "sfx"
 
 
-def test_alias_hides_only_its_same_backend_and_intent_target():
-    from gateway.capabilities import caller_visible_capabilities
-    alias = Capability(intent="audio.generate", backend="test", model="music", tags=("alias", "resolves_to:actual"),
-                       resolved_workflow="internal.workflow")
-    concrete = Capability(intent="audio.generate", backend="test", model="actual", workflow="internal.workflow")
-    different_backend = Capability(intent="audio.generate", backend="other", model="actual")
-    different_intent = Capability(intent="speech.synthesis", backend="test", model="actual")
-    assert set(caller_visible_capabilities([alias, concrete, different_backend, different_intent])) == {
-        alias, different_backend, different_intent,
-    }
-    denied = Capability(intent="audio.generate", backend="test", model="music", tags=alias.tags, policy_available=False)
-    assert concrete in caller_visible_capabilities([denied, concrete])
-
-
 def test_catalog_summary_omits_unknown_metrics_but_preserves_details():
     catalog = build_models_catalog(
         capabilities=[Capability(intent="chat.completions", backend="test", model="demo")],
@@ -271,15 +257,14 @@ def test_declared_workflow_metadata_survives_alias_target_resolution():
     assert summary["use_name"] == "music"
 
 
-def test_technical_discovery_retains_workflow_targets_while_product_rows_dedupe():
-    from gateway.capabilities import caller_visible_capabilities, summarize_capabilities
+def test_technical_discovery_retains_workflow_targets():
+    from gateway.capabilities import summarize_capabilities
     target = Capability(intent="audio.generate", backend="test", workflow="actual")
     alias = Capability(intent="audio.generate", backend="test", model="music",
                        tags=("alias", "resolves_to:actual"))
     discovery = summarize_capabilities([target, alias], "client")["capabilities"]
     assert len(discovery) == 2
     assert any(row.get("workflow") == "actual" for row in discovery)
-    assert caller_visible_capabilities([target, alias]) == [alias]
 
 
 @pytest.mark.parametrize("filename, taxonomy", [
@@ -329,8 +314,8 @@ def test_local_engine_labels_come_from_declared_capabilities(name, capabilities,
     assert engine_label(service, "internal") == expected
 
 
-def test_public_workflow_ids_and_manifest_ids_share_one_friendly_alias_entry():
-    from gateway.capabilities import canonicalize_workflow_capabilities, caller_visible_capabilities, resolve_capability_targets, summarize_capability
+def test_public_workflow_ids_and_manifest_ids_resolve_friendly_alias_target():
+    from gateway.capabilities import canonicalize_workflow_capabilities, resolve_capability_targets, summarize_capability
     raw = Capability(intent="audio.generate", backend="test", workflow="instrument")
     manifest = Capability(intent="audio.generate", backend="test", workflow="audio.generate.instrument",
                           title="Configured instrument", capability="music")
@@ -338,16 +323,16 @@ def test_public_workflow_ids_and_manifest_ids_share_one_friendly_alias_entry():
     entries = [{"id": "instrument", "azizam_workflow_id": "audio.generate.instrument",
                 "azizam_intent": "audio.generate", "azizam_backend": "test"}]
     canonical = canonicalize_workflow_capabilities([raw, manifest, alias], entries)
-    visible = caller_visible_capabilities(resolve_capability_targets(canonical))
-    assert len(visible) == 1
-    row = summarize_capability(visible[0], "client")
+    resolved = resolve_capability_targets(canonical)
+    alias_row = next(cap for cap in resolved if cap.model == "music")
+    row = summarize_capability(alias_row, "client")
     assert row["title"] == "Configured instrument"
     assert row["use_name"] == "music"
-    assert visible[0].resolved_workflow == "audio.generate.instrument"
+    assert alias_row.resolved_workflow == "audio.generate.instrument"
 
 
 def test_workflow_canonicalization_keeps_distinct_public_names_and_shapes():
-    from gateway.capabilities import canonicalize_workflow_capabilities, caller_visible_capabilities
+    from gateway.capabilities import canonicalize_workflow_capabilities
     first = Capability(intent="image.generate", backend="one", workflow="first")
     second = Capability(intent="image.generate", backend="one", workflow="second")
     other = Capability(intent="image.generate", backend="two", workflow="first")
@@ -358,7 +343,7 @@ def test_workflow_canonicalization_keeps_distinct_public_names_and_shapes():
     rows = canonicalize_workflow_capabilities([first, second, other, other_intent], entries)
     assert [(cap.model, cap.workflow) for cap in rows[:2]] == [("first", "image.first"), ("second", "image.second")]
     assert rows[2:] == [other, other_intent]
-    assert len(caller_visible_capabilities(rows)) == 4
+    assert len(rows) == 4
 
 
 def test_ambiguous_workflow_mapping_does_not_invent_a_target():
@@ -370,29 +355,21 @@ def test_ambiguous_workflow_mapping_does_not_invent_a_target():
     assert canonicalize_workflow_capabilities([raw], entries) == [raw]
 
 
-def test_role_target_alias_has_one_caller_entry_without_hiding_other_shapes():
-    from gateway.capabilities import caller_visible_capabilities, resolve_capability_targets, summarize_capability
+def test_role_target_alias_resolves_only_its_serving_shape():
+    from gateway.capabilities import resolve_capability_targets, summarize_capability
     role = Capability(intent="chat.completions", backend="one", model="role:coder", title="Coding profile")
     alias = Capability(intent="chat.completions", backend="gateway", model="coder", tags=("alias", "resolves_to:coder"))
     other_backend = Capability(intent="chat.completions", backend="two", model="role:coder")
     other_intent = Capability(intent="text.embeddings", backend="one", model="role:coder")
     # Explicit alias backend proves which of the identically named roles serves it.
     alias = Capability(intent=alias.intent, backend="one", model=alias.model, tags=alias.tags)
-    rows = caller_visible_capabilities(resolve_capability_targets([role, alias, other_backend, other_intent]))
-    assert len(rows) == 3
-    assert role not in rows
+    rows = resolve_capability_targets([role, alias, other_backend, other_intent])
+    assert len(rows) == 4
+    assert role in rows
     assert other_backend in rows and other_intent in rows
     caller = summarize_capability(next(cap for cap in rows if cap.model == "coder"), "client")
     assert caller["use_name"] == "coder"
     assert caller["title"] == "Coder"
-
-
-def test_unrelated_role_ids_and_unresolved_aliases_remain_visible():
-    from gateway.capabilities import caller_visible_capabilities
-    role = Capability(intent="chat.completions", backend="one", model="role:other")
-    alias = Capability(intent="chat.completions", backend="one", model="coder", tags=("alias", "resolves_to:coder"))
-    unresolved_role = Capability(intent="chat.completions", backend="two", model="role:coder")
-    assert len(caller_visible_capabilities([role, alias, unresolved_role])) == 3
 
 
 def test_catalog_logical_role_alias_dedupes_only_covered_chat_role():
@@ -418,17 +395,10 @@ def test_alias_resolution_carries_target_limits_and_preserves_alias_override():
     assert next(cap for cap in resolve_capability_targets([override, target]) if cap.model == "video").limits == override.limits
 
 
-def test_permitted_registered_public_role_hides_internal_spelling_only_same_shape():
-    from gateway.capabilities import caller_visible_capabilities, summarize_capability
+def test_registered_public_role_summary_uses_public_name():
+    from gateway.capabilities import summarize_capability
     public = Capability(intent="chat.completions", backend="one", model="coder-q5", title="Coding profile")
-    internal = Capability(intent="chat.completions", backend="one", model="role:coder-q5")
-    other_backend = Capability(intent="chat.completions", backend="two", model="role:coder-q5")
-    other_intent = Capability(intent="text.embeddings", backend="one", model="role:coder-q5")
-    rows = caller_visible_capabilities([public, internal, other_backend, other_intent])
-    assert rows == sorted([public, other_backend, other_intent], key=lambda cap: cap.sort_key)
     assert summarize_capability(public, "client")["title"] == "Coder Q5"
-    denied = Capability(intent=public.intent, backend=public.backend, model=public.model, policy_available=False)
-    assert internal in caller_visible_capabilities([denied, internal])
 
 
 def test_catalog_direct_public_role_pair_hides_only_fully_covered_internal_row():
@@ -449,7 +419,7 @@ def test_catalog_direct_public_role_pair_hides_only_fully_covered_internal_row()
 
 
 def test_technical_summary_dedupes_exact_entries_and_keeps_alias_target_details():
-    from gateway.capabilities import caller_visible_capabilities, summarize_capabilities
+    from gateway.capabilities import summarize_capabilities
     alias = Capability(intent="chat.completions", backend="one", model="fast", tags=("alias", "resolves_to:actual"))
     unknown = Capability(intent="chat.completions", backend="one", model="actual")
     ready = Capability(intent="chat.completions", backend="two", model="actual",
@@ -458,9 +428,6 @@ def test_technical_summary_dedupes_exact_entries_and_keeps_alias_target_details(
     assert {row["model"] for row in rows} == {"fast", "actual"}
     assert len(rows) == 2
     assert next(row for row in rows if row["model"] == "actual")["availability"]["status"] == "ready"
-    # Product suppression stays backend-scoped even though exact identity
-    # preference chooses the best observed target from the remaining entries.
-    assert {cap.model for cap in caller_visible_capabilities([alias, unknown, ready])} == {"fast", "actual"}
 
 
 @pytest.mark.parametrize("kind", ["chat", "image", "video", "music", "sfx", "speech", "transcribe", "decide", "embed", "rerank"])

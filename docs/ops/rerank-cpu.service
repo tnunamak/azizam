@@ -18,6 +18,8 @@ EnvironmentFile=%h/.config/azizam/rerank-cpu.env
 Environment=RERANK_PORT=8018
 Environment=RERANK_THREADS=8
 Environment=RERANK_CTX=4096
+# MiB of main memory for old prompts. llama-server reads this name itself; its default is 8 GB.
+Environment=LLAMA_ARG_CACHE_RAM=256
 # The wrapper exits with status 0 after this many seconds without a request, so Restart=on-failure
 # leaves the unit stopped. The gateway starts it again on demand.
 Environment=RERANK_IDLE_EXIT_S=600
