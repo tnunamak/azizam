@@ -2,6 +2,11 @@
   "entries": [
     {
       "date": "2026-12-27",
+      "title": "Examples with sound show a sound file",
+      "detail": "The example for a video made from pictures and your own sound now shows a sound file where the sound goes. It showed a picture before."
+    },
+    {
+      "date": "2026-12-27",
       "title": "A failed video says why",
       "detail": "The video list tells an app why a video failed, and says so when a video's state is not known at the moment."
     },
