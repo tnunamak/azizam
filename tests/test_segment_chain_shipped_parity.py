@@ -41,13 +41,8 @@ def _matrix() -> dict[str, str]:
             for name, template in _templates().items() for count in LENGTHS for src in (False, True)}
 
 
-@pytest.mark.parametrize("key", sorted(json.loads(GOLDEN.read_text())) if GOLDEN.exists() else [])
-def test_a_shipped_chain_composes_byte_identically_to_the_recorded_output(key):
-    assert _matrix()[key] == json.loads(GOLDEN.read_text())[key]
-
-
-def test_the_shipped_matrix_and_the_record_agree():
-    assert sorted(_matrix()) == sorted(json.loads(GOLDEN.read_text()))
+def test_the_shipped_chains_compose_byte_identically_to_the_recorded_output():
+    assert _matrix() == json.loads(GOLDEN.read_text())
 
 
 if __name__ == "__main__":
