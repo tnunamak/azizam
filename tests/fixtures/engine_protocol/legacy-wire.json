@@ -10,6 +10,9 @@
     "model_list": [
       {
         "litellm_params": {
+          "allowed_openai_params": [
+            "reasoning_effort"
+          ],
           "api_base": "http://127.0.0.1:5061/v1",
           "api_key": "sk-local",
           "max_retries": 0,
@@ -21,6 +24,9 @@
       },
       {
         "litellm_params": {
+          "allowed_openai_params": [
+            "reasoning_effort"
+          ],
           "api_base": "http://127.0.0.1:5000/internal/litellm/local/kobold/v1",
           "api_key": "os.environ/AZIZAM_INTERNAL_LITELLM_KEY",
           "max_retries": 0,
@@ -36,6 +42,9 @@
       },
       {
         "litellm_params": {
+          "allowed_openai_params": [
+            "reasoning_effort"
+          ],
           "api_base": "http://127.0.0.1:5000/internal/litellm/local/kobold/v1",
           "api_key": "os.environ/AZIZAM_INTERNAL_LITELLM_KEY",
           "max_retries": 0,
@@ -51,6 +60,9 @@
       },
       {
         "litellm_params": {
+          "allowed_openai_params": [
+            "reasoning_effort"
+          ],
           "api_base": "http://127.0.0.1:5000/internal/litellm/local/kobold/v1",
           "api_key": "os.environ/AZIZAM_INTERNAL_LITELLM_KEY",
           "max_retries": 0,
@@ -66,6 +78,9 @@
       },
       {
         "litellm_params": {
+          "allowed_openai_params": [
+            "reasoning_effort"
+          ],
           "api_base": "http://127.0.0.1:5000/internal/litellm/local/kobold/v1",
           "api_key": "os.environ/AZIZAM_INTERNAL_LITELLM_KEY",
           "max_retries": 0,
@@ -81,6 +96,9 @@
       },
       {
         "litellm_params": {
+          "allowed_openai_params": [
+            "reasoning_effort"
+          ],
           "api_base": "http://127.0.0.1:5000/internal/litellm/local/kobold/v1",
           "api_key": "os.environ/AZIZAM_INTERNAL_LITELLM_KEY",
           "max_retries": 0,
@@ -96,6 +114,9 @@
       },
       {
         "litellm_params": {
+          "allowed_openai_params": [
+            "reasoning_effort"
+          ],
           "api_base": "http://127.0.0.1:5000/internal/litellm/local/kobold/v1",
           "api_key": "os.environ/AZIZAM_INTERNAL_LITELLM_KEY",
           "max_retries": 0,
@@ -111,6 +132,9 @@
       },
       {
         "litellm_params": {
+          "allowed_openai_params": [
+            "reasoning_effort"
+          ],
           "api_base": "http://127.0.0.1:5000/internal/litellm/local/kobold/v1",
           "api_key": "os.environ/AZIZAM_INTERNAL_LITELLM_KEY",
           "max_retries": 0,
@@ -126,6 +150,9 @@
       },
       {
         "litellm_params": {
+          "allowed_openai_params": [
+            "reasoning_effort"
+          ],
           "api_base": "http://127.0.0.1:5000/internal/litellm/local/kobold/v1",
           "api_key": "os.environ/AZIZAM_INTERNAL_LITELLM_KEY",
           "max_retries": 0,
@@ -158,6 +185,9 @@
       },
       {
         "litellm_params": {
+          "allowed_openai_params": [
+            "reasoning_effort"
+          ],
           "api_base": "http://127.0.0.1:5000/internal/litellm/current/v1",
           "api_key": "os.environ/AZIZAM_INTERNAL_LITELLM_KEY",
           "max_retries": 0,
@@ -173,6 +203,9 @@
       },
       {
         "litellm_params": {
+          "allowed_openai_params": [
+            "reasoning_effort"
+          ],
           "api_base": "http://127.0.0.1:5000/internal/litellm/current/v1",
           "api_key": "os.environ/AZIZAM_INTERNAL_LITELLM_KEY",
           "max_retries": 0,
@@ -322,6 +355,9 @@
     "model_list": [
       {
         "litellm_params": {
+          "allowed_openai_params": [
+            "reasoning_effort"
+          ],
           "api_base": "http://127.0.0.1:5061/v1",
           "api_key": "sk-local",
           "max_retries": 0,
@@ -333,6 +369,9 @@
       },
       {
         "litellm_params": {
+          "allowed_openai_params": [
+            "reasoning_effort"
+          ],
           "api_base": "http://127.0.0.1:5000/internal/litellm/local/kobold/v1",
           "api_key": "os.environ/AZIZAM_INTERNAL_LITELLM_KEY",
           "max_retries": 0,
@@ -348,6 +387,9 @@
       },
       {
         "litellm_params": {
+          "allowed_openai_params": [
+            "reasoning_effort"
+          ],
           "api_base": "http://127.0.0.1:5000/internal/litellm/local/kobold/v1",
           "api_key": "os.environ/AZIZAM_INTERNAL_LITELLM_KEY",
           "max_retries": 0,
@@ -363,6 +405,9 @@
       },
       {
         "litellm_params": {
+          "allowed_openai_params": [
+            "reasoning_effort"
+          ],
           "api_base": "http://127.0.0.1:5000/internal/litellm/local/kobold/v1",
           "api_key": "os.environ/AZIZAM_INTERNAL_LITELLM_KEY",
           "max_retries": 0,
@@ -378,6 +423,9 @@
       },
       {
         "litellm_params": {
+          "allowed_openai_params": [
+            "reasoning_effort"
+          ],
           "api_base": "http://127.0.0.1:5000/internal/litellm/local/kobold/v1",
           "api_key": "os.environ/AZIZAM_INTERNAL_LITELLM_KEY",
           "max_retries": 0,
@@ -393,6 +441,9 @@
       },
       {
         "litellm_params": {
+          "allowed_openai_params": [
+            "reasoning_effort"
+          ],
           "api_base": "http://127.0.0.1:5000/internal/litellm/local/kobold/v1",
           "api_key": "os.environ/AZIZAM_INTERNAL_LITELLM_KEY",
           "max_retries": 0,
@@ -408,6 +459,9 @@
       },
       {
         "litellm_params": {
+          "allowed_openai_params": [
+            "reasoning_effort"
+          ],
           "api_base": "http://127.0.0.1:5000/internal/litellm/local/kobold/v1",
           "api_key": "os.environ/AZIZAM_INTERNAL_LITELLM_KEY",
           "max_retries": 0,
@@ -423,6 +477,9 @@
       },
       {
         "litellm_params": {
+          "allowed_openai_params": [
+            "reasoning_effort"
+          ],
           "api_base": "http://127.0.0.1:5000/internal/litellm/local/kobold/v1",
           "api_key": "os.environ/AZIZAM_INTERNAL_LITELLM_KEY",
           "max_retries": 0,
@@ -438,6 +495,9 @@
       },
       {
         "litellm_params": {
+          "allowed_openai_params": [
+            "reasoning_effort"
+          ],
           "api_base": "http://127.0.0.1:5000/internal/litellm/local/kobold/v1",
           "api_key": "os.environ/AZIZAM_INTERNAL_LITELLM_KEY",
           "max_retries": 0,
@@ -453,6 +513,9 @@
       },
       {
         "litellm_params": {
+          "allowed_openai_params": [
+            "reasoning_effort"
+          ],
           "api_base": "http://127.0.0.1:5000/internal/litellm/local/kobold/v1",
           "api_key": "os.environ/AZIZAM_INTERNAL_LITELLM_KEY",
           "max_retries": 0,
@@ -468,6 +531,9 @@
       },
       {
         "litellm_params": {
+          "allowed_openai_params": [
+            "reasoning_effort"
+          ],
           "api_base": "http://127.0.0.1:5000/internal/litellm/current/v1",
           "api_key": "os.environ/AZIZAM_INTERNAL_LITELLM_KEY",
           "max_retries": 0,
@@ -483,6 +549,9 @@
       },
       {
         "litellm_params": {
+          "allowed_openai_params": [
+            "reasoning_effort"
+          ],
           "api_base": "http://127.0.0.1:5000/internal/litellm/current/v1",
           "api_key": "os.environ/AZIZAM_INTERNAL_LITELLM_KEY",
           "max_retries": 0,

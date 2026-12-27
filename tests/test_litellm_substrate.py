@@ -56,6 +56,7 @@ def test_compiles_openai_compatible_local_service() -> None:
                 # One request is sent once: this engine may charge for each.
                 "num_retries": 0,
                 "max_retries": 0,
+                "allowed_openai_params": ["reasoning_effort"],
             },
         }
     ]
@@ -225,6 +226,7 @@ def test_lifecycle_service_exposes_current_loaded_aliases() -> None:
         "api_base": "http://127.0.0.1:5000/internal/litellm/current/v1",
         "api_key": "os.environ/AZIZAM_INTERNAL_LITELLM_KEY",
         "num_retries": 0, "max_retries": 0,
+        "allowed_openai_params": ["reasoning_effort"],
     }
     assert entries["current"]["model_info"]["gateway_current_loaded"] is True
     assert entries["current-fast"]["litellm_params"]["model"] == "openai/current-fast"
@@ -694,6 +696,7 @@ def test_lifecycle_backed_models_route_through_gateway_internal_target() -> None
         "api_base": "http://127.0.0.1:5000/internal/litellm/local/kobold/v1",
         "api_key": "os.environ/AZIZAM_INTERNAL_LITELLM_KEY",
         "num_retries": 0, "max_retries": 0,
+        "allowed_openai_params": ["reasoning_effort"],
     }
     assert entry["model_info"] == {
         "gateway_lifecycle": True,

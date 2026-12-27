@@ -41,6 +41,9 @@
   "model_list": [
    {
     "litellm_params": {
+     "allowed_openai_params": [
+      "reasoning_effort"
+     ],
      "api_base": "http://wireuser:wirepass-1@engine-a.invalid:8080/v1?api-version=wirequery-2",
      "api_key": "sk-local",
      "extra_headers": {

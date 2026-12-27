@@ -196,6 +196,8 @@ def test_litellm_compiler_and_current_are_frozen() -> None:
             assert compiled[section].pop(key) == value
     # Since 2026-12-23 every local model also says that LiteLLM must not ask it again; the rest is as it was captured.
     assert all(row["litellm_params"].pop("num_retries") == row["litellm_params"].pop("max_retries") == 0 for row in compiled["model_list"])
+    # Since 2026-12-27 it also says that LiteLLM must pass the reasoning level on.
+    assert all(row["litellm_params"].pop("allowed_openai_params") == ["reasoning_effort"] for row in compiled["model_list"])
     assert _digest(compiled) == "837dc6e043ab9d7cf2dfa0ac0916e662c48db9d73bd25aa0999aade926f77dd7"
 
 
