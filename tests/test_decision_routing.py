@@ -604,6 +604,7 @@ def ordered(entries=ORDER):
 
 def test_a_list_of_engine_ids_keeps_its_own_path_and_any_other_list_is_walked():
     assert decision_steps(config()["model_aliases"], "decide-quality") == ()
+    assert decision_steps(ordered([{"model": "large"}, "small"])["model_aliases"], "decide") == ()
     steps = (ModelStep("large", move_on_after_seconds=0.1), ModelStep("small"), ModelStep("cloud/judge"))
     cfg = ordered()["model_aliases"]
     assert [decision_steps(cfg, name) for name in ("decide", "jev-latest", "small", "cloud/judge", "none")] == [steps, steps, (), (), ()]
@@ -623,13 +624,18 @@ def test_a_decision_list_that_cannot_work_is_refused(entries, fault):
 
 
 def walk(replies, entries=ORDER):
-    asked = []
+    asked, running = [], []
 
     async def ask(body, backup):
+        assert running == []  # the model before it has stopped, so a paid one never works beside it
         asked.append((body["model"], backup))
         reply = replies[body["model"]]
         if reply == "slow":
-            await asyncio.sleep(0.3)
+            running.append(body["model"])
+            try:
+                await asyncio.sleep(0.3)
+            finally:
+                running.remove(body["model"])
             reply = 200
         if isinstance(reply, Exception):
             raise reply

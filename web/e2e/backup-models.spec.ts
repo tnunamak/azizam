@@ -50,6 +50,16 @@ for (const width of [1440, 390]) {
     const name = `decide-${width}`;
     await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
     await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "light" });
+    // The test gateway has no decision engines, so give it two. They need not run: this is about the order.
+    const engines = await Promise.all([page.request.get("/admin/api/session"), page.request.get("/admin/api/config/sections/model_aliases")]);
+    const [session, aliases] = await Promise.all(engines.map((response) => response.json()));
+    const added = await page.request.patch("/admin/api/config/changes", {
+      headers: { "x-azizam-csrf": session.actor.csrf_token, "x-azizam-admin-action": "1" },
+      data: { if_match: { model_aliases: aliases.revision }, items: ["Card", "Processor"].map((label) => ({
+        section: "model_aliases", pointer: `/decisions/engines/${label.toLowerCase()}`, op: "set",
+        value: { service: "fixture", model: `${label}-v1`, display_name: `${label} decisions` } })) },
+    });
+    expect(added.ok(), await added.text()).toBe(true);
     await page.goto("/models/");
     const section = page.getByRole("region", { name: "Backup models" });
     await section.getByRole("button", { name: "Make a list" }).click();

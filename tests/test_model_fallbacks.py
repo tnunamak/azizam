@@ -584,6 +584,8 @@ def test_a_model_that_does_not_begin_in_its_time_is_left_and_stopped(monkeypatch
                     await asyncio.sleep(30)
                 finally:
                     stopped.append(True)
+            # One question is never with two models at once: the slow one has ended before the next is asked.
+            assert stopped == [True]
             return await super().handler(request)
 
     steps = (ModelStep("local", move_on_after_seconds=0.1), CLOUD)

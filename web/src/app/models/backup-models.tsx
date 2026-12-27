@@ -149,7 +149,7 @@ function OwnerBackupModels({ rows, onSaved }: Props) {
   const deciding = draft?.kind === "decisions";
   const needle = search.trim().toLowerCase();
   const options: { id: string; about: string }[] = !draft ? [] : deciding
-    ? deciders.filter(({ id, label }) => !draft.steps.some((step) => step.model === id) && `${id} ${label}`.toLowerCase().includes(needle))
+    ? deciders.filter(({ id, label }) => !draft.steps.some((step) => step.model.toLowerCase() === id.toLowerCase()) && `${id} ${label}`.toLowerCase().includes(needle))
       .map(({ id, label, row }) => ({ id, about: [label, row ? `${row.engine_label ?? row.provider ?? "Provider not specified"} · ${price(row)}` : "On your equipment"].filter(Boolean).join(" · ") }))
     : choices(rows, lists, draft.steps, search).map((row) => ({ id: row.id,
       about: `${row.locality === "local" ? "On your equipment" : row.engine_label ?? row.provider ?? "Provider not specified"} · ${price(row)}` }));
@@ -215,7 +215,7 @@ function OwnerBackupModels({ rows, onSaved }: Props) {
               const row = models.get(step.model);
               const label = safeModelId(step.model);
               const last = index === draft.steps.length - 1;
-              const known = deciding ? deciders.find((item) => item.id === step.model) : row;
+              const known = deciding ? deciders.find((item) => item.id.toLowerCase() === step.model.toLowerCase()) : row;
               const replace = (next: Partial<Step>) => updateSteps(draft.steps.map((item, at) => at === index ? { ...item, ...next } : item));
               const move = (to: number) => {
                 const next = [...draft.steps];

@@ -197,9 +197,10 @@ def decision_steps(cfg: Mapping[str, Any] | None, name: Any) -> tuple[ModelStep,
     the decision runtime walks itself (gateway/decision_routing.py)."""
     section = _section(cfg, DECISION_OPERATION)
     entries, engines = _list_behind(section, name), _engine_map(section)
-    if all(isinstance(raw, str) and (_norm(raw) in engines or "/" not in raw) for raw in entries):
-        return ()
-    return tuple(step for step in map(_decision_step, entries) if step is not None)[:MAX_STEPS]
+    steps = tuple(step for step in map(_decision_step, entries) if step is not None)[:MAX_STEPS]
+    if all(step.move_on_after_seconds is None and (_norm(step.model) in engines or "/" not in step.model) for step in steps):
+        return ()  # {model: x} says no more than x
+    return steps
 
 
 def _list_behind(section: Mapping[str, Any], name: Any) -> list[Any]:
