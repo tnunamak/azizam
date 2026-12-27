@@ -6327,6 +6327,7 @@ async def _dispatch_stt_attempts(
     started_at = time.monotonic()
     receipt = _stt_receipt(request=request, auth_context=auth_context, operation=operation, service_id=execution.service_id)
     requested_name = peeked_model.strip() if peeked_model else None
+    receipt.requested_model = requested_name
     decision = None if model_unpeeked else _apply_selected_stt_policy(
         receipt, auth_context, operation=operation, model=peeked_engine, requested_model=requested_name)
     if decision is not None and decision.denied:
@@ -6438,6 +6439,7 @@ async def _dispatch_stt_attempts(
                 if unlisted_format and not _stt_lists_format(next_execution.backend_config, unlisted_format):
                     continue
                 next_receipt = _stt_receipt(request=request, auth_context=auth_context, operation=operation, service_id=next_execution.service_id)
+                next_receipt.requested_model = receipt.requested_model
                 next_decision = _apply_selected_stt_policy(
                     next_receipt, auth_context, operation=operation, model=next_engine, requested_model=requested_name)
                 if next_decision is not None and next_decision.denied:
@@ -6946,8 +6948,10 @@ async def _stt_attempt(
                     "No file part in the request.", status_code=400, param="file", code="missing_file"), cause="upload_rejected")
             received = (fields, uploads)
 
-            requested_model = model_override or str(parsed.form.get("model", domain_rows.route_request_default("/v1/audio/transcriptions", "model")))
+            asked_model = str(parsed.form.get("model", domain_rows.route_request_default("/v1/audio/transcriptions", "model")))
+            requested_model = model_override or asked_model
             model_resolution = resolve_model_for_operation(operation, requested_model)
+            receipt.requested_model = asked_model.strip()
             fallbacks = model_resolution.alias.fallbacks if model_resolution.alias is not None else ()
             if model_unpeeked and model_resolution.alias is not None and model_resolution.alias.engine:
                 engines = _stt_engines_for(operation, model_resolution.alias)
@@ -7062,6 +7066,7 @@ async def _stt_attempt(
             if model_resolution.is_openai_alias and execution.default_model and not names_this_service:
                 effective_model = execution.default_model
             fields = stt_chunking.replace_model_field(fields, model=effective_model)
+            receipt.resolved_model = named_alias.engine if named_alias is not None and named_alias.engine else effective_model
             engine_spec = (model_resolution.alias.engine_spec if model_resolution.alias is not None else None) or {}
             native_stream = bool_from_config(engine_spec.get("streaming"), False)
             wants_stream = any(name == "stream" and value.strip().lower() in {"true", "1"} for name, value in fields)

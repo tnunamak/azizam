@@ -97,9 +97,9 @@ def served_locally(receipt: Mapping[str, Any]) -> bool:
     """Whether the receipt positively shows the request ran on this machine.
 
     ``remote: false`` alone is the default, so it is not enough. The receipt must also name
-    a backend, must not record a charge, and must show the request was served: it reached the
-    backend, which its ``started_at_ms`` records. A request that failed before routing never
-    reached one, so it is not counted local and reads as a cost not recorded.
+    a backend, must not record a charge, and must show the request was served (``served``). A
+    request that failed before routing never reached a backend, so it is not counted local and
+    reads as a cost not recorded.
     """
     backend = receipt.get("backend")
     if receipt.get("remote") is not False or not isinstance(backend, str) or not backend.strip():
@@ -119,11 +119,12 @@ def served_on_plan(receipt: Mapping[str, Any]) -> bool:
 
 
 def served(receipt: Mapping[str, Any]) -> bool:
-    """Whether the request reached its backend, which ``started_at_ms`` records."""
-    # Receipts written before start times were recorded have no started_at_ms key, so a success is their only
-    # evidence. Every receipt written since carries the key, so a success without a start time was not served.
-    before_start_times = "started_at_ms" not in receipt and receipt.get("status") == "succeeded"
-    return receipt.get("started_at_ms") is not None or before_start_times
+    """Whether the request reached its backend: it succeeded, or its ``started_at_ms`` says when the backend began.
+
+    A success is enough. Work that ends after its request (a video, a split song) and some direct
+    routes write no start time, and what they did still ran on the backend the receipt names.
+    """
+    return receipt.get("status") == "succeeded" or receipt.get("started_at_ms") is not None
 
 
 def _at(data: Mapping[str, Any], *keys: str) -> Any:
