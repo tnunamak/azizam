@@ -116,6 +116,7 @@ class ProcessDriver:
         # The start each engine is in, with the record it was asked for: who comes while it runs waits for the same answer.
         self._attempts: dict[str, tuple[Mapping[str, Any], asyncio.Task[bool]]] = {}
         self._starting: set[asyncio.Task[bool]] = set()  # keeps a start alive after ``_forget_start``
+        self._stops: dict[str, int] = {}  # how often a stop was asked for: a start that finds another number ends
         self._children: dict[str, subprocess.Popen] = {}
         self._services: dict[str, Mapping[str, Any]] = {}
         self._starts: dict[str, deque[float]] = {}
@@ -133,13 +134,13 @@ class ProcessDriver:
             return False
         asked, task = self._attempts.get(ident, (None, None))
         if task is None or task.done() or task.get_loop() is not asyncio.get_running_loop() or asked != svc:
-            task = asyncio.create_task(self._make_ready(svc, timeout_s))
+            task = asyncio.create_task(self._make_ready(svc, timeout_s, self._stops.get(ident, 0)))
             self._attempts[ident] = (svc, task)
             self._starting.add(task)
             task.add_done_callback(self._starting.discard)
         return await asyncio.shield(task)
 
-    async def _make_ready(self, svc: Mapping[str, Any], timeout_s: float) -> bool:
+    async def _make_ready(self, svc: Mapping[str, Any], timeout_s: float, stops: int) -> bool:
         if os.name != "posix" or not Path("/proc").exists():
             return False
         # Off blocks new starts. An engine already running keeps serving.
@@ -151,6 +152,8 @@ class ProcessDriver:
             return False
         lock = self._locks.setdefault(ident, asyncio.Lock())
         async with lock:
+            if self._stops.get(ident, 0) != stops:  # stopped while it waited for its turn
+                return False
             if self._live_identity(ident, port, argv):
                 self._services[ident] = svc
                 ready = await self._ready(svc, float(cfg.get("ready_timeout_s", timeout_s)))
@@ -180,6 +183,8 @@ class ProcessDriver:
             if not self._restart_available(ident, cfg):
                 return False
             await self._backoff(ident, cfg)
+            if self._stops.get(ident, 0) != stops:  # stopped while it waited to try again
+                return False
             if not self._trusted_state_dir(create=True):
                 return False
             self._remove_state(ident)
@@ -199,7 +204,8 @@ class ProcessDriver:
             self._services[ident] = svc
             # The supervisor writes its own state file before it starts the
             # engine, so a crash here cannot leave an untracked orphan.
-            if not await self._confirmed(ident, child):
+            # A stop that came before that file was there found nothing to end, so the start ends itself.
+            if not await self._confirmed(ident, child) or self._stops.get(ident, 0) != stops:
                 await asyncio.to_thread(self._terminate_group, child.pid, 1.0, child)
                 self._finish_stop(ident, reset_budget=True)
                 return False
@@ -213,11 +219,14 @@ class ProcessDriver:
             return True
 
     def _forget_start(self, svc: Mapping[str, Any]) -> None:
-        """A start asked for after a stop is a new one: it must not take the answer of the start that the stop ended."""
+        """A start asked for after a stop is a new one: it must not take the answer of the start that the stop ended,
+        and that one must not start the engine after the stop."""
         try:
-            self._attempts.pop(_identifier(svc), None)
+            ident = _identifier(svc)
         except ValueError:
-            pass
+            return
+        self._attempts.pop(ident, None)
+        self._stops[ident] = self._stops.get(ident, 0) + 1
 
     def stop(self, svc: Mapping[str, Any]) -> None:
         self._forget_start(svc)

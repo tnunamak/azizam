@@ -125,6 +125,94 @@ def test_a_restart_during_a_start_that_fails_starts_the_engine_again(tmp_path):
         driver.stop(svc)
 
 
+def _counted_launches(launches):
+    launch = subprocess.Popen
+
+    def counted(argv, *args, **kwargs):
+        launches.append(argv)
+        return launch(argv, *args, **kwargs)
+
+    return patch("gateway.engine_process.subprocess.Popen", counted)
+
+
+def test_a_stop_while_a_start_waits_to_try_again_keeps_the_engine_off(tmp_path):
+    """The pause before a second try is no process that a stop could end, so the start must see the stop itself."""
+    svc = process_service(tmp_path)
+    svc["process"].update(ready_timeout_s=0.3, restart={"backoff_s": 0.5})
+    driver = ProcessDriver(state_dir=tmp_path / "state", commands_allowed=lambda: True, observations=Probe(False))
+    launches = []
+
+    async def scenario():
+        assert await driver.ensure_ready(svc, 1) is False
+        assert len(launches) == 1
+        again = asyncio.create_task(driver.ensure_ready(svc, 1))
+        async with asyncio.timeout(5):
+            while len(driver._starts[svc["id"]]) < 2:
+                await asyncio.sleep(0.01)
+        await driver.stop_async(svc)
+        assert await again is False
+        assert len(launches) == 1
+        assert await driver.status(svc) == "stopped"
+
+    try:
+        with _counted_launches(launches):
+            run(scenario())
+    finally:
+        driver.stop(svc)
+
+
+def test_restart_pressed_several_times_starts_the_engine_once_more(tmp_path):
+    """Each press ends the start before it. Those that still wait for their turn must not start the engine one by one."""
+    svc = process_service(tmp_path)
+    svc["process"].update(ready_timeout_s=1, restart={"backoff_s": 0})
+    probe = Probe(False)
+    driver = ProcessDriver(state_dir=tmp_path / "state", commands_allowed=lambda: True, observations=probe)
+    launches = []
+
+    async def scenario():
+        starts = [asyncio.create_task(driver.ensure_ready(svc, 1))]
+        async with asyncio.timeout(5):
+            while svc["id"] not in driver._services:
+                await asyncio.sleep(0.01)
+        for _ in range(3):
+            driver._forget_start(svc)  # the part of a stop that comes before the wait for the process
+            starts.append(asyncio.create_task(driver.ensure_ready(svc, 1)))
+            await asyncio.sleep(0)
+        await driver._stop_async(svc, reset_budget=True)
+        probe.ready = True
+        answers = await asyncio.gather(*starts)
+        assert answers == [False, False, False, True]
+        assert len(launches) == 2
+
+    try:
+        with _counted_launches(launches):
+            run(scenario())
+    finally:
+        driver.stop(svc)
+
+
+def test_a_stop_before_the_new_process_is_on_record_still_ends_it(tmp_path):
+    """Between the launch and the supervisor's own state file a stop finds nothing to end."""
+    svc = process_service(tmp_path)
+    driver = ProcessDriver(state_dir=tmp_path / "state", commands_allowed=lambda: True, observations=Probe(True))
+    confirmed = driver._confirmed
+
+    async def stopped_first(ident, child):
+        driver._forget_start(svc)
+        return await confirmed(ident, child)
+
+    driver._confirmed = stopped_first
+
+    async def scenario():
+        assert await driver.ensure_ready(svc, READY_S) is False
+        assert await driver.status(svc) == "stopped"
+
+    try:
+        run(scenario())
+    finally:
+        driver.stop(svc)
+
+
 def test_unhealthy_live_engine_is_replaced_by_the_restart_policy_after_drain(tmp_path):
     svc = process_service(tmp_path)
     svc["residency"]["idle_owner"] = "engine"
