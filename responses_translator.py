@@ -1104,18 +1104,33 @@ def stored_chain_to_messages(chain: list[dict]) -> list[dict]:
 
 
 def _join_tool_calls(messages: list[dict]) -> list[dict]:
-    """Put neighbouring tool calls in one assistant message.
+    """Put the tool calls of one turn in one assistant message.
 
-    Responses has one item for each call. Chat Completions wants all calls of
-    a turn in one message, with their results directly after it.
+    Responses has one item for each call, and may have text between them. Chat
+    Completions wants all calls of a turn in one message, with their results
+    directly after it. So text that follows a call moves in front of the calls,
+    where that message has its place for text. Only assistant messages with
+    nothing between them are joined; a tool result or a user message ends the turn.
     """
     joined: list[dict] = []
     for message in messages:
-        if joined and message.get("tool_calls") and joined[-1].get("tool_calls"):
-            joined[-1] = {**joined[-1], "tool_calls": [*joined[-1]["tool_calls"], *message["tool_calls"]]}
+        turn = joined[-1] if joined else {}
+        if message.get("role") == "assistant" and turn.get("tool_calls"):
+            joined[-1] = {**turn, "content": _join_content(turn.get("content"), message.get("content")),
+                          "tool_calls": [*turn["tool_calls"], *(message.get("tool_calls") or [])]}
         else:
             joined.append(message)
     return joined
+
+
+def _join_content(first: Any, second: Any) -> Any:
+    """Two message contents, text or a list of parts, as one."""
+    if not first or not second:
+        return first or second or None
+    if isinstance(first, str) and isinstance(second, str):
+        return f"{first}\n\n{second}"
+    return [part for content in (first, second)
+            for part in ([{"type": "text", "text": content}] if isinstance(content, str) else content)]
 
 
 # -------- Streaming translation --------------------------------------------
