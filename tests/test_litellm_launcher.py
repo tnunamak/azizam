@@ -1,10 +1,13 @@
 """An upstream upgrade must re-verify the pinned no-content shim."""
 import asyncio
 import importlib.metadata
+import socket
 
 import pytest
 
 from gateway import litellm_launcher as launcher
+from tests.support.fake_upstream.app import FakeDisconnect
+from tests.support.fake_upstream.loopback import LoopbackServer
 
 
 def test_installed_version_and_patched_symbol_are_the_verified_pin(monkeypatch):
@@ -209,27 +212,22 @@ async def _ask_engines(monkeypatch, second, *, times=1):
     launcher.install_next_engine_shim()
     got = []
 
-    async def serve(reader, writer):
-        head = (await reader.readuntil(b'\r\n\r\n')).decode().lower()
-        body = await reader.readexactly(int(head.split('content-length: ')[1].split('\r\n')[0]))
-        got.append(head.split(' ')[1])
+    async def engine(scope, receive, send):
+        body = (await receive())['body']
+        got.append(scope['path'])
         if second == 'breaks':
-            writer.transport.abort()  # the engine had the whole request and may have charged for it
-            return
+            raise FakeDisconnect  # the engine had the whole request and may have charged for it
         streamed = b'"stream":true' in body.replace(b' ', b'')
         text = STREAM if streamed else VECTORS if 'embeddings' in got[-1] else ANSWER
-        status = {'fails': b'500 Broken', 'refuses': b'400 Refused'}.get(second, b'200 OK')
         kind = b'text/event-stream' if streamed else b'application/json'
-        writer.write(b'HTTP/1.1 ' + status + b'\r\ncontent-type: ' + kind + b'\r\ncontent-length: ' + str(len(text)).encode()
-                     + b'\r\nconnection: close\r\n\r\n' + text)
-        await writer.drain()
-        writer.close()
+        await send({'type': 'http.response.start', 'status': {'fails': 500, 'refuses': 400}.get(second, 200), 'headers': [(b'content-type', kind)]})
+        await send({'type': 'http.response.body', 'body': text})
 
-    server = await asyncio.start_server(serve, '127.0.0.1', 0)
-    closed = await asyncio.start_server(serve, '127.0.0.1', 0)
-    ports = [closed.sockets[0].getsockname()[1], *[server.sockets[0].getsockname()[1]] * 2]
-    closed.close()
-    await closed.wait_closed()
+    off = socket.create_server(('127.0.0.1', 0))
+    closed = off.getsockname()[1]
+    off.close()
+    server = LoopbackServer(engine).start()
+    ports = [closed, server.port, server.port]
     router = Router(num_retries=0, disable_cooldowns=True, model_list=[
         {'model_name': 'shared', 'model_info': {'id': f'engine-{at}'}, 'litellm_params': {
             'model': 'openai/m', 'api_key': 'fixture', 'api_base': f'http://127.0.0.1:{port}/v1', 'num_retries': 0, 'max_retries': 0}}
@@ -250,7 +248,7 @@ async def _ask_engines(monkeypatch, second, *, times=1):
                 except Exception as error:
                     ended.append(type(error).__name__)
     finally:
-        server.close()
+        server.stop()
     return ended, got
 
 
