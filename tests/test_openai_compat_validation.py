@@ -177,6 +177,19 @@ class OpenAICompatValidationTests(unittest.TestCase):
         self.assertEqual(body["error"]["type"], "invalid_request_error")
         self.assertEqual(body["error"]["param"], "dimensions")
 
+    def test_embeddings_without_input_is_refused_before_any_engine(self) -> None:
+        cases = [
+            ("/openai/v1/embeddings", {}), ("/openai/v1/embeddings", {"input": None}),
+            ("/openai/v1/embeddings", {"input": ""}), ("/openai/v1/embeddings", {"input": []}),
+            ("/v1/embeddings", {}), ("/v1/embeddings", {"input": None}),
+        ]
+        for path, body in cases:
+            with self.subTest(path=path, body=body):
+                resp = self.client.post(path, json={"model": "text-embedding-3-small", **body})
+                self.assertEqual(resp.status_code, 400)
+                error = resp.json()["error"]
+                self.assertEqual((error["type"], error["param"]), ("invalid_request_error", "input"))
+
     def test_transcription_without_file_uses_openai_error_object(self) -> None:
         resp = self.client.post("/v1/audio/transcriptions", data={"model": "whisper-1"})
 
