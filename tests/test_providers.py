@@ -1367,6 +1367,25 @@ class TestTypeSafeHttpHook(unittest.TestCase):
         asyncio.run(run())
         self.assertFalse(called)
 
+    def test_a_paid_decision_that_is_cut_short_stays_on_the_books(self) -> None:
+        """The provider may charge for it, so its spending is kept for a check and never given back."""
+        async def handler(request: httpx.Request) -> httpx.Response:
+            await asyncio.sleep(30)
+            return httpx.Response(200, json={})
+
+        async def run() -> None:
+            async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+                with self.assertRaises(TimeoutError):
+                    async with asyncio.timeout(0.2):
+                        await call_typesafe_systemone(
+                            provider(), profile(), {"model": "typesafe/jev-latest", "state": "x", "questions": {}},
+                            ledger_path=self.ledger, client=client, request_id="req-cut")
+
+        asyncio.run(run())
+        with sqlite3.connect(self.ledger) as conn:
+            self.assertEqual(conn.execute("SELECT request_id, status FROM provider_spend").fetchall(),
+                             [("req-cut", "needs_reconciliation")])
+
     def test_direct_hook_redacts_echoed_provider_key(self) -> None:
         async def handler(request: httpx.Request) -> httpx.Response:
             return httpx.Response(

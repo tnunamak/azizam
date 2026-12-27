@@ -279,7 +279,9 @@ async def systemone(
     registry: Mapping[str, Any],
     ledger_path: Path,
     admin_db_path: Path | None = None,
+    paid_fallback: bool = False,
 ) -> DecisionDispatchResult:
+    """``paid_fallback``: this is a backup of another model, which the access plan must allow for paid providers."""
     requested_model = str(body.get("model") or "")
     provider = None
     try:
@@ -298,6 +300,7 @@ async def systemone(
             capability_resource_tier=cap.resource_tier,
             capability_tags=frozenset(cap.tags),
             remote_provider=provider.id,
+            remote_paid_fallback=paid_fallback,
         )
         decision = category_enforcement.apply(
             _identity(auth), policy_request, evaluate(access, policy_request))
@@ -316,6 +319,7 @@ async def systemone(
                 body,
                 ledger_path=ledger_path,
                 admin_db_path=admin_db_path,
+                paid_fallback=paid_fallback,
                 timeout=DEFAULT_DECISION_TIMEOUT_S,
                 request_id=request_id,
             )

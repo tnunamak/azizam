@@ -81,6 +81,10 @@ model_aliases:
 - `max_plan_use_percent` passes over a connected plan once more than that share of any of its limits is used. It
   reads the last known use: a brake, not a hard cap.
 - `reasoning_effort` is the effort for that model; the app's own effort is used where it is absent.
+- `move_on_after_seconds` (0.1 to 600) asks the next model when this one has not begun to answer by then. The last
+  model has no such limit.
+- A decision name (`model_aliases.decisions.stable`) takes such a list too: decision engines, a provider's decision
+  model, and `move_on_after_seconds`. See [the design](design/MODEL_FALLBACKS.md#decision-names).
 - `cache_life_seconds` is how long a conversation stays with that model after its last request. After that it starts at
   the first model again. It is an hour where it is absent; 0 goes back at the person's next message. A turn with tools ends with the model that began it.
 - The reply's `model` and the header `x-azizam-model` say who answered; `x-azizam-fallback` says why the others did not.
