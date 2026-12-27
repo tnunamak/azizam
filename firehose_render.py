@@ -2400,7 +2400,7 @@ def _render_backend_readiness(payload: dict) -> str:
             cards.append((_GRAPH_WORDS["label"], _pill("down"), str(live or "?"), ""))
 
     # One card per declared health panel. A panel whose JSON names a default model reports that model; the others
-    # report only the residency or healthy service status actually supplied.
+    # report whether the model is resident (more VRAM than the panel's ``loaded_above_gb``) or only the service is up.
     aux = payload.get("aux_health") or {}
     for panel in payload.get("aux_panels") or ():
         if not isinstance(panel, dict) or panel.get("kind") != "health_json":
@@ -2410,24 +2410,24 @@ def _render_backend_readiness(payload: dict) -> str:
         if not isinstance(health, dict):
             continue
         status = (health.get("status") or "").lower()
-        loaded = health.get("loaded_model") or health.get("loaded_model_name")
+        if "default_model" in health:
+            if status in ("ok", "healthy", "up"):
+                cards.append((name, _pill("warm"), str(health.get("default_model") or ""), ""))
+            else:
+                cards.append((name, _pill("down"), str(health.get("status") or "?"), ""))
+            continue
         vram = health.get("vram_gb")
         try:
-            vram_n = float(vram) if vram is not None else None
-        except (ValueError, TypeError):
-            vram_n = None
-        serving = status in ("ok", "healthy", "up")
-        if loaded and serving:
-            cards.append((name, _pill("warm"), str(loaded), ""))
-        elif vram_n is not None and vram_n > 0:
+            vram_n = float(vram) if vram is not None else 0.0
+        except Exception:
+            vram_n = 0.0
+        if vram_n > float(panel.get("loaded_above_gb", 3.0)):
             cards.append((name, _pill("warm"), f"{vram} GB VRAM resident", ""))
-        elif serving:
-            detail = "service up"
-            if vram_n == 0:
-                detail += ", 0 GB VRAM reported"
-            elif health.get("default_model"):
-                detail += f", default {health['default_model']}"
-            cards.append((name, _pill("up"), detail, ""))
+        elif status in ("ok", "healthy", "up"):
+            if vram is None:
+                cards.append((name, _pill("up"), "service up", ""))
+            else:
+                cards.append((name, _pill("cold"), "service up, model not resident", "first request loads it"))
         else:
             cards.append((name, _pill("down"), str(health.get("status") or "?"), ""))
 

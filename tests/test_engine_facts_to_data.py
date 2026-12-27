@@ -31,15 +31,14 @@ def test_video_recipe_minimum_is_validated_and_used(tmp_path):
         video.load_recipes(path)
 
 
-def test_readiness_reports_observed_residency_and_no_unmeasured_model_state():
-    def markup(health):
-        return _render_backend_readiness({"aux_panels": [{"kind": "health_json", "output_key": "fixture", "title": "Fixture"}],
+def test_a_panel_says_when_its_model_counts_as_loaded():
+    def markup(health, **panel):
+        return _render_backend_readiness({"aux_panels": [{"kind": "health_json", "output_key": "fixture", "title": "Fixture", **panel}],
                                           "aux_health": {"fixture": health}})
-    resident = markup({"status": "ok", "vram_gb": 0.5})
-    assert "0.5 GB VRAM resident" in resident
-    healthy = markup({"status": "ok"})
-    assert "service up" in healthy and "model not resident" not in healthy and "TTS" not in healthy
-    assert "fixture-loaded" in markup({"status": "ok", "loaded_model": "fixture-loaded"})
+    small = {"status": "ok", "vram_gb": 0.9}
+    assert "0.9 GB VRAM resident" in markup(small, loaded_above_gb=0.5) and "not resident" in markup(small)
+    unknown = markup({"status": "ok"})
+    assert "service up" in unknown and "not resident" not in unknown
 
 
 def test_example_asset_type_and_size_come_from_the_row():
