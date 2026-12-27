@@ -171,3 +171,6 @@ data/*
 /.azizam-web-build-*/
 /.azizam-web-export-*/
 /.playwright-mcp/
+
+# Evidence of the verification recipe
+/artifacts/
