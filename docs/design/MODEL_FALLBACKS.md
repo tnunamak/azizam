@@ -29,7 +29,7 @@ A step is a chat model name, or an object:
 | `model` | Any name `/v1/chat/completions` accepts, except another list. |
 | `reasoning_effort` | The effort for this step. It replaces what the app asked, because one app setting cannot fit every model. |
 | `max_plan_use_percent` | Skip this step when the connected plan behind it has used more than this share of any current limit. It keeps the rest for the owner's own work. It reads the plan's last known use, so it is a brake, not a hard cap: requests at the same moment can pass it together, and a plan with no reading yet is asked. |
-| `cache_life_seconds` | How long a conversation stays with this step after its last request. An hour where it is absent; 0 goes back to step 1 at the next request. |
+| `cache_life_seconds` | How long a conversation stays with this step after its last request. An hour where it is absent; 0 goes back to step 1 at the next message. A short time never ends a turn: that waits an hour. |
 
 Speech names already take a list, so the shape is not new. The list is the owner's setting (admin.db, config API, one
 home). An OpenAI-name pattern may point to such a name.
