@@ -10,6 +10,9 @@ import {
   isNetworkFailure,
   networkFetch,
 } from "@/lib/network-error";
+import { ApiError } from "@/lib/api";
+import { acceptedJobAnswer } from "@/lib/accepted-job-answer";
+import { refusalSentence, sentenceForPeople } from "@/lib/failure-words";
 import { followMeshJob, waitingForGpu, type MeshJobStatus } from "./mesh-job";
 import {
   MESH_BUSY_MESSAGE,
@@ -63,11 +66,11 @@ const jobUrl = (id: string, suffix = "") =>
   `${MESH_JOB_PATH}${encodeURIComponent(id)}${suffix}`;
 const bearer = (secret: string) => ({ authorization: `Bearer ${secret}` });
 
-/** A server fault or a busy gateway is a wait, not an answer: the job goes on without this page. */
-function transient(response: Response) {
-  if (response.status >= 500 || response.status === 429) {
-    throw new NetworkUnavailableError();
-  }
+/** Paused or busy is an answer about accepted work. A server fault without Azizam's own words says nothing about it: the page asks again, and says so when that never ends. */
+function transient(response: Response, payload: unknown) {
+  const error = new ApiError("job_status", "The gateway answered the job status question.", response.status, payload);
+  if (typeof acceptedJobAnswer(error) === "string") throw error;
+  if (response.status >= 500 || response.status === 429) throw new NetworkUnavailableError();
 }
 
 async function pollJob(
@@ -80,17 +83,18 @@ async function pollJob(
     signal,
   });
   if (response.status === 404) return { status: "missing" };
-  transient(response);
   const payload = (await response.json().catch(() => null)) as {
     status?: unknown;
     error?: unknown;
     error_category?: unknown;
     retryable?: unknown;
+    error_details?: { layer?: unknown; ui_message?: unknown };
   } | null;
-  if (!response.ok) throw new MeshFailure(meshFailureMessage(payload));
+  transient(response, payload);
+  if (!response.ok) throw new MeshFailure(refusalSentence(response.status, payload) ?? "The 3D model could not be checked.");
   const status: MeshJobStatus = {
     status: String(payload?.status ?? ""),
-    error: typeof payload?.error === "string" ? payload.error : undefined,
+    error: payload?.error_details?.layer === "unknown" ? undefined : sentenceForPeople(payload?.error_details?.ui_message) ?? sentenceForPeople(payload?.error) ?? undefined,
   };
   if (status.status === "failed") {
     status.category = typeof payload?.error_category === "string" ? payload.error_category : undefined;
@@ -142,10 +146,10 @@ async function fetchModel(
     headers: bearer(secret),
     signal,
   });
-  transient(response);
   if (!response.ok) {
     const payload: unknown = await response.json().catch(() => null);
-    throw new MeshFailure(meshFailureMessage(payload));
+    transient(response, payload);
+    throw new MeshFailure(refusalSentence(response.status, payload) ?? "The 3D model could not be loaded.");
   }
   return response.blob();
 }

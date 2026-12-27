@@ -1464,6 +1464,19 @@
       "path": [
         "source_url"
       ]
+    },
+    {
+      "after": "text_encoders/gemma4-12b-with-proj-ltx-2.5-nvfp4.safetensors",
+      "before": "text_encoders/gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors",
+      "before_present": true,
+      "path": [
+        "bindings",
+        "comfyui",
+        "requires",
+        "models",
+        1,
+        "path"
+      ]
     }
   ],
   "video.generate.ltx-2.5-keyframes": [
@@ -1481,6 +1494,19 @@
       "before_present": false,
       "path": [
         "source_url"
+      ]
+    },
+    {
+      "after": "text_encoders/gemma4-12b-with-proj-ltx-2.5-nvfp4.safetensors",
+      "before": "text_encoders/gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors",
+      "before_present": true,
+      "path": [
+        "bindings",
+        "comfyui",
+        "requires",
+        "models",
+        1,
+        "path"
       ]
     }
   ],
@@ -1500,6 +1526,19 @@
       "path": [
         "source_url"
       ]
+    },
+    {
+      "after": "text_encoders/gemma4-12b-with-proj-ltx-2.5-nvfp4.safetensors",
+      "before": "text_encoders/gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors",
+      "before_present": true,
+      "path": [
+        "bindings",
+        "comfyui",
+        "requires",
+        "models",
+        1,
+        "path"
+      ]
     }
   ],
   "video.generate.ltx-2.5-long": [
@@ -1517,6 +1556,19 @@
       "before_present": false,
       "path": [
         "source_url"
+      ]
+    },
+    {
+      "after": "text_encoders/gemma4-12b-with-proj-ltx-2.5-nvfp4.safetensors",
+      "before": "text_encoders/gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors",
+      "before_present": true,
+      "path": [
+        "bindings",
+        "comfyui",
+        "requires",
+        "models",
+        1,
+        "path"
       ]
     }
   ],
@@ -1543,6 +1595,19 @@
       "before_present": true,
       "path": [
         "technical_description"
+      ]
+    },
+    {
+      "after": "text_encoders/gemma4-12b-with-proj-ltx-2.5-nvfp4.safetensors",
+      "before": "text_encoders/gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors",
+      "before_present": true,
+      "path": [
+        "bindings",
+        "comfyui",
+        "requires",
+        "models",
+        1,
+        "path"
       ]
     }
   ],

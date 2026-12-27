@@ -38,6 +38,7 @@ operations:
           path: /state
           states: {queued: pending, working: running, ready: succeeded, failed: failed}
         assets: /files/*
+        remark: /remark
         interval_s: 10
         max_wait_s: 86400
       fetch:

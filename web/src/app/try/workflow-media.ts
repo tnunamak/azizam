@@ -16,6 +16,9 @@ export type WorkflowJob = {
   pollPath: string;
   contentPath: string;
   error?: string;
+  error_category?: string;
+  error_details?: { layer?: string; ui_message?: string };
+  retryable?: boolean;
   created_at?: number;
   updated_at?: number;
   phase?: "waiting" | "making";
@@ -163,6 +166,12 @@ export function workflowJob(
     progress: finiteJobNumber(record.progress, 0, 100),
     pollPath,
     contentPath,
+    error_category: stringValue(record.error_category),
+    error_details: objectRecord(record.error_details) ? {
+      layer: stringValue(objectRecord(record.error_details)?.layer),
+      ui_message: stringValue(objectRecord(record.error_details)?.ui_message),
+    } : undefined,
+    retryable: typeof record.retryable === "boolean" ? record.retryable : undefined,
     error:
       stringValue(objectRecord(record.failure)?.message) ??
       errorMessage(record.error),

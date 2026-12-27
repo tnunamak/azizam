@@ -101,7 +101,7 @@ export function UnfinishedCard({
   const noun = workNoun(personId, job);
   const { reason, sameCanWork } = jobView(job);
   const { sent, loading } = useSentWork(personId, job);
-  const edit = !sameCanWork && reason !== null;
+  const edit = !sameCanWork;
   const lostFiles = sent !== null && !sent.forgotten && filesAreGone(sent);
   return (
     <div className="bg-card rounded-control flex flex-wrap items-start gap-3 border p-3">

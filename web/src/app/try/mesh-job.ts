@@ -1,3 +1,5 @@
+import { acceptedJobAnswer } from "@/lib/accepted-job-answer";
+import { sentenceForPeople } from "@/lib/failure-words";
 import { meshPollDelayMs } from "./mesh-mode";
 
 /** What a poll of the job route says. "missing" is a job the gateway no longer knows. */
@@ -57,7 +59,7 @@ export type MeshJobOutcome =
   /** Every request failed for `unreachableAfterMs`. The job is not touched; asking again may find it. */
   | { kind: "unreachable" };
 
-const FAILED_FALLBACK = "The 3D model could not be made. Try again.";
+const FAILED_FALLBACK = "The 3D model could not be made.";
 const MISSING = "That 3D model is no longer available. Make it again.";
 
 /**
@@ -80,7 +82,7 @@ export async function followMeshJob(id: string, deps: MeshJobDeps): Promise<Mesh
         return downloadMeshContent(id, deps);
       }
       if (job.status === "failed") {
-        const message = job.error?.trim() || FAILED_FALLBACK;
+        const message = sentenceForPeople(job.error) ?? FAILED_FALLBACK;
         return job.category === "capacity" && job.retryable === true
           ? { kind: "failed", message, tryAgain: { afterS: job.retryAfterS ?? null } }
           : { kind: "failed", message };
@@ -90,13 +92,18 @@ export async function followMeshJob(id: string, deps: MeshJobDeps): Promise<Mesh
       if (job.waitingForGpu !== undefined) deps.onGpuWait?.(job.waitingForGpu);
     } catch (error) {
       if (deps.stopped()) return { kind: "stopped" };
-      if (!deps.isNetworkFailure(error)) throw error;
-      failingSince ??= deps.now();
-      if (deps.now() - failingSince >= deps.unreachableAfterMs) {
+      if (acceptedJobAnswer(error) !== undefined) {
+        failingSince = null;
         deps.onReconnecting(false);
-        return { kind: "unreachable" };
+      } else {
+        if (!deps.isNetworkFailure(error)) throw error;
+        failingSince ??= deps.now();
+        if (deps.now() - failingSince >= deps.unreachableAfterMs) {
+          deps.onReconnecting(false);
+          return { kind: "unreachable" };
+        }
+        deps.onReconnecting(true);
       }
-      deps.onReconnecting(true);
     }
     await deps.wait(meshPollDelayMs(attempt));
     attempt += 1;
@@ -116,13 +123,18 @@ async function downloadMeshContent(id: string, deps: MeshJobDeps): Promise<MeshJ
       return deps.stopped() ? { kind: "stopped" } : { kind: "done", blob };
     } catch (error) {
       if (deps.stopped()) return { kind: "stopped" };
-      if (!deps.isNetworkFailure(error)) throw error;
-      failingSince ??= deps.now();
-      if (deps.now() - failingSince >= deps.unreachableAfterMs) {
+      if (acceptedJobAnswer(error) !== undefined) {
+        failingSince = null;
         deps.onReconnecting(false);
-        return { kind: "unreachable" };
+      } else {
+        if (!deps.isNetworkFailure(error)) throw error;
+        failingSince ??= deps.now();
+        if (deps.now() - failingSince >= deps.unreachableAfterMs) {
+          deps.onReconnecting(false);
+          return { kind: "unreachable" };
+        }
+        deps.onReconnecting(true);
       }
-      deps.onReconnecting(true);
     }
     await deps.wait(meshPollDelayMs(attempt));
     attempt += 1;

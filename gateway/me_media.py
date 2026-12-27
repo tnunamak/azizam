@@ -1515,6 +1515,7 @@ def _build_job_item(
         "job_id": job.get("job_id"),
         "request_id": job.get("request_id"),
         "status": job.get("status"),
+        **media_jobs.public_remark(job),
         "available": available,
         "prompt": prompt,
         "title": f"{part} · {title}" if part else title,

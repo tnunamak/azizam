@@ -42,6 +42,7 @@ from typing import Any, AsyncIterator, Callable, Mapping
 from urllib.parse import quote, quote_plus, urljoin, urlsplit
 
 from gateway.engine_protocol import framing, pointer
+from gateway.job_remark import plain_remark
 from gateway.service_registry import join_base_path
 from gateway.transition_gate import TransitionUnavailable
 from gateway.engine_protocol.assets import AssetStore, served_media_type
@@ -198,7 +199,13 @@ class HttpV1Executor:
                     raise MalformedResponse("An asset handle in the engine's answer is not a string or number.")
                 clean.append(value)
             handles = tuple(clean)
-        return JobStatus(ref, JobState(state), None if detail is None else _scrub(detail, _secrets(conn)), handles)
+        remark = None
+        if state == "succeeded" and poll.remark_segments is not None:
+            candidate = plain_remark(pointer.get(parsed, poll.remark_segments))
+            # A service-authored remark must not include connection credentials.
+            if candidate is not None and _scrub(candidate, _secrets(conn)) == candidate:
+                remark = candidate
+        return JobStatus(ref, JobState(state), None if detail is None else _scrub(detail, _secrets(conn)), handles, remark=remark)
 
     @_redacting
     async def wait(self, conn: Connection, ref: JobRef) -> JobStatus:

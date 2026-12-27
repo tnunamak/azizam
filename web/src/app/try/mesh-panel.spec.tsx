@@ -462,6 +462,29 @@ test("a server fault that never clears ends as 'Azizam is not answering', keeps 
   expect(window.sessionStorage.getItem(MESH_JOB_STORAGE_KEY)).toBeNull();
 });
 
+test("Azizam's own word that it is paused is no outage: the page keeps asking for the same job", async () => {
+  pollDelay.unreachableMs = 40; // a few polls of 5 ms stand for two minutes
+  let down = true;
+  fetchMock.mockImplementation(async (url: string) => {
+    if (url === "/v1/3d/generations/glb") return job("queued");
+    if (url.endsWith("/content")) return glb();
+    return down ? refusal(503, { error: { message: "Azizam is paused right now.", details: { layer: "gateway" } } }) : job("succeeded");
+  });
+  const { container } = renderPanel();
+  await start(container);
+
+  await waitFor(() => expect(polled().length).toBeGreaterThan(1));
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByText(MESH_RECONNECTING_MESSAGE)).toBeNull();
+  expect(screen.getByRole("button", { name: "Make 3D model" })).toBeDisabled();
+  expect(JSON.parse(window.sessionStorage.getItem(MESH_JOB_STORAGE_KEY) ?? "null")).toMatchObject({ id: JOB_ID });
+  down = false;
+  await waitFor(() => expect(container.querySelector("model-viewer")).not.toBeNull());
+  expect(urls().filter((url) => url === "/v1/3d/generations/glb").length).toBe(1); // the same job, not a new one
+  expect(window.sessionStorage.getItem(MESH_JOB_STORAGE_KEY)).toBeNull();
+});
+
 test("a reload finds the job again: no new submit, the polling resumes and the model shows", async () => {
   window.sessionStorage.setItem(
     MESH_JOB_STORAGE_KEY,

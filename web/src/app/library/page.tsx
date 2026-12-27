@@ -203,6 +203,7 @@ interface MediaAsset {
   };
   available?: boolean;
   unavailable_reason?: string | null;
+  remark?: string;
 }
 
 interface MediaResponse {
@@ -366,7 +367,7 @@ function validAsset(value: unknown): boolean {
     (value.prompt == null || typeof value.prompt === "string") &&
     (value.model == null || typeof value.model === "string") &&
     (value.available == null || typeof value.available === "boolean") &&
-    ["download_url", "thumbnail_url", "workflow_download_url", "poster_asset_id", "request_id", "unavailable_reason", "owner_name"]
+    ["download_url", "thumbnail_url", "workflow_download_url", "poster_asset_id", "request_id", "unavailable_reason", "owner_name", "remark"]
       .every((key) => value[key] == null || typeof value[key] === "string") &&
     (value.created_at == null || typeof value.created_at === "string" || typeof value.created_at === "number") &&
     (value.media_type == null || typeof value.media_type === "string") &&
@@ -2382,6 +2383,7 @@ function CreationViewer({
                     ["Seed", asset.seed ?? ""],
                     ["App", asset.source?.label ?? ""],
                     ["Created (UTC)", absolute(asset.created_at) ?? ""],
+                    ["Remark", asset.remark ?? ""],
                     [
                       "File",
                       asset.available === false

@@ -180,3 +180,20 @@ def test_configure_stt_allows_small_target_equal_to_hard_maximum(tmp_path) -> No
         apply_recommendation=True,
     )
     assert result["settings"]["max_segment_seconds"] == 0.5
+
+
+def test_the_listed_formats_reach_a_stored_record_once_and_keep_the_operators_own(tmp_path) -> None:
+    db = tmp_path / "admin.db"
+    admin_store.init_db(db)
+    listed = {"stt": ["json", "text", "srt", "verbose_json", "vtt"], "stt-canary": ["json", "text"]}
+    for own in ({}, {"enabled": True, "target_seconds": 60}, {"enabled": False}, {"response_formats": ["json"]}):
+        registry = {"schema_version": 1, "services": {name: _record(dict(own)) for name in (*listed, "another-stt")}}
+        with sqlite3.connect(db) as conn:
+            conn.execute("DELETE FROM schema_migration_steps WHERE name LIKE '%-response-formats-v1'")
+            conn.execute("INSERT OR REPLACE INTO operator_settings(key,value_json,updated_at) VALUES ('service_registry',?,0)",
+                         (json.dumps(registry),))
+        admin_store.init_db(db)
+        stored = admin_store.get_service_registry_with_generation(path=db)["value"]["services"]
+        for name, formats in listed.items():
+            assert stored[name]["config"]["chunking"] == {"response_formats": formats, **own}
+        assert stored["another-stt"]["config"]["chunking"] == own

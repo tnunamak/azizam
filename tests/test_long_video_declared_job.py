@@ -57,7 +57,8 @@ class LongVideoEngine(SmellEngine):
             await self._reply(send, 200, b'{"object": "list", "data": [{"id": "still-minute", "object": "model"}]}')
         elif (method, path) == ("GET", "/v1/jobs/long-1"):
             await self._reply(send, 200, json.dumps({
-                "state": self.state, "files": ["video"] if self.state == "ready" else [], "report": {"parts": 14}}).encode())
+                "state": self.state, "files": ["video"] if self.state == "ready" else [], "report": {"parts": 14},
+                **({"remark": "3 of 14 parts are repeated."} if self.state == "ready" else {})}).encode())
         elif (method, path) == ("GET", "/v1/jobs/long-1/files/video"):
             await self._reply(send, 200, mp4_bytes(), "video/mp4")
         elif (method, path) == ("DELETE", "/v1/jobs/long-1"):
@@ -101,6 +102,7 @@ def test_a_picture_from_the_library_becomes_one_video_in_the_library(rig):
         assert answer.status_code == 202, answer.text
         job = wait(public, key, answer.json())
     assert job["status"] == "succeeded", job
+    assert job["remark"] == "3 of 14 parts are repeated."
     (asset,) = job["assets"]
     assert asset["media_type"] == "video/mp4"
     (sent,) = engine.submits

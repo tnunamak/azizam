@@ -137,7 +137,8 @@ made the clips above; two of them agree with an open mirror):
 | File | Bytes | SHA-256 |
 |---|---|---|
 | ltx-2.5-22b-distilled-transformer-comfy-int8-convrot | 21504034224 | c4279eeff115cbeaca494bd2183e7d768c38fe85a184dc6afbb7159157c44334 |
-| gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot | 15372971786 (tested copy; published now: 15372969374) | 09a89e084de1a149c3de60cfe9dfd3e5161967eb09eea39e806fcdeffdd568de |
+| gemma4-12b-with-proj-ltx-2.5-nvfp4, in place of the next row since release 187; from `Deadshot699/ltx-2.5-gemma4-12b-comfy-nvfp4`, `text_encoders/` | 10595300646 | 17328e50aeeaeb9f7278709211e8c17ec2a848b3ff6ae6f9d6caf8da17a238e4 |
+| gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot, until release 186 | 15372971786 (tested copy; published now: 15372969374) | 09a89e084de1a149c3de60cfe9dfd3e5161967eb09eea39e806fcdeffdd568de |
 | ltx-2.5-video-vae-bf16 | 1472223346 | 847e14ca7f3355debca0cea4eaa24ac0fbcdf0061da054ac89ca638a869ddba3 |
 | ltx-2.5-audio-vae-bf16 | 364866540 | c52733d37f6a7fb7949c3dc0fb468c6cb2169e4d836983a73babb9f0d54837a5 |
 | ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0 | 995778752 | eb5a71fe4068ee87ccdb1c3aa635e547ca76bd2d30ae20ae889f2c325c0677e8 |
