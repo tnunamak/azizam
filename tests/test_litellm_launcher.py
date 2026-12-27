@@ -200,9 +200,12 @@ VECTORS = b'{"object":"list","model":"m","data":[{"object":"embedding","index":0
 
 async def _ask_two_engines(monkeypatch, second, *, times=1):
     """One model name on an engine that is off and on a ``second`` one: how each request ended, and what the second got."""
+    import litellm
     from litellm import Router
 
+    monkeypatch.setattr(litellm, 'DEFAULT_MAX_RETRIES', litellm.DEFAULT_MAX_RETRIES)
     monkeypatch.setattr(Router, 'make_call', Router.make_call)
+    launcher.install_single_try_shim()
     launcher.install_next_engine_shim()
     got = []
 
