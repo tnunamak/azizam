@@ -12,7 +12,9 @@
         "litellm_params": {
           "api_base": "http://127.0.0.1:5061/v1",
           "api_key": "sk-local",
+          "max_retries": 0,
           "model": "openai/fixture-embedding",
+          "num_retries": 0,
           "timeout": 120.0
         },
         "model_name": "fixture-embedding"
@@ -322,7 +324,9 @@
         "litellm_params": {
           "api_base": "http://127.0.0.1:5061/v1",
           "api_key": "sk-local",
+          "max_retries": 0,
           "model": "openai/nomic-embed-text-v1.5.f16.gguf",
+          "num_retries": 0,
           "timeout": 120.0
         },
         "model_name": "nomic-embed-text-v1.5"

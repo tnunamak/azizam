@@ -6,7 +6,9 @@
         "model": "openai/nomic-embed-text-v1.5.f16.gguf",
         "api_base": "http://127.0.0.1:5061/v1",
         "timeout": 120.0,
-        "api_key": "sk-local"
+        "api_key": "sk-local",
+        "num_retries": 0,
+        "max_retries": 0
       }
     },
     {
