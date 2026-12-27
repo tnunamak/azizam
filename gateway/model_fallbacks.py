@@ -135,7 +135,7 @@ def _keep_state(request: Request, attempt: Request) -> None:
     request.scope.setdefault("state", {}).update(attempt.scope["state"])
 
 
-def _error_code(raw: bytes) -> str | None:
+def error_code(raw: bytes) -> str | None:
     try:
         error = json.loads(raw).get("error")
         code = error.get("code") or error.get("type")
@@ -252,7 +252,7 @@ async def _asked(handler: Handler, attempt: Request, wait: float | None, *, boun
             response = await handler(attempt)
             if response.status_code >= 400:
                 response = await _read_error(response)
-                return response, _StreamFailure(response.status_code, _error_code(response.body) or f"http_{response.status_code}",
+                return response, _StreamFailure(response.status_code, error_code(response.body) or f"http_{response.status_code}",
                                                 told=bool(response.body))
             if isinstance(response, StreamingResponse) and not bound:
                 return await _started(response, hold=max(HOLD_SECONDS, wait or 0.0))

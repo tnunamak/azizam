@@ -15,7 +15,7 @@ import httpx
 from gateway import availability_reasons, card_rules, client_errors, runtime_secrets
 from gateway.capabilities import Capability
 from gateway.decisions_api import DecisionDispatchResult, DecisionModel, DecisionsError
-from gateway.model_fallbacks import moves_on
+from gateway.model_fallbacks import error_code, moves_on
 from gateway.stable_aliases import AliasResolution, AliasUnavailableError, ModelStep, decision_steps, pattern_names, resolve_alias
 from gateway import engine_egress
 
@@ -59,9 +59,7 @@ async def ask_in_order(steps: Sequence[ModelStep], body: Mapping[str, Any], ask:
                 reasons = (*left, *result.fallback_reasons)
                 headers = {**result.headers, **({"x-azizam-fallback": ",".join(reasons)} if reasons else {})}
                 return replace(result, headers=headers, fallback_reasons=reasons)
-            error = result.body.get("error") if isinstance(result.body, Mapping) else None
-            code = error.get("code") if isinstance(error, Mapping) else None
-            status, refusal = result.status_code, result
+            status, code, refusal = result.status_code, error_code(json.dumps(result.body).encode()), result
         except TimeoutError:
             if not limit.expired():
                 raise

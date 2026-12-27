@@ -190,7 +190,7 @@ def test_the_production_helpers_that_return_a_response_body_are_known():
 ERROR_TEXT_FIELDS = {"message", "code", "type", "param", "detail", "reason", "msg", "error_description"}
 
 ALLOWED_READS: dict[str, str] = {
-    "gateway/model_fallbacks.py::_error_code": "reads the code of an answer this gateway already finished for the caller, to choose whether the next model is asked; only a word of a-z, 0-9 and _ is kept, never a message",
+    "gateway/model_fallbacks.py::error_code": "reads the code of an answer this gateway already finished for the caller, to choose whether the next model is asked; only a word of a-z, 0-9 and _ is kept, never a message",
     "gateway/model_fallbacks.py::_stream_failure": "the same for an error event in a stream this gateway already rewrote for the caller",
     "proxy.py::_stt_say_recording_kept": "adds a sentence to the finished answer of a transcription that failed, which _stt_error or client_errors already worded; it reads no engine reply",
     "gateway/provider_execution.py::prepare_route_request": "reads the gateway-authored error from _prepare_paid_litellm_payload, whose validation responses contain fixed gateway text and caller field names; no upstream is contacted",

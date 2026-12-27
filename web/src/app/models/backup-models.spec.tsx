@@ -5,7 +5,7 @@ import { ViewerContext, type Viewer } from "@/components/shell/session";
 import { ApiError } from "@/lib/api";
 import type { CatalogRow } from "@/lib/product-api";
 import { BackupModels } from "./backup-models";
-import { choices, effortsFor, errorCopy, listsFrom, nameIssue, plansPath, pointer, sectionPath, usePath, validPercent, type BackupUse } from "./backup-models-data";
+import { choices, decisionModels, effortsFor, errorCopy, listsFrom, nameIssue, plansPath, pointer, sectionPath, usePath, validPercent, validWait, type BackupUse } from "./backup-models-data";
 
 const { request, countRequest } = vi.hoisted(() => ({ request: vi.fn(), countRequest: vi.fn() }));
 vi.mock("@/lib/api", async (original) => ({
@@ -63,6 +63,8 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
+Element.prototype.scrollIntoView = vi.fn(); // the test page has none, and an open pick-list asks for it
+
 describe("BackupModels", () => {
   it("does not mount owner settings or read them for a member", () => {
     mount({ ...owner, role: "member", admin: false });
@@ -73,7 +75,7 @@ describe("BackupModels", () => {
   it("shows the quiet empty state and disables save until there are two models", async () => {
     mount();
     await waitFor(() => expect(button("Make a list")).toBeEnabled());
-    expect(screen.getByText("Give a name to a list of chat models. When the first cannot answer, the next one does.")).toBeTruthy();
+    expect(screen.getByText("Give a name to a list of models. When the first cannot answer, the next one does.")).toBeTruthy();
     await create("writing");
     expect(save()).toBeDisabled();
     fireEvent.click(button("Add local-a"));
@@ -212,6 +214,78 @@ describe("BackupModels", () => {
     await waitFor(() => expect(request).toHaveBeenCalledWith(`${sectionPath}/entries?pointer=%2Fchat%2Fstable%2Fexisting`, {
       method: "DELETE", headers: { "If-Match": '"rev-1"' },
     }));
+  });
+
+  const judge = row("cloud/judge", { capability: "decide", operations: ["decisions"], locality: "remote", engine_label: "Cloud", cost: { kind: "paid", price: "$1 a month" } });
+  const deciding = {
+    revision: "rev-1",
+    effective: { chat: saved.effective.chat, decisions: {
+      engines: { card: { display_name: "Card decisions" }, processor: { display_name: "Processor decisions" } },
+      stable: { existing: [{ model: "card", move_on_after_seconds: 2, later: 1 }, "processor"], quick: ["processor"] } } },
+    entries: [{ pointer: "/decisions/stable/existing", override: { op: "set" } }],
+  };
+  const mountDeciding = () => {
+    request.mockResolvedValue(deciding);
+    render(<ViewerContext.Provider value={owner}><BackupModels rows={[...rows, judge]} onSaved={vi.fn()} /></ViewerContext.Provider>);
+  };
+  const sent = (pointerValue: string, value: unknown) => waitFor(() => expect(request).toHaveBeenCalledWith("/admin/api/config/changes", {
+    method: "PATCH", body: { if_match: { model_aliases: "rev-1" }, items: [{ section: "model_aliases", pointer: pointerValue, op: "set", value }] } }));
+
+  it("orders a decision list, adds a paid model, and writes back what it has no control for", async () => {
+    mountDeciding();
+    const list = await screen.findByRole("list", { name: "Decisions lists" });
+    expect(within(list).getByText("card (moves on after 2 s) → processor")).toBeVisible();
+    await userEvent.click(within(list).getByRole("button", { name: "Actions for existing" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Edit" }));
+    expect(within(editor()).queryByText("Effort")).toBeNull();
+    expect(within(editor()).queryByRole("button", { name: "Add local-a" })).toBeNull();
+    expect(screen.queryByText(/Costs money/)).toBeNull();
+    fireEvent.click(button("Add cloud/judge"));
+    expect(screen.getByText(/Costs money/)).toBeTruthy();
+    expect(screen.getByText(/the question goes to Cloud/)).toBeTruthy();
+    fireEvent.click(button("Move processor up"));
+    editor().querySelectorAll("summary").forEach((summary) => fireEvent.click(summary));
+    const waits = within(editor()).getAllByLabelText("Move on after");
+    expect(waits.map((field) => (field as HTMLInputElement).value)).toEqual(["", "2"]);
+    fireEvent.change(waits[0], { target: { value: "601" } });
+    expect(save()).toBeDisabled();
+    fireEvent.change(waits[0], { target: { value: "0.5" } });
+    fireEvent.click(save());
+    await sent("/decisions/stable/existing", [{ model: "processor", move_on_after_seconds: 0.5 }, { model: "card", move_on_after_seconds: 2, later: 1 }, "cloud/judge"]);
+  });
+
+  it("makes a decision list of one model", async () => {
+    mountDeciding();
+    await create("judge");
+    fireEvent.click(button("Add local-a"));
+    screen.getByRole("combobox", { name: "What it answers" }).focus();
+    await userEvent.keyboard("{Enter}");
+    (await screen.findByRole("option", { name: "Decisions" })).focus();
+    await userEvent.keyboard("{Enter}");
+    expect(save()).toBeDisabled();
+    fireEvent.click(button("Add card"));
+    fireEvent.click(save());
+    await sent("/decisions/stable/judge", ["card"]);
+  });
+
+  it("shows no decisions where there are none", async () => {
+    mount();
+    await create("writing");
+    expect(screen.queryByText("What it answers")).toBeNull();
+    expect(decisionModels(blank, rows)).toEqual([]);
+  });
+
+  it("saves and clears the time after which a chat list moves on", async () => {
+    request.mockResolvedValue({ ...saved, effective: { chat: { stable: { existing: [{ model: "local-a", move_on_after_seconds: 8 }, "gone"] } } } });
+    mount();
+    await menu("Edit");
+    editor().querySelectorAll("summary").forEach((summary) => fireEvent.click(summary));
+    const [field, ...others] = within(editor()).getAllByLabelText("Move on after");
+    expect(others).toEqual([]); // nothing follows the last model
+    fireEvent.change(field, { target: { value: "" } });
+    fireEvent.click(save());
+    await sent("/chat/stable/existing", ["local-a", "gone"]);
+    expect(["", "0.1", "600", "0.05", "601", "x"].map(validWait)).toEqual([true, true, true, false, false, false]);
   });
 
   it("does not promise to remove a shipped list, escapes pointers and surfaces the first problem", () => {

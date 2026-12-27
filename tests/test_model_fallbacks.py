@@ -588,6 +588,7 @@ def test_a_model_that_does_not_begin_in_its_time_is_left_and_stopped(monkeypatch
 
     steps = (ModelStep("local", move_on_after_seconds=0.1), CLOUD)
     for run in (Slow({"cloud": ok()}, steps=steps), Run({"local": StreamingResponse(_never_starts()), "cloud": ok()}, steps=steps)):
+        model_fallbacks.PLACES.clear()  # two conversations, not one that stays with the model that answered
         response, _ = run.go()
         assert run.models == ["local", "cloud"] and response.status_code == 200
         assert response.headers["x-azizam-fallback"] == "local->cloud (deadline_exceeded)"
