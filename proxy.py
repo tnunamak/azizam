@@ -32892,7 +32892,9 @@ def _model_metadata_sources(
         service, record = service_index.get(normalize_model_id(model_id)) or ({}, None)
         base_id = (record or {}).get("base_model_id")
         if base_id:
-            record = next((item for item in _service_model_records(service) if item.get("id") == base_id), None)
+            # The index holds a registry service, whose records are in its config, or a running backend's config itself.
+            holder = service["config"] if isinstance(service.get("config"), Mapping) else service
+            record = next((item for item in _service_model_records(holder) if item.get("id") == base_id), None)
         return (record or {}).get("reasoning_efforts")
 
     records = GATEWAY_WORKFLOW_REGISTRY.records()
@@ -32949,8 +32951,12 @@ async def _levels_of_loaded_model(target: Any) -> tuple[str, ...]:
     service = (config.get("backends") or {}).get(target.backend) or {}
     if not any(record.get("reasoning_efforts") for record in _service_model_records(service)):
         return ()
-    found = {resolved.reasoning_efforts for name in await _declarations_served_by(target)
-             if (resolved := _resolve_request_target(name, service_id=target.backend)) is not None}
+    try:
+        found = {resolved.reasoning_efforts for name in await _declarations_served_by(target)
+                 if (resolved := _resolve_request_target(name, service_id=target.backend)) is not None}
+    except Exception as error:  # noqa: BLE001 - an answer does not depend on this lookup: the level goes on as asked
+        print(f"[proxy] the reasoning levels of the loaded model are unknown: {log_scrub.describe_error(error)}", flush=True)
+        return ()
     return found.pop() if len(found) == 1 else ()
 
 
@@ -34989,7 +34995,10 @@ async def anthropic_count_tokens(request: Request):
     return _json_error_response(payload, status_code=200)
 
 
+# Sent when a local model used another reasoning level than the one asked.
+_LEVEL_HEADERS = ("X-Azizam-Reasoning-Effort-Asked", "X-Azizam-Reasoning-Effort-Used")
 _FRONTEND_PASS_HEADERS = (
+    *_LEVEL_HEADERS,
     "X-Azizam-Request-Id", "X-Azizam-Receipt-Id", "X-Azizam-Dropped-Params", "X-Azizam-Plan-Effort-Lowered-From",
     # Who served the request: the same facts /v1/chat/completions gives this caller.
     "X-Azizam-Provider", "X-Azizam-Billing", "X-Azizam-Remote", "X-Azizam-Cost-Usd",
@@ -36092,7 +36101,8 @@ async def create_response(request: Request):
                     owner.handoff_stream(event_stream()),
                     status_code=200,
                     media_type="text/event-stream",
-                    headers={"cache-control": "no-cache", "x-accel-buffering": "no", **omission_headers},
+                    headers={"cache-control": "no-cache", "x-accel-buffering": "no", **omission_headers,
+                             **_relayed_level(upstream, outer_receipt)},
                 )
 
             # Non-streaming
@@ -36170,7 +36180,7 @@ async def create_response(request: Request):
                 content=json.dumps(resp_json),
                 status_code=200,
                 media_type="application/json",
-                headers=omission_headers,
+                headers={**omission_headers, **_relayed_level(upstream, outer_receipt)},
             )
     except TransitionUnavailable:  # refused before a byte left: the app's handler answers it
         raise
@@ -36688,14 +36698,19 @@ def _prepare_resolved_openai_request(
 
 
 def _level_note(request: Request) -> dict[str, Any]:
-    """What this request's body does not say about its reasoning level; preparation adds the level used ("settled")."""
-    if getattr(request.state, "level_note", None) is None:
-        step = model_fallbacks.current()
-        request.state.level_note = {
+    """What this request's body does not say about its reasoning level; preparation adds the level used ("settled").
+
+    Each step of a list of backup models has a note of its own: a step's request state starts as a copy of the one before.
+    """
+    step = model_fallbacks.current()
+    noted_for, note = getattr(request.state, "level_note", None) or (None, None)
+    if note is None or noted_for != step:
+        note = {
             "thinking_off": bool(request.headers.get(_THINKING_NOT_REQUESTED_HEADER)) and _is_internal_protocol_forward(request),
             "owner_level": step is not None and step.reasoning_effort is not None,
         }
-    return request.state.level_note
+        request.state.level_note = (step, note)
+    return note
 
 
 def _disclose_level(request: Request, receipt: RouteReceipt) -> dict[str, str]:
@@ -36706,7 +36721,15 @@ def _disclose_level(request: Request, receipt: RouteReceipt) -> dict[str, str]:
     receipt.metadata.update({"reasoning_effort_asked": asked, "reasoning_effort_used": used})
     if asked == used:
         return {}
-    return {"X-Azizam-Reasoning-Effort-Asked": asked, "X-Azizam-Reasoning-Effort-Used": used}
+    return dict(zip(_LEVEL_HEADERS, (asked, used)))
+
+
+def _relayed_level(upstream: httpx.Response, receipt: RouteReceipt) -> dict[str, str]:
+    """The same for a Responses request: its chat hop settled the level and said so in its headers."""
+    said = {name: upstream.headers[name] for name in _LEVEL_HEADERS if name in upstream.headers}
+    if len(said) == len(_LEVEL_HEADERS):
+        receipt.metadata.update(zip(("reasoning_effort_asked", "reasoning_effort_used"), said.values()))
+    return said
 
 
 def _litellm_gateway_metadata(

@@ -8,12 +8,13 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
+from starlette.requests import Request
 
 import proxy
-from gateway import engine_admin, engine_check, model_metadata, receipt_store, service_registry
+from gateway import engine_admin, engine_check, model_fallbacks, model_metadata, receipt_store, service_registry
 from gateway.alias_policy import ResolvedRequestTarget, request_adjustments, resolve_request_target
 from gateway.engine_definitions import load_engine_catalog
 from gateway.reasoning_efforts import LEVELS, capped_effort, level_problem, settled_effort
@@ -259,6 +260,13 @@ def test_the_model_list_shows_the_levels_under_every_name(engine):
     rows[2]["azizam_resolves_to"] = {"chat": "quick"}
     model_metadata.annotate_entries(rows, sources)
     assert [row.get("reasoning_efforts") for row in rows] == [FOUR, FOUR, FOUR, None]
+    registry = {"services": {"eng": {"id": "eng", "name": "Eng", "kind": "provider", "enabled": True, "capabilities": ["chat"], "config": {
+        "address": "http://127.0.0.1:5099", "protocol": "openai-compatible", "models": engine}}}}
+    records = proxy.litellm_public_model_records(registry)
+    assert "quick" in records                  # the live way: the index holds the registry's service, not its config
+    rows = [{"id": name} for name in ("base", "quick")]
+    model_metadata.annotate_entries(rows, proxy._model_metadata_sources(registry=registry))
+    assert [row.get("reasoning_efforts") for row in rows] == [FOUR, FOUR]
     declared = model_metadata.MetadataSources(
         declared=lambda name: {"type": "language"}, reasoning_efforts=lambda name: FOUR if name != "odd" else ["high"])
     assert model_metadata.loaded_model_metadata(["a", "b"], declared).to_fields()["reasoning_efforts"] == FOUR
@@ -285,6 +293,32 @@ def test_a_service_without_levels_is_not_asked_what_it_has_loaded(monkeypatch):
     publish_config(monkeypatch, {**proxy.config, "backends": {"eng": {"models": [{"id": "base"}]}}})
     assert asyncio.run(proxy._levels_of_loaded_model(SimpleNamespace(backend="eng", model="served"))) == ()
     asked.assert_not_called()
+
+
+def test_a_failed_lookup_of_the_loaded_model_settles_nothing_and_stops_nothing(engine, monkeypatch):
+    monkeypatch.setattr(proxy, "_declarations_served_by", AsyncMock(return_value={"base"}))
+    monkeypatch.setattr(proxy, "_resolve_request_target", Mock(side_effect=proxy.AliasPolicyResolutionError("two records")))
+    assert asyncio.run(proxy._levels_of_loaded_model(SimpleNamespace(backend="eng", model="served"))) == ()
+
+
+def test_every_step_of_a_backup_list_has_its_own_note():
+    """The state of a step that failed goes on to the next one; the level it settled and whose level it was must not."""
+    def step(number, effort):
+        return model_fallbacks._attempt.set(model_fallbacks.Attempt("list", f"m{number}", number, 2, effort))
+    first = Request({"type": "http", "headers": [], "state": {}})
+    token = step(1, None)
+    note = proxy._level_note(first)
+    note["settled"] = ("medium", "high")
+    assert note is proxy._level_note(first) and note["owner_level"] is False
+    model_fallbacks._attempt.reset(token)
+    second = model_fallbacks._step_request(first, {})
+    token = step(2, "high")
+    try:
+        receipt = SimpleNamespace(metadata={})
+        assert proxy._disclose_level(second, receipt) == {} and receipt.metadata == {}
+        assert proxy._level_note(second)["owner_level"] is True
+    finally:
+        model_fallbacks._attempt.reset(token)
 
 
 async def _post(body: dict[str, Any], path: str = "/v1/chat/completions"):
@@ -321,6 +355,20 @@ def test_no_thinking_at_another_door_is_no_thinking_at_the_engine(engine, monkey
     assert response.status_code == 200, response.text
     [sent] = fake.calls("chat")
     assert sent.json["reasoning_effort"] == "none" and sent.json["thinking_budget_tokens"] == 0
+
+
+@pytest.mark.parametrize("path, asks", [
+    ("/v1/messages", {"max_tokens": 16, "output_config": {"effort": "medium"}, "thinking": {"type": "adaptive"}}),
+    ("/api/chat", {"think": "medium", "stream": False}),
+    ("/v1/responses", {"reasoning": {"effort": "medium"}, "input": "hi"})])
+def test_every_door_says_that_another_level_was_used(engine, monkeypatch, fake_upstreams, path, asks):  # noqa: F811
+    fake_upstreams.router.add(f"127.0.0.1:{proxy.PROXY_PORT}", ResponseTap(proxy.app))
+    fake = routed_engine(monkeypatch, fake_upstreams)
+    response = asyncio.run(_post({"model": "base", "messages": [{"role": "user", "content": "hi"}], **asks}, path))
+    assert response.status_code == 200, response.text
+    [sent] = fake.calls("chat")
+    assert sent.json["reasoning_effort"] == "high"
+    assert [response.headers.get(f"x-azizam-reasoning-effort-{word}") for word in ("asked", "used")] == ["medium", "high"]
 
 
 def _check_disclosure(response, asked: str, used: str) -> None:

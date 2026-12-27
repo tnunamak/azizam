@@ -53,7 +53,8 @@ changed or dropped without a word, and it once worked under one name of a model 
    instead (`registry/engine_definitions.json`) needs the levels of each kind of engine measured first, so it is a
    change of its own.
 6. **What people see.** The model list shows the levels. The receipt has the level asked and the level used, and so do
-   two response headers, when they differ. The Models page offers exactly these levels for a backup step.
+   two response headers, when they differ, at every API. In a model's own list of routes, only the route that answers
+   says it: when the last one fails too, neither names a level. The Models page offers exactly these levels for a backup step.
 
 ## Known gap
 
