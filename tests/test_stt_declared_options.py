@@ -129,6 +129,19 @@ class RefusalTests(SttCase):
         self.assertRegex(response.json()["error"]["message"], r"Model 'parakeet(-cpu)?' returns it\.")
         self.assertEqual(seen, [])
 
+    def test_a_translation_refusal_names_only_an_engine_that_translates(self) -> None:
+        self.cfg["backends"][PARAKEET]["capabilities"].append("translations")
+        _declare(self, PARAKEET, response_formats=["json", "text"])
+        _declare(self, "stt", response_formats=["json", "verbose_json"])
+        capabilities = [cap for cap in self.cfg["backends"]["stt"]["capabilities"] if "translation" not in cap]
+        for translates in (False, True):
+            with self.subTest(translates=translates):
+                self.cfg["backends"]["stt"]["capabilities"] = capabilities + ["translations"] * translates
+                response, body = _file_first_past_peek(
+                    self, [("model", "parakeet-gpu"), ("response_format", "verbose_json")], operation="translations")
+                self.assertEqual(response.status_code, 400, body)
+                self.assertEqual("returns it" in str(body), translates, body)
+
     def test_the_refusal_names_no_engine_outside_the_plan(self) -> None:
         _declare(self, PARAKEET, response_formats=["json", "text"])
         _declare(self, "stt", response_formats=["json", "verbose_json"])

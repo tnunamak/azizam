@@ -5853,6 +5853,8 @@ def _stt_engine_returning(auth_context: AuthContext, operation: str, wanted: str
             continue
         if alias is None or not _stt_lists_format(record, wanted):
             continue
+        if operation == "translations" and not _declares_translation(record):
+            continue
         policy = {**route_policy, "backend": alias.service, "model": alias.engine, "requested_model": name}
         if discovery_allows(auth_context.identity, make_policy_request(**policy)):
             return name
