@@ -81,6 +81,8 @@ model_aliases:
 - `max_plan_use_percent` passes over a connected plan once more than that share of any of its limits is used. It
   reads the last known use: a brake, not a hard cap.
 - `reasoning_effort` is the effort for that model; the app's own effort is used where it is absent.
+- `cache_life_seconds` is how long a conversation stays with that model after its last request. After that it starts at
+  the first model again. It is an hour where it is absent; 0 goes back at the next request.
 - The reply's `model` and the header `x-azizam-model` say who answered; `x-azizam-fallback` says why the others did not.
   When nobody answers, the caller gets the first model's error with the shortest `Retry-After`.
 - An app that asks for one of the models by its own name never moves to another.

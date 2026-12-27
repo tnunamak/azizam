@@ -23297,6 +23297,7 @@ async def _handle_rerank(request: Request, path: str) -> Response:
             body,
             max_documents=int(spec.get("max_documents") or rerank_api.DEFAULT_MAX_DOCUMENTS),
             max_document_chars=int(spec.get("max_document_chars") or rerank_api.DEFAULT_MAX_DOCUMENT_CHARS),
+            document_options=spec.get("document_options") or (),
         )
     except rerank_api.RerankInputError as exc:
         return _rerank_error(400, str(exc), code=exc.code, param=exc.param, tei=tei)

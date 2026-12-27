@@ -377,12 +377,12 @@ class Places:
 
     A plan reads text it has in its prompt cache for about a tenth of its share of the plan, so moving a long
     conversation to another model, and back, reads all of it at the full share each time. A conversation therefore stays
-    with the step that answered it while the cache can be warm. It starts at the first step again after ``STAY_SECONDS``
-    without a request, or when the app has shortened it (its cache is gone then too). A step that costs nothing, a local
+    with the step that answered it while the cache can be warm. It starts at the first step again after the step's
+    ``cache_life_seconds`` (``STAY_SECONDS`` where it has none) without a request, or when the app has shortened it (its cache is gone then too). A step that costs nothing, a local
     model, gets the conversation back sooner: at the person's next message, once nobody has seen it fail for
     ``REST_SECONDS``, so an engine that comes and goes does not pull conversations back and forth."""
 
-    STAY_SECONDS = 3600.0  # the longest cache life of a connected plan: Claude's hour
+    STAY_SECONDS = 3600.0  # default when the step has no declared cache life
     REST_SECONDS = 600.0
     _LIMIT = 4096
 
@@ -410,8 +410,12 @@ class Places:
         usual = list(range(1, len(steps) + 1))
         place = self._places.get(key) if key is not None else None
         items, now = _conversation(body), self._clock()
-        if (place is None or place.step not in steps[place.number - 1:place.number] or now - place.at > self.STAY_SECONDS
+        if (place is None or place.step not in steps[place.number - 1:place.number]
                 or len(items) * 2 < place.length):
+            return usual, False
+        life = place.step.cache_life_seconds
+        if ((life is None and now - place.at > self.STAY_SECONDS)
+                or (life is not None and now - place.at >= life)):
             return usual, False
         new_message = _is_new_message(items)
         start = place.number

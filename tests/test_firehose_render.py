@@ -374,3 +374,25 @@ def test_device_display_config_rejects_invalid_rows(tmp_path, defect):
     path.write_text(yaml.safe_dump(config), encoding="utf-8")
     with pytest.raises(ValueError, match="observation_"):
         observation.display_config(path)
+
+
+def test_card_total_is_not_labelled_as_model_memory():
+    html = firehose_render._render_models(
+        {"tensor_split_info": {"raw": "2,1", "weights": [2, 1]}},
+        [{"index": 0, "memory_used_mb": 8192}, {"index": 1, "memory_used_mb": None}],
+    )
+    assert "Card memory used (all processes)" in html
+    assert "GPU0 8.0 GiB" in html
+    assert "GPU1 0.0 GiB" not in html
+
+
+def test_gpu_card_shows_unknown_memory_without_zero_or_green_bar():
+    html = firehose_render._render_gpus([{"index": 0, "memory_used_mb": None, "memory_total_mb": 24576}])
+    assert "Memory reading unavailable" in html
+    assert "0 / 24,576 MiB" not in html
+    assert 'class="bar ok"' not in html
+
+
+def test_video_audio_column_distinguishes_declared_support_from_live_health():
+    html = firehose_render._render_video_caps([{"alias": "fixture-video", "supports_audio": True}])
+    assert "<th>Audio (declared)</th>" in html

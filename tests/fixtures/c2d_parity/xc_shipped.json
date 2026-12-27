@@ -1259,7 +1259,7 @@
         },
         "identity": {
           "id": "video.generate.minimax-h3-i2v",
-          "manifest_hash": "eee23c50f8b6581bf9095f133bb3c6e30b8580f9169e7a21ab29afb7555bfc17",
+          "manifest_hash": "e55dfadcbdc7dfd8367dcb15d5730a8cc4d3e66fc0c3560e36eb1040cdf92f51",
           "source": null,
           "trusted": false,
           "version": "0.1.0"
@@ -1349,7 +1349,7 @@
         },
         "identity": {
           "id": "video.generate.minimax-h3-keyframes-mid",
-          "manifest_hash": "1b333d5431ee60d94bb852828ec9badf8186c38f4d5db0d02adde49a7dabb388",
+          "manifest_hash": "c2e168095bffbd3294e07e794d117bdc47c04b761c6863f520b54e0ea856d341",
           "source": null,
           "trusted": false,
           "version": "0.1.0"
@@ -1456,7 +1456,7 @@
         },
         "identity": {
           "id": "video.generate.minimax-h3-keyframes-sound",
-          "manifest_hash": "f8044ab8ce9e6326df79a12b151188b023bf5447a6b6b869e4f416bbe6e53867",
+          "manifest_hash": "a1079b49672ac1b3acbd48a1df722e5eac3260be8168036f862faaa28e50bea4",
           "source": null,
           "trusted": false,
           "version": "0.1.0"
@@ -1556,7 +1556,7 @@
         },
         "identity": {
           "id": "video.generate.minimax-h3-keyframes",
-          "manifest_hash": "c53bc8aca5e7014059fecfc2a72cb8b3b3e027a7629688f78bf436b50ede84c2",
+          "manifest_hash": "28fef9d9401ccc3bf3728c7cfeb1a191b8997c00bccaf9dbb58c4e1027e2a494",
           "source": null,
           "trusted": false,
           "version": "0.1.0"
@@ -1647,7 +1647,7 @@
         },
         "identity": {
           "id": "video.generate.minimax-h3-long",
-          "manifest_hash": "fe6bd3e9feda756cd3e6ff46f471b7fbecb194bf96cc4c49ea36804861fa6c85",
+          "manifest_hash": "b4616d9dffb9e23c7578fc0b92cc5d4b6816d194ef178846abb55cc69814032b",
           "source": null,
           "trusted": false,
           "version": "0.1.0"
@@ -1701,7 +1701,7 @@
         },
         "identity": {
           "id": "video.generate.minimax-h3-t2v",
-          "manifest_hash": "37bd8c99a4d79639fd5760f44abc66cd13de12cbe945b7c681bfe394619a2150",
+          "manifest_hash": "980d05e4ff0e14e896fd6464b1fac925a51b71e5c1873378b53daf50e881286b",
           "source": null,
           "trusted": false,
           "version": "0.1.0"

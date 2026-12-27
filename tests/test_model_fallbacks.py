@@ -512,3 +512,40 @@ def test_the_listed_name_is_as_usable_as_its_best_model_and_as_roomy_as_its_smal
         {"id": "a", "context_window": 500, "azizam_availability": {"state": "unavailable", "reason": "stopped"}},
         {"id": "b", "context_window": 200, "azizam_availability": {"state": "available"}}, {"id": "c"}])
     assert row["context_window"] == 200 and row["azizam_availability"] == {"state": "available"}
+
+
+def test_declared_short_cache_life_returns_to_primary_at_expiry(places):
+    steps = (ModelStep("primary"), ModelStep("backup", cache_life_seconds=300))
+    away = {"primary": refused(429), "backup": ok()}
+    both = {"primary": ok(), "backup": ok()}
+    assert asked(away, ASK, steps=steps)[0] == ["primary", "backup"]
+    places.clock += 299
+    assert asked(both, NEXT, steps=steps)[0] == ["backup"]
+    places.clock += 300
+    assert asked(both, NEXT, steps=steps)[0] == ["primary"]
+
+
+def test_cache_life_defaults_to_previous_hour(places):
+    steps = (ModelStep("primary"), ModelStep("backup"))
+    assert asked({"primary": refused(429), "backup": ok()}, ASK, steps=steps)[0] == ["primary", "backup"]
+    places.clock += 3599
+    both = {"primary": ok(), "backup": ok()}
+    assert asked(both, NEXT, steps=steps)[0] == ["backup"]
+    places.clock += 3601
+    assert asked(both, NEXT, steps=steps)[0] == ["primary"]
+
+
+@pytest.mark.parametrize("bad", [-1, True, "300", float("inf"), float("nan")])
+def test_bad_cache_life_has_clear_validation_message(bad):
+    cfg = {"chat": {"stable": {"fixture": ["first", {"model": "second", "cache_life_seconds": bad}]}}}
+    assert any("cache_life_seconds" in problem for problem in stable_aliases.validate_aliases(cfg))
+
+
+def test_cache_life_survives_settings_serialization(tmp_path):
+    cfg = {"chat": {"stable": {"fixture": ["first", {"model": "second", "cache_life_seconds": 300}]}}}
+    assert stable_aliases.validate_aliases(cfg) == []
+    path = tmp_path / "model-aliases.json"
+    path.write_text(json.dumps(cfg))
+    steps = stable_aliases.model_steps(json.loads(path.read_text()), "fixture")
+    assert steps[0].cache_life_seconds is None
+    assert steps[1].cache_life_seconds == 300

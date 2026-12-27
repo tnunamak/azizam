@@ -159,6 +159,18 @@ describe("BackupModels", () => {
     })));
   });
 
+  it("writes back a saved field it has no control for", async () => {
+    const steps = ["local-a", { model: "gone", cache_life_seconds: 0 }, { model: "plan-b", reasoning_effort: "high", cache_life_seconds: 300 }];
+    request.mockResolvedValue({ ...saved, effective: { chat: { stable: { existing: steps } } } });
+    mount();
+    await menu("Edit");
+    fireEvent.click(button("Move plan-b up"));
+    fireEvent.click(save());
+    await waitFor(() => expect(request).toHaveBeenCalledWith("/admin/api/config/changes", expect.objectContaining({
+      body: expect.objectContaining({ items: [expect.objectContaining({ value: [steps[0], steps[2], steps[1]] })] }),
+    })));
+  });
+
   it("shows what someone else saved, with its options, when only an option changed", async () => {
     const other = { ...saved, revision: "rev-2", effective: { chat: { stable: { existing: ["local-a", { model: "gone", max_plan_use_percent: 82.5 }] } } } };
     request.mockResolvedValueOnce(saved)
