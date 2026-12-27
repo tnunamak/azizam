@@ -476,6 +476,8 @@ for _scenario in ("stt_json", "stt_verbose_json", "stt_chunked", "stt_stream_nat
                   "stt_upstream_4xx", "stt_upstream_5xx", "stt_timeout", "stt_connection_lost", "stt_unreachable",
                   "stt_translations", "tts_custom_voice_clone"):
     RERECORDED[_scenario] = _STT_CAUSE + ("; the clip's transcription is the receipt's stt record" if _scenario.startswith("tts_") else "")
+    if _scenario.startswith("stt_"):
+        RERECORDED[_scenario] += "; the receipt names the model that was asked for and the engine's model that was used"
 
 # A shared app can say who made something (docs/design/SIGNED_NAMES.md): the stored video job gains the named person, empty here.
 for _scenario in ("video_job_succeeds", "video_extend"):
