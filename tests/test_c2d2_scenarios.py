@@ -2,7 +2,7 @@
 
 S1 (a library asset bound to a named engine file input of a public job) passes; the refusals are in test_declared_job_files.py.
 S2's multi-result fetch grammar exists; its ordered pair scenario is covered here.
-S4/S5 require the owner alias write route and target/fallback schema.
+S4 and S5 go through speech: ordered engine lists exist for speech, transcriptions, rerank and decisions.
 The other half of S7 requires the audio job request shape; the smell JSON
 fixture alone does not establish that contract. Do not replace these gaps
 with unconditional xfails or product-function monkeypatches.
@@ -322,10 +322,65 @@ def test_s7_unknown_capability_is_rejected_before_storage(owner):
     assert '"smell-box"' not in json.dumps(state.json())
 
 
-# Conservative partial S4/S5 evidence: pure boundaries only, not owner/API or
-# post-acceptance retry qualification. No invented capability-gap xfail.
-def test_s4_partial_declared_alias_resolves_one_service_without_mutating_policy():
-    """Owner API admission for operation aliases still needs an end-to-end oracle."""
+def _two_voices(gateway, fake_upstreams, monkeypatch, tmp_path):
+    """Two speech servers added as records, and one public name that lists them in order, all through the owner's API."""
+    from tests.support.fake_upstream import load_scenario
+    from tests.test_added_speech_engine_serves_speech import _rig, _wav
+    owner, key, first = _rig(gateway, fake_upstreams, monkeypatch, tmp_path)
+    second = fake_upstreams.loopback(load_scenario("openai-compatible/speech-buffered", wav_hex=_wav().hex()))
+    added = owner.post("/admin/api/operator/services", headers=_write_headers(owner), json={
+        "name": "attic-voice", "base_url": second.base_url, "protocol": "inline-tts",
+        "capabilities": ["audio", "speech"], "models": [{"public": "attic-model", "upstream": "fake-speech-2"}]})
+    assert added.status_code == 201, added.text
+    revision = owner.get("/admin/api/config/sections/model_aliases").json()["revision"]
+    items = [{"section": "model_aliases", "pointer": f"/speech/engines/{name}", "op": "set",
+              "value": {"service": name, "model": model}}
+             for name, model in (("garage-voice", "fake-speech-1"), ("attic-voice", "fake-speech-2"))]
+    items.append({"section": "model_aliases", "pointer": "/speech/stable/house-voice", "op": "set",
+                  "value": ["garage-voice", "attic-voice"]})
+    written = owner.patch("/admin/api/config/changes", headers=_write_headers(owner),
+                          json={"items": items, "if_match": {"model_aliases": revision}})
+    assert written.status_code == 200, written.text
+    return owner, key, first, second
+
+
+def test_s4_a_public_name_the_owner_gives_reaches_its_engine_without_a_restart(gateway, fake_upstreams, monkeypatch, tmp_path):
+    from tests.test_added_speech_engine_serves_speech import _speak
+    owner, key, first, second = _two_voices(gateway, fake_upstreams, monkeypatch, tmp_path)
+    spoken = _speak(owner, key, "house-voice")
+    assert spoken.status_code == 200, spoken.text
+    assert [call.json["model"] for call in first.calls("speech")] == ["fake-speech-1"]
+    assert not second.calls("speech")
+    assert _speak(owner, key, "attic-voice").status_code == 200
+    assert [call.json["model"] for call in second.calls("speech")] == ["fake-speech-2"]
+    # A name that points at nothing is refused on write, and nothing is stored.
+    section = owner.get("/admin/api/config/sections/model_aliases").json()
+    refused = owner.patch("/admin/api/config/changes", headers=_write_headers(owner), json={
+        "items": [{"section": "model_aliases", "pointer": "/rerank/stable/house-rank", "op": "set", "value": ["nobody"]}],
+        "if_match": {"model_aliases": section["revision"]}})
+    assert refused.status_code == 422, refused.text
+    assert owner.get("/admin/api/config/sections/model_aliases").json()["revision"] == section["revision"]
+
+
+def test_s5_the_next_engine_of_the_list_serves_and_a_named_engine_never_hands_over(gateway, fake_upstreams, monkeypatch, tmp_path):
+    """Speech and similar calls have ordered lists. A job has one engine and no list; that a job whose submit was lost
+    is not sent again is proven in test_smell_infer_offering.py."""
+    from tests.test_added_speech_engine_serves_speech import _speak
+    owner, key, first, second = _two_voices(gateway, fake_upstreams, monkeypatch, tmp_path)
+    assert _speak(owner, key, "house-voice").status_code == 200
+    assert len(first.calls("speech")) == 1 and not second.calls("speech")
+    off = owner.patch("/admin/api/operator/services/garage-voice", headers=_write_headers(owner), json={"enabled": False})
+    assert off.status_code == 200, off.text
+    spoken = _speak(owner, key, "house-voice")
+    assert spoken.status_code == 200, spoken.text
+    assert [call.json["model"] for call in second.calls("speech")] == ["fake-speech-2"]
+    named = _speak(owner, key, "garage-voice")
+    assert named.status_code >= 400, named.text
+    assert len(second.calls("speech")) == 1 and len(first.calls("speech")) == 1
+
+
+# The resolver alone, without the app: the order it gives and what it leaves out.
+def test_a_declared_alias_resolves_one_service_without_mutating_policy():
     import copy
     from gateway.alias_policy import AliasPolicyResolutionError, resolve_request_target
 
@@ -349,12 +404,10 @@ def test_s4_partial_declared_alias_resolves_one_service_without_mutating_policy(
     assert config == before
 
 
-def test_s5_partial_pre_execution_availability_preserves_order_and_remaining_candidates():
-    """Post-acceptance timeout retry safety still needs an execution-outcome oracle."""
+def test_an_engine_that_is_not_available_is_skipped_and_the_order_stays():
     import copy
     from gateway.stable_aliases import resolve_alias
 
-    # This is resolver input, not a claim that an owner API accepts this section.
     config = {"smell.infer": {
         "stable": {"public-alias": ["first", "second", "third"]},
         "engines": {
@@ -385,8 +438,7 @@ def test_s5_partial_pre_execution_availability_preserves_order_and_remaining_can
     assert config == before
 
 
-def test_s5_partial_direct_engine_name_does_not_inherit_alias_fallbacks():
-    """Execution refusal versus uncertain acceptance still needs a dispatch oracle."""
+def test_a_direct_engine_name_does_not_inherit_the_fallbacks_of_an_alias():
     from gateway.stable_aliases import AliasUnavailableError, resolve_alias
 
     config = {"smell.infer": {
