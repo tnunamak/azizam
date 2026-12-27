@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 import proxy  # noqa: E402
-from gateway import accounts, admin_store, me_make, me_media, media_delivery, media_jobs, prompt_memory, receipt_store  # noqa: E402
+from gateway import accounts, admin_store, me_make, me_media, media_delivery, media_jobs, prompt_memory, receipt_context, receipt_store  # noqa: E402
 from gateway import request_source
 from gateway.receipts import RouteReceipt  # noqa: E402
 from tests.support.access import store_plan  # noqa: E402
@@ -629,8 +629,8 @@ class SessionMakeRuntimeTests(unittest.TestCase):
         self.assertIsNotNone(picture.started_at_ms)
         self.assertEqual((make["backend"], make["started_at_ms"]), (picture.backend, picture.started_at_ms))
         self.assertFalse(make["remote"])
-        self.assertTrue(me_media._receipt_served_locally(make))
-        self.assertTrue(me_media._receipt_served_locally(picture.to_dict()))
+        self.assertTrue(receipt_context.served_locally(make))
+        self.assertTrue(receipt_context.served_locally(picture.to_dict()))
 
     def test_a_make_job_refused_before_its_backend_runs_records_no_dispatch(self) -> None:
         self._make_job()
@@ -652,7 +652,7 @@ class SessionMakeRuntimeTests(unittest.TestCase):
         make = self._stored("req_make_runtime")
         self.assertIsNone(make["backend"])
         self.assertIsNone(make["started_at_ms"])
-        self.assertFalse(me_media._receipt_served_locally(make))
+        self.assertFalse(receipt_context.served_locally(make))
 
     def test_a_remote_dispatch_keeps_the_make_receipt_remote(self) -> None:
         self._make_job()
@@ -667,7 +667,7 @@ class SessionMakeRuntimeTests(unittest.TestCase):
         make = self._stored("req_make_runtime")
         self.assertIsNotNone(make["started_at_ms"])
         self.assertTrue(make["remote"])
-        self.assertFalse(me_media._receipt_served_locally(make))
+        self.assertFalse(receipt_context.served_locally(make))
 
     def test_the_first_recorded_dispatch_is_kept(self) -> None:
         self._make_job()
