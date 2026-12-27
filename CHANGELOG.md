@@ -36,6 +36,9 @@ tagged release yet.
 
 ### Fixed
 
+- The raw status page no longer shows a graphics card with an unknown memory reading as empty and green; it says that
+  the reading is unavailable. The memory of the whole card is no longer called the memory of the model, and a list of
+  engines that could not be read in full says so. "Audio" for a video workflow is marked as declared, not as measured.
 - In a Docker Compose install, Status no longer reports "LiteLLM is not accepting
   connections" while chat works. The Status page and the model catalog probed the
   record's loopback default address instead of the address `AZIZAM_LITELLM_BASE_URL`

@@ -1076,6 +1076,7 @@
      "krea2_turbo_int8_convrot.safetensors",
      "ltx-2.5-22b-distilled-transformer-comfy-int8-convrot.safetensors",
      "minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+     "minimax_h3_fl2va_pruned_w6a8.safetensors",
      "qwen_image_2.1_int8_convrot.safetensors",
      "seedvr2_7b_sharp_int8_convrot.safetensors"
     ],

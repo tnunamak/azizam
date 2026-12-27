@@ -62,6 +62,14 @@ class ParseRequestTests(unittest.TestCase):
             with self.subTest(body=body), self.assertRaises(rerank_api.RerankInputError):
                 rerank_api.parse_request(body)
 
+    def test_an_engine_gets_the_document_options_its_entry_names(self) -> None:
+        body = {"query": "q", "documents": ["a"], "max_tokens_per_doc": 512}
+        req = rerank_api.parse_request(body, document_options=["max_tokens_per_doc"])
+        self.assertEqual(rerank_api.upstream_body(req), {"query": "q", "documents": ["a"], "max_tokens_per_doc": 512})
+        for refused in ({**body, "max_chunks_per_doc": 2}, {**body, "max_tokens_per_doc": 0}, {**body, "rank_fields": ["t"]}):
+            with self.assertRaises(rerank_api.RerankInputError):
+                rerank_api.parse_request(refused, document_options=["max_tokens_per_doc", "rank_fields"])
+
     def test_limits_and_unsupported_options(self) -> None:
         with self.assertRaises(rerank_api.RerankInputError):
             rerank_api.parse_request({"query": "q", "documents": ["a", "b"]}, max_documents=1)

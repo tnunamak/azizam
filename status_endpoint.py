@@ -931,8 +931,10 @@ async def _gpu_workloads(
                     "total_slots": total,
                 }
             else:
-                used_mb = int(g.get("memory_used_mb") or 0)
-                if used_mb > 5 * 1024:
+                used_mb = g.get("memory_used_mb")
+                if used_mb is None:
+                    workload = {"label": "unknown", "detail": f"{workload_label}: memory reading and slots endpoint unavailable"}
+                elif int(used_mb) > 5 * 1024:
                     workload = {"label": "loaded", "detail": f"{workload_label}: model resident (slots endpoint unavailable)"}
                 else:
                     workload = {"label": "idle", "detail": f"{workload_label}: no model resident"}
@@ -1350,8 +1352,8 @@ def _vram_attribution(gpus: Optional[list[dict]], config: Optional[Mapping[str, 
     out_gpus: list[dict] = []
     for g in gpus:
         idx = g.get("index")
-        total_used_mb = int(g.get("memory_used_mb") or 0)
-        total_mb = int(g.get("memory_total_mb") or 0)
+        reading, total = g.get("memory_used_mb"), g.get("memory_total_mb")
+        total_mb = None if total is None else int(total)
         svc_map = per_gpu_svc.get(idx, {})
         services: list[dict] = []
 
@@ -1387,6 +1389,20 @@ def _vram_attribution(gpus: Optional[list[dict]], config: Optional[Mapping[str, 
             services.append(row)
             accounted_mb += mb
 
+        card = {
+            "index": idx,
+            **({"role": "unknown"} if idx not in devices else {}),
+            "uuid": g.get("uuid"),
+            "memory_used_mb": None if reading is None else int(reading),
+            "memory_total_mb": total_mb,
+            "services": services,
+        }
+        out_gpus.append(card)
+        # Without the card's own readings, its free and unattributed memory are unknown, not zero.
+        if reading is None or total_mb is None:
+            continue
+        total_used_mb = card["memory_used_mb"]
+
         # Synthesized rows.
         unattributed_mb = max(0, total_used_mb - accounted_mb)
         services.append({
@@ -1397,7 +1413,10 @@ def _vram_attribution(gpus: Optional[list[dict]], config: Optional[Mapping[str, 
             "pct_of_budget": None,
             "over_budget": False,
             "spillover": False,
-            "note": "kernel/driver/display surfaces (not in compute-apps)",
+            "note": ("compute process readings incomplete; residual includes unmeasured processes"
+                     if compute_diagnostics.get("complete") is False else
+                     "kernel/driver/display surfaces (not in compute-apps)"),
+            **({"attribution_complete": False} if compute_diagnostics.get("complete") is False else {}),
         })
 
         headroom_mb = max(0, total_mb - total_used_mb)
@@ -1438,14 +1457,6 @@ def _vram_attribution(gpus: Optional[list[dict]], config: Optional[Mapping[str, 
             "note": "GPU memory.used (authoritative)",
         })
 
-        out_gpus.append({
-            "index": idx,
-            **({"role": "unknown"} if idx not in devices else {}),
-            "uuid": g.get("uuid"),
-            "memory_used_mb": total_used_mb,
-            "memory_total_mb": total_mb,
-            "services": services,
-        })
     return {
         "per_gpu": out_gpus,
         "raw_compute_apps": apps,
@@ -1750,7 +1761,9 @@ def _capabilities(config: dict) -> list[dict]:
             "max_size": wf_spec.get("max_size", "—"),
             "frame_rate": wf_spec.get("frame_rate", 0),
             "supports_i2v": bool(caps.get("supports_i2v")),
+            # Workflow declaration, not a live reading of audio component health.
             "supports_audio": bool(caps.get("supports_audio")),
+            "audio_support_basis": "workflow_declaration",
             "two_stage": bool(caps.get("two_stage")),
             "stages": caps.get("stages") or [],
             "stage_count": len(caps["stages"]) if caps.get("stages") else None,

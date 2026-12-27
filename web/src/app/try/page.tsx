@@ -2108,7 +2108,6 @@ export default function TryPage() {
         body: {
           model: selectedModel.image,
           prompt: prompt.image,
-          size: "1024x1024",
         },
       };
     }
