@@ -622,7 +622,7 @@ def _models_config(definition: Mapping[str, Any], values: Mapping[str, Any], mod
         else:
             item.pop("context_window", None)
         if "reasoning_efforts" in row:
-            levels = row["reasoning_efforts"] or None
+            levels = None if row["reasoning_efforts"] == [] else row["reasoning_efforts"]
             attached = [spec for spec in (*(values.get("transforms") or ()), *(item.get("transforms") or ())) if isinstance(spec, str)]
             if levels == ["none"]:
                 raise DraftError(f"“{public}” needs at least one thinking level besides Off.", field="models")

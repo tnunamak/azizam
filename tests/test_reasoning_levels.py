@@ -130,6 +130,7 @@ def test_the_engine_page_saves_shows_and_removes_the_levels():
     assert save({"reasoning_efforts": ["high", "none"]}) == ["none", "high"]
     assert save({"reasoning_efforts": []}) is None
     for bad, transforms, words in ((["none"], [], "besides Off"), (["banana"], [], "thinking levels"),
+                                   (False, [], "thinking levels"), ("", [], "thinking levels"), ({}, [], "thinking levels"),
                                    (FOUR, ["reasoning-effort-final-chat"], "reasoning-effort-final-chat")):
         with pytest.raises(engine_check.DraftError, match=words):
             save({"reasoning_efforts": bad}, transforms)
