@@ -1862,7 +1862,7 @@ def _request_fields_clashes(services: Mapping[str, Any]) -> dict[str, str]:
     same: dict[str, list[str]] = {}
     for service_id, service in services.items():
         config = service["config"]
-        if service.get("kind") == "provider" and is_remote_provider_config(config):
+        if is_remote_provider_config(config):
             source = config.get("credential_source") or {"kind": "static-key"}
             name = config.get("provider_id") if source.get("kind") == "static-key" else None
             same.setdefault(canonical_provider_id(name or service_id), []).append(service_id)
@@ -1875,16 +1875,21 @@ def _request_fields_clashes(services: Mapping[str, Any]) -> dict[str, str]:
     return errors
 
 
-def services_naming_secret(registry: Mapping[str, Any], secret_id: str, *, besides: str | None = None) -> list[str]:
-    """The ids of the services whose record names a stored secret. Two services may share one key."""
+def services_naming_secret(store: Any, secret_id: str, *, besides: str | None = None) -> list[str]:
+    """The ids of the services whose stored record names a secret. Two services may share one key.
+
+    A record that is left out because it does not validate counts too: it needs its key once the owner repairs it.
+    """
     def names(value: Any) -> bool:
         if isinstance(value, Mapping):
             return any(names(item) for item in value.values())
         if isinstance(value, (list, tuple)):
             return any(names(item) for item in value)
         return value == secret_id
-    services = registry.get("services") if isinstance(registry, Mapping) else None
-    return sorted(key for key, record in (services or {}).items() if key != besides and names(record))
+    left_out = getattr(store, "get_service_registry_exclusions", list)()
+    services = {**{item.id: item.record for item in left_out if item.section == "services"},
+                **(store.get_service_registry().get("services") or {})}
+    return sorted(key for key, record in services.items() if key != besides and names(record))
 
 
 def native_host_url(config: Mapping[str, Any]) -> str:

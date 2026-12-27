@@ -243,6 +243,22 @@ def test_a_decision_engine_that_names_the_provider_is_refused_with_the_real_righ
     assert gateway.sent == []
 
 
+@pytest.mark.parametrize("operation", ["speech", "transcriptions", "rerank"])
+def test_no_other_kind_of_engine_may_be_the_provider(monkeypatch, tmp_path, operation):
+    def alias(config):
+        backend = service_registry.normalize_service_registry({"services": {"hosted": config}})["services"]["hosted"]["config"]
+        publish_config(monkeypatch, {"backends": {"hosted": backend}, "model_aliases": {
+            operation: {"engines": {"other": {"service": "hosted", "model": "m"}}, "stable": {"mine": ["other"]}}}})
+        monkeypatch.setattr(proxy.ADMIN_STORE, "get_service_registry", lambda: {"services": {"hosted": config}})
+        return lambda name: proxy.resolve_stable_alias(operation, name)
+    plain = record()
+    plain["config"].pop("request_fields")
+    assert alias(plain)("mine").service == "hosted"
+    for name in ("mine", "other"):
+        with pytest.raises(proxy.stable_aliases.AliasUnavailableError):
+            alias(record())(name)
+
+
 def test_a_second_provider_with_the_same_id_is_refused(monkeypatch, tmp_path):
     second = {**record(), "id": "hosted-2"}
     second["config"].pop("request_fields")
@@ -251,6 +267,8 @@ def test_a_second_provider_with_the_same_id_is_refused(monkeypatch, tmp_path):
         service_registry.normalize_service_registry(both)
     kept, excluded = service_registry.read_registry(both)
     assert list(kept["services"]) == ["hosted"] and "hosted-2" in str(excluded)
+    with pytest.raises(ValueError, match="give it a provider_id of its own"):  # whatever kind the record says it is
+        service_registry.normalize_service_registry({"services": {"hosted": {**record(), "kind": "engine"}, "hosted-2": second}})
     second["config"]["provider_id"] = "hosted-2"
     assert len(service_registry.normalize_service_registry(both)["services"]) == 2
 

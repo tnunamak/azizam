@@ -3833,7 +3833,7 @@ def _alias_engine_available_for(operation: str) -> stable_aliases.EngineAvailabl
         if not bool_from_config(service.get("enabled"), True):
             return False
         if service_registry.is_remote_provider_config(service):
-            return True
+            return not service.get("request_fields")  # these engines' requests do not carry them
         if not service.get("host") or not service.get("port"):
             return False
         return True

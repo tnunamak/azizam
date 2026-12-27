@@ -2074,7 +2074,7 @@ class EngineService:
             raise
         for old in retired:
             try:
-                if service_registry.services_naming_secret(self.store.get_service_registry(), old):
+                if service_registry.services_naming_secret(self.store, old):
                     continue  # another service shares this key
                 secret_store.delete_provider_secret(old, db_path=self.db_path)
             except Exception:  # noqa: BLE001

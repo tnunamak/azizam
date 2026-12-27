@@ -1648,7 +1648,7 @@ class AdminSQLiteStore:
                 saved = None
                 pending = error
             for ref in outcome.retired:
-                if not service_registry.services_naming_secret(registry, ref):  # another service may use it too
+                if not service_registry.services_naming_secret(self, ref):  # another service may use it too
                     secret_refs.delete(ref, db_path=self.path)
             if outcome.confirm:
                 self._bind_confirmed(sid, outcome.confirm, outcome.confirmations, commands, actor, None)

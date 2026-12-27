@@ -222,7 +222,7 @@ def create_provider_admin_router(
                 create_caps = _normalize_caps(body.get("caps") if isinstance(body.get("caps"), Mapping) else body)
                 config = service.get("config") if isinstance(service.get("config"), Mapping) else {}
                 secret_id = str(config.get("api_key_secret_id") or "").strip()
-                while secret_id and service_registry.services_naming_secret(store.get_service_registry(), secret_id):
+                while secret_id and service_registry.services_naming_secret(store, secret_id):
                     secret_id += "-new"  # another service still uses the key of an earlier provider with this id
                     config["api_key_secret_id"] = service["secret_refs"]["api_key_secret_id"] = secret_id
                 wrote_secret = False
@@ -376,8 +376,8 @@ def create_provider_admin_router(
                 if not secret_id:
                     raise _RouteError(status.HTTP_409_CONFLICT, "env_key_provider", "This provider uses an environment-variable key. Switch it to gateway-stored keys before rotating in the UI.")
                 origin = _provider_credential_origin(config)
-                elsewhere = [other for other in service_registry.services_naming_secret(registry, secret_id, besides=service_id)
-                             if not _is_at_origin(registry["services"][other].get("config") or {}, origin)]
+                elsewhere = [other for other in service_registry.services_naming_secret(store, secret_id, besides=service_id)
+                             if not _is_at_origin((registry["services"].get(other) or {}).get("config") or {}, origin)]
                 if elsewhere:
                     raise _RouteError(status.HTTP_409_CONFLICT, "provider_key_shared",
                                       f"{', '.join(elsewhere)} uses this key too, at another address. Give one of them its own key first.")
@@ -406,7 +406,7 @@ def create_provider_admin_router(
                 secret_id = _current_provider_secret_id(store, provider_id)
                 if not secret_id:
                     raise _RouteError(status.HTTP_409_CONFLICT, "env_key_provider", "This provider uses an environment-variable key. Remove the environment reference from provider settings.")
-                sharing = service_registry.services_naming_secret(store.get_service_registry(), secret_id, besides=service_id)
+                sharing = service_registry.services_naming_secret(store, secret_id, besides=service_id)
                 if sharing:
                     raise _RouteError(status.HTTP_409_CONFLICT, "provider_key_shared",
                                       f"{', '.join(sharing)} uses this key too. Remove that service first, or replace the key for both.")
@@ -554,7 +554,7 @@ def create_provider_admin_router(
                 store.update_provider_admin_state(data=state, actor=ctx)
                 config = service.get("config") if isinstance(service.get("config"), Mapping) else {}
                 secret_id = str(config.get("api_key_secret_id") or "").strip()
-                if secret_id and not service_registry.services_naming_secret(store.get_service_registry(), secret_id):
+                if secret_id and not service_registry.services_naming_secret(store, secret_id):
                     secret_store.delete_provider_secret(secret_id, db_path=_admin_db_path(store))
         except _RouteError as exc:
             return exc.as_response()

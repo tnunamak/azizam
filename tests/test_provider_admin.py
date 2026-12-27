@@ -626,6 +626,18 @@ class ProviderAdminApiTests(unittest.TestCase):
         for name, key in ((secret, "sk-test-first"), (mine, "sk-test-second")):
             self.assertEqual(secret_store.get_provider_secret(name, db_path=store.path, expected_origin=origin), key)
 
+    def test_a_key_stays_for_a_service_that_is_left_out_until_it_is_repaired(self) -> None:
+        store, secret = FakeProviderAdminStore(), "provider:openrouter:api_key"
+        config = {"remote_provider": True, "base_url": "https://openrouter.ai/api/v1", "api_key_secret_id": secret}
+        store.registry["services"]["openrouter"] = {"id": "openrouter", "kind": "provider", "enabled": True, "capabilities": ["openai"], "config": config}
+        broken = service_registry.ExcludedRecord("services", "other", "other", "it does not validate", {"id": "other", "config": dict(config)})
+        store.get_service_registry_exclusions = lambda: [broken]
+        origin = secret_store.credential_origin_from_url("https://openrouter.ai/api/v1")
+        secret_store.put_provider_secret(secret, "sk-test-4f2a", db_path=store.path, approved_origin=origin)
+        removed = _client(store).request("DELETE", "/admin/api/providers/openrouter", headers={"authorization": "Bearer admin"}, json={})
+        self.assertEqual(removed.status_code, 200, removed.text)
+        self.assertEqual(secret_store.provider_secret_status(secret, db_path=store.path).to_dict()["state"], "set")
+
     def test_a_new_key_is_refused_while_a_provider_at_another_address_shares_it(self) -> None:
         store, secret = FakeProviderAdminStore(), "provider:openrouter:api_key"
         for name in ("openrouter", "openrouter-free"):
