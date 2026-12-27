@@ -1325,6 +1325,7 @@ def service_from_backend_config(
     validate_service_numbers(service_id, safe_config)
     validate_provider_secret_refs(service_id, safe_config, secret_refs)
     validate_provider_native_passthrough_disabled(service_id, safe_config)
+    validate_request_fields(service_id, safe_config, raw.get("capabilities"))
     if is_remote_provider_config(safe_config):
         safe_config["provider_id"] = canonical_provider_id(
             safe_config.get("provider_id") or service_id
@@ -1518,6 +1519,7 @@ def normalize_service_record(
     if check_secrets:
         validate_provider_secret_refs(service_id, config, secret_refs)
         validate_provider_native_passthrough_disabled(service_id, config)
+        validate_request_fields(service_id, config, capabilities)
     if is_remote_provider_config(config):
         config["provider_id"] = canonical_provider_id(
             config.get("provider_id") or service_id
@@ -1828,6 +1830,39 @@ def validate_provider_native_passthrough_disabled(
         reason = engine_check.static_blocked_reason(native_host_url(config))
         if reason:
             raise ValueError(f"service {service_id!r}: native pass-through cannot reach its host. {reason}")
+
+
+def validate_request_fields(service_id: str, config: Mapping[str, Any], capabilities: Any) -> None:
+    """``request_fields`` must reach the provider with every request, so only a provider that is called in one way may have them.
+
+    That way is the decision request (``typesafe-systemone``). Every other one is sent by code that does not add them.
+    """
+    fields = config.get("request_fields")
+    if fields is None:
+        return
+    if not isinstance(fields, Mapping) or not fields:
+        raise ValueError(f"service {service_id!r}: request_fields must be an object with at least one field")
+    taken = sorted({"model", "state", "questions"} & {str(key) for key in fields})
+    if taken:
+        raise ValueError(f"service {service_id!r}: request_fields cannot replace {', '.join(taken)}, which each request sets")
+    spoken = {*normalize_string_list(config.get("protocols")), *normalize_string_list(config.get("protocol")),
+              *normalize_string_list(config.get("capabilities")), *normalize_string_list(capabilities)}
+    source = config.get("credential_source") or {"kind": "static-key"}
+    if not is_remote_provider_config(config) or source.get("kind") != "static-key" or spoken != {"typesafe-systemone"}:
+        raise ValueError(f"service {service_id!r}: request_fields work only for a remote provider with its own key "
+                         "whose only protocol and capability is typesafe-systemone")
+
+
+def services_naming_secret(registry: Mapping[str, Any], secret_id: str, *, besides: str | None = None) -> list[str]:
+    """The ids of the services whose record names a stored secret. Two services may share one key."""
+    def names(value: Any) -> bool:
+        if isinstance(value, Mapping):
+            return any(names(item) for item in value.values())
+        if isinstance(value, (list, tuple)):
+            return any(names(item) for item in value)
+        return value == secret_id
+    services = registry.get("services") if isinstance(registry, Mapping) else None
+    return sorted(key for key, record in (services or {}).items() if key != besides and names(record))
 
 
 def native_host_url(config: Mapping[str, Any]) -> str:

@@ -1114,7 +1114,7 @@ class AdminSQLiteStore:
                         "timeout", "headers", "models", "transforms", "lifecycle", "managed", "role",
                         "gateway_lifecycle", "gateway_lifecycle_base_url", "probe_with_inference_connection",
                         "health_endpoint", "api_key", "api_key_env", "api_key_ref", "api_key_secret_id", "credential_origin",
-                        "litellm_provider", "provider_adapter",
+                        "litellm_provider", "provider_adapter", "request_fields",
                         "provider_type", "cost_class", "paid_remote", "remote_provider", "locality", "placement",
                     }
                     missing_timeout = object()

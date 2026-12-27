@@ -598,6 +598,21 @@ class ProviderAdminApiTests(unittest.TestCase):
         self.assertEqual(deleted.json()["key_status"]["state"], "missing")
         self.assertNotIn("sk-test", first.text + second.text + deleted.text)
 
+    def test_a_key_that_two_providers_share_goes_with_the_last_of_them(self) -> None:
+        store, secret = FakeProviderAdminStore(), "provider:openrouter:api_key"
+        for name in ("openrouter", "openrouter-free"):
+            store.registry["services"][name] = {"id": name, "kind": "provider", "enabled": True, "capabilities": ["openai"], "config": {
+                "remote_provider": True, "base_url": "https://openrouter.ai/api/v1", "api_key_secret_id": secret}}
+        client, headers = _client(store), {"authorization": "Bearer admin"}
+        client.put("/admin/api/providers/openrouter/key", headers=headers, json={"api_key": "sk-test-4f2a"})
+        state = lambda: secret_store.provider_secret_status(secret, db_path=store.path).to_dict()["state"]  # noqa: E731
+        refused = client.delete("/admin/api/providers/openrouter-free/key", headers=headers)
+        self.assertEqual((refused.status_code, state()), (409, "set"))
+        self.assertIn("openrouter uses this key too", refused.text)
+        for name, left in (("openrouter-free", "set"), ("openrouter", "missing")):
+            removed = client.request("DELETE", f"/admin/api/providers/{name}", headers=headers, json={})
+            self.assertEqual((removed.status_code, state()), (200, left), removed.text)
+
     def test_removing_a_provider_removes_it_from_every_plans_paid_providers(self) -> None:
         store = FakeProviderAdminStore()
         tmpdir = tempfile.TemporaryDirectory()

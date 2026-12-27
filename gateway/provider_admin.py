@@ -392,10 +392,14 @@ def create_provider_admin_router(
             return ctx
         try:
             with secret_store.provider_mutation_lock(_admin_db_path(store)):
-                _require_provider(store, provider_id)
+                service_id, _service = _service_for_provider(store.get_service_registry(), provider_id)
                 secret_id = _current_provider_secret_id(store, provider_id)
                 if not secret_id:
                     raise _RouteError(status.HTTP_409_CONFLICT, "env_key_provider", "This provider uses an environment-variable key. Remove the environment reference from provider settings.")
+                sharing = service_registry.services_naming_secret(store.get_service_registry(), secret_id, besides=service_id)
+                if sharing:
+                    raise _RouteError(status.HTTP_409_CONFLICT, "provider_key_shared",
+                                      f"{', '.join(sharing)} uses this key too. Remove that service first, or replace the key for both.")
                 status_row = secret_store.delete_provider_secret(
                     secret_id, db_path=_admin_db_path(store), session=ctx.browser_session).to_dict()
                 _clear_provider_connection_state(store, provider_id, actor=ctx)
@@ -540,7 +544,7 @@ def create_provider_admin_router(
                 store.update_provider_admin_state(data=state, actor=ctx)
                 config = service.get("config") if isinstance(service.get("config"), Mapping) else {}
                 secret_id = str(config.get("api_key_secret_id") or "").strip()
-                if secret_id:
+                if secret_id and not service_registry.services_naming_secret(store.get_service_registry(), secret_id):
                     secret_store.delete_provider_secret(secret_id, db_path=_admin_db_path(store))
         except _RouteError as exc:
             return exc.as_response()
