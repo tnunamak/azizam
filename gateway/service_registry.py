@@ -42,6 +42,7 @@ from gateway.capabilities import Capability, ResourceEstimate, summarize_capabil
 from gateway.capability_ids import MODEL_KIND_LABELS, capabilities_without_inner_endpoint, offered_model_kinds
 from gateway.discovery import WorkflowRecord, bundled_workflow_ids, bundled_workflow_manifests, summarize_workflow
 from gateway.manifests import Provenance, enforce_contract, manifest_identity
+from gateway.reasoning_efforts import level_problem
 from gateway.workflow_policy import FACT_NAMES, NEEDS_CONFIGURATION_CODE, release_facts, stored_facts
 from gateway.transition_gate import ServicePaths, domain_violations
 from gateway import frontend_profiles, transition_profiles
@@ -554,7 +555,7 @@ def _read_registry(value: Mapping[str, Any], *, strict: bool) -> tuple[dict[str,
     workflows = read("workflows", build_with_id(normalize_workflow_record))
     capabilities = read("capabilities", build_with_id(normalize_capability_record))
 
-    transition_errors = _transition_domain_errors(services)
+    transition_errors = {**_transition_domain_errors(services), **_request_fields_clashes(services)}
     if strict and transition_errors:
         raise ValueError(next(iter(transition_errors.values())))
     for service_id, why in transition_errors.items():
@@ -673,6 +674,21 @@ def _validate_model_policy_graphs(services: Mapping[str, Mapping[str, Any]]) -> 
 
         for model_id in records:
             visit(model_id)
+
+        from gateway.model_routes import is_local_service
+        if not is_local_service(config):
+            continue  # A provider or plan lists the levels its own API names; they are never settled here.
+        for model_id, record in records.items():
+            if record.get("reasoning_efforts") is None:
+                continue
+            if record.get("base_model_id") not in (None, ""):
+                raise ValueError(f"service {service_id!r} alias {model_id!r} uses its base model's reasoning_efforts, not its own")
+            names = [other.get("policy_overlay") for other in records.values() if other.get("base_model_id") == model_id]
+            attached = [spec for specs in (config.get("transforms"), record.get("transforms"), *names) for spec in specs or ()
+                        if isinstance(spec, str)]
+            problem = level_problem(record["reasoning_efforts"], attached)
+            if problem:
+                raise ValueError(f"service {service_id!r} model {model_id!r}: {problem}")
 
 
 def _public_aliases(service: Any) -> list[str]:
@@ -1325,6 +1341,7 @@ def service_from_backend_config(
     validate_service_numbers(service_id, safe_config)
     validate_provider_secret_refs(service_id, safe_config, secret_refs)
     validate_provider_native_passthrough_disabled(service_id, safe_config)
+    validate_request_fields(service_id, safe_config, raw.get("capabilities"))
     if is_remote_provider_config(safe_config):
         safe_config["provider_id"] = canonical_provider_id(
             safe_config.get("provider_id") or service_id
@@ -1518,6 +1535,7 @@ def normalize_service_record(
     if check_secrets:
         validate_provider_secret_refs(service_id, config, secret_refs)
         validate_provider_native_passthrough_disabled(service_id, config)
+        validate_request_fields(service_id, config, capabilities)
     if is_remote_provider_config(config):
         config["provider_id"] = canonical_provider_id(
             config.get("provider_id") or service_id
@@ -1828,6 +1846,66 @@ def validate_provider_native_passthrough_disabled(
         reason = engine_check.static_blocked_reason(native_host_url(config))
         if reason:
             raise ValueError(f"service {service_id!r}: native pass-through cannot reach its host. {reason}")
+
+
+def validate_request_fields(service_id: str, config: Mapping[str, Any], capabilities: Any) -> None:
+    """``request_fields`` must reach the provider with every request, so only a provider that is called in one way may have them.
+
+    That way is the decision request (``typesafe-systemone``). Every other one is sent by code that does not add them.
+    """
+    fields = config.get("request_fields")
+    if fields is None:
+        return
+    if not isinstance(fields, Mapping) or not fields:
+        raise ValueError(f"service {service_id!r}: request_fields must be an object with at least one field")
+    taken = sorted({"model", "state", "questions"} & {str(key) for key in fields})
+    if taken:
+        raise ValueError(f"service {service_id!r}: request_fields cannot replace {', '.join(taken)}, which each request sets")
+    spoken = {*normalize_string_list(config.get("protocols")), *normalize_string_list(config.get("protocol")),
+              *normalize_string_list(config.get("capabilities")), *normalize_string_list(capabilities)}
+    source = config.get("credential_source") or {"kind": "static-key"}
+    if not is_remote_provider_config(config) or source.get("kind") != "static-key" or spoken != {"typesafe-systemone"}:
+        raise ValueError(f"service {service_id!r}: request_fields work only for a remote provider with its own key "
+                         "whose only protocol and capability is typesafe-systemone")
+
+
+def _request_fields_clashes(services: Mapping[str, Any]) -> dict[str, str]:
+    """``{service_id: error}`` for each provider that would take the place of one with ``request_fields``.
+
+    Requests find a provider by its ``provider_id``, and one record answers for each. A second record with that id could
+    send them without the fields, and would share one spend ledger with the first.
+    """
+    same: dict[str, list[str]] = {}
+    for service_id, service in services.items():
+        config = service["config"]
+        if is_remote_provider_config(config):
+            source = config.get("credential_source") or {"kind": "static-key"}
+            name = config.get("provider_id") if source.get("kind") == "static-key" else None
+            same.setdefault(canonical_provider_id(name or service_id), []).append(service_id)
+    errors: dict[str, str] = {}
+    for provider_id, ids in same.items():
+        keeper = next((key for key in ids if services[key]["config"].get("request_fields")), None)
+        if keeper is not None:
+            errors.update({key: f"service {key!r} has the provider_id {provider_id!r} of {keeper!r}, which has request_fields; "
+                                "give it a provider_id of its own" for key in ids if key != keeper})
+    return errors
+
+
+def services_naming_secret(store: Any, secret_id: str, *, besides: str | None = None) -> list[str]:
+    """The ids of the services whose stored record names a secret. Two services may share one key.
+
+    A record that is left out because it does not validate counts too: it needs its key once the owner repairs it.
+    """
+    def names(value: Any) -> bool:
+        if isinstance(value, Mapping):
+            return any(names(item) for item in value.values())
+        if isinstance(value, (list, tuple)):
+            return any(names(item) for item in value)
+        return value == secret_id
+    left_out = getattr(store, "get_service_registry_exclusions", list)()
+    services = {**{item.id: item.record for item in left_out if item.section == "services"},
+                **(store.get_service_registry().get("services") or {})}
+    return sorted(key for key, record in services.items() if key != besides and names(record))
 
 
 def native_host_url(config: Mapping[str, Any]) -> str:

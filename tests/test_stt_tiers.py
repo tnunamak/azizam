@@ -323,6 +323,19 @@ class SttServiceSelectionTests(SttCase):
                 self.assertIn(b"\r\n\r\nparakeet-tdt-0.6b-v3\r\n", seen[0].content)
                 self.ensure.assert_any_await({8017: "stt-parakeet-gpu", 8012: "stt-nemotron"}[first_port], None)
 
+    def test_the_receipt_names_the_asked_model_and_the_engine_that_wrote_the_text(self) -> None:
+        self._json_upstream()
+        receipts, make = [], proxy._stt_receipt
+        with patch.object(proxy, "_stt_receipt", lambda **named: receipts.append(make(**named)) or receipts[-1]):
+            self.assertEqual(self._post([("model", "stt-fast")]).status_code, 200)
+            self.assertEqual(self._post_file_first_past_peek([("model", "stt-fast")])[0].status_code, 200)
+            self.assertEqual([(r.requested_model, r.resolved_model) for r in receipts], [("stt-fast", "nemotron-streaming")] * 2)
+            receipts.clear()
+            self.health.return_value = self.ensure.return_value = False
+            self.assertEqual(self._post([("model", "whisper-1")]).status_code, 200)
+        # The attempt that never reached its engine names the asked model too, and no engine.
+        self.assertEqual([(r.requested_model, r.resolved_model) for r in receipts], [("whisper-1", None), ("whisper-1", "parakeet")])
+
     def test_a_tier_with_no_working_engine_is_a_503(self) -> None:
         self.health.return_value = False
         self.ensure.return_value = False

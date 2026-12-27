@@ -8,6 +8,7 @@
 import { useId, useRef, useState } from "react";
 import { Search } from "lucide-react";
 import type { DetectedModel } from "@/lib/engines-api";
+import { levelLabel, reasoningLevels } from "@/lib/reasoning-levels";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -20,6 +21,8 @@ export interface ModelDraft {
   use: string;
   /** What the model is for, from the gateway's kinds. "" keeps every capability its engine offers. */
   kind: string;
+  /** The thinking levels an app may ask for. Absent for another name of a model, which uses that model's levels. */
+  levels?: string[];
   on: boolean;
   /** Still the server's suggestion: shows the Suggested tag. */
   suggestedName: boolean;
@@ -35,6 +38,7 @@ export function draftsFromCheck(models: DetectedModel[], on = true): ModelDraft[
     context_window: m.context_window == null ? "" : String(m.context_window),
     use: m.use,
     kind: m.kind ?? "",
+    levels: [],
     on,
     suggestedName: true,
     reportedWindow: m.context_window != null,
@@ -68,6 +72,7 @@ export function modelsBody(models: ModelDraft[]) {
     enabled: m.on,
     // Sent only when a kind is chosen: without one, every capability the engine offers still applies.
     ...(m.kind ? { kind: m.kind } : {}),
+    ...(m.levels ? { reasoning_efforts: m.levels } : {}),
   }));
 }
 
@@ -75,6 +80,35 @@ export function modelsBody(models: ModelDraft[]) {
 export function kindRefusal(field: string | null, message: string): { index: number; message: string } | null {
   const match = field?.match(/^models\.(\d+)\.kind$/);
   return match ? { index: Number(match[1]), message } : null;
+}
+
+/** One tick per level. Kept in the order of the words, so the same choice is always saved the same way. */
+function Levels({ model, chosen, readOnly, onChange }: {
+  model: ModelDraft; chosen: string[]; readOnly?: boolean; onChange: (levels: string[]) => void;
+}) {
+  const helpId = useId();
+  return (
+    <fieldset className="flex min-w-0 flex-col gap-1.5 pl-7" aria-describedby={helpId}>
+      <legend className="text-meta mb-1.5 font-medium">Thinking levels<span className="sr-only"> of {model.id}</span></legend>
+      <div className="flex flex-wrap gap-x-4 gap-y-1">
+        {reasoningLevels.map((level) => (
+          <label key={level} className="text-meta flex min-h-8 cursor-pointer items-center gap-2 max-sm:min-h-11">
+            <Checkbox
+              checked={chosen.includes(level)}
+              disabled={readOnly}
+              onCheckedChange={(on) =>
+                onChange(reasoningLevels.filter((word) => (word === level ? on === true : chosen.includes(word))))
+              }
+            />
+            {levelLabel(level)}
+          </label>
+        ))}
+      </div>
+      <p id={helpId} className="text-meta text-muted-foreground">
+        Tick the levels this model really tells apart. An app that asks for another one gets the nearest. Leave all empty to pass on what apps ask, unchanged.
+      </p>
+    </fieldset>
+  );
 }
 
 export function ModelsBlock({
@@ -132,7 +166,7 @@ export function ModelsBlock({
     setAddError(null);
     onChange([
       ...models,
-      { id: name, public_name: name, context_window: "", use: "Not known yet", kind: "", on: true, suggestedName: false, reportedWindow: false, byName: true },
+      { id: name, public_name: name, context_window: "", use: "Not known yet", kind: "", levels: [], on: true, suggestedName: false, reportedWindow: false, byName: true },
     ]);
     setByName("");
   }
@@ -261,6 +295,9 @@ export function ModelsBlock({
                   )}
                 </FormField>
               </div>
+              {model.levels && (model.kind || (offeredKinds.includes("chat") && "chat")) === "chat" && (
+                <Levels model={model} chosen={model.levels} readOnly={readOnly} onChange={(levels) => update(index, { levels })} />
+              )}
               {model.byName && !readOnly && (
                 <Button
                   type="button"

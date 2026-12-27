@@ -14,7 +14,7 @@ def test_decision_payload_data_and_model_transforms(monkeypatch):
             sent.append(json)
             return httpx.Response(200, json={'choices': [{'message': {'content': '{"remove_background":true}'}}]})
     target = proxy.CurrentLoadedLlmTarget(backend='test', host='http://engine.test', model='test')
-    resolved = SimpleNamespace(base_transform_specs=[{'kind': 'param-map', 'from': 'chat_template_kwargs', 'to': 'controls'}], alias_overlay_specs=[])
+    resolved = SimpleNamespace(base_transform_specs=[{'kind': 'param-map', 'from': 'chat_template_kwargs', 'to': 'controls'}], alias_overlay_specs=[], reasoning_efforts=())
     monkeypatch.setattr(proxy, '_first_servable_loaded_llm_target', AsyncMock(return_value=(target, None)))
     def resolve(model, *, service_id):
         assert model == 'test' and service_id == 'test'

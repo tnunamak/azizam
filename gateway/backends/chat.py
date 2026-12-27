@@ -13,6 +13,8 @@ from typing import Any, Mapping
 
 import httpx
 
+from gateway import run_tag
+
 
 @dataclass(frozen=True)
 class ChatLoopbackRequest:
@@ -53,6 +55,10 @@ def build_chat_loopback_request(
         headers["x-api-key"] = api_key_header
     if parent_request_id:
         headers["x-azizam-request-id"] = parent_request_id
+    elif tag := _get_header(source_headers, run_tag.TAG_HEADER):
+        # Without a parent this request makes the caller's own record, so it carries their label. A step below a
+        # parent record doesn't: a total by label would count the request twice.
+        headers[run_tag.TAG_HEADER] = tag
 
     return ChatLoopbackRequest(
         url=f"http://127.0.0.1:{proxy_port}/v1/chat/completions",

@@ -31,6 +31,7 @@ def test_chat_and_completions_share_language_metadata(capabilities):
         "output_modalities": ("text",),
         "max_tokens": None,
         "tags": (),
+        "reasoning_efforts": (),
     }
 
 
@@ -42,6 +43,7 @@ def test_chat_wins_over_embeddings_regardless_of_input_order(capabilities):
         "output_modalities": ("text",),
         "max_tokens": None,
         "tags": (),
+        "reasoning_efforts": (),
     }
 
 
@@ -53,6 +55,7 @@ def test_completions_win_over_embeddings_regardless_of_input_order(capabilities)
         "output_modalities": ("text",),
         "max_tokens": None,
         "tags": (),
+        "reasoning_efforts": (),
     }
 
 
@@ -64,6 +67,7 @@ def test_completions_win_over_rerank_regardless_of_input_order(capabilities):
         "output_modalities": ("text",),
         "max_tokens": None,
         "tags": (),
+        "reasoning_efforts": (),
     }
 
 
@@ -75,6 +79,7 @@ def test_completions_win_over_decisions_regardless_of_input_order(capabilities):
         "output_modalities": ("text",),
         "max_tokens": None,
         "tags": (),
+        "reasoning_efforts": (),
     }
 
 
@@ -86,6 +91,7 @@ def test_embeddings_win_over_rerank_regardless_of_input_order(capabilities):
         "output_modalities": ("embedding",),
         "max_tokens": None,
         "tags": (),
+        "reasoning_efforts": (),
     }
 
 
@@ -97,6 +103,7 @@ def test_embeddings_win_over_decisions_regardless_of_input_order(capabilities):
         "output_modalities": ("embedding",),
         "max_tokens": None,
         "tags": (),
+        "reasoning_efforts": (),
     }
 
 
@@ -108,6 +115,7 @@ def test_rerank_wins_over_decisions_regardless_of_input_order(capabilities):
         "output_modalities": ("text",),
         "max_tokens": None,
         "tags": (),
+        "reasoning_efforts": (),
     }
 
 
@@ -119,6 +127,7 @@ def test_vision_does_not_add_image_input_or_tags_to_rerank(capabilities):
         "output_modalities": ("text",),
         "max_tokens": None,
         "tags": (),
+        "reasoning_efforts": (),
     }
 
 
@@ -130,6 +139,7 @@ def test_vision_does_not_add_image_input_or_tags_to_decisions(capabilities):
         "output_modalities": ("text",),
         "max_tokens": None,
         "tags": (),
+        "reasoning_efforts": (),
     }
 
 
@@ -141,6 +151,7 @@ def test_unknown_capability_does_not_hide_chat(capabilities):
         "output_modalities": ("text",),
         "max_tokens": None,
         "tags": (),
+        "reasoning_efforts": (),
     }
 
 
@@ -152,6 +163,7 @@ def test_chat_is_trimmed_lowercased_and_non_strings_are_ignored(capabilities):
         "output_modalities": ("text",),
         "max_tokens": None,
         "tags": (),
+        "reasoning_efforts": (),
     }
     assert _fields(mm.from_service_capabilities(capabilities)) == expected
     # The mixed list otherwise masks losing either normalization step alone.
@@ -185,6 +197,7 @@ def test_base_conflicting_service_capabilities_precede_current_loaded_without_or
         "output_modalities": ("embedding",),
         "max_tokens": None,
         "tags": (),
+        "reasoning_efforts": (),
     }
 
 
@@ -205,4 +218,5 @@ def test_base_conflicting_service_capabilities_precede_llm_origin_and_current_lo
         "output_modalities": ("embedding",),
         "max_tokens": None,
         "tags": (),
+        "reasoning_efforts": (),
     }

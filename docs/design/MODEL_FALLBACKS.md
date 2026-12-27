@@ -31,6 +31,8 @@ A step is a chat model name, or an object:
 | `max_plan_use_percent` | Skip this step when the connected plan behind it has used more than this share of any current limit. It keeps the rest for the owner's own work. It reads the plan's last known use, so it is a brake, not a hard cap: requests at the same moment can pass it together, and a plan with no reading yet is asked. |
 | `cache_life_seconds` | How long a conversation stays with this step after its last request. An hour where it is absent; 0 goes back to step 1 at the next message. A short time never ends a turn: that waits an hour. |
 
+| `move_on_after_seconds` | 0.1 to 600. Ask the next model when this one has not begun to answer by then. For a stream that is the first piece of the answer; for a reply in one piece it is the whole reply, so leave room for a long one. The last model has no next one, so its limit is not used. Absent: the model's normal time limit. |
+
 Speech names already take a list, so the shape is not new. The list is the owner's setting (admin.db, config API, one
 home). An OpenAI-name pattern may point to such a name.
 
@@ -68,7 +70,8 @@ This is different from [model routes](../REMOTE_PROVIDERS.md): routes are severa
 For the second and later steps every failure except a hang-up moves on: a later model may not take pictures, or this
 many tokens, or this app may not use it. Those are reasons to skip it, not the app's mistake. Access is never widened: an
 app reaches a step only if its own access plan reaches that model. A paid provider after step 1 also needs "paid
-fallback" in the access plan, as routes do.
+fallback" in the access plan, as routes do. The place in the list counts, not when the step is asked: a conversation
+that stays with a paid step 2 still needs the right, and step 1 never does.
 
 **Nothing runs twice.** A chat request makes text and tool *calls*; the app runs the tools. Azizam sends the next step
 only when no part of the answer has reached the app. After the first text or tool-call piece is sent, a failure is the
@@ -100,7 +103,36 @@ answer (role, created, ping) until the first real piece, an error or 20 seconds,
 seconds they are sent and the step is final.
 
 **Time.** A stopped engine is known at once, so moving on costs milliseconds. A step that accepts the request and then
-says nothing uses its normal time limit; the list does not shorten it, so an app's own time limit can end first.
+says nothing uses its normal time limit, unless its step has `move_on_after_seconds`. Then the step is stopped like a
+request whose app hung up, the reason is `deadline_exceeded`, and the next one is asked. A request that only one model
+can continue is never cut short.
+
+A paid provider may charge for a request that was cut short, so one question can then cost twice. For a decision, the
+cut-short request stays in the spending records as "needs reconciliation" under the same request id; the receipt shows
+the cost of the answer only and names the model that was left.
+
+## Decision names
+
+A decision name (`model_aliases.decisions.stable`) has always taken a list of decision engines. It may now also hold a
+provider's decision model and a time limit per entry, so each owner chooses the order, for example the graphics card,
+then the processor, then a provider:
+
+```yaml
+model_aliases:
+  decisions:
+    stable:
+      decide:
+        - model: on-the-card
+          move_on_after_seconds: 2
+        - on-the-processor
+        - some-provider/decision-model
+```
+
+- A list that holds only engine ids works as before: the decision runtime walks it and shares one time limit.
+- Any other list is walked one request at a time (`decision_routing.ask_in_order`), by the same rule as a chat list. An
+  engine whose start takes longer than its limit goes on starting, so a later request finds it ready.
+- A provider's model after step 1 needs "paid fallback" in the access plan. Without it the step is passed over.
+- `x-azizam-fallback` and the receipt say which entries did not answer and why.
 
 ## What the app and the owner see
 
@@ -133,7 +165,7 @@ leave its own list empty; otherwise each app retry walks the whole list again.
 | No joining of a broken stream | Continue from the text so far | Tool-call pieces and reasoning cannot be continued by another model. |
 | Per-step effort | One effort for all | Efforts have different names and meaning per model. |
 
-Not in this version: a shorter time limit per step, moving on for "too many tokens" at step 1, choosing by price or
+Not in this version: moving on for "too many tokens" at step 1, choosing by price or
 speed, lists for pictures or video. The list shape leaves room for each.
 
 ## How it is built

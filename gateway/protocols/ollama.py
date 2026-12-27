@@ -500,10 +500,10 @@ class OllamaStreamTranslator:
             else:
                 self._reasoning.append(reasoning)
 
-        text = delta.get("content")
-        if isinstance(text, str) and text:
-            self._emitted_text = True
-            out.append(self._object(text=text))
+        for text in (delta.get("content"), delta.get("refusal")):
+            if isinstance(text, str) and text:
+                self._emitted_text = True
+                out.append(self._object(text=text))
 
         for call in delta.get("tool_calls") or []:
             if not isinstance(call, Mapping):
@@ -1006,6 +1006,9 @@ def _split_answer_and_reasoning(
     """
     content = message.get("content")
     answer = content if isinstance(content, str) else ""
+    refusal = message.get("refusal")
+    if isinstance(refusal, str):
+        answer += refusal
     reasoning = message.get("reasoning_content")
     reasoning = reasoning if isinstance(reasoning, str) else ""
     if not answer and reasoning and not thinking and not has_tools:

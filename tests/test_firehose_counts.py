@@ -13,12 +13,12 @@ class FirehoseCountsTest(unittest.TestCase):
     def setUp(self):
         self.now = 1_800_000_000.0
         activity = defaultdict(fm._KEY_ACTIVITY.default_factory)
-        self.addCleanup(patch.stopall)
-        patch.object(fm, "_KEY_ACTIVITY", activity).start()
-        patch.object(fm, "_WINDOW_STARTED_AT", self.now).start()
-        patch.object(fm, "_LAST_REPLAY_SKIPPED", 0).start()
-        patch.object(fm.time, "time", side_effect=lambda: self.now).start()
-        patch.object(fm, "_persist_event").start()
+        # Each one is ended by itself: patch.stopall would also end those that other tests in this worker hold.
+        for replaced in (patch.object(fm, "_KEY_ACTIVITY", activity), patch.object(fm, "_WINDOW_STARTED_AT", self.now),
+                         patch.object(fm, "_LAST_REPLAY_SKIPPED", 0), patch.object(fm.time, "time", side_effect=lambda: self.now),
+                         patch.object(fm, "_persist_event")):
+            replaced.start()
+            self.addCleanup(replaced.stop)
 
     def row(self):
         return fm.snapshot_per_key(["app"])[0]

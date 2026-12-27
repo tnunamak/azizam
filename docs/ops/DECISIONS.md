@@ -172,6 +172,55 @@ Ambiguous failures and cancellation also retain reservations because they do
 not establish that billing stopped. These unresolved reservations consume the
 provider's concurrency limit until reconciled under the provider ledger rules.
 
+### A hosted step inside a decision list
+
+A decision list may ask a provider between two engines of this computer. The
+list walks on when an engine is still starting, and the start goes on meanwhile:
+
+```yaml
+model_aliases:
+  decisions:
+    stable:
+      decide-balanced:
+        - {model: <gpu engine>, move_on_after_seconds: 1.2}
+        - {model: <provider>/<model>, move_on_after_seconds: 2}
+        - <cpu engine>
+```
+
+A step at a provider is asked only for an App whose access plan lists that
+provider and allows paid fallback. Without them the list goes on to the next
+step. Lists work at `/v1/systemone` and `/typesafe/v1/systemone`, not at
+`/v1/decisions`.
+
+If the provider must handle every request in a certain way, for example keep
+nothing, put the fields it documents for that in the record's `request_fields`:
+
+```yaml
+config:
+  protocol: typesafe-systemone
+  request_fields: {provider: {zdr: true, data_collection: deny}}   # an example: use the provider's own fields
+  price: {models: {<provider>/<model>: {input_usd_per_million_tokens: "0", output_usd_per_million_tokens: "0"}}}
+  spend_caps_usd: {daily: 0, monthly: 0}
+```
+
+The gateway adds these fields to every request to that provider, after what the
+App sent, so no App can change them. It cannot check that the provider keeps its
+promise. Because other routes do not add the fields, such a provider may have
+`typesafe-systemone` as its only protocol and capability; the save is refused
+otherwise, and the other routes refuse the provider.
+
+With a limit of $0 only a model passes whose own entry under `price.models`
+states an input and an output price of exactly 0, and no other kind of price. If
+such a request ends without an answer, or the answer names no cost, it is settled
+at $0. If the provider reports a charge for it, that charge counts, and the limit
+stops the next request. A cost that cannot be read waits for the owner.
+
+A second record for the same provider needs a `provider_id` of its own; the save
+is refused otherwise. It can use the stored key of the first: name the same
+`api_key_secret_id` in the service record, as the owner. Removing one of them on
+the Providers page keeps the key while the other names it. Removing a record as a
+plain service (`DELETE /admin/api/operator/services/{id}`) never deletes the key.
+
 For OpenAI forwarding, add an enabled `openai` provider record with an
 OpenAI-compatible protocol and the explicit `decisions` capability, and set its
 configured key environment variable. The Decisions schema has no local cost

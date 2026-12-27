@@ -397,6 +397,7 @@ export interface CatalogRow {
   architecture?: ModelArchitecture;
   max_tokens?: number;
   tags?: Array<"tool-use" | "reasoning" | "vision" | "file-input">;
+  reasoning_efforts?: Array<string>;
 }
 
 export interface CatalogCounts {

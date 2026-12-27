@@ -45,7 +45,7 @@ for (const width of [1280, 390]) {
       await dialog.getByRole("button", { name: "Continue" }).click();
 
       await expect(dialog.getByRole("heading", { name: "Models and limits" })).toBeVisible();
-      await expect(dialog.getByText("anthropic/claude-sonnet-4.5")).toBeVisible();
+      await expect(dialog.getByText("anthropic/claude-sonnet-4.5", { exact: true })).toBeVisible();
       await dialog.getByRole("button", { name: "Continue" }).click();
 
       await expect(dialog.getByRole("heading", { name: "Name and create" })).toBeVisible();

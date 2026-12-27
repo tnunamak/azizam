@@ -99,9 +99,10 @@ export function ListRow({
   badge?: ReactNode;
   /**
    * The phone's second line: the meta then the facts ("meta"), or the facts
-   * alone when they matter more there ("facts": People's "Builder · just now").
+   * alone when they matter more there ("facts": People's "Builder · just now"),
+   * or the facts in front, where the end of the line is cut ("facts-first").
    */
-  phoneLine?: "meta" | "facts";
+  phoneLine?: "meta" | "facts" | "facts-first";
   /** The full text of a second line that may be cut, shown on hover. */
   metaTitle?: string;
   className?: string;
@@ -168,6 +169,12 @@ export function ListRow({
             title={metaTitle}
             className="text-muted-foreground text-meta mt-0.5 truncate"
           >
+            {phoneLine === "facts-first" && phoneFacts.length ? (
+              <span className="sm:hidden">
+                <Joined parts={phoneFacts} />
+                {metaParts.length ? " · " : null}
+              </span>
+            ) : null}
             <span
               className={
                 phoneLine === "facts" && phoneFacts.length
@@ -177,7 +184,7 @@ export function ListRow({
             >
               <Joined parts={metaParts} />
             </span>
-            {phoneFacts.length ? (
+            {phoneFacts.length && phoneLine !== "facts-first" ? (
               <span className="sm:hidden">
                 {metaParts.length && phoneLine === "meta" ? " · " : null}
                 <Joined parts={phoneFacts} />

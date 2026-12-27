@@ -29,7 +29,7 @@ from typing import Any, Optional, Protocol, TypeAlias, runtime_checkable
 import jsonschema
 import yaml
 
-from .reasoning_efforts import EFFORTS
+from .reasoning_efforts import EFFORTS, settled_effort
 from .strict_yaml import safe_load_strict
 
 # ---------------------------------------------------------------------------
@@ -45,6 +45,8 @@ class TransformContext:
 
     def __init__(self, data: dict[str, Any] | None = None) -> None:
         self._data: dict[str, Any] = data or {}
+        # (asked, used), once a request's reasoning level is settled.
+        self.settled_effort: tuple[str, str] | None = None
 
     def get(self, key: str, default: Any = None) -> Any:
         return self._data.get(key, default)
@@ -242,6 +244,8 @@ class _Primitive:
 
     def __init__(self, cfg: dict[str, Any]) -> None:
         self._phase: str = cfg.get("phase", "request")
+        # "final" is the request phase's last part (see run_request_pipeline).
+        self.request_phase = "final" if self._phase == "final" else "request"
         self._when: list[dict[str, Any]] | None = cfg.get("when")
 
     # Subclasses implement _apply(body) -> body (pure mutation)
@@ -249,7 +253,7 @@ class _Primitive:
         raise NotImplementedError
 
     def on_request(self, body: dict[str, Any], ctx: TransformContext) -> dict[str, Any]:
-        if self._phase != "request":
+        if self._phase not in ("request", "final"):
             return body
         if not _eval_when(self._when, body):
             return body
@@ -582,8 +586,8 @@ def _validate_pack_spec(cfg: dict[str, Any]) -> None:
     for field in cfg:
         if field not in allowed:
             raise ValueError(f"unknown field {field!r} for {kind}")
-    if "phase" in cfg and cfg["phase"] not in ("request", "response"):
-        raise ValueError("phase must be request or response")
+    if "phase" in cfg and cfg["phase"] not in ("request", "final", "response"):
+        raise ValueError("phase must be request, final or response")
     if "when" in cfg:
         if not isinstance(cfg["when"], list):
             raise ValueError("when must be a list")
@@ -720,8 +724,9 @@ def run_request_pipeline(
 
     Each spec is either a named built-in id or an inline declarative primitive
     mapping from a service/model record. The input body is modified in-place.
-    Built-ins declaring request_phase="final" run after ordinary policy steps,
-    in attachment order, so translation can consume model/alias defaults.
+    Steps with request_phase="final" (a built-in that declares it, or a primitive
+    with "phase": "final") run after ordinary policy steps, in attachment order,
+    so they can consume model/alias defaults.
     """
     if ctx is None:
         ctx = TransformContext()
@@ -938,6 +943,51 @@ class FinalChatReasoningEffortTransform(ReasoningEffortTransform):
         if error:
             raise TransformRequestError(error, param="reasoning_effort")
         return body
+
+
+class SettleReasoningEffortTransform:
+    """Give the request one level the model has, in the one place its API keeps it.
+
+    ``request_adjustments`` puts it in front of a model that lists its levels. A settled level settles to itself, so a
+    request that passes the gateway twice is unchanged the second time.
+    """
+
+    request_phase = "final"
+
+    def on_request(self, body: dict[str, Any], ctx: "TransformContext") -> dict[str, Any]:
+        levels = ctx.get("reasoning_efforts")
+        if not levels:
+            return body
+        path = "reasoning.effort" if ctx.get("request_path") == "/v1/responses" else "reasoning_effort"
+        asked = _get_nested(body, path)
+        if asked is _MISSING:
+            asked = None
+        container = body.get(_THINKING_CONTROLS["container_field"])
+        switch = container.get(ENABLE_THINKING_KEY) if isinstance(container, dict) else None
+        # "thinking_off": the caller said off in its API's own words, which the gateway translated to a weak level.
+        # "owner_level": the owner set this step's level, which counts whatever the caller asked.
+        off = not ctx.get("owner_level") and (switch is False or bool(ctx.get("thinking_off")))
+        if asked is None and not off:
+            return body
+        try:
+            used = settled_effort("none" if asked is None else asked, levels)
+            if off:
+                asked, used = "none", settled_effort("none", levels)
+        except ValueError as error:
+            raise TransformRequestError(str(error), param=path) from error
+        _set_nested(body, path, used)
+        if used == "none" and switch is not None:
+            container[ENABLE_THINKING_KEY] = False
+        elif used != "none" and switch is False:
+            # This model cannot be off: a level and "off" together would be two contrary orders.
+            del container[ENABLE_THINKING_KEY]
+            if not container:
+                del body[_THINKING_CONTROLS["container_field"]]
+        ctx.settled_effort = (asked, used)
+        return body
+
+    def on_response(self, payload: dict[str, Any], ctx: "TransformContext") -> dict[str, Any]:
+        return payload
 
 
 # ---------------------------------------------------------------------------
@@ -1386,6 +1436,7 @@ REGISTRY: TransformRegistry = TransformRegistry()
 # Keep explicit list-order translation separate from the final chat policy.
 REGISTRY.register_builtin("reasoning-effort", ReasoningEffortTransform())
 REGISTRY.register_builtin("reasoning-effort-final-chat", FinalChatReasoningEffortTransform())
+REGISTRY.register_builtin("settle-reasoning-effort", SettleReasoningEffortTransform())
 
 # ---- reasoning-field-normalize (Step 4a built-in) ------------------------
 # Ports _normalize_chat_completion_visible_content from proxy.py:18884.

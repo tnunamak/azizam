@@ -267,6 +267,7 @@ function chargeKind(costSource: string): string {
     return "Verified provider charge";
   if (costSource === "price-table" || costSource === "litellm")
     return "Estimated";
+  if (costSource === "free") return "Free by your price";
   return "Not recorded";
 }
 

@@ -6,7 +6,12 @@
         "model": "openai/test-embedding",
         "api_base": "http://127.0.0.1:6061/openai",
         "timeout": 120.0,
-        "api_key": "sk-local"
+        "api_key": "sk-local",
+        "num_retries": 0,
+        "max_retries": 0,
+        "allowed_openai_params": [
+          "reasoning_effort"
+        ]
       }
     },
     {
@@ -16,7 +21,10 @@
         "api_base": "http://127.0.0.1:5000/internal/litellm/local/kobold/v1",
         "api_key": "os.environ/AZIZAM_INTERNAL_LITELLM_KEY",
         "num_retries": 0,
-        "max_retries": 0
+        "max_retries": 0,
+        "allowed_openai_params": [
+          "reasoning_effort"
+        ]
       },
       "model_info": {
         "gateway_lifecycle": true,
@@ -31,7 +39,10 @@
         "api_base": "http://127.0.0.1:5000/internal/litellm/local/kobold/v1",
         "api_key": "os.environ/AZIZAM_INTERNAL_LITELLM_KEY",
         "num_retries": 0,
-        "max_retries": 0
+        "max_retries": 0,
+        "allowed_openai_params": [
+          "reasoning_effort"
+        ]
       },
       "model_info": {
         "gateway_lifecycle": true,
@@ -46,7 +57,10 @@
         "api_base": "http://127.0.0.1:5000/internal/litellm/local/kobold/v1",
         "api_key": "os.environ/AZIZAM_INTERNAL_LITELLM_KEY",
         "num_retries": 0,
-        "max_retries": 0
+        "max_retries": 0,
+        "allowed_openai_params": [
+          "reasoning_effort"
+        ]
       },
       "model_info": {
         "gateway_lifecycle": true,
@@ -61,7 +75,10 @@
         "api_base": "http://127.0.0.1:5000/internal/litellm/local/kobold/v1",
         "api_key": "os.environ/AZIZAM_INTERNAL_LITELLM_KEY",
         "num_retries": 0,
-        "max_retries": 0
+        "max_retries": 0,
+        "allowed_openai_params": [
+          "reasoning_effort"
+        ]
       },
       "model_info": {
         "gateway_lifecycle": true,
@@ -76,7 +93,10 @@
         "api_base": "http://127.0.0.1:5000/internal/litellm/local/kobold/v1",
         "api_key": "os.environ/AZIZAM_INTERNAL_LITELLM_KEY",
         "num_retries": 0,
-        "max_retries": 0
+        "max_retries": 0,
+        "allowed_openai_params": [
+          "reasoning_effort"
+        ]
       },
       "model_info": {
         "gateway_lifecycle": true,
@@ -91,7 +111,10 @@
         "api_base": "http://127.0.0.1:5000/internal/litellm/local/kobold/v1",
         "api_key": "os.environ/AZIZAM_INTERNAL_LITELLM_KEY",
         "num_retries": 0,
-        "max_retries": 0
+        "max_retries": 0,
+        "allowed_openai_params": [
+          "reasoning_effort"
+        ]
       },
       "model_info": {
         "gateway_lifecycle": true,
@@ -106,7 +129,10 @@
         "api_base": "http://127.0.0.1:5000/internal/litellm/local/kobold/v1",
         "api_key": "os.environ/AZIZAM_INTERNAL_LITELLM_KEY",
         "num_retries": 0,
-        "max_retries": 0
+        "max_retries": 0,
+        "allowed_openai_params": [
+          "reasoning_effort"
+        ]
       },
       "model_info": {
         "gateway_lifecycle": true,
@@ -121,7 +147,10 @@
         "api_base": "http://127.0.0.1:5000/internal/litellm/local/kobold/v1",
         "api_key": "os.environ/AZIZAM_INTERNAL_LITELLM_KEY",
         "num_retries": 0,
-        "max_retries": 0
+        "max_retries": 0,
+        "allowed_openai_params": [
+          "reasoning_effort"
+        ]
       },
       "model_info": {
         "gateway_lifecycle": true,
@@ -136,7 +165,10 @@
         "api_base": "http://127.0.0.1:5000/internal/litellm/current/v1",
         "api_key": "os.environ/AZIZAM_INTERNAL_LITELLM_KEY",
         "num_retries": 0,
-        "max_retries": 0
+        "max_retries": 0,
+        "allowed_openai_params": [
+          "reasoning_effort"
+        ]
       },
       "model_info": {
         "gateway_current_loaded": true,
@@ -151,7 +183,10 @@
         "api_base": "http://127.0.0.1:5000/internal/litellm/current/v1",
         "api_key": "os.environ/AZIZAM_INTERNAL_LITELLM_KEY",
         "num_retries": 0,
-        "max_retries": 0
+        "max_retries": 0,
+        "allowed_openai_params": [
+          "reasoning_effort"
+        ]
       },
       "model_info": {
         "gateway_current_loaded": true,

@@ -6,6 +6,8 @@ the executable router config, the argument lists and environments the command an
 and the URL a readiness probe requests. This test migrates the same records into the secret store and computes the same
 facts with the code of this branch, resolving every reference at the moment of use. They must be equal, byte for byte,
 and the migrated records must hold none of the secrets.
+
+Row 518 added ``num_retries: 0`` and ``max_retries: 0`` to the recorded router config: one request is sent once.
 """
 
 from __future__ import annotations

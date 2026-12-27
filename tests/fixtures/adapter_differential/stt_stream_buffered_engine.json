@@ -425,9 +425,9 @@
           "rejected_inputs": {},
           "remote": false,
           "request_id": "<req:1>",
-          "requested_model": null,
+          "requested_model": "parakeet",
           "requested_workflow": null,
-          "resolved_model": null,
+          "resolved_model": "parakeet",
           "resolved_workflow": null,
           "resource_decision": {
             "facts": [

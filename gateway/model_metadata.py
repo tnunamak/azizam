@@ -202,7 +202,7 @@ DECLARABLE_FIELDS: tuple[str, ...] = (
 
 
 # Top-level response fields this module writes.
-OUTPUT_FIELDS: tuple[str, ...] = ("type", "architecture", "max_tokens", "tags")
+OUTPUT_FIELDS: tuple[str, ...] = ("type", "architecture", "max_tokens", "tags", "reasoning_efforts")
 
 ORIGIN_LLM_CATALOG = "llm-catalog"
 ORIGIN_DECISION = "decision"
@@ -215,6 +215,8 @@ class ModelMetadata:
     output_modalities: tuple[str, ...] = ()
     max_tokens: int | None = None
     tags: tuple[str, ...] = field(default=())
+    # The reasoning levels a request may ask for, from the model's own record.
+    reasoning_efforts: tuple[str, ...] = ()
 
     def to_fields(self) -> dict[str, Any]:
         """The response fields. Unknown values are omitted, never guessed."""
@@ -230,6 +232,8 @@ class ModelMetadata:
             out["max_tokens"] = self.max_tokens
         if self.tags:
             out["tags"] = list(self.tags)
+        if self.reasoning_efforts:
+            out["reasoning_efforts"] = list(self.reasoning_efforts)
         return out
 
 
@@ -569,6 +573,7 @@ def from_fields(fields: Mapping[str, Any] | None) -> ModelMetadata | None:
         output_modalities=_ordered(architecture.get("output_modalities") or (), METADATA_CONTRACT.output_modalities),
         max_tokens=max_tokens if isinstance(max_tokens, int) and not isinstance(max_tokens, bool) else None,
         tags=_ordered(fields.get("tags") or (), METADATA_CONTRACT.tags),
+        reasoning_efforts=tuple(fields.get("reasoning_efforts") or ()),
     )
 
 
@@ -625,12 +630,14 @@ def merge(parts: Iterable[ModelMetadata | None]) -> ModelMetadata | None:
     if not known or len({p.type for p in known}) != 1:
         return None
     caps = {p.max_tokens for p in known}
+    levels = {p.reasoning_efforts for p in known}
     return ModelMetadata(
         type=known[0].type,
         input_modalities=_ordered((m for p in known for m in p.input_modalities), METADATA_CONTRACT.input_modalities),
         output_modalities=_ordered((m for p in known for m in p.output_modalities), METADATA_CONTRACT.output_modalities),
         max_tokens=caps.pop() if len(caps) == 1 else None,
         tags=_ordered((t for p in known for t in p.tags), METADATA_CONTRACT.tags),
+        reasoning_efforts=levels.pop() if len(levels) == 1 else (),
     )
 
 
@@ -642,6 +649,7 @@ def common(parts: Iterable[ModelMetadata | None]) -> ModelMetadata | None:
     if not known or len({p.type for p in known}) != 1:
         return None
     caps = {p.max_tokens for p in known}
+    levels = {p.reasoning_efforts for p in known}
 
     def shared(attr: str, vocabulary: tuple[str, ...]) -> tuple[str, ...]:
         sets = [set(getattr(p, attr)) for p in known]
@@ -653,6 +661,7 @@ def common(parts: Iterable[ModelMetadata | None]) -> ModelMetadata | None:
         output_modalities=shared("output_modalities", METADATA_CONTRACT.output_modalities),
         max_tokens=caps.pop() if len(caps) == 1 else None,
         tags=shared("tags", METADATA_CONTRACT.tags),
+        reasoning_efforts=levels.pop() if len(levels) == 1 else (),
     )
 
 
@@ -669,7 +678,7 @@ def loaded_model_metadata(loaded_ids: Iterable[str], sources: MetadataSources) -
         if declared is None:
             continue
         derived = from_service_capabilities(sources.service_capabilities(model_id)) or _LANGUAGE
-        parts.append(apply_declared(derived, declared))
+        parts.append(_with_levels(apply_declared(derived, declared), model_id, sources))
     return common(parts)
 
 
@@ -715,6 +724,7 @@ class MetadataSources:
 
     declared: Callable[[str], Mapping[str, Any] | None] = lambda _model_id: None
     service_capabilities: Callable[[str], Iterable[str] | None] = lambda _model_id: None
+    reasoning_efforts: Callable[[str], Iterable[str] | None] = lambda _model_id: None
     manifest: Callable[[str], Mapping[str, Any] | None] = lambda _workflow_id: None
     # Manifest of the workflow a public model id runs, for alias targets the
     # list does not carry as entries (e.g. video.edit workflows).
@@ -749,7 +759,12 @@ def base_metadata(entry: Mapping[str, Any], sources: MetadataSources) -> ModelMe
         derived = _LANGUAGE
     if derived is None:
         derived = from_origin(sources.origins.get(model_id))
-    return apply_declared(derived, sources.declared(model_id))
+    return _with_levels(apply_declared(derived, sources.declared(model_id)), model_id, sources)
+
+
+def _with_levels(metadata: ModelMetadata | None, model_id: str, sources: MetadataSources) -> ModelMetadata | None:
+    levels = tuple(sources.reasoning_efforts(model_id) or ())
+    return replace(metadata, reasoning_efforts=levels) if metadata is not None and levels else metadata
 
 
 def annotate_entries(

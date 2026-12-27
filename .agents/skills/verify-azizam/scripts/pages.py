@@ -74,7 +74,7 @@ def finish(process, seconds):
         return said[0] + f" stopped after {seconds} s", (said[1] or "") + f" stopped after {seconds} s"
 
 
-def walk(run, name, told, blocked, meanwhile=None):
+def walk(run, name, told, blocked, meanwhile=None, seconds=170):
     """Run one walk of pages.mjs. It writes one JSON line for each claim; screens go to the evidence folder."""
     env = {"PATH": os.environ["PATH"], "HOME": str(run.home), "LANG": "C.UTF-8", "TZ": "UTC",
            "PLAYWRIGHT_BROWSERS_PATH": os.environ.get("PLAYWRIGHT_BROWSERS_PATH", str(Path.home() / ".cache/ms-playwright"))}
@@ -88,7 +88,7 @@ def walk(run, name, told, blocked, meanwhile=None):
     process.stdin = None
     if meanwhile:
         meanwhile(process)
-    out, err = finish(process, 170)
+    out, err = finish(process, seconds)
     rows = [json.loads(line) for line in out.splitlines() if line.startswith("{")]
     if process.returncode or not rows:
         raise blocked(f"the browser stopped: {err.strip()[-500:]}")

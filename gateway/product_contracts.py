@@ -458,6 +458,7 @@ class CatalogRow(TypedDict):
     architecture: NotRequired[ModelArchitecture]
     max_tokens: NotRequired[int]
     tags: NotRequired[list[ModelTag]]
+    reasoning_efforts: NotRequired[list[str]]
 
 
 class CatalogCounts(TypedDict):

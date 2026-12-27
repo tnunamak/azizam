@@ -103,6 +103,7 @@ class _FakeHTTPResponse:
 
 class _FakeChatResponse:
     status_code = 200
+    headers: dict[str, str] = {}
 
     def json(self):
         return {

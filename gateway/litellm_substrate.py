@@ -49,8 +49,12 @@ OPENAI_COMPATIBLE_PROTOCOLS = frozenset({"openai", protocol_family.chat_protocol
 SECRET_PLACEHOLDER = "<external-secret>"
 LOCAL_NO_AUTH_API_KEY = "sk-local"
 # Without this LiteLLM asks a model twice more, and sleeps as long as a refusal's Retry-After says in between: a person
-# waited up to 90 s to read that the chat engine is off. The one who asked decides about another try.
+# waited up to 90 s to read that the chat engine is off, and an engine that charges was paid up to three times for one
+# broken answer. The one who asked decides about another try.
 NO_RETRIES = {"num_retries": 0, "max_retries": 0}
+# LiteLLM (drop_params) removes the reasoning effort of a model it has no entry for, which is every local one: low and
+# high then gave the same answer. The service's own adjustments decide what its engine gets, so the level must arrive.
+KEEPS_EFFORT = {"allowed_openai_params": ["reasoning_effort"]}
 DEFAULT_LISTEN_PORT = 5000
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 _LOG = logging.getLogger(__name__)
@@ -537,6 +541,7 @@ def _current_loaded_entries(service_records: list[Mapping[str, Any]]) -> list[di
                     "api_key": api_key_ref,
                     **({"timeout": timeout} if timeout is not None else {}),
                     **NO_RETRIES,
+                    **deepcopy(KEEPS_EFFORT),
                 },
                 "model_info": {
                     "gateway_current_loaded": True,
@@ -582,7 +587,6 @@ def _model_list_entries(
             timeout = _lifecycle_router_timeout(service, config)
             if timeout is not None:
                 litellm_params["timeout"] = timeout
-            litellm_params.update(NO_RETRIES)
             model_info.update(
                 {
                     "gateway_lifecycle": True,
@@ -604,7 +608,6 @@ def _model_list_entries(
                 # Container DNS and LAN addresses are as valid as loopback here.
                 litellm_params["api_key"] = LOCAL_NO_AUTH_API_KEY
             if is_remote_provider_config(config):
-                litellm_params.update(NO_RETRIES)
                 model_info.update(
                     {
                         "gateway_remote_provider": True,
@@ -614,6 +617,10 @@ def _model_list_entries(
                         "gateway_api_key_secret_id": str(config.get("api_key_secret_id") or ""),
                     }
                 )
+
+        litellm_params.update(NO_RETRIES)
+        if not is_remote_provider_config(config):
+            litellm_params.update(deepcopy(KEEPS_EFFORT))
 
         entry: dict[str, Any] = {
             "model_name": str(deployment.get("private_model_name") or deployment["model_group"]),

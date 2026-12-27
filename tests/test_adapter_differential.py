@@ -711,7 +711,7 @@ def test_chat_current_loaded(tmp_path, record_testsuite_property):
         }}}}
         rig.set(proxy.ADMIN_STORE, "get_service_registry", lambda: registry)
         rig.set(admin_store, "retention_fact_overrides", lambda **_: {})
-        logical = SimpleNamespace(logical_service_id="current", base_model_id="current")
+        logical = proxy.ResolvedRequestTarget("current", "current", "current", (), ())
         target = proxy.CurrentLoadedLlmTarget("local-chat", fake.base_url, "loaded-test-model")
         rig.set(proxy, "_resolve_request_target", lambda *_a, **_k: logical)
         rig.set(proxy, "_model_policy_schema_error", lambda *_: None)

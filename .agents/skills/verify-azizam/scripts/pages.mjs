@@ -167,7 +167,7 @@ const walks = {
       await page.goto("/try/?capability=video&model=fixture-video");
       await prompt("A paper boat");
       await run();
-      await says(title, facts);
+      await says("planted-reply-" + title, facts);
     });
   },
 
@@ -177,6 +177,229 @@ const walks = {
       await part(name, async () => { await page.goto(address); await says("paused/" + name, told.facts[name]); });
     }
   },
+};
+
+/** Every page, tab and details panel, written down as a person sees it: what it says, in which order and state, and
+ * what the layout does to it. seen.py compares the lines with those kept in the repository. */
+const PAGES = ["/", "/status/", "/library/", "/activity/", "/usage/", "/providers/", "/models/", "/engines/", "/try/",
+  "/workflows/", "/categories/", "/apps/", "/people/", "/connect/", "/settings/", "/account/"];
+const MOST_OPENED = 20; // different things to open on one page
+/** What is never the same twice, by kind: the kind stays, so a value that disappears is still a difference. */
+const SAME = [
+  [/(Technical fields |code: ")\{ ?\\?".*\}/g, "$1<raw fields>"], // a dump of raw fields: their order is chance, and the page says the same in words
+  [/\?expires=\S+/g, "?<signed>"],
+  [/\b\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:?\d\d)?/g, "<date and time>"],
+  [/https?:\/\/(127\.0\.0\.1|localhost):\d+/g, "<address>"], [/\b(127\.0\.0\.1|localhost):\d+/g, "<address>"],
+  [/\b(req|mj|app|key|job|img|vid|aud|usr|svc|cred|conn|resp|plan|person|mode)_[0-9a-zA-Z]{6,}/g, "<$1 id>"],
+  [/\b[0-9a-f]{8}-[0-9a-f-]{27}\b/g, "<id>"], [/\b[0-9a-f]{12,}\b/g, "<id>"], [/\bopk_\S+/g, "<key>"],
+  [/\b(just now|less than a minute ago|(about |over )?(a|an|\d+) ?(s|sec|m|min|h|hr|d|second|minute|hour|day)s?\.? ago)\b/gi, "<ago>"],
+  [/\bin (about )?(a|an|\d+) ?(s|m|h|d|min|second|minute|hour|day)s?\b/gi, "<until>"],
+  [/Good (morning|afternoon|evening|night)/g, "Good <time of day>"], [/\b(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day\b|\b(Mon|Tue|Wed|Thu|Fri|Sat|Sun)\b/g, "<day>"], [/\b(Today|Yesterday|Tomorrow)\b/g, "<day>"],
+  [/\b(January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec)\.? \d{1,2}(, \d{4})?\b/g, "<date>"],
+  [/\b\d{4}-\d\d-\d\d\b/g, "<date>"], [/\b\d{1,2}:\d\d(:\d\d)?( ?[AP]M)?\b/g, "<time>"],
+  [/(?<![\d.])(?!2\.5 s\b)\b\d[\d.,]* ?(ms|s|sec|seconds?|milliseconds?)\b/g, "<duration>"], [/\b\d[\d.,]* ?(KB|MB|GB|TB|KiB|MiB|GiB|TiB)\b/g, "<size>"],
+];
+const same = (line) => SAME.reduce((text, [what, kind]) => text.replace(what, kind), line);
+
+/** What the layout does to the words: run inside the page. */
+function layout() {
+  const out = new Set(), wide = document.documentElement.clientWidth;
+  if (document.documentElement.scrollWidth > wide + 1) out.add("the page is wider than the screen");
+  const top = [...document.querySelectorAll('[role="dialog"], [role="alertdialog"]')].filter((box) => box.getClientRects().length);
+  for (const root of top.length ? top : document.querySelectorAll("main")) {
+    for (const el of root.querySelectorAll("*")) {
+      const box = el.getBoundingClientRect(), style = getComputedStyle(el);
+      if (!box.width || !box.height || style.visibility === "hidden") continue;
+      if (el.getAttribute("role") === "progressbar" && el.firstElementChild) {
+        const part = el.firstElementChild.getBoundingClientRect();
+        const filled = Math.max(0, Math.min(part.right, box.right) - Math.max(part.left, box.left)) / box.width;
+        out.add(`bar "${el.getAttribute("aria-label") || el.getAttribute("aria-valuetext") || ""}" says ${el.getAttribute("aria-valuenow") ?? "nothing"}, filled ${Math.round(filled * 20) * 5}%`);
+      }
+      if (el.tagName === "IMG" && el.complete && !el.naturalWidth) out.add(`picture "${el.alt}" is missing`);
+      const own = [...el.childNodes].filter((node) => node.nodeType === 3 && node.data.trim());
+      if (!own.length || box.width <= 2 || box.height <= 2) continue;
+      const text = own.map((node) => node.data).join(" ").replace(/\s+/g, " ").trim().slice(0, 80);
+      if (el.scrollWidth > el.clientWidth + 1 && el.clientWidth && style.overflowX !== "visible") out.add(`cut: "${text}"`);
+      if (el.scrollHeight > el.clientHeight + 3 && el.clientHeight && style.overflowY === "hidden") out.add(`cut below: "${text}"`);
+      if (style.overflowX === "visible") {
+        // The words can also be cut by a frame further out.
+        const words = document.createRange();
+        words.selectNodeContents(el);
+        const end = words.getBoundingClientRect().right;
+        for (let frame = el.parentElement; frame && frame !== document.body; frame = frame.parentElement) {
+          const how = getComputedStyle(frame).overflowX, edge = frame.getBoundingClientRect();
+          if (/auto|scroll/.test(how) || edge.width <= 2) break;
+          if (/hidden|clip/.test(how) && end > edge.right + 1) { out.add(`cut by its frame: "${text}"`); break; }
+        }
+      }
+      if (box.right > wide + 1 && !el.closest('[class*="overflow-x"], pre')) out.add(`off the screen: "${text}"`);
+      for (const node of own) {
+        for (const word of node.data.matchAll(/[\p{L}\p{N}]*\p{L}[\p{L}\p{N}]+/gu)) {
+          const range = document.createRange();
+          range.setStart(node, word.index);
+          range.setEnd(node, word.index + word[0].length);
+          const lines = new Set([...range.getClientRects()].filter((rect) => rect.width > 0).map((rect) => Math.round(rect.top)));
+          if (lines.size > 1) out.add(`broken word: "${word[0]}" in "${text}"`);
+        }
+      }
+    }
+  }
+  return [...out];
+}
+
+walks.seen = async () => {
+  const lines = {};
+  // Nothing is changed by looking: a button that would change something gets no further than this browser.
+  // No engine here works at a set pace: how far the work is, and how long a queue is, are put into the gateway's answers.
+  // Whether the first look at LiteLLM fell before or after its start is chance: every look found it working.
+  const started = (part, name = "") => {
+    if (!part || typeof part !== "object") return;
+    if (/litellm/i.test(`${name} ${part.name ?? ""} ${part.id ?? ""}`)) for (const point of part.history?.status_series ?? []) point[1] = 1;
+    for (const [key, value] of Object.entries(part)) started(value, key);
+  };
+  // Every request took 2.5 seconds: that value is compared, all other times are not.
+  const every = (part, change) => {
+    if (!part || typeof part !== "object") return;
+    change(part);
+    for (const value of Object.values(part)) every(value, change);
+  };
+  const took = (body) => every(body, (part) => { for (const key of ["latency_ms", "elapsed_ms"]) if (typeof part[key] === "number") part[key] = 2500; });
+  // A month of a busy household, in numbers that are too long for a narrow card.
+  const busy = (body) => { took(body); if (typeof body.requests === "number") body.requests = 98765432109876; };
+  // A plan that told the reasoning count of last week and not of today.
+  const counted = (body) => every(body, (part) => {
+    if (part.day?.requests > 0 && part.week?.requests > 0) { part.week.reasoning_tokens = 1200; delete part.day.reasoning_tokens; }
+  });
+  // An engine that splits songs: its form stays on the page behind the chosen one.
+  const splitter = (body) => { body.jobs = [{ id: "audio.separate", label: "Split a song", words: { action: "Split into parts", running: "Splitting the song", choice: "How to split" },
+    files: [{ name: "audio", accepts: ["audio/*"], required: true }], models: [{ id: "stems-a" }, { id: "two-parts", name: "Vocals and instruments" }] }]; };
+  // Every picture was made from a photo whose name has many words and does not fit in one line of a phone.
+  const madeFrom = (body) => every(body, (part) => {
+    if (Array.isArray(part.source_assets) && /^image/.test(part.media_type ?? "")) part.source_assets = [{ asset_id: part.asset_id, name: "Holiday photograph from the northern harbour with the lighthouse keeper and fishermen" }];
+  });
+  const paced = {
+    "/me/api/media": madeFrom, "/me/api/usage/summary": busy, "/me/api/models/catalog": splitter, "/admin/api/subscriptions": counted,
+    "/me/api/jobs": (body) => { for (const job of body.jobs ?? []) if (job.status === "running") Object.assign(job, { phase: "making", progress: 40, typical_seconds: 300 }); },
+    // How warm and how full this computer is, is not what is checked here.
+    "/admin/api/status": (body) => { const health = body.status?.current_health; if (health?.signals) health.signals = health.signals.filter((signal) => /provider/i.test(signal.source)); started(body); },
+    "/me/api/home": (body) => { for (const row of body.capabilities ?? []) if (row.typical_seconds) row.wait_seconds = 125; },
+  };
+  await context.route("**/*", async (route) => {
+    const asks = new URL(route.request().url()).pathname;
+    const put = paced[asks] ?? (/^\/(me|admin)\/api\/(activity|receipts?|requests)\b/.test(asks) ? took : null);
+    if (!["GET", "HEAD"].includes(route.request().method())) return route.abort();
+    if (!put) return route.fallback();
+    try {
+      const response = await route.fetch(), body = await response.json();
+      put(body);
+      await route.fulfill({ response, json: body });
+    } catch { await route.abort().catch(() => {}); } // the page was left in the meantime
+  });
+  // A sound of two seconds may end between two looks: here it plays until the page is left.
+  await context.addInitScript(() => {
+    const play = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = function () { this.loop = true; return play.call(this); };
+  });
+  const asked = new Map(); // what each open page still waits for; a live feed never ends and does not count
+  async function look(view) {
+    const read = async () => {
+      // The news change with every release: that they are there is enough.
+      await view.evaluate(() => {
+        const news = [...document.querySelectorAll("main section")].find((part) => part.querySelector("h2")?.innerText === "What's new");
+        for (const part of news?.querySelectorAll("li, button") ?? []) part.style.display = "none";
+        // The folded parts of an opened window are read too.
+        for (const part of document.querySelectorAll('[role="dialog"] details:not([open])')) part.open = true;
+      }).catch(() => {});
+      const boxes = view.locator('[role="dialog"]:visible, [role="alertdialog"]:visible, [role="menu"]:visible, [role="listbox"]:visible');
+      const roots = (await boxes.count()) ? await boxes.all() : [view.locator("main").first()];
+      return (await Promise.all(roots.map((root) => root.ariaSnapshot({ timeout: 4000 }).catch(() => "nothing here")))).join("\n");
+    };
+    // Settled: nothing asked for is still on its way, no part is loading or says that it is, and the page says the same twice.
+    const loading = /\b(Loading|Checking|Opening|Asking|Preparing|Reading|Getting)\b[^"]*…/;
+    let before = null, now = "";
+    for (let tries = 0; tries < 60 && (now !== before || loading.test(now)); tries += 1) {
+      await view.waitForFunction(() => !document.querySelector('[aria-busy="true"]'), null, { timeout: 8000 }).catch(() => {});
+      before = now || null;
+      await view.waitForTimeout(120);
+      for (let wait = 0; wait < 80 && asked.get(view)?.size; wait += 1) await view.waitForTimeout(50);
+      // A film is there once its first picture is known, or once the browser gave it up.
+      await view.waitForFunction(() => [...document.querySelectorAll("video[src], audio[src]")].every((media) => media.error || media.readyState > 0 || media.networkState !== 2), null, { timeout: 4000 }).catch(() => {});
+      now = await read();
+    }
+    // Only what a person sees counts: words that keep changing or still say that they are loading.
+    const restless = now !== before || loading.test(now);
+    const over = await view.locator('[role="dialog"]:visible, [role="alertdialog"]:visible, [role="menu"]:visible, [role="listbox"]:visible').count();
+    return { over: over > 0, said: now.split("\n").map(same), layout: [...(await view.evaluate(layout)).map(same).sort(), ...(restless ? ["the page never came to rest"] : [])] };
+  }
+  /** Lines of a that b does not have, each as often as it is missing there. */
+  const without = (a, b) => {
+    const left = [...b];
+    return a.filter((line) => { const at = left.indexOf(line); if (at < 0) return true; left.splice(at, 1); return false; });
+  };
+  async function describe(view, base) {
+    const desktop = await look(view);
+    await view.setViewportSize({ width: 390, height: 900 });
+    const phone = await look(view);
+    await view.setViewportSize({ width: 1280, height: 1000 });
+    const trim = (list) => list.map((line) => line.trim());
+    // Of an opened part only what it adds to the page or takes away; of a panel over the page the whole panel.
+    const inPage = base && !desktop.over;
+    const news = (now, was) => (inPage ? without(now, was) : now);
+    const own = news(desktop.said, base?.desktop.said), small = news(phone.said, base?.phone.said);
+    return { desktop, phone, text: [
+      ...own, ...(inPage ? without(base.desktop.said, desktop.said).map((line) => `no longer: ${line.trim()}`) : []),
+      ...news(desktop.layout, base?.desktop.layout),
+      ...without(trim(own), trim(small)).map((line) => `not on a phone: ${line}`),
+      ...without(trim(small), trim(own)).map((line) => `only on a phone: ${line}`),
+      ...news(phone.layout, base?.phone.layout).map((line) => `on a phone: ${line}`)] };
+  }
+  async function visit(address) {
+    const view = await context.newPage();
+    view.setDefaultTimeout(8000);
+    view.on("pageerror", (error) => broken.push(`${address}: ${String(error).slice(0, 200)}`));
+    const open = new Set();
+    asked.set(view, open);
+    view.on("request", (request) => { if (["fetch", "xhr", "script", "image"].includes(request.resourceType()) && !/stream|events/.test(request.url())) open.add(request); });
+    for (const end of ["requestfinished", "requestfailed"]) view.on(end, (request) => open.delete(request));
+    const found = [];
+    try {
+      await view.goto(address);
+      const base = await describe(view);
+      found.push([address, base.text]);
+      // Everything on the page that opens something: tabs, buttons, folded parts, links to the same page.
+      const openers = await view.evaluate((path) => [...document.querySelectorAll('main [role="tab"], main button, main summary, main a[href]')]
+        .map((el, at) => ({ at, el }))
+        .filter(({ el }) => el.getClientRects().length && !el.disabled && !el.closest('[aria-hidden="true"]')
+          && (el.tagName !== "A" || (new URL(el.href).pathname === path && (new URL(el.href).search || new URL(el.href).hash))))
+        .map(({ at, el }) => ({ at, name: (el.getAttribute("aria-label") || el.innerText || el.title || "").replace(/\s+/g, " ").trim().slice(0, 70) })), address);
+      const names = new Set();
+      for (const { at, name } of openers) {
+        const kind = same(name);
+        if (!kind || names.has(kind) || names.size >= MOST_OPENED || /sign out|download|copy|refresh/i.test(kind)) continue;
+        names.add(kind);
+        const thing = view.locator('main [role="tab"], main button, main summary, main a[href]').nth(at);
+        if (!(await thing.click({ timeout: 3000 }).then(() => true, () => false))) { found.push([`${address} > ${kind}`, ["cannot be pressed"]]); continue; }
+        await look(view);
+        const now = new URL(view.url()).pathname;
+        if (now !== address) { found.push([`${address} > ${kind}`, [`goes to ${same(now)}`]]); await view.goto(address); await look(view); continue; }
+        const state = await describe(view, base);
+        if (state.text.length) found.push([`${address} > ${kind}`, state.text]);
+        // Back to the page as it was: a panel closes with Escape, anything else by opening the page again.
+        if (state.desktop.over) await view.keyboard.press("Escape");
+        if (!state.desktop.over || (await look(view)).said.join("\n") !== base.desktop.said.join("\n") || new URL(view.url()).search) {
+          await view.goto(address);
+          await look(view);
+        }
+      }
+    } catch (error) {
+      found.push([address, [`the walk stopped: ${same(String(error.message).split("\n")[0])}`]]);
+    }
+    await view.close();
+    lines[address] = found.flatMap(([name, text]) => [`## ${name}`, ...text.filter((line) => line.trim())]);
+  }
+  const waiting = [...PAGES];
+  await Promise.all([1, 2, 3, 4].map(async () => { while (waiting.length) await visit(waiting.shift()); }));
+  console.log(JSON.stringify({ name: "lines", ok: true, lines: PAGES.flatMap((address) => lines[address] ?? []) }));
 };
 
 const walk = process.argv[2];

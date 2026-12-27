@@ -1574,6 +1574,36 @@ class OllamaChatTranslationTests(unittest.TestCase):
 # ---------------------------------------------------------------------------
 
 
+class RefusalTests(unittest.TestCase):
+    def test_a_refusal_in_its_own_field_is_the_answer(self) -> None:
+        # The hidden reasoning stays hidden: a refusal is an answer, so nothing has to stand in for one.
+        refused = {"content": None, "reasoning_content": "secret thought", "refusal": "I cannot do that."}
+        whole = {"model": "m", "choices": [{"message": refused, "finish_reason": "stop"}]}
+        chunks = [{"model": "m", "choices": [{"delta": delta, "finish_reason": reason}]} for delta, reason in (
+            ({"reasoning_content": "secret thought"}, None), ({"refusal": "I cannot "}, None),
+            ({"refusal": "do that."}, None), ({}, "stop"))]
+        frames = [json.loads(f.split("data: ", 1)[1]) for f in anthro.canonical_stream_to_messages_sse(chunks)]
+        got = {
+            "messages": "".join(b.get("text", "?") for b in anthro.canonical_response_to_messages(whole)["content"]),
+            "messages stream": "".join(f["delta"].get("text", "?") for f in frames if f["type"] == "content_block_delta"),
+            "chat": oll.canonical_response_to_chat(whole)["message"]["content"],
+            "generate": oll.canonical_response_to_generate(whole)["response"],
+        }
+        for endpoint in ("chat", "generate"):
+            tr = oll.OllamaStreamTranslator(endpoint=endpoint)
+            objs = [obj for chunk in chunks for obj in tr.feed(chunk)] + tr.finish()
+            got[endpoint + " stream"] = "".join(
+                obj["message"]["content"] if endpoint == "chat" else obj["response"] for obj in objs)
+        self.assertEqual(got, dict.fromkeys(got, "I cannot do that."))
+        # A think block that never closed does not swallow the refusal.
+        unclosed = {"choices": [{"message": {"content": "<think>secret", "refusal": "No."}, "finish_reason": "stop"}]}
+        self.assertEqual(anthro.canonical_response_to_messages(unclosed)["content"], [{"type": "text", "text": "No."}])
+        frames = "".join(anthro.canonical_stream_to_messages_sse([
+            {"choices": [{"delta": unclosed["choices"][0]["message"], "finish_reason": "stop"}]}]))
+        self.assertIn('"No."', frames)
+        self.assertNotIn("event: error", frames)
+
+
 class OllamaGenerateTranslationTests(unittest.TestCase):
     def test_generate_request_translates_prompt_and_system(self) -> None:
         body = {

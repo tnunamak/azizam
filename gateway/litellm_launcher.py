@@ -6,6 +6,7 @@ installed package. Re-verify the version and function fingerprint on upgrades.
 from __future__ import annotations
 
 import argparse
+import functools
 import hashlib
 import importlib.metadata
 import inspect
@@ -78,6 +79,108 @@ def install_broken_stream_shim() -> None:
     CustomStreamWrapper.finish_reason_handler = finish_or_report
 
 
+def install_refusal_shim() -> None:
+    """Keep the words of a refusal, which some models send in a field of their own.
+
+    Upstream drops every streamed piece that holds only a refusal, and moves the refusal of a whole answer into
+    ``provider_specific_fields``, where apps do not look.
+    """
+    from litellm.litellm_core_utils.streaming_handler import CustomStreamWrapper
+    from litellm.types.utils import Message
+
+    non_empty = getattr(CustomStreamWrapper, "is_chunk_non_empty", None)
+    build = Message.__init__
+    if (not inspect.isfunction(non_empty) or "model_response" not in inspect.signature(non_empty).parameters
+            or "provider_specific_fields" not in inspect.signature(build).parameters):
+        raise UnsupportedContentProfile("LiteLLM message symbols changed; re-verify the refusal shim before starting.")
+
+    def non_empty_or_refusal(self, completion_obj, model_response, response_obj):
+        return (non_empty(self, completion_obj, model_response, response_obj)
+                or bool(getattr(model_response.choices[0].delta, "refusal", None)))
+
+    @functools.wraps(build)
+    def build_with_refusal(self, *args, provider_specific_fields=None, **kwargs):
+        if provider_specific_fields and provider_specific_fields.get("refusal"):
+            provider_specific_fields = dict(provider_specific_fields)
+            kwargs["refusal"] = provider_specific_fields.pop("refusal")
+        build(self, *args, provider_specific_fields=provider_specific_fields, **kwargs)
+
+    CustomStreamWrapper.is_chunk_non_empty = non_empty_or_refusal
+    Message.__init__ = build_with_refusal
+
+
+def install_single_try_shim() -> None:
+    """Let a setting of no repeats hold for embeddings too. Upstream reads 0 there as "not set" and repeats twice."""
+    import litellm
+
+    if not isinstance(getattr(litellm, "DEFAULT_MAX_RETRIES", None), int):
+        raise UnsupportedContentProfile("LiteLLM retry default changed; re-verify the single-try shim before starting.")
+    litellm.DEFAULT_MAX_RETRIES = 0
+
+
+def _never_connected(error: BaseException, before: BaseException | None) -> bool:
+    """Whether no connection to the engine was made, so it cannot have seen the request.
+
+    Read from the first cause: upstream gives a connection that broke after the request was sent the same outer names.
+    ``before`` is the error that was already being handled when the engine was asked; Python links it to a new one,
+    and it says nothing about this engine.
+    """
+    import aiohttp
+    import httpcore
+
+    seen: set[int] = {id(before)}
+    cause: BaseException | None = error
+    while cause is not None and id(cause) not in seen:
+        if isinstance(cause, (aiohttp.ClientConnectorError, aiohttp.ConnectionTimeoutError,
+                              httpcore.ConnectError, httpcore.ConnectTimeout)):
+            return True
+        seen.add(id(cause))
+        cause = cause.__cause__ or cause.__context__
+    return False
+
+
+def install_next_engine_shim() -> None:
+    """When an engine cannot be reached, ask the next engine that offers the same model.
+
+    Upstream picks one of them for each request, and a request is sent once. This is no repeat: the engine that is off
+    never got the request. An engine that was reached is never asked again, because it may charge. An engine that the
+    gateway itself starts and stops is reached through the gateway, so it is not left out here when it is off.
+    """
+    from litellm import Router
+
+    call = getattr(Router, "make_call", None)
+    if (not inspect.iscoroutinefunction(call) or list(inspect.signature(call).parameters)[:2] != ["self", "original_function"]
+            or not inspect.isfunction(getattr(Router, "get_model_list", None))
+            or not inspect.isfunction(getattr(Router, "has_model_id", None))):
+        raise UnsupportedContentProfile("LiteLLM router symbols changed; re-verify the next-engine shim before starting.")
+
+    @functools.wraps(call)
+    async def call_or_next(self, original_function, *args, **kwargs):
+        name, before = kwargs.get("model"), sys.exc_info()[1]
+        try:
+            return await call(self, original_function, *args, **kwargs)
+        except Exception as error:
+            if not isinstance(name, str) or self.has_model_id(name) or not _never_connected(error, before):
+                raise
+            tried = ((kwargs.get("litellm_metadata") or kwargs.get("metadata") or {}).get("model_info") or {}).get("id")
+            engines = [(row.get("model_info") or {}).get("id") for row in self.get_model_list(model_name=name) or []]
+            if tried not in engines:  # which engine was asked is not known, so none can be left out
+                raise
+            unreachable = error
+        # Outside the handler: an error of the next engine must not be linked to this one.
+        for engine in engines:
+            if engine == tried:
+                continue
+            try:
+                return await call(self, original_function, *args, **{**kwargs, "model": engine})
+            except Exception as error:
+                if not _never_connected(error, before):
+                    raise
+        raise unreachable
+
+    Router.make_call = call_or_next
+
+
 def require_single_process(argv, env) -> None:
     """Spawned interpreters would import the unpatched upstream application."""
     # LiteLLM also reads DEFAULT_NUM_WORKERS_LITELLM_PROXY as the --num_workers default.
@@ -109,6 +212,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         install_no_content_shim()
         install_broken_stream_shim()
+        install_refusal_shim()
+        install_single_try_shim()
+        install_next_engine_shim()
         # Upstream applies LITELLM_LOG to the handler but readiness reports
         # logger levels. Set both sides of the effective diagnostic contract.
         for name in ("LiteLLM", "LiteLLM Router", "LiteLLM Proxy"):

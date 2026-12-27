@@ -684,6 +684,7 @@
           "input_modalities": [],
           "max_tokens": 1000,
           "output_modalities": [],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "language"
         }
@@ -717,6 +718,7 @@
           "output_modalities": [
             "audio"
           ],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "audio"
         }
@@ -741,6 +743,7 @@
           "output_modalities": [
             "text"
           ],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "language"
         }
@@ -765,6 +768,7 @@
           "output_modalities": [
             "text"
           ],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "language"
         }
@@ -789,6 +793,7 @@
           "output_modalities": [
             "text"
           ],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "image"
         }
@@ -815,6 +820,7 @@
           "output_modalities": [
             "image"
           ],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "image"
         }
@@ -839,6 +845,7 @@
           "output_modalities": [
             "image"
           ],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "image"
         }
@@ -863,6 +870,7 @@
           "output_modalities": [
             "audio"
           ],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "audio"
         }
@@ -887,6 +895,7 @@
           "output_modalities": [
             "text"
           ],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "audio"
         }
@@ -911,6 +920,7 @@
           "output_modalities": [
             "text"
           ],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "audio"
         }
@@ -935,6 +945,7 @@
           "output_modalities": [
             "text"
           ],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "language"
         }
@@ -959,6 +970,7 @@
           "output_modalities": [
             "embedding"
           ],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "embedding"
         }
@@ -983,6 +995,7 @@
           "output_modalities": [
             "text"
           ],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "reranking"
         }
@@ -1010,6 +1023,7 @@
           "output_modalities": [
             "video"
           ],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "video"
         }
@@ -1034,6 +1048,7 @@
           "output_modalities": [
             "video"
           ],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "video"
         }
@@ -1058,6 +1073,7 @@
           "output_modalities": [
             "text"
           ],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "language"
         }
@@ -1078,6 +1094,7 @@
           "output_modalities": [
             "embedding"
           ],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "embedding"
         }
@@ -1107,6 +1124,7 @@
           "output_modalities": [
             "text"
           ],
+          "reasoning_efforts": [],
           "tags": [
             "vision"
           ],
@@ -1140,6 +1158,7 @@
           "output_modalities": [
             "text"
           ],
+          "reasoning_efforts": [],
           "tags": [
             "reasoning",
             "vision"
@@ -1170,6 +1189,7 @@
           "output_modalities": [
             "image"
           ],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "image"
         }
@@ -1199,6 +1219,7 @@
           "output_modalities": [
             "text"
           ],
+          "reasoning_efforts": [],
           "tags": [
             "reasoning"
           ],
@@ -1225,6 +1246,7 @@
           "output_modalities": [
             "text"
           ],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "decision"
         }
@@ -1249,6 +1271,7 @@
           "output_modalities": [
             "text"
           ],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "language"
         }
@@ -1274,6 +1297,7 @@
           "output_modalities": [
             "text"
           ],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "language"
         }
@@ -1298,6 +1322,7 @@
           "output_modalities": [
             "text"
           ],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "decision"
         }
@@ -1322,6 +1347,7 @@
           "output_modalities": [
             "embedding"
           ],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "embedding"
         }
@@ -1347,6 +1373,7 @@
           "output_modalities": [
             "text"
           ],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "reranking"
         }
@@ -1376,6 +1403,7 @@
           "output_modalities": [
             "text"
           ],
+          "reasoning_efforts": [],
           "tags": [
             "vision"
           ],
@@ -1403,6 +1431,7 @@
           "output_modalities": [
             "audio"
           ],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "audio"
         }
@@ -1429,6 +1458,7 @@
           "output_modalities": [
             "image"
           ],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "image"
         }
@@ -1453,6 +1483,7 @@
           "output_modalities": [
             "image"
           ],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "image"
         }
@@ -1477,6 +1508,7 @@
           "output_modalities": [
             "image"
           ],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "image"
         }
@@ -1501,6 +1533,7 @@
           "output_modalities": [
             "video"
           ],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "video"
         }
@@ -1527,6 +1560,7 @@
           "output_modalities": [
             "video"
           ],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "video"
         }
@@ -2010,6 +2044,7 @@
           "output_modalities": [
             "text"
           ],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "language"
         }
@@ -2037,6 +2072,7 @@
           "output_modalities": [
             "text"
           ],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "language"
         }
@@ -2064,6 +2100,7 @@
           "output_modalities": [
             "text"
           ],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "decision"
         }
@@ -2091,6 +2128,7 @@
           "output_modalities": [
             "image"
           ],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "image"
         }
@@ -2118,6 +2156,7 @@
           "output_modalities": [
             "video"
           ],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "video"
         }
@@ -2145,6 +2184,7 @@
           "output_modalities": [
             "audio"
           ],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "audio"
         }
@@ -2172,6 +2212,7 @@
           "output_modalities": [
             "audio"
           ],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "audio"
         }
@@ -2199,6 +2240,7 @@
         "output_modalities": [
           "audio"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "audio"
       }
@@ -2223,6 +2265,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "language"
       }
@@ -2247,6 +2290,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "image"
       }
@@ -2273,6 +2317,7 @@
         "output_modalities": [
           "image"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "image"
       }
@@ -2297,6 +2342,7 @@
         "output_modalities": [
           "image"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "image"
       }
@@ -2321,6 +2367,7 @@
         "output_modalities": [
           "audio"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "audio"
       }
@@ -2345,6 +2392,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "audio"
       }
@@ -2369,6 +2417,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "audio"
       }
@@ -2393,6 +2442,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "language"
       }
@@ -2417,6 +2467,7 @@
         "output_modalities": [
           "embedding"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "embedding"
       }
@@ -2441,6 +2492,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "reranking"
       }
@@ -2467,6 +2519,7 @@
         "output_modalities": [
           "video"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "video"
       }
@@ -2491,6 +2544,7 @@
         "output_modalities": [
           "video"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "video"
       }
@@ -2554,6 +2608,7 @@
           "output_modalities": [
             "text"
           ],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "language"
         }
@@ -2583,6 +2638,7 @@
           "output_modalities": [
             "text"
           ],
+          "reasoning_efforts": [],
           "tags": [
             "vision"
           ],
@@ -2609,6 +2665,7 @@
           "output_modalities": [
             "text"
           ],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "language"
         }
@@ -2633,6 +2690,7 @@
           "output_modalities": [
             "text"
           ],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "language"
         }
@@ -2658,6 +2716,7 @@
           "output_modalities": [
             "text"
           ],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "language"
         }
@@ -2682,6 +2741,7 @@
           "output_modalities": [
             "text"
           ],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "language"
         }
@@ -2706,6 +2766,7 @@
           "output_modalities": [
             "text"
           ],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "language"
         }
@@ -2730,6 +2791,7 @@
           "output_modalities": [
             "text"
           ],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "language"
         }
@@ -2757,6 +2819,7 @@
           "output_modalities": [
             "text"
           ],
+          "reasoning_efforts": [],
           "tags": [
             "reasoning"
           ],
@@ -2783,6 +2846,7 @@
           "output_modalities": [
             "text"
           ],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "audio"
         }
@@ -2807,6 +2871,7 @@
           "output_modalities": [
             "text"
           ],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "image"
         }
@@ -2831,6 +2896,7 @@
           "output_modalities": [
             "text"
           ],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "language"
         }
@@ -2860,6 +2926,7 @@
           "output_modalities": [
             "text"
           ],
+          "reasoning_efforts": [],
           "tags": [
             "vision"
           ],
@@ -2886,6 +2953,7 @@
           "output_modalities": [
             "image"
           ],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "image"
         }
@@ -2912,6 +2980,7 @@
           "output_modalities": [
             "image"
           ],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "image"
         }
@@ -2936,6 +3005,7 @@
           "output_modalities": [
             "image"
           ],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "image"
         }
@@ -2960,6 +3030,7 @@
           "output_modalities": [
             "image"
           ],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "image"
         }
@@ -2985,6 +3056,7 @@
           "output_modalities": [
             "image"
           ],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "image"
         }
@@ -3009,6 +3081,7 @@
           "output_modalities": [
             "image"
           ],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "image"
         }
@@ -3033,6 +3106,7 @@
           "output_modalities": [
             "image"
           ],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "image"
         }
@@ -3057,6 +3131,7 @@
           "output_modalities": [
             "image"
           ],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "image"
         }
@@ -3081,6 +3156,7 @@
           "output_modalities": [
             "image"
           ],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "image"
         }
@@ -3105,6 +3181,7 @@
           "output_modalities": [
             "image"
           ],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "audio"
         }
@@ -3129,6 +3206,7 @@
           "output_modalities": [
             "image"
           ],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "image"
         }
@@ -3153,6 +3231,7 @@
           "output_modalities": [
             "image"
           ],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "image"
         }
@@ -3177,6 +3256,7 @@
           "output_modalities": [
             "image"
           ],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "image"
         }
@@ -3202,6 +3282,7 @@
           "input_modalities": [],
           "max_tokens": null,
           "output_modalities": [],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "audio"
         }
@@ -3218,6 +3299,7 @@
           "input_modalities": [],
           "max_tokens": null,
           "output_modalities": [],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "image"
         }
@@ -3255,6 +3337,7 @@
           "output_modalities": [
             "text"
           ],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "language"
         }
@@ -3280,6 +3363,7 @@
           "output_modalities": [
             "text"
           ],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "language"
         }
@@ -3306,6 +3390,7 @@
           "output_modalities": [
             "text"
           ],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "language"
         }
@@ -3330,6 +3415,7 @@
           "output_modalities": [
             "text"
           ],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "language"
         }
@@ -3364,6 +3450,7 @@
           "output_modalities": [
             "text"
           ],
+          "reasoning_efforts": [],
           "tags": [
             "reasoning",
             "vision"
@@ -3396,6 +3483,7 @@
           "output_modalities": [
             "text"
           ],
+          "reasoning_efforts": [],
           "tags": [
             "tool-use"
           ],
@@ -3426,6 +3514,7 @@
           "output_modalities": [
             "text"
           ],
+          "reasoning_efforts": [],
           "tags": [
             "tool-use"
           ],
@@ -3461,6 +3550,7 @@
           "output_modalities": [
             "text"
           ],
+          "reasoning_efforts": [],
           "tags": [
             "vision"
           ],
@@ -3488,6 +3578,7 @@
           "output_modalities": [
             "text"
           ],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "language"
         }
@@ -3521,6 +3612,7 @@
           "output_modalities": [
             "text"
           ],
+          "reasoning_efforts": [],
           "tags": [
             "tool-use",
             "reasoning",
@@ -3549,6 +3641,7 @@
           "output_modalities": [
             "text"
           ],
+          "reasoning_efforts": [],
           "tags": [],
           "type": "language"
         }
@@ -3588,6 +3681,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [
           "tool-use"
         ],
@@ -3616,6 +3710,7 @@
         "output_modalities": [
           "image"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "image"
       }
@@ -3642,6 +3737,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "image"
       }
@@ -3668,6 +3764,7 @@
         "output_modalities": [
           "image"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "image"
       }
@@ -3694,6 +3791,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "image"
       }
@@ -3720,6 +3818,7 @@
         "output_modalities": [
           "image"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "audio"
       }
@@ -3746,6 +3845,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "audio"
       }
@@ -3770,6 +3870,7 @@
         "output_modalities": [
           "audio"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "audio"
       }
@@ -3794,6 +3895,7 @@
         "output_modalities": [
           "audio"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "audio"
       }
@@ -3818,6 +3920,7 @@
         "output_modalities": [
           "image"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "audio"
       }
@@ -3844,6 +3947,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "audio"
       }
@@ -3868,6 +3972,7 @@
         "output_modalities": [
           "audio"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "audio"
       }
@@ -3892,6 +3997,7 @@
         "output_modalities": [
           "audio"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "audio"
       }
@@ -3916,6 +4022,7 @@
         "output_modalities": [
           "image"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "image"
       }
@@ -3942,6 +4049,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "image"
       }
@@ -3968,6 +4076,7 @@
         "output_modalities": [
           "image"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "language"
       }
@@ -3994,6 +4103,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "language"
       }
@@ -4018,6 +4128,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "language"
       }
@@ -4042,6 +4153,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "language"
       }
@@ -4066,6 +4178,7 @@
         "output_modalities": [
           "image"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "language"
       }
@@ -4092,6 +4205,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "language"
       }
@@ -4116,6 +4230,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "language"
       }
@@ -4140,6 +4255,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "language"
       }
@@ -4164,6 +4280,7 @@
         "output_modalities": [
           "image"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "language"
       }
@@ -4190,6 +4307,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "language"
       }
@@ -4214,6 +4332,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "language"
       }
@@ -4238,6 +4357,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "language"
       }
@@ -4262,6 +4382,7 @@
         "output_modalities": [
           "image"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "image"
       }
@@ -4288,6 +4409,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "image"
       }
@@ -4314,6 +4436,7 @@
         "output_modalities": [
           "image"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "decision"
       }
@@ -4340,6 +4463,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "decision"
       }
@@ -4364,6 +4488,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "decision"
       }
@@ -4388,6 +4513,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "decision"
       }
@@ -4412,6 +4538,7 @@
         "output_modalities": [
           "image"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "decision"
       }
@@ -4438,6 +4565,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "decision"
       }
@@ -4462,6 +4590,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "decision"
       }
@@ -4486,6 +4615,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "decision"
       }
@@ -4510,6 +4640,7 @@
         "output_modalities": [
           "image"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "image"
       }
@@ -4536,6 +4667,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "image"
       }
@@ -4562,6 +4694,7 @@
         "output_modalities": [
           "image"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "image"
       }
@@ -4588,6 +4721,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "image"
       }
@@ -4614,6 +4748,7 @@
         "output_modalities": [
           "image"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "image"
       }
@@ -4640,6 +4775,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "image"
       }
@@ -4664,6 +4800,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "image"
       }
@@ -4688,6 +4825,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "image"
       }
@@ -4712,6 +4850,7 @@
         "output_modalities": [
           "image"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "image"
       }
@@ -4738,6 +4877,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "image"
       }
@@ -4764,6 +4904,7 @@
         "output_modalities": [
           "image"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "image"
       }
@@ -4790,6 +4931,7 @@
         "output_modalities": [
           "image"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "image"
       }
@@ -4814,6 +4956,7 @@
         "output_modalities": [
           "image"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "image"
       }
@@ -4840,6 +4983,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "image"
       }
@@ -4864,6 +5008,7 @@
         "output_modalities": [
           "image"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "image"
       }
@@ -4888,6 +5033,7 @@
         "output_modalities": [
           "image"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "image"
       }
@@ -4912,6 +5058,7 @@
         "output_modalities": [
           "image"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "image"
       }
@@ -4938,6 +5085,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "image"
       }
@@ -4962,6 +5110,7 @@
         "output_modalities": [
           "image"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "image"
       }
@@ -4986,6 +5135,7 @@
         "output_modalities": [
           "image"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "image"
       }
@@ -5010,6 +5160,7 @@
         "output_modalities": [
           "image"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "image"
       }
@@ -5036,6 +5187,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "image"
       }
@@ -5062,6 +5214,7 @@
         "output_modalities": [
           "image"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "language"
       }
@@ -5088,6 +5241,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "language"
       }
@@ -5112,6 +5266,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "language"
       }
@@ -5136,6 +5291,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "language"
       }
@@ -5160,6 +5316,7 @@
         "output_modalities": [
           "image"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "language"
       }
@@ -5186,6 +5343,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "language"
       }
@@ -5210,6 +5368,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "language"
       }
@@ -5234,6 +5393,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "language"
       }
@@ -5258,6 +5418,7 @@
         "output_modalities": [
           "image"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "image"
       }
@@ -5284,6 +5445,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "image"
       }
@@ -5310,6 +5472,7 @@
         "output_modalities": [
           "image"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "audio"
       }
@@ -5336,6 +5499,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "audio"
       }
@@ -5360,6 +5524,7 @@
         "output_modalities": [
           "audio"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "audio"
       }
@@ -5384,6 +5549,7 @@
         "output_modalities": [
           "audio"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "audio"
       }
@@ -5408,6 +5574,7 @@
         "output_modalities": [
           "image"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "audio"
       }
@@ -5434,6 +5601,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "audio"
       }
@@ -5458,6 +5626,7 @@
         "output_modalities": [
           "audio"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "audio"
       }
@@ -5482,6 +5651,7 @@
         "output_modalities": [
           "audio"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "audio"
       }
@@ -5506,6 +5676,7 @@
         "output_modalities": [
           "image"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "audio"
       }
@@ -5532,6 +5703,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "audio"
       }
@@ -5556,6 +5728,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "audio"
       }
@@ -5580,6 +5753,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "audio"
       }
@@ -5604,6 +5778,7 @@
         "output_modalities": [
           "image"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "audio"
       }
@@ -5630,6 +5805,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "audio"
       }
@@ -5654,6 +5830,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "audio"
       }
@@ -5678,6 +5855,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "audio"
       }
@@ -5702,6 +5880,7 @@
         "output_modalities": [
           "image"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "image"
       }
@@ -5728,6 +5907,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "image"
       }
@@ -5754,6 +5934,7 @@
         "output_modalities": [
           "image"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "language"
       }
@@ -5780,6 +5961,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "language"
       }
@@ -5804,6 +5986,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "language"
       }
@@ -5828,6 +6011,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "language"
       }
@@ -5852,6 +6036,7 @@
         "output_modalities": [
           "image"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "embedding"
       }
@@ -5878,6 +6063,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "embedding"
       }
@@ -5902,6 +6088,7 @@
         "output_modalities": [
           "embedding"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "embedding"
       }
@@ -5926,6 +6113,7 @@
         "output_modalities": [
           "embedding"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "embedding"
       }
@@ -5950,6 +6138,7 @@
         "output_modalities": [
           "image"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "reranking"
       }
@@ -5976,6 +6165,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "reranking"
       }
@@ -6000,6 +6190,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "reranking"
       }
@@ -6024,6 +6215,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "reranking"
       }
@@ -6048,6 +6240,7 @@
         "output_modalities": [
           "image"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "video"
       }
@@ -6074,6 +6267,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "video"
       }
@@ -6100,6 +6294,7 @@
         "output_modalities": [
           "video"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "video"
       }
@@ -6126,6 +6321,7 @@
         "output_modalities": [
           "video"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "video"
       }
@@ -6150,6 +6346,7 @@
         "output_modalities": [
           "image"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "video"
       }
@@ -6176,6 +6373,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "video"
       }
@@ -6200,6 +6398,7 @@
         "output_modalities": [
           "video"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "video"
       }
@@ -6224,6 +6423,7 @@
         "output_modalities": [
           "video"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "video"
       }
@@ -6248,6 +6448,7 @@
         "output_modalities": [
           "image"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "video"
       }
@@ -6274,6 +6475,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "video"
       }
@@ -6298,6 +6500,7 @@
         "output_modalities": [
           "video"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "video"
       }
@@ -6322,6 +6525,7 @@
         "output_modalities": [
           "video"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "video"
       }
@@ -6346,6 +6550,7 @@
         "output_modalities": [
           "image"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "image"
       }
@@ -6372,6 +6577,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "image"
       }
@@ -6398,6 +6604,7 @@
         "output_modalities": [
           "image"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "image"
       }
@@ -6424,6 +6631,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "image"
       }
@@ -6452,6 +6660,7 @@
         "output_modalities": [
           "audio"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "audio"
       }
@@ -6476,6 +6685,7 @@
         "output_modalities": [
           "audio"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "audio"
       }
@@ -6500,6 +6710,7 @@
         "output_modalities": [
           "audio"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "audio"
       }
@@ -6524,6 +6735,7 @@
         "output_modalities": [
           "audio"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "audio"
       }
@@ -6550,6 +6762,7 @@
         "output_modalities": [
           "image"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "image"
       }
@@ -6576,6 +6789,7 @@
         "output_modalities": [
           "image"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "image"
       }
@@ -6600,6 +6814,7 @@
         "output_modalities": [
           "image"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "image"
       }
@@ -6624,6 +6839,7 @@
         "output_modalities": [
           "image"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "image"
       }
@@ -6648,6 +6864,7 @@
         "output_modalities": [
           "video"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "video"
       }
@@ -6674,6 +6891,7 @@
         "output_modalities": [
           "video"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "video"
       }
@@ -6700,6 +6918,7 @@
         "output_modalities": [
           "video"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "video"
       }
@@ -6726,6 +6945,7 @@
         "output_modalities": [
           "video"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "video"
       }
@@ -6752,6 +6972,7 @@
         "output_modalities": [
           "video"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "video"
       }
@@ -6780,6 +7001,7 @@
         "output_modalities": [
           "video"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "video"
       }
@@ -6804,6 +7026,7 @@
         "output_modalities": [
           "video"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "video"
       }
@@ -6828,6 +7051,7 @@
         "output_modalities": [
           "video"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "video"
       }
@@ -6854,6 +7078,7 @@
         "output_modalities": [
           "video"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "video"
       }
@@ -6880,6 +7105,7 @@
         "output_modalities": [
           "video"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "video"
       }
@@ -6906,6 +7132,7 @@
         "output_modalities": [
           "video"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "video"
       }
@@ -6934,6 +7161,7 @@
         "output_modalities": [
           "video"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "video"
       }
@@ -6958,6 +7186,7 @@
         "output_modalities": [
           "video"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "video"
       }
@@ -6982,6 +7211,7 @@
         "output_modalities": [
           "video"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "video"
       }
@@ -7007,6 +7237,7 @@
         "input_modalities": [],
         "max_tokens": null,
         "output_modalities": [],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "audio"
       }
@@ -7040,6 +7271,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [
           "tool-use",
           "reasoning",
@@ -7061,6 +7293,7 @@
         "input_modalities": [],
         "max_tokens": null,
         "output_modalities": [],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "language"
       }
@@ -7077,6 +7310,7 @@
         "input_modalities": [],
         "max_tokens": null,
         "output_modalities": [],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "language"
       }
@@ -7094,6 +7328,7 @@
         "input_modalities": [],
         "max_tokens": 0,
         "output_modalities": [],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "language"
       }
@@ -7120,6 +7355,7 @@
         "output_modalities": [
           "image"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "image"
       }
@@ -7137,6 +7373,7 @@
         "input_modalities": [],
         "max_tokens": null,
         "output_modalities": [],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "embedding"
       }
@@ -7154,6 +7391,7 @@
         "input_modalities": [],
         "max_tokens": null,
         "output_modalities": [],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "language"
       }
@@ -7175,6 +7413,7 @@
         "input_modalities": [],
         "max_tokens": null,
         "output_modalities": [],
+        "reasoning_efforts": [],
         "tags": [
           "tool-use",
           "vision",
@@ -7195,6 +7434,7 @@
         "input_modalities": [],
         "max_tokens": null,
         "output_modalities": [],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "language"
       }
@@ -7240,6 +7480,7 @@
         "output_modalities": [
           "audio"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "audio"
       }
@@ -7264,6 +7505,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "language"
       }
@@ -7288,6 +7530,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "decision"
       }
@@ -7312,6 +7555,7 @@
         "output_modalities": [
           "embedding"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "embedding"
       }
@@ -7338,6 +7582,7 @@
         "output_modalities": [
           "image"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "image"
       }
@@ -7362,6 +7607,7 @@
         "output_modalities": [
           "image"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "image"
       }
@@ -7387,6 +7633,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "reranking"
       }
@@ -7411,6 +7658,7 @@
         "output_modalities": [
           "audio"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "audio"
       }
@@ -7435,6 +7683,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "audio"
       }
@@ -7460,6 +7709,7 @@
         "output_modalities": [
           "video"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "video"
       }
@@ -7487,6 +7737,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "decision"
       }
@@ -7511,6 +7762,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "language"
       }
@@ -7538,6 +7790,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "language"
       }
@@ -7562,6 +7815,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "language"
       }
@@ -7586,6 +7840,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "decision"
       }
@@ -7610,6 +7865,7 @@
         "output_modalities": [
           "embedding"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "embedding"
       }
@@ -7635,6 +7891,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "language"
       }
@@ -7662,6 +7919,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "reranking"
       }
@@ -7686,6 +7944,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "language"
       }
@@ -7713,6 +7972,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "language"
       }
@@ -7740,6 +8000,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "language"
       }
@@ -7766,6 +8027,7 @@
         "output_modalities": [
           "text"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "language"
       }
@@ -7790,6 +8052,7 @@
         "output_modalities": [
           "embedding"
         ],
+        "reasoning_efforts": [],
         "tags": [],
         "type": "embedding"
       }

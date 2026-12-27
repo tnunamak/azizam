@@ -8,7 +8,7 @@ from urllib.parse import quote
 VERSION = "2025-06-18"
 PREFIX = "agents-and-everyday-care/"
 TOOLS = {
-    "capabilities", "run", "job", "view_asset", "requests", "report_problem", "rename_app",
+    "capabilities", "run", "job", "view_asset", "requests", "report_problem", "rename_app", "rename_key", "retention",
 }
 GUIDE = {"tool": "report_problem", "rest": "POST /gateway/v1/problem-reports"}
 USAGE = {"prompt_tokens": 3, "completion_tokens": 5, "total_tokens": 8}
@@ -162,7 +162,8 @@ def agents_care(run):
         discovered = body(run.client.get("/.well-known/azizam", timeout=5))["mcp"]["tools"]
         selected = {entry["name"]: entry for entry in listed if entry["name"] in TOOLS}
         expected = {entry["name"]: entry for entry in discovered if entry["name"] in TOOLS}
-        checks.equal("tool-names", sorted(TOOLS), sorted(selected))
+                # The tool list holds exactly these tools, no extra entry.
+        checks.equal("tool-names", sorted(TOOLS), sorted(entry["name"] for entry in listed))
         checks.equal("tool-presentation", expected, {
             name: pick(entry, ("name", "title", "description")) for name, entry in selected.items()
         })
@@ -252,7 +253,7 @@ def agents_care(run):
 
     def rename():
         app_id = run.first_app["id"]
-        name = "Fixture renamed app"
+        name = "Fixture renamed app with a longer name"
         path = "/admin/api/apps/" + quote(app_id, safe="")
         result = body(run.client.patch(path, headers=run.csrf, json={"name": name}, timeout=5))["app"]
         checks.equal("app-label-save", {"id": app_id, "name": name}, pick(result, ("id", "name")))

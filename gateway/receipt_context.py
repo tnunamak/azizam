@@ -97,9 +97,9 @@ def served_locally(receipt: Mapping[str, Any]) -> bool:
     """Whether the receipt positively shows the request ran on this machine.
 
     ``remote: false`` alone is the default, so it is not enough. The receipt must also name
-    a backend, must not record a charge, and must show the request was served: it reached the
-    backend, which its ``started_at_ms`` records. A request that failed before routing never
-    reached one, so it is not counted local and reads as a cost not recorded.
+    a backend, must not record a charge, and must show the request was served (``served``). A
+    request that failed before routing never reached a backend, so it is not counted local and
+    reads as a cost not recorded.
     """
     backend = receipt.get("backend")
     if receipt.get("remote") is not False or not isinstance(backend, str) or not backend.strip():
@@ -119,11 +119,16 @@ def served_on_plan(receipt: Mapping[str, Any]) -> bool:
 
 
 def served(receipt: Mapping[str, Any]) -> bool:
-    """Whether the request reached its backend, which ``started_at_ms`` records."""
-    # Receipts written before start times were recorded have no started_at_ms key, so a success is their only
-    # evidence. Every receipt written since carries the key, so a success without a start time was not served.
-    before_start_times = "started_at_ms" not in receipt and receipt.get("status") == "succeeded"
-    return receipt.get("started_at_ms") is not None or before_start_times
+    """Whether the request reached its backend, which ``started_at_ms`` records.
+
+    Two kinds of receipt have no start time, and there a success is the evidence: those written before start
+    times were recorded (no such key), and those of background work (a video, a split song), which begins after
+    its request was answered. Any other success without one proves nothing: the receipt of a Responses request
+    names the paid provider that the chat request under it used, and says neither ``remote`` nor a cost.
+    """
+    if receipt.get("started_at_ms") is not None:
+        return True
+    return receipt.get("status") == "succeeded" and ("started_at_ms" not in receipt or bool(receipt.get("job_id")))
 
 
 def _at(data: Mapping[str, Any], *keys: str) -> Any:

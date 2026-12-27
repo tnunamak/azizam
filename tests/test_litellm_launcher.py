@@ -1,10 +1,13 @@
 """An upstream upgrade must re-verify the pinned no-content shim."""
 import asyncio
 import importlib.metadata
+import socket
 
 import pytest
 
 from gateway import litellm_launcher as launcher
+from tests.support.fake_upstream.app import FakeDisconnect
+from tests.support.fake_upstream.loopback import LoopbackServer
 
 
 def test_installed_version_and_patched_symbol_are_the_verified_pin(monkeypatch):
@@ -76,7 +79,9 @@ def test_launcher_sets_effective_logger_levels_before_server(monkeypatch):
     names = ('LiteLLM', 'LiteLLM Router', 'LiteLLM Proxy')
     for name in names:
         monkeypatch.setattr(logging.getLogger(name), 'level', logging.WARNING)
-    monkeypatch.setattr(launcher, 'install_no_content_shim', lambda: None)
+    for shim in ('install_no_content_shim', 'install_broken_stream_shim', 'install_refusal_shim',
+                 'install_single_try_shim', 'install_next_engine_shim'):
+        monkeypatch.setattr(launcher, shim, lambda: None)
     def start():
         assert all(logging.getLogger(name).getEffectiveLevel() == logging.CRITICAL for name in names)
     monkeypatch.setitem(sys.modules, 'litellm', SimpleNamespace(run_server=start))
@@ -86,58 +91,196 @@ def test_launcher_sets_effective_logger_levels_before_server(monkeypatch):
 DONE = '[DONE]'
 
 
-def _streamed(monkeypatch, *events):
-    """What the sidecar gives for an engine whose stream holds these events and then closes: (text, reason)."""
+@pytest.fixture
+def sidecar(monkeypatch):
+    """Ask an engine that gives ``body`` through the patched sidecar library: (text, refusal, reason)."""
     import httpx
     import litellm
     from litellm.litellm_core_utils.streaming_handler import CustomStreamWrapper
+    from litellm.types.utils import Message
     from openai import AsyncOpenAI, AsyncStream
     from tests.support.fake_upstream import FakeUpstream, VirtualClock, scenario_from_data
 
-    monkeypatch.setattr(AsyncStream, '_iter_events', AsyncStream._iter_events)
-    monkeypatch.setattr(CustomStreamWrapper, 'finish_reason_handler', CustomStreamWrapper.finish_reason_handler)
+    for owner, name in ((AsyncStream, '_iter_events'), (CustomStreamWrapper, 'finish_reason_handler'),
+                        (CustomStreamWrapper, 'is_chunk_non_empty'), (Message, '__init__')):
+        monkeypatch.setattr(owner, name, getattr(owner, name))
     launcher.install_broken_stream_shim()
-    engine = FakeUpstream(scenario_from_data({
-        'protocol': 'openai-compatible', 'name': 'stream-end',
-        'provenance': {'source': 'hand-written', 'reference': 'backlog 486'},
-        'exchanges': [{'id': 'stream', 'match': {'method': 'POST', 'path': '/v1/chat/completions'},
-                       'response': {'status': 200, 'body': [
-                           {'done': True} if event == DONE else {'event': event} for event in events]}}],
-    }), VirtualClock(), 'engine')
+    launcher.install_refusal_shim()
 
-    async def run():
+    async def run(body, stream):
+        engine = FakeUpstream(scenario_from_data({
+            'protocol': 'openai-compatible', 'name': 'answers',
+            'provenance': {'source': 'hand-written', 'reference': 'backlog 486, 487'},
+            'exchanges': [{'id': 'answer', 'match': {'method': 'POST', 'path': '/v1/chat/completions'},
+                           'response': {'status': 200, 'body' if stream else 'json': body}}],
+        }), VirtualClock(), 'engine')
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=engine)) as http:
             client = AsyncOpenAI(api_key='fixture', base_url='http://engine.test/v1', http_client=http, max_retries=0)
-            text, reason = '', None
+            answer = await litellm.acompletion(
+                model='openai/fixture', messages=[{'role': 'user', 'content': 'x'}], stream=stream, client=client)
+            if not stream:
+                return answer.model_dump()['choices'][0]
+            text, refusal, reason = '', '', None
             try:
-                async for chunk in await litellm.acompletion(
-                        model='openai/fixture', messages=[{'role': 'user', 'content': 'x'}], stream=True, client=client):
-                    if chunk.choices:
-                        text += chunk.choices[0].delta.content or ''
-                        reason = chunk.choices[0].finish_reason or reason
+                async for chunk in answer:
+                    for choice in chunk.model_dump()['choices']:
+                        text += choice['delta'].get('content') or ''
+                        refusal += choice['delta'].get('refusal') or ''
+                        reason = choice.get('finish_reason') or reason
             except litellm.exceptions.APIConnectionError:
                 reason = 'broke off'
-            return text, reason
+            return text, refusal, reason
 
-    return asyncio.run(run())
+    return lambda body, stream=True: asyncio.run(run(body, stream))
 
 
-def _piece(text=None, reason=None):
+def _piece(text=None, reason=None, **delta):
     return {'id': 'c', 'object': 'chat.completion.chunk', 'created': 1, 'model': 'fixture',
-            'choices': [{'index': 0, 'delta': {'content': text} if text else {}, 'finish_reason': reason}]}
+            'choices': [{'index': 0, 'delta': {'content': text} if text else delta, 'finish_reason': reason}]}
 
 
-@pytest.mark.parametrize('events,expected', [
-    ([_piece('A partial')], ('A partial', 'broke off')),
-    ([], ('', 'broke off')),
-    ([_piece('Whole'), _piece(reason='stop'), DONE], ('Whole', 'stop')),
-    ([_piece('Whole'), _piece(reason='stop')], ('Whole', 'stop')),
-    ([_piece('Cut by the limit'), _piece(reason='length'), DONE], ('Cut by the limit', 'length')),
-    # Some engines give no reason. Their [DONE] still says that the answer is whole.
-    ([_piece('No reason given'), DONE], ('No reason given', 'stop')),
-])
-def test_an_answer_that_broke_off_is_reported_and_a_whole_one_is_not(monkeypatch, events, expected):
-    assert _streamed(monkeypatch, *events) == expected
+def test_a_streamed_answer_arrives_whole_or_says_that_it_broke_off(sidecar):
+    cases = {
+        'broke off': ([_piece('A partial')], ('A partial', '', 'broke off')),
+        'nothing came': ([], ('', '', 'broke off')),
+        'whole': ([_piece('Whole'), _piece(reason='stop'), DONE], ('Whole', '', 'stop')),
+        'whole without [DONE]': ([_piece('Whole'), _piece(reason='stop')], ('Whole', '', 'stop')),
+        'cut by the limit': ([_piece('Cut'), _piece(reason='length'), DONE], ('Cut', '', 'length')),
+        # Some engines give no reason. Their [DONE] still says that the answer is whole.
+        'no reason given': ([_piece('Whole'), DONE], ('Whole', '', 'stop')),
+        'refusal': ([_piece(role='assistant', content=None, refusal='I '), _piece(refusal='cannot '),
+                     _piece(refusal='do that.'), _piece(reason='stop'), DONE], ('', 'I cannot do that.', 'stop')),
+    }
+    got = {name: sidecar([{'done': True} if event == DONE else {'event': event} for event in events])
+           for name, (events, _) in cases.items()}
+    assert got == {name: expected for name, (_, expected) in cases.items()}
+
+
+def test_the_refusal_of_a_whole_answer_is_where_apps_look(sidecar):
+    def message(**fields):
+        choice = sidecar({'id': 'c', 'object': 'chat.completion', 'created': 1, 'model': 'fixture', 'choices': [
+            {'index': 0, 'finish_reason': 'stop', 'message': {'role': 'assistant', **fields}}]}, stream=False)
+        return choice['message']
+
+    refused = message(content=None, refusal='I cannot do that.', mood='firm')
+    assert (refused['content'], refused['refusal']) == (None, 'I cannot do that.')
+    assert refused['provider_specific_fields'] == {'mood': 'firm'}
+    assert 'refusal' not in message(content='Yes.', refusal=None)
+
+
+def test_an_embeddings_request_to_a_failing_engine_is_sent_once(monkeypatch):
+    # LiteLLM reads "no repeats" (0) as "not set" for embeddings, so the compiled settings alone do not prove this.
+    import httpx
+    import litellm
+    from tests.support.fake_upstream import FakeUpstream, VirtualClock, scenario_from_data
+
+    monkeypatch.setattr(litellm, 'DEFAULT_MAX_RETRIES', 2)
+    launcher.install_single_try_shim()
+    engine = FakeUpstream(scenario_from_data({
+        'protocol': 'openai-compatible', 'name': 'failing-embeddings',
+        'provenance': {'source': 'hand-written', 'reference': 'backlog 518'},
+        'exchanges': [{'id': 'embed', 'repeat': True, 'match': {'method': 'POST', 'path': '/v1/embeddings'},
+                       'response': {'status': 500, 'json': {'error': {'message': 'broken'}}}}],
+    }), VirtualClock(), 'engine')
+
+    async def ask():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=engine)) as http:
+            monkeypatch.setattr(litellm, 'aclient_session', http)
+            with pytest.raises(litellm.exceptions.InternalServerError):
+                await litellm.aembedding(model='openai/fixture', input=['x'], api_key='fixture',
+                                         api_base='http://single-try.test/v1', num_retries=0, max_retries=0)
+
+    asyncio.run(ask())
+    assert len(engine.calls('embed')) == 1
+
+
+ANSWER = b'{"id":"a","object":"chat.completion","created":1,"model":"m","choices":[{"index":0,"finish_reason":"stop",' \
+         b'"message":{"role":"assistant","content":"here"}}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}'
+STREAM = (b'data: {"id":"a","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":'
+          b'{"role":"assistant","content":"here"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n')
+VECTORS = b'{"object":"list","model":"m","data":[{"object":"embedding","index":0,"embedding":[0.5]}],"usage":{"prompt_tokens":1,"total_tokens":1}}'
+
+
+async def _ask_engines(monkeypatch, second, *, times=1):
+    """One model name on an engine that is off and on two that do as ``second`` says: how each request ended, and what they got."""
+    import litellm
+    from litellm import Router
+
+    monkeypatch.setattr(litellm, 'DEFAULT_MAX_RETRIES', litellm.DEFAULT_MAX_RETRIES)
+    monkeypatch.setattr(Router, 'make_call', Router.make_call)
+    launcher.install_single_try_shim()
+    launcher.install_next_engine_shim()
+    got = []
+
+    async def engine(scope, receive, send):
+        body = (await receive())['body']
+        got.append(scope['path'])
+        if second == 'breaks':
+            raise FakeDisconnect  # the engine had the whole request and may have charged for it
+        streamed = b'"stream":true' in body.replace(b' ', b'')
+        text = STREAM if streamed else VECTORS if 'embeddings' in got[-1] else ANSWER
+        kind = b'text/event-stream' if streamed else b'application/json'
+        await send({'type': 'http.response.start', 'status': {'fails': 500, 'refuses': 400}.get(second, 200), 'headers': [(b'content-type', kind)]})
+        await send({'type': 'http.response.body', 'body': text})
+
+    off = socket.create_server(('127.0.0.1', 0))
+    closed = off.getsockname()[1]
+    off.close()
+    server = LoopbackServer(engine).start()
+    ports = [closed, server.port, server.port]
+    router = Router(num_retries=0, disable_cooldowns=True, model_list=[
+        {'model_name': 'shared', 'model_info': {'id': f'engine-{at}'}, 'litellm_params': {
+            'model': 'openai/m', 'api_key': 'fixture', 'api_base': f'http://127.0.0.1:{port}/v1', 'num_retries': 0, 'max_retries': 0}}
+        for at, port in enumerate(ports if second != 'off' else ports[:1] * 2)])
+    said = [{'role': 'user', 'content': 'x'}]
+    ended = []
+    try:
+        for _ in range(times):
+            for ask in ('whole', 'streamed', 'embeddings'):
+                try:
+                    if ask == 'embeddings':
+                        ended.append((await router.aembedding(model='shared', input=['x'])).data[0]['embedding'])
+                    elif ask == 'whole':
+                        ended.append((await router.acompletion(model='shared', messages=said)).choices[0].message.content)
+                    else:
+                        chunks = [c async for c in await router.acompletion(model='shared', messages=said, stream=True)]
+                        ended.append(''.join(c.choices[0].delta.content or '' for c in chunks if c.choices))
+                except Exception as error:
+                    ended.append(type(error).__name__)
+    finally:
+        server.stop()
+    return ended, got
+
+
+def test_a_model_on_several_engines_is_answered_while_one_of_them_is_off(monkeypatch):
+    ended, got = asyncio.run(_ask_engines(monkeypatch, 'answers', times=8))
+    assert ended == ['here', 'here', [0.5]] * 8
+    assert len(got) == 24
+
+
+@pytest.mark.parametrize('second,error', [
+    ('fails', 'InternalServerError'), ('breaks', 'InternalServerError'), ('refuses', 'BadRequestError')])
+def test_an_engine_that_was_reached_gets_each_request_once_and_its_own_error_arrives(monkeypatch, second, error):
+    ended, got = asyncio.run(_ask_engines(monkeypatch, second, times=8))
+    assert len(ended) == len(got) == 24
+    assert set(ended) == {error}
+
+
+def test_a_refused_connection_from_before_says_nothing_about_this_engine(monkeypatch):
+    async def ask_while_another_error_is_handled():
+        import aiohttp
+        try:
+            raise aiohttp.ConnectionTimeoutError('an earlier engine')
+        except aiohttp.ConnectionTimeoutError:
+            return await _ask_engines(monkeypatch, 'breaks', times=8)
+
+    ended, got = asyncio.run(ask_while_another_error_is_handled())
+    assert set(ended) == {'InternalServerError'} and len(got) == len(ended) == 24
+
+
+def test_a_model_whose_engines_are_all_off_says_so(monkeypatch):
+    ended, got = asyncio.run(_ask_engines(monkeypatch, 'off'))
+    assert got == [] and len(ended) == 3 and 'here' not in ended
 
 
 def test_changed_stream_symbols_refuse_to_start(monkeypatch, capsys):

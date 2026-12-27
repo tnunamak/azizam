@@ -528,6 +528,7 @@ async def execute_paid_litellm(
         capture_retention_facts(receipt)
     async with (attempt_recorder if attempt_recorder is not None else ReceiptLifecycleOwner(receipt)) as owner:
         try:
+            providers.require_no_request_fields(provider)
             if route_record is None and not _model_declared(provider, model):
                 raise providers.RemoteProviderNotAllowed("Remote model is not declared in the provider model allow-list")
             resolved_upstream_model = (str(route_record.get("upstream_model") or model) if route_record is not None

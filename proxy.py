@@ -152,7 +152,7 @@ from gateway.outbound_request import backend_request_headers, backend_query_stri
 from gateway import decisions_api, decision_provider_execution
 from gateway import model_fallbacks, model_routes, subscription_api, subscription_execution, subscription_kinds, subscription_oauth, subscription_store
 from gateway import exclusive_pool, idle_release, mesh_api, multipart_adapter, node_graph_runner, row_routes, workflow_adapters
-from gateway.decision_routing import DecisionRuntime
+from gateway.decision_routing import DecisionRuntime, ask_in_order
 from gateway import rerank as rerank_api
 from gateway import stable_aliases
 from gateway import model_metadata
@@ -203,6 +203,7 @@ from gateway.alias_policy import (
     AliasPolicyResolutionError,
     ResolvedRequestTarget,
     enters_route_dispatch,
+    request_adjustments,
     resolve_public_target,
     per_backend_transform_specs as _pure_per_backend_transform_specs,
     resolve_request_target as _pure_resolve_request_target,
@@ -332,7 +333,7 @@ from gateway.user_runtime import (
 )
 from gateway.audio_extensions import detect_unknown_audio_fields
 from gateway.backends.chat import build_chat_loopback_request
-from gateway.backends.embeddings import build_embeddings_loopback_request
+from gateway.backends.embeddings import build_embeddings_loopback_request, embedding_input_error
 from gateway.backends.cancellation import CancellationRegistryFull, cancellation_registry
 from gateway.drain import DRAIN_STATE, InflightMiddleware
 from gateway.backends.request_shape import (
@@ -3833,7 +3834,7 @@ def _alias_engine_available_for(operation: str) -> stable_aliases.EngineAvailabl
         if not bool_from_config(service.get("enabled"), True):
             return False
         if service_registry.is_remote_provider_config(service):
-            return True
+            return not service.get("request_fields")  # these engines' requests do not carry them
         if not service.get("host") or not service.get("port"):
             return False
         return True
@@ -4184,6 +4185,7 @@ async def _prepare_litellm_local_llm_request(
     body_json: Mapping[str, Any],
     enforce_gateway_policy: bool = True,
     activate_target: bool = True,
+    level_note: dict[str, Any] | None = None,
 ) -> tuple[Response | None, Mapping[str, Any]]:
     """Apply gateway-owned local readiness before LiteLLM execution.
 
@@ -4285,6 +4287,7 @@ async def _prepare_litellm_local_llm_request(
         request_path=request_path,
         target=resolved_target,
         execution_service_id=target_backend or "",
+        level_note=level_note,
     )
     if policy_error is not None:
         return policy_error, body
@@ -6327,6 +6330,7 @@ async def _dispatch_stt_attempts(
     started_at = time.monotonic()
     receipt = _stt_receipt(request=request, auth_context=auth_context, operation=operation, service_id=execution.service_id)
     requested_name = peeked_model.strip() if peeked_model else None
+    receipt.requested_model = requested_name
     decision = None if model_unpeeked else _apply_selected_stt_policy(
         receipt, auth_context, operation=operation, model=peeked_engine, requested_model=requested_name)
     if decision is not None and decision.denied:
@@ -6438,6 +6442,7 @@ async def _dispatch_stt_attempts(
                 if unlisted_format and not _stt_lists_format(next_execution.backend_config, unlisted_format):
                     continue
                 next_receipt = _stt_receipt(request=request, auth_context=auth_context, operation=operation, service_id=next_execution.service_id)
+                next_receipt.requested_model = receipt.requested_model
                 next_decision = _apply_selected_stt_policy(
                     next_receipt, auth_context, operation=operation, model=next_engine, requested_model=requested_name)
                 if next_decision is not None and next_decision.denied:
@@ -6946,8 +6951,10 @@ async def _stt_attempt(
                     "No file part in the request.", status_code=400, param="file", code="missing_file"), cause="upload_rejected")
             received = (fields, uploads)
 
-            requested_model = model_override or str(parsed.form.get("model", domain_rows.route_request_default("/v1/audio/transcriptions", "model")))
+            asked_model = str(parsed.form.get("model", domain_rows.route_request_default("/v1/audio/transcriptions", "model")))
+            requested_model = model_override or asked_model
             model_resolution = resolve_model_for_operation(operation, requested_model)
+            receipt.requested_model = asked_model.strip()
             fallbacks = model_resolution.alias.fallbacks if model_resolution.alias is not None else ()
             if model_unpeeked and model_resolution.alias is not None and model_resolution.alias.engine:
                 engines = _stt_engines_for(operation, model_resolution.alias)
@@ -7062,6 +7069,7 @@ async def _stt_attempt(
             if model_resolution.is_openai_alias and execution.default_model and not names_this_service:
                 effective_model = execution.default_model
             fields = stt_chunking.replace_model_field(fields, model=effective_model)
+            receipt.resolved_model = named_alias.engine if named_alias is not None and named_alias.engine else effective_model
             engine_spec = (model_resolution.alias.engine_spec if model_resolution.alias is not None else None) or {}
             native_stream = bool_from_config(engine_spec.get("streaming"), False)
             wants_stream = any(name == "stream" and value.strip().lower() in {"true", "1"} for name, value in fields)
@@ -8674,11 +8682,13 @@ async def decide_image_background_removal(
         }
         resolved = _resolve_request_target(model_id, service_id=service)
         specs = _per_backend_transform_specs(service)
+        levels: tuple[str, ...] = ()
         if resolved is not None:
-            specs.extend(resolved.base_transform_specs)
-            specs.extend(resolved.alias_overlay_specs)
+            specs = request_adjustments(resolved, specs)
+            levels = resolved.reasoning_efforts
         payload = _run_request_pipeline(
-            specs, payload, _TransformContext({"request_path": "/v1/chat/completions"}), _TRANSFORM_REGISTRY,
+            specs, payload, _TransformContext({"request_path": "/v1/chat/completions", "reasoning_efforts": levels}),
+            _TRANSFORM_REGISTRY,
         )
         _require_egress_lease(service)
         async with engine_egress.async_client(timeout=httpx.Timeout(_image_background_removal_timeout(), connect=5)) as client:
@@ -18127,6 +18137,16 @@ def _decision_provider_context() -> dict[str, Any]:
 
 
 async def _dispatch_decision(auth: AuthContext, profile: Any, body: Mapping[str, Any], request_id: str) -> decisions_api.DecisionDispatchResult:
+    steps = DECISION_RUNTIME.steps(body.get("model"))
+    if not steps:
+        return await _ask_decision_model(auth, profile, body, request_id)
+    return await ask_in_order(steps, body, lambda step_body, backup: _ask_decision_model(
+        auth, profile, step_body, request_id, paid_fallback=backup))
+
+
+async def _ask_decision_model(auth: AuthContext, profile: Any, body: Mapping[str, Any], request_id: str, *,
+                              paid_fallback: bool = False) -> decisions_api.DecisionDispatchResult:
+    backup = {"paid_fallback": True} if paid_fallback else {}
     try:
         provider = decision_provider_execution.systemone_provider_for_model(ADMIN_STORE.get_service_registry(), body.get("model"))
         if provider is not None:
@@ -18139,9 +18159,9 @@ async def _dispatch_decision(auth: AuthContext, profile: Any, body: Mapping[str,
                     body=json.loads(admission.body), status_code=admission.status_code,
                     headers=dict(admission.headers),
                 )
-            return await decision_provider_execution.systemone(auth, profile, body, request_id, **_decision_provider_context())
+            return await decision_provider_execution.systemone(auth, profile, body, request_id, **_decision_provider_context(), **backup)
     except decision_provider_execution.PaidDecisionError:
-        return await decision_provider_execution.systemone(auth, profile, body, request_id, **_decision_provider_context())
+        return await decision_provider_execution.systemone(auth, profile, body, request_id, **_decision_provider_context(), **backup)
     service_id = None
     if _effective_media_job_admission_cfg() or _operator_service_availability_overrides():
         service_id = DECISION_RUNTIME.resolve(str(body.get("model") or "")).service
@@ -18196,7 +18216,8 @@ def _remote_decision_models(
 
 
 def _decision_models_for(auth: AuthContext, profile: Any) -> list[decisions_api.DecisionModel]:
-    return DECISION_RUNTIME.models_for(auth, profile) + _remote_decision_models(auth)
+    local, remote = DECISION_RUNTIME.models_for(auth, profile), _remote_decision_models(auth)
+    return local + DECISION_RUNTIME.lists_with(local, remote) + remote
 
 
 def _record_decision_receipt(auth: AuthContext, result: decisions_api.DecisionReceipt) -> None:
@@ -19495,7 +19516,8 @@ async def _model_route_response(request: Request, auth_context: AuthContext, bod
                                                route_index=snapshot.model_routes, required=True)
         scoped = replace(scoped, alias_overlay_specs=target.alias_overlay_specs)
         error, prepared, _ = _prepare_resolved_openai_request(original, request_path=request.url.path,
-            target=scoped, execution_service_id=edge.service_id, runtime_config=runtime_view)
+            target=scoped, execution_service_id=edge.service_id, runtime_config=runtime_view,
+            level_note=_level_note(request))
         if error is not None:
             raise model_routes.RouteDispatchRefusal("route_transform_refused", error.status_code)
         return prepared
@@ -32864,6 +32886,17 @@ def _model_metadata_sources(
         raw = service.get("capabilities")
         if isinstance(raw, list):
             capabilities[model_id] = [str(c) for c in raw]
+
+    def levels(model_id: str) -> list[str] | None:
+        """The levels in the model's record, or in its base model's for another name of one."""
+        service, record = service_index.get(normalize_model_id(model_id)) or ({}, None)
+        base_id = (record or {}).get("base_model_id")
+        if base_id:
+            # The index holds a registry service, whose records are in its config, or a running backend's config itself.
+            holder = service["config"] if isinstance(service.get("config"), Mapping) else service
+            record = next((item for item in _service_model_records(holder) if item.get("id") == base_id), None)
+        return (record or {}).get("reasoning_efforts")
+
     records = GATEWAY_WORKFLOW_REGISTRY.records()
     manifests = {record.id: record.manifest for record in records}
     by_model_id: dict[str, Mapping[str, Any]] = {}
@@ -32874,6 +32907,7 @@ def _model_metadata_sources(
     return model_metadata.MetadataSources(
         declared=lambda model_id: declared.get(normalize_model_id(model_id)),
         service_capabilities=lambda model_id: capabilities.get(normalize_model_id(model_id)),
+        reasoning_efforts=levels,
         manifest=manifests.get,
         workflow_for_model=by_model_id.get,
         origins=dict(origins or {}),
@@ -32901,6 +32935,31 @@ def _policy_turns_reasoning_off(model_id: str) -> bool:
     return body.get("reasoning_effort") == "none"
 
 
+async def _declarations_served_by(target: Any) -> set[str]:
+    """Declaration ids of what this loaded chat target serves; empty when none matches."""
+    if _backend_reports_loaded_model_as_path(target.backend):
+        loaded = await _off_the_loop(currently_loaded_model, target.backend)
+        return _declarations_for_loaded_model(target.backend, loaded) if loaded else set()
+    if not target.model:
+        return set()
+    return _declarations_for_loaded_model(
+        target.backend, target.model, _engine_aliases_of_loaded(target.backend, target.model))
+
+
+async def _levels_of_loaded_model(target: Any) -> tuple[str, ...]:
+    """The reasoning levels of the model that ``current`` runs on; empty when its records list none, or disagree."""
+    service = (config.get("backends") or {}).get(target.backend) or {}
+    if not any(record.get("reasoning_efforts") for record in _service_model_records(service)):
+        return ()
+    try:
+        found = {resolved.reasoning_efforts for name in await _declarations_served_by(target)
+                 if (resolved := _resolve_request_target(name, service_id=target.backend)) is not None}
+    except Exception as error:  # noqa: BLE001 - an answer does not depend on this lookup: the level goes on as asked
+        print(f"[proxy] the reasoning levels of the loaded model are unknown: {log_scrub.describe_error(error)}", flush=True)
+        return ()
+    return found.pop() if len(found) == 1 else ()
+
+
 async def _model_list_served_declarations() -> set[str]:
     """Declaration ids of the model `current` would serve: the one selector observation a listing makes.
 
@@ -32913,14 +32972,7 @@ async def _model_list_served_declarations() -> set[str]:
         target, _ = await _first_servable_loaded_llm_target()
         if target is None:
             return set()
-        if _backend_reports_loaded_model_as_path(target.backend):
-            loaded = await _off_the_loop(currently_loaded_model, target.backend)
-        else:
-            loaded = target.model
-        if not loaded:
-            return set()
-        aliases = () if _backend_reports_loaded_model_as_path(target.backend) else _engine_aliases_of_loaded(target.backend, loaded)
-        return _declarations_for_loaded_model(target.backend, loaded, aliases)
+        return await _declarations_served_by(target)
     except Exception:  # noqa: BLE001 - a failed probe leaves the aliases on their own declaration
         return set()
 
@@ -34943,7 +34995,10 @@ async def anthropic_count_tokens(request: Request):
     return _json_error_response(payload, status_code=200)
 
 
+# Sent when a local model used another reasoning level than the one asked.
+_LEVEL_HEADERS = ("X-Azizam-Reasoning-Effort-Asked", "X-Azizam-Reasoning-Effort-Used")
 _FRONTEND_PASS_HEADERS = (
+    *_LEVEL_HEADERS,
     "X-Azizam-Request-Id", "X-Azizam-Receipt-Id", "X-Azizam-Dropped-Params", "X-Azizam-Plan-Effort-Lowered-From",
     # Who served the request: the same facts /v1/chat/completions gives this caller.
     "X-Azizam-Provider", "X-Azizam-Billing", "X-Azizam-Remote", "X-Azizam-Cost-Usd",
@@ -36046,7 +36101,8 @@ async def create_response(request: Request):
                     owner.handoff_stream(event_stream()),
                     status_code=200,
                     media_type="text/event-stream",
-                    headers={"cache-control": "no-cache", "x-accel-buffering": "no", **omission_headers},
+                    headers={"cache-control": "no-cache", "x-accel-buffering": "no", **omission_headers,
+                             **_relayed_level(upstream, outer_receipt)},
                 )
 
             # Non-streaming
@@ -36124,7 +36180,7 @@ async def create_response(request: Request):
                 content=json.dumps(resp_json),
                 status_code=200,
                 media_type="application/json",
-                headers=omission_headers,
+                headers={**omission_headers, **_relayed_level(upstream, outer_receipt)},
             )
     except TransitionUnavailable:  # refused before a byte left: the app's handler answers it
         raise
@@ -36604,8 +36660,12 @@ def _prepare_resolved_openai_request(
     target: ResolvedRequestTarget | None,
     execution_service_id: str = "",
     runtime_config: Mapping[str, Any] | None = None,
+    level_note: dict[str, Any] | None = None,
 ) -> tuple[Response | None, Mapping[str, Any], bytes | None]:
-    """Apply only the transforms attached to the resolved service and model."""
+    """Apply only the transforms attached to the resolved service and model.
+
+    ``level_note`` (see ``_level_note``) says how the caller asked for its reasoning level, and gets the level used.
+    """
     prepared = copy.deepcopy(dict(body))
     # Callers must not pick an adapter; only an operator's model row may (its overlay sets `lora`
     # below). Dropping it here, before any transform, keeps that true for every local record.
@@ -36613,18 +36673,16 @@ def _prepare_resolved_openai_request(
     if target is None:
         return None, prepared, None
     source = runtime_config if runtime_config is not None else config
-    specs = _per_backend_transform_specs(
+    specs = request_adjustments(target, _per_backend_transform_specs(
         execution_service_id, runtime_config=source,
-    )
-    specs.extend(target.base_transform_specs)
-    specs.extend(target.alias_overlay_specs)
+    ))
+    note = level_note if level_note is not None else {}
+    note.pop("settled", None)
+    context = _TransformContext({"request_path": request_path, "reasoning": source.get("reasoning") or {},
+                                 "reasoning_efforts": target.reasoning_efforts, **note})
     try:
-        prepared = _run_request_pipeline(
-            specs,
-            prepared,
-            _TransformContext({"request_path": request_path, "reasoning": source.get("reasoning") or {}}),
-            _TRANSFORM_REGISTRY,
-        )
+        prepared = _run_request_pipeline(specs, prepared, context, _TRANSFORM_REGISTRY)
+        note["settled"] = context.settled_effort
     except _TransformRequestError as error:
         return Response(
             content=json.dumps({"error": {
@@ -36637,6 +36695,41 @@ def _prepare_resolved_openai_request(
             media_type="application/json",
         ), prepared, None
     return None, prepared, None
+
+
+def _level_note(request: Request) -> dict[str, Any]:
+    """What this request's body does not say about its reasoning level; preparation adds the level used ("settled").
+
+    Each step of a list of backup models has a note of its own: a step's request state starts as a copy of the one before.
+    """
+    step = model_fallbacks.current()
+    noted_for, note = getattr(request.state, "level_note", None) or (None, None)
+    if note is None or noted_for != step:
+        note = {
+            "thinking_off": bool(request.headers.get(_THINKING_NOT_REQUESTED_HEADER)) and _is_internal_protocol_forward(request),
+            "owner_level": step is not None and step.reasoning_effort is not None,
+        }
+        request.state.level_note = (step, note)
+    return note
+
+
+def _disclose_level(request: Request, receipt: RouteReceipt) -> dict[str, str]:
+    """Record the level asked and the level used, and return the headers that say so when they differ."""
+    asked, used = _level_note(request).get("settled") or (None, None)
+    if used is None:
+        return {}
+    receipt.metadata.update({"reasoning_effort_asked": asked, "reasoning_effort_used": used})
+    if asked == used:
+        return {}
+    return dict(zip(_LEVEL_HEADERS, (asked, used)))
+
+
+def _relayed_level(upstream: httpx.Response, receipt: RouteReceipt) -> dict[str, str]:
+    """The same for a Responses request: its chat hop settled the level and said so in its headers."""
+    said = {name: upstream.headers[name] for name in _LEVEL_HEADERS if name in upstream.headers}
+    if len(said) == len(_LEVEL_HEADERS):
+        receipt.metadata.update(zip(("reasoning_effort_asked", "reasoning_effort_used"), said.values()))
+    return said
 
 
 def _litellm_gateway_metadata(
@@ -37141,8 +37234,9 @@ async def _forward_current_loaded_openai_request(
             policy_error, body, execution_body = _prepare_resolved_openai_request(
                 body,
                 request_path=request_path,
-                target=logical_target,
+                target=replace(logical_target, reasoning_efforts=await _levels_of_loaded_model(target)),
                 execution_service_id=target.backend,
+                level_note=_level_note(request),
             )
             terminal_body = body
             if policy_error is not None:
@@ -37222,6 +37316,7 @@ async def _forward_current_loaded_openai_request(
                 "X-Azizam-Receipt-Id": receipt.request_id,
                 "X-Azizam-Backend": target.backend,
                 "X-Azizam-Resolved-Model": target.model,
+                **_disclose_level(request, receipt),
             }
             response_headers = {**_relayed_engine_headers(resp.headers), **gateway_headers}
 
@@ -37612,6 +37707,9 @@ async def _forward_litellm_proxy_request(
             "X-Azizam-Request-Id": receipt.request_id,
             "X-Azizam-Receipt-Id": receipt.request_id,
         }
+        if attempt_recorder is None or resp.status_code < 400:
+            # In a list of routes, only the one that answers says which level it used.
+            gateway_headers.update(_disclose_level(request, receipt))
         response_headers = {**_relayed_engine_headers(resp.headers), **gateway_headers}
         _attach_litellm_response_metadata(receipt, resp.headers)
         record_request_shape_stage(
@@ -38173,6 +38271,11 @@ async def _handle_openai_litellm_request(request: Request, request_path: str) ->
     if parse_error is not None:
         return parse_error
 
+    if request_path == "/v1/embeddings":
+        input_error = embedding_input_error(parsed_body, path=request.scope["path"])
+        if input_error is not None:
+            return openai_error_response(input_error, status_code=400, param="input")
+
     if request_path == "/v1/chat/completions":
         route_response = await _model_route_response(request, auth_context, parsed_body, surface="chat")
         if route_response is not None:
@@ -38270,6 +38373,7 @@ async def _handle_openai_litellm_request(request: Request, request_path: str) ->
                 body_json=parsed_body,
                 enforce_gateway_policy=True,
                 activate_target=False,
+                level_note=_level_note(request),
             )
             if activation_error is not None:
                 return activation_error

@@ -166,6 +166,7 @@ def test_public_catalog_surfaces_are_frozen(tmp_path: Path) -> None:
     assert old_engine["values"].pop("dispatch") == ""
     assert old_engine["values"].pop("protocol_description") == ""
     assert old_engine["values"].pop("concurrency_limit") == 1  # chats at once, added 2026-12-25
+    assert [row.pop("reasoning_efforts") for row in old_engine["models"]] == [[] for _ in old_engine["models"]]  # added 2026-12-27
     assert old_engine["key"].pop("entry_id").startswith("ent_")
     assert old_engine["key"].pop("availability") == "unavailable"
     # Re-captured 2026-10-26: ace-step-1.5-2b-base left the catalog; nothing else in this digest moved.
@@ -196,6 +197,8 @@ def test_litellm_compiler_and_current_are_frozen() -> None:
             assert compiled[section].pop(key) == value
     # Since 2026-12-23 every local model also says that LiteLLM must not ask it again; the rest is as it was captured.
     assert all(row["litellm_params"].pop("num_retries") == row["litellm_params"].pop("max_retries") == 0 for row in compiled["model_list"])
+    # Since 2026-12-27 it also says that LiteLLM must pass the reasoning level on.
+    assert all(row["litellm_params"].pop("allowed_openai_params") == ["reasoning_effort"] for row in compiled["model_list"])
     assert _digest(compiled) == "837dc6e043ab9d7cf2dfa0ac0916e662c48db9d73bd25aa0999aade926f77dd7"
 
 

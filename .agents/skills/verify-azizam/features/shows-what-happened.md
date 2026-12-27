@@ -3,6 +3,7 @@
 ## Sub-features
 
 - The activity row matches the tagged app, public model, LiteLLM backend and the engine's exact 3 input / 5 output / 8 total tokens.
+- The same request, looked for everywhere a person would look, agrees: Activity, Usage, the receipt by its link (the app's address and the person's) and the app's request list and detail all name the same model, app, counts, and the cost of a free local request — local, with no charge recorded, never a charge nobody recorded.
 - A rejected engine request returns an error and is recorded as failed.
 - Synthetic message contents and app key are absent from activity and process logs.
 

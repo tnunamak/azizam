@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Drive the real gateway and managed local chat sidecar against synthetic HTTP data."""
 import argparse
+import concurrent.futures
 import hashlib
 import http.server
 import json
@@ -29,6 +30,8 @@ import embeddings  # noqa: E402
 import media  # noqa: E402
 import pages  # noqa: E402
 import people  # noqa: E402
+import plan  # noqa: E402
+import seen  # noqa: E402
 import setup_changes  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -104,9 +107,9 @@ class Run:
         self.home=root/"home"
         self.home.mkdir()
         self.keys=[]
-        self.password="Fixture-"+uuid.uuid4().hex
+        self.password="fixture-password-"+uuid.uuid4().hex
         self.mock_calls=[]
-        self.answer_cases={};self.answer_requests=[]
+        self.answer_cases={};self.answer_requests=[];self.answer_made={};self.embedding_requests=[]
         self.conversation_fixture=None;self.media_fixture=None
         self.public_model,self.upstream_model=PUBLIC,UPSTREAM
         self.fail=False
@@ -145,7 +148,9 @@ class Run:
             def do_POST(self):
                 if outer.media_fixture is not None and outer.media_fixture.serve(self):return
                 if self.path=="/v1/embeddings":
-                    self.send(*embeddings.stand_in(json.loads(self.rfile.read(int(self.headers["Content-Length"])))));return
+                    body=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                    outer.embedding_requests.append(body)
+                    self.send(*embeddings.stand_in(body));return
                 if self.path!="/v1/chat/completions":
                     self.send(404,{"error":{"message":"fixture route missing"}});return
                 body=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -157,7 +162,7 @@ class Run:
                 outer.mock_calls.append((model,question))
                 if outer.answer_cases:
                     outer.answer_requests.append(body)
-                    if stand_in(self,body,UPSTREAM,outer.answer_cases):return
+                    if stand_in(self,body,UPSTREAM,outer.answer_cases,outer.answer_made):return
                 if outer.fail or model!=UPSTREAM or not isinstance(question,str):
                     self.send(400,{"error":{"message":"fixture engine rejected request","type":"invalid_request_error","code":"fixture_failure"}});return
                 self.send(200,{"id":"chatcmpl-"+uuid.uuid4().hex,"object":"chat.completion","created":0,"model":UPSTREAM,
@@ -191,7 +196,14 @@ class Run:
 
     def expect(self,res,status):
         if res.status_code!=status:raise Failed(f"{res.request.method} {res.request.url.path} expected HTTP {status}, saw {res.status_code}")
+        if self.one_a_second and res.request.method!="GET":self.next_second()
         return res
+
+    one_a_second=False
+    def next_second(self):
+        """Lists are ordered by the second in which a thing was made: the next one belongs to a later second."""
+        made=int(time.time())
+        while int(time.time())==made:time.sleep(.02)
 
     def start_gateway(self):
         if self.gateway_reservation:
@@ -205,6 +217,7 @@ class Run:
         if self.actor["csrf_token"] not in self.secrets:self.secrets.append(self.actor["csrf_token"])
 
     def first(self,lifecycle=False,capabilities=("chat",)):
+        if getattr(self,"plan_setup",None):plan.prepare(self)
         self.start_gateway()
         self.expect(self.client.get("/setup/console"),200)
         self.expect(self.client.post("/setup/local-owner",data={"email":"owner@example.test","password":self.password,"password_confirm":self.password}),303)
@@ -304,8 +317,8 @@ def first_answer(run):
     text=r.json()["choices"][0]["message"]["content"]
     claim("first-start-and-first-answer/answer",text==answer(q),"question-dependent fixture answer",text)
     claim("first-start-and-first-answer/upstream-model",(UPSTREAM,q) in run.mock_calls,UPSTREAM,"matching engine request present" if (UPSTREAM,q) in run.mock_calls else "not seen")
-    names={x["id"] for x in run.models(run.key)}
-    claim("first-start-and-first-answer/public-model",PUBLIC in names,PUBLIC,sorted(names))
+    names=sorted(x["id"] for x in run.models(run.key));wanted=sorted(["current","current-fast",PUBLIC])
+    claim("first-start-and-first-answer/public-model",names==wanted,wanted,names)
 
 
 def shows_what_happened(run):
@@ -322,6 +335,18 @@ def shows_what_happened(run):
     claim("shows-what-happened/good-attribution",row["app_label"]==run.first_app["name"] and rec["requested_model"]==PUBLIC and rec["app_id"]==run.first_app["id"]
           and rec.get("backend")=="litellm" and rec.get("usage")=={"prompt_tokens":3,"completion_tokens":5,"total_tokens":8}
           and (UPSTREAM,q) in run.mock_calls,"correct app/public model, LiteLLM backend, actual upstream request and exact 3/5 token amounts",info)
+    # The same request, looked for everywhere a person would look: the
+    # receipt by its link and Usage must agree with Activity on the model,
+    # the counts and the cost of a free local request.
+    import look as look_module
+    rows=[]
+    look_module.Look(run,"look",rows).everywhere(
+        rec["request_id"],model=PUBLIC,app_id=run.first_app["id"],
+        app_label=run.first_app["name"],
+        usage={"prompt_tokens":3,"completion_tokens":5,"total_tokens":8})
+    for look_row in rows:
+        claim("shows-what-happened/"+look_row["name"],look_row["ok"] or look_row.get("known",False),
+              look_row["expected"],look_row["saw"])
     run.fail=True
     q2="fixture-private-"+uuid.uuid4().hex;run.secrets.append(q2)
     bad=run.chat(q2,run.key)
@@ -424,8 +449,8 @@ def owners_changes(run):
     do("POST",f"/credentials/{key['id']}/revoke",200)
     do("PATCH",f"/apps/{app['id']}",200,name="fixture-lantern")
     do("DELETE",f"/apps/{app['id']}",200)
-    plan=do("GET","/invites",200)["access_plans"][0]["id"]
-    invite=do("POST","/invites",200,email="friend@example.test",expires_in=86400,access_plan=plan)["invite"]
+    plan_id=do("GET","/invites",200)["access_plans"][0]["id"]
+    invite=do("POST","/invites",200,email="friend@example.test",expires_in=86400,access_plan=plan_id)["invite"]
     do("DELETE",f"/invites/{invite['id']}",200)
     for event in ("settings_copied","external_client_confirmed"):do("POST","/setup-evidence",200,event=event,app_id=run.first_app["id"])
     seen=run.record(run.success("fixture-"+uuid.uuid4().hex,run.key))["receipt"]["request_id"]
@@ -486,7 +511,9 @@ def step_by_step(name,walk):
     def journey(run):
         rows=[]
         try:walk(run,rows)
-        except (Failed,KeyError,StopIteration) as error:rows.append({"name":"goes-on","ok":False,"expected":"the next step","saw":f"{type(error).__name__}: {error}"})
+        except (Failed,KeyError,StopIteration) as error:
+            import traceback; traceback.print_exc()
+            rows.append({"name":"goes-on","ok":False,"expected":"the next step","saw":f"{type(error).__name__}: {error}"})
         report(name,rows)
     return journey
 
@@ -501,7 +528,9 @@ JOURNEYS={"first-start-and-first-answer":first_answer,"keys-keep-apart":keys_kee
           "media-jobs-from-request-to-file":media_jobs,"agents-and-everyday-care":agents_and_everyday_care,
           "a-second-person":step_by_step("a-second-person",people.second_person),"embeddings":step_by_step("embeddings",embeddings.embeddings),
           "a-long-conversation":conversation.a_long_conversation,"change-a-picture-and-make-a-sound":edits.change_picture_and_sound,
-          "change-the-setup":step_by_step("change-the-setup",setup_changes.change_the_setup)}
+          "change-the-setup":step_by_step("change-the-setup",setup_changes.change_the_setup),
+          "a-connected-plan":step_by_step("a-connected-plan",plan.connected_plan),
+          "pages-as-a-person-sees-them":step_by_step("pages-as-a-person-sees-them",lambda run,rows:seen.pages_as_seen(run,rows,Blocked,cookies))}
 
 
 def main():
@@ -516,19 +545,36 @@ def main():
     signal.signal(signal.SIGTERM,stopped)
     scratch=ROOT/"venv"
     scratch.mkdir(exist_ok=True)
-    for name in JOURNEYS if args.journey=="all" else [args.journey]:
-        evidence=Path(tempfile.mkdtemp(prefix=name+"-",dir=args.evidence_dir))
+    def one(name):
+        """One journey, its own gateway and evidence; returns its exit code."""
+        evidence=Path(tempfile.mkdtemp(prefix=name+"-",dir=args.evidence_dir));begun=time.monotonic()
         print(f"EVIDENCE {name} {evidence}",flush=True)
         try:
             with tempfile.TemporaryDirectory(prefix="verify-azizam-",dir=scratch) as tmp:
                 run=Run(Path(tmp),evidence)
                 try:JOURNEYS[name](run)
-                finally:run.close()
+                finally:run.close();print(f"OBSERVED {name} in {time.monotonic()-begun:.0f}s",flush=True)
         except Blocked as err:
-            print(f"BLOCKED {name}/journey: {err}",flush=True);code=max(code,2)
+            print(f"BLOCKED {name}/journey: {err}",flush=True);return 2
         except (Failed,KeyError,ValueError,OSError,TypeError,StopIteration,httpx.HTTPError) as err:
+            import traceback; traceback.print_exc()
             print(f"FAIL {name}/journey: {type(err).__name__}: {str(err)[:160] if isinstance(err,(Failed,KeyError)) else 'see process evidence'}",flush=True)
-            code=max(code,1)
+            return 1
+        return 0
+    if args.journey!="all":
+        return one(args.journey)
+    # Independent journeys side by side, each with its own gateway, at most
+    # three at once, so the whole check ends in minutes on four cores. The
+    # console is built once first: three builds at once would only queue.
+    try:pages.build(Blocked)
+    except Blocked as err:print(f"NOTE console not built: {err}",flush=True)
+    started=time.monotonic()
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+        # The longest first, so that none runs alone at the end.
+        longest=["pages-as-a-person-sees-them","change-the-setup","a-connected-plan","media-jobs-from-request-to-file","work-in-the-browser"]
+        for result in pool.map(one,[*longest,*(name for name in JOURNEYS if name not in longest)]):
+            code=max(code,result)
+    print(f"OBSERVED all journeys in {time.monotonic()-started:.0f}s",flush=True)
     return code
 
 

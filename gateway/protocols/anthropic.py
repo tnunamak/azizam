@@ -410,6 +410,9 @@ def canonical_response_to_messages(
     text = splitter.feed(content) + splitter.finish() if isinstance(content, str) else None
     if splitter.opened:
         text = text.lstrip()  # the empty lines after a think block are not part of the answer
+    refusal = message.get("refusal")
+    if isinstance(refusal, str) and refusal:
+        text = (text or "") + refusal
     if (
         not text
         and not splitter.opened
@@ -429,7 +432,7 @@ def canonical_response_to_messages(
             content_blocks.append(
                 {"type": "thinking", "thinking": splitter.reasoning, "signature": ""}
             )
-        elif finish_reason in (None, "stop") and not message.get("tool_calls"):
+        elif finish_reason in (None, "stop") and not text and not message.get("tool_calls"):
             raise AnthropicTranslationError(
                 _UNFINISHED_REASONING, error_type="api_error", http_status=502
             )
@@ -695,6 +698,9 @@ class MessagesStreamTranslator:
 
         content = delta.get("content")
         text = self._splitter.feed(content) if isinstance(content, str) else ""
+        refusal = delta.get("refusal")
+        if isinstance(refusal, str):
+            text += refusal
         if text:
             if holding:
                 self._hold("text", text)
@@ -784,7 +790,7 @@ class MessagesStreamTranslator:
                     self._hold("thinking", self._splitter.reasoning)
                 else:
                     frames.extend(self._thinking_frames(self._splitter.reasoning))
-            elif self._finish_reason in (None, "stop") and not self._emitted_tool:
+            elif self._finish_reason in (None, "stop") and not self._emitted_tool and not self._emitted_text:
                 error = {"type": "api_error", "message": _UNFINISHED_REASONING}
                 frames.append(_anthropic_sse_frame("error", {"type": "error", "error": error}))
                 return frames

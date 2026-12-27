@@ -1,0 +1,53 @@
+# Walks through a throwaway Azizam like a person and like an app (.agents/skills/verify-azizam). Started by hand:
+#   gh workflow run walk.yml --ref <branch> [-f journey=<name>]
+name: Walk through Azizam
+
+on:
+  workflow_dispatch:
+    inputs:
+      journey:
+        description: One journey by its name, or all
+        default: all
+
+permissions:
+  contents: read
+
+jobs:
+  walk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      JOURNEY: ${{ inputs.journey }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.12.21"
+          enable-cache: true
+          cache-dependency-glob: tests/requirements-hermetic.lock
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "26.14.0"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install
+        run: |
+          set -eu
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends ffmpeg
+          uv python install 3.12.13 --managed-python --no-progress
+          uv venv --python 3.12.13 venv
+          uv pip sync --strict --require-hashes --python venv/bin/python tests/requirements-hermetic.lock
+          PATH="$PWD/venv/bin:$PATH" venv/bin/python -m prisma generate --schema venv/lib/python3.12/site-packages/litellm/proxy/schema.prisma
+          npm ci --prefix web
+          npx --prefix web playwright install --with-deps chromium-headless-shell
+      - name: Walk
+        run: |
+          mkdir -p "$RUNNER_TEMP/evidence"
+          venv/bin/python .agents/skills/verify-azizam/scripts/verify.py "$JOURNEY" --evidence-dir "$RUNNER_TEMP/evidence"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: evidence
+          path: ${{ runner.temp }}/evidence
+          retention-days: 3
