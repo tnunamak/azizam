@@ -890,11 +890,10 @@ def test_workflow_alias_policy_uses_resolved_workflow_without_changing_alias(mon
 
 
 def test_denied_alias_shadows_allowed_same_named_model_before_filtering():
-    from gateway.capabilities import caller_visible_capabilities, resolve_capability_targets
+    from gateway.capabilities import resolve_capability_targets
     alias = Capability(intent="chat.completions", backend="remote", model="fast", policy_available=False,
                        tags=("alias", "resolves_to:remote-model"))
     local = Capability(intent="chat.completions", backend="local", model="fast", policy_available=True)
-    assert caller_visible_capabilities([local, alias]) == [alias]
     resolved = resolve_capability_targets([local, alias])
     assert resolved == [alias]
     assert [cap for cap in resolved if cap.policy_available] == []

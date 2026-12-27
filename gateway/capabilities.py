@@ -424,50 +424,11 @@ def resolve_capability_targets(capabilities: Iterable[Capability], service_recor
     return out
 
 
-def caller_visible_capabilities(capabilities: Iterable[Capability]) -> list[Capability]:
-    """One row per public intent and named target; retain distinct generic shapes."""
-    capabilities = list(capabilities)
-    # Suppress a concrete target only when a permitted alias exposes that same
-    # intent and backend. Distinct caller aliases remain distinct use names.
-    alias_targets = set()
-    for cap in capabilities:
-        if "alias" not in cap.tags or not cap.policy_available:
-            continue
-        targets = [tag.removeprefix("resolves_to:") for tag in cap.tags if tag.startswith("resolves_to:")]
-        targets.extend(target for target in (cap.resolved_workflow, cap.workflow) if target)
-        alias_targets.update((cap.intent, cap.backend, target) for target in targets)
-        # Logical roles have an internal role: id, while aliases expose the
-        # unprefixed caller name. Prove the pair in this exact serving shape.
-        for target in targets:
-            role_target = f"role:{target}"
-            if any(candidate.intent == cap.intent and candidate.backend == cap.backend
-                   and candidate.model == role_target and "alias" not in candidate.tags
-                   for candidate in capabilities):
-                alias_targets.add((cap.intent, cap.backend, role_target))
-    # Registered public names can expose the same logical role without a
-    # stable alias. Hide the internal spelling only when that public pair is
-    # actually permitted on the same serving backend and intent.
-    public_roles = {(cap.intent, cap.backend, cap.model) for cap in capabilities
-                    if cap.policy_available and "alias" not in cap.tags and cap.model and not cap.model.startswith("role:")}
-    visible = []
-    for cap in capabilities:
-        if (cap.model and cap.model.startswith("role:")
-                and (cap.intent, cap.backend, cap.model.removeprefix("role:")) in public_roles):
-            continue
-        if "alias" not in cap.tags and any(
-            (cap.intent, cap.backend, target) in alias_targets
-            for target in (cap.model, cap.workflow) if target
-        ):
-            continue
-        visible.append(cap)
-    return _deduplicate_visible_entries(visible)
-
-
 def _deduplicate_visible_entries(capabilities: Iterable[Capability]) -> list[Capability]:
     """Collapse exact caller identities; aliases own their name across backends.
 
-    Technical discovery retains distinct alias and target identities. Product
-    surfaces suppress covered targets before applying this shared preference.
+    Technical discovery retains distinct alias and target identities while
+    preferring an observed available row for each exact identity.
     """
     rows = {}
     rank = {"ready": 6, "idle": 5, "starting": 4, "busy": 3, "degraded": 2, "unavailable": 1, "unknown": 0}
