@@ -24,6 +24,7 @@ sys.path.insert(0, str(ROOT))
 import proxy  # noqa: E402
 from tests.support.access import authenticated  # noqa: E402
 from gateway import media_jobs, receipt_store  # noqa: E402
+from gateway.backends.embeddings import embedding_input_error  # noqa: E402
 from tests.voice_test_audio import speechlike  # noqa: E402
 
 
@@ -189,6 +190,14 @@ class OpenAICompatValidationTests(unittest.TestCase):
                 self.assertEqual(resp.status_code, 400)
                 error = resp.json()["error"]
                 self.assertEqual((error["type"], error["param"]), ("invalid_request_error", "input"))
+        kept = ["a sentence", " ", ["one", "two"], [1, 2, 3], [[1, 2], [3]], [""], [[]], 0, False]
+        strict, plain = "/openai/v1/embeddings", "/v1/embeddings"
+        for path, value in [(p, v) for p in (strict, plain) for v in kept] + [(plain, ""), (plain, [])]:
+            with self.subTest(path=path, kept=value):
+                body = {"input": value}
+                self.assertIsNone(embedding_input_error(body, path=path))
+                self.assertEqual(body, {"input": value})
+        self.assertIsNone(embedding_input_error({}, path="/other/embeddings"))
 
     def test_transcription_without_file_uses_openai_error_object(self) -> None:
         resp = self.client.post("/v1/audio/transcriptions", data={"model": "whisper-1"})
