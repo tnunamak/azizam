@@ -214,6 +214,7 @@ class ReceiptLifecycleCancellationTests(IsolatedAsyncioTestCase):
 
                 class Upstream:
                     status_code = 200
+                    headers = {}
 
                     async def aclose(self):
                         return None
@@ -460,7 +461,7 @@ class ReceiptLifecycleCancellationTests(IsolatedAsyncioTestCase):
             entered.set()
             await asyncio.Future()
 
-        logical = SimpleNamespace(logical_service_id="current", base_model_id="current")
+        logical = proxy.ResolvedRequestTarget("current", "current", "current", (), ())
         target = proxy.CurrentLoadedLlmTarget("local", "http://upstream.test", "loaded.gguf")
         with patch.object(proxy, "_resolve_request_target", return_value=logical), patch.object(
             proxy, "_model_policy_schema_error", return_value=None
