@@ -15,6 +15,7 @@ import proxy
 from gateway import admin_store, media_jobs, provider_execution, providers, service_registry
 from tests.support.access import identity, plan_for
 from tests.support.config_snapshot import publish_config
+from tests.support.fake_upstream import HandlerTransport, HostRouter
 
 MODEL = "hosted/maker/judge:free"
 PRIVATE = {"provider": {"zdr": True, "data_collection": "deny"}}
@@ -58,8 +59,9 @@ class Gateway:
             }},
         })
         mp.setattr(proxy.DECISION_RUNTIME, "authorize", lambda *a: True)
-        real = httpx.AsyncClient
-        mp.setattr(httpx, "AsyncClient", lambda *a, **kw: real(*a, **{**kw, "transport": httpx.MockTransport(self.answer)}))
+        router = HostRouter(mp)
+        for host in ("hosted.test", "127.0.0.1:18091", "127.0.0.1:18092"):
+            router.add_transport(host, HandlerTransport(self.answer))
 
     async def answer(self, request):
         if request.url.host == "hosted.test":
