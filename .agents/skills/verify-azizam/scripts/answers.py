@@ -294,17 +294,37 @@ def answers_in_every_form(run):
     compare("responses/refusal",["Fixture refusal."],lambda:[b["refusal"] for x in success("responses","refuse").json()["output"] if x["type"]=="message" for b in x["content"] if b["type"]=="refusal"],known=True)
     compare("responses/limit-reason",{"reason":"max_output_tokens"},lambda:success("responses","limit").json()["incomplete_details"])
 
-    # A truncated upstream stream must not masquerade as a complete answer.
-    def interrupted():
-        try:
-            r=post("chat","broken",stream=True)
-        except httpx.TransportError:
-            return True
-        if r.status_code>=400:
-            return True
-        events=sse(r)
-        return not any(c.get("finish_reason")=="stop" for e in events if isinstance(e,dict) for c in e.get("choices",[]))
-    compare("chat/interruption",True,interrupted,known=True)
+    # The engine's stream ends in the middle. Each way in keeps the text so far, says that something went wrong, and never calls the answer complete.
+    sent = CASES["broken"][0]["content"]
+    for protocol in routes:
+        def interrupted():
+            text, told, complete, left = "", "", False, ""
+            body = {"model": model, "stream": True, **({"prompt": run.answer_cases["broken"]} if protocol == "generate" else {"input": run.answer_cases["broken"], "store": False} if protocol == "responses"
+                    else {"messages": [{"role": "user", "content": run.answer_cases["broken"]}]}), **({"max_tokens": 64} if protocol == "anthropic" else {})}
+            try:
+                with run.client.stream("POST", routes[protocol], json=body, headers={"Authorization": "Bearer " + run.key, "anthropic-version": "2023-06-01"}) as response:
+                    for line in response.iter_lines():
+                        line = line.removeprefix("data:").strip()
+                        if line == "[DONE]":
+                            left += " then [DONE]"
+                        if not line.startswith("{"):
+                            continue
+                        event = json.loads(line)
+                        kind = event.get("type")
+                        text += "".join(c.get("delta", {}).get("content") or "" for c in event.get("choices", []))
+                        if kind == "response.output_text.delta":
+                            text += event["delta"]
+                        if kind == "content_block_delta":
+                            text += event["delta"].get("text", "")
+                        text += event.get("response", "") if protocol == "generate" else (event.get("message") or {}).get("content", "") if protocol == "ollama" else ""
+                        problem = event.get("error") or (event.get("response") or {}).get("error") if protocol != "generate" else event.get("error")
+                        told = told or (json.dumps(problem) if problem else "")
+                        complete = complete or event.get("done") is True or kind in ("response.completed", "message_stop") or any(c.get("finish_reason") for c in event.get("choices", []))
+            except httpx.TransportError as error:
+                told = told or f"the connection broke ({type(error).__name__})"
+            print(f"NOTE answers-in-every-form/{protocol}/interruption: text {text!r}; told {told or 'nothing'}{left}; shown as complete: {complete}", flush=True)
+            return (text, bool(told), complete)
+        compare(protocol + "/interruption", (sent[:len(sent)//2] + sent[len(sent)//2:], True, False), interrupted, known=True)
     if failures:
         # ValueError is caught by verify's general journey exception handler.
         raise ValueError(f"{len(failures)} answer claims failed")
