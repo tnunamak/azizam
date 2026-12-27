@@ -45,7 +45,8 @@ exit after 600 seconds idle. The quality engine is opt-in.
 The deployment variables are `LLAMA_SERVER`, `DECIDER_MODEL`, `DECIDER_MODEL_ID` (required: the engine has no built-in model name; both example units set it),
 `DECIDER_PORT`, `DECIDER_LLAMA_PORT`, `DECIDER_THREADS`, `DECIDER_CTX`,
 `DECIDER_PLACEMENT=cpu|cuda:N`, `DECIDER_RESIDENCY=resident|on_demand`,
-`DECIDER_IDLE_EXIT_S`, and `DECIDER_STARTUP_TIMEOUT_S`.
+`DECIDER_CACHE_RAM`, `DECIDER_IDLE_EXIT_S`, and `DECIDER_STARTUP_TIMEOUT_S`.
+`DECIDER_CACHE_RAM` limits the main memory that the engine uses for old prompts, in MiB (default 256; 0 keeps none).
 Placement and residency are configuration inputs. CUDA startup failure falls
 back to the same model on CPU. The default listener pairs are 8023/8024 and
 8025/8026; keep those independent from other engine listeners.
