@@ -931,8 +931,10 @@ async def _gpu_workloads(
                     "total_slots": total,
                 }
             else:
-                used_mb = int(g.get("memory_used_mb") or 0)
-                if used_mb > 5 * 1024:
+                used_mb = g.get("memory_used_mb")
+                if used_mb is None:
+                    workload = {"label": "unknown", "detail": f"{workload_label}: memory reading and slots endpoint unavailable"}
+                elif int(used_mb) > 5 * 1024:
                     workload = {"label": "loaded", "detail": f"{workload_label}: model resident (slots endpoint unavailable)"}
                 else:
                     workload = {"label": "idle", "detail": f"{workload_label}: no model resident"}

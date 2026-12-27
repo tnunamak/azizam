@@ -314,6 +314,7 @@ def test_status_role_label_and_bucket_names_follow_registry(monkeypatch, tmp_pat
         ([{"is_processing": True}, {}], 0, "Renamed workload: 1 active / 2 slots"),
         (None, 8192, "Renamed workload: model resident (slots endpoint unavailable)"),
         (None, 0, "Renamed workload: no model resident"),
+        (None, None, "Renamed workload: memory reading and slots endpoint unavailable"),
     ]:
         result = asyncio.run(status._gpu_workloads(
             [{"index": 1, "memory_used_mb": used}], None, slots))
@@ -328,6 +329,7 @@ def test_status_shipped_workload_strings_and_bucket_names(monkeypatch, tmp_path)
         ([{"is_processing": True}, {}], 0, "LLM: 1 active / 2 slots"),
         (None, 8192, "LLM: model resident (slots endpoint unavailable)"),
         (None, 0, "LLM: no model resident"),
+        (None, None, "LLM: memory reading and slots endpoint unavailable"),
     ]:
         result = asyncio.run(status._gpu_workloads(
             [{"index": 1, "memory_used_mb": used}], None, slots))

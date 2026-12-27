@@ -253,16 +253,16 @@ def test_incomplete_compute_probe_does_not_label_residual_as_graphics(monkeypatc
 
 def test_unreadable_card_memory_is_unknown_in_the_attribution(monkeypatch):
     from firehose_render import _render_vram_attribution
-    monkeypatch.setattr(status, "_run", lambda *args, **kwargs: (1, "", "measurement unavailable"))
-    monkeypatch.setattr(status, "_service_pids", lambda *args, **kwargs: {})
+    monkeypatch.setattr(status, "_run", lambda *args, **kwargs: (0, "11, card-a, 4000, process", ""))
+    monkeypatch.setattr(status, "_service_pids", lambda *args, **kwargs: {"alpha": {11}})
     monkeypatch.setattr(status, "_read_gpu_budget", lambda: None)
     unreadable, readable = ({**GPUS[0], "memory_used_mb": used} for used in (None, 0))
     card = status._vram_attribution([unreadable], {})["per_gpu"][0]
     assert card["memory_used_mb"] is None
-    assert not {"__headroom", "__unattributed", "__total"} & {row["service"] for row in card["services"]}
+    assert [(row["service"], row["used_mb"]) for row in card["services"]] == [("alpha", 4000)]
     html = _render_vram_attribution({"per_gpu": [card]})
     assert "memory reading unavailable" in html
-    assert "0/" not in html
+    assert "overall GPU memory utilization" not in html
     # A measured zero stays a number.
     empty = status._vram_attribution([readable], {})["per_gpu"][0]
     assert empty["memory_used_mb"] == 0
