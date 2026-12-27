@@ -513,7 +513,7 @@ def test_protocol_job_finishes_lease_on_submit_failure_or_completion(tmp_path, m
                 raise ValueError("refused")
             return JobRef("test", "id")
         async def poll(self, *args):
-            return SimpleNamespace(state=JobState.succeeded)
+            return SimpleNamespace(state=JobState.succeeded, remark=None)
         async def fetch_assets(self, *args):
             return []
 
