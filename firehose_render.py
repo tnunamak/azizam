@@ -994,10 +994,17 @@ def _render_gpus(gpus: list[dict]) -> str:
         return '<div class="muted">unavailable</div>'
     parts = ['<div class="grid">']
     for g in gpus:
-        used = g.get("memory_used_mb") or 0
-        total = g.get("memory_total_mb") or 0
-        pct = (used / total * 100.0) if total else 0
-        bar_cls = "bad" if pct > 90 else ("warn" if pct > 70 else "ok")
+        used = g.get("memory_used_mb")
+        total = g.get("memory_total_mb")
+        if isinstance(used, (int, float)) and isinstance(total, (int, float)) and 0 <= used <= total and total > 0:
+            pct = used / total * 100.0
+            bar_cls = "bad" if pct > 90 else ("warn" if pct > 70 else "ok")
+            memory_html = (
+                f'<div class="mono small">{used:,} / {total:,} MiB ({pct:.1f}%)</div>'
+                f'<div class="bar {bar_cls}"><span style="width:{pct:.1f}%"></span></div>'
+            )
+        else:
+            memory_html = '<div class="muted small">Memory reading unavailable</div>'
         wl = g.get("active_workload") or {}
         throttle_hex = g.get("throttle_reasons_hex")
         throttle_cls = "bad" if _throttle_is_real(throttle_hex) else "muted"
@@ -1005,8 +1012,7 @@ def _render_gpus(gpus: list[dict]) -> str:
         parts.append(
             f'<div class="{card_cls}">'
             f'<div><b>GPU{_esc(g.get("index"))}</b> <span class="muted small">{_esc(g.get("name"))}</span></div>'
-            f'<div class="mono small">{used:,} / {total:,} MiB ({pct:.1f}%)</div>'
-            f'<div class="bar {bar_cls}"><span style="width:{min(100, pct):.1f}%"></span></div>'
+            f'{memory_html}'
             f'<div class="mono small">temp={_esc(g.get("temp_c"))}°C · '
             f'{_render_power(g)} · '
             f'fan={_esc(g.get("fan_speed_pct"))}%</div>'
@@ -1044,6 +1050,8 @@ def _vram_row_label(s: dict) -> str:
     """Render the Service column with synthesized-row styling and spillover note."""
     name = s.get("service") or "?"
     if name == "__unattributed":
+        if s.get("attribution_complete") is False:
+            return '<span class="muted">[unattributed: compute process readings incomplete]</span>'
         executable = _observation_executable_label(gpu_observation.executable)
         if executable is None:
             return ('<span class="muted" title="GPU memory not attributed to a compute process">'
@@ -1367,20 +1375,20 @@ def _render_models(m: dict, gpus: Optional[list] = None) -> str:
             )
         else:
             layer_breakdown = ""
-        # Live per-GPU VRAM (used by the LLM PID, when available). We
-        # compute total memory.used per GPU as a proxy — this overstates a
-        # bit if other services share a card, but it's the directionally
-        # correct number for "where is the LLM weight today".
+        # The device-wide reading includes other engines and display or
+        # driver memory. It cannot tell how much one model occupies.
         live_bits: list[str] = []
         for g in (gpus or []):
             try:
                 idx = g.get("index")
-                used_mb = float(g.get("memory_used_mb") or 0)
+                used_mb = float(g["memory_used_mb"])
+                if used_mb < 0:
+                    continue
                 live_bits.append(f"GPU{idx} {used_mb / 1024.0:.1f} GiB")
             except Exception:
                 continue
         live_html = (
-            f'<div class="muted small">Effective VRAM (live): '
+            f'<div class="muted small">Card memory used (all processes): '
             f'{_esc(" / ".join(live_bits))}</div>'
             if live_bits else ""
         )
@@ -1633,7 +1641,7 @@ def _render_video_caps(caps: list[dict]) -> str:
     rows = [
         '<table><thead><tr>'
         '<th>Alias</th><th>Workflow</th><th>Min/Max sec</th><th>Max size</th>'
-        '<th>FPS</th><th>I2V</th><th>Audio</th><th>Two-stage</th>'
+        '<th>FPS</th><th>I2V</th><th>Audio (declared)</th><th>Two-stage</th>'
         '<th>Nodes</th><th>Top class types</th><th>Full</th>'
         '</tr></thead><tbody>'
     ]

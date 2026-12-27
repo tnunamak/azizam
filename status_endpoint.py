@@ -1397,7 +1397,10 @@ def _vram_attribution(gpus: Optional[list[dict]], config: Optional[Mapping[str, 
             "pct_of_budget": None,
             "over_budget": False,
             "spillover": False,
-            "note": "kernel/driver/display surfaces (not in compute-apps)",
+            "note": ("compute process readings incomplete; residual includes unmeasured processes"
+                     if compute_diagnostics.get("complete") is False else
+                     "kernel/driver/display surfaces (not in compute-apps)"),
+            **({"attribution_complete": False} if compute_diagnostics.get("complete") is False else {}),
         })
 
         headroom_mb = max(0, total_mb - total_used_mb)
@@ -1750,7 +1753,9 @@ def _capabilities(config: dict) -> list[dict]:
             "max_size": wf_spec.get("max_size", "—"),
             "frame_rate": wf_spec.get("frame_rate", 0),
             "supports_i2v": bool(caps.get("supports_i2v")),
+            # Workflow declaration, not a live reading of audio component health.
             "supports_audio": bool(caps.get("supports_audio")),
+            "audio_support_basis": "workflow_declaration",
             "two_stage": bool(caps.get("two_stage")),
             "stages": caps.get("stages") or [],
             "stage_count": len(caps["stages"]) if caps.get("stages") else None,

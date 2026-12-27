@@ -234,3 +234,18 @@ class TestStatusResourceIntegration(unittest.IsolatedAsyncioTestCase):
         response = await proxy.v1_status(SimpleNamespace())
         assert response.status_code == 200
         assert json.loads(response.body)["resource_awareness"]["devices"][0]["free_mb"] is None
+
+
+def test_incomplete_compute_probe_does_not_label_residual_as_graphics(monkeypatch):
+    from firehose_render import _render_vram_attribution
+    monkeypatch.setattr(status, "_run", lambda *args, **kwargs: (1, "", "measurement unavailable"))
+    monkeypatch.setattr(status, "_service_pids", lambda *args, **kwargs: {})
+    monkeypatch.setattr(status, "_read_gpu_budget", lambda: None)
+    attribution = status._vram_attribution(GPUS, {})
+    assert attribution["compute_apps_complete"] is False
+    residual = next(row for row in attribution["per_gpu"][0]["services"] if row["service"] == "__unattributed")
+    assert residual["used_mb"] == 8000  # measured card total, not an engine reading
+    assert residual["note"] == "compute process readings incomplete; residual includes unmeasured processes"
+    html = _render_vram_attribution(attribution)
+    assert "compute process readings incomplete" in html
+    assert "[graphics + system, no CUDA context]" not in html
