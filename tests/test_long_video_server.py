@@ -333,13 +333,13 @@ def test_a_cancel_stops_the_clip_at_the_gateway_and_drops_the_work(tmp_path, pic
 def test_a_canceled_job_does_not_start_again_when_the_service_stops_before_its_folder_is_gone(tmp_path, picture, monkeypatch):
     with ClipGateway() as gateway:
         gateway.default = "slow"
-        with running(tmp_path, gateway) as client:
+        # The service deletes the folder on its own thread, so the deletion stays off until the service has ended.
+        with monkeypatch.context() as stopped, running(tmp_path, gateway) as client:
             job_id = job_of(submit(client, picture))
             until(lambda: gateway.orders)
-            with monkeypatch.context() as stopped:
-                stopped.setattr(service.shutil, "rmtree", lambda *_, **__: None)
-                assert client.delete(f"/v1/jobs/{job_id}").status_code == 200
-                until(lambda: gateway.canceled)
+            stopped.setattr(service.shutil, "rmtree", lambda *_, **__: None)
+            assert client.delete(f"/v1/jobs/{job_id}").status_code == 200
+            until(lambda: gateway.canceled)
         assert (tmp_path / "work" / "jobs" / job_id / "job.json").is_file()
         with running(tmp_path, gateway) as client:
             assert client.get(f"/v1/jobs/{job_id}").status_code == 404

@@ -391,3 +391,48 @@ binding_edits:
     operation: add
     value: text_encoders/gemma4-12b-with-proj-ltx-2.5-nvfp4.safetensors
     reason: "Release 187 reads the prompt with a smaller file of the same text reader."
+  - workflow: video.generate.minimax-h3-i2v
+    path: [comfyui, requires, models, 0, path]
+    operation: remove
+    reason: "Release 189 makes MiniMax H3 videos with a smaller file of the same model."
+  - workflow: video.generate.minimax-h3-i2v
+    path: [comfyui, requires, models, 0, path]
+    operation: add
+    value: diffusion_models/minimax_h3_fl2va_pruned_w6a8.safetensors
+    reason: "Release 189 makes MiniMax H3 videos with a smaller file of the same model."
+  - workflow: video.generate.minimax-h3-keyframes
+    path: [comfyui, requires, models, 0, path]
+    operation: remove
+    reason: "Release 189 makes MiniMax H3 videos with a smaller file of the same model."
+  - workflow: video.generate.minimax-h3-keyframes
+    path: [comfyui, requires, models, 0, path]
+    operation: add
+    value: diffusion_models/minimax_h3_fl2va_pruned_w6a8.safetensors
+    reason: "Release 189 makes MiniMax H3 videos with a smaller file of the same model."
+  - workflow: video.generate.minimax-h3-keyframes-mid
+    path: [comfyui, requires, models, 0, path]
+    operation: remove
+    reason: "Release 189 makes MiniMax H3 videos with a smaller file of the same model."
+  - workflow: video.generate.minimax-h3-keyframes-mid
+    path: [comfyui, requires, models, 0, path]
+    operation: add
+    value: diffusion_models/minimax_h3_fl2va_pruned_w6a8.safetensors
+    reason: "Release 189 makes MiniMax H3 videos with a smaller file of the same model."
+  - workflow: video.generate.minimax-h3-long
+    path: [comfyui, requires, models, 0, path]
+    operation: remove
+    reason: "Release 189 makes MiniMax H3 videos with a smaller file of the same model."
+  - workflow: video.generate.minimax-h3-long
+    path: [comfyui, requires, models, 0, path]
+    operation: add
+    value: diffusion_models/minimax_h3_fl2va_pruned_w6a8.safetensors
+    reason: "Release 189 makes MiniMax H3 videos with a smaller file of the same model."
+  - workflow: video.generate.minimax-h3-t2v
+    path: [comfyui, requires, models, 0, path]
+    operation: remove
+    reason: "Release 189 makes MiniMax H3 videos with a smaller file of the same model."
+  - workflow: video.generate.minimax-h3-t2v
+    path: [comfyui, requires, models, 0, path]
+    operation: add
+    value: diffusion_models/minimax_h3_fl2va_pruned_w6a8.safetensors
+    reason: "Release 189 makes MiniMax H3 videos with a smaller file of the same model."
