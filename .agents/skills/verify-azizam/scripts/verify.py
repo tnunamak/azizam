@@ -19,6 +19,11 @@ import uuid
 
 import httpx
 
+from answers import answers_in_every_form, stand_in
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import pages  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[4]
 PUBLIC = "fixture-public"
 UPSTREAM = "fixture-upstream"
@@ -79,6 +84,7 @@ class Run:
         self.keys=[]
         self.password="Fixture-"+uuid.uuid4().hex
         self.mock_calls=[]
+        self.answer_cases={};self.answer_requests=[]
         self.fail=False
         self.processes=[]
         self.secrets=[self.password]
@@ -117,12 +123,16 @@ class Run:
                 body=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 model=body.get("model"); question=body.get("messages",[{}])[-1].get("content")
                 outer.mock_calls.append((model,question))
+                if outer.answer_cases:
+                    outer.answer_requests.append(body)
+                    if stand_in(self,body,UPSTREAM,outer.answer_cases):return
                 if outer.fail or model!=UPSTREAM or not isinstance(question,str):
                     self.send(400,{"error":{"message":"fixture engine rejected request","type":"invalid_request_error","code":"fixture_failure"}});return
                 self.send(200,{"id":"chatcmpl-"+uuid.uuid4().hex,"object":"chat.completion","created":0,"model":UPSTREAM,
                     "choices":[{"index":0,"message":{"role":"assistant","content":answer(question)},"finish_reason":"stop"}],
                     "usage":{"prompt_tokens":3,"completion_tokens":5,"total_tokens":8}})
         self.mock=http.server.ThreadingHTTPServer(("127.0.0.1",0),Engine)
+        self.engine_address=f"http://127.0.0.1:{self.mock.server_port}/v1"
         self.thread=threading.Thread(target=self.mock.serve_forever,daemon=True);self.thread.start()
         self.client=httpx.Client(base_url=self.url,headers={"origin":self.url},trust_env=False,timeout=15,follow_redirects=False)
 
@@ -172,9 +182,18 @@ class Run:
         self.first_app=next(x for x in self.expect(self.client.get("/admin/api/apps"),200).json()["apps"] if x["id"]==first_credential["app_id"])
         registry=self.expect(self.client.get("/admin/api/operator/service-registry"),200)
         data=self.expect(self.client.post("/admin/api/operator/services",headers={**self.csrf,"If-Match":registry.headers["etag"]},json={
-          "name":"Fixture chat engine","protocol":"openai-compatible","base_url":f"http://127.0.0.1:{self.mock.server_port}/v1",
+          "name":"Fixture chat engine","protocol":"openai-compatible","base_url":self.engine_address,
           "health_endpoint":"/v1/models","capabilities":["chat"],"gateway_lifecycle":lifecycle,"models":[{"public":PUBLIC,"upstream":UPSTREAM}]}),201).json()
         self.service=next(row for row in data["service_registry"]["services"].values() if row["name"]=="Fixture chat engine")
+        self.start_sidecar()
+
+    def sidecar_when_ready(self,browser):
+        """While a person sets up in the browser, start the chat sidecar as soon as the gateway has written its settings."""
+        config=self.source/"data/litellm.config.yaml"
+        while browser.poll() is None and not (config.is_file() and UPSTREAM in config.read_text()):time.sleep(.3)
+        if browser.poll() is None:self.start_sidecar()
+
+    def start_sidecar(self):
         config=self.source/"data/litellm.config.yaml"
         self.wait(lambda:config.is_file() and config.stat().st_size,"sidecar config")
         self.sidecar_reservation.close();self.sidecar_reservation=None
@@ -323,7 +342,92 @@ def keys_keep_apart(run):
           "revoked key invalid, other still works",f"{revoked.status_code} / {other.status_code}")
 
 
-JOURNEYS={"first-start-and-first-answer":first_answer,"keys-keep-apart":keys_keep_apart,"shows-what-happened":shows_what_happened,"survives-a-restart":survives_restart}
+def report(name,rows):
+    """Report every claim of a walk, also after a red one."""
+    red=[]
+    for row in rows:
+        if row.get("known") and not row["ok"]:
+            # A fault of today's gateway doesn't make the run red. Take the mark away in the change that repairs it.
+            print(f"KNOWN {name}/{row['name']}: expected {row['expected']}; saw {row['saw']}",flush=True);continue
+        try:claim(name+"/"+row["name"],row["ok"],row["expected"],row["saw"])
+        except Failed as error:red.append(str(error))
+    if red:raise Failed(f"{len(red)} of the claims above, the first {red[0]}")
+
+
+def cookies(run):return [[c.name,c.value] for c in run.client.cookies.jar]
+
+
+def set_up_in_the_browser(run):
+    pages.copy_build(run,Blocked)
+    run.start_gateway()
+    question="fixture-question-"+uuid.uuid4().hex;run.secrets.append(question)
+    rows=pages.walk(run,"set-up",{"password":run.password,"engine":run.engine_address,"model":UPSTREAM,"question":question,"answer":answer(question)},Blocked,meanwhile=run.sidecar_when_ready)
+    report("set-up-in-the-browser",[*rows,{"name":"the-engine-got-the-question","ok":(UPSTREAM,question) in run.mock_calls,"expected":"the typed question at the engine","saw":"no such request"}])
+
+
+def owners_changes(run):
+    """What an owner changes in a week. Returns words that the list of changes must show."""
+    def do(method,path,status,**body):
+        return run.expect(run.client.request(method,"/admin/api"+path,headers={**run.csrf,"x-azizam-user-action":"1"},json=body or None),status).json()
+    app=do("POST","/apps",201,name="fixture-lamp",kind="service",owner_user_id=run.first_app["owner_user_id"],access_plan="person")["app"]
+    key=do("POST",f"/apps/{app['id']}/keys",201,label="Fixture lamp key")["credential"];run.secrets.append(key["api_key"])
+    do("PATCH",f"/apps/{app['id']}/keys/{key['id']}",200,display_name="Fixture renamed key")
+    do("POST",f"/credentials/{key['id']}/revoke",200)
+    do("PATCH",f"/apps/{app['id']}",200,name="fixture-lantern")
+    do("DELETE",f"/apps/{app['id']}",200)
+    plan=do("GET","/invites",200)["access_plans"][0]["id"]
+    invite=do("POST","/invites",200,email="friend@example.test",expires_in=86400,access_plan=plan)["invite"]
+    do("DELETE",f"/invites/{invite['id']}",200)
+    for event in ("settings_copied","external_client_confirmed"):do("POST","/setup-evidence",200,event=event,app_id=run.first_app["id"])
+    seen=run.record(run.success("fixture-"+uuid.uuid4().hex,run.key))["receipt"]["request_id"]
+    do("POST","/setup-evidence",200,event="receipt_viewed",request_id=seen)
+    return ["Created an app","Created a key","Revoked a key","invitation"]
+
+
+VIDEO={"id":"video.generate.fixture-video","short_id":"fixture-video","title":"Fixture video","capability":"video","engine_binding":"comfyui",
+       "native_route":"/gateway/v1/workflows/fixture-video/run","inputs":[{"name":"prompt","type":"string","required":True,"accepted":True}],
+       "outputs":[{"kind":"video","media_type":"video/mp4"}],
+       "example_request":{"method":"POST","path":"/v1/videos","content_type":"application/json","body":{"model":"fixture-video","prompt":"A clip."},"form":{},"files":{}},
+       "openapi":{"execution":{"async":{"submit":{"path":"/v1/videos"},"fields":{"prompt":{"in":"body","field":"prompt"}},
+                                          "poll":{"path":"/v1/videos/{video_id}"},"content":{"path":"/v1/videos/{video_id}/content"}}}}}
+
+
+def work_in_the_browser(run):
+    pages.copy_build(run,Blocked)
+    run.first()
+    run.success("fixture-work-"+uuid.uuid4().hex,run.key)
+    work=pages.add_work(run,run.actor["subject"],run.first_app["id"])
+    changes=owners_changes(run)
+    failures=[["video-too-busy",{"error":"capacity","error_category":"capacity","error_details":{"layer":"gateway","ui_message":"The gateway is too busy to run this job now."},"retryable":True},["too busy","Try again"]],
+              ["video-not-accepted",{"error":"raw_error","error_category":"invalid_input","error_details":{"layer":"gateway","ui_message":"This model cannot make a clip that long."},"retryable":False},["This model cannot make a clip that long.","Edit and run again"]]]
+    rows=pages.walk(run,"work",{"cookies":cookies(run),"work":work,"changes":changes,"failures":failures,"now":int(time.time()),
+                                "workflows":{"schema_version":1,"object":"workflow.catalog","discovery_url":"/gateway/v1/workflows","workflows":[VIDEO]},
+                                "video":{"model":"fixture-video","remark":"Some parts of this fixture repeat.","app":run.first_app["name"]}},Blocked)
+    report("work-in-the-browser",rows)
+
+
+def engine_out_of_use(run):
+    """The owner keeps the engine for something else until a set time."""
+    name="engine-out-of-use"
+    pages.copy_build(run,Blocked)
+    run.first(lifecycle=True)
+    q="fixture-pause-"+uuid.uuid4().hex;run.success(q,run.key)
+    modes="/admin/api/engine-modes"
+    made=run.expect(run.client.post(modes,headers=run.csrf,json={"name":"Film evening","reason":"The computer is needed for a film.","engines":[run.service["id"]]}),201).json()
+    mode=next(m for m in made["modes"] if m["name"]=="Film evening")["id"]
+    run.expect(run.client.post(f"{modes}/{mode}/start",headers=run.csrf,json={"ends_at":int(time.time())+7200}),200)
+    refused=run.chat(q,run.key);said=str(refused.json().get("error",{}).get("message"))
+    facts=["until about","The computer is needed for a film."]
+    rows=[{"name":"request-is-told","ok":refused.status_code==503 and all(f in said for f in facts),"expected":"503, the reason and the planned end","saw":f"{refused.status_code} {said}"}]
+    rows+=pages.walk(run,"pause",{"cookies":cookies(run),"facts":{"home":["until about","needed for a film"],"status":["until about","needed for a film"],"models":["Off for now"]}},Blocked)
+    run.expect(run.client.post(modes+"/normal",headers=run.csrf,json={}),200)
+    back=run.success("fixture-back-"+uuid.uuid4().hex,run.key)
+    rows.append({"name":"works-again","ok":back.status_code==200,"expected":"an answer after the pause","saw":back.status_code})
+    report(name,rows)
+
+
+JOURNEYS={"first-start-and-first-answer":first_answer,"keys-keep-apart":keys_keep_apart,"shows-what-happened":shows_what_happened,"survives-a-restart":survives_restart,"answers-in-every-form":answers_in_every_form,
+          "set-up-in-the-browser":set_up_in_the_browser,"work-in-the-browser":work_in_the_browser,"engine-out-of-use":engine_out_of_use}
 
 
 def main():
