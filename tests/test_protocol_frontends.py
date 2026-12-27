@@ -1595,6 +1595,9 @@ class RefusalTests(unittest.TestCase):
             got[endpoint + " stream"] = "".join(
                 obj["message"]["content"] if endpoint == "chat" else obj["response"] for obj in objs)
         self.assertEqual(got, dict.fromkeys(got, "I cannot do that."))
+        # A think block that never closed does not swallow the refusal.
+        unclosed = {"choices": [{"message": {"content": "<think>secret", "refusal": "No."}, "finish_reason": "stop"}]}
+        self.assertEqual(anthro.canonical_response_to_messages(unclosed)["content"], [{"type": "text", "text": "No."}])
 
 
 class OllamaGenerateTranslationTests(unittest.TestCase):

@@ -109,6 +109,15 @@ def install_refusal_shim() -> None:
     Message.__init__ = build_with_refusal
 
 
+def install_single_try_shim() -> None:
+    """Let a setting of no repeats hold for embeddings too. Upstream reads 0 there as "not set" and repeats twice."""
+    import litellm
+
+    if not isinstance(getattr(litellm, "DEFAULT_MAX_RETRIES", None), int):
+        raise UnsupportedContentProfile("LiteLLM retry default changed; re-verify the single-try shim before starting.")
+    litellm.DEFAULT_MAX_RETRIES = 0
+
+
 def require_single_process(argv, env) -> None:
     """Spawned interpreters would import the unpatched upstream application."""
     # LiteLLM also reads DEFAULT_NUM_WORKERS_LITELLM_PROXY as the --num_workers default.
@@ -141,6 +150,7 @@ def main(argv: list[str] | None = None) -> int:
         install_no_content_shim()
         install_broken_stream_shim()
         install_refusal_shim()
+        install_single_try_shim()
         # Upstream applies LITELLM_LOG to the handler but readiness reports
         # logger levels. Set both sides of the effective diagnostic contract.
         for name in ("LiteLLM", "LiteLLM Router", "LiteLLM Proxy"):

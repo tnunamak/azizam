@@ -432,7 +432,7 @@ def canonical_response_to_messages(
             content_blocks.append(
                 {"type": "thinking", "thinking": splitter.reasoning, "signature": ""}
             )
-        elif finish_reason in (None, "stop") and not message.get("tool_calls"):
+        elif finish_reason in (None, "stop") and not text and not message.get("tool_calls"):
             raise AnthropicTranslationError(
                 _UNFINISHED_REASONING, error_type="api_error", http_status=502
             )

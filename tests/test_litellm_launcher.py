@@ -76,7 +76,8 @@ def test_launcher_sets_effective_logger_levels_before_server(monkeypatch):
     names = ('LiteLLM', 'LiteLLM Router', 'LiteLLM Proxy')
     for name in names:
         monkeypatch.setattr(logging.getLogger(name), 'level', logging.WARNING)
-    for shim in ('install_no_content_shim', 'install_broken_stream_shim', 'install_refusal_shim'):
+    for shim in ('install_no_content_shim', 'install_broken_stream_shim', 'install_refusal_shim',
+                 'install_single_try_shim'):
         monkeypatch.setattr(launcher, shim, lambda: None)
     def start():
         assert all(logging.getLogger(name).getEffectiveLevel() == logging.CRITICAL for name in names)
@@ -162,6 +163,32 @@ def test_the_refusal_of_a_whole_answer_is_where_apps_look(sidecar):
     assert (refused['content'], refused['refusal']) == (None, 'I cannot do that.')
     assert refused['provider_specific_fields'] == {'mood': 'firm'}
     assert 'refusal' not in message(content='Yes.', refusal=None)
+
+
+def test_an_embeddings_request_to_a_failing_engine_is_sent_once(monkeypatch):
+    # LiteLLM reads "no repeats" (0) as "not set" for embeddings, so the compiled settings alone do not prove this.
+    import httpx
+    import litellm
+    from tests.support.fake_upstream import FakeUpstream, VirtualClock, scenario_from_data
+
+    monkeypatch.setattr(litellm, 'DEFAULT_MAX_RETRIES', 2)
+    launcher.install_single_try_shim()
+    engine = FakeUpstream(scenario_from_data({
+        'protocol': 'openai-compatible', 'name': 'failing-embeddings',
+        'provenance': {'source': 'hand-written', 'reference': 'backlog 518'},
+        'exchanges': [{'id': 'embed', 'repeat': True, 'match': {'method': 'POST', 'path': '/v1/embeddings'},
+                       'response': {'status': 500, 'json': {'error': {'message': 'broken'}}}}],
+    }), VirtualClock(), 'engine')
+
+    async def ask():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=engine)) as http:
+            monkeypatch.setattr(litellm, 'aclient_session', http)
+            with pytest.raises(litellm.exceptions.InternalServerError):
+                await litellm.aembedding(model='openai/fixture', input=['x'], api_key='fixture',
+                                         api_base='http://single-try.test/v1', num_retries=0, max_retries=0)
+
+    asyncio.run(ask())
+    assert len(engine.calls('embed')) == 1
 
 
 def test_changed_stream_symbols_refuse_to_start(monkeypatch, capsys):
