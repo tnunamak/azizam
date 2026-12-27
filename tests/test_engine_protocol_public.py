@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 import proxy
 from tests.support.graph_service import set_derived
 from gateway import media_jobs, receipt_store
-from gateway.engine_protocol import description, inventory, transport, executor
+from gateway.engine_protocol import description, inventory, reviewed, transport, executor
 from tests.support.access import authenticated, identity, plan_for
 from tests.support.fake_upstream import HandlerTransport
 from tests.support.protocol_upstream import ProtocolUpstream
@@ -32,6 +32,8 @@ def engine(monkeypatch, tmp_path):
     shutil.copytree(description.REGISTRY_DIR, shipped)
     shutil.copyfile(FIXTURE/'prism.yml', shipped/'prism.yml')
     monkeypatch.setattr(description, 'REGISTRY_DIR', shipped)
+    # The reviewed adapters keep what they loaded for a moment: this world's descriptions stay in this world.
+    monkeypatch.setattr(reviewed, '_MEMO', {})
     original = description.load_registry
     monkeypatch.setattr(description, 'load_registry', lambda directory=shipped: original(directory))
     # The model listing reads descriptions inside a 0.5 s budget and falls back to the last good read of whichever test ran
@@ -321,7 +323,7 @@ def test_async_submission_receives_the_same_offering_parameters_as_sync(engine,m
     data=yaml.safe_load((FIXTURE/'prism.yml').read_text())
     data['operations']['images']['job']['submit']['request']['query']=[{'name':'offering','from':'/params/offering'},{'name':'model','from':'/params/model'}]
     doc=description.parse_description(data,source='prism.yml')
-    monkeypatch.setattr(description,'load_registry',lambda:{'prism':doc})
+    monkeypatch.setattr(description,'load_registry',lambda *_:{'prism':doc})
     response=engine.client.post('/v1/images/generations',json={'model':'prism-image','prompt':'blue'})
     assert response.status_code==200,response.text
     assert str(engine.fake.requests[0].url)=='http://localhost:9100/prefix/api/v3/renders?offering=prism-image&model=render'
@@ -359,7 +361,7 @@ def test_malformed_upstream_collections_are_typed_failures(engine,monkeypatch,op
     name='images' if op=='images' else 'models'
     doc['operations'][name]={'class':'generate' if op=='images' else 'inventory','request':{'method':'GET','path':'/broken'},'response':{'framing':'json'}}
     parsed=description.parse_description(doc,source='prism.yml')
-    monkeypatch.setattr(description,'load_registry',lambda:{'prism':parsed})
+    monkeypatch.setattr(description,'load_registry',lambda *_:{'prism':parsed})
     wire=transport.HttpxTransport.for_tests(HandlerTransport(lambda r:httpx.Response(200,json={'data':[None]})))
     monkeypatch.setattr(executor,'HttpxTransport',lambda:wire)
     response=(engine.client.get('/v1/models') if op=='models' else engine.client.post('/v1/images/generations',json={'model':'prism-image','prompt':'blue'}))
@@ -432,7 +434,7 @@ def test_unmapped_multiline_sse_retains_every_data_line(engine,monkeypatch):
     data=yaml.safe_load((FIXTURE/'prism.yml').read_text())
     stream=data['operations']['chat']['response']['stream'];stream.pop('map');stream['terminal']={'sentinel':'[DONE]'}
     doc=description.parse_description(data,source='prism.yml')
-    monkeypatch.setattr(description,'load_registry',lambda:{'prism':doc})
+    monkeypatch.setattr(description,'load_registry',lambda *_:{'prism':doc})
     raw=b'data: {"object":"chat.completion.chunk","id":"a","created":0,"model":"m","choices":\ndata: []}\n\ndata: [DONE]\n\n'
     wire=transport.HttpxTransport.for_tests(HandlerTransport(lambda r:httpx.Response(200,stream=Chunks([raw]))))
     monkeypatch.setattr(executor,'HttpxTransport',lambda:wire)
@@ -497,7 +499,7 @@ def test_model_inventory_cannot_invoke_a_control_operation(engine,monkeypatch):
     data['operations']['models']['class']='control'
     data['operations']['models']['request']={'method':'POST','path':'/selected','body':{'encoding':'json'}}
     doc=description.parse_description(data,source='prism.yml')
-    monkeypatch.setattr(description,'load_registry',lambda:{'prism':doc})
+    monkeypatch.setattr(description,'load_registry',lambda *_:{'prism':doc})
     response=engine.client.get('/v1/models')
     assert response.status_code==200,response.text
     from gateway.engine_protocol import inventory

@@ -200,6 +200,23 @@ def _asyncio_globals_are_restored() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
+def _a_store_path_is_restored() -> Iterator[None]:
+    """A test leaves the paths of the job and receipt stores as it found them. Their functions keep the path of the
+    import as a default, so a path left behind splits each store in two for every later test in the worker: one file is
+    written and the other one read. This names the test that leaked it and puts the real path back. pytest sets up
+    autouse fixtures by name: the name comes first, so this ends after each MonkeyPatch has been undone."""
+    from gateway import media_jobs, receipt_store
+
+    before = {store: store.DB_PATH for store in (media_jobs, receipt_store)}
+    yield
+    leaked = [store.__name__ for store, path in before.items() if store.DB_PATH != path]
+    for store, path in before.items():
+        store.DB_PATH = path
+    if leaked:
+        pytest.fail(f"this test left the DB_PATH of {', '.join(leaked)} changed after teardown", pytrace=False)
+
+
+@pytest.fixture(autouse=True)
 def _no_comfy_object_info(monkeypatch: pytest.MonkeyPatch) -> None:
     """Submitting a ComfyUI prompt derives the embedded UI workflow from
     ComfyUI's /object_info. Tests must not reach for a live ComfyUI, so the
