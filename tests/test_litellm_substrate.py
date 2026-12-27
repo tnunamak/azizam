@@ -53,6 +53,9 @@ def test_compiles_openai_compatible_local_service() -> None:
                 "model": "openai/llama3:8b",
                 "api_base": "http://127.0.0.1:8081/v1",
                 "api_key": "os.environ/LOCAL_LLM_API_KEY",
+                # One request is sent once: this engine may charge for each.
+                "num_retries": 0,
+                "max_retries": 0,
             },
         }
     ]
