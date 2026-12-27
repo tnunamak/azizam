@@ -4,6 +4,7 @@ import json
 import unittest
 
 from gateway.backends.chat import build_chat_loopback_request
+from gateway.backends.embeddings import build_embeddings_loopback_request
 
 
 class ChatBackendAdapterTests(unittest.TestCase):
@@ -37,6 +38,18 @@ class ChatBackendAdapterTests(unittest.TestCase):
         self.assertEqual(request.timeout.connect, 10.0)
         self.assertEqual(request.timeout.read, 123.0)
         self.assertEqual(request.timeout.write, 60.0)
+
+    def test_the_callers_label_goes_with_their_own_record_only(self) -> None:
+        def label(builder, **more):
+            return builder(
+                proxy_port=5199, body={}, internal_forward_header="x-internal", internal_forward_secret="s",
+                source_headers={"X-Azizam-Tag": "my-run"}, read_timeout=30, **more,
+            ).headers.get("x-azizam-tag")
+
+        self.assertEqual(label(build_chat_loopback_request), "my-run")
+        self.assertEqual(label(build_embeddings_loopback_request), "my-run")
+        # A step below a parent record would count the request twice in a total by label.
+        self.assertIsNone(label(build_chat_loopback_request, parent_request_id="req_parent"))
 
     def test_build_loopback_request_omits_absent_auth_headers(self) -> None:
         request = build_chat_loopback_request(
