@@ -178,6 +178,7 @@ class _RaisingCloseNonStreamResponse:
 
 
 class _DoneThenBlocksStreamResponse:
+    headers: dict[str, str] = {}
     status_code = 200
 
     def __init__(self) -> None:

@@ -357,14 +357,15 @@ def test_no_thinking_at_another_door_is_no_thinking_at_the_engine(engine, monkey
     assert sent.json["reasoning_effort"] == "none" and sent.json["thinking_budget_tokens"] == 0
 
 
+@pytest.mark.parametrize("stream", [False, True])
 @pytest.mark.parametrize("path, asks", [
     ("/v1/messages", {"max_tokens": 16, "output_config": {"effort": "medium"}, "thinking": {"type": "adaptive"}}),
-    ("/api/chat", {"think": "medium", "stream": False}),
+    ("/api/chat", {"think": "medium"}),
     ("/v1/responses", {"reasoning": {"effort": "medium"}, "input": "hi"})])
-def test_every_door_says_that_another_level_was_used(engine, monkeypatch, fake_upstreams, path, asks):  # noqa: F811
+def test_every_door_says_that_another_level_was_used(engine, monkeypatch, fake_upstreams, path, asks, stream):  # noqa: F811
     fake_upstreams.router.add(f"127.0.0.1:{proxy.PROXY_PORT}", ResponseTap(proxy.app))
-    fake = routed_engine(monkeypatch, fake_upstreams)
-    response = asyncio.run(_post({"model": "base", "messages": [{"role": "user", "content": "hi"}], **asks}, path))
+    fake = routed_engine(monkeypatch, fake_upstreams, stream=stream)
+    response = asyncio.run(_post({"model": "base", "messages": [{"role": "user", "content": "hi"}], "stream": stream, **asks}, path))
     assert response.status_code == 200, response.text
     [sent] = fake.calls("chat")
     assert sent.json["reasoning_effort"] == "high"
