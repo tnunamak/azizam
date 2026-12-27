@@ -340,10 +340,12 @@ async def _run(runtime, op, body, *, job_id, follow_events: bool = False, caller
                             results = getattr(adapter, 'results', None) if v2 else None
                             if results is None:
                                 return await adapter.fetch_assets(conn, ref, status)
+                            remark = getattr(status, "remark", None)
+                            completion_metadata = {"completion_remark": remark} if remark is not None else None
                             # After a restart no request was built yet: build it now, so the pin is read and checked again.
                             request = request if request is not None else runtime.request(op, body)
                             bundle = await results(conn, ref, status, request, _result_context(runtime))
-                            return await _commit_authorized_bundle(runtime, job_id, bundle, clear_marker=False)
+                            return await _commit_authorized_bundle(runtime, job_id, bundle, clear_marker=False, metadata=completion_metadata)
                         if status.state in (JobState.failed, JobState.cancelled):
                             scope = current_scope()
                             if scope is not None:

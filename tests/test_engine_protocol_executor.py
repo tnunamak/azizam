@@ -716,6 +716,25 @@ def test_a_job_is_submitted_polled_fetched_and_cancelled_with_typed_references()
     assert json.loads(fake.requests[0].content) == {"spec": {"prompt": "a cat"}}
 
 
+@pytest.mark.parametrize("state,remark,wanted", [
+    ("ok", "3 of 14 parts are repeated.", "3 of 14 parts are repeated."),
+    ("busy", "Not yet.", None),
+    ("ok", None, None),
+    ("ok", {"internal": "no"}, None),
+    ("ok", "x" * 241, None),
+    ("ok", "File /some/internal/file.mp4", None),
+])
+def test_a_declared_finished_job_remark_is_optional_and_bounded(state, remark, wanted):
+    import copy
+    ops = copy.deepcopy(JOB)
+    ops["render"]["job"]["poll"]["remark"] = "/remark"
+    ex, _ = make(ops, job_handler([{"state": state, "remark": remark}]))
+    async def go():
+        ref = await ex.submit(conn(), req("render"))
+        return await ex.poll(conn(), ref)
+    assert run(go()).remark == wanted
+
+
 def test_finished_job_assets_are_fetched_per_selected_handle() -> None:
     assets = MemoryAssetStore()
     ex, fake = make(JOB, job_handler([{"state": "ok", "files": [{"name": "a.png"}, {"name": "b c.png"}]}]), assets=assets)

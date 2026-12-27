@@ -824,6 +824,9 @@
             "assets": {
               "$ref": "#/$defs/pointer"
             },
+            "remark": {
+              "$ref": "#/$defs/pointer"
+            },
             "interval_s": {
               "type": "number",
               "minimum": 0.5,

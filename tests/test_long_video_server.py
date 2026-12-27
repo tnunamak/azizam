@@ -159,6 +159,7 @@ def test_a_clip_that_never_passes_is_replaced_by_a_good_one_of_the_same_loop(tmp
         gateway.script = {1: "elsewhere", 2: "elsewhere"}
         body = wait(client, job_of(submit(client, picture)))
         assert body["state"] == "ready" and body["report"]["repeated_parts"] == [2], body
+        assert body["remark"] == "1 of 3 parts is repeated."
     # The place of the bad clip makes no difference: the first one waits for a good one that comes later.
     with ClipGateway() as gateway, running(tmp_path / "1", gateway) as client:
         gateway.script = {0: "elsewhere", 1: "elsewhere"}
@@ -301,6 +302,21 @@ def test_a_restart_goes_on_where_the_work_stopped_and_orders_nothing_twice(tmp_p
             body = wait(client, job_id)
             assert body["state"] == "ready", body
             assert gateway.orders[0]["seed"] not in [order["seed"] for order in gateway.orders[1:]]
+
+
+def test_a_ready_job_missing_its_video_fails_on_restart(tmp_path, picture):
+    with ClipGateway() as gateway:
+        with running(tmp_path, gateway) as client:
+            job_id = job_of(submit(client, picture))
+            assert wait(client, job_id)["state"] == "ready"
+        folder = tmp_path / "work" / "jobs" / job_id
+        (folder / "video.mp4").unlink()
+        with running(tmp_path, gateway) as client:
+            body = client.get(f"/v1/jobs/{job_id}").json()
+            assert body["state"] == "failed"
+            assert "finished video is missing" in body["error"]["message"]
+            assert body["files"] == []
+            assert json.loads((folder / "job.json").read_text())["state"] == "failed"
 
 
 def test_a_cancel_stops_the_clip_at_the_gateway_and_drops_the_work(tmp_path, picture):

@@ -26220,6 +26220,7 @@ def _image_media_job_client_payload(
         "object": "media.job",
         "id": job_id,
         **client_job,
+        **media_jobs.public_remark(job),
         **({"typical_seconds": typical} if typical is not None else {}),
         "poll_url": f"/gateway/v1/media/jobs/{job_id}",
         "content_url": f"/gateway/v1/media/jobs/{job_id}/content",

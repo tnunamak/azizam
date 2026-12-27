@@ -686,6 +686,11 @@ class Jobs:
                 shutil.rmtree(folder, ignore_errors=True)  # an upload that never became a job, a canceled one, or a recipe that is gone
                 continue
             job = Job(saved["id"], folder, saved["recipe"], saved["state"], saved["error"], saved["finished_at"])
+            if job.state == "ready" and not (folder / "video.mp4").is_file():
+                job.state = "failed"
+                job.error = "The finished video is missing. Try making it again."
+                job.finished_at = time.time()
+                job.note()
             self.jobs[job.id] = job
             if job.state in ("queued", "working"):
                 job.state = "queued"
@@ -921,7 +926,13 @@ class Handler(BaseHTTPRequestHandler):
             self._refuse(Refusal(404, "not_found", "Not found."))
         elif len(pieces) == 1:
             report = Maker(jobs.config, job, jobs.config.recipes[job.recipe_id], lambda: None).report()
+            repeated = len(report.get("repeated_parts", []))
+            remark = {}
+            if job.state == "ready" and repeated:
+                verb = "is" if repeated == 1 else "are"
+                remark = {"remark": f"{repeated} of {report['parts']} parts {verb} repeated."}
             self._json(200, {"state": job.state, "files": [RESULT] if job.state == "ready" else [], "report": report,
+                             **remark,
                              **({"error": {"message": job.error}} if job.error else {})})
         elif pieces[1:] == ["files", RESULT] and job.state == "ready":
             self._send(job)
