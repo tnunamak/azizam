@@ -5832,6 +5832,33 @@ def _stt_engines_for(operation: str, alias: stable_aliases.AliasResolution) -> l
             if not service or _declares_translation(backends.get(service) or {})]
 
 
+def _stt_lists_format(record: Mapping[str, Any], wanted: str) -> bool:
+    try:
+        return wanted in (stt_declared_options.declared_options(record.get("chunking")).response_formats or ())
+    except stt_chunking.SttConfigurationError:
+        return False
+
+
+def _stt_engine_returning(auth_context: AuthContext, operation: str, wanted: str) -> str | None:
+    """A deployed engine that this caller may use and whose record lists the asked format, for the text of a refusal."""
+    route_policy = DERIVED._RUNTIME_ROUTE_POLICY.get(f"/v1/audio/{operation}")
+    section = (config.get("model_aliases") or {}).get(stable_aliases.section_for_operation(operation)) or {}
+    if route_policy is None:
+        return None
+    for name in sorted(section.get("engines") or {}):
+        try:
+            alias = resolve_model_for_operation(operation, name).alias
+            record = (config.get("backends") or {}).get(alias.service if alias is not None else None) or {}
+        except ModelCompatibilityError:
+            continue
+        if alias is None or not _stt_lists_format(record, wanted):
+            continue
+        policy = {**route_policy, "backend": alias.service, "model": alias.engine, "requested_model": name}
+        if discovery_allows(auth_context.identity, make_policy_request(**policy)):
+            return name
+    return None
+
+
 def _stt_admission_refusal(
     operation: str, auth_context: AuthContext, service_id: str, receipt: RouteReceipt,
 ) -> Response | None:
@@ -6006,11 +6033,15 @@ def _speech_allocation_failed(status: int, text: str) -> bool:
 _GATEWAY_OWN_503_CODES = {"stt_cancellation_capacity", "stt_configuration_invalid", "resource_admission_denied"}
 
 
+_STT_FORMAT_NOT_LISTED = "response_format"
+
+
 def _speech_fallback_reason(response: Response) -> str | None:
     """Why a speech engine's answer lets the tier try its next engine, or None when it does not.
 
     A tier falls back on: the engine refusing the connection, 503 (busy, still loading, drained),
-    and a 5xx whose body names an allocation or out-of-memory failure (GPU0 full). A 4xx, bad audio,
+    a 5xx whose body names an allocation or out-of-memory failure (GPU0 full), and the gateway's own refusal of a
+    response format that this engine's record does not list. Any other 4xx, bad audio,
     a timeout and any other 5xx are returned to the caller: another engine would not fix them.
     """
     status = response.status_code
@@ -6315,6 +6346,7 @@ async def _dispatch_stt_attempts(
     notes: list[str] = list(skipped_notes)
     for note in notes:
         receipt.add_fallback_reason(note)
+    format_refusal: Response | None = None
     upload_read = False
     deadline_at = started_at + execution.deadline_seconds
     try:
@@ -6362,6 +6394,9 @@ async def _dispatch_stt_attempts(
                     resolved_model=resolved,
                 )
                 reason = _speech_fallback_reason(response) if body is not None else None
+                if reason == _STT_FORMAT_NOT_LISTED:
+                    # When no engine of the name can, the answer is the first refusal: it carries the name the caller sent.
+                    response = format_refusal = format_refusal or response
                 deadline_at = min(deadline_at, resolved.get("deadline_at", deadline_at))
                 if model_unpeeked and resolved and requested_name is None:
                     requested_name = resolved["requested"]
@@ -6386,6 +6421,9 @@ async def _dispatch_stt_attempts(
                 reason = f"{reason}@chunk{chunks_started}"
             # The engine could not serve this request for a reason another engine may not share.
             # Try the tier's next engine; a 4xx or any other error is the caller's and is returned as is.
+            # After a refused response format that is only an engine whose record lists it: one that lists nothing could
+            # answer in another shape.
+            unlisted_format = getattr(response, "stt_unlisted_format", None)
             chosen = None
             while remaining and chosen is None:
                 next_engine, next_service = remaining.pop(0)
@@ -6394,6 +6432,8 @@ async def _dispatch_stt_attempts(
                 except stt_chunking.SttConfigurationError:
                     continue
                 if next_execution is None:
+                    continue
+                if unlisted_format and not _stt_lists_format(next_execution.backend_config, unlisted_format):
                     continue
                 next_receipt = _stt_receipt(request=request, auth_context=auth_context, operation=operation, service_id=next_execution.service_id)
                 next_decision = _apply_selected_stt_policy(
@@ -7001,8 +7041,17 @@ async def _stt_attempt(
                 return _stt_fail(receipt, site, _stt_configuration_refusal(error), error=error)
             refusal = stt_declared_options.refuse(declared, fields, model=requested_model)
             if refusal is not None:
-                return _stt_fail(receipt, site, openai_error_response(
-                    refusal.message, status_code=400, param=refusal.param, code=refusal.code), cause="configuration_refused")
+                format_not_listed = refusal.code == stt_declared_options.UNSUPPORTED_RESPONSE_FORMAT
+                wanted = next((value.strip().lower() for name, value in fields if name == "response_format"), "")
+                other = _stt_engine_returning(auth_context, operation, wanted) if format_not_listed else None
+                refused_option = _stt_fail(receipt, site, openai_error_response(
+                    refusal.message + (f" Model '{other}' returns it." if other else ""),
+                    status_code=400, param=refusal.param, code=refusal.code), cause="configuration_refused")
+                if format_not_listed:
+                    # A name with several engines goes on to its next one; a name of one engine has none, so it is never switched.
+                    refused_option.speech_failure = _STT_FORMAT_NOT_LISTED  # type: ignore[attr-defined]
+                    refused_option.stt_unlisted_format = wanted  # type: ignore[attr-defined]
+                return refused_option
             effective_model = model_resolution.effective_model or execution.default_model or stt_backend_model()
             named_alias = model_resolution.alias
             # An engine the request names (hand or derived) sends its own model, when the call goes to that engine's service;

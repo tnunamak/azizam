@@ -12,7 +12,8 @@ already come from:
     ``false`` when the engine has no prompt input. Absent: not declared, a prompt is passed through as before.
 
 With a declaration, the route refuses at request time what the alias cannot do (HTTP 400, ``invalid_request_error``,
-``param`` naming the field, as OpenAI does for a format its model cannot produce). Without one, the route is unchanged
+``param`` naming the field, as OpenAI does for a format its model cannot produce). A name with several engines behind it
+goes on to its next engine that lists the format. Without a declaration, the route is unchanged
 except for one backstop: a ``verbose_json`` reply that has no ``segments`` is an error naming that, never the bare reply.
 The capabilities listing publishes the declaration, the one-piece audio maximum and the formats cut for long audio.
 

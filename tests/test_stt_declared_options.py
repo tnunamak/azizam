@@ -21,6 +21,7 @@ from gateway import stt_chunking, stt_declared_options
 from gateway.engine_protocol import chunked_stt
 from tests import test_stt_tiers as tiers
 from tests.speech_tier_helpers import SttCase
+from tests.support.access import access_context, plan_for
 
 PARAKEET = "stt-parakeet-gpu"  # behind stt-quality, port 8017
 NEMOTRON = "stt-nemotron"  # behind stt-fast, port 8012
@@ -69,6 +70,7 @@ class RefusalTests(SttCase):
 
     def test_a_format_the_record_does_not_list_is_a_400_naming_what_it_returns(self) -> None:
         _declare(self, NEMOTRON, response_formats=["json", "text"])
+        _declare(self, "stt", response_formats=["json", "text"])
         seen = self._json_upstream()
         response = self._post([("model", "stt-fast"), ("response_format", "verbose_json")])
         self.assertEqual(response.status_code, 400, response.text)
@@ -78,6 +80,66 @@ class RefusalTests(SttCase):
         self.assertIn("'stt-fast'", error["message"])
         self.assertIn("verbose_json", error["message"])
         self.assertIn("json, text", error["message"])
+        self.assertEqual(seen, [])
+
+    def test_a_name_with_several_engines_takes_the_next_one_that_can_return_the_format(self) -> None:
+        _declare(self, PARAKEET, response_formats=["json", "text"])
+        fields = [("model", "stt-quality"), ("response_format", "verbose_json")]
+        seen = self._upstream_replying(SEGMENTS_REPLY)
+        _declare(self, "stt-canary", response_formats=["json", "verbose_json"])
+        # The next engine lists the format; then it lists nothing, so the one after it answers.
+        for service in ("stt", "stt-canary"):
+            self.cfg["backends"]["stt"]["chunking"].pop("response_formats", None)
+            _declare(self, service, response_formats=["json", "verbose_json"])
+            for late in (False, True):
+                with self.subTest(service=service, file_first=late):
+                    seen.clear()
+                    if late:
+                        response, body = _file_first_past_peek(self, fields)
+                    else:
+                        response = self._post(fields)
+                        body = response.text
+                    self.assertEqual(response.status_code, 200, body)
+                    self.assertEqual(json.loads(body)["segments"], SEGMENTS_REPLY["segments"])
+                    self.assertEqual([request.url.port for request in seen], [self.cfg["backends"][service]["port"]])
+                    self.assertIn("(response_format)", response.headers["x-azizam-fallback"])
+        # A format that every engine returns stays with the first one.
+        seen.clear()
+        self.assertEqual(self._post([("model", "stt-quality"), ("response_format", "json")]).status_code, 200)
+        self.assertEqual([request.url.port for request in seen], [self.cfg["backends"][PARAKEET]["port"]])
+
+    def test_a_format_no_engine_of_the_name_returns_is_refused_under_the_name_the_caller_sent(self) -> None:
+        _declare(self, PARAKEET, response_formats=["json", "text"])
+        for service in ("stt", "stt-canary"):
+            _declare(self, service, response_formats=["json"])
+        seen = self._json_upstream()
+        response = self._post([("model", "stt-quality"), ("response_format", "verbose_json")])
+        self.assertEqual(response.status_code, 400, response.text)
+        self.assertEqual(response.json()["error"]["code"], "unsupported_response_format")
+        self.assertIn("'stt-quality'", response.json()["error"]["message"])
+        self.assertEqual(seen, [])
+
+    def test_an_engine_named_by_the_caller_is_never_switched_and_the_refusal_names_one_that_can(self) -> None:
+        _declare(self, PARAKEET, response_formats=["json", "text"])
+        _declare(self, "stt", response_formats=["json", "verbose_json"])
+        seen = self._json_upstream()
+        fields = [("model", "parakeet-gpu"), ("response_format", "verbose_json")]
+        response = self._post(fields)
+        self.assertEqual(response.status_code, 400, response.text)
+        self.assertRegex(response.json()["error"]["message"], r"Model 'parakeet(-cpu)?' returns it\.")
+        self.assertEqual(seen, [])
+
+    def test_the_refusal_names_no_engine_outside_the_plan(self) -> None:
+        _declare(self, PARAKEET, response_formats=["json", "text"])
+        _declare(self, "stt", response_formats=["json", "verbose_json"])
+        seen = self._json_upstream()
+        for models, named in ((["parakeet-gpu"], False), (["parakeet-gpu", "parakeet"], True)):
+            with self.subTest(models=models):
+                response, body = _file_first_past_peek(
+                    self, [("model", "parakeet-gpu"), ("response_format", "verbose_json")],
+                    auth_context=access_context(plan_for(models=models)))
+                self.assertEqual(response.status_code, 400, body)
+                self.assertEqual("returns it" in str(body), named, body)
         self.assertEqual(seen, [])
 
     def test_a_listed_format_passes_whatever_its_case(self) -> None:
@@ -100,6 +162,7 @@ class RefusalTests(SttCase):
 
     def test_the_refusal_applies_when_the_model_field_comes_after_the_file(self) -> None:
         _declare(self, NEMOTRON, prompt_supported=False, response_formats=["json"])
+        _declare(self, "stt", response_formats=["json"])
         seen = self._json_upstream()
         for fields, param in (([("model", "stt-fast"), ("prompt", "hint")], "prompt"),
                               ([("model", "stt-fast"), ("response_format", "srt")], "response_format")):
