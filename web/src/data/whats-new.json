@@ -2,6 +2,16 @@
   "entries": [
     {
       "date": "2026-12-27",
+      "title": "A refusal arrives in full",
+      "detail": "When a model refuses a request, your app now gets its words. Some models send them in a separate field, and the app then saw an empty or cut answer."
+    },
+    {
+      "date": "2026-12-27",
+      "title": "Labels work with every kind of app",
+      "detail": "A label an app puts on its requests now shows in Activity for apps that use the Anthropic or Ollama address too."
+    },
+    {
+      "date": "2026-12-27",
       "title": "An answer that breaks off says so",
       "detail": "If an answer stops in the middle, your app now gets an error after the text so far. Before, half an answer looked complete."
     },
