@@ -47,7 +47,9 @@
       "X-Region": "wire-region-eu-3",
       "X-Team": "wire-team-4"
      },
+     "max_retries": 0,
      "model": "openai/upstream-a",
+     "num_retries": 0,
      "timeout": 120.0
     },
     "model_name": "first"
