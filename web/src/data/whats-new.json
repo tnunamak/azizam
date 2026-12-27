@@ -17,6 +17,11 @@
     },
     {
       "date": "2026-12-27",
+      "title": "One request is sent once",
+      "detail": "If the connection to an engine you added breaks, Azizam no longer sends the same request up to two more times. An engine that charges for use could bill you for each."
+    },
+    {
+      "date": "2026-12-27",
       "title": "An answer that breaks off says so",
       "detail": "If an answer stops in the middle, your app now gets an error after the text so far. Before, half an answer looked complete."
     },
