@@ -413,11 +413,13 @@ class Places:
         if (place is None or place.step not in steps[place.number - 1:place.number]
                 or len(items) * 2 < place.length):
             return usual, False
-        life = place.step.cache_life_seconds
-        if ((life is None and now - place.at > self.STAY_SECONDS)
-                or (life is not None and now - place.at >= life)):
-            return usual, False
         new_message = _is_new_message(items)
+        # A step's own cache life ends its stay between turns. Inside a turn, only the model that began it goes on.
+        life = place.step.cache_life_seconds
+        if life is None or not new_message:
+            life = max(life or 0, self.STAY_SECONDS)
+        if now - place.at >= life:
+            return usual, False
         start = place.number
         if new_message:
             start = next((number for number in usual[:place.number - 1] if free(steps[number - 1].model)
