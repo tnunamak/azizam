@@ -332,7 +332,7 @@ from gateway.user_runtime import (
 )
 from gateway.audio_extensions import detect_unknown_audio_fields
 from gateway.backends.chat import build_chat_loopback_request
-from gateway.backends.embeddings import build_embeddings_loopback_request
+from gateway.backends.embeddings import build_embeddings_loopback_request, embedding_input_error
 from gateway.backends.cancellation import CancellationRegistryFull, cancellation_registry
 from gateway.drain import DRAIN_STATE, InflightMiddleware
 from gateway.backends.request_shape import (
@@ -38172,6 +38172,11 @@ async def _handle_openai_litellm_request(request: Request, request_path: str) ->
     parsed_body, parse_error = parse_openai_json_body(body_peek)
     if parse_error is not None:
         return parse_error
+
+    if request_path == "/v1/embeddings":
+        input_error = embedding_input_error(parsed_body, path=request.scope["path"])
+        if input_error is not None:
+            return openai_error_response(input_error, status_code=400, param="input")
 
     if request_path == "/v1/chat/completions":
         route_response = await _model_route_response(request, auth_context, parsed_body, surface="chat")
