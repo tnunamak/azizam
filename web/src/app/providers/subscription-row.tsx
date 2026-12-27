@@ -63,6 +63,7 @@ export function SubscriptionRow({
       metaTitle={state.detail}
       facts={[<StateWord key="state" tone={state.tone} word={state.word} />]}
       factClassName="w-28"
+      phoneLine="facts-first"
       // On a phone a line that asks for something is shown whole, not cut after three words.
       className={state.tone === "warn" || state.tone === "bad" ? "max-sm:[&_[data-slot=list-row-meta]]:whitespace-normal" : undefined}
       trailing={
