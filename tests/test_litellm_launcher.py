@@ -268,6 +268,21 @@ def test_an_engine_that_was_reached_gets_each_request_once_and_its_own_error_arr
     assert set(ended) == {error}
 
 
+def test_a_refused_connection_from_before_says_nothing_about_this_engine(monkeypatch):
+    async def ask_while_another_error_is_handled():
+        try:
+            await asyncio.open_connection('127.0.0.1', 1)
+        except OSError:
+            import aiohttp
+            try:
+                raise aiohttp.ClientConnectorError(None, OSError('an earlier engine'))
+            except aiohttp.ClientConnectorError:
+                return await _ask_engines(monkeypatch, 'breaks', times=8)
+
+    ended, got = asyncio.run(ask_while_another_error_is_handled())
+    assert set(ended) == {'InternalServerError'} and len(got) == len(ended) == 24
+
+
 def test_a_model_whose_engines_are_all_off_says_so(monkeypatch):
     ended, got = asyncio.run(_ask_engines(monkeypatch, 'off'))
     assert got == [] and len(ended) == 3 and 'here' not in ended

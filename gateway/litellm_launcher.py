@@ -156,7 +156,7 @@ def install_next_engine_shim() -> None:
 
     @functools.wraps(call)
     async def call_or_next(self, original_function, *args, **kwargs):
-        name, before = kwargs.get("model"), sys.exception()
+        name, before = kwargs.get("model"), sys.exc_info()[1]
         try:
             return await call(self, original_function, *args, **kwargs)
         except Exception as error:
