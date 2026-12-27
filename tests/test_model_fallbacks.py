@@ -497,7 +497,8 @@ def test_a_name_a_pattern_or_another_name_leads_to_the_list():
 @pytest.mark.parametrize("steps, fault", [
     (["a"], "2 to 6"), (list("abcdefg"), "2 to 6"), (["a", "a"], "repeats"), (["x", "a"], "itself a list"), (["other", "a"], "itself a list"),
     (["a", {"model": "b", "top_p": 1}], "step 2 must be"), (["a", {"model": "b", "reasoning_effort": "Very High"}], "step 2 must be"),
-    (["a", {"model": "b", "max_plan_use_percent": 0}], "step 2 must be"), (["a", 3], "step 2 must be")])
+    (["a", {"model": "b", "max_plan_use_percent": 0}], "step 2 must be"), (["a", 3], "step 2 must be"),
+    *[(["a", {"model": "b", "move_on_after_seconds": bad}], "move_on_after_seconds") for bad in (0, 601, True, "5", float("nan"), float("inf"))]])
 def test_a_list_that_cannot_work_is_refused(steps, fault):
     problems = stable_aliases.validate_aliases({"chat": {"stable": {"x": steps, "other": ["m", "n"]}}})
     assert any(fault in problem for problem in problems), problems
@@ -564,3 +565,63 @@ def test_cache_life_survives_settings_serialization(tmp_path):
     steps = stable_aliases.model_steps(json.loads(path.read_text()), "fixture")
     assert steps[0].cache_life_seconds is None
     assert steps[1].cache_life_seconds == 300
+
+
+async def _never_starts():
+    yield ROLE
+    await asyncio.sleep(30)
+    yield HELLO
+
+
+def test_a_model_that_does_not_begin_in_its_time_is_left_and_stopped(monkeypatch):
+    stopped = []
+
+    class Slow(Run):
+        async def handler(self, request):
+            if json.loads(await request.body())["model"] == "local":
+                self.asked.append({"model": "local"})
+                try:
+                    await asyncio.sleep(30)
+                finally:
+                    stopped.append(True)
+            return await super().handler(request)
+
+    steps = (ModelStep("local", move_on_after_seconds=0.1), CLOUD)
+    for run in (Slow({"cloud": ok()}, steps=steps), Run({"local": StreamingResponse(_never_starts()), "cloud": ok()}, steps=steps)):
+        response, _ = run.go()
+        assert run.models == ["local", "cloud"] and response.status_code == 200
+        assert response.headers["x-azizam-fallback"] == "local->cloud (deadline_exceeded)"
+    assert stopped == [True]
+
+
+def test_a_stream_that_began_in_time_and_the_last_model_are_never_cut_short(monkeypatch):
+    async def slow_end():
+        yield HELLO
+        await asyncio.sleep(0.2)
+        yield HELLO
+
+    async def late():
+        yield ROLE
+        await asyncio.sleep(0.2)
+        yield HELLO
+    limited = ModelStep("local", move_on_after_seconds=0.1)
+    run = Run({"local": StreamingResponse(slow_end())}, steps=(limited, CLOUD))
+    assert run.go()[1] == HELLO + HELLO and run.models == ["local"]
+    run = Run({"cloud": refused(503), "local": StreamingResponse(late())}, steps=(CLOUD, limited))
+    assert run.go()[1] == ROLE + HELLO and run.models == ["cloud", "local"]
+
+
+def test_a_limit_longer_than_the_hold_still_counts(monkeypatch):
+    monkeypatch.setattr(model_fallbacks, "HOLD_SECONDS", 0.02)
+    run = Run({"local": StreamingResponse(_never_starts()), "cloud": ok()}, steps=(ModelStep("local", move_on_after_seconds=0.2), CLOUD))
+    assert run.go()[0].status_code == 200 and run.models == ["local", "cloud"]
+
+
+def test_a_request_only_one_model_can_continue_is_not_cut_short():
+    class Slow(Run):
+        async def handler(self, request):
+            await asyncio.sleep(0.2)
+            return await super().handler(request)
+    run = Slow({"local": ok()}, steps=(ModelStep("local", move_on_after_seconds=0.1), CLOUD), responses=True,
+               body={"model": "assistant", "previous_response_id": "resp_1", "input": "go on"})
+    assert run.go()[0].status_code == 200 and run.models == ["local"]

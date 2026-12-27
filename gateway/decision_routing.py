@@ -6,16 +6,17 @@ import json
 import asyncio
 import contextlib
 import math
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Any
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import httpx
 
 from gateway import availability_reasons, card_rules, client_errors, runtime_secrets
 from gateway.capabilities import Capability
 from gateway.decisions_api import DecisionDispatchResult, DecisionModel, DecisionsError
-from gateway.stable_aliases import AliasResolution, AliasUnavailableError, pattern_names, resolve_alias
+from gateway.model_fallbacks import moves_on
+from gateway.stable_aliases import AliasResolution, AliasUnavailableError, ModelStep, decision_steps, pattern_names, resolve_alias
 from gateway import engine_egress
 
 
@@ -33,6 +34,53 @@ def _positive_float(value: Any) -> float:
 def _card_patience(*, another: bool) -> contextlib.AbstractContextManager[None]:
     """With another engine to ask, a decision never waits for a graphics card and never empties one: it goes on at once."""
     return card_rules.no_wait() if another else contextlib.nullcontext()
+
+
+Ask = Callable[[Mapping[str, Any], bool], Awaitable[DecisionDispatchResult]]
+
+
+async def ask_in_order(steps: Sequence[ModelStep], body: Mapping[str, Any], ask: Ask) -> DecisionDispatchResult:
+    """The first answer of ``steps``, or the first step's refusal.
+
+    ``ask(body, is_backup)`` runs one step like a direct request for that model, so access, spending limits and starts
+    are the ones that model already has. The rule for asking the next one is the chat lists' rule (``moves_on``).
+    """
+    left: list[str] = []
+    first: DecisionDispatchResult | DecisionsError | None = None
+    for number, step in enumerate(steps, 1):
+        another = number < len(steps)
+        refusal: DecisionDispatchResult | DecisionsError
+        limit = asyncio.timeout(step.move_on_after_seconds if another else None)
+        try:
+            with _card_patience(another=another):
+                async with limit:
+                    result = await ask({**body, "model": step.model}, number > 1)
+            if result.status_code < 400:
+                reasons = (*left, *result.fallback_reasons)
+                headers = {**result.headers, **({"x-azizam-fallback": ",".join(reasons)} if reasons else {})}
+                return replace(result, headers=headers, fallback_reasons=reasons)
+            error = result.body.get("error") if isinstance(result.body, Mapping) else None
+            code = error.get("code") if isinstance(error, Mapping) else None
+            status, refusal = result.status_code, result
+        except TimeoutError:
+            if not limit.expired():
+                raise
+            status, code = 504, "deadline_exceeded"
+            refusal = DecisionsError(status, code, "The decision model did not answer in the time its owner allows.",
+                                     headers={"retry-after": "5"})
+        except DecisionsError as error:
+            # A step that names a model nobody serves any more is a fault of the list, not of the request.
+            status, code = (503, "model_not_deployed") if error.code == "invalid_model" else (error.status, error.code)
+            refusal = error
+        first = first or refusal
+        if not moves_on(status, code, first=number == 1):
+            break
+        # A model that the caller's access plan does not reach is not named to it.
+        left.append(f"{'another model' if status in {401, 403} else step.model}:{code or f'http_{status}'}")
+    if isinstance(first, DecisionsError):
+        raise first
+    assert first is not None, "a list has at least one step"
+    return replace(first, fallback_reasons=tuple(left))
 
 
 @dataclass
@@ -74,6 +122,17 @@ class DecisionRuntime:
         if result is None or result.engine is None:
             raise DecisionsError(422, "invalid_model", "This decision model is not configured.", param="model")
         return result
+
+    def steps(self, model: Any) -> tuple[ModelStep, ...]:
+        """The entries ``model`` tries one request at a time (see ``decision_steps``)."""
+        return decision_steps(self.config().get("model_aliases"), model)
+
+    def lists_with(self, listed: Sequence[DecisionModel], remote: Sequence[DecisionModel]) -> list[DecisionModel]:
+        """The names not in ``listed`` that a provider's model in ``remote`` can still answer, shown as that model."""
+        seen, models = {row.id for row in listed}, {row.id: row for row in remote}
+        rows = ((name, next((models[step.model] for step in self.steps(name) if step.model in models), None))
+                for name in self.model_names() if name not in seen)
+        return [replace(row, id=name) for name, row in rows if row is not None]
 
     def observed_engine(self, service_id: str, *, fresh: bool = False) -> str | None:
         cached = self.observed.get(service_id)

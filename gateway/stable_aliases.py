@@ -59,6 +59,9 @@ _MAX_CHAIN = 6
 # The operation whose names may list models to try in order, and how many.
 STEP_OPERATION = "chat"
 MIN_STEPS, MAX_STEPS = 2, 6
+# The operation whose engine lists may also hold a provider's model (``provider/model``) and a time limit per entry.
+DECISION_OPERATION = "decisions"
+MIN_MOVE_ON_SECONDS, MAX_MOVE_ON_SECONDS = 0.1, 600.0
 
 EngineAvailable = Callable[[str, Mapping[str, Any]], bool]
 
@@ -120,17 +123,21 @@ class AliasResolution:
 
 @dataclass(frozen=True)
 class ModelStep:
-    """One model of a chat name's ordered list, with what the owner set for it."""
+    """One model of a name's ordered list, with what the owner set for it."""
 
     model: str
     reasoning_effort: str | None = None
     max_plan_use_percent: float | None = None
     cache_life_seconds: float | None = None
+    # Ask the next model when this one has not begun to answer by then. The last model has no next, so it has no limit.
+    move_on_after_seconds: float | None = None
 
 
 # A model names its own efforts ("max" is one that no shared list holds), so only the form is checked here.
 _EFFORT_WORD = re.compile(r"[a-z]{2,16}")
-_STEP_FIELDS = frozenset({"model", "reasoning_effort", "max_plan_use_percent", "cache_life_seconds"})
+_STEP_FIELDS = frozenset({"model", "reasoning_effort", "max_plan_use_percent", "cache_life_seconds", "move_on_after_seconds"})
+_DECISION_STEP_FIELDS = frozenset({"model", "move_on_after_seconds"})
+_PROVIDER_MODEL = re.compile(r"[^\s/]+(/[^\s/]+)+")
 
 
 def _model_step(raw: Any) -> ModelStep | None:
@@ -153,8 +160,23 @@ def _model_step(raw: Any) -> ModelStep | None:
                 return None
         except OverflowError:
             return None
+    wait = item.get("move_on_after_seconds")
+    if wait is not None and (isinstance(wait, bool) or not isinstance(wait, (int, float))
+                             or not MIN_MOVE_ON_SECONDS <= wait <= MAX_MOVE_ON_SECONDS):
+        return None
     return ModelStep(model.strip(), effort, None if limit is None else float(limit),
-                     None if life is None else float(life))
+                     None if life is None else float(life), None if wait is None else float(wait))
+
+
+def _decision_step(raw: Any) -> ModelStep | None:
+    if isinstance(raw, Mapping) and set(raw) - _DECISION_STEP_FIELDS:
+        return None
+    return _model_step(raw)
+
+
+def _entry_name(raw: Any) -> str:
+    """The engine id or model an entry of an engine list names, however it is written."""
+    return _norm(raw.get("model") if isinstance(raw, Mapping) else raw)
 
 
 def has_model_steps(cfg: Mapping[str, Any] | None) -> bool:
@@ -164,25 +186,42 @@ def has_model_steps(cfg: Mapping[str, Any] | None) -> bool:
 def model_steps(cfg: Mapping[str, Any] | None, name: Any) -> tuple[ModelStep, ...]:
     """The models a chat ``name`` tries in order; empty when it is not a list. An OpenAI pattern or another name may
     lead to the list. A broken item is left out: the config layer refuses it on write."""
-    section = _section(cfg, STEP_OPERATION)
-    stable, cur = _stable_map(section), _norm(name)
-    if not cur or not has_model_steps(cfg):
+    if not has_model_steps(cfg):
         return ()
+    return tuple(step for step in map(_model_step, _list_behind(_section(cfg, STEP_OPERATION), name))
+                 if step is not None)[:MAX_STEPS]
+
+
+def decision_steps(cfg: Mapping[str, Any] | None, name: Any) -> tuple[ModelStep, ...]:
+    """The entries a decision ``name`` tries one request at a time; empty for a list that holds only engine ids, which
+    the decision runtime walks itself (gateway/decision_routing.py)."""
+    section = _section(cfg, DECISION_OPERATION)
+    entries, engines = _list_behind(section, name), _engine_map(section)
+    if all(isinstance(raw, str) and (_norm(raw) in engines or "/" not in raw) for raw in entries):
+        return ()
+    return tuple(step for step in map(_decision_step, entries) if step is not None)[:MAX_STEPS]
+
+
+def _list_behind(section: Mapping[str, Any], name: Any) -> list[Any]:
+    """The list a name stands for, directly, by an OpenAI pattern or by another name; empty when there is none."""
+    stable, cur = _stable_map(section), _norm(name)
+    if not cur:
+        return []
     if cur not in stable:
         pattern = next((row for row in _patterns(section)
                         if _norm(row.get("match")) and fnmatch.fnmatchcase(cur, _norm(row["match"]))
                         and (row.get("passthrough") or _norm(row.get("to")))), None)
         if pattern is None or pattern.get("passthrough"):
-            return ()
+            return []
         cur = _norm(pattern["to"])
     for _ in range(_MAX_CHAIN):
         spec = stable.get(cur)
         if isinstance(spec, list):
-            return tuple(step for step in map(_model_step, spec) if step is not None)[:MAX_STEPS]
+            return spec
         if not isinstance(spec, str) or _norm(spec) == cur:
-            return ()
+            return []
         cur = _norm(spec)
-    return ()
+    return []
 
 
 def section_for_operation(operation: str) -> str:
@@ -255,7 +294,7 @@ def _fallbacks_after(
     engines: Mapping[str, Mapping[str, Any]],
     available: EngineAvailable,
 ) -> tuple[tuple[str, str | None], ...]:
-    names = [_norm(raw) for raw in candidates]
+    names = [_entry_name(raw) for raw in candidates]
     rest = names[names.index(picked) + 1 :] if picked in names else []
     return tuple(
         (engine_id, str(engines[engine_id].get("service") or "") or None)
@@ -271,7 +310,7 @@ def _pick_engine(
 ) -> tuple[str, Mapping[str, Any], tuple[str, ...]] | None:
     skipped: list[str] = []
     for raw in candidates:
-        engine_id = _norm(raw)
+        engine_id = _entry_name(raw)
         spec = engines.get(engine_id)
         if spec is None:
             skipped.append(engine_id)
@@ -359,9 +398,9 @@ def resolve_alias(
                 picked = _pick_engine(spec, engines, engine_available)
                 if picked is None:
                     raise AliasUnavailableError.public(
-                        ("model_not_deployed" if any(_norm(c) in engines for c in spec) else "alias_misconfigured"),
+                        ("model_not_deployed" if any(_entry_name(c) in engines for c in spec) else "alias_misconfigured"),
                         requested, fallback_declared=len(spec) > 1,
-                        alias=cur, candidates=[str(c) for c in spec],
+                        alias=cur, candidates=[_entry_name(c) if isinstance(c, Mapping) else str(c) for c in spec],
                     )
                 engine_id, engine_spec, skipped = picked
                 chain.append(engine_id)
@@ -430,7 +469,8 @@ def _step_faults(spec: list[Any], name: str, cfg: Mapping[str, Any]) -> Iterable
         step = _model_step(raw)
         if step is None:
             yield (f"step {number} must be a model name, or model with reasoning_effort (a word such as high) "
-                   "and max_plan_use_percent (1 to 100), and optional cache_life_seconds (finite non-negative number)")
+                   "and max_plan_use_percent (1 to 100), and optional cache_life_seconds (finite non-negative number) "
+                   f"and move_on_after_seconds ({MIN_MOVE_ON_SECONDS:g} to {MAX_MOVE_ON_SECONDS:g})")
             continue
         if _norm(step.model) == name or model_steps(cfg, step.model):
             yield f"step {number} ({step.model}) is itself a list of models"
@@ -438,6 +478,22 @@ def _step_faults(spec: list[Any], name: str, cfg: Mapping[str, Any]) -> Iterable
         if key in seen:
             yield f"step {number} repeats {step.model}"
         seen.add(key)
+
+
+def _decision_faults(spec: list[Any]) -> Iterable[str]:
+    """What is wrong with a decision name's list, apart from an unknown engine id."""
+    if len(spec) > MAX_STEPS:
+        yield f"a list holds at most {MAX_STEPS} models"
+    seen: set[str] = set()
+    for number, raw in enumerate(spec, 1):
+        if _decision_step(raw) is None:
+            yield (f"step {number} must be a decision model, or model with optional move_on_after_seconds "
+                   f"({MIN_MOVE_ON_SECONDS:g} to {MAX_MOVE_ON_SECONDS:g})")
+            continue
+        name = _entry_name(raw)
+        if name in seen:
+            yield f"step {number} repeats {name}"
+        seen.add(name)
 
 
 def _alias_issues(
@@ -491,8 +547,14 @@ def _alias_issues(
                     issues.append((where, f"{operation}.stable.{name}: engine list must not be empty", INVALID))
                 if operation not in ENGINE_OPERATIONS:
                     issues.append((where, f"{operation}.stable.{name}: engine list not allowed here", INVALID))
+                if operation == DECISION_OPERATION:
+                    issues.extend((where, f"{operation}.stable.{name}: {text}", INVALID)
+                                  for text in _decision_faults(spec))
                 for cand in spec:
-                    if _norm(cand) not in known:
+                    if operation == DECISION_OPERATION and (
+                            _decision_step(cand) is None or _PROVIDER_MODEL.fullmatch(_entry_name(cand))):
+                        continue  # told above, or a provider's model: whether it is set up shows when it is asked
+                    if (_entry_name(cand) if operation == DECISION_OPERATION else _norm(cand)) not in known:
                         issues.append((where, f"{operation}.stable.{name}: unknown engine {cand!r}", absent_severity))
             elif not isinstance(spec, str) or not spec.strip():
                 issues.append((where, f"{operation}.stable.{name}: target must be a non-empty string", INVALID))
@@ -695,7 +757,7 @@ def describe_aliases(
                         row["skipped_engines"] = list(res.skipped_engines)
             if isinstance(spec, list):
                 row["candidates"] = ([step.model for step in map(_model_step, spec) if step is not None]
-                                     if op == STEP_OPERATION else [_norm(c) for c in spec])
+                                     if op == STEP_OPERATION else [_entry_name(c) for c in spec])
             stable_rows.append(row)
         openai_rows: list[dict[str, Any]] = []
         for pattern in _patterns(section):

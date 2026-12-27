@@ -12,10 +12,10 @@ from fastapi.testclient import TestClient
 from gateway.capabilities import summarize_capability
 from tests.support.access import plan_for, access  # noqa: E402
 from tests.support.config_snapshot import publish_config
-from gateway.decision_routing import DecisionRuntime
-from gateway.decisions_api import DecisionsError
+from gateway.decision_routing import DecisionRuntime, ask_in_order
+from gateway.decisions_api import DecisionDispatchResult, DecisionModel, DecisionsError
 from gateway.receipts import RouteReceipt
-from gateway.stable_aliases import resolve_alias, validate_aliases
+from gateway.stable_aliases import ModelStep, decision_steps, describe_aliases, resolve_alias, validate_aliases
 
 
 @pytest.fixture(autouse=True)
@@ -591,3 +591,121 @@ def test_admission_rechecks_selected_fallback_before_backend_dispatch():
     assert sent == [18092]
     assert result.status_code == 503
     assert result.body['error']['code'] == 'resource_admission_denied'
+
+
+ORDER = [{"model": "large", "move_on_after_seconds": 0.1}, "small", "cloud/judge"]
+
+
+def ordered(entries=ORDER):
+    cfg = config()
+    cfg["model_aliases"]["decisions"]["stable"]["decide"] = entries
+    return cfg
+
+
+def test_a_list_of_engine_ids_keeps_its_own_path_and_any_other_list_is_walked():
+    assert decision_steps(config()["model_aliases"], "decide-quality") == ()
+    steps = (ModelStep("large", move_on_after_seconds=0.1), ModelStep("small"), ModelStep("cloud/judge"))
+    cfg = ordered()["model_aliases"]
+    assert [decision_steps(cfg, name) for name in ("decide", "jev-latest", "small", "cloud/judge", "none")] == [steps, steps, (), (), ()]
+    assert validate_aliases(cfg) == []
+    # Whoever asks what the name is gets its first engine that is there.
+    assert resolve_alias(cfg, "decisions", "decide").upstream_model == "large-v1"
+    assert describe_aliases(cfg)["decisions"]["stable"][0]["candidates"] == ["large", "small", "cloud/judge"]
+
+
+@pytest.mark.parametrize("entries, fault", [
+    (["small", "SMALL"], "repeats"), ([{"model": "small", "reasoning_effort": "low"}], "step 1 must be"), ([{"model": "gone"}], "unknown engine"),
+    (["small", {"model": "large", "move_on_after_seconds": 0}], "step 2 must be"), (["small", "cloud/"], "unknown engine"), ([3], "step 1 must be"),
+    ([f"cloud/{number}" for number in range(7)], "at most 6"), ([], "must not be empty")])
+def test_a_decision_list_that_cannot_work_is_refused(entries, fault):
+    problems = validate_aliases(ordered(entries)["model_aliases"])
+    assert any(fault in problem for problem in problems), problems
+
+
+def walk(replies, entries=ORDER):
+    asked = []
+
+    async def ask(body, backup):
+        asked.append((body["model"], backup))
+        reply = replies[body["model"]]
+        if reply == "slow":
+            await asyncio.sleep(0.3)
+            reply = 200
+        if isinstance(reply, Exception):
+            raise reply
+        status, code = reply if isinstance(reply, tuple) else (reply, None)
+        return DecisionDispatchResult({"error": {"code": code}} if status >= 400 else {"model": body["model"]}, status_code=status)
+    steps = decision_steps(ordered(entries)["model_aliases"], "decide")
+    try:
+        return asked, asyncio.run(ask_in_order(steps, BODY, ask))
+    except DecisionsError as error:
+        return asked, error
+
+
+def test_the_next_decision_model_is_asked_after_its_time_or_a_failure():
+    asked, result = walk({"large": "slow", "small": (529, "overloaded"), "cloud/judge": 200})
+    assert asked == [("large", False), ("small", True), ("cloud/judge", True)]
+    assert result.body == {"model": "cloud/judge"}
+    assert result.fallback_reasons == ("large:deadline_exceeded", "small:overloaded")
+    assert result.headers["x-azizam-fallback"] == "large:deadline_exceeded,small:overloaded"
+    # The last one has nobody after it, so its limit is not used.
+    asked, result = walk({"small": 503, "large": "slow"}, ["small", ORDER[0]])
+    assert result.status_code == 200 and [name for name, _ in asked] == ["small", "large"]
+
+
+def test_a_fault_of_the_request_ends_the_list_and_a_step_nobody_serves_does_not():
+    for reply in ((422, "invalid_request"), (403, "permission_denied"), DecisionsError(403, "permission_denied", "no")):
+        asked, result = walk({"large": reply})
+        assert asked == [("large", False)] and (result.status_code if hasattr(result, "status_code") else result.status) in {403, 422}
+    asked, result = walk({"large": DecisionsError(422, "invalid_model", "gone"), "small": 200})
+    assert result.status_code == 200 and result.fallback_reasons == ("large:model_not_deployed",)
+
+
+def test_when_no_decision_model_answers_the_first_refusal_is_given():
+    asked, result = walk({"large": (503, "a"), "small": (503, "b"), "cloud/judge": (403, "remote_provider_not_allowed")})
+    assert len(asked) == 3 and result.body["error"]["code"] == "a"
+    assert result.fallback_reasons == ("large:a", "small:b", "another model:remote_provider_not_allowed")
+
+
+def test_a_name_that_only_a_provider_can_answer_is_still_listed():
+    cfg = ordered()
+    for service in cfg["backends"].values():
+        service["enabled"] = False
+    rt = runtime(cfg)
+    judge = DecisionModel(id="cloud/judge", root="judge", backend="cloud", remote=True)
+    assert rt.models_for(None) == []
+    assert [(row.id, row.backend) for row in rt.lists_with([], [judge])] == [("decide", "cloud"), ("jev-latest", "cloud"), ("jev-preview", "cloud")]
+    assert rt.lists_with([], []) == []
+
+
+@pytest.mark.parametrize("allowed", [True, False])
+def test_a_paid_backup_is_asked_only_when_the_access_plan_allows_it(monkeypatch, tmp_path, allowed):
+    """The real path from the public name to the provider call; only the network call is a stand-in."""
+    from types import SimpleNamespace
+    import proxy
+    from gateway import decision_provider_execution, providers
+    from tests.support.access import identity
+    registry = {"services": {"cloud": {"id": "cloud", "kind": "provider", "enabled": True, "capabilities": ["typesafe-systemone"], "config": {
+        "remote_provider": True, "provider_id": "cloud", "protocol": "typesafe-systemone", "base_url": "https://cloud.test/v1",
+        "api_key_env": "CLOUD_TEST_KEY", "credential_origin": "https://cloud.test", "models": [{"id": "cloud/judge"}]}}}}
+    monkeypatch.setenv("CLOUD_TEST_KEY", "synthetic")
+    monkeypatch.setattr(proxy, "ADMIN_STORE", SimpleNamespace(get_service_registry=lambda: registry, get_provider_admin_state=lambda: {"providers": {}}))
+    monkeypatch.setattr(proxy, "ADMIN_DB_PATH", tmp_path / "admin.db")
+    publish_config(monkeypatch, ordered(["small", "cloud/judge"]))
+    monkeypatch.setattr(proxy.DECISION_RUNTIME, "authorize", lambda *a: True)
+    monkeypatch.setattr(proxy.DECISION_RUNTIME, "ensure_ready", AsyncMock(return_value="down"))
+    paid = []
+
+    async def call(provider, who, body, **kwargs):
+        providers.require_remote_allowed(who, provider, paid_fallback=kwargs["paid_fallback"])
+        paid.append((body["model"], kwargs["paid_fallback"]))
+        return ({"model": "judge", "answers": {"q": {"type": "noul", "noul": .9}}, "usage": {}}, providers.Cost(None, "unknown", "cloud"),
+                providers.extract_usage({}), SimpleNamespace(id=1, reservation_id=1))
+    monkeypatch.setattr(decision_provider_execution.providers, "call_typesafe_systemone", call)
+    who = identity(plan_for("p", paid=["cloud"], fallback=allowed), app_id="app")
+    result = asyncio.run(proxy._dispatch_decision(proxy.AuthContext(identity=who), who.access, BODY, "r"))
+    if allowed:
+        assert paid == [("cloud/judge", True)] and result.status_code == 200 and result.remote is True
+        assert result.fallback_reasons == ("small:model_not_deployed",) or result.fallback_reasons == ("small:overloaded",)
+    else:
+        assert paid == [] and result.status_code == 503

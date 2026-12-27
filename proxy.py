@@ -152,7 +152,7 @@ from gateway.outbound_request import backend_request_headers, backend_query_stri
 from gateway import decisions_api, decision_provider_execution
 from gateway import model_fallbacks, model_routes, subscription_api, subscription_execution, subscription_kinds, subscription_oauth, subscription_store
 from gateway import exclusive_pool, idle_release, mesh_api, multipart_adapter, node_graph_runner, row_routes, workflow_adapters
-from gateway.decision_routing import DecisionRuntime
+from gateway.decision_routing import DecisionRuntime, ask_in_order
 from gateway import rerank as rerank_api
 from gateway import stable_aliases
 from gateway import model_metadata
@@ -18127,6 +18127,16 @@ def _decision_provider_context() -> dict[str, Any]:
 
 
 async def _dispatch_decision(auth: AuthContext, profile: Any, body: Mapping[str, Any], request_id: str) -> decisions_api.DecisionDispatchResult:
+    steps = DECISION_RUNTIME.steps(body.get("model"))
+    if not steps:
+        return await _ask_decision_model(auth, profile, body, request_id)
+    return await ask_in_order(steps, body, lambda step_body, backup: _ask_decision_model(
+        auth, profile, step_body, request_id, paid_fallback=backup))
+
+
+async def _ask_decision_model(auth: AuthContext, profile: Any, body: Mapping[str, Any], request_id: str, *,
+                              paid_fallback: bool = False) -> decisions_api.DecisionDispatchResult:
+    backup = {"paid_fallback": True} if paid_fallback else {}
     try:
         provider = decision_provider_execution.systemone_provider_for_model(ADMIN_STORE.get_service_registry(), body.get("model"))
         if provider is not None:
@@ -18139,9 +18149,9 @@ async def _dispatch_decision(auth: AuthContext, profile: Any, body: Mapping[str,
                     body=json.loads(admission.body), status_code=admission.status_code,
                     headers=dict(admission.headers),
                 )
-            return await decision_provider_execution.systemone(auth, profile, body, request_id, **_decision_provider_context())
+            return await decision_provider_execution.systemone(auth, profile, body, request_id, **_decision_provider_context(), **backup)
     except decision_provider_execution.PaidDecisionError:
-        return await decision_provider_execution.systemone(auth, profile, body, request_id, **_decision_provider_context())
+        return await decision_provider_execution.systemone(auth, profile, body, request_id, **_decision_provider_context(), **backup)
     service_id = None
     if _effective_media_job_admission_cfg() or _operator_service_availability_overrides():
         service_id = DECISION_RUNTIME.resolve(str(body.get("model") or "")).service
@@ -18196,7 +18206,8 @@ def _remote_decision_models(
 
 
 def _decision_models_for(auth: AuthContext, profile: Any) -> list[decisions_api.DecisionModel]:
-    return DECISION_RUNTIME.models_for(auth, profile) + _remote_decision_models(auth)
+    local, remote = DECISION_RUNTIME.models_for(auth, profile), _remote_decision_models(auth)
+    return local + DECISION_RUNTIME.lists_with(local, remote) + remote
 
 
 def _record_decision_receipt(auth: AuthContext, result: decisions_api.DecisionReceipt) -> None:

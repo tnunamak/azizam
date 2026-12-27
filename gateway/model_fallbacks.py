@@ -243,12 +243,32 @@ def _bytes(chunk: Any) -> bytes:
     return chunk.encode("utf-8") if isinstance(chunk, str) else bytes(chunk)
 
 
-async def _started(response: StreamingResponse) -> tuple[Response, _StreamFailure | None]:
+async def _asked(handler: Handler, attempt: Request, wait: float | None, *, bound: bool) -> tuple[Response, _StreamFailure | None]:
+    """One step's response and, when it failed, why. After ``wait`` seconds without the start of an answer (for a reply
+    that is not a stream: without the reply) the step is stopped like a request whose app hung up."""
+    limit = asyncio.timeout(wait)
+    try:
+        async with limit:
+            response = await handler(attempt)
+            if response.status_code >= 400:
+                response = await _read_error(response)
+                return response, _StreamFailure(response.status_code, _error_code(response.body) or f"http_{response.status_code}",
+                                                told=bool(response.body))
+            if isinstance(response, StreamingResponse) and not bound:
+                return await _started(response, hold=max(HOLD_SECONDS, wait or 0.0))
+            return response, None
+    except TimeoutError:
+        if not limit.expired():
+            raise
+        return Response(status_code=504), _StreamFailure(504, "deadline_exceeded", told=False)
+
+
+async def _started(response: StreamingResponse, *, hold: float) -> tuple[Response, _StreamFailure | None]:
     """Hold a stream until its first piece of an answer. Returns the response to send on and, when it failed before
     that piece, the reason; the held events are then the whole response."""
     pump, held, unread = _Pump(response.body_iterator), [], b""
     failure: _StreamFailure | None = None
-    deadline = asyncio.get_running_loop().time() + HOLD_SECONDS
+    deadline = asyncio.get_running_loop().time() + hold
     try:
         while failure is None:
             try:
@@ -475,14 +495,8 @@ async def answer(request: Request, body: Mapping[str, Any], steps: Sequence[Mode
             listening = _opened.set(opened)
             try:
                 attempt = _step_request(request, step_body(body, step, responses=responses))
-                response = await handler(attempt)
-                failure: _StreamFailure | None = None
-                if response.status_code >= 400:
-                    response = await _read_error(response)
-                    failure = _StreamFailure(response.status_code, _error_code(response.body) or f"http_{response.status_code}",
-                                             told=bool(response.body))
-                elif isinstance(response, StreamingResponse) and not bound:
-                    response, failure = await _started(response)
+                last = bound or number == order[-1]
+                response, failure = await _asked(handler, attempt, None if last else step.move_on_after_seconds, bound=bound)
             finally:
                 _opened.reset(listening)
                 _attempt.reset(token)
