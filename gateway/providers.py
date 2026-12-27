@@ -627,11 +627,14 @@ def settle_provider_spend(
     *,
     path: Path = DEFAULT_LEDGER_PATH,
     now: int | None = None,
+    unreadable_cost: bool = False,
 ) -> Cost:
     """Transition a charge atomically and return its persisted cost.
 
     Unknown finalization cannot overwrite a reconciled charge. Competing owner
     and automatic reconciliations keep the first settlement and report it honestly.
+    A request settled at $0 because its prices say that it is free takes a cost that arrives later.
+    ``unreadable_cost``: the provider named a cost that cannot be read, so not even a free request counts as $0.
     """
     actual = None if actual_cost is None else actual_cost.usd
     settled_amount = None if actual is None else _quantize_usd(actual)
@@ -639,18 +642,19 @@ def settle_provider_spend(
     ensure_ledger(path)
     with sqlite3.connect(path, isolation_level=None) as conn:
         conn.execute("BEGIN IMMEDIATE")
-        if settled_amount is None:
+        if settled_amount is None and not unreadable_cost:
             _settle_free_spend(conn, timestamp, "id = ?", (reservation.id,))
         conn.execute(
             """
             UPDATE provider_spend
             SET status = ?, actual_usd = ?, settled_at = ?, cost_source = ?
-            WHERE id = ? AND (status = 'reserved' OR (status = 'needs_reconciliation' AND ? IS NOT NULL))
+            WHERE id = ? AND (status = 'reserved' OR (? IS NOT NULL AND (
+                status = 'needs_reconciliation' OR (status = 'settled' AND cost_source = ?))))
             """,
             ("needs_reconciliation" if settled_amount is None else "settled",
              None if settled_amount is None else str(settled_amount), timestamp,
              actual_cost.source if actual_cost is not None else "unknown", reservation.id,
-             None if settled_amount is None else str(settled_amount)),
+             None if settled_amount is None else str(settled_amount), FREE),
         )
         row = conn.execute("SELECT actual_usd, cost_source FROM provider_spend WHERE id = ?", (reservation.id,)).fetchone()
         conn.execute("COMMIT")
@@ -718,8 +722,9 @@ def reconcile_provider_spend(
         if row is None:
             conn.execute("ROLLBACK")
             raise LookupError("provider charge was not found")
-        # A refused request is charged at its estimate because nobody knows what it cost; the owner may, from the bill.
-        estimated = row["status"] == "settled" and row["cost_source"] == RESERVED_ESTIMATE
+        # A refused request is charged at its estimate, and a free one at $0, because the provider named no cost; the owner
+        # may know it from the bill.
+        estimated = row["status"] == "settled" and row["cost_source"] in (RESERVED_ESTIMATE, FREE)
         if row["status"] == "settled" and not estimated:
             persisted = _decimal_or_none(row["actual_usd"])
             if persisted == amount:
@@ -873,19 +878,26 @@ def estimate_typesafe_cost(provider: ProviderRef, body: Mapping[str, Any]) -> Co
     )
     if estimated is None:
         return Cost(None, "missing-provider-price", provider.id, provider.cost_class)
-    source = FREE if _costs_nothing(price_for_provider_model(provider, str(body.get("model") or ""))) else "price-table"
+    source = FREE if estimated == 0 and _costs_nothing(provider, str(body.get("model") or "")) else "price-table"
     return Cost(estimated, source, provider.id, provider.cost_class)
 
 
-def _costs_nothing(price: Mapping[str, Any]) -> bool:
-    """True when the owner states an input and an output price and every price stated is exactly 0.
+def _costs_nothing(provider: ProviderRef, model: str) -> bool:
+    """True when the owner prices the very model that is sent, for input and output, and every price is exactly 0.
 
-    An estimate of 0 is not enough: it leaves out the output tokens of a decision, and rounds.
+    An estimate of 0 is not enough: it leaves out the output tokens of a decision, and rounds. A price for all models, for
+    another name of this one, or of a kind that is not known here is no proof that this one is free.
     """
-    stated = {key: value for key, value in price.items() if _contains_owned_prices({key: value})}
-    names = {key.split("_", 1)[0] for key in stated}
+    sent = str(_vendor_typesafe_body(provider, {"model": model})["model"])
+    models = provider.price.get("models")
+    rows = [models[name] for name in dict.fromkeys((model, sent, f"{provider.id}/{sent}"))
+            if isinstance(models.get(name), Mapping)] if isinstance(models, Mapping) else []
+    general = {key: value for key, value in provider.price.items() if key != "models"}
     try:
-        return {"input", "output"} <= names and all(Decimal(str(value)) == 0 for value in stated.values())
+        return bool(rows) and all(
+            {"input", "output"} <= {key.split("_", 1)[0] for key in row}
+            and all(key in _SUPPORTED_RATES and Decimal(str(value)) == 0 for key, value in {**general, **row}.items())
+            for row in rows)
     except InvalidOperation:
         return False
 
@@ -994,7 +1006,9 @@ async def call_typesafe_systemone(
             headers=response.headers,
             price_model_fallback=str(body.get("model") or ""),
         )
-        actual_cost = settle_provider_spend(reservation, actual_cost, path=ledger_path)
+        named = payload["usage"].get("cost") if isinstance(payload.get("usage"), Mapping) else None
+        actual_cost = settle_provider_spend(reservation, actual_cost, path=ledger_path,
+                                            unreadable_cost=named is not None and _decimal_or_none(named) is None)
         return payload, actual_cost, extract_usage(payload), reservation
     except httpx.TimeoutException as exc:
         raise ProviderTimeout("provider request timed out") from exc
@@ -1526,11 +1540,13 @@ def _has_any_owned_token_prices(provider: ProviderRef) -> bool:
     )
 
 
+_SUPPORTED_RATES = {"input_usd_per_million_tokens", "output_usd_per_million_tokens",
+                    "input_per_million_usd", "output_per_million_usd",
+                    "cache_read_input_usd_per_million_tokens"}
+
+
 def _has_unsupported_owned_rates(price: Mapping[str, Any]) -> bool:
-    supported = {"input_usd_per_million_tokens", "output_usd_per_million_tokens",
-                 "input_per_million_usd", "output_per_million_usd",
-                 "cache_read_input_usd_per_million_tokens"}
-    return any(_contains_owned_prices({key: value}) for key, value in price.items() if key not in supported)
+    return any(_contains_owned_prices({key: value}) for key, value in price.items() if key not in _SUPPORTED_RATES)
 
 
 def _official_sdk_cost_model(provider: ProviderRef, body: Mapping[str, Any]) -> str | None:

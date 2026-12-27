@@ -415,6 +415,23 @@ def test_saving_a_new_address_without_a_new_key_removes_the_old_key(gateway, fak
     assert "api_key" not in _record(gateway, "keyed").get("secret_refs", {})
 
 
+def test_a_key_that_another_service_uses_stays_when_an_engine_lets_go_of_it(gateway, fake_upstreams):
+    owner, *_ = owner_and_admin(gateway)
+    home = _chat_server(fake_upstreams)
+    _chat_server(fake_upstreams, host="new-home.fk.test")
+    assert _create(owner, {"definition": "openai-compatible", "name": "keyed", "acknowledge_warnings": True,
+                           "values": {"address": f"{home.base_url}/v1", "api_key": KEY}}).status_code == 201
+    secret_id = _record(gateway, "keyed")["config"]["api_key_secret_id"]
+    registry = _registry(gateway)
+    registry["services"]["other"] = json.loads(json.dumps({**registry["services"]["keyed"], "id": "other", "name": "Other"}))
+    _put_registry(gateway, registry)
+    saved = _edit(owner, "keyed", {"definition": "openai-compatible", "acknowledge_warnings": True,
+                                   "values": {"address": "http://new-home.fk.test/v1"}})
+    assert saved.status_code == 200, saved.text
+    assert "api_key_secret_id" not in _record(gateway, "keyed")["config"]
+    assert secret_store.provider_secret_status(secret_id, db_path=gateway.path).state != "missing"
+
+
 def test_the_mask_keeps_the_stored_key_on_save(gateway, fake_upstreams):
     owner, *_ = owner_and_admin(gateway)
     home = _chat_server(fake_upstreams)

@@ -554,7 +554,7 @@ def _read_registry(value: Mapping[str, Any], *, strict: bool) -> tuple[dict[str,
     workflows = read("workflows", build_with_id(normalize_workflow_record))
     capabilities = read("capabilities", build_with_id(normalize_capability_record))
 
-    transition_errors = _transition_domain_errors(services)
+    transition_errors = {**_transition_domain_errors(services), **_request_fields_clashes(services)}
     if strict and transition_errors:
         raise ValueError(next(iter(transition_errors.values())))
     for service_id, why in transition_errors.items():
@@ -1851,6 +1851,28 @@ def validate_request_fields(service_id: str, config: Mapping[str, Any], capabili
     if not is_remote_provider_config(config) or source.get("kind") != "static-key" or spoken != {"typesafe-systemone"}:
         raise ValueError(f"service {service_id!r}: request_fields work only for a remote provider with its own key "
                          "whose only protocol and capability is typesafe-systemone")
+
+
+def _request_fields_clashes(services: Mapping[str, Any]) -> dict[str, str]:
+    """``{service_id: error}`` for each provider that would take the place of one with ``request_fields``.
+
+    Requests find a provider by its ``provider_id``, and one record answers for each. A second record with that id could
+    send them without the fields, and would share one spend ledger with the first.
+    """
+    same: dict[str, list[str]] = {}
+    for service_id, service in services.items():
+        config = service["config"]
+        if service.get("kind") == "provider" and is_remote_provider_config(config):
+            source = config.get("credential_source") or {"kind": "static-key"}
+            name = config.get("provider_id") if source.get("kind") == "static-key" else None
+            same.setdefault(canonical_provider_id(name or service_id), []).append(service_id)
+    errors: dict[str, str] = {}
+    for provider_id, ids in same.items():
+        keeper = next((key for key in ids if services[key]["config"].get("request_fields")), None)
+        if keeper is not None:
+            errors.update({key: f"service {key!r} has the provider_id {provider_id!r} of {keeper!r}, which has request_fields; "
+                                "give it a provider_id of its own" for key in ids if key != keeper})
+    return errors
 
 
 def services_naming_secret(registry: Mapping[str, Any], secret_id: str, *, besides: str | None = None) -> list[str]:

@@ -17,7 +17,7 @@ from gateway.capabilities import Capability
 from gateway.decisions_api import DecisionDispatchResult, DecisionModel, DecisionsError
 from gateway.model_fallbacks import error_code, moves_on
 from gateway.stable_aliases import AliasResolution, AliasUnavailableError, ModelStep, decision_steps, pattern_names, resolve_alias
-from gateway import engine_egress
+from gateway import engine_egress, service_registry
 
 
 ROUTING_TIMEOUT_SECONDS = 15.0
@@ -284,7 +284,8 @@ class DecisionRuntime:
                 raise DecisionsError(403, "permission_denied", "Your access plan does not allow this decision model.")
             service = self.config().get("backends", {}).get(service_id, {})
             # Only free local services are admitted here. Paid forwarding belongs to the provider hook.
-            if service.get("cost_class", "free-local") != "free-local" or service.get("kind") == "provider":
+            if (service.get("cost_class", "free-local") != "free-local" or service.get("kind") == "provider"
+                    or service_registry.is_remote_provider_config(service)):
                 raise DecisionsError(403, "remote_provider_not_allowed", "This dispatcher only serves configured local decision engines.")
             if self.admit is not None:
                 refusal = self.admit(auth, service_id)

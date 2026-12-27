@@ -613,6 +613,31 @@ class ProviderAdminApiTests(unittest.TestCase):
             removed = client.request("DELETE", f"/admin/api/providers/{name}", headers=headers, json={})
             self.assertEqual((removed.status_code, state()), (200, left), removed.text)
 
+    def test_a_new_provider_does_not_overwrite_a_key_that_another_still_uses(self) -> None:
+        store, secret = FakeProviderAdminStore(), "provider:groq:api_key"
+        store.registry["services"]["groq-free"] = {"id": "groq-free", "kind": "provider", "enabled": True, "capabilities": ["openai"], "config": {
+            "remote_provider": True, "base_url": "https://api.groq.com/openai/v1", "api_key_secret_id": secret}}
+        origin = secret_store.credential_origin_from_url("https://api.groq.com/openai/v1")
+        secret_store.put_provider_secret(secret, "sk-test-first", db_path=store.path, approved_origin=origin)
+        added = _client(store).post("/admin/api/providers", headers={"authorization": "Bearer admin"}, json={"preset_id": "groq", "api_key": "sk-test-second"})
+        self.assertEqual(added.status_code, 201, added.text)
+        mine = store.registry["services"]["groq"]["config"]["api_key_secret_id"]
+        self.assertNotEqual(mine, secret)
+        for name, key in ((secret, "sk-test-first"), (mine, "sk-test-second")):
+            self.assertEqual(secret_store.get_provider_secret(name, db_path=store.path, expected_origin=origin), key)
+
+    def test_a_new_key_is_refused_while_a_provider_at_another_address_shares_it(self) -> None:
+        store, secret = FakeProviderAdminStore(), "provider:openrouter:api_key"
+        for name in ("openrouter", "openrouter-free"):
+            store.registry["services"][name] = {"id": name, "kind": "provider", "enabled": True, "capabilities": ["openai"], "config": {
+                "remote_provider": True, "base_url": "https://openrouter.ai/api/v1", "api_key_secret_id": secret}}
+        put = lambda: _client(store).put("/admin/api/providers/openrouter/key", headers={"authorization": "Bearer admin"}, json={"api_key": "sk-test-4f2a"})  # noqa: E731
+        self.assertEqual(put().status_code, 200)
+        for address in ("https://elsewhere.test/v1", ""):
+            store.registry["services"]["openrouter-free"]["config"]["base_url"] = address
+            refused = put()
+            self.assertEqual((refused.status_code, refused.json()["error"]["code"]), (409, "provider_key_shared"), refused.text)
+
     def test_removing_a_provider_removes_it_from_every_plans_paid_providers(self) -> None:
         store = FakeProviderAdminStore()
         tmpdir = tempfile.TemporaryDirectory()

@@ -246,6 +246,23 @@ def test_the_owner_adds_an_entry_and_the_answer_shows_it_configured_never_as_a_v
         runtime_secrets.configure(None)
 
 
+def test_a_secret_that_two_services_name_is_deleted_with_the_last_of_them(gateway):
+    owner, *_ = owner_and_admin(gateway)
+    _write(gateway)
+    assert _post(owner, [ADD]).status_code == 200
+    current = admin_store.get_service_registry_with_generation(path=gateway.path)
+    registry = current["value"]
+    registry["services"]["engine-b"] = {**copy.deepcopy(registry["services"]["engine-a"]), "id": "engine-b", "name": "Engine B"}
+    admin_store.write_service_registry_with_audit(
+        registry, expected_generation=int(current["operator_settings_generation"]), updated_by="test",
+        audit_action="test", audit_actor_kind=None, audit_actor_id=None, audit_actor_label=None,
+        audit_target_kind=None, audit_target_id=None, path=gateway.path)
+    clear = {"carrier": "config.headers", "operation": "clear", "entry_id": _first_header(registry["services"]["engine-a"])["id"]}
+    for service, left in (("engine-a", 1), ("engine-b", 0)):
+        cleared = _post(owner, [clear], service=service)
+        assert (cleared.status_code, _secret_count(gateway)) == (200, left), cleared.text
+
+
 def test_an_administrator_cannot_change_a_secret(gateway):
     _, _, _, admin = owner_and_admin(gateway)
     _write(gateway)

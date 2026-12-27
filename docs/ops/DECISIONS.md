@@ -209,14 +209,17 @@ promise. Because other routes do not add the fields, such a provider may have
 `typesafe-systemone` as its only protocol and capability; the save is refused
 otherwise, and the other routes refuse the provider.
 
-With a limit of $0 only a model passes whose input and output prices are both
-stated as exactly 0. If such a request ends without an answer, it is settled at
-$0. If the provider reports a charge for it, that charge counts, and the limit
-stops the next request.
+With a limit of $0 only a model passes whose own entry under `price.models`
+states an input and an output price of exactly 0, and no other kind of price. If
+such a request ends without an answer, or the answer names no cost, it is settled
+at $0. If the provider reports a charge for it, that charge counts, and the limit
+stops the next request. A cost that cannot be read waits for the owner.
 
-A second record for the same provider can use the stored key of the first: name
-the same `api_key_secret_id` in the service record, as the owner. The key is
-deleted with the last record that names it.
+A second record for the same provider needs a `provider_id` of its own; the save
+is refused otherwise. It can use the stored key of the first: name the same
+`api_key_secret_id` in the service record, as the owner. Removing one of them on
+the Providers page keeps the key while the other names it. Removing a record as a
+plain service (`DELETE /admin/api/operator/services/{id}`) never deletes the key.
 
 For OpenAI forwarding, add an enabled `openai` provider record with an
 OpenAI-compatible protocol and the explicit `decisions` capability, and set its

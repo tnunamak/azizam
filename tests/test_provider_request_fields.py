@@ -34,7 +34,7 @@ def record(**config):
 class Gateway:
     """One gateway in a temporary folder: ``gpu`` is down until its start command ran, ``cpu`` always answers."""
 
-    def __init__(self, mp, tmp_path, *, hosted=None, wait=2.0):
+    def __init__(self, mp, tmp_path, *, hosted=None, wait=2.0, engines=None, everyone=True):
         self.ledger, self.started = tmp_path / "provider_spend.db", tmp_path / "started"
         self.sent, self.asked, self.reply = [], [], lambda: httpx.Response(200, json=ANSWER)
         admin_store.init_db(tmp_path / "admin.db")
@@ -49,16 +49,18 @@ class Gateway:
         publish_config(mp, {
             "backends": {
                 "cpu": {"host": "127.0.0.1", "port": 18091, "enabled": True},
+                **({"hosted": service_registry.normalize_service_registry({"services": {"hosted": hosted}})["services"]["hosted"]["config"]} if hosted else {}),
                 "gpu": {"host": "127.0.0.1", "port": 18092, "enabled": True, "health_endpoint": "/health",
                         "lifecycle": {"driver": "command", "driver_config": {"start": start, "health_timeout_s": 30}}},
             },
             "model_aliases": {"decisions": {
-                "engines": {"cpu": {"service": "cpu", "model": "cpu-v1"}, "gpu": {"service": "gpu", "model": "gpu-v1"}},
+                "engines": {"cpu": {"service": "cpu", "model": "cpu-v1"}, "gpu": {"service": "gpu", "model": "gpu-v1"}, **(engines or {})},
                 "stable": {"decide": ["cpu"], "decide-quality": [
                     {"model": "gpu", "move_on_after_seconds": .3}, {"model": MODEL, "move_on_after_seconds": wait}, "cpu"]},
             }},
         })
-        mp.setattr(proxy.DECISION_RUNTIME, "authorize", lambda *a: True)
+        if everyone:
+            mp.setattr(proxy.DECISION_RUNTIME, "authorize", lambda *a: True)
         router = HostRouter(mp)
         for host in ("hosted.test", "127.0.0.1:18091", "127.0.0.1:18092"):
             router.add_transport(host, HandlerTransport(self.answer))
@@ -228,3 +230,109 @@ def test_the_routes_that_do_not_add_the_fields_refuse_the_provider(monkeypatch, 
         None, request_path="/v1/chat/completions", body={"model": MODEL, "messages": []}, provider=ref, identity=who, runtime=None,
         ledger_path=gateway.ledger, route_record={"upstream_model": "maker/judge:free"}))
     assert refused.status_code == 403 and b"decision requests only" in refused.body
+
+
+def test_a_decision_engine_that_names_the_provider_is_refused_with_the_real_rights(monkeypatch, tmp_path):
+    """A provider's address with a port looks like an engine's, and that path adds no fields and counts no spend."""
+    hosted = record(base_url="https://hosted.test:443/api/v1", host="hosted.test", port=443, scheme="https")
+    gateway = Gateway(monkeypatch, tmp_path, hosted=hosted, engines={"free-judge": {"service": "hosted", "model": "maker/judge:free"}}, everyone=False)
+    monkeypatch.setattr(proxy.DECISION_RUNTIME, "ensure_ready", lambda service: asyncio.sleep(0))
+    assert asyncio.run(gateway.ask(model="cpu")).backend == "cpu"  # the real rights admit an engine
+    with pytest.raises(proxy.decisions_api.DecisionsError, match="only serves configured local"):
+        asyncio.run(gateway.ask(model="free-judge"))
+    assert gateway.sent == []
+
+
+def test_a_second_provider_with_the_same_id_is_refused(monkeypatch, tmp_path):
+    second = {**record(), "id": "hosted-2"}
+    second["config"].pop("request_fields")
+    both = {"services": {"hosted": record(), "hosted-2": second}}
+    with pytest.raises(ValueError, match="hosted-2.*which has request_fields; give it a provider_id of its own"):
+        service_registry.normalize_service_registry(both)
+    kept, excluded = service_registry.read_registry(both)
+    assert list(kept["services"]) == ["hosted"] and "hosted-2" in str(excluded)
+    second["config"]["provider_id"] = "hosted-2"
+    assert len(service_registry.normalize_service_registry(both)["services"]) == 2
+
+
+def test_fields_are_checked_on_a_service_from_the_settings_form_too():
+    with pytest.raises(ValueError, match="only protocol"):
+        service_registry.service_from_backend_config("hosted", {**record()["config"], "capabilities": ["openai"]}, source="ui")
+
+
+def test_only_the_owner_changes_the_fields():
+    from types import SimpleNamespace
+    from gateway.admin_runtime import AdminContext, AdminSQLiteStore
+    before, after = (service_registry.normalize_service_registry({"services": {"hosted": record(request_fields=fields)}})
+                     for fields in (PRIVATE, {"provider": {"zdr": False}}))
+    store = SimpleNamespace(get_service_registry=lambda: before, _refuse_blocked_native_hosts=lambda *a: None)
+    AdminSQLiteStore._settle_credential_bindings(store, before, AdminContext(subject="a", roles=frozenset({"admin"})))
+    with pytest.raises(PermissionError, match="Only the owner can change service settings"):
+        AdminSQLiteStore._settle_credential_bindings(store, after, AdminContext(subject="a", roles=frozenset({"admin"})))
+
+
+def test_the_owner_sees_the_fields_in_the_saved_record():
+    from gateway import projection
+    shown = projection.project("ServiceRecord", record(), configured=lambda ref: True).tree
+    assert shown["config"]["request_fields"] == PRIVATE
+
+
+@pytest.mark.parametrize("price, free", [
+    ({"models": {MODEL: FREE}}, True), (FREE, False),  # a price for every model says nothing about this one
+    ({"models": {MODEL: {**FREE, "usd_per_request": "0.01"}}}, False),
+    ({"models": {MODEL: FREE}, "usd_per_request": "0.01"}, False),
+    ({"models": {MODEL: FREE, "maker/judge:free": {**FREE, "output_usd_per_million_tokens": "3"}}}, False)])
+def test_a_model_is_free_only_by_a_price_of_its_own(monkeypatch, price, free):
+    monkeypatch.setenv("HOSTED_TEST_KEY", "synthetic")
+    ref = providers.provider_lookup({"services": {"hosted": record(price=price)}}, "hosted")
+    assert (providers.estimate_typesafe_cost(ref, {**BODY, "model": MODEL}).source == providers.FREE) is free
+
+
+def test_a_cost_that_cannot_be_read_waits_for_the_owner(monkeypatch, tmp_path):
+    gateway = Gateway(monkeypatch, tmp_path)
+    gateway.reply = lambda: httpx.Response(200, json={**ANSWER, "usage": {**ANSWER["usage"], "cost": "a little"}})
+    asyncio.run(gateway.ask(model=MODEL))
+    assert gateway.rows() == [("needs_reconciliation", None)]
+    asyncio.run(gateway.ask(model=MODEL))
+    assert len(gateway.sent) == 1
+
+
+def _free_row(tmp_path, monkeypatch, now=None):
+    monkeypatch.setenv("HOSTED_TEST_KEY", "synthetic")
+    ref = providers.provider_lookup({"services": {"hosted": record()}}, "hosted")
+    who, ledger = identity(plan_for("p", paid=["hosted"]), app_id="app"), tmp_path / "ledger.db"
+    return ledger, providers.reserve_provider_spend(who, ref, providers.Cost(providers.Decimal(0), providers.FREE, "hosted"), path=ledger, now=now)
+
+
+@pytest.mark.parametrize("by_owner", [False, True])
+def test_a_real_cost_replaces_the_zero_of_a_free_request(monkeypatch, tmp_path, by_owner):
+    ledger, row = _free_row(tmp_path, monkeypatch)
+    assert providers.settle_provider_spend(row, None, path=ledger).usd == 0
+    if by_owner:
+        providers.reconcile_provider_spend(row.id, "0.5", provider_id="hosted", path=ledger)
+    else:
+        providers.settle_provider_spend(row, providers.Cost(providers.Decimal("0.5"), "provider-reported", "hosted"), path=ledger)
+    # A cost that somebody named stays.
+    kept = providers.settle_provider_spend(row, providers.Cost(providers.Decimal("0.1"), "provider-reported", "hosted"), path=ledger)
+    assert kept.usd == providers.Decimal("0.5")
+
+
+@pytest.mark.parametrize("scope", ["person or app", "gateway"])
+def test_every_reached_limit_admits_a_free_request_and_no_other(monkeypatch, tmp_path, scope):
+    monkeypatch.setenv("HOSTED_TEST_KEY", "synthetic")
+    if scope == "gateway":
+        monkeypatch.setattr(providers, "_provider_admin_snapshot", lambda path: {"global_caps": {"daily_usd": "0", "monthly_usd": "0"}})
+    caps = {} if scope == "gateway" else {"usd_per_day": "0", "usd_per_month": "0"}
+    ref = providers.provider_lookup({"services": {"hosted": record(spend_caps_usd={})}}, "hosted")
+    who, ledger = identity(plan_for("p", paid=["hosted"], **caps), app_id="app"), tmp_path / "ledger.db"
+    providers.reserve_provider_spend(who, ref, providers.Cost(providers.Decimal(0), providers.FREE, "hosted"), path=ledger)
+    with pytest.raises(providers.BudgetExceeded):
+        providers.reserve_provider_spend(who, ref, providers.Cost(providers.Decimal(0), "price-table", "hosted"), path=ledger)
+
+
+def test_an_abandoned_free_request_does_not_hide_what_an_app_spent(monkeypatch, tmp_path):
+    ledger, _ = _free_row(tmp_path, monkeypatch, now=1_900_000_000)
+    monkeypatch.setattr(providers, "_PROCESS_UUID", "the next process")
+    caps = plan_for("p", usd_per_day="1").caps
+    spent = providers.counter_spend(caps, column="app_id", subject_id="app", path=ledger, now=1_900_000_100)
+    assert [float(entry["spent_usd"]) for entry in spent] == [0.0]
