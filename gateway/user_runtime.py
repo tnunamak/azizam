@@ -34,7 +34,7 @@ from gateway import accounts, admin_store, avatars, provider_connections, retent
 from gateway import receipt_store
 from gateway.content_access import Own, ReceiptRecord, Viewer, decide
 from gateway import content_makers, management_keys
-from gateway.receipt_context import person_label, receipt_context
+from gateway.receipt_context import cost_marks, person_label, receipt_context
 from gateway.admin_oidc import AdminSession
 from gateway.admin_api import AdminContext
 from gateway.admin_runtime import (
@@ -702,7 +702,7 @@ def get_user_receipt(
         person_labels={person["id"]: person_label(person)} if person else {},
         person_id=maker,
     )
-    return {**detail, **{key: context[key] for key in ("created_at", "person_label", "app_label")}}
+    return {**detail, **cost_marks(stored), **{key: context[key] for key in ("created_at", "person_label", "app_label")}}
 
 
 def mint_user_app_key(

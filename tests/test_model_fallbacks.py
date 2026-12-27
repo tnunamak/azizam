@@ -525,6 +525,15 @@ def test_declared_short_cache_life_returns_to_primary_at_expiry(places):
     assert asked(both, NEXT, steps=steps)[0] == ["primary"]
 
 
+def test_a_cache_life_of_zero_goes_back_at_the_next_message_but_never_inside_a_turn(places):
+    steps = (ModelStep("primary"), ModelStep("backup", cache_life_seconds=0))
+    both = {"primary": ok(), "backup": ok()}
+    assert asked({"primary": refused(429), "backup": ok()}, ASK, steps=steps)[0] == ["primary", "backup"]
+    places.clock += 5
+    assert asked(both, TOOLS_RAN, steps=steps)[0] == ["backup"]
+    assert asked(both, NEXT, steps=steps)[0] == ["primary"]
+
+
 def test_cache_life_defaults_to_previous_hour(places):
     steps = (ModelStep("primary"), ModelStep("backup"))
     assert asked({"primary": refused(429), "backup": ok()}, ASK, steps=steps)[0] == ["primary", "backup"]

@@ -143,6 +143,24 @@ def test_detail_and_list_agree_on_person_app_and_time(detail, request_id, receip
     assert body["created_at"] == row["created_at"]
 
 
+LOCAL = {**CHAT_RECEIPT, "remote": False, "backend": "own-engine", "started_at_ms": 1792300000000}
+
+
+@pytest.mark.parametrize("receipt,cost", [
+    (LOCAL, (None, True, False)),
+    ({**LOCAL, "cost": {"cost_class": "plan"}}, (None, False, True)),
+    ({**LOCAL, "remote": True, "cost": {"cost_class": "paid-remote", "usd": 0.25}}, (0.25, False, False)),
+    # Nothing says where it ran, so no view may call it free.
+    (CHAT_RECEIPT, (None, False, False)),
+])
+def test_detail_and_list_agree_on_cost(detail, receipt, cost):
+    detail.store("req_cost", receipt, detail.alice_app["id"], 1792300002)
+    row, body = detail.listed("req_cost")["receipt"], detail.get("req_cost", "alice").json()
+    for shown in (row, body):
+        assert (shown["remote_spend"], shown["served_locally"], shown["served_on_plan"]) == cost
+    assert "own-engine" not in json.dumps(body)
+
+
 def test_member_sees_only_their_own_receipts_with_their_own_name(detail):
     detail.store("req_mine", CHAT_RECEIPT, detail.alice_app["id"], 1792300003)
     detail.store("req_theirs", CHAT_RECEIPT, detail.bob_app["id"], 1792300004)
