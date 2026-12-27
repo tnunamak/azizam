@@ -3,6 +3,8 @@ name: verify-azizam
 description: Drive the actual bare-metal Azizam gateway and its managed local chat sidecar using disposable data and a deterministic loopback OpenAI-compatible engine. Use to verify first setup, answers, records, the console in a browser, and restart behavior.
 ---
 
+**This recipe checks that the main paths work. It does not replace looking at the page that was changed.** So do both: run the journeys, then open what you changed, at phone and desktop size, and compare it with the version before.
+
 ## Launch and doctor
 
 Use a writable checkout, Python 3.12, uv, and Node/npm. Install the pinned closure per the first-run guide:
