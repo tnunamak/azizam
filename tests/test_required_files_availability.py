@@ -56,7 +56,10 @@ def node_list(classes=("KSampler", "NodeA"), **combos: list[str]) -> dict:
     return body
 
 
-def kept(body: dict, *, fetched_at: float = NOW, url: str = "") -> engine_inventory.NodeInventory:
+NODES_URL = "http://engine.invalid/nodes"
+
+
+def kept(body: dict, *, fetched_at: float = NOW, url: str = NODES_URL) -> engine_inventory.NodeInventory:
     inventory = engine_inventory.from_node_list(body, fetched_at=fetched_at, url=url)
     assert inventory is not None
     return inventory
@@ -349,6 +352,7 @@ def listing(monkeypatch, tmp_path):
     monkeypatch.setattr(proxy, "_operator_service_availability_overrides", lambda: {})
     monkeypatch.setattr(proxy, "_model_service_ids_index", lambda _registry: {})
     monkeypatch.setattr(engine_inventory, "fetch_node_list", lambda _source: (_ for _ in ()).throw(AssertionError("fetch")))
+    monkeypatch.setattr(proxy, "_engine_inventory_sources", lambda: {engine: engine_inventory.Source(NODES_URL)})
     snapshot = {"generated_at": 1, "backends": [{"service_id": engine, "status": "up"}]}
 
     def run(entries=None):
@@ -457,6 +461,15 @@ def test_refresh_restores_workflow_availability_without_reset(listing):
     assert owner["available"] is True
     assert "reason_code" not in owner and "missing" not in owner   # no stale reason from the first reading
     assert available_ids() == ["graph-model"]
+
+
+def test_the_listing_forgets_the_old_engine_as_soon_as_its_address_changes(listing, monkeypatch):
+    import time
+    engine_inventory.store(listing.engine, kept(live_shaped(with_vae=False), fetched_at=time.time()))
+    assert listing.run()["graph-model"]["reason"] == "required_file_missing"
+    monkeypatch.setattr(proxy, "_engine_inventory_sources",
+                        lambda: {listing.engine: engine_inventory.Source("http://other.invalid/nodes")})
+    assert listing.run()["graph-model"] == {"state": "available"}
 
 
 def test_a_stale_list_and_an_unreadable_list_leave_the_listing_as_it_was(listing):

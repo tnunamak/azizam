@@ -16498,6 +16498,11 @@ def _engine_inventory_sources() -> dict[str, engine_inventory.Source]:
     return engine_inventory.sources_for(engines)
 
 
+def _kept_engine_inventories() -> dict[str, engine_inventory.NodeInventory]:
+    """The fresh node lists, each only for the address its engine has now. Memory only, never an engine read."""
+    return engine_inventory.fresh_all(sources=_engine_inventory_sources())
+
+
 def _composed_dependency_service_ids(capabilities: Iterable[Capability]) -> set[str]:
     """Engines that visible gateway-composed workflows declare they rely on."""
     records = {record.id: record for record in GATEWAY_WORKFLOW_REGISTRY.records()}
@@ -16627,7 +16632,7 @@ async def _gateway_capabilities_provider(request: Request) -> list[Capability]:
             service_records=service_records,
             evidence=await _capabilities_availability_evidence(capabilities, service_records),
             workflow_records=GATEWAY_WORKFLOW_REGISTRY.records(),
-            inventories=engine_inventory.fresh_all(),
+            inventories=_kept_engine_inventories(),
         )
     except Exception:  # noqa: BLE001
         return capabilities
@@ -17773,7 +17778,7 @@ async def _mcp_availability(request: Request, workflow_ids: list[str]) -> dict[s
     service_records = await asyncio.to_thread(lambda: _workflow_availability_services(ADMIN_STORE.get_service_registry()))
     evidence = await _capabilities_availability_evidence(capabilities, service_records)
     records = {record.id: record for record in GATEWAY_WORKFLOW_REGISTRY.records()}
-    inventories = engine_inventory.fresh_all()
+    inventories = _kept_engine_inventories()
     return {workflow_id: availability.workflow_availability(
         records[workflow_id], service_records=service_records, evidence=evidence, records=records,
         inventories=inventories)
@@ -20255,7 +20260,7 @@ async def _user_models_catalog_payload(request: Request) -> dict[str, Any]:
             project_capabilities(group, service_records=service_records,
                                  evidence=availability_evidence,
                                  workflow_records=GATEWAY_WORKFLOW_REGISTRY.records(),
-                                 inventories=engine_inventory.fresh_all())
+                                 inventories=_kept_engine_inventories())
             for group in capability_sets
         ]
         return _models_catalog_from(
@@ -20447,7 +20452,7 @@ async def _user_workflows_catalog_payload(request: Request) -> dict[str, Any]:
             capabilities, service_records=service_records,
             evidence=evidence,
             workflow_records=published_records,
-            inventories=engine_inventory.fresh_all(),
+            inventories=_kept_engine_inventories(),
         )
         return build_workflows_catalog(
             records=published_records,
@@ -32421,7 +32426,7 @@ def _audio_models_for_caller(auth_context: AuthContext) -> list[dict[str, Any]]:
     off the loop."""
     models = []
     rows = _audio_workflow_table()
-    snapshot, inventories = GATEWAY_REGISTRY_PROVIDER.current(), engine_inventory.fresh_all()
+    snapshot, inventories = GATEWAY_REGISTRY_PROVIDER.current(), _kept_engine_inventories()
     for name in dict.fromkeys((*_audio_workflow_names(), *rows)):
         manifest, row = _load_audio_workflow_manifest(name) or {}, rows.get(name) or {}
         workflow_id = manifest.get("id")
@@ -33533,7 +33538,7 @@ def _annotate_model_availability(
         # A list that cannot read the operator's settings still lists; the refusal says what they are.
         overrides = {}
     # The kept node lists: memory only, never an engine read (the loop of `_engine_inventory_sources` fills them).
-    inventories = engine_inventory.fresh_all()
+    inventories = _kept_engine_inventories()
     kept: list[Any] = []
     for item in data:
         if isinstance(item, dict):

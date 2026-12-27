@@ -121,10 +121,15 @@ def fresh(service_id: str, *, now: float | None = None) -> NodeInventory | None:
     return held
 
 
-def fresh_all(*, now: float | None = None) -> dict[str, NodeInventory]:
-    """Every engine's fresh list, by service id. Reads memory only."""
+def fresh_all(*, now: float | None = None, sources: Mapping[str, Source] | None = None) -> dict[str, NodeInventory]:
+    """Every engine's fresh list, by service id. Reads memory only.
+
+    With ``sources``, a list counts only for the address it was read from: after an engine's address is edited, the
+    old engine's files are not shown while the loop has not read the new one yet."""
     now = time.time() if now is None else now
-    return {service_id: held for service_id in list(_KEPT) if (held := fresh(service_id, now=now)) is not None}
+    return {service_id: held for service_id in list(_KEPT)
+            if (held := fresh(service_id, now=now)) is not None
+            and (sources is None or (service_id in sources and sources[service_id].url == held.url))}
 
 
 # ------------------------------------------------------------------------------------------------ where a list is read
