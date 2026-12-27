@@ -326,7 +326,7 @@ export interface EngineView {
   values: EngineValues;
   key: { state: "none" | "configured"; source?: "stored" | "env"; env_name?: string; origin?: string; entry_id?: string; availability?: "available" | "unavailable" | "unknown" };
   capabilities: string[];
-  models: { id: string; public_name: string; context_window: number | null; enabled: boolean; use?: string; kind?: string | null }[];
+  models: { id: string; public_name: string; context_window: number | null; enabled: boolean; use?: string; kind?: string | null; reasoning_efforts?: string[] }[];
   tests: Record<string, StoredTest>;
   check: {
     status?: "ok" | "failed" | "not_started";
@@ -477,7 +477,7 @@ export interface CreateEngineBody {
   values: EngineValues | Record<string, never>;
   slots?: Record<string, string | number>;
   capabilities?: string[];
-  models?: { id: string; public_name: string; context_window?: number | null; enabled?: boolean; kind?: string | null }[];
+  models?: { id: string; public_name: string; context_window?: number | null; enabled?: boolean; kind?: string | null; reasoning_efforts?: string[] }[];
   tests?: Record<string, { ok: boolean; at: number; seconds?: number; evidence_token?: string }>;
   acknowledge_warnings?: boolean;
   disabled?: boolean;

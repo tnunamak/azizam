@@ -147,6 +147,8 @@ describe("BackupModels", () => {
     expect(effortsFor("quick", plans)).toEqual(["low", "medium", "high", "xhigh"]);
     expect(effortsFor("local-a", plans)).not.toContain("max");
     expect(effortsFor("deep", null)).not.toContain("max");
+    const local = { locality: "local", reasoning_efforts: ["none", "high"] } as CatalogRow;
+    expect(effortsFor("local-a", plans, local)).toEqual(["none", "high"]);
   });
 
   it("keeps an effort word it does not offer, and one model asked twice", async () => {

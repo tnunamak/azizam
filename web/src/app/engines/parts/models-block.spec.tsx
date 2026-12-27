@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ModelsBlock, draftsFromCheck, duplicateNames, kindRefusal, modelsBody, type ModelDraft } from "./models-block";
@@ -134,6 +134,27 @@ describe("each model says what it is for", () => {
     expect(pick).toHaveValue("");
     await user.selectOptions(pick, "embed");
     expect(pick).toHaveValue("embed");
+  });
+
+  it("a chat model's thinking levels are ticked and saved weakest first; another name of a model has none to tick", async () => {
+    const user = userEvent.setup();
+    const saved = vi.fn();
+    function Saved() {
+      const [models, setModels] = useState<ModelDraft[]>(draftsFromCheck([detected("alpha")]));
+      saved(modelsBody(models)[0].reasoning_efforts);
+      return <ModelsBlock models={models} onChange={setModels} emptyText="No models." kinds={kinds} offeredKinds={["chat"]} />;
+    }
+    const { unmount } = render(<Saved />);
+    await user.click(screen.getByRole("checkbox", { name: "High" }));
+    await user.click(screen.getByRole("checkbox", { name: "Off" }));
+    expect(saved).toHaveBeenLastCalledWith(["none", "high"]);
+    await user.click(screen.getByRole("checkbox", { name: "High" }));
+    expect(saved).toHaveBeenLastCalledWith(["none"]);
+    unmount();
+    const [alias] = draftsFromCheck([detected("quick")]).map((model) => ({ ...model, levels: undefined }));
+    render(<Harness initial={[alias]} />);
+    expect(screen.queryByRole("group", { name: /Thinking levels/ })).toBeNull();
+    expect(modelsBody([alias])[0]).not.toHaveProperty("reasoning_efforts");
   });
 
   it("a read-only model shows its kind and cannot change it", () => {

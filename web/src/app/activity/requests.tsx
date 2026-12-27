@@ -32,6 +32,7 @@ import { formatTimestamp } from "@/lib/format";
 import { networkFetch } from "@/lib/network-error";
 import { requestCapability } from "@/lib/capability-state";
 import { receiptSelectionKeys } from "@/lib/receipt-selection";
+import { levelLabel } from "@/lib/reasoning-levels";
 import { useModelName } from "@/lib/use-model-name";
 import { technicalModelDetails } from "@/lib/model-name";
 import { useViewer } from "@/components/shell/session";
@@ -711,6 +712,8 @@ export function RequestReceiptSheet({ record, onOpenChange, title, description, 
   const served = record?.receipt.resolved_model;
   const metadata = isObject(record?.receipt.metadata) ? record.receipt.metadata : {};
   const loweredFrom = record?.receipt.plan_effort_lowered_from ?? metadata.plan_effort_lowered_from;
+  const askedLevel = record?.receipt.reasoning_effort_asked;
+  const usedLevel = record?.receipt.reasoning_effort_used;
   // A name that points at a model (`fast` -> `default-fast`) is the normal case. The
   // banner is for a model that took over: the gateway recorded a fallback.
   const workflow = record ? receiptWorkflow(record.receipt) : null;
@@ -754,6 +757,9 @@ export function RequestReceiptSheet({ record, onOpenChange, title, description, 
                 {fellBack && <p className="text-meta">A different model was used.</p>}
                 {typeof loweredFrom === "string" && (
                   <p className="text-meta">Subscription reasoning limit applied (requested {loweredFrom}).</p>
+                )}
+                {typeof askedLevel === "string" && typeof usedLevel === "string" && askedLevel !== usedLevel && (
+                  <p className="text-meta">Thinking level: the app asked for {levelLabel(askedLevel).toLowerCase()}. This model used {levelLabel(usedLevel).toLowerCase()}, the nearest it has.</p>
                 )}
                 <dl className="space-y-4 text-meta">
                   {[

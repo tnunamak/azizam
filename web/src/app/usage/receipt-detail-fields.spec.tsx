@@ -104,6 +104,14 @@ test("the receipts list shows the workflow when a receipt has no model", async (
   expect(within(row).getByText("image.generate.krea2-turbo")).toBeInTheDocument();
 });
 
+test("a receipt names both thinking levels only when they differ", async () => {
+  open({ ...chat, reasoning_effort_asked: "max", reasoning_effort_used: "xhigh" });
+  expect(await screen.findByText("Thinking level: the app asked for maximum. This model used extra high, the nearest it has.")).toBeInTheDocument();
+  cleanup();
+  open({ ...chat, reasoning_effort_asked: "high", reasoning_effort_used: "high" });
+  expect(await screen.findByRole("dialog")).not.toHaveTextContent("Thinking level");
+});
+
 test("a plan receipt says when its reasoning level was lowered", async () => {
   open({ ...chat, metadata: { plan_effort_lowered_from: "high" } });
   const sheet = await screen.findByRole("dialog");

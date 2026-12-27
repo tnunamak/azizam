@@ -7,8 +7,10 @@ export const sectionPath = `${prefix}/sections/${section}`;
 const commonEfforts = ["low", "medium", "high", "xhigh"];
 export const plansPath = "/admin/api/subscriptions";
 export type Plans = { subscriptions: Pick<ConnectionStatus, "model_details">[] };
-/** The efforts to offer for a model. "max" is refused by most models, so only one whose subscription lists it gets it. */
-export function effortsFor(model: string, plans: Plans | null): string[] {
+/** The efforts to offer for a model: a local model's own levels where it lists them. "max" is refused by most models, so
+ * of the others only one whose subscription lists it gets it. */
+export function effortsFor(model: string, plans: Plans | null, row?: CatalogRow): string[] {
+  if (row?.locality === "local" && row.reasoning_efforts?.length) return row.reasoning_efforts;
   const listed = plans?.subscriptions.some((plan) =>
     plan.model_details?.some(({ slug, efforts }) => slug === model && efforts.includes("max")));
   return listed ? [...commonEfforts, "max"] : commonEfforts;

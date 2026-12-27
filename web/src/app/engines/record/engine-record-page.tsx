@@ -334,6 +334,7 @@ function RecordForm({
       context_window: m.context_window == null ? "" : String(m.context_window),
       use: m.use ?? view.check.model_use?.[m.id] ?? "",
       kind: m.kind ?? "",
+      levels: m.reasoning_efforts,
       on: m.enabled !== false,
       suggestedName: false,
       reportedWindow: false,

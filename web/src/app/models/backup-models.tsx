@@ -15,14 +15,14 @@ import { adminFetch } from "@/lib/api";
 import { safeModelId } from "@/lib/model-name";
 import type { CatalogRow } from "@/lib/product-api";
 import { preferredTerms } from "@/lib/terms";
+import { levelLabel } from "@/lib/reasoning-levels";
 import { choices, decisionModels, effortsFor, errorCopy, isConflict, kinds, listsFrom, nameIssue, newStep, plansPath, pointer, prefix, saveBody, sectionPath, usePath, validPercent, validWait, type BackupList, type BackupUse, type Kind, type Plans, type Section, type Step } from "./backup-models-data";
 
 type Props = { rows: CatalogRow[]; onSaved: () => void | Promise<unknown> };
 type Draft = { kind: Kind; name: string; editing: boolean; steps: Step[] };
 const kindLabels: Record<Kind, string> = { chat: "Chat", decisions: "Decisions" };
-const effortLabels: Record<string, string> = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Maximum" };
 function stepWords({ model, effort, percent, wait }: Step): string {
-  const set = [effort && `effort ${(effortLabels[effort] ?? effort).toLowerCase()}`, percent && `stops at ${percent}%`, wait && `moves on after ${wait} s`].filter(Boolean);
+  const set = [effort && `effort ${levelLabel(effort).toLowerCase()}`, percent && `stops at ${percent}%`, wait && `moves on after ${wait} s`].filter(Boolean);
   return safeModelId(model) + (set.length ? ` (${set.join(", ")})` : "");
 }
 const order = (list: BackupList) => list.steps.map(stepWords).join(" → ");
@@ -247,7 +247,7 @@ function OwnerBackupModels({ rows, onSaved }: Props) {
                         <SelectTrigger aria-label={`Effort for ${label}`}><SelectValue /></SelectTrigger>
                         <SelectContent>
                           <SelectItem value="app">The app&apos;s choice</SelectItem>
-                          {[...new Set([...effortsFor(step.model, plans), step.effort])].filter(Boolean).map((option) => <SelectItem key={option} value={option}>{effortLabels[option] ?? option}</SelectItem>)}
+                          {[...new Set([...effortsFor(step.model, plans, row), step.effort])].filter(Boolean).map((option) => <SelectItem key={option} value={option}>{levelLabel(option)}</SelectItem>)}
                         </SelectContent>
                       </Select>
                     </div>}

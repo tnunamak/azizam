@@ -161,9 +161,9 @@ describe("g, h: models, name and create", () => {
       values: { address: "http://192.168.1.50:8080/v1" },
       capabilities: ["chat", "embeddings"],
       models: [
-        { id: "qwen3-32b-instruct-q4_k_m", public_name: "qwen3-32b", context_window: 40960, enabled: true },
-        { id: "gemma-3-12b-it", public_name: "gemma-3-12b", context_window: 131072, enabled: true },
-        { id: "nomic-embed-text-v1.5", public_name: "nomic-embed-text-v1.5", context_window: 8192, enabled: true },
+        { id: "qwen3-32b-instruct-q4_k_m", public_name: "qwen3-32b", context_window: 40960, enabled: true, reasoning_efforts: [] },
+        { id: "gemma-3-12b-it", public_name: "gemma-3-12b", context_window: 131072, enabled: true, reasoning_efforts: [] },
+        { id: "nomic-embed-text-v1.5", public_name: "nomic-embed-text-v1.5", context_window: 8192, enabled: true, reasoning_efforts: [] },
       ],
       tests: {},
     });
@@ -195,9 +195,9 @@ describe("g, h: models, name and create", () => {
     await user.click(within(dialog).getByRole("button", { name: "Add engine" }));
     await waitFor(() => expect(onAdded).toHaveBeenCalled());
     expect(create.mock.calls[0][0].models).toEqual([
-      { id: "qwen3-32b-instruct-q4_k_m", public_name: "qwen3-32b", context_window: 40960, enabled: true, kind: "chat" },
-      { id: "gemma-3-12b-it", public_name: "gemma-3-12b", context_window: 131072, enabled: true },
-      { id: "nomic-embed-text-v1.5", public_name: "nomic-embed-text-v1.5", context_window: 8192, enabled: true, kind: "embed" },
+      { id: "qwen3-32b-instruct-q4_k_m", public_name: "qwen3-32b", context_window: 40960, enabled: true, kind: "chat", reasoning_efforts: [] },
+      { id: "gemma-3-12b-it", public_name: "gemma-3-12b", context_window: 131072, enabled: true, reasoning_efforts: [] },
+      { id: "nomic-embed-text-v1.5", public_name: "nomic-embed-text-v1.5", context_window: 8192, enabled: true, kind: "embed", reasoning_efforts: [] },
     ]);
   });
 
