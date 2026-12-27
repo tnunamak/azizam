@@ -1,0 +1,353 @@
+#!/usr/bin/env python3
+"""Drive the real gateway and managed local chat sidecar against synthetic HTTP data."""
+import argparse
+import hashlib
+import http.server
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import uuid
+
+import httpx
+
+ROOT = Path(__file__).resolve().parents[4]
+PUBLIC = "fixture-public"
+UPSTREAM = "fixture-upstream"
+
+
+class Failed(Exception):
+    pass
+
+
+class Blocked(Exception):
+    pass
+
+
+def claim(name, passed, expected, seen):
+    print(f"PASS {name}" if passed else f"FAIL {name}: expected {expected}; saw {seen}", flush=True)
+    if not passed:
+        raise Failed(name)
+
+
+def answer(question):
+    return "answer-" + hashlib.sha256(question.encode()).hexdigest()[:16]
+
+
+def reserved():
+    s=socket.socket()
+    s.bind(("127.0.0.1",0))
+    return s
+
+
+def stop(p):
+    if p.poll() is None:
+        os.killpg(p.pid,signal.SIGTERM)
+        try:
+            p.wait(timeout=12)
+        except subprocess.TimeoutExpired:
+            os.killpg(p.pid,signal.SIGKILL)
+            p.wait(timeout=10)
+
+
+class Run:
+    def __init__(self,root,evidence):
+        self.root,self.evidence=root,evidence
+        self.source=root/"source"
+        self.source.mkdir()
+        # Copy only checkout source; ignored data, settings, caches and secrets are not inputs.
+        for raw in subprocess.check_output(["git","ls-files","-z"],cwd=ROOT).decode().split("\0"):
+            if not raw: continue
+            rel=Path(raw)
+            if rel.parts[0] in {"data","cache",".git"} or rel.name.startswith(".env"): continue
+            src=ROOT/rel
+            if not src.is_file() or src.is_symlink():continue
+            dest=self.source/rel
+            dest.parent.mkdir(parents=True,exist_ok=True)
+            shutil.copy2(src,dest)
+        (self.source/"data").mkdir()
+        self.home=root/"home"
+        self.home.mkdir()
+        self.keys=[]
+        self.password="Fixture-"+uuid.uuid4().hex
+        self.mock_calls=[]
+        self.fail=False
+        self.processes=[]
+        self.secrets=[self.password]
+        self.log=(root/"process.log").open("wb")
+        # Real package code, local stub ONLY; no caller environment/API tokens.
+        self.env={"HOME":str(self.home),"PATH":str(Path(sys.executable).parent)+":/usr/bin:/bin",
+                  "LANG":"C.UTF-8","PYTHONNOUSERSITE":"1","PYTHONDONTWRITEBYTECODE":"1",
+                  "DO_NOT_TRACK":"1","LITELLM_LOCAL_MODEL_COST_MAP":"True",
+                  "AZIZAM_CONFIG_PATH":str(self.source/"proxy_config.yml"),
+                  "AZIZAM_KEY_ACTIVITY_LOG":str(root/"key-activity.jsonl"),
+                  "AZIZAM_LITELLM_API_KEY":"sk-fixture-"+uuid.uuid4().hex}
+        self.env["LITELLM_MASTER_KEY"]=self.env["AZIZAM_LITELLM_API_KEY"]
+        self.env["AZIZAM_INTERNAL_LITELLM_KEY"]="fixture-"+uuid.uuid4().hex
+        self.secrets.append(self.env["AZIZAM_INTERNAL_LITELLM_KEY"])
+        self.secrets.append(self.env["LITELLM_MASTER_KEY"])
+        self.gateway_reservation=reserved()
+        self.sidecar_reservation=reserved()
+        self.port=self.gateway_reservation.getsockname()[1]
+        self.sideport=self.sidecar_reservation.getsockname()[1]
+        self.url=f"http://127.0.0.1:{self.port}"
+        self.env["AZIZAM_PORT"]=str(self.port)
+        self.env["AZIZAM_LITELLM_BASE_URL"]=f"http://127.0.0.1:{self.sideport}"
+        outer=self
+
+        class Engine(http.server.BaseHTTPRequestHandler):
+            def log_message(self,*_):pass
+            def send(self,code,payload):
+                b=json.dumps(payload).encode()
+                self.send_response(code);self.send_header("Content-Type","application/json")
+                self.send_header("Content-Length",str(len(b)));self.end_headers();self.wfile.write(b)
+            def do_GET(self):
+                self.send(200,{"object":"list","data":[{"id":UPSTREAM,"object":"model","created":0,"owned_by":"fixture"}]})
+            def do_POST(self):
+                if self.path!="/v1/chat/completions":
+                    self.send(404,{"error":{"message":"fixture route missing"}});return
+                body=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                model=body.get("model"); question=body.get("messages",[{}])[-1].get("content")
+                outer.mock_calls.append((model,question))
+                if outer.fail or model!=UPSTREAM or not isinstance(question,str):
+                    self.send(400,{"error":{"message":"fixture engine rejected request","type":"invalid_request_error","code":"fixture_failure"}});return
+                self.send(200,{"id":"chatcmpl-"+uuid.uuid4().hex,"object":"chat.completion","created":0,"model":UPSTREAM,
+                    "choices":[{"index":0,"message":{"role":"assistant","content":answer(question)},"finish_reason":"stop"}],
+                    "usage":{"prompt_tokens":3,"completion_tokens":5,"total_tokens":8}})
+        self.mock=http.server.ThreadingHTTPServer(("127.0.0.1",0),Engine)
+        self.thread=threading.Thread(target=self.mock.serve_forever,daemon=True);self.thread.start()
+        self.client=httpx.Client(base_url=self.url,headers={"origin":self.url},trust_env=False,timeout=15,follow_redirects=False)
+
+    def launch(self,command):
+        p=subprocess.Popen(command,cwd=self.source,env=self.env,stdout=self.log,stderr=self.log,start_new_session=True)
+        self.processes.append(p);return p
+
+    def wait(self,fn,description,timeout=65):
+        deadline=time.monotonic()+timeout
+        while time.monotonic()<deadline:
+            if any(p.poll() is not None for p in self.processes):raise Blocked(f"process exited waiting for {description}")
+            try:
+                result=fn()
+                if result:return result
+            except httpx.TransportError:pass
+            time.sleep(.5)
+        raise Blocked(f"timed out waiting for {description}")
+
+    def expect(self,res,status):
+        if res.status_code!=status:raise Failed(f"{res.request.method} {res.request.url.path} expected HTTP {status}, saw {res.status_code}")
+        return res
+
+    def start_gateway(self):
+        if self.gateway_reservation:
+            self.gateway_reservation.close();self.gateway_reservation=None
+        self.gateway=self.launch([sys.executable,"proxy.py"])
+        self.wait(lambda:self.client.get("/health").status_code==200,"gateway health")
+
+    def refresh_session(self):
+        self.actor=self.expect(self.client.get("/admin/api/session"),200).json()["actor"]
+        self.csrf={"x-azizam-csrf":self.actor["csrf_token"],"x-azizam-admin-action":"1"}
+        if self.actor["csrf_token"] not in self.secrets:self.secrets.append(self.actor["csrf_token"])
+
+    def first(self,lifecycle=False):
+        self.start_gateway()
+        self.expect(self.client.get("/setup/console"),200)
+        self.expect(self.client.post("/setup/local-owner",data={"email":"owner@example.test","password":self.password,"password_confirm":self.password}),303)
+        self.refresh_session()
+        page=self.expect(self.client.post("/setup/first-app",data={"app_name":"fixture-first","key_label":"Fixture key","csrf_token":self.actor["csrf_token"]}),201)
+        match=re.search(r"opk_[A-Za-z0-9_-]+",page.text)
+        if not match:raise Failed("no key returned by first-app")
+        self.key=match.group();self.keys.append(self.key);self.secrets.append(self.key)
+        overview=self.expect(self.client.get("/admin/api/credentials"),200).json()
+        creds=[c for c in overview["credentials"] if c.get("app_id") and not c.get("revoked_at")]
+        if len(creds)!=1:raise Failed(f"expected one fixture app credential, saw {len(creds)}")
+        first_credential=creds[0]
+        self.first_app=next(x for x in self.expect(self.client.get("/admin/api/apps"),200).json()["apps"] if x["id"]==first_credential["app_id"])
+        registry=self.expect(self.client.get("/admin/api/operator/service-registry"),200)
+        data=self.expect(self.client.post("/admin/api/operator/services",headers={**self.csrf,"If-Match":registry.headers["etag"]},json={
+          "name":"Fixture chat engine","protocol":"openai-compatible","base_url":f"http://127.0.0.1:{self.mock.server_port}/v1",
+          "health_endpoint":"/v1/models","capabilities":["chat"],"gateway_lifecycle":lifecycle,"models":[{"public":PUBLIC,"upstream":UPSTREAM}]}),201).json()
+        self.service=next(row for row in data["service_registry"]["services"].values() if row["name"]=="Fixture chat engine")
+        config=self.source/"data/litellm.config.yaml"
+        self.wait(lambda:config.is_file() and config.stat().st_size,"sidecar config")
+        self.sidecar_reservation.close();self.sidecar_reservation=None
+        self.sidecar=self.launch([sys.executable,"-m","gateway.provider_sidecar","run","--db","data/admin.db","--config","data/litellm.config.yaml",
+                                  "--","litellm","--config","data/litellm.config.yaml","--host","127.0.0.1","--port",str(self.sideport)])
+        self.wait(lambda:httpx.get(self.env["AZIZAM_LITELLM_BASE_URL"]+"/v1/models",headers={"X-Litellm-Key":"Bearer "+self.env["AZIZAM_LITELLM_API_KEY"]},trust_env=False,timeout=5).status_code==200,"local chat sidecar")
+
+    def models(self,key):
+        return self.expect(self.client.get("/openai/v1/models",headers={"Authorization":"Bearer "+key}),200).json()["data"]
+
+    def chat(self,question,key=None):
+        headers={"X-Azizam-Tag":"verify-"+uuid.uuid4().hex}
+        if key:headers["Authorization"]="Bearer "+key
+        return self.client.post("/openai/v1/chat/completions",headers=headers,
+          json={"model":PUBLIC,"messages":[{"role":"user","content":question}],"stream":False})
+
+    def success(self,question,key):
+        self.secrets.append(question)
+        def try_chat():
+            response=self.chat(question,key)
+            if response.status_code==200:return response
+            if response.status_code not in (502,503):raise Failed(f"chat expected 200, saw {response.status_code}")
+            return False
+        return self.wait(try_chat,"fixture chat")
+
+    def record(self,response):
+        tag=response.request.headers.get("x-azizam-tag")
+        if not tag: raise Failed("no synthetic request tag")
+        def get_record():
+            data=self.expect(self.client.get("/admin/api/activity/requests?limit=100"),200).json()
+            return next((x for x in data["records"] if x["receipt"].get("tag")==tag),None)
+        row=self.wait(get_record,"activity record")
+        return row
+
+    def record_summary(self,row):
+        r=row["receipt"]
+        return {k:r.get(k) for k in ("requested_model","resolved_model","backend","status","usage","app_id")}
+
+    def close(self):
+        self.client.close()
+        for p in reversed(self.processes):stop(p)
+        if self.gateway_reservation:self.gateway_reservation.close()
+        if self.sidecar_reservation:self.sidecar_reservation.close()
+        self.mock.shutdown();self.mock.server_close();self.thread.join()
+        self.log.close()
+        raw=(self.root/"process.log").read_text(errors="replace")
+        # No password, key, user text, or CSRF values in retained evidence.
+        for secret in self.secrets:raw=raw.replace(secret,"[fixture-redacted]")
+        raw=re.sub(r"(?:opk_|oak_|sk-)[A-Za-z0-9_-]+","[fixture-redacted]",raw)
+        (self.evidence/"process.log").write_text(raw[-30000:])
+
+
+def first_answer(run):
+    run.first()
+    q="fixture-question-"+uuid.uuid4().hex
+    r=run.success(q,run.key)
+    text=r.json()["choices"][0]["message"]["content"]
+    claim("first-start-and-first-answer/answer",text==answer(q),"question-dependent fixture answer",text)
+    claim("first-start-and-first-answer/upstream-model",(UPSTREAM,q) in run.mock_calls,UPSTREAM,"matching engine request present" if (UPSTREAM,q) in run.mock_calls else "not seen")
+    names={x["id"] for x in run.models(run.key)}
+    claim("first-start-and-first-answer/public-model",PUBLIC in names,PUBLIC,sorted(names))
+
+
+def shows_what_happened(run):
+    run.first(lifecycle=True)
+    q="fixture-private-"+uuid.uuid4().hex
+    response=run.success(q,run.key)
+    end=time.monotonic()+12
+    row=run.record(response)
+    while not row["receipt"].get("usage") and time.monotonic()<end:
+        time.sleep(1);row=run.record(response)
+    rec=row["receipt"]; info=run.record_summary(row)
+    print("OBSERVED client usage",json.dumps(response.json().get("usage")),flush=True)
+    print("OBSERVED activity",json.dumps(info),flush=True)
+    claim("shows-what-happened/good-attribution",row["app_label"]==run.first_app["name"] and rec["requested_model"]==PUBLIC and rec["app_id"]==run.first_app["id"]
+          and rec.get("backend")=="litellm" and rec.get("usage")=={"prompt_tokens":3,"completion_tokens":5,"total_tokens":8}
+          and (UPSTREAM,q) in run.mock_calls,"correct app/public model, LiteLLM backend, actual upstream request and exact 3/5 token amounts",info)
+    run.fail=True
+    q2="fixture-private-"+uuid.uuid4().hex;run.secrets.append(q2)
+    bad=run.chat(q2,run.key)
+    row2=run.record(bad);info2=run.record_summary(row2)
+    print("OBSERVED failed activity",json.dumps(info2),flush=True)
+    claim("shows-what-happened/failed",bad.status_code>=400 and isinstance(bad.json().get("error",{}).get("message"),str)
+          and bool(bad.json()["error"]["message"]) and row2["receipt"].get("status")=="failed" and rec.get("status")=="succeeded",
+          "client error and failure distinct from success",f"HTTP {bad.status_code}, status {info2['status']}")
+    raw=json.dumps([row,row2])
+    run.log.flush()
+    log=(run.root/"process.log").read_text(errors="replace")
+    claim("shows-what-happened/no-text-or-key",all(marker not in raw+log for marker in (q,q2,run.key)),
+          "no synthetic questions or key in records/log", "no marker" if all(marker not in raw+log for marker in (q,q2,run.key)) else "marker present")
+
+
+def survives_restart(run):
+    run.first()
+    q="fixture-before-"+uuid.uuid4().hex
+    before=run.success(q,run.key)
+    old=run.record(before)["receipt"]["request_id"]
+    subject=run.actor["subject"]
+    # Stop only the gateway and sidecar started by this run, preserve disposable state.
+    stop(run.gateway);run.processes.remove(run.gateway)
+    stop(run.sidecar);run.processes.remove(run.sidecar)
+    run.start_gateway()
+    config=run.source/"data/litellm.config.yaml"
+    run.sidecar=run.launch([sys.executable,"-m","gateway.provider_sidecar","run","--db","data/admin.db","--config","data/litellm.config.yaml",
+                            "--","litellm","--config","data/litellm.config.yaml","--host","127.0.0.1","--port",str(run.sideport)])
+    q2="fixture-after-"+uuid.uuid4().hex
+    r=run.success(q2,run.key)
+    claim("survives-a-restart/old-key-and-engine",r.json()["choices"][0]["message"]["content"]==answer(q2) and (UPSTREAM,q2) in run.mock_calls,
+          "old key works with correct engine after restart","matching response")
+    run.refresh_session()
+    apps=run.expect(run.client.get("/admin/api/apps"),200).json()["apps"]
+    claim("survives-a-restart/owner-and-app","owner" in run.actor["roles"] and run.actor["subject"]==subject and any(x["id"]==run.first_app["id"] for x in apps),
+          "same owner session and app","present" if any(x["id"]==run.first_app["id"] for x in apps) else "absent")
+    services=run.expect(run.client.get("/admin/api/operator/service-registry"),200).json()
+    # Successful old-key chat independently proved the saved mapping. Check registry identity in the UI response too.
+    stored=services.get("service_registry",services).get("services",{})
+    claim("survives-a-restart/engine-record",any(x.get("id")==run.service["id"] for x in stored.values()),"same engine record","present" if any(x.get("id")==run.service["id"] for x in stored.values()) else "missing")
+    entries=run.expect(run.client.get("/admin/api/activity/requests?limit=100"),200).json()["records"]
+    claim("survives-a-restart/old-request",any(x["receipt"]["request_id"]==old for x in entries),"pre-restart request visible","found" if any(x["receipt"]["request_id"]==old for x in entries) else "missing")
+
+
+def keys_keep_apart(run):
+    run.first()
+    app2=run.expect(run.client.post("/admin/api/apps",headers=run.csrf,json={"name":"fixture-second","kind":"service","owner_user_id":run.first_app["owner_user_id"],"access_plan":"person"}),201).json()["app"]
+    key2=run.expect(run.client.post(f"/admin/api/apps/{app2['id']}/keys",headers=run.csrf,json={"label":"Fixture second"}),201).json()["credential"]
+    run.secrets.append(key2["api_key"])
+    q="fixture-keys-"+uuid.uuid4().hex;run.secrets.append(q)
+    no=run.chat(q)
+    wrong=run.chat(q,"opk_fixture_wrong")
+    claim("keys-keep-apart/missing-and-wrong",no.status_code==401 and wrong.status_code==401
+          and no.json()["error"]["code"]=="key_required" and wrong.json()["error"]["code"]=="key_invalid",
+          "401 key_required / key_invalid",f"{no.status_code} {no.json()['error'].get('code')} / {wrong.status_code} {wrong.json()['error'].get('code')}")
+    a=run.success(q,run.key);b=run.success(q,key2["api_key"])
+    ar,br=run.record(a),run.record(b)
+    claim("keys-keep-apart/attribution",ar["receipt"]["app_id"]==run.first_app["id"] and br["receipt"]["app_id"]==app2["id"] and ar["receipt"]["request_id"]!=br["receipt"]["request_id"],
+          "each success belongs to its own app", "distinct attribution")
+    for app,row in ((run.first_app,ar),(app2,br)):
+        records=run.expect(run.client.get("/admin/api/activity/requests",params={"source":"app:"+app["id"],"limit":100}),200).json()["records"]
+        claim("keys-keep-apart/counts-"+("first" if app is run.first_app else "second"),
+              all(x["receipt"]["app_id"]==app["id"] for x in records)
+              and sum(x["receipt"]["request_id"]==row["receipt"]["request_id"] for x in records)==1,
+              "one own successful request, no foreign app rows",f"rows={len(records)}")
+    run.expect(run.client.post(f"/admin/api/credentials/{key2['id']}/revoke",headers=run.csrf,json={}),200)
+    revoked=run.chat(q,key2["api_key"]);other=run.success(q,run.key)
+    claim("keys-keep-apart/revocation",revoked.status_code==401 and revoked.json()["error"]["code"]=="key_invalid" and other.status_code==200,
+          "revoked key invalid, other still works",f"{revoked.status_code} / {other.status_code}")
+
+
+JOURNEYS={"first-start-and-first-answer":first_answer,"keys-keep-apart":keys_keep_apart,"shows-what-happened":shows_what_happened,"survives-a-restart":survives_restart}
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("journey",choices=["all",*JOURNEYS])
+    p.add_argument("--evidence-dir",type=Path,required=True)
+    args=p.parse_args();args.evidence_dir.mkdir(parents=True,exist_ok=True)
+    code=0
+    scratch=ROOT/"venv"
+    scratch.mkdir(exist_ok=True)
+    for name in JOURNEYS if args.journey=="all" else [args.journey]:
+        evidence=Path(tempfile.mkdtemp(prefix=name+"-",dir=args.evidence_dir))
+        print(f"EVIDENCE {name} {evidence}",flush=True)
+        try:
+            with tempfile.TemporaryDirectory(prefix="verify-azizam-",dir=scratch) as tmp:
+                run=Run(Path(tmp),evidence)
+                try:JOURNEYS[name](run)
+                finally:run.close()
+        except Blocked as err:
+            print(f"BLOCKED {name}/journey: {err}",flush=True);code=max(code,2)
+        except (Failed,KeyError,ValueError,OSError,TypeError,StopIteration,httpx.HTTPError) as err:
+            print(f"FAIL {name}/journey: {type(err).__name__}: {str(err)[:160] if isinstance(err,(Failed,KeyError)) else 'see process evidence'}",flush=True)
+            code=max(code,1)
+    return code
+
+
+if __name__=="__main__":raise SystemExit(main())
