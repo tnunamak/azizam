@@ -156,7 +156,9 @@ class ProcessDriver:
                 return False
             if self._live_identity(ident, port, argv):
                 self._services[ident] = svc
-                ready = await self._ready(svc, float(cfg.get("ready_timeout_s", timeout_s)))
+                ready = await self._ready(svc, float(cfg.get("ready_timeout_s", timeout_s)), ident)
+                if self._stops.get(ident, 0) != stops:  # stopped while it waited for the running engine
+                    return False
                 if ready:
                     self._unhealthy.discard(ident)
                     self._schedule_idle(ident, svc)

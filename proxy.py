@@ -14773,8 +14773,8 @@ async def proxy_graph_video_list(request: Request, auth_context: AuthContext) ->
             "progress": 100 if known in ("succeeded", "completed", "failed")
             else _live_video_percent(prompt_id) or 0,
         }
-        if known == "failed" and record.get("error"):
-            entry["error"] = record["error"]
+        if known == "failed" and (error := record.get("error") or live.get("error")):
+            entry["error"] = error
         return entry
 
     async def offline_rows(data: list[dict[str, Any]]) -> Response:

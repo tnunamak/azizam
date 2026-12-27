@@ -1024,5 +1024,9 @@ def test_mixed_video_listing_keeps_legacy_and_durable_rows_when_engine_unavailab
         assert older.json()["data"][0]["azizam_status"] == "unknown"
         assert older.json()["has_more"] is False
         assert [row["id"] for row in (await w.listing(owner=BOB)).json()["data"]] == [hidden]
+        # The check in the background found that the engine forgot the video: the row says why it failed.
+        w.rig.monkeypatch.setitem(proxy._video_progress, "old-offline", {"status": "failed", "error": "The engine forgot it."})
+        failed = (await w.listing(order="asc", limit="1")).json()["data"][0]
+        assert (failed["status"], failed["error"]) == ("failed", "The engine forgot it.")
 
     run(tmp_path, exercise)

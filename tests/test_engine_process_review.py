@@ -161,6 +161,32 @@ def test_a_stop_while_a_start_waits_to_try_again_keeps_the_engine_off(tmp_path):
         driver.stop(svc)
 
 
+def test_a_stop_ends_a_start_that_waits_for_a_running_engine(tmp_path):
+    """That start waits for a process that is gone after the stop, so it ends at once and tries nothing again."""
+    svc = process_service(tmp_path)
+    probe = Probe(True)
+    driver = ProcessDriver(state_dir=tmp_path / "state", commands_allowed=lambda: True, observations=probe)
+    launches = []
+
+    async def scenario():
+        assert await driver.ensure_ready(svc, READY_S) is True
+        probe.ready = False
+        svc["process"]["ready_timeout_s"] = 60
+        waiting = asyncio.create_task(driver.ensure_ready(svc, 60))
+        await asyncio.sleep(0.2)
+        await driver.stop_async(svc)
+        async with asyncio.timeout(5):
+            assert await waiting is False
+        assert len(launches) == 1
+        assert svc["id"] not in driver._starts
+
+    try:
+        with _counted_launches(launches):
+            run(scenario())
+    finally:
+        driver.stop(svc)
+
+
 def test_restart_pressed_several_times_starts_the_engine_once_more(tmp_path):
     """Each press ends the start before it. Those that still wait for their turn must not start the engine one by one."""
     svc = process_service(tmp_path)
