@@ -98,8 +98,7 @@ const walks = {
       await page.getByRole("dialog").getByText("Outcome").waitFor().catch(() => {});
       record = (await page.getByRole("dialog").innerText().catch(() => "")).replace(/\s+/g, " ");
     }
-    say("record-says-it-cost-nothing", /\bLocal\b/.test(record) && !/Cost not recorded/.test(record), "a request to the person's own engine is local, without a charge", record,
-      /Spend Cost not recorded Azizam didn.t record where this request ran, so it can.t say whether it cost money\./.test(record));
+    say("record-says-it-cost-nothing", /\bLocal\b/.test(record) && !/Cost not recorded/.test(record), "a request to the person's own engine is local, without a charge", record);
   },
 
   /** An owner's day: finished and failed work, their changes, a pause, a picture and a video. */
