@@ -72,12 +72,11 @@ def stop(p):
 
 
 def listens(p,port):
-    """True when the group of p itself holds the port. Another program that took it meanwhile gets no request from here."""
+    """True when the group of p itself holds 127.0.0.1:port, the address that every request here goes to. Another program that took it gets none."""
     held=set()
-    for table in ("/proc/net/tcp","/proc/net/tcp6"):
-        for line in Path(table).read_text().splitlines()[1:]:
-            part=line.split()
-            if part[3]=="0A" and int(part[1].rsplit(":",1)[1],16)==port:held.add(f"socket:[{part[9]}]")
+    for line in Path("/proc/net/tcp").read_text().splitlines()[1:]:
+        part=line.split()
+        if part[3]=="0A" and part[1]==f"0100007F:{port:04X}":held.add(f"socket:[{part[9]}]")
     for pid in filter(str.isdigit,os.listdir("/proc")):
         try:
             if os.getpgid(int(pid))!=p.pid:continue
@@ -198,7 +197,7 @@ class Run:
         if self.gateway_reservation:
             self.gateway_reservation.close();self.gateway_reservation=None
         self.gateway=self.launch([sys.executable,"proxy.py"])
-        self.wait(lambda:listens(self.gateway,self.port) and self.client.get("/health").status_code==200,"gateway health")
+        self.wait(lambda:listens(self.gateway,self.port) and self.client.get("/health").status_code==200 and listens(self.gateway,self.port),"its own gateway at 127.0.0.1")
 
     def refresh_session(self):
         self.actor=self.expect(self.client.get("/admin/api/session"),200).json()["actor"]
