@@ -299,7 +299,7 @@ The same block also declares what the engine does with a request option:
 
 | Key | Meaning |
 |---|---|
-| `response_formats` | The `response_format` values the engine produces, as a list such as `[json, text]`. The route answers any other value with HTTP 400 `unsupported_response_format` (`param: response_format`) naming the formats the model takes, and sends nothing to the engine. Left out: no format is refused. |
+| `response_formats` | The `response_format` values the engine produces, as a list such as `[json, text]`. The route answers any other value with HTTP 400 `unsupported_response_format` (`param: response_format`) naming the formats the model takes, and sends nothing to the engine. When the name has several engines, the request goes on to the next one the caller may use that lists the format; the 400 comes only when none does. Left out: no format is refused. |
 | `prompt_supported` | `false` when the engine has no prompt input. A non-empty `prompt` is then a 400 `unsupported_parameter` (`param: prompt`); an empty one is not an error. Left out: a prompt is passed on as before. |
 
 A record that declares nothing still has one backstop: when `response_format=verbose_json` was asked and the engine's reply

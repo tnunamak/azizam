@@ -390,6 +390,18 @@ describe("LibraryPage batch J provenance", () => {
       ).toHaveAttribute("href", "/usage/?receipt=req_image_123"),
     );
     expect(screen.queryByText("Prompt not recorded.")).toBeNull();
+    expect(screen.queryByText("Remark")).toBeNull();
+  });
+
+  test("shows an optional completion remark as a plain detail", async () => {
+    vi.mocked(fetch).mockResolvedValue(Response.json({
+      assets: [{ ...assetWithReceipt, remark: "3 of 14 parts are repeated." }],
+      models: ["image"], next_cursor: null,
+    }));
+    renderListingLibrary();
+    (await screen.findByRole("button", { name: /^Open Picture, / })).click();
+    fireEvent.click(await screen.findByText("Details"));
+    expect(await screen.findByText("3 of 14 parts are repeated.")).toBeVisible();
   });
 
   test("opens a deep-linked asset through the exact media detail endpoint", async () => {

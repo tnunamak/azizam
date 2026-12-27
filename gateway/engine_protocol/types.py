@@ -116,6 +116,7 @@ class JobStatus:
     # What the adapter looked at to say ``succeeded``, for the same adapter to read the named results from without a second
     # look at the engine. Core never reads it, and it takes no part in equality.
     record: Any = field(default=None, compare=False, repr=False)
+    remark: str | None = None
 
 
 @dataclass(frozen=True)

@@ -131,7 +131,7 @@ def _job_body(row: Mapping[str, Any], resolver: output_availability.AssetPathRes
     if isinstance(row.get("metadata"), Mapping):
         row["metadata"] = {k: v for k, v in row["metadata"].items() if k != "accepted_workflow_ids"}
     return output_availability.project(
-        {k: v for k, v in row.items() if k in _media_jobs.ADMIN_VISIBLE_FIELDS | {"metadata", "results"}}, resolver)
+        {k: v for k, v in row.items() if k in _media_jobs.ADMIN_VISIBLE_FIELDS | {"metadata", "remark", "results"}}, resolver)
 
 
 def _receipt_body(row: Mapping[str, Any]) -> dict[str, Any]:

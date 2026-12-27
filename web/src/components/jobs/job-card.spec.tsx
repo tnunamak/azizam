@@ -12,6 +12,7 @@ const first: LongJob = {
 };
 let answer: Partial<LongJob> = {};
 let status = 200;
+let refusal: unknown = {};
 const asked = vi.fn();
 const clients: QueryClient[] = [];
 
@@ -20,10 +21,11 @@ beforeEach(() => {
   vi.setSystemTime(START * 1000);
   answer = {};
   status = 200;
+  refusal = {};
   asked.mockReset();
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     asked(url);
-    return Response.json(status === 200 ? { job: { ...first, ...answer } } : {}, { status });
+    return Response.json(status === 200 ? { job: { ...first, ...answer } } : refusal, { status });
   }));
 });
 afterEach(() => {
@@ -140,7 +142,7 @@ test("a request to stop does not promise that the result will be discarded", asy
 });
 
 test("a failure gives its reason and Try again", async () => {
-  answer = { status: "failed", error: "The photo is too small." };
+  answer = { status: "failed", error: "The photo is too small.", retryable: true };
   const { onEnded, onTryAgain } = await show();
   expect(screen.getByRole("heading", { name: "We couldn’t make this" })).toBeVisible();
   expect(screen.getByText("The photo is too small.")).toBeVisible();
@@ -161,7 +163,7 @@ test.each([
   { error: "media job executor error: The run stopped." },
   { error: "We couldn’t tell where this request stopped. Try again.", error_details: { layer: "unknown" } },
 ])("a failure without a sentence for people says that nobody knows (%o)", async (failure) => {
-  answer = { status: "failed", ...failure };
+  answer = { status: "failed", retryable: true, ...failure };
   await show();
   expect(screen.getByText("Something went wrong and we don’t know what. Your words are still here. Try again.")).toBeVisible();
   expect(screen.getByRole("button", { name: "Try again" })).toBeVisible();
@@ -177,13 +179,19 @@ test("work that goes on past ten minutes says so, unless that is usual for it", 
   expect(screen.getByText(long)).toBeVisible();
 });
 
-test("a look that fails keeps the last words, says so, and looks again", async () => {
+test.each([
+  ["a look that fails keeps the last words, says so, and looks again", {}, /We can’t see how it is doing right now/, null],
+  ["a busy or paused answer in Azizam's own words is shown and is no lost connection",
+    { error: { message: "Azizam is paused right now.", details: { layer: "gateway" } } }, /Azizam is paused right now\./, /We can’t see how it is doing/],
+])("%s", async (_name, body, shown, absent) => {
   answer = { queue_position: 1 };
   await show();
   status = 503;
+  refusal = body;
   await look(5_000);
   expect(screen.getByText("Waiting its turn. 1 ahead of you.")).toBeVisible();
-  expect(screen.getByText(/We can’t see how it is doing right now/)).toBeVisible();
+  expect(screen.getByText(shown)).toBeVisible();
+  if (absent) expect(screen.queryByText(absent)).toBeNull();
   status = 200;
   answer = { queue_position: 0 };
   await look(10_000);
@@ -215,4 +223,12 @@ test("accepted work is not unsaved work: leaving says that it goes on", async ()
   await look(5_000);
   expect(keptWorkLines()).toEqual([]);
   view.unmount();
+});
+
+test("a failure that cannot work a second time offers to edit it, not to send it again", async () => {
+  answer = { status: "failed", error: "engine_error", retryable: false };
+  const { onTryAgain } = await show();
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Edit and run again" })).toBeVisible();
+  expect(onTryAgain).not.toHaveBeenCalled();
 });

@@ -48,6 +48,8 @@ def _schema15_expected_registry(registry: dict) -> dict:
     for key, seed in (("silence_noise_db", "-30dB"), ("silence_min_seconds", 0.5)):
         if cpu.get(key) == seed:
             cpu.pop(key)
+    cpu["response_formats"] = ["json", "text", "srt", "verbose_json", "vtt"]  # the formats each engine returns, as data
+    expected["services"]["stt-canary"]["config"]["chunking"]["response_formats"] = ["json", "text"]
     return expected
 
 
@@ -245,9 +247,9 @@ def test_the_schema_11_migration_on_a_live_shaped_registry_does_not_externalize_
     with sqlite3.connect(path) as conn:
         assert conn.execute("SELECT version FROM schema_version").fetchone()[0] == admin_store.SCHEMA_VERSION
         assert conn.execute("SELECT value_json FROM operator_settings WHERE key='service_registry'").fetchone()[0] == expected
-        assert conn.execute("SELECT operator_settings_generation FROM operator_settings_generations WHERE setting_key='service_registry'").fetchone()[0] == 2
+        assert conn.execute("SELECT operator_settings_generation FROM operator_settings_generations WHERE setting_key='service_registry'").fetchone()[0] == 4  # the schema change and one step for each engine's formats
         assert conn.execute("SELECT count(*) FROM audit_events WHERE action='operator.secrets.externalize'").fetchone()[0] == 0
-        assert conn.execute("SELECT count(*) FROM audit_events WHERE action='operator.stt_chunking.migrate'").fetchone()[0] == 1
+        assert conn.execute("SELECT count(*) FROM audit_events WHERE action='operator.stt_chunking.migrate'").fetchone()[0] == 3
         tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         count = conn.execute("SELECT count(*) FROM provider_secrets").fetchone()[0] if "provider_secrets" in tables else 0
     assert count == 0

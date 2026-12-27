@@ -337,6 +337,9 @@ async def _run(runtime, op, body, *, job_id, follow_events: bool = False, caller
                             if scope is not None:
                                 scope.completed("protocol job observed succeeded")
                             succeeded = True
+                            if status.remark is not None:  # shown only once the job has succeeded (gateway/job_remark.py)
+                                media_jobs.update_status(job_id, media_jobs.STATUS_RUNNING, metadata_patch={'completion_remark': status.remark},
+                                                         path=media_jobs.DB_PATH)
                             results = getattr(adapter, 'results', None) if v2 else None
                             if results is None:
                                 return await adapter.fetch_assets(conn, ref, status)

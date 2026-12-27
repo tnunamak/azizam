@@ -148,6 +148,7 @@ class PollSpec:
     assets_segments: pointer.Segments | None
     interval_s: float
     max_wait_s: float
+    remark_segments: pointer.Segments | None = None
 
 
 @dataclass(frozen=True)
@@ -701,6 +702,7 @@ class _Compiler:
         status = StatusSpec(self._ptr(poll["status"]["path"], f"{pplace}.status.path"), states)
         error = self._ptr(poll["error"], f"{pplace}.error") if "error" in poll else None
         assets = self._ptr(poll["assets"], f"{pplace}.assets", wildcard=True) if "assets" in poll else None
+        remark = self._ptr(poll["remark"], f"{pplace}.remark") if "remark" in poll else None
         fetch = cancel = None
         if "fetch" in spec:
             fetch = self._request(spec["fetch"]["request"], f"{place}.fetch.request")
@@ -712,7 +714,7 @@ class _Compiler:
             cancel = self._request(spec["cancel"]["request"], f"{place}.cancel.request")
             if "id" not in cancel.placeholders:
                 self.bad(f"{place}.cancel.request.path", "a cancel path must use {id}")
-        return JobSpec(SubmitSpec(submit_req, id_segments), PollSpec(poll_req, status, error, assets, float(poll["interval_s"]), float(poll["max_wait_s"])), fetch, cancel)
+        return JobSpec(SubmitSpec(submit_req, id_segments), PollSpec(poll_req, status, error, assets, float(poll["interval_s"]), float(poll["max_wait_s"]), remark), fetch, cancel)
 
     def _ptr(self, text: str, place: str, *, wildcard: bool = False) -> pointer.Segments:
         try:

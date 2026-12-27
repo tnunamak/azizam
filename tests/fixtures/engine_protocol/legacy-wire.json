@@ -1173,6 +1173,13 @@
         "max_sample_rate": 48000,
         "max_segments": 16,
         "min_free_bytes": 67108864,
+        "response_formats": [
+          "json",
+          "text",
+          "srt",
+          "verbose_json",
+          "vtt"
+        ],
         "search_seconds": 2,
         "setup_failure_policy": "passthrough",
         "spool_dir": "data/stt-spool",
@@ -1219,6 +1226,10 @@
         "max_duration_seconds": 3600,
         "max_segment_seconds": 240,
         "max_segments": 64,
+        "response_formats": [
+          "json",
+          "text"
+        ],
         "search_seconds": 2,
         "spool_dir": "data/stt-spool",
         "target_seconds": 120,

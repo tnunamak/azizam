@@ -59,8 +59,8 @@ export function jobView(job: LongJob, typicalSeconds?: number | null): JobView {
     makingSince: state === "making" && isPositiveSeconds(job.making_started_at) ? job.making_started_at : null,
     typicalSeconds: isPositiveSeconds(typical) ? typical : null,
     progress: typeof reading === "number" && reading >= 1 && reading <= 100 ? reading : null,
-    reason: job.error_details?.layer === "unknown" ? null : sentenceForPeople(job.error),
-    sameCanWork: !NOT_AS_IT_WAS.includes(job.error_category ?? ""),
+    reason: job.error_details?.layer === "unknown" ? null : sentenceForPeople(job.error_details?.ui_message) ?? sentenceForPeople(job.error),
+    sameCanWork: job.retryable !== false && !NOT_AS_IT_WAS.includes(job.error_category ?? ""),
     stopping: !hasEnded(state) && (job.cancel_requested === true || job.status === "cancel_requested"),
   };
 }

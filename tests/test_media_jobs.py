@@ -362,6 +362,14 @@ class TestAudienceFiltering(unittest.TestCase):
         projected["previous_attempts"].append({"attempt_number": 1})
         self.assertEqual(media_jobs.for_audience(row, "client")["previous_attempts"], [])
 
+    def test_completion_remark_public_only_on_success(self) -> None:
+        row = {"status": STATUS_SUCCEEDED, "intent": "synthetic",
+               "metadata": {"completion_remark": "3 of 14 parts are repeated."}}
+        self.assertEqual(media_jobs.for_audience(row, "client")["remark"], row["metadata"]["completion_remark"])
+        self.assertNotIn("remark", media_jobs.for_audience(row, "admin"))
+        self.assertNotIn("remark", media_jobs.for_audience({**row, "status": "running"}, "client"))
+        self.assertNotIn("remark", media_jobs.for_audience({**row, "metadata": {}}, "client"))
+
     def test_job_projection_preserves_explicit_zero_and_false(self) -> None:
         row = {"status": STATUS_FAILED, "accepted_at": 0, "retryable": False}
         for audience in ("client", "admin", "internal"):

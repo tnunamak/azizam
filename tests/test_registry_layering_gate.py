@@ -23,7 +23,8 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 import proxy  # noqa: E402
-from gateway import admin_store, registry_layers, registry_migration, route_registry, service_registry  # noqa: E402
+from gateway import (  # noqa: E402
+    admin_store, registry_layers, registry_migration, route_registry, service_registry, stt_chunking_upgrade)
 from scripts import registry_layering_report  # noqa: E402
 from tests.config_homes_golden import alias_table, digest, models_view  # noqa: E402
 from tests.registry_test_helpers import seed_registry_document, write_legacy_registry_for_test  # noqa: E402
@@ -82,6 +83,10 @@ def old_install(tmp_path):
     admin_store.init_db(db)
     document = _live_shaped_registry()
     write_legacy_registry_for_test(document, path=db)
+    # Only the layering step is under test: the transcription steps, which add to the stored records, have run already.
+    with sqlite3.connect(db) as conn:
+        conn.executemany("INSERT OR IGNORE INTO schema_migration_steps(name) VALUES (?)",
+                         [(step,) for step in stt_chunking_upgrade.pending_steps(conn)])
     admin_store.record_audit("operator.service.updated", actor_kind="user", actor_id="owner",
                              target_kind="service", target_id="litellm", path=db)
     return db, document

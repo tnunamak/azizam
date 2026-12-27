@@ -45,7 +45,7 @@ from __future__ import annotations
 from gateway import capability_ids, engine_unavailable, media_fetch, memory_failure_words, off_loop_spawn, run_tag
 from gateway.failed_turns import FailedTurns, Failure, Work
 from gateway.job_times import TIME_FIELDS
-from gateway.media_jobs import ERROR_FIELDS, PHASE_FIELDS, is_terminal
+from gateway.media_jobs import ERROR_FIELDS, PHASE_FIELDS, is_terminal, public_remark
 
 import asyncio
 import base64
@@ -1402,6 +1402,7 @@ class Tools:
         if self._turn is not None and is_terminal(state["status"]):
             ended = self.deps.failed_turns.ended(self._turn, job_id)
         if state["status"] == "succeeded":
+            out.update(public_remark(state["raw"]))
             if ended is not None:
                 self.deps.failed_turns.succeeded(self._turn, ended)
             try:

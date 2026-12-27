@@ -346,3 +346,48 @@ binding_edits:
     path: [comfyui, requires, custom_nodes]
     operation: remove
     reason: "The add-on is only for the optional cut-out step, and the graph that is sent holds that step only for a transparent picture."
+  - workflow: video.generate.ltx-2.5-i2v
+    path: [comfyui, requires, models, 1, path]
+    operation: remove
+    reason: "Release 187 reads the prompt with a smaller file of the same text reader."
+  - workflow: video.generate.ltx-2.5-i2v
+    path: [comfyui, requires, models, 1, path]
+    operation: add
+    value: text_encoders/gemma4-12b-with-proj-ltx-2.5-nvfp4.safetensors
+    reason: "Release 187 reads the prompt with a smaller file of the same text reader."
+  - workflow: video.generate.ltx-2.5-keyframes
+    path: [comfyui, requires, models, 1, path]
+    operation: remove
+    reason: "Release 187 reads the prompt with a smaller file of the same text reader."
+  - workflow: video.generate.ltx-2.5-keyframes
+    path: [comfyui, requires, models, 1, path]
+    operation: add
+    value: text_encoders/gemma4-12b-with-proj-ltx-2.5-nvfp4.safetensors
+    reason: "Release 187 reads the prompt with a smaller file of the same text reader."
+  - workflow: video.generate.ltx-2.5-keyframes-mid
+    path: [comfyui, requires, models, 1, path]
+    operation: remove
+    reason: "Release 187 reads the prompt with a smaller file of the same text reader."
+  - workflow: video.generate.ltx-2.5-keyframes-mid
+    path: [comfyui, requires, models, 1, path]
+    operation: add
+    value: text_encoders/gemma4-12b-with-proj-ltx-2.5-nvfp4.safetensors
+    reason: "Release 187 reads the prompt with a smaller file of the same text reader."
+  - workflow: video.generate.ltx-2.5-long
+    path: [comfyui, requires, models, 1, path]
+    operation: remove
+    reason: "Release 187 reads the prompt with a smaller file of the same text reader."
+  - workflow: video.generate.ltx-2.5-long
+    path: [comfyui, requires, models, 1, path]
+    operation: add
+    value: text_encoders/gemma4-12b-with-proj-ltx-2.5-nvfp4.safetensors
+    reason: "Release 187 reads the prompt with a smaller file of the same text reader."
+  - workflow: video.generate.ltx-2.5-t2v
+    path: [comfyui, requires, models, 1, path]
+    operation: remove
+    reason: "Release 187 reads the prompt with a smaller file of the same text reader."
+  - workflow: video.generate.ltx-2.5-t2v
+    path: [comfyui, requires, models, 1, path]
+    operation: add
+    value: text_encoders/gemma4-12b-with-proj-ltx-2.5-nvfp4.safetensors
+    reason: "Release 187 reads the prompt with a smaller file of the same text reader."
