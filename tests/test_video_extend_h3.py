@@ -35,7 +35,7 @@ from test_video_remix_replace import (  # noqa: E402
 FPS = 24.0
 H3 = ve.engine_for("h3_chain")
 H3_MODELS = {
-    "minimax_h3_fl2va_pruned_int8_convrot.safetensors", "minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors",
+    "minimax_h3_fl2va_pruned_w6a8.safetensors", "minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors",
     "minimax_h3_video_vae_int8_convrot.safetensors", "minimax_h3_audio_vae_fp32.safetensors",
     "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
 }

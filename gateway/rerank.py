@@ -18,14 +18,15 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from typing import Any, Mapping
+from typing import Any, Collection, Mapping
 
 DEFAULT_MODEL = "rerank"
 DEFAULT_MAX_DOCUMENTS = 1000
 DEFAULT_MAX_DOCUMENT_CHARS = 32000
 
-# Options that change which documents or text are scored. The engine cannot honor them,
-# so a request that sets one is refused instead of answered with a different result.
+# Options that change which documents or text are scored. An engine's entry names those it takes (``document_options``)
+# and they go to it as sent. Any other is refused instead of answered with a different result. ``rank_fields`` is always
+# refused: every document reaches the engine as plain text.
 _UNSUPPORTED = ("max_tokens_per_doc", "max_chunks_per_doc", "rank_fields")
 
 
@@ -46,6 +47,7 @@ class RerankRequest:
     top_n: int | None
     return_documents: bool | None
     tei: bool  # the body used TEI's ``texts``: answer with TEI's bare list
+    options: tuple[tuple[str, int], ...] = ()  # the options the engine takes, as sent
 
 
 def _text_of(item: Any, index: int, field: str) -> str:
@@ -64,14 +66,22 @@ def parse_request(
     *,
     max_documents: int = DEFAULT_MAX_DOCUMENTS,
     max_document_chars: int = DEFAULT_MAX_DOCUMENT_CHARS,
+    document_options: Collection[str] = (),
 ) -> RerankRequest:
     if not isinstance(body, Mapping):
         raise RerankInputError("Request body must be a JSON object.")
+    options = []
     for name in _UNSUPPORTED:
-        if body.get(name) is not None:
+        value = body.get(name)
+        if value is None:
+            continue
+        if name == "rank_fields" or name not in document_options:
             raise RerankInputError(
                 f"{name} is not supported by this rerank engine.", code="unsupported_parameter", param=name
             )
+        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+            raise RerankInputError(f"{name} must be an integer of 1 or more.", param=name)
+        options.append((name, value))
     model = body.get("model")
     if model is None or model == "":
         model = DEFAULT_MODEL
@@ -110,12 +120,12 @@ def parse_request(
             "return_text must be a boolean." if tei else "return_documents must be a boolean.",
             param="return_text" if tei else "return_documents",
         )
-    return RerankRequest(model, query, documents, top_n, return_documents, tei)
+    return RerankRequest(model, query, documents, top_n, return_documents, tei, tuple(options))
 
 
 def upstream_body(req: RerankRequest, upstream_model: str | None = None) -> dict[str, Any]:
     """Body for the engine. All documents are scored; sorting and ``top_n`` happen here."""
-    body: dict[str, Any] = {"query": req.query, "documents": list(req.documents)}
+    body: dict[str, Any] = {"query": req.query, "documents": list(req.documents), **dict(req.options)}
     if upstream_model:
         body["model"] = upstream_model
     return body

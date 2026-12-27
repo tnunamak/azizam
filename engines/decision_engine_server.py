@@ -694,6 +694,9 @@ def start_llama(args: argparse.Namespace, *, current_process: dict[str, subproce
             model_id,
             "-cms",
             "0",
+            # Old prompts kept in main memory. llama-server alone keeps up to 8 GB of them.
+            "--cache-ram",
+            str(args.cache_ram),
         ]
         proc = subprocess.Popen(cmd, env=env, stdout=sys.stderr, stderr=sys.stderr)
         if current_process is not None:
@@ -842,6 +845,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--llama-port", type=int, default=os.environ.get("DECIDER_LLAMA_PORT", "8024"))
     parser.add_argument("--threads", type=int, default=os.environ.get("DECIDER_THREADS", "8"))
     parser.add_argument("--ctx", type=int, default=os.environ.get("DECIDER_CTX", "4096"))
+    parser.add_argument("--cache-ram", type=int, default=os.environ.get("DECIDER_CACHE_RAM", "256"),
+                        help="MiB of main memory for old prompts; 0 keeps none")
     parser.add_argument("--startup-timeout-s", type=float, default=os.environ.get("DECIDER_STARTUP_TIMEOUT_S", "45"))
     parser.add_argument("--request-timeout-s", type=float,
                         default=os.environ.get("DECIDER_REQUEST_TIMEOUT_S", DEFAULT_REQUEST_TIMEOUT_S))
@@ -853,6 +858,8 @@ def parse_args() -> argparse.Namespace:
     for name in ("request_timeout_s", "max_request_bytes", "max_concurrent"):
         if not getattr(args, name) > 0:
             parser.error(f"--{name.replace('_', '-')} must be more than 0")
+    if args.cache_ram < 0:  # llama-server reads a negative number as "no limit"
+        parser.error("--cache-ram must be 0 or more")
     if not args.model:
         parser.error("--model or DECIDER_MODEL is required")
     if not Path(args.model).exists():

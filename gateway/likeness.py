@@ -256,8 +256,8 @@ def check_likeness(
         }
         if infants[index]:
             notes.append(
-                "infant face: ArcFace-class recognisers are weak on infants; "
-                "use the score to rank candidates and check by eye"
+                str(rules.get("infant_advice") or
+                    "infant face: low reliability; use the score to rank candidates and check by eye")
             )
         if column is None:
             entry.update(match=None, verdict="missing", meets_threshold=False)

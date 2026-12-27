@@ -30,6 +30,7 @@ profile:
     refine_min_gain: 0.03        # a refinement pass must raise the person's score by this much
     refine_max_other_drop: 0.03  # and lower nobody else's by more than this
     infant_max_age: 3            # estimated age at or below this flags low reliability
+    infant_advice: 'infant face: ArcFace-class recognisers are weak on infants; use the score to rank candidates and check by eye'
     small_face_px: 48            # a face narrower than this carries little identity signal
     low_det_score: 0.6           # a shaky detection is not a trustworthy crop
     join_iou: 0.3                # box overlap that makes two models' detections the same face

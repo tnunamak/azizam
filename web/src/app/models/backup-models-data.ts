@@ -13,9 +13,13 @@ export function effortsFor(model: string, plans: Plans | null): string[] {
     plan.model_details?.some(({ slug, efforts }) => slug === model && efforts.includes("max")));
   return listed ? [...commonEfforts, "max"] : commonEfforts;
 }
-type ModelValue = string | { model: string; reasoning_effort?: string; max_plan_use_percent?: number };
+type ModelValue = string | { model: string; reasoning_effort?: string; max_plan_use_percent?: number; [field: string]: unknown };
 /** A model names its own efforts, so a saved word the page does not offer is kept. */
-export type Step = { model: string; effort: string; percent: string };
+export type Step = {
+  model: string; effort: string; percent: string;
+  /** Saved fields this page has no control for. They are written back as they were. */
+  kept?: Record<string, unknown>;
+};
 export type BackupList = { name: string; steps: Step[]; removable: boolean };
 export type BackupUse = { names: { name: string; answers: number; steps: { model: string; answers: number }[] }[] };
 export const usePath = "/admin/api/activity/backup-models";
@@ -30,11 +34,13 @@ function object(value: unknown): Record<string, unknown> {
 function parseStep(value: unknown): Step | null {
   if (typeof value === "string") return { model: value, effort: "", percent: "" };
   const item = object(value);
-  if (typeof item.model !== "string") return null;
+  const { model, reasoning_effort, max_plan_use_percent, ...kept } = item;
+  if (typeof model !== "string") return null;
   return {
-    model: item.model,
-    effort: typeof item.reasoning_effort === "string" ? item.reasoning_effort : "",
-    percent: typeof item.max_plan_use_percent === "number" ? String(item.max_plan_use_percent) : "",
+    model,
+    effort: typeof reasoning_effort === "string" ? reasoning_effort : "",
+    percent: typeof max_plan_use_percent === "number" ? String(max_plan_use_percent) : "",
+    ...(Object.keys(kept).length ? { kept } : {}),
   };
 }
 
@@ -86,9 +92,9 @@ export function choices(rows: CatalogRow[], lists: BackupList[], steps: Step[], 
 }
 
 export function saveBody(revision: string, name: string, steps: Step[]) {
-  const value: ModelValue[] = steps.map(({ model, effort: reasoning_effort, percent }) => (
-    reasoning_effort || percent
-      ? { model, ...(reasoning_effort ? { reasoning_effort } : {}), ...(percent ? { max_plan_use_percent: Number(percent) } : {}) }
+  const value: ModelValue[] = steps.map(({ model, effort: reasoning_effort, percent, kept }) => (
+    reasoning_effort || percent || kept
+      ? { ...kept, model, ...(reasoning_effort ? { reasoning_effort } : {}), ...(percent ? { max_plan_use_percent: Number(percent) } : {}) }
       : model
   ));
   return { if_match: { [section]: revision }, items: [{ section, pointer: pointer(name), op: "set", value }] };

@@ -14752,6 +14752,31 @@ async def proxy_graph_video_list(request: Request, auth_context: AuthContext) ->
 
     # The ledger already resolved ownership and pagination. When the engine cannot
     # answer, keep the same rows and use the last state that was actually observed.
+    def offline_legacy_row(prompt_id: str, record: dict[str, Any]) -> dict[str, Any]:
+        live = _video_progress_snapshot(prompt_id) or {}
+        known = live.get("status") or record.get("status")
+        if known not in ("queued", "running", "in_progress", "succeeded", "completed", "failed", "canceled", "cancelled"):
+            known = "unknown"
+        entry = {
+            "id": _video_id_from_prompt_id(prompt_id),
+            "object": shape.wire_name,
+            "model": record.get("model"),
+            "size": record.get("size"),
+            "seconds": record.get("seconds"),
+            "created_at": record.get("created_at"),
+            "completed_at": record.get("completed_at"),
+            "prompt": _tracked_video_fields(prompt_id, auth_context).get("prompt"),
+            # Preserve the existing wire fallback for an unobserved queue
+            # entry, but distinguish unknown from a verified queue state.
+            "status": _openai_video_status(known if known != "unknown" else "queued"),
+            "azizam_status": known,
+            "progress": 100 if known in ("succeeded", "completed", "failed")
+            else _live_video_percent(prompt_id) or 0,
+        }
+        if known == "failed" and (error := record.get("error") or live.get("error")):
+            entry["error"] = error
+        return entry
+
     async def offline_rows(data: list[dict[str, Any]]) -> Response:
         for item in page[len(data):]:
             if isinstance(item, JobHit):
@@ -14759,29 +14784,7 @@ async def proxy_graph_video_list(request: Request, auth_context: AuthContext) ->
                 data.append(shape.list_item(item.view, facts))
                 continue
             prompt_id, record = item
-            live = _video_progress_snapshot(prompt_id) or {}
-            known = live.get("status") or record.get("status")
-            if known not in ("queued", "running", "in_progress", "succeeded", "completed", "failed", "canceled", "cancelled"):
-                known = "unknown"
-            entry = {
-                "id": _video_id_from_prompt_id(prompt_id),
-                "object": shape.wire_name,
-                "model": record.get("model"),
-                "size": record.get("size"),
-                "seconds": record.get("seconds"),
-                "created_at": record.get("created_at"),
-                "completed_at": record.get("completed_at"),
-                "prompt": _tracked_video_fields(prompt_id, auth_context).get("prompt"),
-                # Preserve the existing wire fallback for an unobserved queue
-                # entry, but distinguish unknown from a verified queue state.
-                "status": _openai_video_status(known if known != "unknown" else "queued"),
-                "azizam_status": known,
-                "progress": 100 if known in ("succeeded", "completed", "failed")
-                else _live_video_percent(prompt_id) or 0,
-            }
-            if known == "failed" and record.get("error"):
-                entry["error"] = record["error"]
-            data.append(entry)
+            data.append(offline_legacy_row(prompt_id, record))
         return shape.render_listing(data, has_more)
 
     if not _graph_service(_VIDEO_GRAPH_CAPABILITY).enabled:
@@ -14830,7 +14833,13 @@ async def proxy_graph_video_list(request: Request, auth_context: AuthContext) ->
                         status = "running" if live.get("percent", 0) > 0 or live.get("node") else live.get("status", "running")
                     else:
                         queue_status = await _graph_queue_status(client, prompt_id, headers)
-                        status = queue_status if queue_status != "unknown" else "queued"
+                        if queue_status == "unknown":
+                            # History and queue returned no observation. The old
+                            # wire fallback is queued, but label it as unknown
+                            # instead of inventing an observed queue state.
+                            data.append(offline_legacy_row(prompt_id, record))
+                            continue
+                        status = queue_status
                     progress = 0
                 if status in ("queued", "running"):       # only what the engine said itself; 0 when it has said nothing
                     progress = _live_video_percent(prompt_id) or 0
@@ -16540,6 +16549,11 @@ def _engine_inventory_sources() -> dict[str, engine_inventory.Source]:
     return engine_inventory.sources_for(engines)
 
 
+def _kept_engine_inventories() -> dict[str, engine_inventory.NodeInventory]:
+    """The fresh node lists, each only for the address its engine has now. Memory only, never an engine read."""
+    return engine_inventory.fresh_all(sources=_engine_inventory_sources())
+
+
 def _composed_dependency_service_ids(capabilities: Iterable[Capability]) -> set[str]:
     """Engines that visible gateway-composed workflows declare they rely on."""
     records = {record.id: record for record in GATEWAY_WORKFLOW_REGISTRY.records()}
@@ -16669,7 +16683,7 @@ async def _gateway_capabilities_provider(request: Request) -> list[Capability]:
             service_records=service_records,
             evidence=await _capabilities_availability_evidence(capabilities, service_records),
             workflow_records=GATEWAY_WORKFLOW_REGISTRY.records(),
-            inventories=engine_inventory.fresh_all(),
+            inventories=_kept_engine_inventories(),
         )
     except Exception:  # noqa: BLE001
         return capabilities
@@ -17815,7 +17829,7 @@ async def _mcp_availability(request: Request, workflow_ids: list[str]) -> dict[s
     service_records = await asyncio.to_thread(lambda: _workflow_availability_services(ADMIN_STORE.get_service_registry()))
     evidence = await _capabilities_availability_evidence(capabilities, service_records)
     records = {record.id: record for record in GATEWAY_WORKFLOW_REGISTRY.records()}
-    inventories = engine_inventory.fresh_all()
+    inventories = _kept_engine_inventories()
     return {workflow_id: availability.workflow_availability(
         records[workflow_id], service_records=service_records, evidence=evidence, records=records,
         inventories=inventories)
@@ -20297,7 +20311,7 @@ async def _user_models_catalog_payload(request: Request) -> dict[str, Any]:
             project_capabilities(group, service_records=service_records,
                                  evidence=availability_evidence,
                                  workflow_records=GATEWAY_WORKFLOW_REGISTRY.records(),
-                                 inventories=engine_inventory.fresh_all())
+                                 inventories=_kept_engine_inventories())
             for group in capability_sets
         ]
         return _models_catalog_from(
@@ -20489,7 +20503,7 @@ async def _user_workflows_catalog_payload(request: Request) -> dict[str, Any]:
             capabilities, service_records=service_records,
             evidence=evidence,
             workflow_records=published_records,
-            inventories=engine_inventory.fresh_all(),
+            inventories=_kept_engine_inventories(),
         )
         return build_workflows_catalog(
             records=published_records,
@@ -23283,6 +23297,7 @@ async def _handle_rerank(request: Request, path: str) -> Response:
             body,
             max_documents=int(spec.get("max_documents") or rerank_api.DEFAULT_MAX_DOCUMENTS),
             max_document_chars=int(spec.get("max_document_chars") or rerank_api.DEFAULT_MAX_DOCUMENT_CHARS),
+            document_options=spec.get("document_options") or (),
         )
     except rerank_api.RerankInputError as exc:
         return _rerank_error(400, str(exc), code=exc.code, param=exc.param, tei=tei)
@@ -32464,7 +32479,7 @@ def _audio_models_for_caller(auth_context: AuthContext) -> list[dict[str, Any]]:
     off the loop."""
     models = []
     rows = _audio_workflow_table()
-    snapshot, inventories = GATEWAY_REGISTRY_PROVIDER.current(), engine_inventory.fresh_all()
+    snapshot, inventories = GATEWAY_REGISTRY_PROVIDER.current(), _kept_engine_inventories()
     for name in dict.fromkeys((*_audio_workflow_names(), *rows)):
         manifest, row = _load_audio_workflow_manifest(name) or {}, rows.get(name) or {}
         workflow_id = manifest.get("id")
@@ -33576,7 +33591,7 @@ def _annotate_model_availability(
         # A list that cannot read the operator's settings still lists; the refusal says what they are.
         overrides = {}
     # The kept node lists: memory only, never an engine read (the loop of `_engine_inventory_sources` fills them).
-    inventories = engine_inventory.fresh_all()
+    inventories = _kept_engine_inventories()
     kept: list[Any] = []
     for item in data:
         if isinstance(item, dict):

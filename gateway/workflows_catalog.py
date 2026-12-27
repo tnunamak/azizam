@@ -535,18 +535,35 @@ def _example_value(item: Mapping[str, Any]) -> Any:
         return item["default"]
     if item.get("enum"):
         return list(item["enum"])[0]
+    paired = item.get("paired_size")
     if item.get("type") == "integer":
-        return int(item["minimum"] if item.get("minimum") is not None else 1)
+        if item.get("minimum") is not None:
+            return int(item["minimum"])
+        if isinstance(paired, Mapping):
+            if item.get("name") == paired.get("width_input"):
+                return int(paired["max_width"])
+            if item.get("name") == paired.get("height_input"):
+                return int(paired["max_height"])
+        return 1
     if item.get("type") == "number":
         return float(item["minimum"] if item.get("minimum") is not None else 1)
     if item.get("type") == "boolean":
         return False
     if item.get("type") == "asset" or item.get("asset"):
-        return "data:image/png;base64,..."
+        media = str(item.get("media_type") or "application/octet-stream")
+        if media.endswith("/*"):
+            family = media.split("/", 1)[0]
+            media = next(iter(asset_types.suffix_types(family).values()), media)
+        return f"data:{media};base64,..."
     if item.get("name") == "prompt":
         return "A small teal fish mark on a clean white card."
     if item.get("name") == "size":
-        return "1024x1024"
+        if isinstance(paired, Mapping) and paired.get("max_width") and paired.get("max_height"):
+            return f"{paired['max_width']}x{paired['max_height']}"
+        maximum = item.get("maximum")
+        if isinstance(maximum, str) and re.fullmatch(r"[1-9][0-9]*[xX][1-9][0-9]*", maximum):
+            return maximum
+        return "WIDTHxHEIGHT"
     return "value"
 
 

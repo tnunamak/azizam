@@ -88,6 +88,16 @@ class EngineInventoryTest(unittest.TestCase):
         )
         self.assertIs(inventory.fresh("engine", now=12), prior)
 
+    def test_a_list_counts_only_for_the_address_it_was_read_from(self):
+        before = inventory.Source("https://before.invalid/object_info")
+        after = inventory.Source("https://after.invalid/object_info")
+        inventory.refresh_all({"engine": before}, fetch=lambda _: BODY, now=10)
+        self.assertEqual(list(inventory.fresh_all(now=11, sources={"engine": before})), ["engine"])
+        self.assertEqual(inventory.fresh_all(now=11, sources={"engine": after}), {})     # edited, not read yet
+        self.assertEqual(inventory.fresh_all(now=11, sources={}), {})                    # removed or switched off
+        inventory.refresh_all({"engine": after}, fetch=lambda _: BODY, now=12)
+        self.assertEqual(list(inventory.fresh_all(now=13, sources={"engine": after})), ["engine"])
+
     def test_transport_and_body_failures_keep_original_snapshot_until_expiry(self):
         source = inventory.Source("https://engine.invalid/object_info")
         cases = (

@@ -1619,6 +1619,19 @@
       "path": [
         "source_url"
       ]
+    },
+    {
+      "after": "diffusion_models/minimax_h3_fl2va_pruned_w6a8.safetensors",
+      "before": "diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+      "before_present": true,
+      "path": [
+        "bindings",
+        "comfyui",
+        "requires",
+        "models",
+        0,
+        "path"
+      ]
     }
   ],
   "video.generate.minimax-h3-keyframes": [
@@ -1628,6 +1641,19 @@
       "before_present": false,
       "path": [
         "source_url"
+      ]
+    },
+    {
+      "after": "diffusion_models/minimax_h3_fl2va_pruned_w6a8.safetensors",
+      "before": "diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+      "before_present": true,
+      "path": [
+        "bindings",
+        "comfyui",
+        "requires",
+        "models",
+        0,
+        "path"
       ]
     }
   ],
@@ -1639,6 +1665,19 @@
       "path": [
         "source_url"
       ]
+    },
+    {
+      "after": "diffusion_models/minimax_h3_fl2va_pruned_w6a8.safetensors",
+      "before": "diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+      "before_present": true,
+      "path": [
+        "bindings",
+        "comfyui",
+        "requires",
+        "models",
+        0,
+        "path"
+      ]
     }
   ],
   "video.generate.minimax-h3-long": [
@@ -1649,6 +1688,19 @@
       "path": [
         "source_url"
       ]
+    },
+    {
+      "after": "diffusion_models/minimax_h3_fl2va_pruned_w6a8.safetensors",
+      "before": "diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+      "before_present": true,
+      "path": [
+        "bindings",
+        "comfyui",
+        "requires",
+        "models",
+        0,
+        "path"
+      ]
     }
   ],
   "video.generate.minimax-h3-t2v": [
@@ -1658,6 +1710,19 @@
       "before_present": false,
       "path": [
         "source_url"
+      ]
+    },
+    {
+      "after": "diffusion_models/minimax_h3_fl2va_pruned_w6a8.safetensors",
+      "before": "diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+      "before_present": true,
+      "path": [
+        "bindings",
+        "comfyui",
+        "requires",
+        "models",
+        0,
+        "path"
       ]
     }
   ]

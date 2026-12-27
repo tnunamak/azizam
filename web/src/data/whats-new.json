@@ -1,6 +1,21 @@
 {
   "entries": [
     {
+      "date": "2026-12-27",
+      "title": "Examples with sound show a sound file",
+      "detail": "The example for a video made from pictures and your own sound now shows a sound file where the sound goes. It showed a picture before."
+    },
+    {
+      "date": "2026-12-27",
+      "title": "A failed video says why",
+      "detail": "The video list tells an app why a video failed, and says so when a video's state is not known at the moment."
+    },
+    {
+      "date": "2026-12-27",
+      "title": "An engine you stop stays off",
+      "detail": "If you stop an engine while Azizam is about to try it again, it stays off."
+    },
+    {
       "date": "2026-12-26",
       "title": "Transcripts with times, from the usual names",
       "detail": "When an app asks for a transcript with times or subtitles, the usual speech names now pass the request to a model that can make them. Before, it could be refused. If you choose one model yourself and it cannot do this, the answer says which one can."

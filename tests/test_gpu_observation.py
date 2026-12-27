@@ -44,9 +44,31 @@ def test_failed_or_empty_output():
 
 
 def test_short_invalid_and_extra_columns():
-    invalid = LINE.replace("1024", "N/A")
+    invalid = LINE.replace("0, device-id", "N/A, device-id")
     assert observe(lambda _argv: (0, "short,row\n" + invalid, "")) is None
     assert observe(lambda _argv: (0, invalid + "\n" + LINE + ", ignored", "")) == [EXPECTED]
+
+
+@pytest.mark.parametrize("unread", [("1024",), ("24576",), ("1024", "24576")])
+def test_card_with_unread_memory_stays_on_the_status_page(monkeypatch, unread):
+    import firehose_render
+    import status_endpoint as status
+
+    line = LINE
+    for value in unread:
+        line = line.replace(value, "[N/A]")
+    second = LINE.replace("0, device-id", "1, other-id")
+    monkeypatch.setattr(status, "_run", lambda *args, **kwargs: (0, line + "\n" + second, ""))
+    gpus = status._gpus_raw()
+    assert [gpu["index"] for gpu in gpus] == [0, 1]
+    assert "Memory reading unavailable" in firehose_render._render_gpus(gpus)
+
+    monkeypatch.setattr(status, "_run", lambda *args, **kwargs: (0, "", ""))
+    monkeypatch.setattr(status, "_service_pids", lambda *args, **kwargs: {})
+    monkeypatch.setattr(status, "_read_gpu_budget", lambda: None)
+    attribution = status._vram_attribution(gpus, {})
+    assert [bool(card["services"]) for card in attribution["per_gpu"]] == [False, True]
+    assert firehose_render._render_vram_attribution(attribution).count("memory reading unavailable") == 1
 
 
 def test_registry_loads_and_rejects_unknown_type(tmp_path):
@@ -314,6 +336,7 @@ def test_status_role_label_and_bucket_names_follow_registry(monkeypatch, tmp_pat
         ([{"is_processing": True}, {}], 0, "Renamed workload: 1 active / 2 slots"),
         (None, 8192, "Renamed workload: model resident (slots endpoint unavailable)"),
         (None, 0, "Renamed workload: no model resident"),
+        (None, None, "Renamed workload: memory reading and slots endpoint unavailable"),
     ]:
         result = asyncio.run(status._gpu_workloads(
             [{"index": 1, "memory_used_mb": used}], None, slots))
@@ -328,6 +351,7 @@ def test_status_shipped_workload_strings_and_bucket_names(monkeypatch, tmp_path)
         ([{"is_processing": True}, {}], 0, "LLM: 1 active / 2 slots"),
         (None, 8192, "LLM: model resident (slots endpoint unavailable)"),
         (None, 0, "LLM: no model resident"),
+        (None, None, "LLM: memory reading and slots endpoint unavailable"),
     ]:
         result = asyncio.run(status._gpu_workloads(
             [{"index": 1, "memory_used_mb": used}], None, slots))
