@@ -695,7 +695,8 @@ def test_a_paid_backup_is_asked_only_when_the_access_plan_allows_it(monkeypatch,
         "remote_provider": True, "provider_id": "cloud", "protocol": "typesafe-systemone", "base_url": "https://cloud.test/v1",
         "api_key_env": "CLOUD_TEST_KEY", "credential_origin": "https://cloud.test", "models": [{"id": "cloud/judge"}]}}}}
     monkeypatch.setenv("CLOUD_TEST_KEY", "synthetic")
-    monkeypatch.setattr(proxy, "ADMIN_STORE", SimpleNamespace(get_service_registry=lambda: registry, get_provider_admin_state=lambda: {"providers": {}}))
+    monkeypatch.setattr(proxy, "ADMIN_STORE", SimpleNamespace(get_service_registry=lambda: registry, get_provider_admin_state=lambda: {"providers": {}},
+                                                           path=tmp_path / "admin.db"))
     monkeypatch.setattr(proxy, "ADMIN_DB_PATH", tmp_path / "admin.db")
     publish_config(monkeypatch, ordered(["small", "cloud/judge"]))
     monkeypatch.setattr(proxy.DECISION_RUNTIME, "authorize", lambda *a: True)
