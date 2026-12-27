@@ -45,6 +45,8 @@ NO_REGISTRATION_NEEDED = {
     "gateway/provider_connections.py::connection_facts": "reads the stable connection id and returns the connection row's status word and the end date of its sign-in; tokens live in provider_secrets and are not read",
     "gateway/subscription_kinds.py::load_kinds": "reads a directory path of extra kind rows from the environment; not a credential",
     "gateway/provider_connections.py::configured_source": "reads the source kind and stable connection id to ask the mechanism for local readiness; never reads a credential value",
+    "gateway/service_registry.py::validate_request_fields": "reads only the credential_source kind, to refuse a record whose requests are sent by code that does not add the owner's fields; never credential material",
+    "gateway/service_registry.py::_request_fields_clashes": "reads only the credential_source kind, to tell which providers answer to one provider_id; never credential material",
     "gateway/service_registry.py::validate_provider_secret_refs": "validates credential_source references and rejects mixed static-key and connection sources; the descriptor contains no credential material",
 
     "gateway/engine_protocol/output_spill_policy.py::configured_output_root": "reads a local output-directory path named by the typed release policy; never passed to an upstream or logged",

@@ -23,7 +23,7 @@ from contextlib import closing
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
 import httpx
 
@@ -147,6 +147,10 @@ class ProviderUpstreamError(ProviderError):
     def __init__(self, message: str, *, status_code: int = 502) -> None:
         super().__init__(message)
         self.status_code = status_code
+
+
+FREE = "free"  # cost source: every price the owner states for this model is 0
+REQUEST_FIELDS = "request_fields"  # provider setting: fields added to every request (service_registry checks them)
 
 
 @dataclass(frozen=True)
@@ -311,6 +315,12 @@ def require_remote_allowed(
         raise ProviderKeyMissing(f"provider {provider.id!r} key is missing")
 
 
+def require_no_request_fields(provider: ProviderRef) -> None:
+    """Refuse a route that would send a request without the fields the owner wants in every request to ``provider``."""
+    if provider.config.get(REQUEST_FIELDS):
+        raise RemoteProviderNotAllowed(f"remote provider {provider.id!r} answers decision requests only")
+
+
 def _backup_ledger_before_plan_migration(path: Path) -> None:
     """Keep a copy of a ledger that still has ``profile_id`` before it is dropped."""
     if not path.exists():
@@ -396,6 +406,18 @@ def current_process_generation() -> str:
     return f"{os.getpid()}:{_PROCESS_UUID}"
 
 
+def _settle_free_spend(conn: sqlite3.Connection, timestamp: int, where: str, params: Sequence[Any]) -> None:
+    """Settle unfinished requests at $0 when the owner's prices say that they cost nothing.
+
+    Any other unfinished request may have been billed, so its charge stays unknown and holds back paid requests.
+    """
+    conn.execute(
+        f"UPDATE provider_spend SET status = 'settled', actual_usd = '0', settled_at = ? "
+        f"WHERE status = 'reserved' AND cost_source = ? AND {where}",
+        (timestamp, FREE, *params),
+    )
+
+
 def recover_provider_spend(
     *, path: Path = DEFAULT_LEDGER_PATH, now: int | None = None
 ) -> int:
@@ -404,6 +426,8 @@ def recover_provider_spend(
     generation = current_process_generation()
     with sqlite3.connect(path, isolation_level=None) as conn:
         conn.execute("BEGIN IMMEDIATE")
+        _settle_free_spend(conn, timestamp, "(process_generation IS NULL OR expires_at IS NULL "
+                           "OR process_generation != ? OR expires_at <= ?)", (generation, timestamp))
         cursor = conn.execute(
             """
             UPDATE provider_spend
@@ -452,6 +476,7 @@ def reserve_provider_spend(
             )
         estimate = Decimal("0")
     estimate = _quantize_usd(estimate)
+    free = estimated_cost.source == FREE
     for scope, caps in plan_caps:
         if caps.usd_per_request is not None and estimate > caps.usd_per_request:
             raise BudgetExceeded(
@@ -474,6 +499,7 @@ def reserve_provider_spend(
                     cap=caps.usd_per_day,
                     since=timestamp - 24 * 60 * 60,
                     estimate=estimate,
+                    free=free,
                     label=f"daily {scope}",
                     period="daily",
                     scope=scope,
@@ -485,6 +511,7 @@ def reserve_provider_spend(
                 cap=_provider_cap(provider, "daily"),
                 since=timestamp - 24 * 60 * 60,
                 estimate=estimate,
+                free=free,
                 label="daily provider",
                 period="daily",
                 scope="provider",
@@ -496,6 +523,7 @@ def reserve_provider_spend(
                 cap=_admin_provider_cap(provider_admin, provider_id, "daily"),
                 since=timestamp - 24 * 60 * 60,
                 estimate=estimate,
+                free=free,
                 label="daily provider admin",
                 period="daily",
                 scope="provider",
@@ -507,6 +535,7 @@ def reserve_provider_spend(
                 cap=_admin_global_cap(provider_admin, "daily"),
                 since=timestamp - 24 * 60 * 60,
                 estimate=estimate,
+                free=free,
                 label="daily global admin",
                 period="daily",
                 scope="global",
@@ -519,6 +548,7 @@ def reserve_provider_spend(
                     cap=caps.usd_per_month,
                     since=month_start,
                     estimate=estimate,
+                    free=free,
                     label=f"monthly {scope}",
                     period="monthly",
                     scope=scope,
@@ -530,6 +560,7 @@ def reserve_provider_spend(
                 cap=_provider_cap(provider, "monthly"),
                 since=month_start,
                 estimate=estimate,
+                free=free,
                 label="monthly provider",
                 period="monthly",
                 scope="provider",
@@ -541,6 +572,7 @@ def reserve_provider_spend(
                 cap=_admin_provider_cap(provider_admin, provider_id, "monthly"),
                 since=month_start,
                 estimate=estimate,
+                free=free,
                 label="monthly provider admin",
                 period="monthly",
                 scope="provider",
@@ -552,6 +584,7 @@ def reserve_provider_spend(
                 cap=_admin_global_cap(provider_admin, "monthly"),
                 since=month_start,
                 estimate=estimate,
+                free=free,
                 label="monthly global admin",
                 period="monthly",
                 scope="global",
@@ -594,11 +627,14 @@ def settle_provider_spend(
     *,
     path: Path = DEFAULT_LEDGER_PATH,
     now: int | None = None,
+    unreadable_cost: bool = False,
 ) -> Cost:
     """Transition a charge atomically and return its persisted cost.
 
     Unknown finalization cannot overwrite a reconciled charge. Competing owner
     and automatic reconciliations keep the first settlement and report it honestly.
+    A request settled at $0 because its prices say that it is free takes a cost that arrives later.
+    ``unreadable_cost``: the provider named a cost that cannot be read, so not even a free request counts as $0.
     """
     actual = None if actual_cost is None else actual_cost.usd
     settled_amount = None if actual is None else _quantize_usd(actual)
@@ -606,16 +642,19 @@ def settle_provider_spend(
     ensure_ledger(path)
     with sqlite3.connect(path, isolation_level=None) as conn:
         conn.execute("BEGIN IMMEDIATE")
+        if settled_amount is None and not unreadable_cost:
+            _settle_free_spend(conn, timestamp, "id = ?", (reservation.id,))
         conn.execute(
             """
             UPDATE provider_spend
             SET status = ?, actual_usd = ?, settled_at = ?, cost_source = ?
-            WHERE id = ? AND (status = 'reserved' OR (status = 'needs_reconciliation' AND ? IS NOT NULL))
+            WHERE id = ? AND (status = 'reserved' OR (? IS NOT NULL AND (
+                status = 'needs_reconciliation' OR (status = 'settled' AND cost_source = ?))))
             """,
             ("needs_reconciliation" if settled_amount is None else "settled",
              None if settled_amount is None else str(settled_amount), timestamp,
              actual_cost.source if actual_cost is not None else "unknown", reservation.id,
-             None if settled_amount is None else str(settled_amount)),
+             None if settled_amount is None else str(settled_amount), FREE),
         )
         row = conn.execute("SELECT actual_usd, cost_source FROM provider_spend WHERE id = ?", (reservation.id,)).fetchone()
         conn.execute("COMMIT")
@@ -683,8 +722,9 @@ def reconcile_provider_spend(
         if row is None:
             conn.execute("ROLLBACK")
             raise LookupError("provider charge was not found")
-        # A refused request is charged at its estimate because nobody knows what it cost; the owner may, from the bill.
-        estimated = row["status"] == "settled" and row["cost_source"] == RESERVED_ESTIMATE
+        # A refused request is charged at its estimate, and a free one at $0, because the provider named no cost; the owner
+        # may know it from the bill.
+        estimated = row["status"] == "settled" and row["cost_source"] in (RESERVED_ESTIMATE, FREE)
         if row["status"] == "settled" and not estimated:
             persisted = _decimal_or_none(row["actual_usd"])
             if persisted == amount:
@@ -771,9 +811,11 @@ def extract_provider_cost(
 def resolve_provider_model(provider: ProviderRef, model: str) -> str:
     """Resolve registry model aliases using the same mapping as LiteLLM dispatch."""
     from gateway.litellm_substrate import litellm_provider_model_lookup
+    # This record exists for the lookup only. A chat record may not have request fields, and the lookup needs none.
+    config = {key: value for key, value in provider.config.items() if key != REQUEST_FIELDS}
     registry = {"services": {provider.id: {
         "id": provider.id, "kind": "provider", "capabilities": ["openai"],
-        "config": {**provider.config, "provider_id": provider.id,
+        "config": {**config, "provider_id": provider.id,
                    "provider_type": "paid-remote", "api_key_env": provider.api_key_env},
     }}}
     facts = litellm_provider_model_lookup(registry).get(model)
@@ -836,7 +878,28 @@ def estimate_typesafe_cost(provider: ProviderRef, body: Mapping[str, Any]) -> Co
     )
     if estimated is None:
         return Cost(None, "missing-provider-price", provider.id, provider.cost_class)
-    return Cost(estimated, "price-table", provider.id, provider.cost_class)
+    source = FREE if estimated == 0 and _costs_nothing(provider, str(body.get("model") or "")) else "price-table"
+    return Cost(estimated, source, provider.id, provider.cost_class)
+
+
+def _costs_nothing(provider: ProviderRef, model: str) -> bool:
+    """True when the owner prices the very model that is sent, for input and output, and every price is exactly 0.
+
+    An estimate of 0 is not enough: it leaves out the output tokens of a decision, and rounds. A price for all models, for
+    another name of this one, or of a kind that is not known here is no proof that this one is free.
+    """
+    sent = str(_vendor_typesafe_body(provider, {"model": model})["model"])
+    models = provider.price.get("models")
+    rows = [models[name] for name in dict.fromkeys((model, sent, f"{provider.id}/{sent}"))
+            if isinstance(models.get(name), Mapping)] if isinstance(models, Mapping) else []
+    general = {key: value for key, value in provider.price.items() if key != "models"}
+    try:
+        return bool(rows) and all(
+            {"input", "output"} <= {key.split("_", 1)[0] for key in row}
+            and all(key in _SUPPORTED_RATES and Decimal(str(value)) == 0 for key, value in {**general, **row}.items())
+            for row in rows)
+    except InvalidOperation:
+        return False
 
 
 def estimate_chat_cost(provider: ProviderRef, body: Mapping[str, Any]) -> Cost:
@@ -943,7 +1006,9 @@ async def call_typesafe_systemone(
             headers=response.headers,
             price_model_fallback=str(body.get("model") or ""),
         )
-        actual_cost = settle_provider_spend(reservation, actual_cost, path=ledger_path)
+        named = payload["usage"].get("cost") if isinstance(payload.get("usage"), Mapping) else None
+        actual_cost = settle_provider_spend(reservation, actual_cost, path=ledger_path,
+                                            unreadable_cost=named is not None and _decimal_or_none(named) is None)
         return payload, actual_cost, extract_usage(payload), reservation
     except httpx.TimeoutException as exc:
         raise ProviderTimeout("provider request timed out") from exc
@@ -958,6 +1023,7 @@ async def call_typesafe_systemone(
         # If a response was opaque or interrupted, its charge remains unknown.
         # Known settlements and proven unbilled rejections remain terminal.
         with sqlite3.connect(ledger_path) as conn:
+            _settle_free_spend(conn, int(time.time()), "id = ?", (reservation.id,))
             conn.execute("UPDATE provider_spend SET status = 'needs_reconciliation', settled_at = ? "
                          "WHERE id = ? AND status = 'reserved'",
                          (int(time.time()), reservation.id))
@@ -1020,6 +1086,8 @@ def _vendor_typesafe_body(
         prefix, separator, rest = model.partition("/")
         if separator and canonical_provider_id(prefix) == provider.id:
             out["model"] = rest
+    # The owner's fields last: nothing an app sends can take their place.
+    out.update(provider.config.get(REQUEST_FIELDS) or {})
     return out
 
 
@@ -1096,6 +1164,7 @@ def _enforce_window_cap(
     period: str,
     scope: str,
     provider_only: bool = False,
+    free: bool = False,
 ) -> None:
     if cap is None:
         return
@@ -1116,14 +1185,16 @@ def _enforce_window_cap(
             period=period, scope=scope,
         )
     provider_total = _window_total(conn, provider=provider, person_id=person_id, app_id=app_id, since=since)
+    # A reached cap ($0 is reached from the start) still admits a request that costs nothing; an exceeded one does not.
+    refused = provider_total + estimate > cap or (provider_total >= cap and not free)
     if provider_only:
-        if provider_total >= cap or provider_total + estimate > cap:
+        if refused:
             raise BudgetExceeded(
                 f"{label} provider cap for {provider!r} would exceed ${cap}",
                 period=period, scope=scope,
             )
         return
-    if provider_total >= cap or provider_total + estimate > cap:
+    if refused:
         raise BudgetExceeded(f"{label} cap would exceed ${cap}" if scope in ("person", "app")
                              else f"{label} global cap would exceed ${cap}", period=period, scope=scope)
 
@@ -1204,7 +1275,8 @@ def counter_spend(
                 if column in columns:
                     if {"process_generation", "expires_at"} <= columns:
                         # The rows recover_provider_spend would mark needs_reconciliation.
-                        stale = ("status = 'reserved' AND (process_generation IS NULL OR expires_at IS NULL "
+                        # One that costs nothing is settled there instead.
+                        stale = (f"status = 'reserved' AND cost_source != '{FREE}' AND (process_generation IS NULL OR expires_at IS NULL "
                                  "OR process_generation != ? OR expires_at <= ?)")
                         stale_params: list[Any] = [current_process_generation(), timestamp]
                     else:
@@ -1468,11 +1540,13 @@ def _has_any_owned_token_prices(provider: ProviderRef) -> bool:
     )
 
 
+_SUPPORTED_RATES = {"input_usd_per_million_tokens", "output_usd_per_million_tokens",
+                    "input_per_million_usd", "output_per_million_usd",
+                    "cache_read_input_usd_per_million_tokens"}
+
+
 def _has_unsupported_owned_rates(price: Mapping[str, Any]) -> bool:
-    supported = {"input_usd_per_million_tokens", "output_usd_per_million_tokens",
-                 "input_per_million_usd", "output_per_million_usd",
-                 "cache_read_input_usd_per_million_tokens"}
-    return any(_contains_owned_prices({key: value}) for key, value in price.items() if key not in supported)
+    return any(_contains_owned_prices({key: value}) for key, value in price.items() if key not in _SUPPORTED_RATES)
 
 
 def _official_sdk_cost_model(provider: ProviderRef, body: Mapping[str, Any]) -> str | None:
@@ -1786,6 +1860,7 @@ async def call_openai_json(
     redacted JSON.
     """
 
+    require_no_request_fields(provider)
     api_key = resolve_provider_api_key(provider, db_path=admin_db_path)
     if not api_key:
         raise ProviderKeyMissing(f"provider {provider.id!r} key is missing")
