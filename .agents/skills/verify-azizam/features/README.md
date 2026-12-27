@@ -8,7 +8,9 @@
 | [Shows what happened](shows-what-happened.md) | A true record of each request, also of a failed one |
 | [Survives a restart](survives-a-restart.md) | The same keys, people and records after a restart |
 | [Answers in every form](answers-in-every-form.md) | The engine's whole answer, in the form their program speaks |
+| [A long conversation](a-long-conversation.md) | Ten turns with a picture and functions, in each form, and one true record for each |
 | [Media jobs from request to file](media-jobs-from-request-to-file.md) | A picture, a film, music, speech or a transcript, and a card that tells the truth on the way |
+| [Change a picture and make a sound](change-a-picture-and-make-a-sound.md) | A changed picture that keeps what it should, or a sound, and both in the Library |
 | [A second person](a-second-person.md) | Their own keys, apps and requests beside the owner's, and an end when the owner says so |
 | [Embeddings](embeddings.md) | One row of numbers for each text, in order, in each form |
 | [Agents and everyday care](agents-and-everyday-care.md) | An agent that finds its way, a problem report that arrives, and names and settings that stay |
@@ -19,8 +21,8 @@
 
 | Way in | Covered by | Not covered, and why |
 | --- | --- | --- |
-| OpenAI, Responses, Anthropic and Ollama chat addresses | Answers in every form | Stored Responses, hosted tools, vendor-specific options: no journey yet |
-| Pictures, video, music, speech, transcripts | Media jobs from request to file, with a stand-in engine | What a real engine makes: needs a graphics card and models. Edits, variations, sound effects and meshes: no journey yet |
+| OpenAI, Responses, Anthropic and Ollama chat addresses | Answers in every form, A long conversation | Hosted tools and vendor-specific options: no journey yet |
+| Pictures, video, music, speech, transcripts | Media jobs from request to file, Change a picture and make a sound, with a stand-in engine | What a real engine makes: needs a graphics card and models. 3D models: no journey yet |
 | Embeddings | Embeddings | How good a real model is |
 | Quality checks of long videos | Nothing | Need the video engine. The automatic tests cover the rules |
 | Console: set-up, Home, Library, Activity, Try, Status, Models, Engines | Set up in the browser, Work in the browser, An engine is out of use | Changes on the pages Providers, Categories and Workflows: these pages are only opened |

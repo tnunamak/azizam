@@ -23,6 +23,8 @@ from answers import answers_in_every_form, stand_in
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import agents_care  # noqa: E402
+import conversation  # noqa: E402
+import edits  # noqa: E402
 import embeddings  # noqa: E402
 import media  # noqa: E402
 import pages  # noqa: E402
@@ -89,6 +91,8 @@ class Run:
         self.password="Fixture-"+uuid.uuid4().hex
         self.mock_calls=[]
         self.answer_cases={};self.answer_requests=[]
+        self.conversation_fixture=None;self.media_fixture=None
+        self.public_model,self.upstream_model=PUBLIC,UPSTREAM
         self.fail=False
         self.processes=[]
         self.secrets=[self.password]
@@ -120,13 +124,19 @@ class Run:
                 self.send_response(code);self.send_header("Content-Type","application/json")
                 self.send_header("Content-Length",str(len(b)));self.end_headers();self.wfile.write(b)
             def do_GET(self):
+                if outer.media_fixture is not None and outer.media_fixture.serve(self):return
                 self.send(200,{"object":"list","data":[{"id":UPSTREAM,"object":"model","created":0,"owned_by":"fixture"}]})
             def do_POST(self):
+                if outer.media_fixture is not None and outer.media_fixture.serve(self):return
                 if self.path=="/v1/embeddings":
                     self.send(*embeddings.stand_in(json.loads(self.rfile.read(int(self.headers["Content-Length"])))));return
                 if self.path!="/v1/chat/completions":
                     self.send(404,{"error":{"message":"fixture route missing"}});return
                 body=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                if outer.conversation_fixture is not None:
+                    media_type,payload=conversation.engine_reply(body,outer.conversation_fixture,UPSTREAM)
+                    self.send_response(200);self.send_header("Content-Type",media_type)
+                    self.send_header("Content-Length",str(len(payload)));self.end_headers();self.wfile.write(payload);return
                 model=body.get("model"); question=body.get("messages",[{}])[-1].get("content")
                 outer.mock_calls.append((model,question))
                 if outer.answer_cases:
@@ -157,6 +167,9 @@ class Run:
             time.sleep(.5)
         raise Blocked(f"timed out waiting for {description}")
 
+    def fail_journey(self,message):
+        raise Failed(message)
+
     def expect(self,res,status):
         if res.status_code!=status:raise Failed(f"{res.request.method} {res.request.url.path} expected HTTP {status}, saw {res.status_code}")
         return res
@@ -172,7 +185,7 @@ class Run:
         self.csrf={"x-azizam-csrf":self.actor["csrf_token"],"x-azizam-admin-action":"1"}
         if self.actor["csrf_token"] not in self.secrets:self.secrets.append(self.actor["csrf_token"])
 
-    def first(self,lifecycle=False):
+    def first(self,lifecycle=False,capabilities=("chat",)):
         self.start_gateway()
         self.expect(self.client.get("/setup/console"),200)
         self.expect(self.client.post("/setup/local-owner",data={"email":"owner@example.test","password":self.password,"password_confirm":self.password}),303)
@@ -189,7 +202,7 @@ class Run:
         registry=self.expect(self.client.get("/admin/api/operator/service-registry"),200)
         data=self.expect(self.client.post("/admin/api/operator/services",headers={**self.csrf,"If-Match":registry.headers["etag"]},json={
           "name":"Fixture chat engine","protocol":"openai-compatible","base_url":self.engine_address,
-          "health_endpoint":"/v1/models","capabilities":["chat"],"gateway_lifecycle":lifecycle,"models":[{"public":PUBLIC,"upstream":UPSTREAM}]}),201).json()
+          "health_endpoint":"/v1/models","capabilities":list(capabilities),"gateway_lifecycle":lifecycle,"models":[{"public":PUBLIC,"upstream":UPSTREAM}]}),201).json()
         self.service=next(row for row in data["service_registry"]["services"].values() if row["name"]=="Fixture chat engine")
         self.start_sidecar()
 
@@ -465,7 +478,8 @@ def agents_and_everyday_care(run):
 JOURNEYS={"first-start-and-first-answer":first_answer,"keys-keep-apart":keys_keep_apart,"shows-what-happened":shows_what_happened,"survives-a-restart":survives_restart,"answers-in-every-form":answers_in_every_form,
           "set-up-in-the-browser":set_up_in_the_browser,"work-in-the-browser":work_in_the_browser,"engine-out-of-use":engine_out_of_use,
           "media-jobs-from-request-to-file":media_jobs,"agents-and-everyday-care":agents_and_everyday_care,
-          "a-second-person":step_by_step("a-second-person",people.second_person),"embeddings":step_by_step("embeddings",embeddings.embeddings)}
+          "a-second-person":step_by_step("a-second-person",people.second_person),"embeddings":step_by_step("embeddings",embeddings.embeddings),
+          "a-long-conversation":conversation.a_long_conversation,"change-a-picture-and-make-a-sound":edits.change_picture_and_sound}
 
 
 def main():
