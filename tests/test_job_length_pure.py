@@ -11,20 +11,24 @@ class JobLengthTest(unittest.TestCase):
         self.assertEqual(job_times.usual_for_length(runs, 5), 14)
         self.assertEqual(job_times.usual_for_length(runs, 60), 124)
         self.assertEqual(job_times.usual_for_length(runs, 30), 64)
-        self.assertIsNone(job_times.usual_for_length(runs, 61))
+        self.assertIsNone(job_times.usual_for_length(runs, 80))
         self.assertIsNone(job_times.usual_for_length(runs, 4))
 
-    def test_sparse_proportional_runs_and_bad_relation(self):
-        self.assertEqual(job_times.usual_for_length([(5, 10), (20, 40), (60, 120)], 30), 60)
-        self.assertIsNone(job_times.usual_for_length([(5, 5), (20, 80), (60, 600)], 30))
+    def test_too_few_runs_near_either_side_are_no_answer(self):
+        self.assertIsNone(job_times.usual_for_length([(5, 10), (20, 40), (60, 120)], 30))
+        self.assertIsNone(job_times.usual_for_length([(5, 50), (6, 55), (60, 120)], 30))
+
+    def test_many_newer_runs_of_another_length_do_not_hide_the_ones_that_count(self):
+        runs = [(30, 20)] * 60 + [(600, 300)] * 3
+        self.assertEqual(job_times.usual_for_length(runs, 600), 300)
+        self.assertEqual(job_times.usual_for_length(runs, None), 20)
+        self.assertEqual(job_times.usual_for_length([(60, 20)] * 20 + [(60, 90)] * 20, 60), 20)  # the last ones count
 
     def test_interpolation_handles_a_fixed_overhead(self):
         runs = [(5, 14)] * 3 + [(60, 124)] * 3
         # Planted 4-second startup cost plus 2 seconds per second requested.
         # Interpolation preserves the cost unlike a median of per-second rates.
         self.assertEqual(job_times.usual_for_length(runs, 30), 64)
-        ratio_prediction = job_times.usual_from_runs([time * 30 / size for size, time in runs])
-        self.assertEqual(ratio_prediction, 73)
 
     def test_lengthless_old_workflows_keep_existing_estimates(self):
         for elapsed, expected in [([], None), ([30, 31], None), ([30, 28, 33], 30),
@@ -41,6 +45,8 @@ class JobLengthTest(unittest.TestCase):
     def test_nearby_lengths_and_old_rows(self):
         runs = [(4.9, 10), (5, 11), (5.1, 12), (None, 500), (None, 400)]
         self.assertEqual(job_times.usual_for_length(runs, 5), 11)
+        self.assertEqual(job_times.usual_for_length(runs, 5.8), 11)       # near enough
+        self.assertIsNone(job_times.usual_for_length(runs, 6.2))
         self.assertEqual(job_times.usual_for_length(runs, None), job_times.usual_from_runs([10, 11, 12, 500, 400]))
         self.assertIsNone(job_times.usual_for_length([(None, 40)] * 3, 5))
         self.assertEqual(job_times.usual_for_length([(None, 40)] * 3, None), 40)
@@ -57,13 +63,16 @@ class JobLengthTest(unittest.TestCase):
         self.assertEqual(job_times.requested_length(contract, {"duration": 60}), 60)
         self.assertEqual(job_times.requested_length(contract, {}), 30)
         self.assertIsNone(job_times.requested_length({"capability": "music", "inputs": {}}, {"duration": 60}))
-        for invalid in (True, 0, -1, math.nan, math.inf, "10", 10**1000):
+        self.assertEqual(job_times.requested_length(contract, {"duration": "45"}), 45)
+        self.assertEqual(job_times.requested_length(contract, {"duration": None}), 30)
+        for invalid in (True, 0, -1, math.nan, math.inf, "long", 10**1000):
             self.assertIsNone(job_times.requested_length(contract, {"duration": invalid}))
 
     def test_long_video_uses_existing_typed_facts(self):
         contract = {"capability": "video", "video": {"length": {"min_seconds": 1, "max_seconds": 100}}, "inputs": {}}
         self.assertEqual(job_times.requested_length(contract, {}, {"total_seconds": 60}), 60)
         self.assertEqual(job_times.requested_length(contract, {}, {"length_frames": 125, "frame_rate": 25}), 5)
+        self.assertEqual(job_times.requested_length(contract, {}, {"total_seconds": 60, "length_frames": 125, "frame_rate": 25}), 60)
         self.assertIsNone(job_times.requested_length(contract, {}, {"length_frames": 125, "frame_rate": 0}))
 
 

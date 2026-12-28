@@ -28001,10 +28001,11 @@ async def _submit_audio_media_job(
         metadata["request_hash"] = request_hash
     job.metadata = metadata
     generated: dict[str, dict[str, Any]] = {}
+    effective: Mapping[str, Any] = {}
     if manifest is not None:
         try:
-            generated = audio_graph.generated_block(
-                body, manifest=audio_graph.effective_manifest(manifest, _audio_limits(_workflow_cfg)))
+            effective = audio_graph.effective_manifest(manifest, _audio_limits(_workflow_cfg))
+            generated = audio_graph.generated_block(body, manifest=effective)
         except ManifestError as exc:  # the manifest and the deployment's limits disagree, or a generator cannot serve its input
             return _generated_value_fault_response(exc)
     envelope = _manifest_job_envelope(manifest, _AUDIO_GRAPH_CAPABILITY, generated)
@@ -28025,7 +28026,7 @@ async def _submit_audio_media_job(
         job.app_id = auth_context.identity.app_id if auth_context.identity else None
         created = media_jobs.create(
             job, input_data=body, path=media_jobs.DB_PATH, envelope=envelope,
-            require_envelope=needs_envelope, requested_length_seconds=job_times.requested_length(manifest or {}, body),
+            require_envelope=needs_envelope, requested_length_seconds=job_times.requested_length(effective, body),
         )
     except media_jobs.IdempotencyConflict:
         # A concurrent request with the same key made the job first. The job's submission facts include the container,
@@ -32085,7 +32086,7 @@ class _PreparedAudioGeneration:
                 app_profile=plan_ref(caller), app_id=caller.app_id if caller else None,
                 owner_key_hash=_asset_owner_key(self.auth_context), api_key_name=caller.name if caller else None,
                 status=media_jobs.STATUS_RUNNING, metadata={"mode": "sync_media_route", "publication_pending": True})
-            self.job_id = media_jobs.create(job, path=media_jobs.DB_PATH).job_id
+            self.job_id = media_jobs.create(job, path=media_jobs.DB_PATH, requested_length_seconds=self.duration_value).job_id
         try:
             return await declared_operation_job.run(self, INTENT_AUDIO_GENERATE, body, job_id=self.job_id, caller=self.auth_context)
         except asyncio.CancelledError:

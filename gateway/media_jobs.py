@@ -1358,8 +1358,10 @@ def dismissed_failures(person_id: str, job_ids: Iterable[str], *, path: Path = D
     return {str(row[0]) for row in rows}
 
 
-def recent_making_runs(names: Iterable[str], *, limit: int = 20, path: Path = DB_PATH) -> list[tuple[float | None, float]]:
-    """One query for the last successful runs, with the requested length if the job recorded one."""
+def recent_making_runs(names: Iterable[str], *, limit: int = 200, path: Path = DB_PATH) -> list[tuple[float | None, float]]:
+    """``(length asked for or None, seconds of making)`` of the last finished runs of one workflow, newest first, from the
+    engine's start to the end. ``names`` are the names its jobs may carry. A run whose start nobody saw is left out.
+    ``limit`` leaves room for runs of several lengths."""
     wanted = sorted(set(names))
     if not wanted:
         return []
@@ -1371,11 +1373,6 @@ def recent_making_runs(names: Iterable[str], *, limit: int = 20, path: Path = DB
             f"WHERE status=? AND workflow IN ({','.join('?' for _ in wanted)}) AND {started} IS NOT NULL AND json_extract(job_json, '$.finished_at') IS NOT NULL "
             "ORDER BY updated_at DESC LIMIT ?", (STATUS_SUCCEEDED, *wanted, limit)).fetchall()
     return [(job_times._seconds(row[0]), float(row[1])) for row in rows if row[1] is not None and row[1] >= 0]
-
-
-def recent_making_seconds(names: Iterable[str], *, limit: int = 20, path: Path = DB_PATH) -> list[float]:
-    """Compatibility view of the same successful runs, without their requested length."""
-    return [seconds for _, seconds in recent_making_runs(names, limit=limit, path=path)]
 
 
 def jobs_with_asset(asset_id: str, *, path: Path = DB_PATH) -> list[str]:

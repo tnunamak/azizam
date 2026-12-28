@@ -34,6 +34,8 @@ POLL_MAX_S = 120           # an estimate is a middle value: a faster run must no
 
 RUNS_MIN = 3               # fewer runs say nothing about the usual time
 RUNS_SPREAD = 2            # the middle half of the runs must lie within this factor
+RUNS_READ = 20             # this many of the last runs count
+LENGTH_NEAR = 1.2          # a run of about the same length: at most this factor longer or shorter
 
 
 def _seconds(value: Any) -> float | None:
@@ -55,7 +57,13 @@ def requested_length(contract: Mapping[str, Any], inputs: Mapping[str, Any],
         spec = specs.get(name) or {}
         if spec.get("type") not in ("number", "integer"):
             return None
-        return _seconds(inputs.get(name, spec.get("default")))
+        value = inputs.get(name)
+        if isinstance(value, str):      # the public audio route takes a number as text too
+            try:
+                value = float(value)
+            except ValueError:
+                return None
+        return _seconds(spec.get("default") if value is None else value)
 
     moving = contract.get(contract.get("capability"))      # the section with the length and the frame grid, if it has one
     if not moving:
@@ -118,36 +126,28 @@ def usual_from_runs(seconds: Sequence[float]) -> int | None:
 
 
 def usual_for_length(runs: Sequence[tuple[float | None, float]], length: float | None) -> int | None:
-    """Use the usual time of nearby runs, or interpolate consistent groups on either side; with sparse groups,
-    use the usual time of runs scaled by length only if they agree. Never extrapolate, or guess from unlabeled runs."""
+    """The usual time for a job of this length, from the last runs (newest first) of about that length, or on the line
+    between the nearest agreeing runs below and above it. None when neither is there: never a guess beyond the runs seen.
+    Without a length, the usual time of the last runs of any length."""
     if length is None:
-        return usual_from_runs([seconds for _, seconds in runs])
-    length = _seconds(length)
-    if length is None:
-        return None
-    known = sorted((size, seconds) for raw, seconds in runs if (size := _seconds(raw)) is not None)
-    if not known or length < known[0][0] or length > known[-1][0]:
-        return None
+        return usual_from_runs([seconds for _, seconds in runs[:RUNS_READ]])
+    known = [(size, seconds) for size, seconds in runs if size is not None]
 
-    def nearby(size: float, anchor: float) -> bool:
-        return max(size, anchor) <= 1.2 * min(size, anchor)
+    def around(anchor: float, group: Sequence[tuple[float, float]]) -> tuple[float, int] | None:
+        near = [(size, seconds) for size, seconds in group if max(size, anchor) <= LENGTH_NEAR * min(size, anchor)][:RUNS_READ]
+        usual = usual_from_runs([seconds for _, seconds in near])
+        return None if usual is None else (statistics.median(size for size, _ in near), usual)
 
-    close = [seconds for size, seconds in known if nearby(size, length)]
-    if len(close) >= RUNS_MIN:
-        return usual_from_runs(close)
-    lower = [(size, seconds) for size, seconds in known if size < length]
-    upper = [(size, seconds) for size, seconds in known if size > length]
-    if lower and upper:
-        low = [(size, seconds) for size, seconds in lower if nearby(size, lower[-1][0])]
-        high = [(size, seconds) for size, seconds in upper if nearby(size, upper[0][0])]
-        if len(low) >= RUNS_MIN and len(high) >= RUNS_MIN:
-            a, b = (statistics.median([size for size, _ in group]) for group in (low, high))
-            ta, tb = (usual_from_runs([seconds for _, seconds in group]) for group in (low, high))
-            if ta is None or tb is None or tb < ta:
-                return None
-            return max(1, round(ta + (tb - ta) * (length - a) / (b - a)))
-    scaled = [seconds * (length / size) for size, seconds in known]
-    return usual_from_runs(scaled) if all(math.isfinite(value) for value in scaled) else None
+    here = around(length, known)
+    if here is not None:
+        return here[1]
+    below, above = [run for run in known if run[0] < length], [run for run in known if run[0] > length]
+    if not below or not above:
+        return None
+    low, high = around(max(below)[0], below), around(min(above)[0], above)
+    if low is None or high is None or high[1] < low[1]:
+        return None
+    return round(low[1] + (high[1] - low[1]) * (length - low[0]) / (high[0] - low[0]))
 
 
 def ask_again_after_s(typical_s: Any, started_at_s: Any, now_s: float) -> int:

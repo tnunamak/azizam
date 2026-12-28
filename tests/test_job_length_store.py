@@ -50,15 +50,13 @@ class LengthHistoryTest(unittest.TestCase):
                 self.assertEqual(times.of("sample", "sample-alias", length=5), 14)
                 self.assertEqual(times.of("sample-alias", "sample", length=60), 124)
                 self.assertEqual(times.of("sample", "sample-alias", length=30), 64)
-                self.assertIsNone(times.of("sample", "sample-alias", length=61))
+                self.assertIsNone(times.of("sample", "sample-alias", length=80))
                 self.assertEqual(read.call_count, 1)
                 clock["now"] = usual_times.KEPT_S
                 self.assertEqual(times.of("sample", "sample-alias", length=30), 64)
                 self.assertEqual(read.call_count, 2)
             runs = media_jobs.recent_making_runs(("sample", "sample-alias"), path=db)
             self.assertEqual(sorted(t for _, t in runs), [12, 14, 16, 122, 124, 126, 200])
-            self.assertEqual(sorted(media_jobs.recent_making_seconds(("sample", "sample-alias"), path=db)),
-                             [12, 14, 16, 122, 124, 126, 200])
 
 
 if __name__ == "__main__":
