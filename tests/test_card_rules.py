@@ -564,6 +564,46 @@ def test_the_requests_of_a_job_belong_to_its_place() -> None:
     run(go())
 
 
+def test_only_the_job_itself_uses_its_place_and_only_while_it_lasts() -> None:
+    cards = Cards(STUDIO, DECISIONS, wait_s=0.05)
+    cards.queue = ["the song"]
+    cards.rules._job_wait_s = lambda: 0.05
+
+    async def go():
+        ended = asyncio.Event()
+
+        async def outlives():
+            await ended.wait()
+            await cards.rules.enter(STUDIO)
+
+        async with studio_job(cards, "song"):
+            await cards.rules.enter(DECISIONS)
+            task = asyncio.create_task(outlives())
+            with pytest.raises(CardBusy):  # another job, started inside this one, states its own amount
+                async with studio_job(cards, "picture"):
+                    pass
+            (await cards.rules.enter(STUDIO)).leave()
+        ended.set()
+        with pytest.raises(CardBusy):
+            await task
+
+    run(go())
+
+
+def test_a_job_that_is_closed_from_another_job_takes_nothing_from_it() -> None:
+    cards = Cards(STUDIO, SPEECH, DECISIONS, wait_s=0.05)
+
+    async def go():
+        early = cards.rules.hold_for_job("speech", cancelled=lambda: False, on_wait=lambda _s: None)
+        await asyncio.create_task(early.__aenter__())
+        async with studio_job(cards, "song"):
+            await cards.rules.enter(DECISIONS)
+            await early.__aexit__(None, None, None)
+            (await cards.rules.enter(STUDIO)).leave()
+
+    run(go())
+
+
 def test_the_shadow_also_looks_at_a_large_job_beside_a_small_one() -> None:
     cards = Cards(STUDIO, DECISIONS, enabled=False)
     cards.queue = ["the song"]

@@ -57,6 +57,21 @@ def kinds(job_id: str) -> list[str]:
             if event["event_type"] in (job_retry_hint.WAITING, job_retry_hint.READY)]
 
 
+def test_a_job_whose_kind_cannot_be_read_counts_whole_and_runs(job, monkeypatch) -> None:
+    cards = Cards(replace(PICTURES, job_mb={"song": 7000}))
+
+    def broken(*_args, **_more):
+        raise OSError("no store")
+
+    async def go():
+        monkeypatch.setattr(media_jobs, "get", broken)
+        async with card_jobs.hold("pictures", job, cancelled=lambda: False, path=media_jobs.DB_PATH):
+            assert cards.rules._held["pictures"].need_mb is None
+
+    with through_egress(cards):
+        run(go())
+
+
 def test_a_job_counts_as_what_its_workflow_takes(job) -> None:
     song = media_jobs.create(media_jobs.MediaJob(request_id="req-2", intent="audio.generate", workflow="song",
                                                  status=media_jobs.STATUS_RUNNING), path=media_jobs.DB_PATH).job_id

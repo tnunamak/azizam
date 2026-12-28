@@ -184,8 +184,20 @@ _CANCELLED: ContextVar[tuple[asyncio.Task[Any] | None, Callable[[], Awaitable[bo
     "card_rules_cancelled", default=None)
 
 
-# The engines that a job of this task holds: its own requests belong to that holding, whatever amount they state.
-_IN_JOB: ContextVar[frozenset[str]] = ContextVar("card_rules_in_job", default=frozenset())
+@dataclass(eq=False)
+class _Job:
+    """A job that holds an engine. It says itself when it has ended, as tasks it started may live longer."""
+
+    engine: str
+    open: bool = True
+
+
+# The jobs this work belongs to: their own requests are part of their holding, whatever amount they state.
+_IN_JOB: ContextVar[tuple[_Job, ...]] = ContextVar("card_rules_in_job", default=())
+
+
+def _own_request(engine: Engine) -> bool:
+    return any(job.open and job.engine == engine.id for job in _IN_JOB.get())
 
 
 @contextlib.contextmanager
@@ -308,15 +320,21 @@ class CardRules:
         if engine is None:
             yield
             return
-        need_mb = engine.job_mb.get(kind) if kind is not None else None
-        held = (self._grant(engine, need_mb) if resumed
-                else await self.enter(engine, need_mb=need_mb, wait_s=self._job_wait_s(), cancelled=cancelled, on_wait=on_wait))
-        before = _IN_JOB.get()
-        _IN_JOB.set(before | {engine.id})
+        need_mb = engine.job_mb.get(kind) if isinstance(kind, str) else None
+        around = tuple(job for job in _IN_JOB.get() if job.open)
+        # A job inside another job of the same engine is no request of that job: it states its own amount.
+        _IN_JOB.set(tuple(job for job in around if job.engine != engine.id))
+        try:
+            held = (self._grant(engine, need_mb) if resumed
+                    else await self.enter(engine, need_mb=need_mb, wait_s=self._job_wait_s(), cancelled=cancelled, on_wait=on_wait))
+        finally:
+            _IN_JOB.set(around)
+        job = _Job(engine.id)
+        _IN_JOB.set((*around, job))
         try:
             yield
         finally:
-            _IN_JOB.set(before)  # not a token: a job that is closed late may end in another context
+            job.open = False
             held.leave()
 
     def wait_s(self) -> float:
@@ -338,7 +356,7 @@ class CardRules:
         """True when this work belongs to a holding whose room was checked for at least as much."""
         holding = self._held.get(engine.id)
         return (holding is not None and holding.granted and engine.id not in self._unloading
-                and (engine.id in _IN_JOB.get() or self._within(holding, need_mb)))
+                and (_own_request(engine) or self._within(holding, need_mb)))
 
     @staticmethod
     def _within(holding: _Holding, need_mb: int | None) -> bool:
@@ -349,7 +367,7 @@ class CardRules:
             holding = self._held.get(engine.id)
             if holding is None:
                 holding = self._held[engine.id] = _Holding(need_mb=need_mb)
-            elif engine.id not in _IN_JOB.get():
+            elif not _own_request(engine):
                 holding.need_mb = _larger(holding.need_mb, need_mb)
             holding.granted = True
             holding.count += 1
@@ -661,7 +679,7 @@ class CardRules:
         with self._lock:
             holding = self._held.get(engine.id)
             first = (holding is None or holding.count <= 0
-                     or engine.id not in _IN_JOB.get() and not self._within(holding, need_mb))
+                     or not _own_request(engine) and not self._within(holding, need_mb))
             self._grant(engine, need_mb)
         if first and len(self._shadow) < MAX_SHADOW_TASKS:
             task = asyncio.get_running_loop().create_task(self._would(engine, _NO_WAIT.get(), quiet, need_mb))
