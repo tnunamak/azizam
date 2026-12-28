@@ -10,6 +10,8 @@ services:
         required: false
     environment:
       AZIZAM_LITELLM_COMPOSE_PROFILE: "true"
+      # Inside the container the gateway always listens on 5000. AZIZAM_PORT in .env is the port on this computer only.
+      AZIZAM_PORT: "5000"
       # The loopback-published port reaches the container from this exact host
       # bridge address. This permits setup, not anonymous runtime access.
       AZIZAM_SETUP_ALLOWED_CIDRS: ${AZIZAM_DOCKER_GATEWAY-172.30.251.1}/32
