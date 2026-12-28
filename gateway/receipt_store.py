@@ -1128,9 +1128,9 @@ def recent(
 
 
 PLAN_TOKEN_SPANS = {"day": 86_400, "week": 7 * 86_400}
-_PLAN_TOKEN_FIELDS = ("input_tokens", "cached_input_tokens", "output_tokens")
+_PLAN_TOKEN_FIELDS = ("input_tokens", "output_tokens")
 # Counts the plan reports only on some routes: a total shows one only when a counted attempt reported it.
-_PLAN_TOKEN_REPORTED_FIELDS = ("cache_write_tokens", "reasoning_tokens")
+_PLAN_TOKEN_REPORTED_FIELDS = ("cached_input_tokens", "cache_write_tokens", "reasoning_tokens")
 
 # Each sent attempt names the connection it ran on (gateway.model_routes), so a plan attempt that
 # refused before a paid winner still counts on its plan, and the winner is counted once.

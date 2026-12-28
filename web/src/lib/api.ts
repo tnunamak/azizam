@@ -289,9 +289,9 @@ export interface PlanUsageLimits {
 export interface PlanTokenTotals {
   requests: number;
   input_tokens: number;
-  cached_input_tokens: number;
   output_tokens: number;
-  /** Present only when a counted attempt reported it. */
+  /** The next three are present only when a counted attempt reported them. */
+  cached_input_tokens?: number;
   cache_write_tokens?: number;
   reasoning_tokens?: number;
   /** Requests counted from receipts written before attempts named their connection. */

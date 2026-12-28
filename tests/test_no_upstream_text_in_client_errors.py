@@ -190,6 +190,7 @@ def test_the_production_helpers_that_return_a_response_body_are_known():
 ERROR_TEXT_FIELDS = {"message", "code", "type", "param", "detail", "reason", "msg", "error_description"}
 
 ALLOWED_READS: dict[str, str] = {
+    "gateway/client_errors.py::too_long_response": "matches the words only to decide that a text is too long, as error_fields does for an unknown model; the answer is a fixed sentence and code of ours",
     "gateway/model_fallbacks.py::error_code": "reads the code of an answer this gateway already finished for the caller, to choose whether the next model is asked; only a word of a-z, 0-9 and _ is kept, never a message",
     "gateway/model_fallbacks.py::_stream_failure": "the same for an error event in a stream this gateway already rewrote for the caller",
     "proxy.py::_stt_say_recording_kept": "adds a sentence to the finished answer of a transcription that failed, which _stt_error or client_errors already worded; it reads no engine reply",

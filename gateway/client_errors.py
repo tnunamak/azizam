@@ -113,6 +113,22 @@ _UNKNOWN_MODEL = re.compile(
     re.IGNORECASE,
 )
 
+# An engine may say in words only that a text is too long for the model, and some call that their own failure (500). The
+# words decide only that; the answer is ours. A busy engine or a limit on use over time is no such thing.
+_CONTEXT = r"\bcontext (?:length|window|size)\b"
+_OVER = re.compile(r"\btoo (?:large|long|many)\b|\bexceed(?:s|ed|ing)?\b|\b(?:longer|larger) than\b", re.IGNORECASE)
+_OF_TOKENS = re.compile(r"\btokens?\b|" + _CONTEXT, re.IGNORECASE)
+_TOO_LONG = re.compile(r"\b(?:input|prompt|text) (?:is |was )?too (?:large|long)\b|\bmaximum " + _CONTEXT[2:], re.IGNORECASE)
+_BUSY = re.compile(r"\b(?:rate|quota|queued?|load|overloaded|busy|memory|per (?:second|minute|hour|day))\b", re.IGNORECASE)
+
+
+def _says_too_long(words: str) -> bool:
+    return not _BUSY.search(words) and any(
+        _TOO_LONG.search(part) or (_OVER.search(part) and _OF_TOKENS.search(part)) for part in re.split(r"[.;]\s", words))
+
+
+_TOO_LONG_STATUSES = frozenset({400, 413, 422, 500})
+
 _RETRY_AFTER_NUMBER = re.compile(r"^[0-9]{1,9}(\.[0-9]{1,3})?$")
 _RETRY_AFTER_MAX = 86400
 _MEDIA_TYPE = re.compile(r"[a-z0-9][a-z0-9.+\-]*/[a-z0-9][a-z0-9.+\-]*")
@@ -232,6 +248,27 @@ def error_code(body: bytes | str | None) -> str | None:
         return None
     error = parsed.get("error") if isinstance(parsed, Mapping) else None
     return error_fields(error)["code"]
+
+
+def too_long_response(status: int, body: bytes | str | None) -> Response | None:
+    """The refusal of a text that is longer than the model takes, when an engine's error says that in words only.
+
+    It is the caller's to change, so it is a 400 with the code apps know, whatever status the engine used. ``None`` for any
+    other error, and for one that names a code of ours already."""
+    if status not in _TOO_LONG_STATUSES:
+        return None
+    try:
+        parsed = json.loads(body) if body else None
+    except (ValueError, TypeError, UnicodeDecodeError):
+        return None
+    error = parsed.get("error") if isinstance(parsed, Mapping) else None
+    words = error.get("message") if isinstance(error, Mapping) else error
+    if not isinstance(words, str) or not _says_too_long(words):
+        return None
+    if isinstance(error, Mapping) and error_fields(error)["code"] is not None:
+        return None
+    code = "context_length_exceeded"
+    return _response(400, {"message": CODE_REASONS[code], "type": "invalid_request_error", "param": None, "code": code}, None, None)
 
 
 def _response(status: int, error: dict[str, Any], request_id: str | None, headers: Mapping[str, str] | None) -> Response:

@@ -418,7 +418,8 @@ def test_totals_equal_the_attempt_sums_and_count_the_winner_once(tmp_path):
         _routed(conn, "r3", NOW - 180, [{"route_id": "plan/a", "outcome": "skipped"}, PAID], usage=PAID["usage"])
     first = receipt_store.plan_token_totals("chatgpt-owner", now=NOW, path=path)["day"]
     second = receipt_store.plan_token_totals("second-owner", now=NOW, path=path)["day"]
-    assert first == {"requests": 1, "input_tokens": 9, "cached_input_tokens": 0, "output_tokens": 0,
+    # Nothing said how much came from the cache, so no count is stated: 0 would read as a fact.
+    assert first == {"requests": 1, "input_tokens": 9, "output_tokens": 0,
                      "legacy_requests": 0, "incomplete_attempts": 0, "covered_since": NOW - 180}
     assert second == {"requests": 2, "input_tokens": 100, "cached_input_tokens": 40, "output_tokens": 14,
                       "cache_write_tokens": 10, "reasoning_tokens": 6,
@@ -603,7 +604,7 @@ def test_since_this_sign_in_counts_only_attempts_of_the_current_generation(tmp_p
                 connection_id="chatgpt-owner", usage={"input_tokens": 7, "output_tokens": 7})
         _receipt(conn, "legacy", NOW - 100, "chatgpt-owner", {"input_tokens": 9, "output_tokens": 9})
     totals = receipt_store.plan_token_totals("chatgpt-owner", now=NOW, path=path, generation=3, signed_in_at=signed_in)
-    expected = {"requests": 1, "input_tokens": 5, "cached_input_tokens": 0, "output_tokens": 1,
+    expected = {"requests": 1, "input_tokens": 5, "output_tokens": 1,
                 "incomplete_attempts": 0, "unattributed_requests": 2, "covered_since": signed_in}
     assert totals["sign_in"] == {"generation": 3, "since": signed_in, "day": expected, "week": expected}
     assert totals["day"]["requests"] == 5 and totals["day"]["input_tokens"] == 221

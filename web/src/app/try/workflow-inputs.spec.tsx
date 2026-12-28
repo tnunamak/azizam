@@ -255,6 +255,12 @@ describe("guided extensions JSON validation", () => {
     expect(() => parseWorkflowInputs(JSON.stringify({ extensions: "{" }))).toThrow(
       "extensions must be valid JSON before using guided controls.",
     );
+    expect(() => parseWorkflowInputs('{"count": 1 "seed": 2}')).toThrow(
+      "This is not valid JSON. Check for a missing comma or quote.",
+    );
+    expect(() => parseWorkflowInputs("[]")).toThrow(
+      "Workflow inputs must be a JSON object.",
+    );
     const value = { extensions: '{"metadata":true}' };
     expect(parseWorkflowInputs(JSON.stringify(value))).toEqual(value);
   });

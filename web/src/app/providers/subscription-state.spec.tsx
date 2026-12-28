@@ -286,7 +286,7 @@ it("names the full window rather than the other usage window", () => {
 
 it("counts the current sign-in alone, and says in words what the numbers leave out", () => {
   const read_at = sec(0);
-  const none = { requests: 0, input_tokens: 0, cached_input_tokens: 0, output_tokens: 0 };
+  const none = { requests: 0, input_tokens: 0, output_tokens: 0 };
   const day = { requests: 1, input_tokens: 1200, cached_input_tokens: 800, output_tokens: 300 };
   const week = { requests: 12, input_tokens: 45000, cached_input_tokens: 0, output_tokens: 2000, reasoning_tokens: 50 };
   const sub = { ...chatgpt, status: "connected", token_totals: { read_at, day: none, week: none,
@@ -300,6 +300,9 @@ it("counts the current sign-in alone, and says in words what the numbers leave o
   ] });
   const idle = { ...sub, token_totals: { read_at, day: none, week } };
   expect(planCounts(idle, NOW)?.rows.at(-1)).toEqual({ label: "of these, reasoning", day: "0", week: "50", part: true });
+  const unsaid = { requests: 1, input_tokens: 1200, output_tokens: 300 };
+  const silent = { ...sub, token_totals: { read_at, day: unsaid, week: unsaid } };
+  expect(planCounts(silent, NOW)?.rows.map((row) => row.label)).toEqual(["Requests", "Tokens sent", "Tokens received"]);
   const recent = { ...sub, token_totals: { ...sub.token_totals, sign_in: { generation: 2, since: read_at - 86_400, day,
     week: { ...week, incomplete_attempts: 1, unattributed_requests: 3 } } } };
   expect(planCounts(recent, NOW)?.notes).toEqual([

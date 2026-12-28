@@ -22,6 +22,7 @@ import math
 import secrets
 import sqlite3
 import time
+import traceback
 from collections.abc import Callable, Mapping, Sequence
 import dataclasses
 from dataclasses import dataclass, field
@@ -1050,7 +1051,7 @@ class WorkflowRunCore:
     async def _run(self, job_id: str, *, checks: bool) -> None:
         port = self._port
         job = media_jobs.get(job_id, audience="internal", path=self._path)
-        if job is None:
+        if job is None or media_jobs.is_terminal(str(job["status"])):
             return
         if job["status"] == media_jobs.STATUS_QUEUED:
             try:
@@ -1122,11 +1123,18 @@ class WorkflowRunCore:
                         str((job.get("metadata") or {}).get("failure_text") or "adapter"), category, _client_message(exc),
                         _code_of(exc), _upstream_status(exc))
                     retryable, healthy = bool(getattr(exc, "retryable", False)), None
-                    if (verdict := engine_unavailable.classify(exc)) is not None:      # no engine answered: say so, and when one last did
+                    verdict = engine_unavailable.classify(exc)
+                    if verdict is not None:      # no engine answered: say so, and when one last did
                         category, code, retryable = engine_unavailable.CATEGORY, engine_unavailable.CODE, verdict.retryable   # the client text stays
                         healthy = port.engine_last_healthy_at(job) if hasattr(port, "engine_last_healthy_at") else None
-                    self._fail(job_id, code, category, text, retryable=retryable,
-                               upstream_status=_upstream_status(exc), last_healthy_at=healthy)
+                    settled = self._fail(job_id, code, category, text, retryable=retryable,
+                                         upstream_status=_upstream_status(exc), last_healthy_at=healthy)
+                    if settled and category == "internal" and verdict is None:
+                        # A fault in our own code: the log is the only place its cause can be found. The record
+                        # holds the job id and the traceback's frames, never the text of the error (it can hold
+                        # what the job was asked to make), for this error or one it was raised from.
+                        trace = _error_trace(exc)
+                        log.error("job %s failed on an error in our own code:\n%s", job_id, trace)
                     return
                 caller, payload, problem = await self._before_retry(job_id, exc, attempt, delay, policy)
                 if problem is not None and problem[0] == CANCELED_BEFORE_SEND:
@@ -1280,12 +1288,14 @@ class WorkflowRunCore:
         return None
 
     def _fail(self, job_id: str, code: str, category: str, message: str, *, retryable: bool = False,
-              upstream_status: int | None = None, last_healthy_at: int | None = None) -> None:
+              upstream_status: int | None = None, last_healthy_at: int | None = None) -> bool:
+        """Settle the job as failed; True when this call settled it, False when it had already ended."""
         category = category if category in media_jobs.ERROR_CATEGORIES else "internal"
         message = log_scrub.scrub(message, limit=2000)      # one door for every stored failure text
         last_status = upstream_status if upstream_status is not None else 504 if category == "timeout" else None
         facts = {**({"last_http_status": last_status} if last_status is not None else {}),
                  **({media_jobs.LAST_HEALTHY_KEY: int(last_healthy_at)} if last_healthy_at is not None else {})}
+        settled = True
         try:
             media_jobs.update_status(
                 job_id, media_jobs.STATUS_FAILED, error=message, path=self._path,
@@ -1293,6 +1303,7 @@ class WorkflowRunCore:
                 error_info={"error_code": code, "error_category": category, "retryable": retryable,
                             "upstream_http_status": upstream_status})
         except ValueError:
+            settled = False
             log.info("job %s was already settled when it failed with %s", job_id, code)
         else:
             with contextlib.suppress(Exception):
@@ -1300,6 +1311,7 @@ class WorkflowRunCore:
                                                            "http_status": upstream_status or 0}, path=self._path)
         self._port.drop_payload(job_id)
         self._spool.delete(job_id)
+        return settled
 
     def _settle(self, job_id: str) -> None:
         """After ``run_adapter`` returns: a job still unfinished means the adapter ended without a bundle."""
@@ -1391,6 +1403,21 @@ def _type_fits(media_type: str, accepted: tuple[str, ...]) -> bool:
 def _ref_dict(ref: MediaRef) -> dict[str, Any]:
     return {"digest": ref.digest, "media_type": ref.media_type, "size": ref.size, "filename": ref.filename,
             "wire_media_type": ref.wire_media_type, "asset_id": ref.asset_id, "spool_key": ref.spool_key}
+
+
+def _error_trace(exc: BaseException) -> str:
+    """An error for the log: its class and the frames it passed through, and the same for each error it was raised
+    from or during. Never the text of any of them: that text can hold what a job was asked to make."""
+    lines: list[str] = []
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        lines.append(log_scrub.describe_error(current))
+        lines.extend(f"  {frame.filename}:{frame.lineno} in {frame.name}"
+                     for frame in traceback.extract_tb(current.__traceback__))
+        current = current.__cause__ or (None if current.__suppress_context__ else current.__context__)
+    return "\n".join(lines)
 
 
 def _client_message(exc: BaseException) -> str:

@@ -38667,6 +38667,8 @@ async def _forward_internal_litellm_local_upstream(
             )
             return Response(status_code=499)
         await close_llm_response(client, resp)
+        # Embeddings: the input is the whole request, so words about too many tokens can only mean the input.
+        too_long = client_errors.too_long_response(resp.status_code, content) if endpoint == "/embeddings" else None
         if engine_tap is not None and 200 <= resp.status_code < 300:
             try:
                 receipt_telemetry.report_engine_usage(internal_request_id, receipt_telemetry.usage_from_payload(json.loads(content).get("usage")))
@@ -38676,9 +38678,11 @@ async def _forward_internal_litellm_local_upstream(
             request_path=hop_path,
             parent_request_id=internal_request_id,
             body=body,
-            status_code=resp.status_code,
+            status_code=too_long.status_code if too_long is not None else resp.status_code,
             terminal_reason="completed" if 200 <= resp.status_code < 400 else "failed",
         )
+        if too_long is not None:
+            return too_long
         return Response(
             content=content,
             status_code=resp.status_code,

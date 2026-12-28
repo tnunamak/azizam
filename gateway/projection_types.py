@@ -94,7 +94,8 @@ MODEL_ROW = Obj("ModelRow", {"execution_only": BOOL,
     "url": URL, "url" + record_carriers.SECRETS_SUFFIX: URL_ENTRIES}, extras=JSON)
 
 # The record's operational blocks. Each names the fields production code reads; anything else is hidden.
-RESOURCES = Obj("Resources", {**{key: ANY_SCALAR for key in ("gpu_required", "vram_gb_estimate", "duration_class", "max_parallel")}, "gpu": JSON},
+RESOURCES = Obj("Resources", {**{key: ANY_SCALAR for key in ("gpu_required", "vram_gb_estimate", "duration_class", "max_parallel")}, "gpu": JSON,
+                              "job_vram_gb": JSON},
                 extras=HIDDEN)
 _RESIDENCY_OP = Obj("ResidencyOperation", {"op": SHORT, "args": HIDDEN, "verify": SHORT}, extras=HIDDEN)
 RESIDENCY = Obj("Residency", {
