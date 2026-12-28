@@ -57,7 +57,7 @@ def requested_length(contract: Mapping[str, Any], inputs: Mapping[str, Any],
             return None
         return _seconds(inputs.get(name, spec.get("default")))
 
-    moving = contract.get("video")
+    moving = contract.get(contract.get("capability"))      # the section with the length and the frame grid, if it has one
     if not moving:
         return declared("duration") or declared("seconds")
     if not moving.get("length"):
