@@ -79,11 +79,11 @@ def test_a_bad_list_cannot_be_saved(levels):
         service_registry._validate_model_policy_graphs(record_with(levels))
 
 
-@pytest.mark.parametrize("old", ["reasoning-effort", "reasoning-effort-final-chat"])
 @pytest.mark.parametrize("place", ["model", "service", "overlay"])
-def test_levels_and_an_adjustment_that_removes_the_level_cannot_be_saved_together(old, place):
-    with pytest.raises(ValueError, match=f'{old}.*"phase": "final"'):
-        service_registry._validate_model_policy_graphs(record_with(FOUR, **{place: [old]}))
+def test_levels_and_an_adjustment_that_removes_the_level_cannot_be_saved_together(place):
+    with pytest.raises(ValueError, match="'reasoning-effort'.*reasoning-effort-final-chat"):
+        service_registry._validate_model_policy_graphs(record_with(FOUR, **{place: ["reasoning-effort"]}))
+    service_registry._validate_model_policy_graphs(record_with(FOUR, **{place: ["reasoning-effort-final-chat"]}))
 
 
 def test_a_name_cannot_bring_its_own_levels():
@@ -132,7 +132,7 @@ def test_the_engine_page_saves_shows_and_removes_the_levels():
     assert save({"reasoning_efforts": []}) is None
     for bad, transforms, words in ((["none"], [], "besides Off"), (["banana"], [], "thinking levels"),
                                    (False, [], "thinking levels"), ("", [], "thinking levels"), ({}, [], "thinking levels"),
-                                   (FOUR, ["reasoning-effort-final-chat"], "reasoning-effort-final-chat")):
+                                   (FOUR, ["reasoning-effort"], "reasoning-effort-final-chat")):
         with pytest.raises(engine_check.DraftError, match=words):
             save({"reasoning_efforts": bad}, transforms)
     view = engine_admin.engine_view(load_engine_catalog(), {

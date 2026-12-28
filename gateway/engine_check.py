@@ -43,6 +43,7 @@ from gateway import transforms
 from gateway.capability_ids import offered_model_kinds
 from gateway.engine_definitions import LIST_SHAPES, UPLOAD_SAMPLES, EngineCatalog, real_test_id
 from gateway.engine_readiness import safe_probe_path
+from gateway.reasoning_efforts import reported_levels
 from gateway import engine_egress
 
 DEFAULT_CAP_BYTES = 64 * 1024
@@ -1412,6 +1413,7 @@ async def _run_check(
     listed: dict[str, tuple[str, str]] = {}  # capability -> (document, path)
     documented: dict[str, list[str]] = {}  # capability -> model ids from a capability document
     name_candidates: list[str] = []
+    levels: list[str] = []  # the thinking levels the server reports for the model it serves
     for row, answer in zip(rows, meta_answers):
         body = answer.json if answer.transport == "ok" and answer.status == 200 else None
         if body is None:
@@ -1430,6 +1432,8 @@ async def _run_check(
                     cap_id = row["values"].get(value.lower())
                     if cap_id:
                         documented.setdefault(cap_id, []).append(model_id)
+        if row["kind"] == "reasoning_levels":
+            levels = reported_levels(_at(body, row["levels_at"]), row.get("always") or ())
         name_from = row.get("name_from")
         if name_from:
             candidate = _at(body, name_from["json"])
@@ -1551,6 +1555,8 @@ async def _run_check(
     result["capabilities"] = sorted(caps.values(), key=lambda row: order.get(row["level"], 5))
     for model in models:
         model.pop("capabilities", None)
+    if levels and len(models) == 1:  # with several models the server does not say whose levels these are
+        models[0]["reasoning_efforts"] = levels
     result["models"] = models
     # A server whose own list for this work came back empty still answered as this kind of server.
     recognised = bool(models) or bool(listed_none) or any(row["level"] in ("likely", "possible") for row in caps.values())

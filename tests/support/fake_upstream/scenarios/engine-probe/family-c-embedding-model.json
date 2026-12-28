@@ -102,6 +102,24 @@
       "required": false
     },
     {
+      "id": "server-properties",
+      "match": {
+        "method": "GET",
+        "path": "/props"
+      },
+      "response": {
+        "status": 404,
+        "json": {
+          "error": {
+            "message": "unknown endpoint: /props",
+            "type": "not_found"
+          }
+        }
+      },
+      "repeat": true,
+      "required": false
+    },
+    {
       "id": "chat",
       "match": {
         "method": "POST",

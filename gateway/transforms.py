@@ -925,7 +925,10 @@ _REASONING_DEFAULT_BUDGETS = _load_reasoning_default_budgets()
 
 
 class FinalChatReasoningEffortTransform(ReasoningEffortTransform):
-    """Opt-in replacement for the former automatic final chat translation.
+    """The starting adjustment of a new chat engine: a level becomes a limit on thinking tokens.
+
+    An engine may refuse a level its model does not take, so the level itself is sent only to a model that lists its
+    levels. It is settled by then, and goes out together with its limit. For any other model the level is left out.
 
     Registered separately so existing explicit reasoning-effort attachments
     retain their ordering, path coverage, and instance policy. Runtime context
@@ -939,9 +942,20 @@ class FinalChatReasoningEffortTransform(ReasoningEffortTransform):
             return body
         policy = ctx.get("reasoning")
         transform = ReasoningEffortTransform(policy) if policy is not None else self
+        levels = ctx.get("reasoning_efforts")
+        level = None
+        if levels:
+            level = body.get("reasoning_effort")
+            if level is None and "thinking_budget_tokens" not in body and transform._default_effort is not None:
+                level = settled_effort(transform._default_effort, levels)
+            if level is not None:
+                # The limits end at the policy's strongest word, and "max" is above it.
+                body["reasoning_effort"] = level if level in self._VALID else EFFORTS[-1]
         error = transform.apply(body)
         if error:
             raise TransformRequestError(error, param="reasoning_effort")
+        if level is not None:
+            body["reasoning_effort"] = level
         return body
 
 

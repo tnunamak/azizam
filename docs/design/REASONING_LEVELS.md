@@ -28,9 +28,10 @@ changed or dropped without a word, and it once worked under one name of a model 
    sees what the name asked for, and everything that uses the level comes after it. One function builds the list of
    adjustments for a target; `_prepare_resolved_openai_request` and the background-removal helper both call it. The
    pipeline itself does not change.
-   The two older translations, `reasoning-effort` and `reasoning-effort-final-chat`, turn a level into a token limit by
-   their own table. The first runs too early and removes the level, and neither knows `max`. Saving a model that has the
-   field together with either of them is refused, with the adjustment to use instead.
+   Two older translations turn a level into a token limit by the `reasoning` settings. `reasoning-effort` runs too early
+   and removes the level, so saving a model that has the field together with it is refused, with the adjustment to use
+   instead. `reasoning-effort-final-chat` runs in the final phase; for a model with the field it keeps the settled level
+   and adds the limit (`max` gets the limit of `xhigh`).
 3. **The rule** (`settled_effort` in `gateway/reasoning_efforts.py`), only for a model with the field:
    - No level asked: nothing is added; the model's own default counts.
    - A level the model has: it stays.
@@ -49,9 +50,13 @@ changed or dropped without a word, and it once worked under one name of a model 
 5. **What a level sends** stays adjustments, as data. An adjustment may say `"phase": "final"`, which built-in ones
    already can: it runs after the level is settled. The thinking limits per level and the engine's off switch go there.
    They run after settling because they stand behind it in the list.
-   New chat engines still start with `reasoning-effort-final-chat` and no list. Giving them a list and final adjustments
-   instead (`registry/engine_definitions.json`) needs the levels of each kind of engine measured first, so it is a
-   change of its own.
+   New chat engines start with `reasoning-effort-final-chat`. Without a list the engine gets the limit and never the
+   level, because some engines answer a level their model does not take with an error. The list comes from the server
+   where it reports one: a `reasoning_levels` row in `registry/engine_definitions.json` says which answer to read and
+   where the levels stand in it, and the check fills them in for a server with one model. Everywhere else the owner
+   ticks them. Engines added earlier are not changed.
+   Open: a server that reports levels per model, and only to a POST with the model's name, is not read. The check sends
+   nothing but GETs and empty POSTs.
 6. **What people see.** The model list shows the levels. The receipt has the level asked and the level used, and so do
    two response headers, when they differ, at every API. In a model's own list of routes, only the route that answers
    says it: when the last one fails too, neither names a level. The Models page offers exactly these levels for a backup step.
