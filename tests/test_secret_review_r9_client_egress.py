@@ -393,6 +393,17 @@ def test_a_text_that_is_too_long_for_the_engine_is_named_as_that(engine, name, s
     assert words not in response.text and "litellm" not in response.text
 
 
+@pytest.mark.parametrize("words", [
+    "'max_tokens' or 'max_completion_tokens' is too large: 9000. This model's maximum context length is 4096 tokens and your request has 20 input tokens",
+    "Image input is too large: 20 MB",
+])
+def test_a_long_answer_or_a_large_picture_is_not_called_a_long_chat(engine, words):
+    path, body, engine_path = ENDPOINTS["chat"]
+    engine(engine_path, {"status": 400, "json": {"error": {"message": words, "type": None, "param": None, "code": "400"}}})
+    response = _post(path, body(False))
+    assert response.status_code == 400 and "context_length_exceeded" not in response.text, response.text
+
+
 @pytest.mark.parametrize("words", ["max_tokens is too large: 9000. This model supports at most 4096 completion tokens", "too many tools"])
 def test_a_chat_refused_for_another_reason_is_not_called_too_long(engine, words):
     path, body, engine_path = ENDPOINTS["chat"]

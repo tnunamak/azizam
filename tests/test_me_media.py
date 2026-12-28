@@ -1125,6 +1125,29 @@ class MeMediaRouterTests(unittest.TestCase):
         self.assertEqual(usage.json()["requests"], 0)
         self.assertEqual(usage.json()["media_count"], 0)
 
+    def test_usage_reads_neither_receipts_nor_files_of_jobs_that_ended_before_this_month(self) -> None:
+        start = int(datetime.now(timezone.utc).replace(day=1, hour=0, minute=0, second=0, microsecond=0).timestamp())
+        old_asset, foreign_asset, unowned_asset = ("img_" + digit * 64 for digit in "679")
+        for request_id, asset, app in (("req_old", old_asset, self.app_a["id"]), ("req_foreign", foreign_asset, self.app_b["id"]),
+                                       ("req_unowned", unowned_asset, None)):
+            # Each file is Alice's and has no time of its own, so only its job says that it is old.
+            self._write_asset(asset, ["sha256:alice"])
+            media_jobs.create(media_jobs.MediaJob(
+                request_id=request_id, app_id=app, intent="image.generate", workflow="wf.image",
+                status=media_jobs.STATUS_SUCCEEDED, progress=100, created_at=start - 60, updated_at=start - 60,
+                assets=[{"asset_id": asset, "media_type": "image/png"}, "not an asset"],
+            ), path=self.jobs_db)
+        with sqlite3.connect(self.jobs_db) as conn:
+            conn.execute("UPDATE media_jobs SET updated_at = ?", (start - 60,))
+        self.assertEqual(sorted((job["app_id"], job["asset_ids"]) for job in media_jobs.files_made_before(start, path=self.jobs_db) if job["app_id"]),
+                         sorted([(self.app_a["id"], [old_asset]), (self.app_b["id"], [foreign_asset])]))
+        self.assertEqual(media_jobs.files_made_before(start - 60, path=self.jobs_db), [])
+
+        with patch.object(receipt_store, "get_many", wraps=receipt_store.get_many) as read:
+            usage = self.client.get(f"/me/api/usage/summary?source=app:{self.app_a['id']}").json()
+        self.assertEqual(usage["media_count"], 0)
+        self.assertNotIn("req_old", [request_id for call in read.call_args_list for request_id in call.args[0]])
+
     def test_local_network_source_label_preserves_no_key_with_client_hint(self) -> None:
         source = me_media._source_projection(
             {

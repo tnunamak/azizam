@@ -860,7 +860,7 @@ def create_asset_catalog_provider(cache_dir: Path) -> AssetCatalogProvider:
         if listed is None:
             return scan()
         hit = memo.get("ids")
-        if hit is not None and hit[0] is listed:  # the same listing object: nothing changed
+        if hit is not None and hit[0] == listed:
             return list(hit[1])
         ids = scan()
         memo["ids"] = (listed, ids)
@@ -1315,6 +1315,7 @@ def _scoped_jobs(
     return [(job, _receipt_of(job, receipts)) for job in jobs]
 
 
+@directory_index.held()
 def _media_entries(
     *,
     request: Request,
@@ -2329,6 +2330,7 @@ def _job_request(
     return request
 
 
+@directory_index.held()
 def _usage_summary(
     request: Request, *, actor: _Actor, admin_db_path: Path,
     media_jobs_path: Path, receipts_path: Path,
@@ -2356,10 +2358,12 @@ def _usage_summary(
         app_ids=app_ids, user_ids=scoped_users,
         owner_keys=frozenset(owner_keys) if owner_keys is not None else None,
     )
-    # The job list does not depend on the receipts, so read it while they load.
+    # The job list does not depend on the receipts, so read it while they load. Years of jobs ended before this period.
+    # They made nothing in it, so only their owner and their files are read.
     succeeded_jobs = request_connections.submit(
-        lambda: media_jobs.recent(limit=media_jobs.count(path=media_jobs_path), audience="internal",
-                                  status=media_jobs.STATUS_SUCCEEDED, path=media_jobs_path))
+        lambda: (media_jobs.recent(limit=media_jobs.count(path=media_jobs_path), audience="internal",
+                                   status=media_jobs.STATUS_SUCCEEDED, updated_since=start, path=media_jobs_path),
+                 media_jobs.files_made_before(start, path=media_jobs_path)))
     # Every retained request of the period counts, not only the newest. A month holds many requests and few kinds of
     # them, so each kind is judged once.
     rows = receipt_store.usage_facts(start, app_ids=app_ids, owner_key_hashes=owner_keys, path=receipts_path)
@@ -2478,7 +2482,8 @@ def _usage_summary(
     receipts_by_id = {receipt["request_id"]: receipt for receipt in job_receipts}
     # A job record that names an App or owner the viewer cannot read is dropped here, before any lookup, so it cannot
     # change their counts. A record that names neither is decided by its receipt, below.
-    jobs = [job for job in succeeded_jobs.result() if _job_in_scope(job, media_scope) or not _has_own_scope(job)]
+    period_made, made_before = succeeded_jobs.result()
+    jobs = [job for job in period_made if _job_in_scope(job, media_scope) or not _has_own_scope(job)]
     # Receipts older than the month (or out of the month's scope) in one read, not one per job.
     older = receipt_store.get_many(
         [request_id for job in jobs for request_id in _job_receipt_ids(job) if request_id not in receipts_by_id],
@@ -2486,6 +2491,9 @@ def _usage_summary(
     # Assets of an in-scope job are decided by the job, as the Library lists them; the file
     # loop below only adds files no job knows, so a job's audio and video are not probed.
     in_jobs: set[str] = set()
+    for job in made_before:
+        if _job_in_scope(job, media_scope):
+            in_jobs.update(job["asset_ids"])
     for job in jobs:
         job_receipt = None
         for request_id in _job_receipt_ids(job):

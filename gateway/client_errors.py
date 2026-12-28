@@ -124,9 +124,19 @@ _BUSY = re.compile(r"\b(?:rate|quota|queued?|load|overloaded|busy|memory|per (?:
                    r"|hourly|daily|weekly|monthly|organi[sz]ation|account|billing|credits?|allowance)\b", re.IGNORECASE)
 
 
-def _says_too_long(words: str, measure: re.Pattern[str]) -> bool:
-    return not _BUSY.search(words) and any(
-        _TOO_LONG.search(part) or (_OVER.search(part) and measure.search(part)) for part in re.split(r"[.;]\s", words))
+# The app's own limit for the answer. An error that names it is about the answer, however short the chat is.
+_ANSWER_LIMIT = re.compile(r"\bmax_(?:completion_|output_|new_)?tokens\b", re.IGNORECASE)
+
+
+def _says_too_long(words: str, *, embeddings: bool) -> bool:
+    if _BUSY.search(words):
+        return False
+    parts = re.split(r"[.;]\s", words)
+    if embeddings:
+        return any(_TOO_LONG.search(part) or (_OVER.search(part) and _OF_TOKENS.search(part)) for part in parts)
+    # A picture can be too large too, so in a chat the words must name tokens or the context.
+    return not _ANSWER_LIMIT.search(words) and any(
+        (_TOO_LONG.search(part) and _OF_TOKENS.search(words)) or (_OVER.search(part) and _OF_CONTEXT.search(part)) for part in parts)
 
 
 _TOO_LONG_STATUSES = frozenset({400, 413, 422})
@@ -268,7 +278,7 @@ def too_long_response(status: int, body: bytes | str | None, *, embeddings: bool
         return None
     error = parsed.get("error") if isinstance(parsed, Mapping) else None
     words = error.get("message") if isinstance(error, Mapping) else error
-    if not isinstance(words, str) or not _says_too_long(words, _OF_TOKENS if embeddings else _OF_CONTEXT):
+    if not isinstance(words, str) or not _says_too_long(words, embeddings=embeddings):
         return None
     if isinstance(error, Mapping) and error_fields(error)["code"] is not None:
         return None
