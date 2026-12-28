@@ -571,6 +571,7 @@ class GatewayRig:
         for job in jobs.get("media_jobs", []):
             metadata = (job.get("job_json") or {}).get("metadata") or {}
             metadata.pop("accepted_workflow_ids", None)
+            metadata.pop("requested_length_seconds", None)      # its own tests: tests/test_job_length_store.py
         self.norm.problems.extend(ad.event_problems(jobs.get("media_job_events", [])))
         return ad.with_job_prefixes({
             "schema": ad.TRACE_SCHEMA,

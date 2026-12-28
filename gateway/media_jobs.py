@@ -1003,10 +1003,11 @@ def create(
     record.owner_scope = stored_owner_key(record.owner_key_hash, app_id=record.app_id) or "unscoped"
     # Never accept a caller-supplied digest as proof that the input matches.
     record.input_hash = _input_hash(record, input_data)
-    # A derived estimate input, not a new submission fact: do not change legacy replay digests.
+    # For the usual time only, so whole seconds: the row does not repeat what the person typed. After the digest, because
+    # it is no new submission fact.
     length = job_times._seconds(requested_length_seconds)
     if length is not None:
-        record.metadata[job_times.REQUESTED_LENGTH_KEY] = length
+        record.metadata[job_times.REQUESTED_LENGTH_KEY] = max(1, round(length))
     # The maker is the person and credential of the authenticated request, never a field of the submission.
     if maker_from_request:
         record.maker_person_id, record.maker_credential_id, record.maker_connection_id = (

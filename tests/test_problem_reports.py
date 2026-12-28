@@ -14,10 +14,10 @@ from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 
-from gateway import admin_store, log_scrub, mcp_server, problem_reports, secret_store
+from gateway import admin_store, log_scrub, mcp_server, problem_reports, retention, secret_store
 from gateway.admin_api import AdminAuthError, AdminContext
 from gateway.mcp_server import McpDeps
-from gateway.problem_reports import CLOSED_KEPT_S, Caller, ProblemReportError, ProblemReports
+from gateway.problem_reports import Caller, ProblemReportError, ProblemReports
 from tests.test_mcp_server import ALIASES, CATALOG, H, Core
 
 WEBHOOK = {"id": "ops", "type": "webhook", "url": "https://hooks.example.com/t/secret-topic", "format": "json",
@@ -244,7 +244,7 @@ def test_a_closed_report_ends_after_a_while_but_an_open_one_and_a_workaround_sta
     svc.update(resolved, status="resolved")
     svc.update(ignored, status="ignored")
     svc.update(helpful, status="resolved", workaround="Ask for less.")
-    clock["now"] += CLOSED_KEPT_S
+    clock["now"] += retention.closed_problem_report_seconds()
     report("on the last day")
     assert svc.get(resolved) and svc.get(ignored)
     clock["now"] += 1

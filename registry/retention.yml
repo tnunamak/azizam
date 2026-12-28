@@ -21,6 +21,9 @@ retention_choices:
 # Evidence is local data. Reading the ledger never fetches a source URL.
 stale_after_days: 180
 
+# How long a resolved or ignored problem report stays after it was last seen: one of the choices above.
+closed_problem_reports: 3_months
+
 # Copies outside the gateway's own request-history writer. These are shown even
 # when that writer is off. The operator must check the effective deployment.
 system_facts:
