@@ -147,3 +147,27 @@ def test_a_marker_word_that_is_no_capability_is_not_refused() -> None:
     assert capabilities_without_inner_endpoint(["openai", "chat", "completions"]) == []
     assert capabilities_without_inner_endpoint(["openai", "embeddings"]) == []
     assert capabilities_without_inner_endpoint(["openai", "rerank"]) == ["rerank"]
+
+
+@pytest.mark.parametrize("endpoint,status,error,answer", [
+    # The engine calls a text that is too long its own failure, and only its words say what is wrong.
+    ("/embeddings", 500, {"code": 500, "type": "server_error", "message": "input (9002 tokens) is too large to process. SECRET"}, 400),
+    ("/embeddings", 400, {"code": 400, "message": "This model's maximum context length is 512 tokens. SECRET"}, 400),
+    ("/embeddings", 500, {"code": 500, "message": "out of memory"}, 500),
+    ("/embeddings", 429, {"code": 429, "message": "too many tokens per minute"}, 429),
+    ("/chat/completions", 500, {"code": 500, "message": "too many tokens"}, 500),
+])
+def test_a_text_too_long_for_the_embeddings_engine_is_named_as_that(hop, monkeypatch, endpoint, status, error, answer) -> None:
+    client, _sent = hop
+
+    async def refuse(_request, *, cancellation_token=None):
+        response = _Response({"error": error})
+        response.status_code = status
+        return _Client(), response
+
+    monkeypatch.setattr(proxy, "send_llm_execution_request", refuse)
+    response = client.post(f"/internal/litellm/local/emb/v1{endpoint}", headers=AUTH, json={"model": "openai/m", "input": "long", "messages": []})
+    assert response.status_code == answer
+    named = response.json()["error"]["code"] == "context_length_exceeded"
+    assert named is (endpoint == "/embeddings" and "tokens" in error["message"] and status != 429)
+    assert not (named and "SECRET" in response.text)

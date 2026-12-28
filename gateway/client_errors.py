@@ -113,6 +113,13 @@ _UNKNOWN_MODEL = re.compile(
     re.IGNORECASE,
 )
 
+# An engine may say in words only that a text is too long for the model, and some call that their own failure (500). The
+# words decide only that, and only when they count tokens; the answer is ours.
+_TOO_LONG = re.compile(
+    r"\btoo (?:large|long|many)\b|\bexceed(?:s|ed|ing)?\b|\b(?:longer|larger|greater|more) than\b|\bmaximum context length\b", re.IGNORECASE)
+_TOKENS = re.compile(r"\btokens?\b", re.IGNORECASE)
+_TOO_LONG_STATUSES = frozenset({400, 413, 422, 500})
+
 _RETRY_AFTER_NUMBER = re.compile(r"^[0-9]{1,9}(\.[0-9]{1,3})?$")
 _RETRY_AFTER_MAX = 86400
 _MEDIA_TYPE = re.compile(r"[a-z0-9][a-z0-9.+\-]*/[a-z0-9][a-z0-9.+\-]*")
@@ -232,6 +239,27 @@ def error_code(body: bytes | str | None) -> str | None:
         return None
     error = parsed.get("error") if isinstance(parsed, Mapping) else None
     return error_fields(error)["code"]
+
+
+def too_long_response(status: int, body: bytes | str | None) -> Response | None:
+    """The refusal of a text that is longer than the model takes, when an engine's error says that in words only.
+
+    It is the caller's to change, so it is a 400 with the code apps know, whatever status the engine used. ``None`` for any
+    other error, and for one that names a code of ours already."""
+    if status not in _TOO_LONG_STATUSES:
+        return None
+    try:
+        parsed = json.loads(body) if body else None
+    except (ValueError, TypeError, UnicodeDecodeError):
+        return None
+    error = parsed.get("error") if isinstance(parsed, Mapping) else None
+    words = error.get("message") if isinstance(error, Mapping) else error
+    if not isinstance(words, str) or not (_TOKENS.search(words) and _TOO_LONG.search(words)):
+        return None
+    if isinstance(error, Mapping) and error_fields(error)["code"] is not None:
+        return None
+    code = "context_length_exceeded"
+    return _response(400, {"message": CODE_REASONS[code], "type": "invalid_request_error", "param": None, "code": code}, None, None)
 
 
 def _response(status: int, error: dict[str, Any], request_id: str | None, headers: Mapping[str, str] | None) -> Response:
