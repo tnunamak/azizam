@@ -54,10 +54,19 @@ def _view(answer):
     return None if answer is None else (answer.type, answer.input_modalities, answer.output_modalities)
 
 
-@pytest.mark.parametrize("intent, type_, inputs, outputs", EXACT + tuple((family + ".unfamiliar", *row) for family, *row in FAMILIES) + OTHER)
-def test_from_capability_matches_literal_baseline(intent, type_, inputs, outputs):
-    expected = None if type_ is None else (type_, inputs, outputs)
-    assert _view(mm.from_capability(intent)) == expected
+def test_from_capability_matches_literal_baseline():
+    rows = EXACT + tuple((family + ".unfamiliar", *row) for family, *row in FAMILIES) + OTHER
+    failures = []
+    for intent, type_, inputs, outputs in rows:
+        expected = None if type_ is None else (type_, inputs, outputs)
+        try:
+            actual = _view(mm.from_capability(intent))
+        except Exception as exc:
+            failures.append(f"{intent!r}: raised {type(exc).__name__}: {exc}")
+            continue
+        if actual != expected:
+            failures.append(f"{intent!r}: expected {expected!r}, got {actual!r}")
+    assert not failures, "\n".join(failures)
 
 
 def test_declared_modalities_still_refine_defaults_without_changing_type():
