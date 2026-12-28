@@ -1615,12 +1615,13 @@ def _graph_timeout(record: Mapping[str, Any], family: str | None = None) -> int:
 
 
 def _graph_services_of(backends: Mapping[str, Any]) -> dict[str, GraphService]:
-    """The service each graph family selects in *backends*, family by family. A family no record declares is the empty
+    """The service each graph family selects in *backends*, family by family, never a hosted provider. A family no record declares is the empty
     service: no id, no address, off. A selected record that is disabled or names no address stays the selection."""
     views: dict[str, GraphService] = {}
     for capability in _GRAPH_FAMILIES:
         speakers = {service_id: record for service_id, record in backends.items()
-                    if isinstance(record, Mapping) and reviewed_adapters.speaks_serving_adapter(record, capability)}
+                    if isinstance(record, Mapping) and not service_registry.is_remote_provider_config(record)
+                    and reviewed_adapters.speaks_serving_adapter(record, capability)}
         service_id, record = _selected_service(speakers, capability) or ("", {})
         host = service_registry.engine_base_address(record)
         views[capability] = GraphService(
@@ -18140,8 +18141,19 @@ async def _dispatch_decision(auth: AuthContext, profile: Any, body: Mapping[str,
     steps = DECISION_RUNTIME.steps(body.get("model"))
     if not steps:
         return await _ask_decision_model(auth, profile, body, request_id)
-    return await ask_in_order(steps, body, lambda step_body, backup: _ask_decision_model(
-        auth, profile, step_body, request_id, paid_fallback=backup))
+    ledger = ADMIN_DB_PATH.parent / "provider_spend.db"
+    try:
+        result = await ask_in_order(steps, body, lambda step_body, backup: _ask_decision_model(
+            auth, profile, step_body, request_id, paid_fallback=backup))
+    except decisions_api.DecisionsError as error:
+        error.charge = await asyncio.to_thread(decision_provider_execution.earlier_charge, request_id, ledger)
+        if error.charge:
+            error.headers["x-azizam-cost-usd"] = error.charge["cost_usd"] or "unknown"
+        raise
+    if not result.fallback_reasons:
+        return result
+    # A model that was asked first may be a paid one whose bill is open or settled: the answer says what it all cost.
+    return await asyncio.to_thread(decision_provider_execution.with_earlier_charge, result, request_id, ledger)
 
 
 async def _ask_decision_model(auth: AuthContext, profile: Any, body: Mapping[str, Any], request_id: str, *,
@@ -18231,6 +18243,8 @@ def _record_decision_receipt(auth: AuthContext, result: decisions_api.DecisionRe
         api_key_name=identity.name if identity else None,
     )
     receipt.begin(now_ms=int(time.time() * 1000 - result.latency_ms))
+    if result.backend and result.status_code < 400:  # it answered, so the request reached it
+        receipt.mark_phase("started_at_ms", now_ms=receipt.accepted_at_ms)
     receipt.finish("disconnected" if result.status_code == 499 else "succeeded" if result.status_code < 400 else "failed",
                    latency_ms=result.latency_ms)
     receipt.fallback_reasons = list(result.fallback_reasons)
@@ -18252,7 +18266,7 @@ def _record_decision_receipt(auth: AuthContext, result: decisions_api.DecisionRe
             receipt,
             providers.Cost(
                 Decimal(str(result.cost_usd)) if result.cost_usd is not None else None,
-                result.cost_source or "unknown", result.backend or "typesafe",
+                result.cost_source or "unknown", result.charged_by or result.backend or "typesafe",
             ),
             usage_for_receipt,
         )
@@ -29977,6 +29991,8 @@ def _workflow_engine(binding_key: str | None, service_id: str | None = None, fam
                 continue
             if not isinstance(record, Mapping) or _backend_address(record) is None:
                 continue
+            if service_registry.is_remote_provider_config(record):  # a hosted provider never runs a workflow
+                continue
             connection = record.get("connection")
             named = next((str(source["protocol"]).strip() for source in (connection if isinstance(connection, Mapping) else {}, record)
                           if isinstance(source.get("protocol"), str) and source["protocol"].strip()), None)
@@ -38272,7 +38288,7 @@ async def _handle_openai_litellm_request(request: Request, request_path: str) ->
         return parse_error
 
     if request_path == "/v1/embeddings":
-        input_error = embedding_input_error(parsed_body, path=request.scope["path"])
+        input_error = embedding_input_error(parsed_body, path=request.scope["path"], translated=is_trusted_loopback)
         if input_error is not None:
             return openai_error_response(input_error, status_code=400, param="input")
 

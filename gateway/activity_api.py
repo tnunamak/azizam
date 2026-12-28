@@ -49,12 +49,13 @@ def create_activity_router(
         sources = _sources(apps)
         clauses = ["1 = 1"]
         params: list = []
+        people_clauses: list[tuple[str, list]] = [("1 = 1", [])]
         if person_id is not None:
+            # The person who asked, as each row names them: the maker the receipt holds, else the app's owner.
             owned = [id for id, app in apps.items() if app.get("owner_user_id") == person_id]
-            if not owned:
-                return {"records": [], "next_cursor": None, "people": people, "sources": sources}
-            clauses.append(f"app_id IN ({','.join('?' for _ in owned)})")
-            params.extend(owned)
+            # Two questions, because each has its own index.
+            people_clauses = [(f"{receipt_store.MAKER} = ?", [person_id]),
+                              (f"{receipt_store.MAKER} IS NULL AND app_id IN ({','.join('?' for _ in owned)})", owned)]
         if source not in (None, "", "all"):
             if source == "local-network":
                 clauses.append("app_id IS NULL")
@@ -77,9 +78,10 @@ def create_activity_router(
         if not receipts.exists():
             return {"records": [], "next_cursor": None, "people": people, "sources": sources}
         with sqlite_startup.connect_readonly(receipts) as conn:
-            rows = conn.execute(
-                "SELECT request_id, created_at FROM receipts WHERE " + " AND ".join(clauses)
-                + " ORDER BY created_at DESC, request_id DESC LIMIT ?", [*params, limit + 1]).fetchall()
+            found = [row for clause, values in people_clauses for row in conn.execute(
+                "SELECT request_id, created_at FROM receipts WHERE " + " AND ".join([clause, *clauses])
+                + " ORDER BY created_at DESC, request_id DESC LIMIT ?", [*values, *params, limit + 1])]
+        rows = sorted(found, key=lambda row: (row[1], row[0]), reverse=True)[:limit + 1]
         shown = receipt_store.get_many(
             [id for id, _ in rows[:limit]], audience="admin",
             viewer_person_id=caller.actor_id if caller.actor_kind == "user" else None,
@@ -99,7 +101,8 @@ def create_activity_router(
                 if internal is not None:
                     row.update(sanitize_route_metadata(internal.get("metadata"), owner=True))
             records.append({"receipt": {**row, **cost_marks(whole.get(id, row))}, **receipt_context(
-                row, timestamp, app=apps.get(row.get("app_id"), {}), person_labels=labels)})
+                row, timestamp, app=apps.get(row.get("app_id"), {}), person_labels=labels,
+                person_id=whole.get(id, {}).get("maker_person_id"))})
         cursor = None
         if len(rows) > limit:
             last_request_id, last_created_at = rows[limit - 1]

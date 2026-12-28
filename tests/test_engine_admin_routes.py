@@ -241,6 +241,12 @@ def test_a_server_that_lists_no_models_warns_empty_models_and_can_still_be_added
                 "repeat": True, "required": False,
             },
             {
+                "id": "server-properties",
+                "match": {"method": "GET", "path": "/props"},
+                "response": {"status": 404, "json": {"detail": "Not Found"}},
+                "repeat": True, "required": False,
+            },
+            {
                 "id": "chat",
                 "match": {"method": "POST", "path": "/v1/chat/completions"},
                 "response": {"status": 400, "json": {"error": {"message": "'messages' is required"}}},

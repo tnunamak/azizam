@@ -38,7 +38,7 @@ export function draftsFromCheck(models: DetectedModel[], on = true): ModelDraft[
     context_window: m.context_window == null ? "" : String(m.context_window),
     use: m.use,
     kind: m.kind ?? "",
-    levels: [],
+    levels: m.reasoning_efforts ?? [],
     on,
     suggestedName: true,
     reportedWindow: m.context_window != null,

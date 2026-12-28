@@ -518,19 +518,22 @@ test("providers real backend OpenRouter journey keeps paid access denied until a
     expect(pending.reconciliations.length).toBeGreaterThan(0);
     const pendingId = pending.reconciliations[0].id;
 
-    const blocked = await request.post("/openai/v1/chat/completions", {
+    // A charge whose largest possible amount is known counts at that amount: it waits for its check, and work goes on.
+    const meanwhile = await request.post("/openai/v1/chat/completions", {
       headers: { authorization: `Bearer ${credential.api_key}` },
       data: {
         model: "openrouter/anthropic/claude-sonnet-4.5",
-        messages: [{ role: "user", content: "blocked until reconcile" }],
+        messages: [{ role: "user", content: "answered while a charge waits" }],
         max_tokens: 100,
       },
     });
-    const blockedText = await blocked.text();
-    expect(blocked.status(), blockedText).toBe(402);
-    expect(JSON.parse(blockedText)).toMatchObject({
-      error: { code: "provider_needs_reconciliation" },
-    });
+    expect(meanwhile.status(), await meanwhile.text()).toBe(200);
+    await expect.poll(async () => {
+      const waiting = await (
+        await request.get("/admin/api/providers/openrouter/reconciliation")
+      ).json();
+      return waiting.reconciliations.map((row: { id: number }) => row.id);
+    }).toEqual([pendingId]);
 
     await page.goto("/providers/");
     await page.getByText("Manage", { exact: true }).click();
@@ -571,7 +574,7 @@ test("providers real backend OpenRouter journey keeps paid access denied until a
     const remaining = await afterReconcile.json();
     expect(remaining).toMatchObject({ reconciliations: [] });
 
-    const unblocked = await request.post("/openai/v1/chat/completions", {
+    const afterwards = await request.post("/openai/v1/chat/completions", {
       headers: { authorization: `Bearer ${credential.api_key}` },
       data: {
         model: "openrouter/anthropic/claude-sonnet-4.5",
@@ -579,7 +582,7 @@ test("providers real backend OpenRouter journey keeps paid access denied until a
         max_tokens: 100,
       },
     });
-    expect(unblocked.status(), await unblocked.text()).toBe(200);
+    expect(afterwards.status(), await afterwards.text()).toBe(200);
   } finally {
     await clearOpenRouterProvider(request, headers);
     await removeSeededOpenRouterProvider(request, headers).catch(

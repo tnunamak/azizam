@@ -165,6 +165,19 @@
       }
     },
     {
+      "id": "server-properties",
+      "document": "server properties",
+      "method": "GET",
+      "path": "/props",
+      "from": "origin",
+      "cap_bytes": 1048576,
+      "kind": "reasoning_levels",
+      "levels_at": "chat_template_caps.reasoning_effort_levels",
+      "always": [
+        "none"
+      ]
+    },
+    {
       "id": "own-model-list",
       "document": "own model list",
       "method": "GET",
@@ -817,7 +830,8 @@
         },
         "metadata": [
           "openapi",
-          "capability-document"
+          "capability-document",
+          "server-properties"
         ],
         "route_probes": true
       },

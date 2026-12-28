@@ -925,7 +925,10 @@ _REASONING_DEFAULT_BUDGETS = _load_reasoning_default_budgets()
 
 
 class FinalChatReasoningEffortTransform(ReasoningEffortTransform):
-    """Opt-in replacement for the former automatic final chat translation.
+    """The starting adjustment of a new chat engine: a level becomes a limit on thinking tokens.
+
+    An engine may refuse a level its model does not take, so the level itself is sent only to a model that lists its
+    levels. It is settled by then, and goes out together with its limit. For any other model the level is left out.
 
     Registered separately so existing explicit reasoning-effort attachments
     retain their ordering, path coverage, and instance policy. Runtime context
@@ -939,9 +942,22 @@ class FinalChatReasoningEffortTransform(ReasoningEffortTransform):
             return body
         policy = ctx.get("reasoning")
         transform = ReasoningEffortTransform(policy) if policy is not None else self
-        error = transform.apply(body)
+        levels = ctx.get("reasoning_efforts")
+        level = body.get("reasoning_effort") if levels else None
+        if levels and level is None and "thinking_budget_tokens" not in body and transform._default_effort is not None:
+            level = settled_effort(transform._default_effort, levels)
+        # The limits end at the policy's strongest word, and "max" is above it.
+        limit = body if level is None else {"reasoning_effort": level if level in self._VALID else EFFORTS[-1]}
+        error = transform.apply(limit)
         if error:
             raise TransformRequestError(error, param="reasoning_effort")
+        if level is not None:
+            body.update(reasoning_effort=level, thinking_budget_tokens=limit["thinking_budget_tokens"])
+            if level == "none":
+                # Only "none" is off. A limit of 0 for another level must not say so: a second pass would believe it.
+                switches = body.setdefault(_THINKING_CONTROLS["container_field"], {})
+                if isinstance(switches, dict):
+                    switches[ENABLE_THINKING_KEY] = False
         return body
 
 

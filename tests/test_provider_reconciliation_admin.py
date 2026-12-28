@@ -240,6 +240,22 @@ class ProviderReconciliationAdminApiTests(unittest.TestCase):
         )
         self.assertEqual(stored["metadata"]["decisions"]["cost_usd"], "0.030000000")
 
+    def test_a_receipt_with_two_charges_gives_their_sum_once_both_are_known(self) -> None:
+        receipt_store.record({"request_id": "req_123", "intent": "decision.systemone", "status": "succeeded",
+                              "cost": {"usd": None, "source": "unknown"}}, path=self.receipts_path)
+        with sqlite3.connect(self.ledger_path) as conn:
+            other = conn.execute(
+                "INSERT INTO provider_spend (provider, profile_id, status, estimated_usd, cost_source, created_at, request_id) "
+                "VALUES ('openrouter', 'builders', 'needs_reconciliation', '0.01', 'unknown', 1700000000, 'req_123')").lastrowid
+        seen = []
+        with patch.object(receipt_store, "DB_PATH", self.receipts_path):
+            for charge, usd in ((1, "0.03"), (other, "0.002")):
+                answer = self.client.post(f"/admin/api/providers/openrouter/reconciliation/{charge}",
+                                          headers={"authorization": "Bearer admin"}, json={"actual_usd": usd})
+                self.assertEqual(answer.status_code, 200)
+                seen.append(receipt_store.get("req_123", path=self.receipts_path)["cost"]["usd"])
+        self.assertEqual(seen, [None, "0.032000000"])
+
     def test_owner_reconciliation_retry_repairs_receipt_after_update_failure(self) -> None:
         receipt_store.record(
             {

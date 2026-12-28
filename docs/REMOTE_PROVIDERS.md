@@ -280,8 +280,9 @@ positive integer `config.concurrency_limit` on the provider record to change
 it. The admin API projects the same effective value.
 
 Unknown final cost moves the charge to `needs_reconciliation`. Disconnects and
-transport failures do not establish a zero bill. Affected provider, plan, or
-global window caps deny new admissions with HTTP 402 and
+transport failures do not establish a zero bill. When the gateway knows the most
+that the request can cost, the caps count that amount until the bill is known.
+Otherwise the affected provider, plan, or global window caps deny new admissions with HTTP 402 and
 `provider_needs_reconciliation` until the actual bill is known. The barrier
 survives restarts and window changes. Unrelated caps remain usable; uncapped
 calls retain the unknown charge without acquiring a budget barrier. Only
@@ -340,7 +341,7 @@ cap enforcement.
 ## Error Semantics
 
 - Missing provider key or denied access plan: fail before the provider call.
-- An unknown charge affecting a window cap: `402 provider_needs_reconciliation`;
+- An unknown charge whose highest cost is not known, under a window cap: `402 provider_needs_reconciliation`;
   the owner must reconcile the actual bill before that cap can admit again.
 - Provider 401 or 403: return gateway `502 provider_auth_failed`.
 - Provider timeout: return `504 provider_timeout`.

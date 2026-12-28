@@ -112,9 +112,14 @@ one of them. Tick them under the model on its engine's page (**Thinking levels**
 - The receipt has the level asked and the level used. When they differ, the answer says so too, in
   `x-azizam-reasoning-effort-asked` and `x-azizam-reasoning-effort-used`.
 - An adjustment that depends on the level needs `"phase": "final"`. It then runs after the level is settled, so it also
-  sees a level that came from the model's name. The adjustments `reasoning-effort` and `reasoning-effort-final-chat`
-  replace the level with a token limit of their own, so a model with a list cannot be saved together with them.
-- A model without a list gets what the app sent, unchanged. A connected plan or a paid provider keeps its own rule: a
+  sees a level that came from the model's name.
+- A new chat engine starts with the adjustment `reasoning-effort-final-chat`, which sets a limit on thinking tokens for
+  each level. A model with a list gets the level and the limit; any other model gets the limit alone, because an engine
+  may refuse a level its model does not take. The older `reasoning-effort` always removes the level, so a model with a
+  list cannot be saved together with it.
+- When you add an engine, the check fills in the levels if the server reports them for the one model it serves.
+  Otherwise tick them yourself.
+- For a model without a list nothing is settled. A connected plan or a paid provider keeps its own rule: a
   level it lacks is refused.
 
 Design and reasons: `docs/design/REASONING_LEVELS.md`.
@@ -190,9 +195,9 @@ See [streaming speech recipes](LOCAL_CLIENT_RECIPES.md#model-aliases-stable-name
 
 Defaults are the `model_compatibility` config section. The release ships it neutral
 (`registry/defaults/model_compatibility.yml`: no model id). The owner's values are overrides in `admin.db`, edited
-through the config API (`/admin/api/config`) and live on the next request. An install that started on a
-`proxy_config.yml` with a `model_compatibility` block has that block imported once at its first boot of this release.
-After that the file's block is ignored. The section holds:
+through the config API (`/admin/api/config`) and live on the next request. A
+`proxy_config.yml` that still holds a `model_compatibility` block stops the start. Remove the block before you start
+this release, and set the values through `/admin/api/config`. The section holds:
 
 ```yaml
 model_compatibility:

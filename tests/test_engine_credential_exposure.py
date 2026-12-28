@@ -142,6 +142,7 @@ def test_a_saved_check_summary_and_the_engine_view_never_hold_the_echoed_key(gat
         _exchange("embeddings", "POST", "/v1/embeddings", 404),
         _exchange("openapi", "GET", "/openapi.json", 404),
         _exchange("capabilities", "GET", "/v1/models/capabilities", 404),
+        _exchange("server-properties", "GET", "/props", 404),
     ])
     saved = _edit(owner, service_id, {"definition": "openai-compatible", "recheck": True, "acknowledge_warnings": True,
                                       "values": {}})

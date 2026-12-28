@@ -56,6 +56,8 @@ class DecisionsError(Exception):
         self.param = param
         self.headers = dict(headers or {})
         self.loc = tuple(loc) if loc is not None else None
+        # What the receipt says about money, when a paid model was asked before this refusal (``earlier_charge``).
+        self.charge: Mapping[str, Any] = {}
 
 
 class BackendShapeError(Exception):
@@ -120,6 +122,8 @@ class DecisionDispatchResult:
     cost_source: str | None = None
     reservation_id: int | None = None
     reconciliation_status: str | None = None
+    # The provider that charges, when it is not ``backend``: a paid model was asked first and another one answered.
+    charged_by: str | None = None
 
 
 @dataclass(frozen=True)
@@ -144,6 +148,7 @@ class DecisionReceipt:
     cost_source: str | None = None
     reservation_id: int | None = None
     reconciliation_status: str | None = None
+    charged_by: str | None = None
 
 
 @dataclass(frozen=True)
@@ -260,6 +265,7 @@ def _receipt(
     cost_source: str | None = None,
     reservation_id: int | None = None,
     reconciliation_status: str | None = None,
+    charged_by: str | None = None,
 ) -> DecisionReceipt:
     return DecisionReceipt(
         protocol="typesafe.systemone",
@@ -282,6 +288,7 @@ def _receipt(
         cost_source=cost_source,
         reservation_id=reservation_id,
         reconciliation_status=reconciliation_status,
+        charged_by=charged_by,
     )
 
 
@@ -813,7 +820,7 @@ def register_decision_routes(app: FastAPI, deps: DecisionsApiDeps) -> None:
                     status_code=exc.status,
                     error_code=exc.code,
                     error_param=exc.param,
-                    **paid_context,
+                    **{**paid_context, **exc.charge},
                 ),
             )
             if exc.status == 422:
@@ -875,6 +882,7 @@ def register_decision_routes(app: FastAPI, deps: DecisionsApiDeps) -> None:
                         cost_source=result.cost_source,
                         reservation_id=result.reservation_id,
                         reconciliation_status=result.reconciliation_status,
+                        charged_by=result.charged_by,
                         usage=result.body.get("usage") if isinstance(result.body.get("usage"), Mapping) else None,
                         started=started,
                     ),
@@ -902,6 +910,7 @@ def register_decision_routes(app: FastAPI, deps: DecisionsApiDeps) -> None:
                 cost_source=result.cost_source,
                 reservation_id=result.reservation_id,
                 reconciliation_status=result.reconciliation_status,
+                charged_by=result.charged_by,
                 engine=result.engine,
                 fallback_reasons=tuple(result.fallback_reasons),
                 usage=result.body.get("usage") if isinstance(result.body.get("usage"), Mapping) else None,

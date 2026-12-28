@@ -75,12 +75,16 @@
         "path": {"type": "string", "pattern": "^/"},
         "from": {"enum": ["origin", "address"]},
         "cap_bytes": {"type": "integer", "minimum": 1024, "maximum": 16777216},
-        "kind": {"enum": ["openapi_paths", "capability_document", "model_list"]},
+        "kind": {"enum": ["openapi_paths", "capability_document", "model_list", "reasoning_levels"]},
         "paths": {"type": "object", "additionalProperties": {"type": "string"}},
         "values": {"type": "object", "additionalProperties": {"type": "string"}},
         "require_json_key": {"type": "string"},
+        "levels_at": {"type": "string", "minLength": 1, "description": "reasoning_levels: where the answer lists the thinking levels its model tells apart."},
+        "always": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "reasoning_levels: levels such a server takes whether it lists them or not."},
         "name_from": {"$ref": "#/$defs/nameFrom"}
-      }
+      },
+      "if": {"properties": {"kind": {"const": "reasoning_levels"}}},
+      "then": {"required": ["levels_at"]}
     },
     "nameFrom": {
       "type": "object",

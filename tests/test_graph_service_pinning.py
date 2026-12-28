@@ -133,3 +133,16 @@ def test_a_video_run_waits_the_video_timeout_and_an_image_run_the_image_timeout(
     host.connection("first", {}, {"outputs": {"clip": {"media_type": "video/mp4"}}})
     host.connection("first", {}, {"outputs": {"picture": {"media_type": "image/png"}}})
     assert seen == [proxy._VIDEO_GRAPH_CAPABILITY, proxy._GRAPH_CAPABILITY]
+
+
+@pytest.mark.parametrize("hosted", [{"cost_class": "paid-remote"}, {"provider_type": "paid-remote"}, {"remote_provider": True}])
+def test_a_hosted_provider_is_never_the_engine_of_a_workflow(monkeypatch, hosted):
+    """Not by its protocol, its capabilities or its id; an engine on another computer of the owner's still is."""
+    provider = {**_record(7001, -9, 5), "base_url": "https://provider.test/v1", **hosted}
+    _publish(monkeypatch, {BINDING_KEY: provider, "cloud": provider, "elsewhere": _record(7002, 5, 5)})
+    for family in FAMILIES:
+        assert proxy._graph_services_of(proxy.config["backends"])[family].service_id == "elsewhere"
+        assert _created_pin(family) == "elsewhere"
+    _publish(monkeypatch, {BINDING_KEY: provider, "cloud": provider})
+    assert proxy._workflow_engine(BINDING_KEY) is None and proxy._workflow_engine(BINDING_KEY, "cloud") is None
+    assert proxy._graph_services_of(proxy.config["backends"])["images"].service_id == ""

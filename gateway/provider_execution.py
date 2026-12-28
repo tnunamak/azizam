@@ -677,7 +677,7 @@ async def execute_paid_litellm(
                 return error_response(providers.ProviderTimeout("Remote provider request timed out"))
             return JSONResponse({"error": {"code": "provider_error", "message": "Remote provider request failed"}}, status_code=response.status_code, headers=headers)
 
-        async def finish(body: Mapping[str, Any], generation_id: str | None = None) -> None:
+        async def finish(body: Mapping[str, Any], generation_id: str | None = None, *, seen_usage: Mapping[str, Any] | None = None) -> None:
             final_cost = providers.extract_provider_cost(
                 pricing_provider,
                 body={**body, "model": resolved_upstream_model},
@@ -687,8 +687,10 @@ async def execute_paid_litellm(
             )
             generation_id = generation_id or (body.get("id") if isinstance(body.get("id"), str) else None)
             providers.identify_provider_spend(reservation, generation_id=generation_id, path=ledger_path)
-            # Mark unknown charges before any lookup so concurrent admission fails closed.
-            final_cost = providers.settle_provider_spend(reservation, final_cost, path=ledger_path)
+            # Mark unknown charges before any lookup so concurrent admission counts them.
+            final_cost = providers.settle_provider_spend(
+                reservation, final_cost, path=ledger_path,
+                unreadable_cost=providers.names_an_unreadable_cost({"usage": seen_usage} if seen_usage else body, response.headers))
             if final_cost.usd is None and generation_id:
                 from gateway.provider_reconciliation import lookup_generation_cost
                 reported_cost = await lookup_generation_cost(provider, generation_id)
@@ -810,13 +812,15 @@ async def execute_paid_litellm(
                         )
                         if assembled is not None:
                             final_body = assembled
-                    await finish(final_body, generation_id)
+                    await finish(final_body, generation_id, seen_usage=merged_usage)
                     finished = True
                     failed = failed or client_errors.stream_went_wrong(pending)
                     owner.report(status="failed" if failed else "succeeded", reason="failed" if failed else "completed")
                 finally:
                     if not finished:
-                        providers.settle_provider_spend(reservation, None, path=ledger_path)
+                        providers.settle_provider_spend(
+                            reservation, None, path=ledger_path,
+                            unreadable_cost=providers.names_an_unreadable_cost({"usage": merged_usage}, response.headers))
                         receipt.cost.update({"reservation_id": reservation.id, "reconciliation_status": "needs_reconciliation"})
                     await response.aclose()
                     await client.aclose()

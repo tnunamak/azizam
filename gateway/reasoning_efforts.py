@@ -94,8 +94,8 @@ def settled_effort(asked: Any, levels: Sequence[str]) -> str:
                key=lambda level: (abs(LEVELS.index(level) - place), -LEVELS.index(level)))
 
 
-# They turn the level into a token limit by their own table, so nothing is left to settle after them.
-_TRANSLATE_THE_LEVEL = ("reasoning-effort", "reasoning-effort-final-chat")
+# It takes the level out before the final phase, so nothing is left to settle after it.
+_REMOVES_THE_LEVEL = "reasoning-effort"
 
 
 def level_problem(levels: Any, attached: Collection[Any]) -> str | None:
@@ -105,8 +105,16 @@ def level_problem(levels: Any, attached: Collection[Any]) -> str | None:
     if (not isinstance(levels, list) or any(level not in LEVELS for level in levels)
             or len(set(levels)) != len(levels) or not set(levels) - {"none"}):
         return f"reasoning_efforts must list different levels out of {', '.join(LEVELS)}, with at least one besides none"
-    for name in _TRANSLATE_THE_LEVEL:
-        if name in attached:
-            return (f"reasoning_efforts does not work together with the adjustment {name!r}. "
-                    'Replace it with adjustments for each level that have "phase": "final"')
+    if _REMOVES_THE_LEVEL in attached:
+        return (f"reasoning_efforts does not work together with the adjustment {_REMOVES_THE_LEVEL!r}. "
+                'Replace it with "reasoning-effort-final-chat"')
     return None
+
+
+def reported_levels(reported: Any, always: Sequence[str] = ()) -> list[str]:
+    """The levels an engine says its model tells apart, weakest first, and those it always takes.
+
+    Empty when it names none besides off: such a model has no levels to choose from.
+    """
+    named = [level for level in LEVELS if isinstance(reported, list) and level in reported]
+    return [level for level in LEVELS if level in named or level in always] if set(named) - {"none"} else []

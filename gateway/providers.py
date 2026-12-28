@@ -150,6 +150,7 @@ class ProviderUpstreamError(ProviderError):
 
 
 FREE = "free"  # cost source: every price the owner states for this model is 0
+_REPORTED_COST_HEADER = "x-litellm-response-cost"
 REQUEST_FIELDS = "request_fields"  # provider setting: fields added to every request (service_registry checks them)
 
 
@@ -187,6 +188,8 @@ class Cost:
     source: str
     provider: str
     cost_class: str = "paid-remote"
+    # The provider cannot bill more than ``usd`` for this request: an estimate that counts all it may use.
+    upper_bound: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "provider", canonical_provider_id(self.provider))
@@ -384,6 +387,8 @@ def ensure_ledger(path: Path = DEFAULT_LEDGER_PATH) -> None:
             "generation_id": "TEXT",
             "process_generation": "TEXT",
             "expires_at": "INTEGER",
+            # 1: the bill cannot be more than ``estimated_usd``. An older charge has none and stays a barrier.
+            "estimate_is_bound": "INTEGER",
         }
         for name, column_type in column_types.items():
             if name not in columns:
@@ -594,8 +599,8 @@ def reserve_provider_spend(
                 """
                 INSERT INTO provider_spend
                 (provider, app_id, person_id, status, estimated_usd, cost_source,
-                 created_at, process_generation, expires_at)
-                VALUES (?, ?, ?, 'reserved', ?, ?, ?, ?, ?)
+                 created_at, process_generation, expires_at, estimate_is_bound)
+                VALUES (?, ?, ?, 'reserved', ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     provider_id,
@@ -606,6 +611,7 @@ def reserve_provider_spend(
                     timestamp,
                     process_generation,
                     expires_at,
+                    int(estimated_cost.upper_bound),
                 ),
             )
             conn.execute("COMMIT")
@@ -644,6 +650,8 @@ def settle_provider_spend(
         conn.execute("BEGIN IMMEDIATE")
         if settled_amount is None and not unreadable_cost:
             _settle_free_spend(conn, timestamp, "id = ?", (reservation.id,))
+        if unreadable_cost:  # a bill that nobody can read may be higher than expected
+            conn.execute("UPDATE provider_spend SET estimate_is_bound = 0 WHERE id = ?", (reservation.id,))
         conn.execute(
             """
             UPDATE provider_spend
@@ -694,6 +702,18 @@ def list_provider_reconciliations(
             """,
             params,
         )]
+
+
+def request_charges(request_id: str, *, path: Path = DEFAULT_LEDGER_PATH) -> list[dict[str, Any]]:
+    """The charges one request made or may still get, oldest first; an open one has no ``actual_usd``."""
+    if not path.exists():
+        return []
+    ensure_ledger(path)
+    with closing(sqlite3.connect(path)) as conn:
+        conn.row_factory = sqlite3.Row
+        return [dict(row) for row in conn.execute(
+            "SELECT id, provider, status, actual_usd, cost_source FROM provider_spend "
+            "WHERE request_id = ? AND status IN ('reserved', 'needs_reconciliation', 'settled') ORDER BY id", (request_id,))]
 
 
 RESERVED_ESTIMATE = "reserved_estimate"  # cost source: charged at the estimate, the real amount unknown
@@ -802,10 +822,17 @@ def extract_provider_cost(
                 if sdk_cost is not None:
                     return Cost(sdk_cost, "litellm", provider.id, provider.cost_class)
                 return Cost(None, "unknown", provider.id, provider.cost_class)
-    header_cost = _decimal_or_none(headers.get("x-litellm-response-cost"))
+    header_cost = _decimal_or_none(headers.get(_REPORTED_COST_HEADER))
     if header_cost is not None and not stream and not _has_any_owned_token_prices(provider) and _official_sdk_cost_model(provider, body or {}):
         return Cost(header_cost, "litellm", provider.id, provider.cost_class)
     return Cost(None, "unknown", provider.id, provider.cost_class)
+
+
+def names_an_unreadable_cost(body: Mapping[str, Any], headers: Mapping[str, str] | None = None) -> bool:
+    """The provider's answer names a cost, and it is no amount: nobody knows how high that bill is."""
+    usage = body.get("usage")
+    named = (usage.get("cost") if isinstance(usage, Mapping) else None, (headers or {}).get(_REPORTED_COST_HEADER))
+    return any(value is not None and value != "" and _decimal_or_none(value) is None for value in named)
 
 
 def resolve_provider_model(provider: ProviderRef, model: str) -> str:
@@ -870,16 +897,32 @@ def estimate_typesafe_cost(provider: ProviderRef, body: Mapping[str, Any]) -> Co
     estimated_tokens = _estimate_tokens_from_json(
         {"state": body.get("state", ""), "questions": body.get("questions", {})}
     )
+    model = str(body.get("model") or "")
+    price = price_for_provider_model(provider, model)
+    # With no price for the answer nobody can say what it costs at most.
+    priced = _decimal_or_none(price.get("output_usd_per_million_tokens", price.get("output_per_million_usd"))) is not None
     estimated = _cost_from_tokens(
         provider,
-        model=str(body.get("model") or ""),
+        model=model,
         input_tokens=estimated_tokens,
-        output_tokens=0,
+        output_tokens=_decision_answer_tokens(body) if priced else 0,
     )
     if estimated is None:
         return Cost(None, "missing-provider-price", provider.id, provider.cost_class)
-    source = FREE if estimated == 0 and _costs_nothing(provider, str(body.get("model") or "")) else "price-table"
-    return Cost(estimated, source, provider.id, provider.cost_class)
+    source = FREE if estimated == 0 and _costs_nothing(provider, model) else "price-table"
+    return Cost(estimated, source, provider.id, provider.cost_class,
+                upper_bound=priced and _is_a_bound(estimated, free=source == FREE) and not provider.config.get(REQUEST_FIELDS))
+
+
+def _is_a_bound(estimated: Decimal, *, free: bool = False) -> bool:
+    """An estimate of 0 bounds nothing unless the model is proven free: a provider that bills after all has no limit then."""
+    return estimated > 0 or free
+
+
+def _decision_answer_tokens(body: Mapping[str, Any]) -> int:
+    """The most a decision can answer: per question one value or one number per option, with the options repeated."""
+    questions = body.get("questions") or {}
+    return 2 * len(json.dumps(questions, separators=(",", ":"), ensure_ascii=False).encode("utf-8")) + 128 * len(questions)
 
 
 def _costs_nothing(provider: ProviderRef, model: str) -> bool:
@@ -936,7 +979,15 @@ def estimate_chat_cost(provider: ProviderRef, body: Mapping[str, Any]) -> Cost:
         if estimated is None:
             return Cost(None, "missing-provider-price", provider.id, provider.cost_class)
         estimate_source = "litellm"
-    return Cost(estimated, estimate_source, provider.id, provider.cost_class)
+    return Cost(estimated, estimate_source, provider.id, provider.cost_class,
+                upper_bound=_is_a_bound(estimated) and not _may_bill_beyond_tokens(body))
+
+
+def _may_bill_beyond_tokens(body: Mapping[str, Any]) -> bool:
+    """The provider may run something of its own for this request, such as a web search, and bill it on top."""
+    tools = body.get("tools")
+    return bool(body.get("plugins") or body.get("web_search_options")) or isinstance(tools, list) and any(
+        not isinstance(tool, Mapping) or tool.get("type") != "function" for tool in tools)
 
 
 def estimate_request_cost(
@@ -1006,9 +1057,8 @@ async def call_typesafe_systemone(
             headers=response.headers,
             price_model_fallback=str(body.get("model") or ""),
         )
-        named = payload["usage"].get("cost") if isinstance(payload.get("usage"), Mapping) else None
         actual_cost = settle_provider_spend(reservation, actual_cost, path=ledger_path,
-                                            unreadable_cost=named is not None and _decimal_or_none(named) is None)
+                                            unreadable_cost=names_an_unreadable_cost(payload))
         return payload, actual_cost, extract_usage(payload), reservation
     except httpx.TimeoutException as exc:
         raise ProviderTimeout("provider request timed out") from exc
@@ -1151,6 +1201,9 @@ def _has_any_cap(
     )
 
 
+_NO_BOUND = "COALESCE(estimate_is_bound, 0) = 0"
+
+
 def _enforce_window_cap(
     conn: sqlite3.Connection,
     *,
@@ -1168,9 +1221,9 @@ def _enforce_window_cap(
 ) -> None:
     if cap is None:
         return
-    # Unknown completed charges must not age out of the admission barrier.
-    # Only an actual settlement can establish how much budget remains.
-    where = "status = 'needs_reconciliation'"
+    # An open charge with an upper bound counts at that bound in ``_window_total``. Any other open charge says nothing
+    # about the budget that remains, and must not age out: only an actual settlement can.
+    where = f"status = 'needs_reconciliation' AND {_NO_BOUND}"
     params: list[Any] = []
     if provider is not None:
         where += " AND lower(provider) = ?"
@@ -1251,8 +1304,9 @@ def counter_spend(
 
     ``spent_usd`` is ``None`` (with ``unknown_reason``) when the spend is not
     known: no ledger or an unreadable one (``ledger_unavailable``), or a
-    charge whose cost is unknown (``needs_reconciliation``; the barrier
-    refuses paid requests until an owner settles it). A missing ledger file
+    charge whose cost is unknown and has no upper bound (``needs_reconciliation``;
+    the barrier refuses paid requests until an owner settles it). An open charge
+    with an upper bound counts at that bound. A missing ledger file
     means no paid request has reserved spend yet, which the barrier also
     reads as 0.
     """
@@ -1273,6 +1327,7 @@ def counter_spend(
             with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as conn:
                 columns = {row[1] for row in conn.execute("PRAGMA table_info(provider_spend)")}
                 if column in columns:
+                    no_bound = _NO_BOUND if "estimate_is_bound" in columns else "1 = 1"
                     if {"process_generation", "expires_at"} <= columns:
                         # The rows recover_provider_spend would mark needs_reconciliation.
                         # One that costs nothing is settled there instead.
@@ -1282,7 +1337,7 @@ def counter_spend(
                     else:
                         stale, stale_params = "status = 'reserved'", []
                     if conn.execute(
-                        f"SELECT 1 FROM provider_spend WHERE {column} = ? AND "
+                        f"SELECT 1 FROM provider_spend WHERE {column} = ? AND {no_bound} AND "
                         f"(status = 'needs_reconciliation' OR ({stale})) LIMIT 1",
                         [subject_id, *stale_params],
                     ).fetchone():

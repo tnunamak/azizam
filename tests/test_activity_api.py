@@ -180,3 +180,26 @@ def test_the_owner_reads_how_often_each_backup_model_answered(activity):
 @pytest.mark.parametrize(('role', 'status'), [('member', 403), ('admin', 403), ('anonymous', 401)])
 def test_only_the_owner_reads_the_backup_model_counts(activity, role, status):
     assert activity[0].get('/admin/api/activity/backup-models', headers={'test-role': role}).status_code == status
+
+
+def test_the_person_is_the_one_who_asked_not_the_owner_of_the_app(activity):
+    """Bob asks through Alice's app. The row, and the filter by person, name Bob; an old receipt with no maker still
+    names the app's owner."""
+    client, path, people, apps, _ = activity
+    alice, bob = people
+    seed(path, apps[0], 'old')
+    for at, id, maker, app in ((1700000001, 'by-bob', bob, apps[0]['id']), (1700000002, 'by-alice', alice, apps[0]['id']),
+                               (1700000003, 'bob-no-app', bob, None)):
+        receipt_store.record({'request_id': id, 'intent': 'chat', 'status': 'succeeded', 'app_id': app,
+                              'maker_person_id': maker['id']}, created_at=at, path=path)
+
+    def rows(**params):
+        return [(r['receipt']['request_id'], r['person_label'])
+                for r in client.get('/admin/api/activity/requests', params=params).json()['records']]
+
+    everything = [('bob-no-app', 'Bob'), ('by-alice', 'Alice'), ('by-bob', 'Bob'), ('old', 'Alice')]
+    assert rows() == everything
+    assert rows(person_id=bob['id']) == [everything[0], everything[2]]
+    assert rows(person_id=alice['id']) == [everything[1], everything[3]]
+    first = client.get('/admin/api/activity/requests', params={'person_id': alice['id'], 'limit': 1}).json()
+    assert rows(person_id=alice['id'], limit=1, before=first['next_cursor']) == [everything[3]]

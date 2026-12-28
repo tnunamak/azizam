@@ -93,7 +93,10 @@ idle engine for its memory. For that, the service record names the card in
 
 Response headers include `x-azizam-request-id`, `x-azizam-backend`,
 `x-azizam-remote`, `x-azizam-cost-usd`, and the observed `x-azizam-engine`.
-Local cost is zero. Receipt views expose the question count, actual CPU/GPU
+Local cost is zero. When a list asked a paid model first and another model
+answered, the headers and the receipt give the cost of the whole request:
+`x-azizam-remote` is `1`, `x-azizam-provider` names the provider that charges, and
+the cost is `unknown` while its bill is open. Receipt views expose the question count, actual CPU/GPU
 engine, latency, requested model, resolved model, and local cost without state
 or question text. The App owns the persisted receipt. Failures also get receipts.
 
@@ -169,8 +172,9 @@ Actual settlement uses the provider hook's reported or computed final cost;
 missing final cost stays unknown. Unknown paid cost appears as `unknown` in the
 response header and `null` in the receipt, and its reservation remains held.
 Ambiguous failures and cancellation also retain reservations because they do
-not establish that billing stopped. These unresolved reservations consume the
-provider's concurrency limit until reconciled under the provider ledger rules.
+not establish that billing stopped. Spending limits count such an open charge
+as described in [Unknown provider charges](PROVIDER_RECONCILIATION.md). It does
+not use up the provider's concurrency limit.
 
 ### A hosted step inside a decision list
 

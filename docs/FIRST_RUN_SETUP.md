@@ -84,13 +84,11 @@ volume, which maps to `/app/cache`.
 Store paths can be overridden via env vars (`AZIZAM_ADMIN_DB`,
 `AZIZAM_RESPONSES_DB`, `AZIZAM_METRICS_DB`, `AZIZAM_RECEIPTS_DB`,
 `AZIZAM_MEDIA_JOBS_DB`) — see `.env.example` for the full list.
-To use a host directory instead of a named volume, replace the volume entry in
-`docker-compose.yml`:
-
-```yaml
-volumes:
-  - ./data:/app/data
-```
+To use a host directory instead of the `gateway-data` volume, change
+`gateway-data:/app/data` to `./data:/app/data` in `docker-compose.yml`, in both
+places: the `gateway` service and the `litellm` service. Chat reads a settings
+file that the gateway writes there, so with only one of them changed chat does
+not start. Leave the other volume lines as they are.
 
 The LiteLLM sidecar image is pinned to the same LiteLLM version used by the
 Python dependency lock: `ghcr.io/berriai/litellm:1.86.2` at digest

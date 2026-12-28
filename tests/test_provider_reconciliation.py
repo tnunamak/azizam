@@ -18,11 +18,17 @@ class ReconciliationExecutionFixture(unittest.IsolatedAsyncioTestCase):
     tearDown = execution_tests.ProviderExecutionTests.tearDown
     _execute = execution_tests.ProviderExecutionTests._execute
 
+    def room_for_one(self):
+        """A daily limit that the most one request can cost fits into, and two do not."""
+        most = providers.estimate_chat_cost(self.provider, self.body)
+        assert most.upper_bound
+        self.profile = plan_for('paid-app', paid=[self.provider.id], usd_per_day=str(most.usd * 3 / 2))
+
 
 class UnknownChargeExecutionTests(ReconciliationExecutionFixture):
-    async def test_malformed_completed_charge_blocks_second_dispatch(self):
-        self.profile = plan_for('paid-app', paid=['openrouter'], usd_per_day='0.02')
+    async def test_malformed_completed_charge_keeps_its_place_in_the_limit(self):
         self.body = {**self.body, 'stream': True}
+        self.room_for_one()
         send = AsyncMock(return_value=(_Client(), _Response(
             headers={'content-type': 'text/event-stream'}, chunks=[
                 b'data: malformed\n\n',
@@ -32,7 +38,7 @@ class UnknownChargeExecutionTests(ReconciliationExecutionFixture):
         await _body(first)
         second, _ = await self._execute(send=send)
         assert second.status_code == 402
-        assert b'provider_needs_reconciliation' in second.body
+        assert b'budget_exceeded' in second.body
         assert send.await_count == 1
         assert self.receipts[0].cost['reconciliation_status'] == 'needs_reconciliation'
 
@@ -129,8 +135,9 @@ class AutomaticReconciliationTests(ReconciliationExecutionFixture):
 
 
 class InterruptedChargeTests(ReconciliationExecutionFixture):
-    async def test_nonstream_read_error_blocks_next_admission(self):
+    async def test_nonstream_read_error_keeps_its_place_in_the_limit(self):
         from unittest.mock import patch
+        self.room_for_one()
         with patch('gateway.provider_execution.read_llm_response_body', side_effect=httpx.ReadError('interrupted')):
             response, _ = await self._execute()
         assert response.status_code == 502
@@ -237,6 +244,7 @@ class MalformedHeaderChargeTests(ReconciliationExecutionFixture):
         assert response.status_code == 200
         second, second_send = await self._execute()
         assert second.status_code == 402
+        assert b'provider_needs_reconciliation' in second.body
         second_send.assert_not_awaited()
 
 
@@ -262,3 +270,86 @@ class AliasPriceAdmissionTests(ReconciliationExecutionFixture):
             response, _ = await self._execute()
         assert response.status_code == 200
         assert estimates[0].usd >= Decimal('0.01')
+
+
+def _capped(monkeypatch, **price):
+    monkeypatch.setenv('RECON_TEST_KEY', 'test')
+    ref = providers.ProviderRef('one', 'https://provider.test', ('openai',), 'RECON_TEST_KEY', 'paid-remote', price,
+                                {'credential_origin': 'https://provider.test', 'spend_caps_usd': {'daily': '0.02'}})
+    return ref, identity_of(plan_for('one-plan', paid=['one']))
+
+
+def test_an_open_charge_with_a_known_highest_cost_counts_at_it_and_others_go_on(tmp_path, monkeypatch):
+    ledger = tmp_path / 'spend.db'
+    ref, plan = _capped(monkeypatch)
+    most = providers.Cost(Decimal('0.008'), 'price-table', 'one', upper_bound=True)
+    first = providers.reserve_provider_spend(plan, ref, most, path=ledger)
+    providers.settle_provider_spend(first, None, path=ledger)
+    assert [row['id'] for row in providers.list_provider_reconciliations(path=ledger)] == [first.id]
+    second = providers.reserve_provider_spend(plan, ref, most, path=ledger)
+    providers.settle_provider_spend(second, None, path=ledger)
+    # Two open charges are 0.016 of 0.02, so a third does not fit: the limit holds although no bill is known.
+    with pytest.raises(providers.BudgetExceeded, match='exceed') as full:
+        providers.reserve_provider_spend(plan, ref, most, path=ledger)
+    assert not isinstance(full.value, providers.ProviderNeedsReconciliation)
+    providers.reconcile_provider_spend(first.id, '0', provider_id='one', path=ledger)
+    providers.reserve_provider_spend(plan, ref, most, path=ledger)
+
+
+@pytest.mark.parametrize('case', ['estimate', 'unreadable', 'older ledger'])
+def test_an_open_charge_whose_highest_cost_is_not_known_still_stops_the_others(tmp_path, monkeypatch, case):
+    ledger = tmp_path / 'spend.db'
+    ref, plan = _capped(monkeypatch)
+    cost = providers.Cost(Decimal('0.001'), 'price-table', 'one', upper_bound=case != 'estimate')
+    first = providers.reserve_provider_spend(plan, ref, cost, path=ledger)
+    providers.settle_provider_spend(first, None, path=ledger, unreadable_cost=case == 'unreadable')
+    if case == 'older ledger':
+        with sqlite3.connect(ledger) as conn:
+            conn.execute('ALTER TABLE provider_spend DROP COLUMN estimate_is_bound')
+    with pytest.raises(providers.ProviderNeedsReconciliation):
+        providers.reserve_provider_spend(plan, ref, cost, path=ledger)
+
+
+FUNCTION_TOOL = {'type': 'function', 'function': {'name': 'f'}}
+
+
+@pytest.mark.parametrize('extra, bounded', [
+    ({}, True), ({'tools': [FUNCTION_TOOL]}, True), ({'tools': [FUNCTION_TOOL, {'type': 'web_search'}]}, False),
+    ({'plugins': [{'id': 'web'}]}, False), ({'web_search_options': {'search_context_size': 'low'}}, False)])
+def test_a_chat_estimate_is_the_most_it_can_cost_unless_the_provider_may_bill_more(monkeypatch, extra, bounded):
+    ref, _ = _capped(monkeypatch, input_usd_per_million_tokens='1', output_usd_per_million_tokens='2')
+    body = {'model': 'm', 'messages': [{'role': 'user', 'content': 'hi'}], 'max_tokens': 10, **extra}
+    cost = providers.estimate_chat_cost(ref, body)
+    assert cost.usd > 0 and cost.upper_bound is bounded
+
+
+def test_a_decision_estimate_counts_the_answer_when_its_price_is_known(monkeypatch):
+    body = {'model': 'm', 'state': 's', 'questions': {'q': {'type': 'noul', 'instructions': 'Is it?'}}}
+    costs = [providers.estimate_typesafe_cost(_capped(monkeypatch, input_usd_per_million_tokens='1', **answer)[0], body)
+             for answer in ({}, {'output_usd_per_million_tokens': '0'}, {'output_usd_per_million_tokens': '10'})]
+    assert [cost.upper_bound for cost in costs] == [False, True, True]
+    assert costs[0].usd == costs[1].usd < costs[2].usd
+    ref, _ = _capped(monkeypatch, input_usd_per_million_tokens='1', output_usd_per_million_tokens='1')
+    adds_fields = replace(ref, config={**ref.config, 'request_fields': {'extra': 'x' * 4000}})
+    assert not providers.estimate_typesafe_cost(adds_fields, body).upper_bound
+
+
+def test_a_price_of_zero_for_the_whole_provider_is_no_highest_cost(monkeypatch):
+    zero = {'input_usd_per_million_tokens': '0', 'output_usd_per_million_tokens': '0'}
+    ref, _ = _capped(monkeypatch, **zero)
+    chat = providers.estimate_chat_cost(ref, {'model': 'm', 'messages': [], 'max_tokens': 10})
+    decision = {'model': 'm', 'state': 's', 'questions': {}}
+    assert (chat.usd, chat.upper_bound) == (0, False)
+    assert not providers.estimate_typesafe_cost(ref, decision).upper_bound
+    assert providers.estimate_typesafe_cost(_capped(monkeypatch, models={'m': zero})[0], decision).upper_bound
+
+
+class UnreadableStreamBillTests(ReconciliationExecutionFixture):
+    async def test_a_cost_that_cannot_be_read_is_seen_in_a_damaged_stream_too(self):
+        self.body = {**self.body, 'stream': True}
+        send = AsyncMock(return_value=(_Client(), _Response(headers={'content-type': 'text/event-stream'}, chunks=[
+            b'data: malformed\n\n', b'data: {"id":"g","usage":{"cost":"1e1000"}}\n\n', b'data: [DONE]\n\n'])))
+        first, _ = await self._execute(send=send)
+        await _body(first)
+        second, _ = await self._execute(send=send)
+        assert second.status_code == 402 and b'provider_needs_reconciliation' in second.body

@@ -183,6 +183,7 @@ class OpenAICompatValidationTests(unittest.TestCase):
             ("/openai/v1/embeddings", {}), ("/openai/v1/embeddings", {"input": None}),
             ("/openai/v1/embeddings", {"input": ""}), ("/openai/v1/embeddings", {"input": []}),
             ("/v1/embeddings", {}), ("/v1/embeddings", {"input": None}),
+            ("/v1/embeddings", {"input": ""}), ("/v1/embeddings", {"input": []}),
         ]
         for path, body in cases:
             with self.subTest(path=path, body=body):
@@ -192,11 +193,13 @@ class OpenAICompatValidationTests(unittest.TestCase):
                 self.assertEqual((error["type"], error["param"]), ("invalid_request_error", "input"))
         kept = ["a sentence", " ", ["one", "two"], [1, 2, 3], [[1, 2], [3]], [""], [[]], 0, False]
         strict, plain = "/openai/v1/embeddings", "/v1/embeddings"
-        for path, value in [(p, v) for p in (strict, plain) for v in kept] + [(plain, ""), (plain, [])]:
+        for path, value in [(p, v) for p in (strict, plain) for v in kept]:
             with self.subTest(path=path, kept=value):
                 body = {"input": value}
                 self.assertIsNone(embedding_input_error(body, path=path))
                 self.assertEqual(body, {"input": value})
+        for value in ("", []):  # an Ollama request that the gateway sends to itself
+            self.assertIsNone(embedding_input_error({"input": value}, path=plain, translated=True))
         self.assertIsNone(embedding_input_error({}, path="/other/embeddings"))
 
     def test_transcription_without_file_uses_openai_error_object(self) -> None:
