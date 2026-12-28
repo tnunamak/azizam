@@ -552,11 +552,11 @@ curl -s -X DELETE "http://127.0.0.1:5000/v1/videos/$VIDEO_ID" \
 
 ### Long video
 
-The bundled video workflows generate a single clip of up to 10 seconds. Longer
-clips, storyboards with `shots`, and extensions require an operator-configured
-workflow that supports those operations. Check discovery before sending these
-requests.
+Bundled short video workflows generate a single clip. The bundled LTX 2.5 Long
+and MiniMax H3 Long manifests advertise lengths up to 40 seconds. Storyboards,
+long clips and extensions need a compatible available workflow; check discovery.
 
+```python
 # 1. Extend a finished video (Sora's shape). The result is source + new footage.
 v = client.videos.create_and_poll(model="ltx-2.5", prompt="a cyclist on a coast road", seconds=8)
 # openai-python 3.x sends `video` as a file part only (`video={"id": ...}` raises client-side), so

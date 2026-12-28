@@ -29,8 +29,8 @@ export type AvailabilityReasonCode =
   | string;
 
 /** What a kind of work lacks while no engine of this install can do it, and where the owner adds one. */
-export const NEEDS_ENGINE = "Needs a picture engine";
-export const ADD_ENGINE = { label: "Add a picture engine", href: "/engines/?add=picture" } as const;
+export const NEEDS_ENGINE = "Needs an engine";
+export const ADD_ENGINE = { label: "Add an engine", href: "/engines/" } as const;
 
 export const stateReason: Readonly<Record<string, string>> = {
   ready: "Ready to use.",
@@ -48,7 +48,7 @@ export const stateReason: Readonly<Record<string, string>> = {
   not_available: "Unavailable. Ask the owner to check this capability.",
   policy_denied: "Unavailable under this access plan. Ask the owner about changing access.",
   backend_unavailable: "This model's service is unavailable. Ask the owner to check it.",
-  engine_not_connected: "Needs a picture engine. Ask the owner to add one.",
+  engine_not_connected: "Needs an engine. Ask the owner to add one.",
   engine_transitioning: "This model is starting. Try again shortly.",
   model_not_deployed: "This model is not installed. Ask the owner to make it available.",
   current_model_unavailable: "No model is loaded. Ask the owner to load one.",

@@ -68,6 +68,8 @@ def classification(route):
         marker in route.path for marker in ("/messages", "/responses", "/realtime", "/videos")
     ):
         return "partial", "Protocol subset or configured-backend feature; see vendor facades"
+    if route.path in {"/docs", "/redoc"}:
+        return "supported", "Renders the API schema as HTML; no inference backend needed"
     return "supported", "Implemented route; requires applicable policy and backend configuration"
 
 
@@ -96,7 +98,8 @@ def render(app):
         "Authentication or policy rejection can occur before the listed unsupported response.",
         "All execution routes still need a configured, available backend and access-plan permission.", "",
         "See [vendor facades](VENDOR_FACADES.md) for protocol limits and [configuration ownership](CONFIG_SOURCE_OF_TRUTH.md).", "",
-        "Regenerate from a clean committed tree: `python3 scripts/gen_support_matrix.py --write`.",
+        "Both commands require Linux x86_64 with `bwrap`, `git`, `ip`, `sha256sum`, `tar`, and `uv`, and a clean committed tree with no untracked nonignored files.",
+        "Regenerate: `python3 scripts/gen_support_matrix.py --write`.",
         "Check: `scripts/run-hermetic-pytest.sh -q tests/test_support_matrix.py`.", "",
         "| Method | Route | Support | Limits | Code evidence |",
         "|---|---|---|---|---|", *[rows[key] for key in sorted(rows)], "",

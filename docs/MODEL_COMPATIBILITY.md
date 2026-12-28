@@ -13,7 +13,7 @@ required LiteLLM model group or gateway-declared local role. The gateway may
 activate a configured local target before calling LiteLLM, but it does not
 forward these routes directly to Kobold or an embeddings server.
 
-Examples:
+Examples (illustrative model names; configure the matching aliases or model catalog first. Bundled aliases such as `default` ship unset and return `alias_not_configured` until configured):
 
 ```text
 POST /v1/chat/completions      model omitted      -> 400 missing_required_parameter
