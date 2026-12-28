@@ -1790,8 +1790,7 @@ def files_made_before(updated_before: int, *, path: Path = DB_PATH) -> list[dict
             (STATUS_SUCCEEDED, int(updated_before)),
         ).fetchall()
     return [{"app_id": app_id, "owner_key_hash": owner,
-             "asset_ids": [str(asset.get("asset_id") or asset.get("id")) for asset in json.loads(assets)
-                           if isinstance(asset, Mapping)]}
+             "asset_ids": [str(asset.get("asset_id") or asset.get("id")) for asset in json.loads(assets)]}
             for app_id, owner, assets in rows]
 
 

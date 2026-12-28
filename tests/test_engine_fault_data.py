@@ -58,6 +58,6 @@ class TestEngineFaultData(unittest.TestCase):
         plan = {"width": 96, "height": 52, "clips": [{"use": str(i)} for i in range(5)]}
         mean = {"0": -36, "1": -20, "2": -20, "3": None, "4": -80}
         peak = {"0": -1}
-        with patch.object(checks, "sound_mean_db", side_effect=lambda clip: mean[clip.path.name]), \
-             patch.object(checks, "sound_peak_db", side_effect=lambda clip: peak[clip.path.name]):
+        with patch.object(video.checks, "sound_mean_db", side_effect=lambda clip: mean[clip.path.name]), \
+             patch.object(video.checks, "sound_peak_db", side_effect=lambda clip: peak[clip.path.name]):
             self.assertEqual(video.Maker._gains(maker, plan), [1, 0, 0, None, 0])

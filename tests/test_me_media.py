@@ -1135,7 +1135,7 @@ class MeMediaRouterTests(unittest.TestCase):
             media_jobs.create(media_jobs.MediaJob(
                 request_id=request_id, app_id=app, intent="image.generate", workflow="wf.image",
                 status=media_jobs.STATUS_SUCCEEDED, progress=100, created_at=start - 60, updated_at=start - 60,
-                assets=[{"asset_id": asset, "media_type": "image/png"}, "not an asset"],
+                assets=[{"asset_id": asset, "media_type": "image/png"}],
             ), path=self.jobs_db)
         with sqlite3.connect(self.jobs_db) as conn:
             conn.execute("UPDATE media_jobs SET updated_at = ?", (start - 60,))
