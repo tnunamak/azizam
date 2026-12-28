@@ -321,6 +321,12 @@ class CardRules:
             yield
             return
         need_mb = engine.job_mb.get(kind) if isinstance(kind, str) else None
+        if need_mb is not None and not resumed:
+            with self._lock:
+                last = self._held.get(engine.id)
+                left_over = last is not None and last.count <= 0 and (last.need_mb is None or last.need_mb > need_mb)
+            if left_over:  # the amount of the job before counts only while the engine's own queue still has it
+                await self._settle(engine, NO_WAIT_QUEUE_TIMEOUT_S)
         around = tuple(job for job in _IN_JOB.get() if job.open)
         # A job inside another job of the same engine is no request of that job: it states its own amount.
         _IN_JOB.set(tuple(job for job in around if job.engine != engine.id))

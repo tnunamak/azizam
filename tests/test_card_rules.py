@@ -501,10 +501,10 @@ def test_speech_starts_beside_a_song_and_waits_beside_a_job_that_states_no_amoun
 
     async def go():
         async with studio_job(cards, kind):
+            cards.queue = ["the job"]
             with contextlib.nullcontext() if starts else pytest.raises(CardBusy):
                 (await cards.rules.enter(DECISIONS)).leave()
 
-    cards.queue = ["the job"]
     run(go())
 
 
@@ -547,6 +547,20 @@ def test_what_a_large_job_left_counts_beside_a_small_one_until_a_new_reading_sho
     run(go())
 
 
+@pytest.mark.parametrize("queue,amount", [([], 7000), (["the picture"], None)])
+def test_a_song_after_a_picture_counts_as_a_song_once_the_picture_is_done(queue, amount) -> None:
+    cards = Cards(STUDIO)
+
+    async def go():
+        async with studio_job(cards, "picture"):
+            pass
+        cards.queue = queue
+        async with studio_job(cards, "song"):
+            assert cards.rules._held["pictures"].need_mb == amount
+
+    run(go())
+
+
 def test_the_requests_of_a_job_belong_to_its_place() -> None:
     cards = Cards(STUDIO, DECISIONS, wait_s=0.05)
 
@@ -566,7 +580,6 @@ def test_the_requests_of_a_job_belong_to_its_place() -> None:
 
 def test_only_the_job_itself_uses_its_place_and_only_while_it_lasts() -> None:
     cards = Cards(STUDIO, DECISIONS, wait_s=0.05)
-    cards.queue = ["the song"]
     cards.rules._job_wait_s = lambda: 0.05
 
     async def go():
@@ -577,6 +590,7 @@ def test_only_the_job_itself_uses_its_place_and_only_while_it_lasts() -> None:
             await cards.rules.enter(STUDIO)
 
         async with studio_job(cards, "song"):
+            cards.queue = ["the song"]
             await cards.rules.enter(DECISIONS)
             task = asyncio.create_task(outlives())
             with pytest.raises(CardBusy):  # another job, started inside this one, states its own amount
@@ -606,10 +620,10 @@ def test_a_job_that_is_closed_from_another_job_takes_nothing_from_it() -> None:
 
 def test_the_shadow_also_looks_at_a_large_job_beside_a_small_one() -> None:
     cards = Cards(STUDIO, DECISIONS, enabled=False)
-    cards.queue = ["the song"]
 
     async def go():
         async with studio_job(cards, "song"):
+            cards.queue = ["the song"]
             await cards.rules.enter(DECISIONS)
             await asyncio.gather(*cards.rules._shadow)
             await cards.rules.enter(STUDIO, need_mb=20000)

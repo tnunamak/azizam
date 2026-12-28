@@ -19,9 +19,9 @@ What is checked:
 
 | File | What it shows | Result |
 | --- | --- | --- |
-| `CardRules.cfg` | the rule as built, four requests | passes, 7,485,946 states |
-| `CardRules-waits-end.cfg` | every wait ends, two requests | passes, 49,765 states |
-| `CardRules-waits-end-one-engine.cfg` | the same for a large and a small job of one engine | passes, 100,072 states |
+| `CardRules.cfg` | the rule as built, four requests | passes, 10242842 states |
+| `CardRules-waits-end.cfg` | every wait ends, two requests | passes, 49765 states |
+| `CardRules-waits-end-one-engine.cfg` | the same for a large and a small job of one engine | passes, 103324 states |
 | `CardRules-broken-small-join.cfg` | a large job joining a holding that was granted for a small one | breaks `NoShortage` |
 | `CardRules-broken-reading-order.cfg` | reading free memory before the processes | breaks `NoShortage` |
 | `CardRules-broken-ended-uncounted.cfg` | forgetting an engine that worked during a reading | breaks `NoShortage` |
