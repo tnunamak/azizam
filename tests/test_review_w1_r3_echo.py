@@ -99,7 +99,8 @@ def test_a_saved_edit_and_the_engine_view_hold_no_stored_credential_and_the_edit
         _exchange("models", "GET", "/v1/models", 200, {"data": [{"id": "echo-chat"}, {"id": "model-listed"}]}),
         _exchange("chat", "POST", "/v1/chat/completions", 400, {"error": {"message": _reply()}}),
         _exchange("embeddings", "POST", "/v1/embeddings", 404), _exchange("openapi", "GET", "/openapi.json", 404),
-        _exchange("capabilities", "GET", "/v1/models/capabilities", 404)])
+        _exchange("capabilities", "GET", "/v1/models/capabilities", 404),
+        _exchange("server-properties", "GET", "/props", 404)])
     etag = owner.get("/admin/api/operator/service-registry").headers["etag"]
 
     saved = owner.patch("/admin/api/operator/services/echo", headers={**csrf_for(owner), "If-Match": etag}, json={

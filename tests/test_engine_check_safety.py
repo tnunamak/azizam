@@ -176,8 +176,8 @@ def test_the_check_sends_only_gets_and_empty_posts_with_short_caps():
     for method, url, cap, content in calls:
         assert method in {"GET", "POST"}
         assert content in (None, b"{}"), f"{method} {url} sent a body"
-        if url.endswith(("/openapi.json", "/v1/models")):
-            assert cap == 1024 * 1024, "the API description and a long model list get a larger cap"
+        if url.endswith(("/openapi.json", "/v1/models", "/props")):
+            assert cap == 1024 * 1024, "the API description, a long model list and the server's properties get a larger cap"
         else:
             assert cap == 64 * 1024
 

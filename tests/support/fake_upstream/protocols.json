@@ -108,6 +108,7 @@
       "/openapi.json",
       "/v1/models/capabilities",
       "/models/capabilities",
+      "/props",
       "/v1/zz-not-a-route-{token}",
       "/zz-not-a-route-{token}",
       "/v1/chat/completions",

@@ -151,6 +151,8 @@ describe("each model says what it is for", () => {
     await user.click(screen.getByRole("checkbox", { name: "High" }));
     expect(saved).toHaveBeenLastCalledWith(["none"]);
     unmount();
+    const reported = { ...detected("beta"), reasoning_efforts: ["none", "low"] };
+    expect(modelsBody(draftsFromCheck([reported]))[0].reasoning_efforts).toEqual(["none", "low"]);
     const [alias] = draftsFromCheck([detected("quick")]).map((model) => ({ ...model, levels: undefined }));
     render(<Harness initial={[alias]} />);
     expect(screen.queryByRole("group", { name: /Thinking levels/ })).toBeNull();

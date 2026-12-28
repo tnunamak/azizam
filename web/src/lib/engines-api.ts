@@ -155,6 +155,8 @@ export interface DetectedModel {
   use: string;
   /** The kind the server's own answer names for this model, when it names exactly one. */
   kind?: string | null;
+  /** The thinking levels the server says this model takes, when it says so. */
+  reasoning_efforts?: string[];
 }
 
 /** What "another computer on my network" means for a checked address: the network Azizam will call, and how. */
