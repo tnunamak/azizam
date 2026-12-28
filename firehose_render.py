@@ -2367,7 +2367,7 @@ def _render_backend_readiness(payload: dict) -> str:
     cards: list[tuple[str, str, str, str]] = []  # (name, state_pill, detail, hint)
 
     def _pill(state: str) -> str:
-        cls = {"warm": "ok", "cold": "warn", "down": "bad"}.get(state, "muted")
+        cls = {"warm": "ok", "up": "ok", "cold": "warn", "down": "bad"}.get(state, "muted")
         return f'<span class="pill {cls}">{_esc(state)}</span>'
 
     # llama-turbo: warm if a model name is present AND total_slots > 0
