@@ -150,6 +150,7 @@ class ProviderUpstreamError(ProviderError):
 
 
 FREE = "free"  # cost source: every price the owner states for this model is 0
+_REPORTED_COST_HEADER = "x-litellm-response-cost"
 REQUEST_FIELDS = "request_fields"  # provider setting: fields added to every request (service_registry checks them)
 
 
@@ -821,7 +822,7 @@ def extract_provider_cost(
                 if sdk_cost is not None:
                     return Cost(sdk_cost, "litellm", provider.id, provider.cost_class)
                 return Cost(None, "unknown", provider.id, provider.cost_class)
-    header_cost = _decimal_or_none(headers.get("x-litellm-response-cost"))
+    header_cost = _decimal_or_none(headers.get(_REPORTED_COST_HEADER))
     if header_cost is not None and not stream and not _has_any_owned_token_prices(provider) and _official_sdk_cost_model(provider, body or {}):
         return Cost(header_cost, "litellm", provider.id, provider.cost_class)
     return Cost(None, "unknown", provider.id, provider.cost_class)
@@ -830,7 +831,7 @@ def extract_provider_cost(
 def names_an_unreadable_cost(body: Mapping[str, Any], headers: Mapping[str, str] | None = None) -> bool:
     """The provider's answer names a cost, and it is no amount: nobody knows how high that bill is."""
     usage = body.get("usage")
-    named = (usage.get("cost") if isinstance(usage, Mapping) else None, (headers or {}).get("x-litellm-response-cost"))
+    named = (usage.get("cost") if isinstance(usage, Mapping) else None, (headers or {}).get(_REPORTED_COST_HEADER))
     return any(value is not None and value != "" and _decimal_or_none(value) is None for value in named)
 
 
