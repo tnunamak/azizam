@@ -185,7 +185,7 @@ operator declaration then overrides it field by field.
 Notes:
 
 - Asset inputs contribute to `input_modalities` through their declared `accepts` values. Legacy inputs may use
-  `media_type` instead. An input without a recognized media type contributes `asset`. For example,
+  `media_type` instead. An input without a recognized media type contributes no input modality. For example,
   `video-mux` declares `video/*` on the source video and `audio/*` on the soundtrack.
 - Output modalities come from the manifest's `outputs.*.media_type` when present.
 - Alias targets resolve against the whole catalog before access plan filtering, so visibility does not

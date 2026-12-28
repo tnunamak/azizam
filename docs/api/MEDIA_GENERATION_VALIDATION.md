@@ -44,8 +44,7 @@ For each bound group, every public error parameter must be a top-level request
 property in at least one supported request content type of the bound endpoint.
 An undeclared public property, an absent endpoint, or a binding to an absent
 error-parameter group stops startup. These checks are in
-`gateway/openai_media_schemas.py:175-213`; the startup load is at
-`gateway/openai_media_schemas.py:243-250`.
+`gateway/openai_media_schemas.py` (including the module-level schema load).
 
 ## Workflow catalog request examples
 
@@ -56,9 +55,7 @@ A submit declaration supplies its method and extra headers. The examples support
 JSON (`application/json`) and multipart form data (`multipart/form-data`).
 Extra headers are carried into all three examples. The request uses the model
 named by the route or its submit declaration and adds no model when neither
-names one. See `gateway/workflows_catalog.py:152-162`,
-`gateway/workflows_catalog.py:323-390`, `gateway/workflows_catalog.py:401-429`
-and `gateway/workflows_catalog.py:499-503`.
+names one. See `gateway/workflows_catalog.py` (the `_example_request` and `_route_model` functions).
 
 ## JSON video-create controls
 

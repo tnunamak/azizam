@@ -241,12 +241,10 @@ They do not depend on the generic backend-native catch-all. If LiteLLM is not
 configured, disabled, or unavailable, they return a protocol-shaped error rather
 than falling through to Kobold or the embedding server.
 
-`GET /v1/models` is intentionally stricter than secondary discovery projections:
-if LiteLLM is not available, it returns that service's error. If LiteLLM answers
-but its list cannot be read, `/v1/models` lists the gateway's own names and says
-so in `azizam_catalog_warning`. Anthropic and Ollama model-list projections return valid
-empty protocol-shaped lists in that situation so client discovery does not crash
-the gateway.
+If LiteLLM catalog discovery is unavailable, `/v1/models` returns HTTP 200 with
+`azizam_catalog_warning` and the gateway's own names, including `current` and
+`current-fast`. Anthropic and Ollama model-list projections also return HTTP 200
+with those gateway names in their own protocol shapes.
 
 ## Dynamic OpenAI Model Discovery
 

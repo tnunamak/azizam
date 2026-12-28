@@ -59,7 +59,6 @@ A maintainer or contributor can:
 
 - Replacing the local inference engines themselves. The gateway is *only* the protocol/routing layer.
 - Becoming an inference framework, training platform, or model hub.
-- Providing a UI. The gateway is API-only; UIs are a separate concern.
 - Reimplementing every feature of every SDK. Some capabilities (e.g. ElevenLabs voice cloning, OpenAI Assistants threads) may have no local equivalent and are out of scope by definition.
 - Hosted deployment as a managed service. The gateway is designed to be self-hosted; a managed offering is a downstream decision, not a project goal.
 

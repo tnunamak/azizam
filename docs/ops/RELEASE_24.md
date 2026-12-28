@@ -10,7 +10,7 @@
   then an optional `public_url`, then a neutral label.
 - Engines as data: `gateway/engine_quarantine.py` and Tabby support are gone.
   Five behaviours that were engine-named code tables are now fields on the
-  service record (see ENGINE_KNOWLEDGE_BOUNDARY.md).
+  service record (see [Engine knowledge boundary](../design/ENGINE_KNOWLEDGE_BOUNDARY.md)).
 
 ## Deploy steps for the engine migration (required)
 

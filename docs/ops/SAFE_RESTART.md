@@ -141,4 +141,4 @@ that stop, so use `safe-restart`.
    `scripts/safe-restart --force`. The old process cannot drain.
 3. After that restart, install the drop-in and reload (no restart needed):
    `install -d ~/.config/systemd/user/azizam.service.d && install -m 0644 docs/ops/azizam-reliability.conf ~/.config/systemd/user/azizam.service.d/reliability.conf && systemctl --user daemon-reload`.
-4. Check: `scripts/safe-restart --dry-run` should print `dry run: idle`.
+4. Check: `scripts/safe-restart --dry-run` should print `dry run: idle, a restart would proceed immediately`.

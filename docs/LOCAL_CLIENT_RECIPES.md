@@ -77,7 +77,7 @@ on 2026-10-02; those scripts are not part of the test suite.
 | | Response | `results[]` and `data[]` (same items: `index`, `relevance_score` in 0..1, optional `document.text`), `id`, `usage`, `meta` | same |
 | | Errors | 400 with `message` (Cohere), `detail` (Jina, Voyage) and `error{}` (gateway) in one body; TEI bodies get TEI's `error` and `error_type` | same |
 | | `max_tokens_per_doc`, `max_chunks_per_doc`, `rank_fields` | Unsupported: 400 `unsupported_parameter` (they would change what is scored) | same |
-| **MCP** (`/mcp`, Streamable HTTP) | Three tools, `capabilities`, `run` and `job`, over every image, audio and video workflow, the stable aliases, and `speech`; plus `rename_app` and `rename_key` for the signed-in person's own apps and keys, and `report_problem` (also `POST /gateway/v1/problem-reports`) | Works | `tests/test_mcp_server.py`; Live: Claude Code 2.1.286, `pi-mcp-adapter` 4.0.0 (legacy, auto and 2026-07-28), MCP Python SDK 1.26.0 |
+| **MCP** (`/mcp`, Streamable HTTP) | Media tools include `capabilities`, `run` and `job`, over every image, audio and video workflow, the stable aliases, and `speech`; and the full list is returned by `tools/list`. Other tools include `rename_app` and `rename_key` for the signed-in person's own apps and keys, and `report_problem` (also `POST /gateway/v1/problem-reports`) | Works | `tests/test_mcp_server.py`; Live: Claude Code 2.1.286, `pi-mcp-adapter` 4.0.0 (legacy, auto and 2026-07-28), MCP Python SDK 1.26.0 |
 | | Protocol revisions | 2026-07-28 (stateless) and 2025-03-26 to 2025-11-25 (no sessions) | same |
 | | Auth | Bearer app key, or sign-in through the gateway's OAuth flow for hosted clients; see [Recipe: MCP clients](#recipe-mcp-clients-chatgpt-claudeai-claude-code-cursor-pi-codex). A 401 carries an RFC 9728 `resource_metadata` challenge. | same |
 | | Results | `resource_link` blocks that point at signed asset URLs; small picture previews as base64 image blocks | same |
@@ -1397,7 +1397,7 @@ with `DELETE /v1/assets/{id}`. The reference is read on `POST /v1/chat/completio
 The gateway is an MCP server at `/mcp` (Streamable HTTP). It has three media tools, so an
 agent pays about 600 tokens once and gets every workflow. Two more tools, `rename_app` and
 `rename_key`, rename the signed-in person's own apps and keys (names only; they need a client the
-person signed in to, not an App key):
+person signed in to, not an App key). The table below describes common tools, not the entire list:
 
 | Tool | Use |
 |---|---|
@@ -1508,18 +1508,18 @@ job on the same computer, and go back to normal after it. Reading needs an admin
 
 ```bash
 # The modes, and the one that is on ("running" is null when none is).
-curl -s "$AZIZAM_BASE/admin/api/engine-modes" -H "Authorization: Bearer $AZIZAM_ADMIN_KEY"
+curl -s "$AZIZAM_BASE_URL/admin/api/engine-modes" -H "Authorization: Bearer $AZIZAM_ADMIN_KEY"
 
 # Make one. The answer lists every mode with its id.
-curl -s -X POST "$AZIZAM_BASE/admin/api/engine-modes" -H "Authorization: Bearer $AZIZAM_ADMIN_KEY" \
+curl -s -X POST "$AZIZAM_BASE_URL/admin/api/engine-modes" -H "Authorization: Bearer $AZIZAM_ADMIN_KEY" \
   -H "Content-Type: application/json" \
   -d '{"name": "Reserved for training", "engines": ["my-chat-engine"], "reason": "Training a new voice, back tonight"}'
 
 # Turn it on. "ends_at" (Unix seconds) is a reminder on the page only: nothing goes back by itself.
-curl -s -X POST "$AZIZAM_BASE/admin/api/engine-modes/reserved-for-training/start" -H "Authorization: Bearer $AZIZAM_ADMIN_KEY"
+curl -s -X POST "$AZIZAM_BASE_URL/admin/api/engine-modes/reserved-for-training/start" -H "Authorization: Bearer $AZIZAM_ADMIN_KEY"
 
 # Back to normal. Engines start again when someone needs them.
-curl -s -X POST "$AZIZAM_BASE/admin/api/engine-modes/normal" -H "Authorization: Bearer $AZIZAM_ADMIN_KEY"
+curl -s -X POST "$AZIZAM_BASE_URL/admin/api/engine-modes/normal" -H "Authorization: Bearer $AZIZAM_ADMIN_KEY"
 ```
 
 After a start, read the list until no engine under `running.engines` is `finishing` or `stopping`. `off` has stopped.
@@ -1553,6 +1553,8 @@ an exact model or settings. Unknown names pass through unchanged.
 | Image edit / variations | `image-edit` (also `image`) | `qwen-image-2.1-edit` (one input image) | `gpt-image-*`, `dall-e-*` |
 | Video | `video` | `video-minimax-h3-t2v`; `input_reference` switches to image-to-video | `sora-2`, `sora-2-pro`, `sora*` |
 | | `video-fast` | `video-minimax-h3-t2v` (same graph as `video`) | |
+| | `video-long` | `video-minimax-h3-long` (code-built chain, up to `videos.max_total_seconds`, default 40 s) | |
+| | `h3-long`, `minimax-h3-long` | `video-minimax-h3-long` (code-built H3 chain, same cap; `minimax-h3` itself also chains past 10 s) | |
 | Rerank | `rerank` | Example deployment: Qwen3-Reranker-0.6B Q5_K_M (CPU, on demand) | any name containing `rerank` |
 | TTS | `tts` | Supertonic (audio.cpp, GPU0, always warm; preset voices), then OmniVoice. Chatterbox Turbo is temporarily disabled (2026-10-08) and is not in the list. A user-created voice (`voice: {"id": "voice_..."}`) answers `400 custom_voice_engine_unsupported` here, because Supertonic has preset voices only; select `model: omnivoice` to clone (see the GPU0 note below) | `tts-1`, `gpt-4o-mini-tts`, `gpt-4o-tts`, `tts-*` |
 | | `tts-fast` | Supertonic (audio.cpp, GPU0, always warm; preset voices), then OmniVoice | none (same list as `tts` while Chatterbox is disabled) |
@@ -1682,8 +1684,6 @@ What the gateway does with a sample: decodes it with ffmpeg, rejects it when it 
 over 60 s, has under 3.5 s of speech, or is not audio; trims silence; keeps the best 12 s window
 of a longer recording; levels it to -20 dBFS; and stores a 24 kHz mono WAV. It warns on clipping,
 a low signal-to-noise ratio and long silences. Denoising is off unless you ask for it, because it can
-| | `video-long` | `video-minimax-h3-long` (code-built chain, up to `videos.max_total_seconds`, default 40 s) | |
-| | `h3-long`, `minimax-h3-long` | `video-minimax-h3-long` (code-built H3 chain, same cap; `minimax-h3` itself also chains past 10 s) | |
 make clean audio worse. After creation the clone engine speaks a test sentence from the clip and the
 gateway reports the ECAPA speaker similarity: `status` is `ok` at 0.45 or higher and `low` below it
 (the 13 built-in voices score 0.64-0.79); `unchecked` means the engine was unavailable (`quality.reason` says why: `gpu_busy` after three tries, `engine_would_not_start`, `engine_not_configured` when `voices.quality_engine` names no engine, ...). It is a warning only.
@@ -1767,7 +1767,7 @@ curl -s "$AZIZAM_BASE_URL/gateway/v1/aliases/resolve?operation=chat&model=gpt-4o
 ```
 
 `operation` is one of `chat`, `embeddings`, `images`, `image_edits`, `videos`,
-`speech`, `transcriptions`, `audio_generate`. `/gateway/v1/capabilities` lists
+`speech`, `transcriptions`, `audio_generate`, `rerank` and `decisions`. `/gateway/v1/capabilities` lists
 each stable alias as a capability tagged `alias`, `resolves_to:<target>` and
 `engine:<id>`.
 

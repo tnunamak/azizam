@@ -95,8 +95,8 @@ tool call, structured output and Responses API cases against a live gateway on
 2026-11-18; it runs by hand. The gate runs
 `tests/compat/node/probe-gates.test.mjs` only.
 
-Next: one check each for LibreChat and Continue with the real client, recorded
-in `docs/COMPATIBILITY_TARGET_MATRIX.md`; Anthropic Messages streaming through
+LibreChat and Continue have recorded manual smoke checks in
+`docs/COMPATIBILITY_TARGET_MATRIX.md`. Anthropic Messages streaming through
 the Vercel AI SDK needs the `@ai-sdk/anthropic` package.
 
 ### 5. Media, Jobs, And Assets Honesty
@@ -171,12 +171,10 @@ diagnosable error. See `docs/LITELLM_SUBSTRATE_DECISION.md`.
 Status: OPEN
 Must-have for release: yes
 
-ComfyUI is not yet add-engine data: the Add engine flow has no ComfyUI
-definition, so a new operator cannot register a first ComfyUI server through
-the supported path. The work is folded into the engines-as-data effort
-(`docs/design/ENGINE_KNOWLEDGE_BOUNDARY.md`).
+The registry now contains the ComfyUI engine definition as data
+(`registry/engine_definitions.json`).
 
-Next: a ComfyUI engine definition as data, one workflow a fresh install can
+Next: one workflow a fresh install can
 run with its dependencies listed, a report that names each missing dependency,
 and a documented first request with its receipt. Write the docs after the flow
 exists.
@@ -259,7 +257,7 @@ turns them into core work:
 - Full plugin marketplace/signing infrastructure.
 - Scheduler preemption and multi-worker event storage.
 - Trellis 3D route follow-ups. The route is live on `main`
-  (`POST /v1/3d/generations/glb`, listing `GET /v1/3d/generations`; frontend
+  (`POST /v1/3d/generations/glb`, `POST /v1/3d/generations`; frontend
   rows `mesh-generations` and `mesh-glb` in `registry/protocol_frontends.yml`),
   and the default background-removal model (BiRefNet) loads. Still deferred,
   by lead decision after the Try experiment: the admin route override with its

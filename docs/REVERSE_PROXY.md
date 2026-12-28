@@ -19,8 +19,7 @@ auth and credential status.
 Do **not** use `HEAD /`, `GET /` or `HEAD /admin` as health check targets.
 `/` is the web app's Home page: it answers `503` when the web build is missing,
 which would mark a working API as down. `HEAD /admin` answers `405`. If your
-probe used `HEAD /admin` or `HEAD /`, change it to `GET /health` before you
-deploy the release that moves the web app to `/`.
+probe used `HEAD /admin` or `HEAD /`, change it to `GET /health`.
 
 ## Recommended Nginx snippet
 
@@ -95,7 +94,7 @@ The gateway injects the following headers on all HTML/admin/portal responses:
 | `X-Content-Type-Options` | `nosniff` |
 | `X-Frame-Options` | `SAMEORIGIN` |
 | `Referrer-Policy` | `strict-origin-when-cross-origin` |
-| `Content-Security-Policy` | `default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' blob:; frame-ancestors 'none'` |
+| `Content-Security-Policy` | `default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob: data:; connect-src 'self' blob:; frame-ancestors 'none'` |
 
 `unsafe-inline` is required because the admin UI uses inline scripts and styles.
 If you need a stricter CSP for compliance purposes, add nonce-based overrides

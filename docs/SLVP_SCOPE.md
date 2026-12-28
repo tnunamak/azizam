@@ -43,8 +43,7 @@ Status on `main`:
   container for supported workflow-manifest controls and reject unknown
   top-level gateway-native controls instead of silently dropping them.
 - `/gateway/v1/media/jobs` provides the first generic durable media-job API,
-  and `/gateway/v1/assets/{asset_id}` exposes generated asset handles. Backend
-  scheduling plus audio/video job adapters are still follow-up work.
+  and `/gateway/v1/assets/{asset_id}` exposes generated asset handles. Audio and video generation now use the durable job surface; scheduling remains follow-up work.
 
 ## Scope Decision
 
@@ -233,7 +232,7 @@ edit handler parses standard fields such as:
 It then mutates the selected ComfyUI workflow for image upload, prompt, size,
 seed/background behavior, and adaptive batching. The current gateway now has a
 typed workflow-extension contract for manifest-backed controls. For
-`image.edit.krea2-turbo`, that includes `steps`, `cfg`, and `seed`.
+`image.edit.qwen-image-2.1-edit`, that includes `steps`, `cfg`, and `seed`.
 It still does not include ControlNet because the local workflow and model
 inventory do not contain a real ControlNet path.
 
