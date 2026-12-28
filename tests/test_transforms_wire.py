@@ -256,10 +256,10 @@ def test_reasoning_content_that_carries_the_visible_suffix_is_split_and_private_
     assert normalize_chat_completion_payload(visible) is False
 
 
-def test_a_delta_with_a_leaked_leading_block_keeps_only_the_visible_text():
+def test_a_leading_block_in_a_delta_is_promoted_to_reasoning_content_as_in_a_message():
     payload = _chat(delta={"content": "<think>why</think>answer"})
     assert normalize_chat_completion_payload(payload) is True
-    assert payload["choices"][0]["delta"] == {"content": "answer"}
+    assert payload["choices"][0]["delta"] == {"content": "answer", "reasoning_content": "why"}
     assert normalize_chat_completion_payload(_chat(delta={"reasoning_content": "r"})) is False
     for odd in ({}, {"choices": "x"}, {"choices": ["x", {"delta": 3, "message": 4}]}):
         assert normalize_chat_completion_payload(odd) is False
