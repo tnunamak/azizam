@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import sqlite3
 import sys
 from dataclasses import dataclass, replace
@@ -17,7 +18,7 @@ from typing import Any
 
 import pytest
 
-from gateway import generated_defaults, job_times, media_jobs, request_source, result_bundle
+from gateway import adapter_choices, generated_defaults, job_times, media_jobs, request_source, result_bundle
 from gateway.job_envelope import build_job_envelope
 from gateway.ownership import stored_owner_key
 from gateway.request_spool import FileRequestSpool, JobSpool
@@ -575,6 +576,85 @@ def test_a_failing_adapter_settles_the_job_failed_with_a_token_code_and_no_raw_t
     job = media_jobs.get(view.job_id, audience="internal", path=db)
     assert (job["status"], job["error_code"], job["error_category"]) == ("failed", "upstream_job_failed", "upstream")
     assert "secret" not in json.dumps(job)
+
+
+def test_an_unexpected_adapter_error_leaves_one_log_record_with_the_job_id(db, tmp_path, caplog):
+    core, port, view, _ = submitted(db, tmp_path)
+
+    async def failing(ctx):
+        raise RuntimeError("something broke in our own code")
+
+    port.run_adapter = failing
+    with caplog.at_level(logging.ERROR, logger="gateway.workflow_run"):
+        run(core.execute_run(view.job_id))
+    records = [record for record in caplog.records if view.job_id in record.getMessage()]
+    assert len(records) == 1
+    assert "RuntimeError" in records[0].getMessage()
+    assert "test_workflow_run.py" in records[0].getMessage()      # the frames of the traceback stay
+    job = media_jobs.get(view.job_id, audience="internal", path=db)
+    assert (job["status"], job["error_category"]) == ("failed", "internal")
+
+
+def test_an_ordinary_engine_refusal_leaves_no_log_record(db, tmp_path, caplog):
+    core, port, view, _ = submitted(db, tmp_path)
+
+    class Refused(Exception):
+        code, category = "upstream_job_failed", "upstream"
+
+    async def failing(ctx):
+        raise Refused("the engine refused the job")
+
+    port.run_adapter = failing
+    with caplog.at_level(logging.ERROR, logger="gateway.workflow_run"):
+        run(core.execute_run(view.job_id))
+    assert [record for record in caplog.records if view.job_id in record.getMessage()] == []
+    job = media_jobs.get(view.job_id, audience="internal", path=db)
+    assert (job["status"], job["error_category"]) == ("failed", "upstream")
+
+
+def test_an_adapter_error_holding_the_prompt_leaves_a_log_record_without_it(db, tmp_path, caplog):
+    prompt = "a purple lighthouse over a frozen harbour at dawn"
+    snap = snapshot()
+    core, port, _ = make_core(db, tmp_path, snap)
+    view = run(core.submit_run(request(inputs={"prompt": prompt}), Caller(), snapshot=snap))
+
+    async def failing(ctx):
+        try:
+            raise ValueError(prompt)
+        except ValueError as cause:
+            raise RuntimeError(prompt) from cause
+
+    port.run_adapter = failing
+    with caplog.at_level(logging.ERROR, logger="gateway.workflow_run"):
+        run(core.execute_run(view.job_id))
+    records = [record for record in caplog.records if view.job_id in record.getMessage()]
+    assert len(records) == 1
+    assert "RuntimeError" in records[0].getMessage() and "ValueError" in records[0].getMessage()
+    assert prompt not in records[0].getMessage()
+    assert prompt not in caplog.text      # the formatted record, traceback and all, holds no prompt either
+
+
+def test_a_job_cancelled_between_the_two_reads_never_reaches_the_adapter(db, tmp_path, monkeypatch):
+    core, port, view, _ = submitted(db, tmp_path)
+    released: list[str] = []
+    monkeypatch.setattr(adapter_choices, "release", released.append)
+    real_get = media_jobs.get
+    reads: list[str] = []
+
+    def cancelling_get(job_id, **kwargs):
+        job = real_get(job_id, **kwargs)
+        if job_id == view.job_id and not reads:
+            reads.append(job["status"])      # the first read saw it queued; it is cancelled before the second
+            media_jobs.update_status(view.job_id, media_jobs.STATUS_CANCELED, error="Canceled by requester", path=db)
+        return job
+
+    monkeypatch.setattr(media_jobs, "get", cancelling_get)
+    run(core.execute_run(view.job_id))
+    monkeypatch.undo()
+    assert reads == ["queued"]
+    assert port.engine_calls == 0
+    assert media_jobs.get(view.job_id, audience="internal", path=db)["status"] == "canceled"
+    assert released == [view.job_id]      # the held adapter choice is given back on the way out
 
 
 def _fail_with(db, tmp_path, error, healthy=None):
