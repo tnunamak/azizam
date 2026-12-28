@@ -31565,7 +31565,8 @@ def _workflow_facts(workflow: Any, *, length: float | None = None) -> dict[str, 
 
 def _workflow_typical_seconds(workflow: Any, *, length: float | None = None) -> int | None:
     """How long the making usually takes: as its last runs of about the length asked for took, else as the workflow's own
-    data says, else as its last runs of any length took; None when none of them says."""
+    data says, else as its last runs took: of any length when the job has none, of unknown length when it has one, because
+    the time of short songs says nothing about a long one. None when none of them says."""
     entry = _snapshot_workflow(workflow)
     if entry is None:
         return None
@@ -31576,7 +31577,7 @@ def _workflow_typical_seconds(workflow: Any, *, length: float | None = None) -> 
     typical = entry.contract.get("typical_seconds")
     if isinstance(typical, (int, float)) and typical > 0:
         return max(1, round(typical))
-    return _USUAL_TIMES.of(*names)
+    return _USUAL_TIMES.of(*names) if length is None else _USUAL_TIMES.of_unknown_length(*names)
 
 
 _USUAL_TIMES = usual_times.UsualTimes(lambda: media_jobs.DB_PATH)

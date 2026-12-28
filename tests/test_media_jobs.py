@@ -54,7 +54,7 @@ def test_typed_failure_facts_keep_optional_upstream_status():
 
 def test_accepted_workflow_ids_are_internal_metadata():
     from gateway import api, media_jobs
-    job = {"metadata": {"accepted_workflow_ids": ["video.edit.example"], "mode": "async"}}
+    job = {"metadata": {"accepted_workflow_ids": ["video.edit.example"], "requested_length_seconds": 7, "mode": "async"}}
     assert media_jobs.for_audience(job, "internal")["metadata"] == job["metadata"]
     for audience in ("client", "admin"):
         assert "metadata" not in media_jobs.for_audience(job, audience)

@@ -192,6 +192,7 @@ def test_a_persons_job_list_names_the_kind_from_the_workflow(monkeypatch):
     (60, None, 64, 64),      # only runs from before lengths were kept
     (60, None, None, 20),    # and a workflow that names no time: all its last runs, as before
     (600, 60, 64, 64),       # longer than every run: no guess
+    (600, 60, None, None),   # and not the time of the short ones either
     (None, 60, 64, 64),
 ])
 def test_a_job_shows_the_usual_time_of_its_own_length(tmp_path, monkeypatch, length, lengths, declared, usual):
@@ -211,4 +212,4 @@ def test_a_job_shows_the_usual_time_of_its_own_length(tmp_path, monkeypatch, len
     job = {"job_id": "mj_1", "status": "running", "workflow": "song",
            "metadata": {} if length is None else {job_times.REQUESTED_LENGTH_KEY: length}}
     monkeypatch.setattr(media_jobs, "DB_PATH", db)
-    assert me_make._client_view(job, workflow_facts=proxy._workflow_facts)["typical_seconds"] == usual
+    assert me_make._client_view(job, workflow_facts=proxy._workflow_facts).get("typical_seconds") == usual

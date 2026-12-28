@@ -97,9 +97,29 @@ def submit_and_wait(workflow: dict, *, comfy_url: str, timeout_s: int = 600) -> 
     sys.exit(f"comfy timed out after {timeout_s}s")
 
 
+def require_8bit_reference(image: Image.Image) -> None:
+    # PNG RGB(A) can be decoded by Pillow into 8-bit mode even when its
+    # original samples are 16-bit. Inspect the decoder metadata before load.
+    # By position: Pillow 10 keeps plain (decoder, extents, offset, args) tuples, later versions named ones.
+    raw_modes = [args[0] if isinstance(args, tuple) and args else args
+                 for _decoder, _extents, _offset, args in getattr(image, "tile", [])]
+    bits = getattr(image, "tag_v2", {}).get(258, ())
+    if isinstance(bits, int):
+        bits = (bits,)
+    if (image.mode in ("I", "F") or image.mode.startswith("I;16")
+            or any(isinstance(mode, str) and ";16" in mode for mode in raw_modes)
+            or any(bit > 8 for bit in bits)):
+        sys.exit("Convert the reference to 8 bits per channel before running edge stitch.")
+
+
 def hard_post_composite(reference: Path, inpainted: Path, mask: Path, output: Path) -> tuple[int, int]:
     """Preserve every channel in the reference's image mode."""
     ref_image = Image.open(reference)
+    try:
+        require_8bit_reference(ref_image)
+    except SystemExit:
+        ref_image.close()
+        raise
     out_image = Image.open(inpainted).convert(ref_image.mode)
     ref = np.array(ref_image)
     out = np.array(out_image)
@@ -146,6 +166,9 @@ def main() -> int:
         sys.exit(f"reference not found: {args.reference}")
     if not args.mask.exists():
         sys.exit(f"mask not found: {args.mask}")
+    with Image.open(args.reference) as reference_image:
+        require_8bit_reference(reference_image)
+        target_size = reference_image.size
     args.output.parent.mkdir(parents=True, exist_ok=True)
     try:
         comfy_url = str(require(args.comfy_url, "--comfy-url"))
@@ -163,10 +186,6 @@ def main() -> int:
         p.error(str(exc))
     if not comfy_input.is_dir() or not comfy_output.is_dir():
         p.error("--comfy-input-dir and --comfy-output-dir must name existing directories")
-
-    reference_image = Image.open(args.reference)
-    target_size = reference_image.size
-    reference_image.close()
 
     # Stage in ComfyUI input dir with unique names
     tag = uuid.uuid4().hex[:8]

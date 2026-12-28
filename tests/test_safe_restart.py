@@ -1042,7 +1042,7 @@ class WebBuildTests(unittest.TestCase):
 
 
 class SmokeAuthModeTests(unittest.TestCase):
-    def smoke(self, *, mode=None, status=200, body=None, key=None):
+    def smoke(self, *, mode=None, status=200, body=None, key=None, speech_status=200, speech_type='audio/wav', speech_size=1200):
         # No network and no model calls: every curl invocation is a local fake.
         fake = r"""#!/bin/bash
 set -eu
@@ -1074,7 +1074,9 @@ case $path in
     v1/chat/completions)
         response_body='{"choices":[{"message":{"content":"OK"}}]}' ;;
     v1/audio/speech)
-        printf -v response_body '%1200s' ''
+        code=$FAKE_SPEECH_STATUS
+        content_type=$FAKE_SPEECH_TYPE
+        printf -v response_body '%*s' "$FAKE_SPEECH_SIZE" ''
         response_body=${response_body// /x} ;;
     sdapi/v1/sd-models)
         response_body='[]' ;;
@@ -1120,6 +1122,8 @@ fi
             curl.chmod(0o755)
             env = {**os.environ, "PATH": tmp + os.pathsep + os.environ["PATH"],
                    "FAKE_MODELS_STATUS": str(status),
+                   "FAKE_SPEECH_STATUS": str(speech_status), "FAKE_SPEECH_TYPE": speech_type,
+                   "FAKE_SPEECH_SIZE": str(speech_size),
                    "FAKE_MODELS_BODY": body if body is not None else json.dumps(
                        {"object": "list", "data": [{"id": "fast"}, {"id": "default"}]})}
             env.pop("AZIZAM_SMOKE_AUTH_MODE", None)
@@ -1132,6 +1136,17 @@ fi
                                   env=env, capture_output=True, text=True, timeout=10)
 
     KEY_REQUIRED = '{"error":{"type":"access_error","code":"key_required"}}'
+
+    def test_speech_smoke_requires_status_audio_and_size(self):
+        for code, content_type, size, expected in [
+            (500, "audio/wav", 1200, False), (200, "text/html", 1200, False),
+            (200, "audio/wav", 1000, False), (200, "audio/wav", 1001, True),
+        ]:
+            with self.subTest(code=code, content_type=content_type, size=size):
+                result = self.smoke(status=401, body=self.KEY_REQUIRED,
+                                    speech_status=code, speech_type=content_type, speech_size=size)
+                self.assertIn(("PASS" if expected else "FAIL") + " tts-fast", result.stdout)
+                self.assertEqual(result.returncode, 0 if expected else 1)
 
     def test_default_expects_401_key_required_without_a_key(self):
         result = self.smoke(status=401, body=self.KEY_REQUIRED)

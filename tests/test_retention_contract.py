@@ -552,6 +552,13 @@ def test_bundled_kill_switch_is_refused_until_startup_erasure_exists():
         retention.parse_contract(data, schema=json.loads(SCHEMA.read_text()))
 
 
+def test_the_time_for_closed_problem_reports_must_be_one_of_the_choices():
+    data = _bundled_data()
+    data["closed_problem_reports"] = "2_months"
+    with pytest.raises(retention.RetentionDataError, match="closed_problem_reports: 2_months"):
+        retention.parse_contract(data, schema=json.loads(SCHEMA.read_text()))
+
+
 @pytest.mark.parametrize("edit,member,old_days,want_days", [
     ("default_cap", "never", None, 365),
     ("seconds", "3_months", 90, 30),

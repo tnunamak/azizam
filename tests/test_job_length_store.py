@@ -17,12 +17,22 @@ class LengthHistoryTest(unittest.TestCase):
             job = media_jobs.MediaJob(intent="video.generate", workflow="sample")
             original = media_jobs._input_hash(job, {"frames": 120})
             created = media_jobs.create(job, input_data={"frames": 120}, path=db,
-                                        maker_from_request=False, requested_length_seconds=5)
+                                        maker_from_request=False, requested_length_seconds=4.6)       # kept in whole seconds
             internal = media_jobs.get(created.job_id, audience="internal", path=db)
             self.assertEqual(job_times.length_of(internal), 5)
             self.assertEqual(internal["input_hash"], original)
             public = media_jobs.get(created.job_id, audience="client", path=db)
             self.assertNotIn(job_times.REQUESTED_LENGTH_KEY, json.dumps(public))
+
+    def test_many_newer_short_runs_leave_the_long_ones_readable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "history.db"
+            with sqlite3.connect(db) as conn:
+                conn.execute("CREATE TABLE media_jobs (status TEXT, workflow TEXT, updated_at INT, job_json TEXT)")
+                for at, size, took in [(1, 600, 300)] * 3 + [(2, 30, 20)] * 60:
+                    conn.execute("INSERT INTO media_jobs VALUES ('succeeded', 'song', ?, ?)", (at, json.dumps(
+                        {"finished_at": 100 + took, "metadata": {"making_started_at": 100, "requested_length_seconds": size}})))
+            self.assertEqual(usual_times.UsualTimes(lambda: db).of("song", length=600), 300)
 
     def test_only_success_with_seen_start_and_one_read_for_a_page(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -1,6 +1,7 @@
 """Pure autotile configuration contracts; no model, subprocess, or network."""
 
 import json
+import importlib.util
 from pathlib import Path
 import runpy
 import sys
@@ -14,10 +15,124 @@ from PIL import Image
 RUNTIME = Path(__file__).resolve().parents[1] / "skills" / "autotile-edge-stitch" / "scripts" / "runtime.py"
 
 
+def load_skill_script(name, numpy=None):
+    """Load a script of the skill. The hermetic environment has no NumPy, so a stand-in takes its place by default."""
+    modules = {"numpy": mock.MagicMock()} if numpy is None else {}
+    with mock.patch.object(sys, "path", [str(RUNTIME.parent), *sys.path]), mock.patch.dict(sys.modules, modules):
+        return runpy.run_path(str(RUNTIME.with_name(name)))
+
+
 class AutotileOfflineContractTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.runtime = runpy.run_path(str(RUNTIME))
+
+    def test_direct_tile_failed_encoding_does_not_publish_partial_picture(self):
+        direct = load_skill_script("build_direct.py")
+        empty = Image.new("RGBA", (4, 4), (0, 0, 0, 0))
+        with TemporaryDirectory() as tmp, mock.patch.object(Image, "fromarray", lambda _pixels: empty):
+            root = Path(tmp)
+            out = root / "tile_00.png"
+            first = Image.new("RGBA", (4, 4), (1, 2, 3, 4))
+            first.save(out)
+            before = out.read_bytes()
+
+            def interrupted(_image, path, *args, **kwargs):
+                Path(path).write_bytes(b"partial")
+                raise OSError("failed encoding")
+
+            with mock.patch.object(Image.Image, "save", interrupted):
+                with self.assertRaisesRegex(OSError, "failed encoding"):
+                    direct["generate_tile"](0, 4, "fixture", 1, 1, None, None, out, root, [])
+            self.assertEqual(out.read_bytes(), before)
+            self.assertEqual(list(root.iterdir()), [out])
+            direct["generate_tile"](0, 4, "fixture", 1, 1, None, None, out, root, [])
+            with Image.open(out) as image:
+                self.assertEqual(image.format, "PNG")
+                self.assertEqual(image.getpixel((0, 0)), (0, 0, 0, 0))
+
+    def test_direct_tile_failed_edge_stitch_does_not_publish_partial_picture(self):
+        from types import SimpleNamespace
+        direct = load_skill_script("build_direct.py")
+        pictures = (Image.new("RGB", (4, 4)), Image.new("L", (4, 4)))
+        with TemporaryDirectory() as tmp, mock.patch.dict(
+                direct["generate_tile"].__globals__, build_tile_canvas_mask=lambda *_args: pictures):
+            root = Path(tmp)
+            out = root / "tile_01.png"
+
+            def interrupted(args):
+                Path(args[args.index("--output") + 1]).write_bytes(b"partial")
+                return SimpleNamespace(returncode=1)
+
+            with mock.patch.object(direct["subprocess"], "run", interrupted):
+                with self.assertRaises(SystemExit):
+                    direct["generate_tile"](1, 4, "fixture", 1, 1, None, None, out, root, [])
+            self.assertEqual(list(root.iterdir()), [])
+
+    def test_hard_composite_refuses_high_depth_reference_before_writing(self):
+        composite = load_skill_script("edge_stitch.py")["hard_post_composite"]
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ref, generated, mask, out = (root / name for name in ("ref.png", "generated.png", "mask.png", "out.png"))
+            Image.new("I;16", (2, 2), 4096).save(ref)
+            Image.new("L", (2, 2), 42).save(generated)
+            Image.new("L", (2, 2), 0).save(mask)
+            with self.assertRaisesRegex(SystemExit, "Convert the reference to 8 bits per channel"):
+                composite(ref, generated, mask, out)
+            self.assertFalse(out.exists())
+
+    def test_hard_composite_refuses_16bit_rgb_even_when_decoder_mode_is_rgb(self):
+        import struct
+        import zlib
+
+        def chunk(kind, data):
+            return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+        composite = load_skill_script("edge_stitch.py")["hard_post_composite"]
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ref, generated, mask, out = (root / name for name in ("ref.png", "generated.png", "mask.png", "out.png"))
+            ref.write_bytes(b"\x89PNG\r\n\x1a\n" +
+                            chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 16, 2, 0, 0, 0)) +
+                            chunk(b"IDAT", zlib.compress(b"\x00" + struct.pack(">HHH", 4096, 8192, 16384))) +
+                            chunk(b"IEND", b""))
+            with Image.open(ref) as image:
+                self.assertEqual(image.mode, "RGB")
+            Image.new("RGB", (1, 1)).save(generated)
+            Image.new("L", (1, 1), 0).save(mask)
+            with self.assertRaisesRegex(SystemExit, "Convert the reference to 8 bits per channel"):
+                composite(ref, generated, mask, out)
+            self.assertFalse(out.exists())
+
+    def test_ordinary_references_are_not_refused(self):
+        check = load_skill_script("edge_stitch.py")["require_8bit_reference"]
+        with TemporaryDirectory() as tmp:
+            for mode in ("1", "L", "LA", "P", "RGB", "RGBA"):
+                path = Path(tmp) / f"{mode}.png"
+                Image.new(mode, (2, 2)).save(path)
+                with self.subTest(mode=mode), Image.open(path) as image:
+                    check(image)
+                    image.tile = [tuple(tile) for tile in image.tile]  # as Pillow 10 keeps them
+                    check(image)
+
+    @unittest.skipUnless(importlib.util.find_spec("numpy"), "compares pixels with NumPy")
+    def test_hard_composite_keeps_ordinary_image_modes(self):
+        import numpy
+        composite = load_skill_script("edge_stitch.py", numpy)["hard_post_composite"]
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ref, generated, mask, out = (root / name for name in ("ref.png", "generated.png", "mask.png", "out.png"))
+            Image.new("L", (2, 2), 0).save(mask)
+            for mode, color in [("L", 42), ("RGBA", (3, 10, 20, 90)), ("P", 1)]:
+                image = Image.new(mode, (2, 2), color)
+                if mode == "P":
+                    image.putpalette([0, 0, 0, 7, 8, 9] + [0] * 762)
+                image.save(ref)
+                image.save(generated)
+                composite(ref, generated, mask, out)
+                with Image.open(out) as result:
+                    self.assertEqual(result.mode, mode)
+                    self.assertEqual(result.getpixel((0, 0)), color)
 
     def test_portable_ids_keep_display_spelling_but_share_canonical_key(self):
         validate_id = self.runtime["safe_spec_id"]

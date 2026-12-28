@@ -23,15 +23,22 @@ class UsualTimes:
 
     def of(self, *names: str, length: float | None = None) -> int | None:
         """Whole seconds, or None when the runs do not say. ``names`` are the names one workflow's jobs may carry."""
+        return job_times.usual_for_length(self._runs(*names), length)
+
+    def of_unknown_length(self, *names: str) -> int | None:
+        """The usual time of the runs that kept no length: those from before lengths were kept."""
+        return job_times.usual_for_length([run for run in self._runs(*names) if run[0] is None], None)
+
+    def _runs(self, *names: str) -> list[tuple[float | None, float]]:
         path = self._path()
         key, now = (path, frozenset(names)), self._clock()
         known = self._known.get(key)
         if known is not None and now - known[0] < KEPT_S:
-            return job_times.usual_for_length(known[1], length)
+            return known[1]
         try:
             runs = media_jobs.recent_making_runs(names, path=path)
         except Exception as exc:  # noqa: BLE001 - a job is shown without its usual time rather than not at all
             _log.warning("the usual time could not be read: %s", type(exc).__name__)
             runs = []
         self._known[key] = (now, runs)
-        return job_times.usual_for_length(runs, length)
+        return runs

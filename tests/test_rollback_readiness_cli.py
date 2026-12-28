@@ -315,7 +315,7 @@ def test_live_wal_backup_refuses_once_the_deadline_passes_without_source_or_temp
             assert store_state(source_directory) == before
             assert list(temporary.iterdir()) == []
         assert result.returncode == 3, result.stdout
-        assert result.stdout.splitlines() == ["REFUSED store_unreadable"]
+        assert result.stdout.splitlines() == ["REFUSED store_timeout"]
         assert result.stderr == ""
     finally:
         connection.close()
@@ -486,6 +486,7 @@ def test_reader_import_failure_refuses_with_distinct_reason(monkeypatch):
         backup=lambda *_args, **_kwargs: None,
         close=lambda: None,
         execute=lambda _sql: SimpleNamespace(fetchone=lambda: (1,)),
+        set_progress_handler=lambda *_args: None,
     )
     monkeypatch.setattr(readiness, "sqlite3", SimpleNamespace(
         connect=lambda *_args, **_kwargs: fake_connection, Error=sqlite3.Error,
@@ -498,3 +499,49 @@ def test_reader_import_failure_refuses_with_distinct_reason(monkeypatch):
         "ready": False, "reason": "gateway_reader_unavailable",
         "job_ids": [], "inventory": [],
     }
+
+
+@pytest.mark.parametrize("invalid", ["0", "-1", "words", "nan", "inf"])
+def test_snapshot_timeout_rejects_invalid_seconds(tmp_path, capsys, invalid):
+    with pytest.raises(SystemExit) as stopped:
+        _load_script().main(["--store", str(tmp_path / "invented.db"), "--timeout-seconds", invalid])
+    assert stopped.value.code == 2
+    assert "positive finite" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("expired", [False, True])
+def test_sqlite_interrupt_at_deadline_reports_timeout(tmp_path, monkeypatch, expired):
+    import runpy
+    path = tmp_path / "invented.sqlite"
+    path.write_bytes(b"synthetic")
+    inspect = runpy.run_path(str(SCRIPT))["inspect_store"]
+    globals_ = inspect.__globals__
+    clock = [0.0]
+    monkeypatch.setitem(globals_, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+
+    def interrupted(*args, **kwargs):
+        clock[0] = 31.0 if expired else 1.0
+        exc = sqlite3.OperationalError("interrupted")
+        exc.sqlite_errorcode = sqlite3.SQLITE_INTERRUPT
+        raise exc
+
+    monkeypatch.setattr(sqlite3, "connect", interrupted)
+    code, result = inspect(str(path))
+    assert code == 3
+    assert result == {"ready": False, "reason": "store_timeout" if expired else "store_unreadable",
+                      "job_ids": [], "inventory": []}
+
+
+def test_cli_passes_positive_snapshot_timeout(tmp_path, monkeypatch, capsys):
+    import runpy
+    main = runpy.run_path(str(SCRIPT))["main"]
+    observed = []
+
+    def inspect(_store, **kwargs):
+        observed.append(kwargs["timeout_seconds"])
+        return 3, {"ready": False, "reason": "store_timeout", "job_ids": [], "inventory": []}
+
+    monkeypatch.setitem(main.__globals__, "inspect_store", inspect)
+    assert main(["--store", str(tmp_path / "invented.db"), "--timeout-seconds", "0.5"]) == 3
+    assert observed == [0.5]
+    assert capsys.readouterr().out == "REFUSED store_timeout\n"
