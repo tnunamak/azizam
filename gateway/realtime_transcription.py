@@ -32,6 +32,7 @@ from typing import Any, Awaitable, Callable, Mapping, Protocol, Sequence
 
 from gateway.engine_protocol.live_stt import Delta, Failure, Final, LiveTurn, Partial
 from gateway.pcm_resample import Resampler, make_resampler
+from gateway.transcription_text import join_transcription_text
 
 SESSION_ORIGINAL_RATE = 24000
 ACCEPTED_RATES = (16000, 24000, 48000)
@@ -907,7 +908,7 @@ class TranscriptionSession:
                                         "message": item.failure.message, "param": None}})
             self._record_turn(item, "failed", error_code=item.failure.code)
         else:
-            transcript = " ".join(piece.strip() for piece in item.finals if piece.strip())
+            transcript = join_transcription_text(item.finals)
             await self._send({"type": "conversation.item.input_audio_transcription.completed", "item_id": item.id,
                               "content_index": 0, "transcript": transcript, "usage": {"type": "duration", "seconds": seconds}})
             self._record_turn(item, "succeeded", error_code=None)

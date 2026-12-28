@@ -88,7 +88,7 @@ class BuildResponseTests(unittest.TestCase):
         req = rerank_api.parse_request({"query": "q", "documents": ["a", "b", "c"], "top_n": 2})
         upstream = {"results": [{"index": 0, "relevance_score": 0.5}, {"index": 1, "relevance_score": 0.9}, {"index": 2, "relevance_score": 0.5}]}
         out = rerank_api.build_response(req, upstream, model="rerank", default_return_documents=False)
-        self.assertEqual([r["index"] for r in out["results"]], [1, 0])
+        self.assertEqual([(r["index"], r["relevance_score"]) for r in out["results"]], [(1, 0.9), (0, 0.5)])
         self.assertEqual(out["data"], out["results"])
         self.assertNotIn("document", out["results"][0])
 
@@ -110,7 +110,7 @@ class RerankRouteTests(RouteCase):
                 resp = self._post({"model": "rerank-v3.5", "query": "paris france", "documents": DOCS, "top_n": 2}, path)
                 self.assertEqual(resp.status_code, 200, resp.text)
                 data = resp.json()
-                self.assertEqual([r["index"] for r in data["results"]], [0, 2])
+                self.assertEqual([(r["index"], r["relevance_score"]) for r in data["results"]], [(0, 2.0), (2, 1.0)])
                 self.assertEqual(data["results"], data["data"])
                 self.assertTrue(data["id"])
                 self.assertEqual(data["model"], "rerank-v3.5")
@@ -143,7 +143,7 @@ class RerankRouteTests(RouteCase):
         rows = resp.json()
         self.assertIsInstance(rows, list)
         self.assertEqual(set(rows[0]), {"index", "score", "text"})
-        self.assertEqual(rows[0]["index"], 0)
+        self.assertEqual([(row["index"], row["score"]) for row in rows], [(0, 1.0), (2, 1.0), (1, 0.0)])
 
     def test_model_names(self) -> None:
         self.use_upstream(_engine_answer)

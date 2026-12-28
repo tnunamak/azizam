@@ -49,6 +49,7 @@ from starlette.requests import ClientDisconnect
 
 from gateway import gateway_messages, off_loop_spawn, private_io, private_tmp, service_registry, stt_failure
 from gateway.client_errors import STT_SPLIT_BLOCKERS
+from gateway.transcription_text import join_transcription_text
 from gateway.alias_policy import transform_specs
 from gateway.resource_claims import (
     AdmissionDecision,
@@ -398,7 +399,11 @@ class SttExecutionConfig:
             raise SttConfigurationError("STT spool_dir must not be under /tmp")
 
         timeout = positive_float("backend_timeout_seconds", float(raw.get("timeout", 120)))
-        deadline = positive_float("deadline_seconds", max(timeout, 300.0))
+        # The longest recording is the one limit a person meets, so the time and the number of pieces follow from it:
+        # time to hear it at ten times its speed, and a piece for every shortest distance between two cuts.
+        max_duration = positive_float("max_duration_seconds", 14_400.0)
+        deadline = positive_float("deadline_seconds", max(timeout, 300.0, max_duration / 10))
+        pieces = math.ceil(max_duration / max(target - search, 1.0)) + 1
         if timeout > deadline:
             raise SttConfigurationError("STT backend_timeout_seconds cannot exceed deadline_seconds")
 
@@ -421,10 +426,10 @@ class SttExecutionConfig:
             ),
             max_input_bytes=positive_int("max_input_bytes", 536_870_912),
             max_decoded_bytes=positive_int("max_decoded_bytes", 1_073_741_824),
-            max_duration_seconds=positive_float("max_duration_seconds", 14_400.0),
+            max_duration_seconds=max_duration,
             max_sample_rate=positive_int("max_sample_rate", 48_000),
             max_channels=positive_int("max_channels", 2),
-            max_segments=positive_int("max_segments", 16),
+            max_segments=positive_int("max_segments", max(16, pieces)),
             max_files=positive_int("max_files", 8),
             max_fields=positive_int("max_fields", 100),
             max_field_bytes=positive_int("max_field_bytes", 65_536),
@@ -1899,8 +1904,7 @@ def merge_transcription_payloads(
     """Join the pieces' replies. Given ``pieces`` (each piece's start and end in the source), merge verbose_json."""
     if not payloads:
         raise SttChunkResponseError("STT chunks returned no transcription payload")
-    texts = [payload["text"].strip() for payload in payloads if payload["text"].strip()]
-    merged: dict[str, Any] = {"text": " ".join(texts)}
+    merged: dict[str, Any] = {"text": join_transcription_text(payload["text"] for payload in payloads)}
     if pieces is not None:
         merged = _merge_verbose(payloads, pieces, merged, duration_seconds=duration_seconds, sample_rate=sample_rate)
     usage = _merge_usage([payload.get("usage") for payload in payloads])
@@ -1943,8 +1947,10 @@ def _merge_verbose(
         if payload.get("words") is not None:
             words.extend(_shift_timed(word, offset, limit) for word in payload["words"])
     for field in ("task", "language"):
-        if payload_value := payloads[0].get(field):
-            merged[field] = payload_value
+        for payload in payloads:
+            if payload_value := payload.get(field):
+                merged[field] = payload_value
+                break
     if duration_seconds is not None:
         merged["duration"] = duration_seconds
     merged["segments"] = segments
