@@ -18,11 +18,17 @@ class ReconciliationExecutionFixture(unittest.IsolatedAsyncioTestCase):
     tearDown = execution_tests.ProviderExecutionTests.tearDown
     _execute = execution_tests.ProviderExecutionTests._execute
 
+    def room_for_one(self):
+        """A daily limit that the most one request can cost fits into, and two do not."""
+        most = providers.estimate_chat_cost(self.provider, self.body)
+        assert most.upper_bound
+        self.profile = plan_for('paid-app', paid=[self.provider.id], usd_per_day=str(most.usd * 3 / 2))
+
 
 class UnknownChargeExecutionTests(ReconciliationExecutionFixture):
-    async def test_malformed_completed_charge_blocks_second_dispatch(self):
-        self.profile = plan_for('paid-app', paid=['openrouter'], usd_per_day='0.02')
+    async def test_malformed_completed_charge_keeps_its_place_in_the_limit(self):
         self.body = {**self.body, 'stream': True}
+        self.room_for_one()
         send = AsyncMock(return_value=(_Client(), _Response(
             headers={'content-type': 'text/event-stream'}, chunks=[
                 b'data: malformed\n\n',
@@ -32,7 +38,7 @@ class UnknownChargeExecutionTests(ReconciliationExecutionFixture):
         await _body(first)
         second, _ = await self._execute(send=send)
         assert second.status_code == 402
-        assert b'provider_needs_reconciliation' in second.body
+        assert b'budget_exceeded' in second.body
         assert send.await_count == 1
         assert self.receipts[0].cost['reconciliation_status'] == 'needs_reconciliation'
 
@@ -129,8 +135,9 @@ class AutomaticReconciliationTests(ReconciliationExecutionFixture):
 
 
 class InterruptedChargeTests(ReconciliationExecutionFixture):
-    async def test_nonstream_read_error_blocks_next_admission(self):
+    async def test_nonstream_read_error_keeps_its_place_in_the_limit(self):
         from unittest.mock import patch
+        self.room_for_one()
         with patch('gateway.provider_execution.read_llm_response_body', side_effect=httpx.ReadError('interrupted')):
             response, _ = await self._execute()
         assert response.status_code == 502
@@ -237,6 +244,7 @@ class MalformedHeaderChargeTests(ReconciliationExecutionFixture):
         assert response.status_code == 200
         second, second_send = await self._execute()
         assert second.status_code == 402
+        assert b'provider_needs_reconciliation' in second.body
         second_send.assert_not_awaited()
 
 

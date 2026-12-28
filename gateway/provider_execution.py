@@ -687,8 +687,10 @@ async def execute_paid_litellm(
             )
             generation_id = generation_id or (body.get("id") if isinstance(body.get("id"), str) else None)
             providers.identify_provider_spend(reservation, generation_id=generation_id, path=ledger_path)
-            # Mark unknown charges before any lookup so concurrent admission fails closed.
-            final_cost = providers.settle_provider_spend(reservation, final_cost, path=ledger_path)
+            # Mark unknown charges before any lookup so concurrent admission counts them.
+            final_cost = providers.settle_provider_spend(
+                reservation, final_cost, path=ledger_path,
+                unreadable_cost=providers.names_an_unreadable_cost(body, response.headers))
             if final_cost.usd is None and generation_id:
                 from gateway.provider_reconciliation import lookup_generation_cost
                 reported_cost = await lookup_generation_cost(provider, generation_id)

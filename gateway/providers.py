@@ -827,6 +827,13 @@ def extract_provider_cost(
     return Cost(None, "unknown", provider.id, provider.cost_class)
 
 
+def names_an_unreadable_cost(body: Mapping[str, Any], headers: Mapping[str, str] | None = None) -> bool:
+    """The provider's answer names a cost, and it is no amount: nobody knows how high that bill is."""
+    usage = body.get("usage")
+    named = (usage.get("cost") if isinstance(usage, Mapping) else None, (headers or {}).get("x-litellm-response-cost"))
+    return any(value is not None and value != "" and _decimal_or_none(value) is None for value in named)
+
+
 def resolve_provider_model(provider: ProviderRef, model: str) -> str:
     """Resolve registry model aliases using the same mapping as LiteLLM dispatch."""
     from gateway.litellm_substrate import litellm_provider_model_lookup
@@ -1043,9 +1050,8 @@ async def call_typesafe_systemone(
             headers=response.headers,
             price_model_fallback=str(body.get("model") or ""),
         )
-        named = payload["usage"].get("cost") if isinstance(payload.get("usage"), Mapping) else None
         actual_cost = settle_provider_spend(reservation, actual_cost, path=ledger_path,
-                                            unreadable_cost=named is not None and _decimal_or_none(named) is None)
+                                            unreadable_cost=names_an_unreadable_cost(payload))
         return payload, actual_cost, extract_usage(payload), reservation
     except httpx.TimeoutException as exc:
         raise ProviderTimeout("provider request timed out") from exc
