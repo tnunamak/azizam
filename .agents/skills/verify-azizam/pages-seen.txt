@@ -6,6 +6,7 @@
     - text: Describe what you want
     - textbox "Describe what you want"
     - button "Fixture Public"
+    - paragraph: Write what you want to start
     - paragraph: No charge
     - button "Send" [disabled]
     - group "What to make":
@@ -123,6 +124,7 @@ cannot be pressed
 no longer: - text: Describe what you want
 no longer: - textbox "Describe what you want"
 no longer: - button "Fixture Public"
+no longer: - paragraph: Write what you want to start
 no longer: - paragraph: No charge
 no longer: - button "Send" [disabled]
 no longer: - button "Chat" [pressed]
@@ -162,6 +164,7 @@ no longer: - button "Video"
 no longer: - text: Describe what you want
 no longer: - textbox "Describe what you want"
 no longer: - button "Fixture Public"
+no longer: - paragraph: Write what you want to start
 no longer: - paragraph: No charge
 no longer: - button "Send" [disabled]
 no longer: - button "Chat" [pressed]
@@ -1248,16 +1251,6 @@ only on a phone: - button "Older" [disabled]
         - 'row "Request details: Chat by owner@example.test"':
           - 'cell "Request details: Chat by owner@example.test"':
             - 'button "Request details: Chat by owner@example.test"':
-              - paragraph: Chat Part of another request
-              - paragraph: owner@example.test · owner@example.test personal access
-              - text: Failed
-              - paragraph:
-                - time: <ago>
-                - text: · 2.5 s
-              - paragraph: "Cost: Cost not recorded"
-        - 'row "Request details: Chat by owner@example.test"':
-          - 'cell "Request details: Chat by owner@example.test"':
-            - 'button "Request details: Chat by owner@example.test"':
               - paragraph: Chat
               - paragraph: owner@example.test · owner@example.test personal access · Fixture Public
               - text: Failed
@@ -1265,6 +1258,16 @@ only on a phone: - button "Older" [disabled]
                 - time: <ago>
                 - text: · 2.5 s
               - paragraph: "Cost: Local · no charge"
+        - 'row "Request details: Chat by owner@example.test"':
+          - 'cell "Request details: Chat by owner@example.test"':
+            - 'button "Request details: Chat by owner@example.test"':
+              - paragraph: Chat Part of another request
+              - paragraph: owner@example.test · owner@example.test personal access
+              - text: Failed
+              - paragraph:
+                - time: <ago>
+                - text: · 2.5 s
+              - paragraph: "Cost: Cost not recorded"
         - 'row "Request details: Chat by owner@example.test"':
           - 'cell "Request details: Chat by owner@example.test"':
             - 'button "Request details: Chat by owner@example.test"':
@@ -1350,16 +1353,16 @@ on a phone: cut: "· Zeta Large 9"
       - paragraph: Created the first app key
       - paragraph: owner@example.test · Key
       - time: <ago>
+    - 'button "Details: Added an account to this browser by owner@example.test"':
+      - paragraph: Added an account to this browser
+      - paragraph: owner@example.test · Person
+      - time: <ago>
     - 'button "Details: Created an app by owner@example.test"':
       - paragraph: Created an app
       - paragraph: owner@example.test · App
       - time: <ago>
     - 'button "Details: Set up the owner account by owner@example.test"':
       - paragraph: Set up the owner account
-      - paragraph: owner@example.test · Person
-      - time: <ago>
-    - 'button "Details: Added an account to this browser by owner@example.test"':
-      - paragraph: Added an account to this browser
       - paragraph: owner@example.test · Person
       - time: <ago>
     - 'button "Details: Added the initial engine configuration by System"':
@@ -1455,16 +1458,6 @@ no longer: - paragraph: "Cost: Local · no charge"
 no longer: - 'row "Request details: Chat by owner@example.test"':
 no longer: - 'cell "Request details: Chat by owner@example.test"':
 no longer: - 'button "Request details: Chat by owner@example.test"':
-no longer: - paragraph: Chat Part of another request
-no longer: - paragraph: owner@example.test · owner@example.test personal access
-no longer: - text: Failed
-no longer: - paragraph:
-no longer: - time: <ago>
-no longer: - text: · 2.5 s
-no longer: - paragraph: "Cost: Cost not recorded"
-no longer: - 'row "Request details: Chat by owner@example.test"':
-no longer: - 'cell "Request details: Chat by owner@example.test"':
-no longer: - 'button "Request details: Chat by owner@example.test"':
 no longer: - paragraph: Chat
 no longer: - paragraph: owner@example.test · owner@example.test personal access · Fixture Public
 no longer: - text: Failed
@@ -1472,6 +1465,16 @@ no longer: - paragraph:
 no longer: - time: <ago>
 no longer: - text: · 2.5 s
 no longer: - paragraph: "Cost: Local · no charge"
+no longer: - 'row "Request details: Chat by owner@example.test"':
+no longer: - 'cell "Request details: Chat by owner@example.test"':
+no longer: - 'button "Request details: Chat by owner@example.test"':
+no longer: - paragraph: Chat Part of another request
+no longer: - paragraph: owner@example.test · owner@example.test personal access
+no longer: - text: Failed
+no longer: - paragraph:
+no longer: - time: <ago>
+no longer: - text: · 2.5 s
+no longer: - paragraph: "Cost: Cost not recorded"
 no longer: - 'row "Request details: Chat by owner@example.test"':
 no longer: - 'cell "Request details: Chat by owner@example.test"':
 no longer: - 'button "Request details: Chat by owner@example.test"':
@@ -1619,16 +1622,6 @@ only on a phone: - paragraph: "Cost: Local · no charge"
 only on a phone: - 'row "Request details: Chat by owner@example.test"':
 only on a phone: - 'cell "Request details: Chat by owner@example.test"':
 only on a phone: - 'button "Request details: Chat by owner@example.test"':
-only on a phone: - paragraph: Chat Part of another request
-only on a phone: - paragraph: owner@example.test · owner@example.test personal access
-only on a phone: - text: Failed
-only on a phone: - paragraph:
-only on a phone: - time: <ago>
-only on a phone: - text: · 2.5 s
-only on a phone: - paragraph: "Cost: Cost not recorded"
-only on a phone: - 'row "Request details: Chat by owner@example.test"':
-only on a phone: - 'cell "Request details: Chat by owner@example.test"':
-only on a phone: - 'button "Request details: Chat by owner@example.test"':
 only on a phone: - paragraph: Chat
 only on a phone: - paragraph: owner@example.test · owner@example.test personal access · Fixture Public
 only on a phone: - text: Failed
@@ -1636,6 +1629,16 @@ only on a phone: - paragraph:
 only on a phone: - time: <ago>
 only on a phone: - text: · 2.5 s
 only on a phone: - paragraph: "Cost: Local · no charge"
+only on a phone: - 'row "Request details: Chat by owner@example.test"':
+only on a phone: - 'cell "Request details: Chat by owner@example.test"':
+only on a phone: - 'button "Request details: Chat by owner@example.test"':
+only on a phone: - paragraph: Chat Part of another request
+only on a phone: - paragraph: owner@example.test · owner@example.test personal access
+only on a phone: - text: Failed
+only on a phone: - paragraph:
+only on a phone: - time: <ago>
+only on a phone: - text: · 2.5 s
+only on a phone: - paragraph: "Cost: Cost not recorded"
 only on a phone: - 'row "Request details: Chat by owner@example.test"':
 only on a phone: - 'cell "Request details: Chat by owner@example.test"':
 only on a phone: - 'button "Request details: Chat by owner@example.test"':
@@ -1792,16 +1795,6 @@ only on a phone: - paragraph: "Cost: Local · no charge"
 only on a phone: - 'row "Request details: Chat by owner@example.test"':
 only on a phone: - 'cell "Request details: Chat by owner@example.test"':
 only on a phone: - 'button "Request details: Chat by owner@example.test"':
-only on a phone: - paragraph: Chat Part of another request
-only on a phone: - paragraph: owner@example.test · owner@example.test personal access
-only on a phone: - text: Failed
-only on a phone: - paragraph:
-only on a phone: - time: <ago>
-only on a phone: - text: · 2.5 s
-only on a phone: - paragraph: "Cost: Cost not recorded"
-only on a phone: - 'row "Request details: Chat by owner@example.test"':
-only on a phone: - 'cell "Request details: Chat by owner@example.test"':
-only on a phone: - 'button "Request details: Chat by owner@example.test"':
 only on a phone: - paragraph: Chat
 only on a phone: - paragraph: owner@example.test · owner@example.test personal access · Fixture Public
 only on a phone: - text: Failed
@@ -1809,6 +1802,16 @@ only on a phone: - paragraph:
 only on a phone: - time: <ago>
 only on a phone: - text: · 2.5 s
 only on a phone: - paragraph: "Cost: Local · no charge"
+only on a phone: - 'row "Request details: Chat by owner@example.test"':
+only on a phone: - 'cell "Request details: Chat by owner@example.test"':
+only on a phone: - 'button "Request details: Chat by owner@example.test"':
+only on a phone: - paragraph: Chat Part of another request
+only on a phone: - paragraph: owner@example.test · owner@example.test personal access
+only on a phone: - text: Failed
+only on a phone: - paragraph:
+only on a phone: - time: <ago>
+only on a phone: - text: · 2.5 s
+only on a phone: - paragraph: "Cost: Cost not recorded"
 only on a phone: - 'row "Request details: Chat by owner@example.test"':
 only on a phone: - 'cell "Request details: Chat by owner@example.test"':
 only on a phone: - 'button "Request details: Chat by owner@example.test"':
@@ -2073,7 +2076,8 @@ on a phone: broken word: "<id>" in "Request ID: <req id>"
   - term: Failed requests
   - definition: "2"
   - definition: Less than 0.1% of requests this month
-  - text: Requests by day Daily request totals this month
+  - heading "Requests by day" [level=2]
+  - text: Daily request totals this month
   - application: <date> 0 3 6 9 12
   - group: View daily totals
   - heading "By task" [level=2]
@@ -2111,7 +2115,8 @@ on a phone: broken word: "<id>" in "Request ID: <req id>"
         - cell "1 request"
         - cell "0%"
         - cell "Local · no charge"
-  - text: Models Request counts and recorded spend this month, busiest models first
+  - heading "Models" [level=2]
+  - text: Request counts and recorded spend this month, busiest models first
   - table "Models":
     - rowgroup:
       - row "Task and model Requests Spend (USD)":
@@ -2188,7 +2193,8 @@ only on a phone: - definition: Images, videos and audio this month
 only on a phone: - term: Failed requests
 only on a phone: - definition: "2"
 only on a phone: - definition: Less than 0.1% of requests this month
-only on a phone: - text: Requests by day Daily request totals this month
+only on a phone: - heading "Requests by day" [level=2]
+only on a phone: - text: Daily request totals this month
 only on a phone: - application: <date> 0 3 6 9 12
 only on a phone: - group: View daily totals
 only on a phone: - heading "By task" [level=2]
@@ -2220,7 +2226,8 @@ only on a phone: - row "Read text aloud 1 request Local · no charge":
 only on a phone: - cell "Read text aloud"
 only on a phone: - cell "1 request"
 only on a phone: - cell "Local · no charge"
-only on a phone: - text: Models Request counts and recorded spend this month, busiest models first
+only on a phone: - heading "Models" [level=2]
+only on a phone: - text: Request counts and recorded spend this month, busiest models first
 only on a phone: - table "Models":
 only on a phone: - rowgroup:
 only on a phone: - row "Task and model Requests Spend (USD)":
@@ -2279,7 +2286,8 @@ only on a phone: - definition: Images, videos and audio this month
 only on a phone: - term: Failed requests
 only on a phone: - definition: "2"
 only on a phone: - definition: Less than 0.1% of requests this month
-only on a phone: - text: Requests by day Daily request totals this month
+only on a phone: - heading "Requests by day" [level=2]
+only on a phone: - text: Daily request totals this month
 only on a phone: - application: <date> 0 3 6 9 12
 only on a phone: - group: View daily totals
 only on a phone: - heading "By task" [level=2]
@@ -2311,7 +2319,8 @@ only on a phone: - row "Read text aloud 1 request Local · no charge":
 only on a phone: - cell "Read text aloud"
 only on a phone: - cell "1 request"
 only on a phone: - cell "Local · no charge"
-only on a phone: - text: Models Request counts and recorded spend this month, busiest models first
+only on a phone: - heading "Models" [level=2]
+only on a phone: - text: Request counts and recorded spend this month, busiest models first
 only on a phone: - table "Models":
 only on a phone: - rowgroup:
 only on a phone: - row "Task and model Requests Spend (USD)":
@@ -2342,7 +2351,8 @@ only on a phone: - cell "Local · no charge"
 only on a phone: - button "View all 7 models"
 ## /usage/ > View recent requests
   - button "Hide recent requests" [expanded]
-  - text: Recent request receipts Open a receipt to see what happened to a recent request.
+  - heading "Recent request receipts" [level=2]
+  - text: Open a receipt to see what happened to a recent request.
   - button "Download CSV"
   - paragraph: 10 requests below. Older requests this month are not included.
   - button "Receipt details for Chat request · owner@example.test":
@@ -3895,7 +3905,8 @@ no longer: - switch "Show unavailable"
     - tab "JavaScript"
   - tabpanel "curl":
     - button "Copy curl code"
-    - code: "OPENAI_BASE_URL='<address>/openai/v1' MODEL='fixture-ears' # Use $MODEL in the model field of your requests. curl \"$OPENAI_BASE_URL/models\" \\ -H \"Authorization: Bearer YOUR_KEY\""
+    - group "curl code":
+      - code: "OPENAI_BASE_URL='<address>/openai/v1' MODEL='fixture-ears' # Use $MODEL in the model field of your requests. curl \"$OPENAI_BASE_URL/models\" \\ -H \"Authorization: Bearer YOUR_KEY\""
   - status
   - heading "Example for app setup" [level=3]
   - tablist "Code language":
@@ -3904,7 +3915,8 @@ no longer: - switch "Show unavailable"
     - tab "JavaScript"
   - tabpanel "curl":
     - button "Copy curl code"
-    - code: "curl '<address>/v1/audio/speech' \\ -H \"Authorization: Bearer $AZIZAM_API_KEY\" \\ -H \"Content-Type: application/json\" \\ -d '{\"model\":\"fixture-ears\",\"input\":\"Hello\",\"voice\":\"alloy\"}' \\ --output speech.mp3"
+    - group "curl code":
+      - code: "curl '<address>/v1/audio/speech' \\ -H \"Authorization: Bearer $AZIZAM_API_KEY\" \\ -H \"Content-Type: application/json\" \\ -d '{\"model\":\"fixture-ears\",\"input\":\"Hello\",\"voice\":\"alloy\"}' \\ --output speech.mp3"
   - status
   - heading "Recent activity" [level=3]
   - list:
@@ -3948,7 +3960,8 @@ on a phone: broken word: "your" in "OPENAI_BASE_URL='<address>/openai/v1' MODEL=
     - tab "JavaScript"
   - tabpanel "curl":
     - button "Copy curl code"
-    - code: "OPENAI_BASE_URL='<address>/openai/v1' MODEL='fixture-public' # Use $MODEL in the model field of your requests. curl \"$OPENAI_BASE_URL/models\" \\ -H \"Authorization: Bearer YOUR_KEY\""
+    - group "curl code":
+      - code: "OPENAI_BASE_URL='<address>/openai/v1' MODEL='fixture-public' # Use $MODEL in the model field of your requests. curl \"$OPENAI_BASE_URL/models\" \\ -H \"Authorization: Bearer YOUR_KEY\""
   - status
   - heading "Example for app setup" [level=3]
   - tablist "Code language":
@@ -3957,7 +3970,8 @@ on a phone: broken word: "your" in "OPENAI_BASE_URL='<address>/openai/v1' MODEL=
     - tab "JavaScript"
   - tabpanel "curl":
     - button "Copy curl code"
-    - code: "curl '<address>/v1/chat/completions' \\ -H \"Authorization: Bearer $AZIZAM_API_KEY\" \\ -H \"Content-Type: application/json\" \\ -d '{\"model\":\"fixture-public\",\"messages\":[{\"role\":\"user\",\"content\":\"Hello\"}]}'"
+    - group "curl code":
+      - code: "curl '<address>/v1/chat/completions' \\ -H \"Authorization: Bearer $AZIZAM_API_KEY\" \\ -H \"Content-Type: application/json\" \\ -d '{\"model\":\"fixture-public\",\"messages\":[{\"role\":\"user\",\"content\":\"Hello\"}]}'"
   - status
   - heading "Recent activity" [level=3]
   - list:
@@ -4006,7 +4020,8 @@ on a phone: broken word: "your" in "OPENAI_BASE_URL='<address>/openai/v1' MODEL=
     - tab "JavaScript"
   - tabpanel "curl":
     - button "Copy curl code"
-    - code: "OPENAI_BASE_URL='<address>/openai/v1' MODEL='fixture-voice' # Use $MODEL in the model field of your requests. curl \"$OPENAI_BASE_URL/models\" \\ -H \"Authorization: Bearer YOUR_KEY\""
+    - group "curl code":
+      - code: "OPENAI_BASE_URL='<address>/openai/v1' MODEL='fixture-voice' # Use $MODEL in the model field of your requests. curl \"$OPENAI_BASE_URL/models\" \\ -H \"Authorization: Bearer YOUR_KEY\""
   - status
   - heading "Example for app setup" [level=3]
   - tablist "Code language":
@@ -4015,7 +4030,8 @@ on a phone: broken word: "your" in "OPENAI_BASE_URL='<address>/openai/v1' MODEL=
     - tab "JavaScript"
   - tabpanel "curl":
     - button "Copy curl code"
-    - code: "curl '<address>/v1/audio/speech' \\ -H \"Authorization: Bearer $AZIZAM_API_KEY\" \\ -H \"Content-Type: application/json\" \\ -d '{\"model\":\"fixture-voice\",\"input\":\"Hello\",\"voice\":\"alloy\"}' \\ --output speech.mp3"
+    - group "curl code":
+      - code: "curl '<address>/v1/audio/speech' \\ -H \"Authorization: Bearer $AZIZAM_API_KEY\" \\ -H \"Content-Type: application/json\" \\ -d '{\"model\":\"fixture-voice\",\"input\":\"Hello\",\"voice\":\"alloy\"}' \\ --output speech.mp3"
   - status
   - heading "Recent activity" [level=3]
   - list:
@@ -4052,7 +4068,8 @@ on a phone: broken word: "your" in "OPENAI_BASE_URL='<address>/openai/v1' MODEL=
     - tab "JavaScript"
   - tabpanel "curl":
     - button "Copy curl code"
-    - code: "OPENAI_BASE_URL='<address>/openai/v1' MODEL='alpha-small-1' # Use $MODEL in the model field of your requests. curl \"$OPENAI_BASE_URL/models\" \\ -H \"Authorization: Bearer YOUR_KEY\""
+    - group "curl code":
+      - code: "OPENAI_BASE_URL='<address>/openai/v1' MODEL='alpha-small-1' # Use $MODEL in the model field of your requests. curl \"$OPENAI_BASE_URL/models\" \\ -H \"Authorization: Bearer YOUR_KEY\""
   - status
   - heading "Example for app setup" [level=3]
   - tablist "Code language":
@@ -4061,7 +4078,8 @@ on a phone: broken word: "your" in "OPENAI_BASE_URL='<address>/openai/v1' MODEL=
     - tab "JavaScript"
   - tabpanel "curl":
     - button "Copy curl code"
-    - code: "curl '<address>/v1/chat/completions' \\ -H \"Authorization: Bearer $AZIZAM_API_KEY\" \\ -H \"Content-Type: application/json\" \\ -d '{\"model\":\"alpha-small-1\",\"messages\":[{\"role\":\"user\",\"content\":\"Hello\"}]}'"
+    - group "curl code":
+      - code: "curl '<address>/v1/chat/completions' \\ -H \"Authorization: Bearer $AZIZAM_API_KEY\" \\ -H \"Content-Type: application/json\" \\ -d '{\"model\":\"alpha-small-1\",\"messages\":[{\"role\":\"user\",\"content\":\"Hello\"}]}'"
   - status
   - heading "Recent activity" [level=3]
   - paragraph: No recent requests were reported. Use this model in an app, then check Usage for results.
@@ -4095,7 +4113,8 @@ on a phone: broken word: "your" in "OPENAI_BASE_URL='<address>/openai/v1' MODEL=
     - tab "JavaScript"
   - tabpanel "curl":
     - button "Copy curl code"
-    - code: "OPENAI_BASE_URL='<address>/openai/v1' MODEL='middle-long-named-model-7' # Use $MODEL in the model field of your requests. curl \"$OPENAI_BASE_URL/models\" \\ -H \"Authorization: Bearer YOUR_KEY\""
+    - group "curl code":
+      - code: "OPENAI_BASE_URL='<address>/openai/v1' MODEL='middle-long-named-model-7' # Use $MODEL in the model field of your requests. curl \"$OPENAI_BASE_URL/models\" \\ -H \"Authorization: Bearer YOUR_KEY\""
   - status
   - heading "Example for app setup" [level=3]
   - tablist "Code language":
@@ -4104,7 +4123,8 @@ on a phone: broken word: "your" in "OPENAI_BASE_URL='<address>/openai/v1' MODEL=
     - tab "JavaScript"
   - tabpanel "curl":
     - button "Copy curl code"
-    - code: "curl '<address>/v1/chat/completions' \\ -H \"Authorization: Bearer $AZIZAM_API_KEY\" \\ -H \"Content-Type: application/json\" \\ -d '{\"model\":\"middle-long-named-model-7\",\"messages\":[{\"role\":\"user\",\"content\":\"Hello\"}]}'"
+    - group "curl code":
+      - code: "curl '<address>/v1/chat/completions' \\ -H \"Authorization: Bearer $AZIZAM_API_KEY\" \\ -H \"Content-Type: application/json\" \\ -d '{\"model\":\"middle-long-named-model-7\",\"messages\":[{\"role\":\"user\",\"content\":\"Hello\"}]}'"
   - status
   - heading "Recent activity" [level=3]
   - paragraph: No recent requests were reported. Use this model in an app, then check Usage for results.
@@ -4138,7 +4158,8 @@ on a phone: broken word: "your" in "OPENAI_BASE_URL='<address>/openai/v1' MODEL=
     - tab "JavaScript"
   - tabpanel "curl":
     - button "Copy curl code"
-    - code: "OPENAI_BASE_URL='<address>/openai/v1' MODEL='zeta-large-9' # Use $MODEL in the model field of your requests. curl \"$OPENAI_BASE_URL/models\" \\ -H \"Authorization: Bearer YOUR_KEY\""
+    - group "curl code":
+      - code: "OPENAI_BASE_URL='<address>/openai/v1' MODEL='zeta-large-9' # Use $MODEL in the model field of your requests. curl \"$OPENAI_BASE_URL/models\" \\ -H \"Authorization: Bearer YOUR_KEY\""
   - status
   - heading "Example for app setup" [level=3]
   - tablist "Code language":
@@ -4147,7 +4168,8 @@ on a phone: broken word: "your" in "OPENAI_BASE_URL='<address>/openai/v1' MODEL=
     - tab "JavaScript"
   - tabpanel "curl":
     - button "Copy curl code"
-    - code: "curl '<address>/v1/chat/completions' \\ -H \"Authorization: Bearer $AZIZAM_API_KEY\" \\ -H \"Content-Type: application/json\" \\ -d '{\"model\":\"zeta-large-9\",\"messages\":[{\"role\":\"user\",\"content\":\"Hello\"}]}'"
+    - group "curl code":
+      - code: "curl '<address>/v1/chat/completions' \\ -H \"Authorization: Bearer $AZIZAM_API_KEY\" \\ -H \"Content-Type: application/json\" \\ -d '{\"model\":\"zeta-large-9\",\"messages\":[{\"role\":\"user\",\"content\":\"Hello\"}]}'"
   - status
   - heading "Recent activity" [level=3]
   - paragraph: No recent requests were reported. Use this model in an app, then check Usage for results.
@@ -4188,7 +4210,8 @@ on a phone: broken word: "your" in "OPENAI_BASE_URL='<address>/openai/v1' MODEL=
     - tab "JavaScript"
   - tabpanel "curl":
     - button "Copy curl code"
-    - code: "OPENAI_BASE_URL='<address>/openai/v1' MODEL='ideogram-4.6' # Use $MODEL in the model field of your requests. curl \"$OPENAI_BASE_URL/models\" \\ -H \"Authorization: Bearer YOUR_KEY\""
+    - group "curl code":
+      - code: "OPENAI_BASE_URL='<address>/openai/v1' MODEL='ideogram-4.6' # Use $MODEL in the model field of your requests. curl \"$OPENAI_BASE_URL/models\" \\ -H \"Authorization: Bearer YOUR_KEY\""
   - status
   - heading "Example for app setup" [level=3]
   - tablist "Code language":
@@ -4197,7 +4220,8 @@ on a phone: broken word: "your" in "OPENAI_BASE_URL='<address>/openai/v1' MODEL=
     - tab "JavaScript"
   - tabpanel "curl":
     - button "Copy curl code"
-    - code: "curl '<address>/v1/images/generations' \\ -H \"Authorization: Bearer $AZIZAM_API_KEY\" \\ -H \"Content-Type: application/json\" \\ -d '{\"model\":\"ideogram-4.6\",\"prompt\":\"A small red cabin\"}'"
+    - group "curl code":
+      - code: "curl '<address>/v1/images/generations' \\ -H \"Authorization: Bearer $AZIZAM_API_KEY\" \\ -H \"Content-Type: application/json\" \\ -d '{\"model\":\"ideogram-4.6\",\"prompt\":\"A small red cabin\"}'"
   - status
   - heading "Recent activity" [level=3]
   - paragraph: No recent requests were reported. Use this model in an app, then check Usage for results.
@@ -4234,7 +4258,8 @@ on a phone: broken word: "your" in "OPENAI_BASE_URL='<address>/openai/v1' MODEL=
     - tab "JavaScript"
   - tabpanel "curl":
     - button "Copy curl code"
-    - code: "OPENAI_BASE_URL='<address>/openai/v1' MODEL='krea2-turbo' # Use $MODEL in the model field of your requests. curl \"$OPENAI_BASE_URL/models\" \\ -H \"Authorization: Bearer YOUR_KEY\""
+    - group "curl code":
+      - code: "OPENAI_BASE_URL='<address>/openai/v1' MODEL='krea2-turbo' # Use $MODEL in the model field of your requests. curl \"$OPENAI_BASE_URL/models\" \\ -H \"Authorization: Bearer YOUR_KEY\""
   - status
   - heading "Example for app setup" [level=3]
   - tablist "Code language":
@@ -4243,7 +4268,8 @@ on a phone: broken word: "your" in "OPENAI_BASE_URL='<address>/openai/v1' MODEL=
     - tab "JavaScript"
   - tabpanel "curl":
     - button "Copy curl code"
-    - code: "curl '<address>/v1/images/generations' \\ -H \"Authorization: Bearer $AZIZAM_API_KEY\" \\ -H \"Content-Type: application/json\" \\ -d '{\"model\":\"krea2-turbo\",\"prompt\":\"A small red cabin\"}'"
+    - group "curl code":
+      - code: "curl '<address>/v1/images/generations' \\ -H \"Authorization: Bearer $AZIZAM_API_KEY\" \\ -H \"Content-Type: application/json\" \\ -d '{\"model\":\"krea2-turbo\",\"prompt\":\"A small red cabin\"}'"
   - status
   - heading "Recent activity" [level=3]
   - list:
@@ -4289,7 +4315,8 @@ on a phone: broken word: "your" in "OPENAI_BASE_URL='<address>/openai/v1' MODEL=
     - tab "JavaScript"
   - tabpanel "curl":
     - button "Copy curl code"
-    - code: "OPENAI_BASE_URL='<address>/openai/v1' MODEL='qwen-image-2.1-edit' # Use $MODEL in the model field of your requests. curl \"$OPENAI_BASE_URL/models\" \\ -H \"Authorization: Bearer YOUR_KEY\""
+    - group "curl code":
+      - code: "OPENAI_BASE_URL='<address>/openai/v1' MODEL='qwen-image-2.1-edit' # Use $MODEL in the model field of your requests. curl \"$OPENAI_BASE_URL/models\" \\ -H \"Authorization: Bearer YOUR_KEY\""
   - status
   - heading "Example for app setup" [level=3]
   - tablist "Code language":
@@ -4298,7 +4325,8 @@ on a phone: broken word: "your" in "OPENAI_BASE_URL='<address>/openai/v1' MODEL=
     - tab "JavaScript"
   - tabpanel "curl":
     - button "Copy curl code"
-    - code: "curl '<address>/v1/images/edits' \\ -H \"Authorization: Bearer $AZIZAM_API_KEY\" \\ --form-string 'model=qwen-image-2.1-edit' \\ --form-string 'prompt=Replace the sky' \\ -F image=@sample.png"
+    - group "curl code":
+      - code: "curl '<address>/v1/images/edits' \\ -H \"Authorization: Bearer $AZIZAM_API_KEY\" \\ --form-string 'model=qwen-image-2.1-edit' \\ --form-string 'prompt=Replace the sky' \\ -F image=@sample.png"
   - status
   - heading "Recent activity" [level=3]
   - list:
@@ -4338,7 +4366,8 @@ on a phone: broken word: "your" in "OPENAI_BASE_URL='<address>/openai/v1' MODEL=
     - tab "JavaScript"
   - tabpanel "curl":
     - button "Copy curl code"
-    - code: "OPENAI_BASE_URL='<address>/openai/v1' MODEL='seedvr2-upscale' # Use $MODEL in the model field of your requests. curl \"$OPENAI_BASE_URL/models\" \\ -H \"Authorization: Bearer YOUR_KEY\""
+    - group "curl code":
+      - code: "OPENAI_BASE_URL='<address>/openai/v1' MODEL='seedvr2-upscale' # Use $MODEL in the model field of your requests. curl \"$OPENAI_BASE_URL/models\" \\ -H \"Authorization: Bearer YOUR_KEY\""
   - status
   - heading "Example for app setup" [level=3]
   - tablist "Code language":
@@ -4347,7 +4376,8 @@ on a phone: broken word: "your" in "OPENAI_BASE_URL='<address>/openai/v1' MODEL=
     - tab "JavaScript"
   - tabpanel "curl":
     - button "Copy curl code"
-    - code: "curl '<address>/v1/images/edits' \\ -H \"Authorization: Bearer $AZIZAM_API_KEY\" \\ --form-string 'model=seedvr2-upscale' \\ --form-string 'prompt=Replace the sky' \\ -F image=@sample.png"
+    - group "curl code":
+      - code: "curl '<address>/v1/images/edits' \\ -H \"Authorization: Bearer $AZIZAM_API_KEY\" \\ --form-string 'model=seedvr2-upscale' \\ --form-string 'prompt=Replace the sky' \\ -F image=@sample.png"
   - status
   - heading "Recent activity" [level=3]
   - paragraph: No recent requests were reported. Use this model in an app, then check Usage for results.
@@ -4392,7 +4422,8 @@ on a phone: broken word: "your" in "OPENAI_BASE_URL='<address>/openai/v1' MODEL=
     - tab "JavaScript"
   - tabpanel "curl":
     - button "Copy curl code"
-    - code: "OPENAI_BASE_URL='<address>/openai/v1' MODEL='video-ltx-2.5-i2v' # Use $MODEL in the model field of your requests. curl \"$OPENAI_BASE_URL/models\" \\ -H \"Authorization: Bearer YOUR_KEY\""
+    - group "curl code":
+      - code: "OPENAI_BASE_URL='<address>/openai/v1' MODEL='video-ltx-2.5-i2v' # Use $MODEL in the model field of your requests. curl \"$OPENAI_BASE_URL/models\" \\ -H \"Authorization: Bearer YOUR_KEY\""
   - status
   - heading "Example for app setup" [level=3]
   - tablist "Code language":
@@ -4401,7 +4432,8 @@ on a phone: broken word: "your" in "OPENAI_BASE_URL='<address>/openai/v1' MODEL=
     - tab "JavaScript"
   - tabpanel "curl":
     - button "Copy curl code"
-    - code: "curl '<address>/v1/videos' \\ -H \"Authorization: Bearer $AZIZAM_API_KEY\" \\ -H \"Content-Type: application/json\" \\ -d '{\"model\":\"video-ltx-2.5-i2v\",\"prompt\":\"A kite above a beach\"}'"
+    - group "curl code":
+      - code: "curl '<address>/v1/videos' \\ -H \"Authorization: Bearer $AZIZAM_API_KEY\" \\ -H \"Content-Type: application/json\" \\ -d '{\"model\":\"video-ltx-2.5-i2v\",\"prompt\":\"A kite above a beach\"}'"
   - status
   - heading "Recent activity" [level=3]
   - paragraph: No recent requests were reported. Use this model in an app, then check Usage for results.
@@ -4445,7 +4477,8 @@ on a phone: broken word: "your" in "OPENAI_BASE_URL='<address>/openai/v1' MODEL=
     - tab "JavaScript"
   - tabpanel "curl":
     - button "Copy curl code"
-    - code: "OPENAI_BASE_URL='<address>/openai/v1' MODEL='video-ltx-2.5-keyframes' # Use $MODEL in the model field of your requests. curl \"$OPENAI_BASE_URL/models\" \\ -H \"Authorization: Bearer YOUR_KEY\""
+    - group "curl code":
+      - code: "OPENAI_BASE_URL='<address>/openai/v1' MODEL='video-ltx-2.5-keyframes' # Use $MODEL in the model field of your requests. curl \"$OPENAI_BASE_URL/models\" \\ -H \"Authorization: Bearer YOUR_KEY\""
   - status
   - heading "Example for app setup" [level=3]
   - tablist "Code language":
@@ -4454,7 +4487,8 @@ on a phone: broken word: "your" in "OPENAI_BASE_URL='<address>/openai/v1' MODEL=
     - tab "JavaScript"
   - tabpanel "curl":
     - button "Copy curl code"
-    - code: "curl '<address>/v1/videos' \\ -H \"Authorization: Bearer $AZIZAM_API_KEY\" \\ -H \"Content-Type: application/json\" \\ -d '{\"model\":\"video-ltx-2.5-keyframes\",\"prompt\":\"A kite above a beach\"}'"
+    - group "curl code":
+      - code: "curl '<address>/v1/videos' \\ -H \"Authorization: Bearer $AZIZAM_API_KEY\" \\ -H \"Content-Type: application/json\" \\ -d '{\"model\":\"video-ltx-2.5-keyframes\",\"prompt\":\"A kite above a beach\"}'"
   - status
   - heading "Recent activity" [level=3]
   - paragraph: No recent requests were reported. Use this model in an app, then check Usage for results.
@@ -4499,7 +4533,8 @@ on a phone: broken word: "your" in "OPENAI_BASE_URL='<address>/openai/v1' MODEL=
     - tab "JavaScript"
   - tabpanel "curl":
     - button "Copy curl code"
-    - code: "OPENAI_BASE_URL='<address>/openai/v1' MODEL='video-ltx-2.5-keyframes-mid' # Use $MODEL in the model field of your requests. curl \"$OPENAI_BASE_URL/models\" \\ -H \"Authorization: Bearer YOUR_KEY\""
+    - group "curl code":
+      - code: "OPENAI_BASE_URL='<address>/openai/v1' MODEL='video-ltx-2.5-keyframes-mid' # Use $MODEL in the model field of your requests. curl \"$OPENAI_BASE_URL/models\" \\ -H \"Authorization: Bearer YOUR_KEY\""
   - status
   - heading "Example for app setup" [level=3]
   - tablist "Code language":
@@ -4508,7 +4543,8 @@ on a phone: broken word: "your" in "OPENAI_BASE_URL='<address>/openai/v1' MODEL=
     - tab "JavaScript"
   - tabpanel "curl":
     - button "Copy curl code"
-    - code: "curl '<address>/v1/videos' \\ -H \"Authorization: Bearer $AZIZAM_API_KEY\" \\ -H \"Content-Type: application/json\" \\ -d '{\"model\":\"video-ltx-2.5-keyframes-mid\",\"prompt\":\"A kite above a beach\"}'"
+    - group "curl code":
+      - code: "curl '<address>/v1/videos' \\ -H \"Authorization: Bearer $AZIZAM_API_KEY\" \\ -H \"Content-Type: application/json\" \\ -d '{\"model\":\"video-ltx-2.5-keyframes-mid\",\"prompt\":\"A kite above a beach\"}'"
   - status
   - heading "Recent activity" [level=3]
   - paragraph: No recent requests were reported. Use this model in an app, then check Usage for results.
@@ -4553,7 +4589,8 @@ on a phone: broken word: "your" in "OPENAI_BASE_URL='<address>/openai/v1' MODEL=
     - tab "JavaScript"
   - tabpanel "curl":
     - button "Copy curl code"
-    - code: "OPENAI_BASE_URL='<address>/openai/v1' MODEL='video-ltx-2.5-keyframes-sound' # Use $MODEL in the model field of your requests. curl \"$OPENAI_BASE_URL/models\" \\ -H \"Authorization: Bearer YOUR_KEY\""
+    - group "curl code":
+      - code: "OPENAI_BASE_URL='<address>/openai/v1' MODEL='video-ltx-2.5-keyframes-sound' # Use $MODEL in the model field of your requests. curl \"$OPENAI_BASE_URL/models\" \\ -H \"Authorization: Bearer YOUR_KEY\""
   - status
   - heading "Example for app setup" [level=3]
   - tablist "Code language":
@@ -4562,7 +4599,8 @@ on a phone: broken word: "your" in "OPENAI_BASE_URL='<address>/openai/v1' MODEL=
     - tab "JavaScript"
   - tabpanel "curl":
     - button "Copy curl code"
-    - code: "curl '<address>/v1/videos' \\ -H \"Authorization: Bearer $AZIZAM_API_KEY\" \\ -H \"Content-Type: application/json\" \\ -d '{\"model\":\"video-ltx-2.5-keyframes-sound\",\"prompt\":\"A kite above a beach\"}'"
+    - group "curl code":
+      - code: "curl '<address>/v1/videos' \\ -H \"Authorization: Bearer $AZIZAM_API_KEY\" \\ -H \"Content-Type: application/json\" \\ -d '{\"model\":\"video-ltx-2.5-keyframes-sound\",\"prompt\":\"A kite above a beach\"}'"
   - status
   - heading "Recent activity" [level=3]
   - paragraph: No recent requests were reported. Use this model in an app, then check Usage for results.
@@ -4604,7 +4642,8 @@ on a phone: broken word: "your" in "OPENAI_BASE_URL='<address>/openai/v1' MODEL=
     - tab "JavaScript"
   - tabpanel "curl":
     - button "Copy curl code"
-    - code: "OPENAI_BASE_URL='<address>/openai/v1' MODEL='video-ltx-2.5-long' # Use $MODEL in the model field of your requests. curl \"$OPENAI_BASE_URL/models\" \\ -H \"Authorization: Bearer YOUR_KEY\""
+    - group "curl code":
+      - code: "OPENAI_BASE_URL='<address>/openai/v1' MODEL='video-ltx-2.5-long' # Use $MODEL in the model field of your requests. curl \"$OPENAI_BASE_URL/models\" \\ -H \"Authorization: Bearer YOUR_KEY\""
   - status
   - heading "Example for app setup" [level=3]
   - tablist "Code language":
@@ -4613,7 +4652,8 @@ on a phone: broken word: "your" in "OPENAI_BASE_URL='<address>/openai/v1' MODEL=
     - tab "JavaScript"
   - tabpanel "curl":
     - button "Copy curl code"
-    - code: "curl '<address>/v1/videos' \\ -H \"Authorization: Bearer $AZIZAM_API_KEY\" \\ -H \"Content-Type: application/json\" \\ -d '{\"model\":\"video-ltx-2.5-long\",\"prompt\":\"A kite above a beach\"}'"
+    - group "curl code":
+      - code: "curl '<address>/v1/videos' \\ -H \"Authorization: Bearer $AZIZAM_API_KEY\" \\ -H \"Content-Type: application/json\" \\ -d '{\"model\":\"video-ltx-2.5-long\",\"prompt\":\"A kite above a beach\"}'"
   - status
   - heading "Recent activity" [level=3]
   - paragraph: No recent requests were reported. Use this model in an app, then check Usage for results.
@@ -4658,7 +4698,8 @@ on a phone: broken word: "your" in "OPENAI_BASE_URL='<address>/openai/v1' MODEL=
     - tab "JavaScript"
   - tabpanel "curl":
     - button "Copy curl code"
-    - code: "OPENAI_BASE_URL='<address>/openai/v1' MODEL='video-ltx-2.5-t2v' # Use $MODEL in the model field of your requests. curl \"$OPENAI_BASE_URL/models\" \\ -H \"Authorization: Bearer YOUR_KEY\""
+    - group "curl code":
+      - code: "OPENAI_BASE_URL='<address>/openai/v1' MODEL='video-ltx-2.5-t2v' # Use $MODEL in the model field of your requests. curl \"$OPENAI_BASE_URL/models\" \\ -H \"Authorization: Bearer YOUR_KEY\""
   - status
   - heading "Example for app setup" [level=3]
   - tablist "Code language":
@@ -4667,7 +4708,8 @@ on a phone: broken word: "your" in "OPENAI_BASE_URL='<address>/openai/v1' MODEL=
     - tab "JavaScript"
   - tabpanel "curl":
     - button "Copy curl code"
-    - code: "curl '<address>/v1/videos' \\ -H \"Authorization: Bearer $AZIZAM_API_KEY\" \\ -H \"Content-Type: application/json\" \\ -d '{\"model\":\"video-ltx-2.5-t2v\",\"prompt\":\"A kite above a beach\"}'"
+    - group "curl code":
+      - code: "curl '<address>/v1/videos' \\ -H \"Authorization: Bearer $AZIZAM_API_KEY\" \\ -H \"Content-Type: application/json\" \\ -d '{\"model\":\"video-ltx-2.5-t2v\",\"prompt\":\"A kite above a beach\"}'"
   - status
   - heading "Recent activity" [level=3]
   - paragraph: No recent requests were reported. Use this model in an app, then check Usage for results.
@@ -7044,7 +7086,8 @@ only on a phone: - option "Sound effects" [selected]
       - tab "JavaScript"
     - tabpanel "curl":
       - button "Copy curl code"
-      - code: "curl '<address>/v1/images/edits' \\ -H 'Authorization: Bearer '$AZIZAM_API_KEY \\ -F 'model=qwen-image-2.1-edit' \\ -F 'prompt=A small teal fish mark on a clean white card.' \\ -F 'extensions={\"com.azizam.workflow\":{\"negative_prompt\":\"\",\"reference_resolution\":1024,\"steps\":25,\"sampler\":\"euler\",\"scheduler\":\"simple\",\"cfg\":1.0,\"seed\":0,\"text_encoder\":\"qwen3vl_8b_w4a8.safetensors\"}}' \\ -F 'image[]=@./source-image.png'"
+      - group "curl code":
+        - code: "curl '<address>/v1/images/edits' \\ -H 'Authorization: Bearer '$AZIZAM_API_KEY \\ -F 'model=qwen-image-2.1-edit' \\ -F 'prompt=A small teal fish mark on a clean white card.' \\ -F 'extensions={\"com.azizam.workflow\":{\"negative_prompt\":\"\",\"reference_resolution\":1024,\"steps\":25,\"sampler\":\"euler\",\"scheduler\":\"simple\",\"cfg\":1.0,\"seed\":0,\"text_encoder\":\"qwen3vl_8b_w4a8.safetensors\"}}' \\ -F 'image[]=@./source-image.png'"
     - status
     - link "Discovery list":
       - /url: /me/api/workflows
@@ -7358,7 +7401,8 @@ on a phone: broken word: "workflow" in "curl '<address>/v1/images/edits' \ -H 'A
       - tab "JavaScript"
     - tabpanel "curl":
       - button "Copy curl code"
-      - code: "curl '<address>/v1/images/edits' \\ -H 'Authorization: Bearer '$AZIZAM_API_KEY \\ -F 'model=seedvr2-upscale' \\ -F 'extensions={\"com.azizam.workflow\":{\"scale\":2,\"color_correction_method\":\"none\",\"seed\":0}}' \\ -F 'image[]=@./source-image.png'"
+      - group "curl code":
+        - code: "curl '<address>/v1/images/edits' \\ -H 'Authorization: Bearer '$AZIZAM_API_KEY \\ -F 'model=seedvr2-upscale' \\ -F 'extensions={\"com.azizam.workflow\":{\"scale\":2,\"color_correction_method\":\"none\",\"seed\":0}}' \\ -F 'image[]=@./source-image.png'"
     - status
     - link "Discovery list":
       - /url: /me/api/workflows
@@ -7551,7 +7595,8 @@ on a phone: broken word: "workflow" in "curl '<address>/v1/images/edits' \ -H 'A
       - tab "JavaScript"
     - tabpanel "curl":
       - button "Copy curl code"
-      - code: "curl '<address>/gateway/v1/media/jobs' \\ -H 'Authorization: Bearer '$AZIZAM_API_KEY \\ -H 'Content-Type: application/json' \\ -d '{\"intent\":\"image.generate\",\"request\":{\"model\":\"ideogram-4.6\",\"prompt\":\"A small teal fish mark on a clean white card.\",\"size\":\"1184x1760\",\"n\":1,\"extensions\":{\"com.azizam.workflow\":{\"seed\":0}}}}'"
+      - group "curl code":
+        - code: "curl '<address>/gateway/v1/media/jobs' \\ -H 'Authorization: Bearer '$AZIZAM_API_KEY \\ -H 'Content-Type: application/json' \\ -d '{\"intent\":\"image.generate\",\"request\":{\"model\":\"ideogram-4.6\",\"prompt\":\"A small teal fish mark on a clean white card.\",\"size\":\"1184x1760\",\"n\":1,\"extensions\":{\"com.azizam.workflow\":{\"seed\":0}}}}'"
     - status
     - link "Discovery list":
       - /url: /me/api/workflows
@@ -7779,7 +7824,8 @@ on a phone: broken word: "workflow" in "curl '<address>/gateway/v1/media/jobs' \
       - tab "JavaScript"
     - tabpanel "curl":
       - button "Copy curl code"
-      - code: "curl '<address>/v1/images/generations' \\ -H 'Authorization: Bearer '$AZIZAM_API_KEY \\ -H 'Content-Type: application/json' \\ -d '{\"model\":\"krea2-turbo\",\"prompt\":\"A small teal fish mark on a clean white card.\",\"size\":\"1024x1024\",\"n\":1,\"extensions\":{\"com.azizam.workflow\":{\"steps\":8,\"sampler\":\"euler\",\"scheduler\":\"simple\",\"seed\":0,\"batch_size\":1,\"text_encoder\":\"qwen3vl_4b_fp8_scaled.safetensors\"}}}'"
+      - group "curl code":
+        - code: "curl '<address>/v1/images/generations' \\ -H 'Authorization: Bearer '$AZIZAM_API_KEY \\ -H 'Content-Type: application/json' \\ -d '{\"model\":\"krea2-turbo\",\"prompt\":\"A small teal fish mark on a clean white card.\",\"size\":\"1024x1024\",\"n\":1,\"extensions\":{\"com.azizam.workflow\":{\"steps\":8,\"sampler\":\"euler\",\"scheduler\":\"simple\",\"seed\":0,\"batch_size\":1,\"text_encoder\":\"qwen3vl_4b_fp8_scaled.safetensors\"}}}'"
     - status
     - link "Discovery list":
       - /url: /me/api/workflows
@@ -8032,7 +8078,8 @@ on a phone: broken word: "workflow" in "curl '<address>/v1/images/generations' \
       - tab "JavaScript"
     - tabpanel "curl":
       - button "Copy curl code"
-      - code: "# Bash, curl and Python 3. A 200 or 202 submit response is still a job. set -euo pipefail json_field() { python3 -c 'import json, sys value = json.load(sys.stdin) for key in sys.argv[1].split('\"'\"'.'\"'\"'): value = value[int(key)] if isinstance(value, list) else value[key] if not isinstance(value, str) or not value: raise SystemExit('\"'\"'Missing '\"'\"' + sys.argv[1]) print(value)' \"$1\" } job=$(curl --fail --silent --show-error --globoff --max-time 300 '<address>/gateway/v1/workflows/video.edit.rife-interpolate/run' \\ -H 'Authorization: Bearer '$AZIZAM_API_KEY \\ -F 'multiplier=2' \\ -F 'source_video=@./source-video.mp4') job_id=$(printf '%s' \"$job\" | json_field job_id) job_id=$(python3 -c 'import sys; from urllib.parse import quote; print(quote(sys.argv[1], safe=\"\"))' \"$job_id\") poll_url='<address>/gateway/v1/media/jobs/'\"$job_id\"'' content_url='<address>/gateway/v1/media/jobs/'\"$job_id\"'/content' deadline=$((SECONDS + 600)) while true; do state=$(printf '%s' \"$job\" | json_field status) case \"$state\" in succeeded) break ;; failed|canceled) printf 'Job %s %s: %s\\n' \"$job_id\" \"$state\" \"$job\" >&2; exit 1 ;; queued|running) ;; *) printf 'Unexpected job status: %s\\n' \"$state\" >&2; exit 1 ;; esac remaining=$((deadline - SECONDS)) if (( remaining <= 0 )); then echo \"Job $job_id deadline exceeded\" >&2; exit 1; fi job=$(curl --fail --silent --show-error --globoff --max-time \"$remaining\" \"$poll_url\" \\ -H \"Authorization: Bearer $AZIZAM_API_KEY\") sleep 2 done # The deadline covers the whole run, downloads included. remaining=$((deadline - SECONDS)) if (( remaining <= 0 )); then echo \"Job $job_id deadline exceeded\" >&2; exit 1; fi content=$(curl --fail --silent --show-error --globoff --max-time \"$(( remaining < 60 ? remaining : 60 ))\" \"$content_url\" \\ -H \"Authorization: Bearer $AZIZAM_API_KEY\") asset_url=$(printf '%s' \"$content\" | json_field data.0.url) remaining=$((deadline - SECONDS)) if (( remaining <= 0 )); then echo \"Job $job_id deadline exceeded\" >&2; exit 1; fi # Signed asset URLs are fetched without the API bearer token. curl --fail --silent --show-error --globoff --location --max-time \"$(( remaining < 300 ? remaining : 300 ))\" --url \"$asset_url\" --output workflow-output.bin.part # Only a complete download takes the output name. mv workflow-output.bin.part workflow-output.bin"
+      - group "curl code":
+        - code: "# Bash, curl and Python 3. A 200 or 202 submit response is still a job. set -euo pipefail json_field() { python3 -c 'import json, sys value = json.load(sys.stdin) for key in sys.argv[1].split('\"'\"'.'\"'\"'): value = value[int(key)] if isinstance(value, list) else value[key] if not isinstance(value, str) or not value: raise SystemExit('\"'\"'Missing '\"'\"' + sys.argv[1]) print(value)' \"$1\" } job=$(curl --fail --silent --show-error --globoff --max-time 300 '<address>/gateway/v1/workflows/video.edit.rife-interpolate/run' \\ -H 'Authorization: Bearer '$AZIZAM_API_KEY \\ -F 'multiplier=2' \\ -F 'source_video=@./source-video.mp4') job_id=$(printf '%s' \"$job\" | json_field job_id) job_id=$(python3 -c 'import sys; from urllib.parse import quote; print(quote(sys.argv[1], safe=\"\"))' \"$job_id\") poll_url='<address>/gateway/v1/media/jobs/'\"$job_id\"'' content_url='<address>/gateway/v1/media/jobs/'\"$job_id\"'/content' deadline=$((SECONDS + 600)) while true; do state=$(printf '%s' \"$job\" | json_field status) case \"$state\" in succeeded) break ;; failed|canceled) printf 'Job %s %s: %s\\n' \"$job_id\" \"$state\" \"$job\" >&2; exit 1 ;; queued|running) ;; *) printf 'Unexpected job status: %s\\n' \"$state\" >&2; exit 1 ;; esac remaining=$((deadline - SECONDS)) if (( remaining <= 0 )); then echo \"Job $job_id deadline exceeded\" >&2; exit 1; fi job=$(curl --fail --silent --show-error --globoff --max-time \"$remaining\" \"$poll_url\" \\ -H \"Authorization: Bearer $AZIZAM_API_KEY\") sleep 2 done # The deadline covers the whole run, downloads included. remaining=$((deadline - SECONDS)) if (( remaining <= 0 )); then echo \"Job $job_id deadline exceeded\" >&2; exit 1; fi content=$(curl --fail --silent --show-error --globoff --max-time \"$(( remaining < 60 ? remaining : 60 ))\" \"$content_url\" \\ -H \"Authorization: Bearer $AZIZAM_API_KEY\") asset_url=$(printf '%s' \"$content\" | json_field data.0.url) remaining=$((deadline - SECONDS)) if (( remaining <= 0 )); then echo \"Job $job_id deadline exceeded\" >&2; exit 1; fi # Signed asset URLs are fetched without the API bearer token. curl --fail --silent --show-error --globoff --location --max-time \"$(( remaining < 300 ? remaining : 300 ))\" --url \"$asset_url\" --output workflow-output.bin.part # Only a complete download takes the output name. mv workflow-output.bin.part workflow-output.bin"
     - status
     - link "Discovery list":
       - /url: /me/api/workflows
@@ -8157,7 +8204,8 @@ on a phone: broken word: "without" in "# Bash, curl and Python 3. A 200 or 202 s
       - tab "JavaScript"
     - tabpanel "curl":
       - button "Copy curl code"
-      - code: "# Bash, curl and Python 3. A 200 or 202 submit response is still a job. set -euo pipefail json_field() { python3 -c 'import json, sys value = json.load(sys.stdin) for key in sys.argv[1].split('\"'\"'.'\"'\"'): value = value[int(key)] if isinstance(value, list) else value[key] if not isinstance(value, str) or not value: raise SystemExit('\"'\"'Missing '\"'\"' + sys.argv[1]) print(value)' \"$1\" } job=$(curl --fail --silent --show-error --globoff --max-time 300 '<address>/gateway/v1/workflows/video.edit.video-mux/run' \\ -H 'Authorization: Bearer '$AZIZAM_API_KEY \\ -F 'source_video=@./source-video.mp4' \\ -F 'source_audio=@./source-audio.wav') job_id=$(printf '%s' \"$job\" | json_field job_id) job_id=$(python3 -c 'import sys; from urllib.parse import quote; print(quote(sys.argv[1], safe=\"\"))' \"$job_id\") poll_url='<address>/gateway/v1/media/jobs/'\"$job_id\"'' content_url='<address>/gateway/v1/media/jobs/'\"$job_id\"'/content' deadline=$((SECONDS + 600)) while true; do state=$(printf '%s' \"$job\" | json_field status) case \"$state\" in succeeded) break ;; failed|canceled) printf 'Job %s %s: %s\\n' \"$job_id\" \"$state\" \"$job\" >&2; exit 1 ;; queued|running) ;; *) printf 'Unexpected job status: %s\\n' \"$state\" >&2; exit 1 ;; esac remaining=$((deadline - SECONDS)) if (( remaining <= 0 )); then echo \"Job $job_id deadline exceeded\" >&2; exit 1; fi job=$(curl --fail --silent --show-error --globoff --max-time \"$remaining\" \"$poll_url\" \\ -H \"Authorization: Bearer $AZIZAM_API_KEY\") sleep 2 done # The deadline covers the whole run, downloads included. remaining=$((deadline - SECONDS)) if (( remaining <= 0 )); then echo \"Job $job_id deadline exceeded\" >&2; exit 1; fi content=$(curl --fail --silent --show-error --globoff --max-time \"$(( remaining < 60 ? remaining : 60 ))\" \"$content_url\" \\ -H \"Authorization: Bearer $AZIZAM_API_KEY\") asset_url=$(printf '%s' \"$content\" | json_field data.0.url) remaining=$((deadline - SECONDS)) if (( remaining <= 0 )); then echo \"Job $job_id deadline exceeded\" >&2; exit 1; fi # Signed asset URLs are fetched without the API bearer token. curl --fail --silent --show-error --globoff --location --max-time \"$(( remaining < 300 ? remaining : 300 ))\" --url \"$asset_url\" --output workflow-output.bin.part # Only a complete download takes the output name. mv workflow-output.bin.part workflow-output.bin"
+      - group "curl code":
+        - code: "# Bash, curl and Python 3. A 200 or 202 submit response is still a job. set -euo pipefail json_field() { python3 -c 'import json, sys value = json.load(sys.stdin) for key in sys.argv[1].split('\"'\"'.'\"'\"'): value = value[int(key)] if isinstance(value, list) else value[key] if not isinstance(value, str) or not value: raise SystemExit('\"'\"'Missing '\"'\"' + sys.argv[1]) print(value)' \"$1\" } job=$(curl --fail --silent --show-error --globoff --max-time 300 '<address>/gateway/v1/workflows/video.edit.video-mux/run' \\ -H 'Authorization: Bearer '$AZIZAM_API_KEY \\ -F 'source_video=@./source-video.mp4' \\ -F 'source_audio=@./source-audio.wav') job_id=$(printf '%s' \"$job\" | json_field job_id) job_id=$(python3 -c 'import sys; from urllib.parse import quote; print(quote(sys.argv[1], safe=\"\"))' \"$job_id\") poll_url='<address>/gateway/v1/media/jobs/'\"$job_id\"'' content_url='<address>/gateway/v1/media/jobs/'\"$job_id\"'/content' deadline=$((SECONDS + 600)) while true; do state=$(printf '%s' \"$job\" | json_field status) case \"$state\" in succeeded) break ;; failed|canceled) printf 'Job %s %s: %s\\n' \"$job_id\" \"$state\" \"$job\" >&2; exit 1 ;; queued|running) ;; *) printf 'Unexpected job status: %s\\n' \"$state\" >&2; exit 1 ;; esac remaining=$((deadline - SECONDS)) if (( remaining <= 0 )); then echo \"Job $job_id deadline exceeded\" >&2; exit 1; fi job=$(curl --fail --silent --show-error --globoff --max-time \"$remaining\" \"$poll_url\" \\ -H \"Authorization: Bearer $AZIZAM_API_KEY\") sleep 2 done # The deadline covers the whole run, downloads included. remaining=$((deadline - SECONDS)) if (( remaining <= 0 )); then echo \"Job $job_id deadline exceeded\" >&2; exit 1; fi content=$(curl --fail --silent --show-error --globoff --max-time \"$(( remaining < 60 ? remaining : 60 ))\" \"$content_url\" \\ -H \"Authorization: Bearer $AZIZAM_API_KEY\") asset_url=$(printf '%s' \"$content\" | json_field data.0.url) remaining=$((deadline - SECONDS)) if (( remaining <= 0 )); then echo \"Job $job_id deadline exceeded\" >&2; exit 1; fi # Signed asset URLs are fetched without the API bearer token. curl --fail --silent --show-error --globoff --location --max-time \"$(( remaining < 300 ? remaining : 300 ))\" --url \"$asset_url\" --output workflow-output.bin.part # Only a complete download takes the output name. mv workflow-output.bin.part workflow-output.bin"
     - status
     - link "Discovery list":
       - /url: /me/api/workflows
@@ -8344,7 +8392,8 @@ on a phone: broken word: "without" in "# Bash, curl and Python 3. A 200 or 202 s
       - tab "JavaScript"
     - tabpanel "curl":
       - button "Copy curl code"
-      - code: "curl '<address>/v1/videos' \\ -H 'Authorization: Bearer '$AZIZAM_API_KEY \\ -H 'Content-Type: application/json' \\ -d '{\"model\":\"video-ltx-2.5-i2v\",\"prompt\":\"A small teal fish mark on a clean white card.\",\"negative_prompt\":\"value\",\"seed\":0,\"input_reference\":\"data:image/png;base64,...\",\"image_strength\":0.7,\"size\":\"960x512\",\"seconds\":1.0}'"
+      - group "curl code":
+        - code: "curl '<address>/v1/videos' \\ -H 'Authorization: Bearer '$AZIZAM_API_KEY \\ -H 'Content-Type: application/json' \\ -d '{\"model\":\"video-ltx-2.5-i2v\",\"prompt\":\"A small teal fish mark on a clean white card.\",\"negative_prompt\":\"value\",\"seed\":0,\"input_reference\":\"data:image/png;base64,...\",\"image_strength\":0.7,\"size\":\"960x512\",\"seconds\":1.0}'"
     - status
     - link "Discovery list":
       - /url: /me/api/workflows
@@ -8657,7 +8706,8 @@ on a phone: broken word: "videos" in "curl '<address>/v1/videos' \ -H 'Authoriza
       - tab "JavaScript"
     - tabpanel "curl":
       - button "Copy curl code"
-      - code: "curl '<address>/v1/videos' \\ -H 'Authorization: Bearer '$AZIZAM_API_KEY \\ -H 'Content-Type: application/json' \\ -d '{\"model\":\"video-ltx-2.5-keyframes\",\"prompt\":\"A small teal fish mark on a clean white card.\",\"negative_prompt\":\"value\",\"seed\":0,\"input_reference\":\"data:image/png;base64,...\",\"image_strength\":0.7,\"size\":\"960x512\",\"seconds\":1.0,\"extensions\":{\"com.azizam.workflow\":{\"last_frame\":\"data:image/png;base64,...\",\"last_frame_strength\":1,\"frames\":9,\"<img id>\":18}}}'"
+      - group "curl code":
+        - code: "curl '<address>/v1/videos' \\ -H 'Authorization: Bearer '$AZIZAM_API_KEY \\ -H 'Content-Type: application/json' \\ -d '{\"model\":\"video-ltx-2.5-keyframes\",\"prompt\":\"A small teal fish mark on a clean white card.\",\"negative_prompt\":\"value\",\"seed\":0,\"input_reference\":\"data:image/png;base64,...\",\"image_strength\":0.7,\"size\":\"960x512\",\"seconds\":1.0,\"extensions\":{\"com.azizam.workflow\":{\"last_frame\":\"data:image/png;base64,...\",\"last_frame_strength\":1,\"frames\":9,\"<img id>\":18}}}'"
     - status
     - link "Discovery list":
       - /url: /me/api/workflows
@@ -9041,7 +9091,8 @@ on a phone: broken word: "workflow" in "curl '<address>/v1/videos' \ -H 'Authori
       - tab "JavaScript"
     - tabpanel "curl":
       - button "Copy curl code"
-      - code: "curl '<address>/v1/videos' \\ -H 'Authorization: Bearer '$AZIZAM_API_KEY \\ -H 'Content-Type: application/json' \\ -d '{\"model\":\"video-ltx-2.5-keyframes-mid\",\"prompt\":\"A small teal fish mark on a clean white card.\",\"negative_prompt\":\"value\",\"seed\":0,\"input_reference\":\"data:image/png;base64,...\",\"image_strength\":0.7,\"size\":\"64x64\",\"seconds\":1.0,\"extensions\":{\"com.azizam.workflow\":{\"last_frame\":\"data:image/png;base64,...\",\"last_frame_strength\":1,\"mid_frame\":\"data:image/png;base64,...\",\"mid_frame_index\":1,\"mid_frame_strength\":1,\"frames\":9,\"<img id>\":18}}}'"
+      - group "curl code":
+        - code: "curl '<address>/v1/videos' \\ -H 'Authorization: Bearer '$AZIZAM_API_KEY \\ -H 'Content-Type: application/json' \\ -d '{\"model\":\"video-ltx-2.5-keyframes-mid\",\"prompt\":\"A small teal fish mark on a clean white card.\",\"negative_prompt\":\"value\",\"seed\":0,\"input_reference\":\"data:image/png;base64,...\",\"image_strength\":0.7,\"size\":\"64x64\",\"seconds\":1.0,\"extensions\":{\"com.azizam.workflow\":{\"last_frame\":\"data:image/png;base64,...\",\"last_frame_strength\":1,\"mid_frame\":\"data:image/png;base64,...\",\"mid_frame_index\":1,\"mid_frame_strength\":1,\"frames\":9,\"<img id>\":18}}}'"
     - status
     - link "Discovery list":
       - /url: /me/api/workflows
@@ -9449,7 +9500,8 @@ on a phone: broken word: "videos" in "curl '<address>/v1/videos' \ -H 'Authoriza
       - tab "JavaScript"
     - tabpanel "curl":
       - button "Copy curl code"
-      - code: "curl '<address>/v1/videos' \\ -H 'Authorization: Bearer '$AZIZAM_API_KEY \\ -H 'Content-Type: application/json' \\ -d '{\"model\":\"video-ltx-2.5-keyframes-sound\",\"prompt\":\"A small teal fish mark on a clean white card.\",\"negative_prompt\":\"value\",\"seed\":0,\"input_reference\":\"data:image/png;base64,...\",\"image_strength\":0.7,\"size\":\"960x512\",\"seconds\":1.0,\"extensions\":{\"com.azizam.workflow\":{\"last_frame\":\"data:image/png;base64,...\",\"last_frame_strength\":1,\"sound\":\"data:audio/wav;base64,...\",\"frames\":9,\"<img id>\":18}}}'"
+      - group "curl code":
+        - code: "curl '<address>/v1/videos' \\ -H 'Authorization: Bearer '$AZIZAM_API_KEY \\ -H 'Content-Type: application/json' \\ -d '{\"model\":\"video-ltx-2.5-keyframes-sound\",\"prompt\":\"A small teal fish mark on a clean white card.\",\"negative_prompt\":\"value\",\"seed\":0,\"input_reference\":\"data:image/png;base64,...\",\"image_strength\":0.7,\"size\":\"960x512\",\"seconds\":1.0,\"extensions\":{\"com.azizam.workflow\":{\"last_frame\":\"data:image/png;base64,...\",\"last_frame_strength\":1,\"sound\":\"data:audio/wav;base64,...\",\"frames\":9,\"<img id>\":18}}}'"
     - status
     - link "Discovery list":
       - /url: /me/api/workflows
@@ -9769,7 +9821,8 @@ on a phone: broken word: "videos" in "curl '<address>/v1/videos' \ -H 'Authoriza
       - tab "JavaScript"
     - tabpanel "curl":
       - button "Copy curl code"
-      - code: "curl '<address>/v1/videos' \\ -H 'Authorization: Bearer '$AZIZAM_API_KEY \\ -H 'Content-Type: application/json' \\ -d '{\"model\":\"video-ltx-2.5-long\",\"prompt\":\"A small teal fish mark on a clean white card.\",\"negative_prompt\":\"value\",\"seed\":0,\"size\":\"64x64\",\"seconds\":1.0}'"
+      - group "curl code":
+        - code: "curl '<address>/v1/videos' \\ -H 'Authorization: Bearer '$AZIZAM_API_KEY \\ -H 'Content-Type: application/json' \\ -d '{\"model\":\"video-ltx-2.5-long\",\"prompt\":\"A small teal fish mark on a clean white card.\",\"negative_prompt\":\"value\",\"seed\":0,\"size\":\"64x64\",\"seconds\":1.0}'"
     - status
     - link "Discovery list":
       - /url: /me/api/workflows
@@ -9978,7 +10031,8 @@ on a phone: broken word: "videos" in "curl '<address>/v1/videos' \ -H 'Authoriza
       - tab "JavaScript"
     - tabpanel "curl":
       - button "Copy curl code"
-      - code: "curl '<address>/v1/videos' \\ -H 'Authorization: Bearer '$AZIZAM_API_KEY \\ -H 'Content-Type: application/json' \\ -d '{\"model\":\"video-ltx-2.5-t2v\",\"prompt\":\"A small teal fish mark on a clean white card.\",\"negative_prompt\":\"value\",\"seed\":0,\"size\":\"960x512\",\"seconds\":1.0}'"
+      - group "curl code":
+        - code: "curl '<address>/v1/videos' \\ -H 'Authorization: Bearer '$AZIZAM_API_KEY \\ -H 'Content-Type: application/json' \\ -d '{\"model\":\"video-ltx-2.5-t2v\",\"prompt\":\"A small teal fish mark on a clean white card.\",\"negative_prompt\":\"value\",\"seed\":0,\"size\":\"960x512\",\"seconds\":1.0}'"
     - status
     - link "Discovery list":
       - /url: /me/api/workflows
@@ -10248,7 +10302,8 @@ on a phone: broken word: "videos" in "curl '<address>/v1/videos' \ -H 'Authoriza
       - tab "JavaScript"
     - tabpanel "curl":
       - button "Copy curl code"
-      - code: "curl '<address>/v1/videos' \\ -H 'Authorization: Bearer '$AZIZAM_API_KEY \\ -H 'Content-Type: application/json' \\ -d '{\"model\":\"video-minimax-h3-i2v\",\"prompt\":\"A small teal fish mark on a clean white card.\",\"seed\":0,\"input_reference\":\"data:image/png;base64,...\",\"size\":\"64x64\",\"seconds\":2.0,\"extensions\":{\"com.azizam.workflow\":{\"steps\":8}}}'"
+      - group "curl code":
+        - code: "curl '<address>/v1/videos' \\ -H 'Authorization: Bearer '$AZIZAM_API_KEY \\ -H 'Content-Type: application/json' \\ -d '{\"model\":\"video-minimax-h3-i2v\",\"prompt\":\"A small teal fish mark on a clean white card.\",\"seed\":0,\"input_reference\":\"data:image/png;base64,...\",\"size\":\"64x64\",\"seconds\":2.0,\"extensions\":{\"com.azizam.workflow\":{\"steps\":8}}}'"
     - status
     - link "Discovery list":
       - /url: /me/api/workflows
@@ -10523,7 +10578,8 @@ on a phone: broken word: "workflow" in "curl '<address>/v1/videos' \ -H 'Authori
       - tab "JavaScript"
     - tabpanel "curl":
       - button "Copy curl code"
-      - code: "curl '<address>/v1/videos' \\ -H 'Authorization: Bearer '$AZIZAM_API_KEY \\ -H 'Content-Type: application/json' \\ -d '{\"model\":\"video-minimax-h3-keyframes\",\"prompt\":\"A small teal fish mark on a clean white card.\",\"seed\":0,\"input_reference\":\"data:image/png;base64,...\",\"size\":\"960x544\",\"seconds\":2.0,\"extensions\":{\"com.azizam.workflow\":{\"steps\":8,\"last_frame\":\"data:image/png;base64,...\",\"frames\":22}}}'"
+      - group "curl code":
+        - code: "curl '<address>/v1/videos' \\ -H 'Authorization: Bearer '$AZIZAM_API_KEY \\ -H 'Content-Type: application/json' \\ -d '{\"model\":\"video-minimax-h3-keyframes\",\"prompt\":\"A small teal fish mark on a clean white card.\",\"seed\":0,\"input_reference\":\"data:image/png;base64,...\",\"size\":\"960x544\",\"seconds\":2.0,\"extensions\":{\"com.azizam.workflow\":{\"steps\":8,\"last_frame\":\"data:image/png;base64,...\",\"frames\":22}}}'"
     - status
     - link "Discovery list":
       - /url: /me/api/workflows
@@ -10830,7 +10886,8 @@ on a phone: broken word: "workflow" in "curl '<address>/v1/videos' \ -H 'Authori
       - tab "JavaScript"
     - tabpanel "curl":
       - button "Copy curl code"
-      - code: "curl '<address>/v1/videos' \\ -H 'Authorization: Bearer '$AZIZAM_API_KEY \\ -H 'Content-Type: application/json' \\ -d '{\"model\":\"video-minimax-h3-keyframes-mid\",\"prompt\":\"A small teal fish mark on a clean white card.\",\"seed\":0,\"input_reference\":\"data:image/png;base64,...\",\"size\":\"64x64\",\"seconds\":2.0,\"extensions\":{\"com.azizam.workflow\":{\"steps\":8,\"last_frame\":\"data:image/png;base64,...\",\"middle_frame\":\"data:image/png;base64,...\",\"mid_frame_index\":1,\"frames\":22}}}'"
+      - group "curl code":
+        - code: "curl '<address>/v1/videos' \\ -H 'Authorization: Bearer '$AZIZAM_API_KEY \\ -H 'Content-Type: application/json' \\ -d '{\"model\":\"video-minimax-h3-keyframes-mid\",\"prompt\":\"A small teal fish mark on a clean white card.\",\"seed\":0,\"input_reference\":\"data:image/png;base64,...\",\"size\":\"64x64\",\"seconds\":2.0,\"extensions\":{\"com.azizam.workflow\":{\"steps\":8,\"last_frame\":\"data:image/png;base64,...\",\"middle_frame\":\"data:image/png;base64,...\",\"mid_frame_index\":1,\"frames\":22}}}'"
     - status
     - link "Discovery list":
       - /url: /me/api/workflows

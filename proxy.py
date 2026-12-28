@@ -17636,7 +17636,7 @@ app.include_router(
         make_runtime=_SESSION_MAKE_RUNTIME,
         asset_granter=_grant_asset_to_app,
         asset_storage_provider=lambda: me_media.create_storage_snapshot_provider(IMAGE_CACHE_DIR)(),
-        workflow_facts=lambda workflow: _workflow_facts(workflow),
+        workflow_facts=lambda workflow, *, length=None: _workflow_facts(workflow, length=length),
         job_canceler=lambda job_id: _cancel_media_job(job_id, audience="internal"),
         **_PERSON_LIBRARY,
     )
@@ -26351,7 +26351,7 @@ def _image_media_job_client_payload(
         for key in media_jobs.CLIENT_VISIBLE_FIELDS
         if key in shown
     }
-    typical = _workflow_typical_seconds(job.get("workflow"))
+    typical = _workflow_typical_seconds(job.get("workflow"), length=job_times.length_of(job))
     return {
         "object": "media.job",
         "id": job_id,
@@ -28001,10 +28001,11 @@ async def _submit_audio_media_job(
         metadata["request_hash"] = request_hash
     job.metadata = metadata
     generated: dict[str, dict[str, Any]] = {}
+    effective: Mapping[str, Any] = {}
     if manifest is not None:
         try:
-            generated = audio_graph.generated_block(
-                body, manifest=audio_graph.effective_manifest(manifest, _audio_limits(_workflow_cfg)))
+            effective = audio_graph.effective_manifest(manifest, _audio_limits(_workflow_cfg))
+            generated = audio_graph.generated_block(body, manifest=effective)
         except ManifestError as exc:  # the manifest and the deployment's limits disagree, or a generator cannot serve its input
             return _generated_value_fault_response(exc)
     envelope = _manifest_job_envelope(manifest, _AUDIO_GRAPH_CAPABILITY, generated)
@@ -28025,7 +28026,7 @@ async def _submit_audio_media_job(
         job.app_id = auth_context.identity.app_id if auth_context.identity else None
         created = media_jobs.create(
             job, input_data=body, path=media_jobs.DB_PATH, envelope=envelope,
-            require_envelope=needs_envelope,
+            require_envelope=needs_envelope, requested_length_seconds=job_times.requested_length(effective, body),
         )
     except media_jobs.IdempotencyConflict:
         # A concurrent request with the same key made the job first. The job's submission facts include the container,
@@ -31525,7 +31526,7 @@ async def _video_job_view(shape, video_id: str, auth_context: AuthContext):
     job = media_jobs.get(view.job_id, audience="internal", path=media_jobs.DB_PATH) or {}
     metadata = job.get("metadata") or {}
     chain = metadata.get("chain")
-    typical = _workflow_typical_seconds(view.workflow_id)
+    typical = _workflow_typical_seconds(view.workflow_id, length=job_times.length_of(job))
     if typical is not None:
         view = replace(view, times={**view.times, "typical_seconds": typical})
     if not isinstance(chain, Mapping):
@@ -31553,22 +31554,29 @@ def _snapshot_workflow(workflow: Any) -> Any:
         (item for item in snapshot.workflows.values() if matches_name(item.contract, str(workflow))), None)
 
 
-def _workflow_facts(workflow: Any) -> dict[str, Any]:
-    """What a person's job list says from the workflow: what it makes, in the catalog's word, and its usual time."""
+def _workflow_facts(workflow: Any, *, length: float | None = None) -> dict[str, Any]:
+    """What a person's job list says from the workflow: what it makes, in the catalog's word, and its usual time for a job
+    of this length."""
     entry = _snapshot_workflow(workflow)
     facts = {"capability": entry.contract.get("capability") if entry is not None else None,
-             "typical_seconds": _workflow_typical_seconds(workflow)}
+             "typical_seconds": _workflow_typical_seconds(workflow, length=length)}
     return {name: value for name, value in facts.items() if value is not None}
 
 
-def _workflow_typical_seconds(workflow: Any) -> int | None:
-    """How long the making usually takes: as the workflow's own data says, else as its last runs took; None when neither
-    says."""
+def _workflow_typical_seconds(workflow: Any, *, length: float | None = None) -> int | None:
+    """How long the making usually takes: as its last runs of about the length asked for took, else as the workflow's own
+    data says, else as its last runs of any length took; None when none of them says."""
     entry = _snapshot_workflow(workflow)
-    typical = entry.contract.get("typical_seconds") if entry is not None else None
+    if entry is None:
+        return None
+    names = (str(workflow), entry.id)
+    measured = _USUAL_TIMES.of(*names, length=length) if length is not None else None
+    if measured is not None:
+        return measured
+    typical = entry.contract.get("typical_seconds")
     if isinstance(typical, (int, float)) and typical > 0:
         return max(1, round(typical))
-    return _USUAL_TIMES.of(str(workflow), entry.id) if entry is not None else None
+    return _USUAL_TIMES.of(*names)
 
 
 _USUAL_TIMES = usual_times.UsualTimes(lambda: media_jobs.DB_PATH)
@@ -31579,7 +31587,8 @@ def _job_ask_again_s(view: Any) -> int | None:
     if view.status not in ("queued", "running"):
         return None
     job = media_jobs.get(view.job_id, audience="internal", path=media_jobs.DB_PATH) or {}
-    return job_times.ask_again_after_s(_workflow_typical_seconds(view.workflow_id), job_times.making_since(job), time.time())
+    return job_times.ask_again_after_s(_workflow_typical_seconds(view.workflow_id, length=job_times.length_of(job)),
+                                       job_times.making_since(job), time.time())
 
 
 def _names_a_video_job(shape, video_id: str) -> bool:
@@ -32077,7 +32086,7 @@ class _PreparedAudioGeneration:
                 app_profile=plan_ref(caller), app_id=caller.app_id if caller else None,
                 owner_key_hash=_asset_owner_key(self.auth_context), api_key_name=caller.name if caller else None,
                 status=media_jobs.STATUS_RUNNING, metadata={"mode": "sync_media_route", "publication_pending": True})
-            self.job_id = media_jobs.create(job, path=media_jobs.DB_PATH).job_id
+            self.job_id = media_jobs.create(job, path=media_jobs.DB_PATH, requested_length_seconds=self.duration_value).job_id
         try:
             return await declared_operation_job.run(self, INTENT_AUDIO_GENERATE, body, job_id=self.job_id, caller=self.auth_context)
         except asyncio.CancelledError:

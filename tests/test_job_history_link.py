@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -184,3 +185,30 @@ def test_a_persons_job_list_names_the_kind_from_the_workflow(monkeypatch):
     gone = me_make._client_view({"job_id": "mj_1", "status": "queued", "intent": "audio.generate", "workflow": "gone"},
                                 workflow_facts=proxy._workflow_facts)
     assert "capability" not in gone and "typical_seconds" not in gone
+
+
+@pytest.mark.parametrize(("length", "lengths", "declared", "usual"), [
+    (60, 60, 64, 20),        # three runs of this length: what they took, not the workflow's own word
+    (60, None, 64, 64),      # only runs from before lengths were kept
+    (60, None, None, 20),    # and a workflow that names no time: all its last runs, as before
+    (600, 60, 64, 64),       # longer than every run: no guess
+    (None, 60, 64, 64),
+])
+def test_a_job_shows_the_usual_time_of_its_own_length(tmp_path, monkeypatch, length, lengths, declared, usual):
+    db = tmp_path / "jobs.db"
+    media_jobs.init_db(db)
+    clock = {"now": 1000}
+    monkeypatch.setattr(media_jobs, "_now", lambda: clock["now"])
+    for _run in range(3):
+        done = media_jobs.create(media_jobs.MediaJob(intent="audio.generate", workflow="song"), path=db, requested_length_seconds=lengths)
+        media_jobs.update_status(done.job_id, "running", path=db)
+        media_jobs.mark_making(done.job_id, path=db)
+        clock["now"] += 20
+        media_jobs.update_status(done.job_id, "succeeded", path=db)
+    contract = {} if declared is None else {"typical_seconds": declared}
+    monkeypatch.setattr(proxy, "_snapshot_workflow", lambda _workflow: SimpleNamespace(id="song", contract=contract))
+    monkeypatch.setattr(proxy, "_USUAL_TIMES", UsualTimes(lambda: db))
+    job = {"job_id": "mj_1", "status": "running", "workflow": "song",
+           "metadata": {} if length is None else {job_times.REQUESTED_LENGTH_KEY: length}}
+    monkeypatch.setattr(media_jobs, "DB_PATH", db)
+    assert me_make._client_view(job, workflow_facts=proxy._workflow_facts)["typical_seconds"] == usual

@@ -26,7 +26,7 @@ from fastapi import Response
 
 import proxy
 from tests.support.graph_service import set_derived
-from gateway import generated_defaults, media_jobs, media_metadata, provenance, receipt_store, result_bundle
+from gateway import generated_defaults, job_times, media_jobs, media_metadata, provenance, receipt_store, result_bundle
 from tests import test_adapter_differential as base
 from tests.support.access import authenticated, identity, plan_for
 from tests.support.adapter_differential import dump_sqlite
@@ -207,6 +207,7 @@ def test_audio_03_receipt_opens_and_closes_with_the_answer(tmp_path):
         assert len(receipts) == 1
         assert receipts[0]["status"] != "in_progress"
         assert receipts[0]["receipt_json"].get("status_code", 200) == 200
+        assert [job_times.length_of(job["job_json"]) for job in _jobs(rig)] == [4]
 
 
 def test_audio_04_delta_refusal_precedence_body_is_checked_before_service_state(tmp_path):
@@ -751,6 +752,11 @@ def test_audio_43_body_becomes_job_metadata(tmp_path):
         assert job["metadata"]["model"] == "sa3-small-sfx"
         assert job["metadata"]["duration"] == 4
         assert job["metadata"]["type"] == "sfx"
+        assert job_times.length_of(job) == 4
+        # A request that names no length gets, and keeps, the workflow's own.
+        silent = {"intent": "audio.generate", "request": {k: v for k, v in body["request"].items() if k != "duration"}}
+        r = asyncio.run(rig.call("POST", JOBS, label="submit without a length", json_body=silent, unordered_json=True))
+        assert job_times.length_of(media_jobs.get(_job_id(r), audience="internal", path=rig.media_jobs_db)) == 10
 
 
 def test_audio_44_metadata_mode_is_async_audio_generation(tmp_path):

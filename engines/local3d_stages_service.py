@@ -244,7 +244,7 @@ class Stages:
                     queue = upstream_object(await client.get(f"{self.comfy_url}/queue"), "queue")
                     if queue.get("queue_running") or queue.get("queue_pending"):
                         raise Refusal(503, "ComfyUI is busy", retry_after=30)
-                    name = f"local3d-{uuid.uuid4().hex}.png"
+                    name = f"azizam-input-{uuid.uuid4().hex}.png"  # the form of gateway/engine_inputs.py
                     up = await client.post(f"{self.comfy_url}/upload/image", files={"image": (name, reference, "image/png")},
                                            data={"overwrite": "true"})
                     stored = upstream_object(up, "reference upload").get("name")

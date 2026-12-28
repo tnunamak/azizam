@@ -219,6 +219,8 @@ def parse_contract(data: Any, *, schema: Mapping[str, Any], source: str = "<memo
                 validate_facts(facts["facts"] if group_name == "system_facts" else facts)
             except ValueError as exc:
                 errors.append(f"{group_name}/{target_id}: {exc}")
+    if data["closed_problem_reports"] not in data["retention_choices"]:
+        errors.append(f"closed_problem_reports: {data['closed_problem_reports']} is not in retention_choices")
     if errors:
         raise RetentionDataError(f"{source}: the retention file breaks the contract:\n  " + "\n  ".join(errors))
     return Contract(data=copy.deepcopy(data), source=source)
@@ -260,6 +262,12 @@ def require_bundled() -> Contract:
 
 def seconds_map() -> dict[str, int | None]:
     return bundled().seconds_map()
+
+
+def closed_problem_report_seconds() -> int | None:
+    """How long a closed problem report stays; None keeps it."""
+    contract = bundled()
+    return contract.seconds_map()[contract.data["closed_problem_reports"]]
 
 
 def household_defaults(kind: str = LIBRARY_PROMPT) -> dict[str, Any]:

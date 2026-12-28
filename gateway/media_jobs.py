@@ -962,6 +962,7 @@ def create(
     require_envelope: bool = False,
     claim: RunClaimFence | None = None,
     prepare: Callable[[MediaJob], JobEnvelope | None] | None = None,
+    requested_length_seconds: float | None = None,
 ) -> MediaJob:
     """Create a job; replay only matching owner, operation and submission facts.
 
@@ -1002,6 +1003,11 @@ def create(
     record.owner_scope = stored_owner_key(record.owner_key_hash, app_id=record.app_id) or "unscoped"
     # Never accept a caller-supplied digest as proof that the input matches.
     record.input_hash = _input_hash(record, input_data)
+    # For the usual time only, so whole seconds: the row does not repeat what the person typed. After the digest, because
+    # it is no new submission fact.
+    length = job_times._seconds(requested_length_seconds)
+    if length is not None:
+        record.metadata[job_times.REQUESTED_LENGTH_KEY] = max(1, round(length))
     # The maker is the person and credential of the authenticated request, never a field of the submission.
     if maker_from_request:
         record.maker_person_id, record.maker_credential_id, record.maker_connection_id = (
@@ -1353,17 +1359,21 @@ def dismissed_failures(person_id: str, job_ids: Iterable[str], *, path: Path = D
     return {str(row[0]) for row in rows}
 
 
-def recent_making_seconds(names: Iterable[str], *, limit: int = 20, path: Path = DB_PATH) -> list[float]:
-    """How long the last finished runs of one workflow took, from the engine's start to the end. ``names`` are the names
-    its jobs may carry. A run whose start nobody saw is left out."""
+def recent_making_runs(names: Iterable[str], *, limit: int = 200, path: Path = DB_PATH) -> list[tuple[float | None, float]]:
+    """``(length asked for or None, seconds of making)`` of the last finished runs of one workflow, newest first, from the
+    engine's start to the end. ``names`` are the names its jobs may carry. A run whose start nobody saw is left out.
+    ``limit`` leaves room for runs of several lengths."""
     wanted = sorted(set(names))
+    if not wanted:
+        return []
     started = f"json_extract(job_json, '$.metadata.{job_times.MAKING_STARTED_KEY}')"
+    length = f"json_extract(job_json, '$.metadata.{job_times.REQUESTED_LENGTH_KEY}')"
     with _conn(path) as conn:
         rows = conn.execute(
-            f"SELECT json_extract(job_json, '$.finished_at') - {started} FROM media_jobs "
+            f"SELECT {length}, json_extract(job_json, '$.finished_at') - {started} FROM media_jobs "
             f"WHERE status=? AND workflow IN ({','.join('?' for _ in wanted)}) AND {started} IS NOT NULL AND json_extract(job_json, '$.finished_at') IS NOT NULL "
             "ORDER BY updated_at DESC LIMIT ?", (STATUS_SUCCEEDED, *wanted, limit)).fetchall()
-    return [float(row[0]) for row in rows if row[0] is not None and row[0] >= 0]
+    return [(job_times._seconds(row[0]), float(row[1])) for row in rows if row[1] is not None and row[1] >= 0]
 
 
 def jobs_with_asset(asset_id: str, *, path: Path = DB_PATH) -> list[str]:

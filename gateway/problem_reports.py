@@ -31,7 +31,7 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
-from gateway import admin_store, log_scrub, secret_refs, secret_store
+from gateway import admin_store, log_scrub, retention, secret_refs, secret_store
 from gateway.admin_api import AdminAuth, _require_admin
 from gateway.problem_report_tool import CATEGORIES, REPORT_HINT, REST_PATH, SUMMARY_MAX, TOOL, WORKAROUND_MAX  # noqa: F401
 from gateway.session_guard import SessionEnded
@@ -268,11 +268,14 @@ class ProblemReports:
     def _upsert(self, fingerprint: str, fields: Mapping[str, Any], caller: Caller, context: Mapping[str, Any], *,
                 tool: Any, target: Any, code: Any, error: Any, engine: Any,
                 keep_summary: bool = False) -> tuple[dict[str, Any], str | None]:
-        now = int(self._now())
+        now, closed_kept = int(self._now()), retention.closed_problem_report_seconds()
         app = {"app_id": caller.app_id, "app_name": caller.app_name}
         text = lambda value, limit: clean_text(value, limit) if value else None  # noqa: E731
         with closing(self._connect()) as conn:
             conn.execute("BEGIN IMMEDIATE")
+            if closed_kept is not None:    # one with a workaround stays: it helps the next agent
+                conn.execute("DELETE FROM problem_reports WHERE status != 'open' AND operator_workaround IS NULL AND last_seen < ?",
+                             (now - closed_kept,))
             old = conn.execute("SELECT * FROM problem_reports WHERE fingerprint=?", (fingerprint,)).fetchone()
             context_json = json.dumps(context, sort_keys=True, default=str)
             if old is None:

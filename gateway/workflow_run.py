@@ -946,6 +946,7 @@ class WorkflowRunCore:
 
         try:
             created = media_jobs.create(job, input_data=None, path=self._path, maker_from_request=True,
+                                        requested_length_seconds=job_times.requested_length(stored, req.inputs, req.facts),
                                         require_envelope=True, claim=fence, prepare=prepare)
         except BaseException:
             self._spool.delete(job.job_id)

@@ -23,7 +23,7 @@ from typing import Any, Awaitable, Callable, Literal, Mapping, Protocol
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response
 
-from gateway import admin_store, media_jobs, ownership, prompt_memory, receipt_store, request_source
+from gateway import admin_store, job_times, media_jobs, ownership, prompt_memory, receipt_store, request_source
 from gateway.admin_oidc import AdminSession
 from gateway.discovery_metadata import operation_intent
 from gateway.public_failure import PublicFailure, describe, project_job
@@ -58,8 +58,8 @@ MutationValidator = Callable[[Request, AdminSession], JSONResponse | None]
 # (request, person id, asset id) -> the person's Library item, or None.
 OwnedAssetFinder = Callable[[Request, str, str], Mapping[str, Any] | None]
 # (a job's workflow) -> how many seconds its making usually takes, or None when nobody knows.
-# What a job's workflow says about it: the kind of thing it makes and how long that usually takes.
-WorkflowFacts = Callable[[Any], Mapping[str, Any]]
+# What a job's workflow says about it: the kind of thing it makes and how long that usually takes for the job's ``length``.
+WorkflowFacts = Callable[..., Mapping[str, Any]]
 
 
 class MakeCanceled(Exception):
@@ -721,7 +721,7 @@ def _client_view(job: Mapping[str, Any], *,
             and (job.get("metadata") or {}).get("cancel_requested_at")):
         view["status"] = CANCEL_REQUESTED
     if workflow_facts is not None:
-        view.update(workflow_facts(job.get("workflow")))
+        view.update(workflow_facts(job.get("workflow"), length=job_times.length_of(job)))
     return output_availability.project(view, asset_path_resolver)
 
 

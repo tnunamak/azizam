@@ -101,7 +101,7 @@ def _observed():
 _REVIEWED_WRITER_BODIES = {('proxy.py', '_run_identity_job'): ('_run_identity_job',
                                                 '742a698c611794a8128a9833478ea7d8103ce2ab7f7cf52a1ffc8e3d9d2b1125'),
  ('proxy.py', '_submit_audio_media_job'): ('_submit_audio_media_job',
-                                         '465adeacfab9bf2064b036b08238d0314a9561617ca1e40100d3b672e74fa4bc'),
+                                         '8fc47194986c80a321cccc8868f606fa2a0b32d4ec316e44e23433989e3d303c'),
  ('proxy.py', 'gateway_image_generations_media_job'): ('gateway_image_generations_media_job',
                                                       '5c13b6e11d24cc1418a1b5df5d46b62c23ecfc8b1dcf76517de2887092bfec17'),
  ('gateway/declared_operation_job.py', 'run'): ('_complete',
