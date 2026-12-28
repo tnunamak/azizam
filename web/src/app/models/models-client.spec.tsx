@@ -1178,6 +1178,15 @@ describe("multipart example parity", () => {
   });
 });
 
+it("saves generated music to a file whose ending is the type of the answer", () => {
+  const music = { ...row(), use: { ...row().use, path: "/gateway/v1/audio/generate" }, examples: [{ body: { prompt: "a calm piano" } }] } as unknown as Parameters<typeof snippetsFor>[0];
+  const [curl, python, javascript] = snippetsFor(music, "https://example.test").map((snippet) => snippet.code);
+  expect(curl).toContain("--output generated-audio \\\n  --write-out '%{content_type}\\n'");
+  expect(python).toContain('open("generated-audio." + response.headers["Content-Type"].split("/")[-1].replace("mpeg", "mp3"), "wb").write(response.content)');
+  expect(javascript).toContain('writeFile("generated-audio." + response.headers.get("Content-Type").split("/").pop().replace("mpeg", "mp3"), Buffer');
+  for (const code of [python, javascript]) expect(code).not.toContain("response.json()");
+});
+
 it("offers a full gateway address in flow when clipboard access fails", async () => {
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: vi.fn().mockRejectedValue(new Error("denied")) } });
   Object.defineProperty(document, "execCommand", { configurable: true, value: () => false });

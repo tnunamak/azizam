@@ -417,6 +417,7 @@ def canonical_response_to_messages(
         not text
         and not splitter.opened
         and not thinking
+        and not message.get("tool_calls")
         and isinstance(reasoning, str)
         and finish_reason in (None, "stop")
     ):
@@ -424,18 +425,18 @@ def canonical_response_to_messages(
         # it only when the model finished on its own; a length stop means the
         # reasoning was cut off and is not an answer.
         text = _visible_text_from_local_reasoning(reasoning)
-    if splitter.unclosed:
-        # The answer is reasoning that never closed. It is shown only as
-        # thinking. A cut-off reply says so in stop_reason; a reply the model
-        # ended itself must not look like an empty success.
-        if thinking and splitter.reasoning.strip():
-            content_blocks.append(
-                {"type": "thinking", "thinking": splitter.reasoning, "signature": ""}
-            )
-        elif finish_reason in (None, "stop") and not text and not message.get("tool_calls"):
-            raise AnthropicTranslationError(
-                _UNFINISHED_REASONING, error_type="api_error", http_status=502
-            )
+    if thinking and splitter.reasoning.strip():
+        # Reasoning in tags before the answer is thinking too, closed or not.
+        content_blocks.append(
+            {"type": "thinking", "thinking": splitter.reasoning.strip(), "signature": ""}
+        )
+    elif splitter.unclosed and finish_reason in (None, "stop") and not text and not message.get("tool_calls"):
+        # The answer is reasoning that never closed. A cut-off reply says so
+        # in stop_reason; a reply the model ended itself must not look like an
+        # empty success.
+        raise AnthropicTranslationError(
+            _UNFINISHED_REASONING, error_type="api_error", http_status=502
+        )
     if isinstance(text, str) and text:
         content_blocks.append({"type": "text", "text": text})
 
@@ -512,6 +513,8 @@ class MessagesStreamTranslator:
         self.thinking = thinking
         self.finished = False
         self._splitter = LeadingThinkSplitter()
+        self._tagged_shown = False
+        self._answer_begun = False
         self._next_index = 0
         self._open_kind: str | None = None
         # Anthropic tool blocks must be contiguous (start, deltas, stop). The
@@ -660,6 +663,17 @@ class MessagesStreamTranslator:
         frames.append(self._delta({"type": "thinking_delta", "thinking": reasoning}))
         return frames
 
+    def _tagged_thinking_frames(self) -> list[str]:
+        """The reasoning that stood in tags before the answer, once and whole, for a caller who asked for thinking."""
+        reasoning = self._splitter.reasoning.strip()
+        if self._tagged_shown or not self.thinking or not reasoning:
+            return []
+        self._tagged_shown = True
+        if self._open_kind == "tool_use":
+            self._hold("thinking", reasoning)
+            return []
+        return self._thinking_frames(reasoning)
+
     # -- upstream chunks ---------------------------------------------------
 
     def feed(self, raw_event: Any) -> list[str]:
@@ -698,9 +712,14 @@ class MessagesStreamTranslator:
 
         content = delta.get("content")
         text = self._splitter.feed(content) if isinstance(content, str) else ""
+        if self._splitter.opened and not self._splitter.unclosed:
+            frames.extend(self._tagged_thinking_frames())
+            if not self._answer_begun:
+                text = text.lstrip()  # the empty lines after a think block are not part of the answer
+        self._answer_begun = self._answer_begun or bool(text)
         refusal = delta.get("refusal")
-        if isinstance(refusal, str):
-            text += refusal
+        if isinstance(refusal, str) and refusal:
+            text += self._splitter.finish() + refusal
         if text:
             if holding:
                 self._hold("text", text)
@@ -786,10 +805,7 @@ class MessagesStreamTranslator:
         if self._splitter.unclosed:
             # Same rule as the non-streaming path.
             if self.thinking and self._splitter.reasoning.strip():
-                if self._open_kind == "tool_use":
-                    self._hold("thinking", self._splitter.reasoning)
-                else:
-                    frames.extend(self._thinking_frames(self._splitter.reasoning))
+                frames.extend(self._tagged_thinking_frames())
             elif self._finish_reason in (None, "stop") and not self._emitted_tool and not self._emitted_text:
                 error = {"type": "api_error", "message": _UNFINISHED_REASONING}
                 frames.append(_anthropic_sse_frame("error", {"type": "error", "error": error}))

@@ -14,6 +14,7 @@ from tests.support.fake_upstream import HandlerTransport, fake_upstreams, scenar
 GLB = b"glTF\x02\x00\x00\x00fake-model-bytes"
 PROVENANCE = {"source": "hand-written", "reference": "ComfyUI server routes GET /queue, POST /upload/image, POST /prompt, GET /history/{id}, GET /view"}
 IDLE = {"queue_running": [], "queue_pending": []}
+RUNNING = {"queue_running": [[0, "p1"]], "queue_pending": []}
 DONE = {"p1": {"status": {"status_str": "success", "completed": True}, "outputs": {
     svc.OUTPUT_NODE: {"3d": [{"filename": "model.glb", "subfolder": "pixal3d", "type": "output"}]},
     "323": {"3d": [{"filename": "other.glb", "subfolder": "", "type": "output"}]}}}}
@@ -32,7 +33,10 @@ def full_run(history: list[dict], *, view: bool = True) -> list[dict]:
     steps = [exchange("queue", "GET", "/queue", {"json": IDLE}),
              exchange("upload", "POST", "/upload/image", {"json": {"name": "up.png", "subfolder": "", "type": "input"}}),
              exchange("prompt", "POST", "/prompt", {"json": {"prompt_id": "p1"}})]
-    steps += [exchange(f"history{i}", "GET", "/history/p1", {"json": body}) for i, body in enumerate(history)]
+    for i, body in enumerate(history):
+        steps.append(exchange(f"history{i}", "GET", "/history/p1", {"json": body}))
+        if "p1" not in body:
+            steps.append(exchange(f"poll-queue{i}", "GET", "/queue", {"json": RUNNING}))
     if view:
         steps.append({"id": "view", "match": {"method": "GET", "path": "/view", "query": {"filename": "model.glb", "subfolder": "pixal3d"}},
                       "response": {"body": [{"hex": GLB.hex()}]}})
@@ -69,6 +73,63 @@ def test_one_request_returns_the_textured_glb_and_patches_the_prompt(fake_upstre
     assert not [r for r in fake.requests if (r.method, r.path) in {("POST", "/queue"), ("POST", "/interrupt")}]
 
 
+def test_restart_loses_prompt_without_cancelling_it_and_releases_busy(fake_upstreams) -> None:
+    steps = full_run([], view=False) + [
+        exchange("missing-history", "GET", "/history/p1", {"json": {}}),
+        exchange("lost-queue", "GET", "/queue", {"json": IDLE}),
+        exchange("recheck-history", "GET", "/history/p1", {"json": {}}),
+    ] + [{**step, "id": "next-" + step["id"]} for step in full_run([DONE])]
+    fake, app = serve(fake_upstreams, steps)
+    response = post(app)
+    assert response.status_code == 502
+    assert "lost the job" in response.json()["error"]
+    assert "restarted" in response.json()["error"]
+    assert post(app).status_code == 200
+    assert not [r for r in fake.requests if r.method == "POST" and r.path == "/queue"]
+
+
+def test_late_history_after_empty_queue_is_not_a_lost_job(fake_upstreams) -> None:
+    steps = full_run([], view=False) + [
+        exchange("missing-history", "GET", "/history/p1", {"json": {}}),
+        exchange("empty-queue", "GET", "/queue", {"json": IDLE}),
+        exchange("late-history", "GET", "/history/p1", {"json": DONE}),
+        full_run([DONE])[-1],
+    ]
+    fake, app = serve(fake_upstreams, steps)
+    assert post(app).content == GLB
+    assert not [r for r in fake.requests if r.method == "POST" and r.path == "/queue"]
+
+
+def test_pending_job_is_not_lost(fake_upstreams) -> None:
+    steps = full_run([{}, DONE])
+    steps[4]["response"] = {"json": {"queue_running": [], "queue_pending": [[1, "p1"]]}}
+    _, app = serve(fake_upstreams, steps)
+    assert post(app).content == GLB
+
+
+def test_malformed_poll_queue_is_not_evidence_of_a_lost_job(fake_upstreams) -> None:
+    steps = full_run([], view=False) + [
+        exchange("missing-history", "GET", "/history/p1", {"json": {}}),
+        exchange("broken-queue", "GET", "/queue", {"json": {"queue_running": None, "queue_pending": []}}),
+    ] + CLEANUP
+    fake, app = serve(fake_upstreams, steps)
+    response = post(app)
+    assert response.status_code == 502
+    assert "invalid queue reply" in response.json()["error"]
+    assert len(fake.calls("delete")) == 1
+
+
+def test_two_runs_reuse_upload_name_with_overwrite(fake_upstreams) -> None:
+    steps = full_run([DONE]) + [{**step, "id": "next-" + step["id"]} for step in full_run([DONE])]
+    fake, app = serve(fake_upstreams, steps)
+    assert post(app, image=b"first").status_code == 200
+    assert post(app, image=b"second").status_code == 200
+    for key in ("upload", "next-upload"):
+        body = fake.calls(key)[0].body
+        assert b'filename="pixal3d-input.png"' in body
+        assert b'name="overwrite"' in body and b"\r\n\r\ntrue\r\n" in body
+
+
 def test_omitted_options_leave_the_shipped_prompt_values(fake_upstreams) -> None:
     fake, app = serve(fake_upstreams, full_run([DONE]))
     post(app)
@@ -97,7 +158,8 @@ def test_a_failed_prompt_is_a_502(fake_upstreams) -> None:
 
 
 def test_a_prompt_that_never_finishes_is_a_504(fake_upstreams) -> None:
-    steps = full_run([], view=False) + [exchange("history", "GET", "/history/p1", {"json": {}}, repeat=True)]
+    steps = full_run([], view=False) + [exchange("history", "GET", "/history/p1", {"json": {}}, repeat=True),
+                exchange("poll-queue", "GET", "/queue", {"json": RUNNING}, repeat=True)]
     steps += [exchange("delete", "POST", "/queue", {"json": {}}),
               exchange("cleanup-queue", "GET", "/queue", {"json": IDLE})]
     _, app = serve(fake_upstreams, steps, timeout=0.05)
@@ -247,6 +309,7 @@ def test_timeout_cancels_only_its_prompt(fake_upstreams, running) -> None:
              "queue_pending": [] if running else [[1, "p1"]]}
     steps = full_run([], view=False) + [
         exchange("history", "GET", "/history/p1", {"json": {}}, repeat=True),
+        exchange("poll-queue", "GET", "/queue", {"json": RUNNING}, repeat=True),
         exchange("delete", "POST", "/queue", {"json": {}}),
         exchange("cleanup-queue", "GET", "/queue", {"json": queue})]
     fake, app = serve(fake_upstreams, steps, timeout=0.005)
@@ -338,6 +401,7 @@ def test_cleanup_has_one_total_deadline_and_releases_busy(stall_request, caplog)
     async def scenario():
         cleanup_requests = 0
         submitted = 0
+        recovered = False
         started = asyncio.get_running_loop().time()
 
         async def upstream(request):
@@ -351,7 +415,7 @@ def test_cleanup_has_one_total_deadline_and_releases_busy(stall_request, caplog)
                 await asyncio.sleep(0.75)
                 return httpx.Response(200, json=IDLE)
             if path == "/queue":
-                return httpx.Response(200, json=IDLE)
+                return httpx.Response(200, json=RUNNING if submitted == 1 and not cleanup_requests and not recovered else IDLE)
             if path == "/upload/image":
                 return httpx.Response(200, json={"name": "up.png"})
             if path == "/prompt":
@@ -373,6 +437,7 @@ def test_cleanup_has_one_total_deadline_and_releases_busy(stall_request, caplog)
         assert 0.98 <= elapsed < 1.7  # a deadline for each request would take 1.75 s
         assert not service._busy
         cleanup_requests = 0
+        recovered = True
         assert await service.generate(b"image", None, None) == GLB
 
     asyncio.run(scenario())

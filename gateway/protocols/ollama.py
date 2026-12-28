@@ -26,6 +26,7 @@ from datetime import datetime, timezone
 from typing import Any, Iterable, Mapping, NamedTuple
 
 from gateway.reasoning_efforts import client_effort
+from gateway.transforms import LeadingThinkSplitter
 
 
 # Clients compare this to semver floors, so it must parse as a version. The
@@ -457,6 +458,8 @@ class OllamaStreamTranslator:
         self.started_ns = time.monotonic_ns()
         self._tool_calls: dict[Any, dict[str, Any]] = {}
         self._reasoning: list[str] = []
+        self._splitter = LeadingThinkSplitter()
+        self._tagged_shown = False
         self._emitted_text = False
         self._finish_reason: Any = None
         self._usage: dict[str, Any] = {}
@@ -480,6 +483,14 @@ class OllamaStreamTranslator:
         obj["done"] = False
         return obj
 
+    def _tagged_thinking(self) -> list[dict[str, Any]]:
+        """The thinking that stood in tags before the answer, once and whole, for a caller who asked for it."""
+        reasoning = self._splitter.reasoning.strip()
+        if self._tagged_shown or not self.thinking or not reasoning:
+            return []
+        self._tagged_shown = True
+        return [self._object(thinking=reasoning)]
+
     def feed(self, chunk: Mapping[str, Any]) -> list[dict[str, Any]]:
         if self.finished or not isinstance(chunk, Mapping):
             return []
@@ -500,10 +511,19 @@ class OllamaStreamTranslator:
             else:
                 self._reasoning.append(reasoning)
 
-        for text in (delta.get("content"), delta.get("refusal")):
-            if isinstance(text, str) and text:
+        content = delta.get("content")
+        refusal = delta.get("refusal")
+        text = self._splitter.feed(content) if isinstance(content, str) else ""
+        if isinstance(refusal, str) and refusal:
+            refusal = self._splitter.finish() + refusal
+        if self._splitter.opened and not self._splitter.unclosed:
+            out.extend(self._tagged_thinking())
+            if not self._emitted_text:
+                text = text.lstrip()  # the empty lines after the tags are not part of the answer
+        for visible in (text, refusal):
+            if isinstance(visible, str) and visible:
                 self._emitted_text = True
-                out.append(self._object(text=text))
+                out.append(self._object(text=visible))
 
         for call in delta.get("tool_calls") or []:
             if not isinstance(call, Mapping):
@@ -531,6 +551,11 @@ class OllamaStreamTranslator:
             return []
         self.finished = True
         out: list[dict[str, Any]] = []
+        text = self._splitter.finish()
+        out.extend(self._tagged_thinking())
+        if text:
+            self._emitted_text = True
+            out.append(self._object(text=text))
 
         if self._tool_calls:
             tool_obj = self._object()
@@ -549,6 +574,7 @@ class OllamaStreamTranslator:
         elif (
             self._reasoning
             and not self._emitted_text
+            and not self._splitter.opened
             and not self.thinking
             and self._finish_reason in (None, "stop")
         ):
@@ -1005,16 +1031,19 @@ def _split_answer_and_reasoning(
     else; a length stop means the reasoning was cut off.
     """
     content = message.get("content")
-    answer = content if isinstance(content, str) else ""
+    splitter = LeadingThinkSplitter()
+    answer = splitter.feed(content) + splitter.finish() if isinstance(content, str) else ""
+    if splitter.opened:
+        answer = answer.lstrip()  # the empty lines after the tags are not part of the answer
     refusal = message.get("refusal")
     if isinstance(refusal, str):
         answer += refusal
     reasoning = message.get("reasoning_content")
     reasoning = reasoning if isinstance(reasoning, str) else ""
-    if not answer and reasoning and not thinking and not has_tools:
+    if not answer and not splitter.opened and reasoning and not thinking and not has_tools:
         if finish_reason in (None, "stop"):
             answer = _visible_text_from_reasoning(reasoning)
-    return answer, reasoning
+    return answer, reasoning + splitter.reasoning.strip()
 
 
 def _apply_final_stats(

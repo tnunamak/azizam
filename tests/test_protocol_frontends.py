@@ -1101,7 +1101,7 @@ class AnthropicResponseTranslationTests(unittest.TestCase):
             for event, payload in events
             if event == "content_block_delta"
         ]
-        self.assertEqual(deltas, ["\npong"])
+        self.assertEqual(deltas, ["pong"])
 
     def test_tool_calls_produce_tool_use_blocks(self) -> None:
         canonical = {

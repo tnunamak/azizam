@@ -60,5 +60,8 @@ export function useFileJob(personId: string, slot: string) {
     void queryClient.invalidateQueries({ queryKey: ["account", "home"] });
     void queryClient.invalidateQueries({ queryKey: ["person-jobs", personId] });
   }
-  return { started, job, running, unreachable: isError && !gone && typeof acceptedJobAnswer(error) !== "string", follow };
+  // A pause or a busy answer about the running job, in the gateway's words.
+  const answer = isError && !gone ? acceptedJobAnswer(error) : undefined;
+  const temporaryReason = typeof answer === "string" ? answer : null;
+  return { started, job, running, unreachable: isError && !gone && !temporaryReason, temporaryReason, follow };
 }

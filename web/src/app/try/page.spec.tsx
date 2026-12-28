@@ -1128,6 +1128,13 @@ test("a video that was accepted appears by itself, under a heading that says wha
   ]);
 });
 
+test("while a video waits, Try says so and that the page can be closed", async () => {
+  serveWorkflowJob(() => ({ status: "queued" }));
+  await pressRun();
+  expect(await screen.findByText(/^Waiting its turn/)).toBeVisible();
+  expect(screen.getByText(/^You can close this\. The result will be in your Library\./)).toBeVisible();
+});
+
 test("a finished video that does not load says that it is ready, and loads when asked again", async () => {
   serveWorkflowJob(() => ({ status: "completed" }));
   const serve = fetchMock.getMockImplementation()!;

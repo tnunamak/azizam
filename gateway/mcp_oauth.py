@@ -464,7 +464,11 @@ class _S256Required(CodeChallenge):
 
 def _check_resource(request: _Request, bound: str) -> None:
     asked = request.payload.datalist.get("resource") or []
-    if len(asked) > 1 or (asked and canonical_resource(asked[0]) != canonical_resource(bound)):
+    try:
+        same = not asked or (len(asked) == 1 and canonical_resource(asked[0]) == canonical_resource(bound))
+    except ValueError:  # not an address at all, such as "http://[x"
+        same = False
+    if not same:
         error = InvalidRequestError("The resource does not match this grant")
         error.error = "invalid_target"
         raise error

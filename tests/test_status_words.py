@@ -201,6 +201,7 @@ def test_a_backend_row_named_by_the_words_makes_the_graph_card(monkeypatch):
     card_function = firehose_render._render_backend_readiness
     payload = {"backends": [{"name": "comfy", "live_status": "up"}], "models": {}}
     assert "ComfyUI" in card_function(payload) and "responding to /system_stats" in card_function(payload)
+    assert 'pill ok">up<' in card_function(payload)  # it answers; nothing here says that a model is loaded
     monkeypatch.setattr(firehose_render, "_GRAPH_WORDS",
                         {**firehose_render._GRAPH_WORDS, "backend_names": ["render"], "label": "Graphy"})
     assert "responding to /system_stats" not in card_function(payload)

@@ -80,7 +80,7 @@ on 2026-10-02; those scripts are not part of the test suite.
 | **MCP** (`/mcp`, Streamable HTTP) | Three tools, `capabilities`, `run` and `job`, over every image, audio and video workflow, the stable aliases, and `speech`; plus `rename_app` and `rename_key` for the signed-in person's own apps and keys, and `report_problem` (also `POST /gateway/v1/problem-reports`) | Works | `tests/test_mcp_server.py`; Live: Claude Code 2.1.286, `pi-mcp-adapter` 4.0.0 (legacy, auto and 2026-07-28), MCP Python SDK 1.26.0 |
 | | Protocol revisions | 2026-07-28 (stateless) and 2025-03-26 to 2025-11-25 (no sessions) | same |
 | | Auth | Bearer app key, or sign-in through the gateway's OAuth flow for hosted clients; see [Recipe: MCP clients](#recipe-mcp-clients-chatgpt-claudeai-claude-code-cursor-pi-codex). A 401 carries an RFC 9728 `resource_metadata` challenge. | same |
-| | Results | `resource_link` blocks that point at signed asset URLs; no base64 | same |
+| | Results | `resource_link` blocks that point at signed asset URLs; small picture previews as base64 image blocks | same |
 | | Resources, prompts, sampling, elicitation, tasks, `subscriptions/listen`, SSE streams, `GET /mcp`, session ids | Unsupported: `-32601` or 405 | same |
 | | Images as tool inputs | A public http(s) URL, a data URI or an asset id from an earlier result. A private address is refused. | same |
 | **OpenAI Realtime** (`wss://.../v1/realtime`, `/openai/v1/realtime`) | WebSocket session: `session.update` (instructions, voice, tools, server VAD, PCM16 24 kHz), `input_audio_buffer.append`, `speech_started`/`speech_stopped`, input transcription, `response.create`/`cancel`, audio and transcript deltas, function calls, `response.done` | Works | `tests/test_realtime_proxy.py` (relay and auth); Live: `openai` Python 2.28.0 `realtime.connect` and `@openai/agents` 0.14.3 `RealtimeSession` (voice turns, barge-in, function call) |
@@ -552,11 +552,11 @@ curl -s -X DELETE "http://127.0.0.1:5000/v1/videos/$VIDEO_ID" \
 
 ### Long video
 
-The bundled video workflows generate a single clip of up to 10 seconds. Longer
-clips, storyboards with `shots`, and extensions require an operator-configured
-workflow that supports those operations. Check discovery before sending these
-requests.
+Bundled short video workflows generate a single clip. The bundled LTX 2.5 Long
+and MiniMax H3 Long manifests advertise lengths up to 40 seconds. Storyboards,
+long clips and extensions need a compatible available workflow; check discovery.
 
+```python
 # 1. Extend a finished video (Sora's shape). The result is source + new footage.
 v = client.videos.create_and_poll(model="ltx-2.5", prompt="a cyclist on a coast road", seconds=8)
 # openai-python 3.x sends `video` as a file part only (`video={"id": ...}` raises client-side), so

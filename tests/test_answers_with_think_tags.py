@@ -14,6 +14,7 @@ import pytest
 
 import proxy
 from gateway.protocols import anthropic as anthro
+from gateway.protocols.ollama import OllamaStreamTranslator
 from gateway.transforms import normalize_chat_completion_payload
 
 ORDINARY = [
@@ -85,7 +86,18 @@ def test_other_tags_are_answer_text(answer):
 def test_a_leading_think_block_is_taken_out(content, answer):
     assert whole(content)["content"] == [{"type": "text", "text": answer}]
     for pieces in cuts(content):
-        assert joined(streamed(pieces)).lstrip() == answer, pieces
+        assert joined(streamed(pieces)) == answer, pieces
+
+
+@pytest.mark.parametrize("content, answer", LEAKED)
+def test_a_caller_who_asked_for_thinking_gets_the_leading_block_as_thinking(content, answer):
+    thought = "a" if content.startswith("<think>a<") else "why"
+    assert whole(content, thinking=True)["content"] == [
+        {"type": "thinking", "thinking": thought, "signature": ""}, {"type": "text", "text": answer}]
+    for pieces in cuts(content):
+        found = streamed(pieces, thinking=True)
+        assert (joined(found, "thinking"), joined(found)) == (thought, answer), pieces
+        assert [e["content_block"]["type"] for e in found if e["type"] == "content_block_start"] == ["thinking", "text"]
 
 
 @pytest.mark.parametrize("answer", ORDINARY + [a for _, a in LEAKED])
@@ -98,6 +110,13 @@ def test_the_chat_stream_repair_leaves_the_answer_for_the_messages_stream(answer
         ) + repair.flush()
         chunks = [json.loads(line[6:]) for line in wire.decode().splitlines() if line.startswith("data: ")]
         assert joined(events([*chunks, chunk({}, "stop")])).strip() == answer.strip(), pieces
+        # However the engine cut its answer, an app that asked for the thinking gets it, in both forms.
+        found = events([*chunks, chunk({}, "stop")], thinking=True)
+        assert (joined(found, "thinking"), joined(found).strip()) == ("why", answer.strip()), pieces
+        stream = OllamaStreamTranslator(endpoint="chat", thinking=True)
+        lines = [line["message"] for c in [*chunks, chunk({}, "stop")] for line in stream.feed(c)]
+        lines += [line["message"] for line in stream.finish()]
+        assert "".join(line.get("thinking", "") for line in lines) == "why", pieces
 
 
 @pytest.mark.parametrize("content", ["<think>secret plan", "<think>secret </thin"])
@@ -136,3 +155,29 @@ def test_private_reasoning_is_not_the_answer_when_the_content_was_a_closed_block
 def test_an_answer_kept_in_reasoning_content_may_mention_thinking_tags():
     assert whole("", reasoning_content="Use <thinking> tags.")["content"] == [
         {"type": "text", "text": "Use <thinking> tags."}]
+
+
+def test_each_choice_of_a_stream_has_its_own_start():
+    answered: set = set()
+    first = {"choices": [{"index": 0, "delta": {"content": "one"}}]}
+    second = {"choices": [{"index": 1, "delta": {"content": "<think>why</think>two"}}]}
+    normalize_chat_completion_payload(first, answered)
+    assert normalize_chat_completion_payload(second, answered)
+    assert second["choices"][0]["delta"] == {"content": "two", "reasoning_content": "why"}
+
+
+def test_a_tool_call_before_the_tag_does_not_show_the_thinking():
+    call = {"index": 0, "id": "t", "function": {"name": "f", "arguments": "{}"}}
+    for pieces in cuts("<think>why</think>answer"):
+        found = events([chunk({"tool_calls": [call]}), *(chunk({"content": p}) for p in pieces), chunk({}, "stop")])
+        assert joined(found) == "answer", pieces
+
+
+def test_private_reasoning_is_not_shown_beside_a_tool_call():
+    call = {"id": "t", "function": {"name": "f", "arguments": "{}"}}
+    found = whole("", reasoning_content="private", tool_calls=[call])["content"]
+    assert [block["type"] for block in found] == ["tool_use"]
+
+
+def test_text_held_for_a_tag_goes_before_the_refusal_that_follows_it():
+    assert joined(events([chunk({"content": "<th"}), chunk({"refusal": "No."}), chunk({}, "stop")])) == "<thNo."

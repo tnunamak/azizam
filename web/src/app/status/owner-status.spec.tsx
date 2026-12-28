@@ -970,14 +970,14 @@ it.each(["down", "stopped"])(
       observation, tone: "neutral", in_use: false, last_error: "Connection refused",
     }));
     const row = await visibleChatRow();
-    const idle = within(row).getByText("Idle, starts when needed");
+    const idle = within(row).getByText("Idle, nothing uses it");
     expect(idle).toBeVisible();
     expect(row).not.toHaveTextContent(/Ready|Down|Not running|h up/);
     expect(row.querySelector('[class*="danger"], [class*="warning"], [class*="destructive"]')).toBeNull();
     expect(within(row).queryByRole("img")).toBeNull();
     expect(screen.queryByRole("heading", { name: "Needs attention" })).toBeNull();
     await userEvent.click(within(row).getByRole("button", { name: "Local chat" }));
-    expect(within(screen.getByRole("dialog", { name: "Local chat" })).getByText("Chat · Idle, starts when needed", { exact: true })).toBeVisible();
+    expect(within(screen.getByRole("dialog", { name: "Local chat" })).getByText("Chat · Idle, nothing uses it", { exact: true })).toBeVisible();
   },
 );
 
@@ -1052,7 +1052,7 @@ it("does not call a disabled engine idle", async () => {
   mount(engineSnapshot({ observation: "down", tone: "neutral", in_use: false }), disabledRegistry);
   const row = await visibleChatRow();
   expect(within(row).getByText("Off", { exact: true })).toBeVisible();
-  expect(within(row).queryByText("Idle, starts when needed")).toBeNull();
+  expect(within(row).queryByText(/Idle, (?:starts when needed|nothing uses it)/)).toBeNull();
 });
 
 it("does not let an old refusal override a currently healthy engine", async () => {
@@ -1070,7 +1070,7 @@ it("does not turn unavailable observations into idle or connection-failure claim
   mount(status);
   const row = await visibleChatRow();
   expect(within(row).getByText("Unknown", { exact: true })).toBeVisible();
-  expect(within(row).queryByText(/Idle, starts when needed|Not running/)).toBeNull();
+  expect(within(row).queryByText(/Idle, (?:starts when needed|nothing uses it)|Not running/)).toBeNull();
 });
 
 it("shows recorded engine and provider check times in the always-visible state cell", async () => {
@@ -1108,14 +1108,14 @@ it.each([null, 0, -1, Number.NaN, Number.POSITIVE_INFINITY])(
 it("removes stale idle copy and check times after a failed refresh", async () => {
   mount(engineSnapshot({ observation: "down", tone: "neutral", in_use: false }));
   const row = await visibleChatRow();
-  expect(within(row).getByText("Idle, starts when needed")).toBeVisible();
+  expect(within(row).getByText("Idle, nothing uses it")).toBeVisible();
   vi.mocked(api.status).mockRejectedValue(new Error("offline"));
   await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
   await screen.findByRole("heading", { name: "Couldn’t load engine health" });
   const refreshed = await visibleChatRow();
   expect(within(refreshed).getByText("Unknown", { exact: true })).toBeVisible();
   expect(within(refreshed).getByText("Last checked: not recorded")).toBeVisible();
-  expect(within(refreshed).queryByText("Idle, starts when needed")).toBeNull();
+  expect(within(refreshed).queryByText(/Idle, (?:starts when needed|nothing uses it)/)).toBeNull();
 });
 
 it("does not hide an unhealthy unused engine unless the gateway marks it neutral", async () => {
@@ -1126,7 +1126,7 @@ it("does not hide an unhealthy unused engine unless the gateway marks it neutral
   expect(within(card).getByRole("link", { name: "Inspect Local chat" })).toHaveAttribute("href", "/engines/?service=chat");
   const row = await visibleChatRow();
   expect(within(row).getByText("Not running", { exact: true })).toBeVisible();
-  expect(within(row).queryByText("Idle, starts when needed")).toBeNull();
+  expect(within(row).queryByText(/Idle, (?:starts when needed|nothing uses it)/)).toBeNull();
 });
 
 it("gives a stale unchecked engine an honest next step instead of diagnosing an outage", async () => {

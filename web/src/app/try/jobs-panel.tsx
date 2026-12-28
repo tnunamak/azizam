@@ -103,7 +103,7 @@ function JobPanel({ offer, choice, personId, getSecret }: PanelProps & { offer: 
     return () => { mounted.current = false; };
   }, []);
   const queryClient = useQueryClient();
-  const { started, job, running, unreachable, follow } = useFileJob(personId, `try:${offer.id}`);
+  const { started, job, running, unreachable, temporaryReason, follow } = useFileJob(personId, `try:${offer.id}`);
   const model = offer.models.some((item) => item.id === picked) ? picked : (offer.models[0]?.id ?? "");
   const working = sending || running;
 
@@ -201,6 +201,7 @@ function JobPanel({ offer, choice, personId, getSecret }: PanelProps & { offer: 
               <span className="text-muted-foreground tabular-nums">Elapsed {meshElapsed(now - started.startedAt)}</span>
             )}
             {unreachable && <span className="text-muted-foreground">Reconnecting…</span>}
+            {running && temporaryReason && <span className="text-muted-foreground">{temporaryReason}</span>}
             {running && (
               <Button type="button" variant="outline" className="min-h-11" disabled={cancelling} onClick={() => void cancel()}>
                 Cancel

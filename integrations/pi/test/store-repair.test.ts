@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -13,6 +13,7 @@ try { execFileSync(findPi()!, ["--version"], { stdio: "pipe" }); } catch { piAva
 const verifyRepair = async (broken: string) => {
 	const key = "test-store-repair-key";
 	const gateway = await startMockGateway({ apiKey: key });
+	mkdirSync(join(homedir(), ".tmp"), { recursive: true });
 	const agentDir = mkdtempSync(join(homedir(), ".tmp", "pi-store-repair-"));
 	const path = join(agentDir, "models-store.json");
 	writeFileSync(path, broken, { mode: 0o644 });

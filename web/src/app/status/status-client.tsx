@@ -343,7 +343,7 @@ function connectionFailure(engine: EngineView): "timeout" | "refused" | null {
 
 function engineStateWord(engine: EngineView): { word: string; tone: StateTone } {
   if (engineIsIdle(engine))
-    return { word: "Idle, starts when needed", tone: "off" };
+    return { word: engine.health?.in_use === false ? "Idle, nothing uses it" : "Idle, starts when needed", tone: "off" };
   if (engine.state === "Out of use") return { word: "Out of use", tone: "off" };
   const state = stateWordFor(engineStateKey(engine));
   const failure = connectionFailure(engine);

@@ -92,16 +92,16 @@ true:
 
 - `scripts/local/audit_controlnet_readiness.py` reports the local ComfyUI
   install can enable ControlNet.
-- The manifest has `requires.custom_nodes` and `requires.models` entries for
+- The manifest has `bindings.comfyui.requires.custom_nodes` and `bindings.comfyui.requires.models` entries for
   the ControlNet nodes and model artifacts it depends on.
 - The workflow JSON contains real loader/apply/preprocessor nodes as needed.
 - Every advertised control has a backend binding.
 - Tests assert the backend request changes at the intended node or field.
 
-Current local status:
+Bundled workflow metadata:
 
-- `image.edit.qwen-image-2.1-edit` exposes `steps`, `cfg`, and `seed`.
-- ControlNet and IP-Adapter are not advertised on this machine yet. ComfyUI has
-  node support, but the local inventory is missing ControlNet weights,
-  IP-Adapter weights, and CLIP-vision assets. ControlNet-like controls are
-  rejected until a real workflow, manifest, and model artifacts are installed.
+- `image.edit.qwen-image-2.1-edit` declares `negative_prompt`, `reference_resolution`,
+  `steps`, `sampler`, `scheduler`, `cfg`, `seed`, `loras`, and `text_encoder`,
+  alongside its prompt and source image.
+- The installed inventory varies by deployment. Check the available workflow's
+  declared controls and readiness; do not assume ControlNet or IP-Adapter is present.

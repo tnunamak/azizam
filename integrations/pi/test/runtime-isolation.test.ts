@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { CONTRACT_LIST } from "./mock-gateway.ts";
 
+mkdirSync(join(homedir(), ".tmp"), { recursive: true });
 const root = mkdtempSync(join(homedir(), ".tmp", "pi-azizam-isolation-"));
 after(() => rmSync(root, { recursive: true, force: true }));
 

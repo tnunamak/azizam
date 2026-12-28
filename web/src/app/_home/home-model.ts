@@ -435,10 +435,10 @@ export function needingEngine(views: CapabilityView[]): string[] {
   return views.filter((view) => view.needsEngine).map((view) => view.label);
 }
 
-/** "Images, Video and Music need a picture engine". */
+/** "Images, Video and Music need an engine". */
 export function needsEngineLine(names: string[]): string {
   const plural = names.length > 1 || / are$/.test(capabilityIs(names[0] ?? "", "").trim());
-  return `${joinNames(names)} ${plural ? "need" : "needs"} a picture engine`;
+  return `${joinNames(names)} ${plural ? "need" : "needs"} an engine`;
 }
 
 /**
