@@ -22,13 +22,18 @@ The server-rendered operator setup console (the old `/setup?operator=1`) is at
 
 ## Docker Compose Quick Start
 
-The fastest path for a self-hosted deployment. Install Docker with Compose
-and Git, then get the code and start the service:
+The fastest path for a self-hosted deployment. Install Git, curl, Docker
+Engine and the Compose plugin. Check `docker info` and `docker compose version`
+before continuing. The first build needs internet access and free disk space.
 
 ```bash
-git clone https://github.com/tnunamak/azizam.git && cd azizam
+git clone https://github.com/tnunamak/azizam.git
+cd azizam
 docker compose up -d
 ```
+
+If you already cloned the repository, skip the clone and enter the existing
+folder. Run the Compose command again there.
 
 Wait until `docker compose ps` shows the gateway as healthy.
 
@@ -173,6 +178,35 @@ Then follow these steps. Each step has one command or one action.
 To stop the gateway, press Ctrl+C in the terminal that runs `start.sh`.
 To restart after a config change, press Ctrl+C and run the `start.sh` command again. If you run the gateway as a systemd user unit named `azizam` (see `azizam.service`), use `scripts/safe-restart`; it needs an admin key.
 See [docs/ops/SAFE_RESTART.md](ops/SAFE_RESTART.md). Do not restart the systemd unit with a plain `systemctl` command.
+
+## First answer with Ollama
+
+For a computer without a chat engine, use the [Ollama Linux installation guide](https://docs.ollama.com/linux) and its [local quickstart](https://docs.ollama.com/quickstart).
+The quickstart uses `gemma4:e2b`: allow about 7.2 GB for the model download,
+plus room for Ollama itself. Ollama recommends 8 GB of available graphics
+memory; with less, it can use system RAM, but may be slower. Follow the
+local quickstart until the model answers in Ollama itself.
+
+In Azizam, choose **Server with its own model list**. If Azizam runs in Docker
+on the same computer, the address is `http://host.docker.internal:11434`;
+without Docker it is `http://127.0.0.1:11434`. Before connecting, follow the
+matching listener and firewall instructions [below](#connect-an-engine-by-where-it-runs).
+The **Continue** step should find the downloaded model. Keep its name, finish
+adding the engine, and then try asking a question on **Home**.
+
+## First picture with ComfyUI
+
+Install ComfyUI on the same computer using its [system requirements and installation guide](https://docs.comfy.org/installation/system_requirements).
+The [first image tutorial](https://docs.comfy.org/get_started/first_generation)
+shows how to place a checkpoint in the model folder and make a picture in
+ComfyUI itself. That checks ComfyUI, not whether Azizam's bundled workflows
+support that checkpoint. Consult [the operator guide](guides/OPERATOR.md#add-a-workflow-engine-that-already-runs)
+for the Azizam connection: choose **Workflow image engine** and **It already runs, at an address**.
+For same-computer Docker, the address is `http://host.docker.internal:8188`;
+without Docker it is `http://127.0.0.1:8188`. Follow the operator guide's
+listener and firewall requirements. Azizam lists the workflows it can run
+and identifies missing nodes or models. Once Images is available on Home,
+choose **Images**, describe a picture and press **Make**.
 
 ## Connect an engine by where it runs
 
@@ -349,7 +383,8 @@ If you just want a working gateway, in order:
 1. Get the code and start the service with Docker Compose:
 
    ```bash
-   git clone https://github.com/tnunamak/azizam.git && cd azizam
+   git clone https://github.com/tnunamak/azizam.git
+   cd azizam
    docker compose up -d
    ```
    Wait until `docker compose ps` shows the gateway as healthy.

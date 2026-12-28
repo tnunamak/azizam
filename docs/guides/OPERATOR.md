@@ -6,13 +6,13 @@ control engines, providers, people, access plans, and spend.
 
 ## Start a new gateway
 
-For the Docker Compose path:
+For a new computer, follow [the first-run prerequisites](../FIRST_RUN_SETUP.md#docker-compose-quick-start). For the Docker Compose path, run this inside the cloned repository:
 
 ```bash
 docker compose up -d
 ```
 
-Then open:
+Wait for `docker compose ps` to show the gateway as healthy before opening:
 
 ```text
 http://127.0.0.1:5000/setup/
