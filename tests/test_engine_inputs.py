@@ -6,7 +6,6 @@ import os
 import time
 from types import SimpleNamespace
 
-import httpx
 import pytest
 
 import proxy
@@ -98,19 +97,17 @@ def test_only_a_plain_file_with_a_name_of_ours_ever_goes(tmp_path):
 
 
 def test_every_upload_through_the_session_is_named_by_the_gateway():
-    seen = []
+    sent = []
 
-    async def call():
-        def answer(request):
-            seen.append(request.content)
-            return httpx.Response(200, json={"name": "n"})
-        async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as client:
-            await node_graph.GraphSession(Connection(address="http://127.0.0.1:9"), client).upload(
-                {node_graph.UPLOAD_FIELD: ("holiday.jpg", b"bytes", "image/jpeg")})
+    class Client:
+        async def post(self, _url, *, files):
+            sent.append(files[node_graph.UPLOAD_FIELD])
+            return SimpleNamespace(status_code=200, headers={}, content=b"{}", text="{}", json=lambda: {})
 
-    asyncio.run(call())
-    names = engine_inputs.names_in(seen[0].decode())
-    assert len(names) == 1 and names.pop().endswith(".jpg") and b"holiday" not in seen[0] and b"bytes" in seen[0]
+    session = node_graph.GraphSession(Connection(address="http://127.0.0.1:9"), Client())
+    asyncio.run(session.upload({node_graph.UPLOAD_FIELD: ("holiday.jpg", b"bytes", "image/jpeg")}))
+    (name, content, media_type), = sent
+    assert engine_inputs.names_in(name) == {name} and name.endswith(".jpg") and (content, media_type) == (b"bytes", "image/jpeg")
 
 
 @pytest.mark.parametrize("status,queue,goes", [

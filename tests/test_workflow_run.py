@@ -925,9 +925,12 @@ def test_receipt_cancellation_still_attempts_adapter_copy_release():
         def _release_adapter_copies(self, job_id):
             calls.append(("release", job_id))
 
+        async def _release_inputs(self, job_id):
+            calls.append(("inputs", job_id))
+
     with pytest.raises(asyncio.CancelledError):
         run(WorkflowRunCore.execute_run(Lifecycle(), "synthetic-job"))
-    assert calls == [(phase, "synthetic-job") for phase in ("execute", "close", "release")]
+    assert calls == [(phase, "synthetic-job") for phase in ("execute", "close", "release", "inputs")]
 
 
 def test_cancel_stops_a_queued_job_before_it_runs(db, tmp_path):
