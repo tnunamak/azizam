@@ -36,3 +36,6 @@ PYTHONPATH=. venv/bin/python scripts/perf/run.py --counts-only --no-ui   # a few
 ```
 
 Ports: the perf tools use 18800-18839, outside the gate's default range (`scripts/ci-local`, docs/ops/CI.md), so a perf run and a gate run can share a host (`tests/test_port_ranges.py`).
+
+For invented history only, prepare an offline fixture folder with an `invented` marker, the two existing DBs and mode-700 `images/`; never use a live state.
+Run `python scripts/perf/invent_history.py --state FOLDER --people people.json --size year --seed 1`; optionally add `--no-files`, `--requests`, `--items` or `--now`.
