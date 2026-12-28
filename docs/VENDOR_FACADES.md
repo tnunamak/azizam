@@ -104,7 +104,7 @@ Stored responses are private to the API key that created them. The route stores 
 
 Known limits:
 
-- Hosted tools such as web search, file search, code interpreter, computer-use, MCP, shell and image generation are rejected with `hosted_tool_not_supported`.
+- The gateway runs no hosted tools, such as web search, file search, code interpreter, computer-use, MCP, shell and image generation. A request that only offers one is answered without it, and the response header `x-azizam-omitted-tools` names what was left out. A request whose `tool_choice` requires one is rejected with `hosted_tool_not_supported`.
 - Background mode and other unsupported Responses operations are rejected with `unsupported_operation`.
 - `POST /v1/responses/input_tokens` returns an unsupported-operation error because the gateway has no Responses tokenizer.
 - `POST /v1/responses/{response_id}/cancel` returns an unsupported-operation error for locally translated Responses.

@@ -139,12 +139,12 @@ function OwnerBackupModels({ rows, onSaved }: Props) {
     }
   }
 
-  let localSeen = false;
+  let asksLocal = false;
   const destinations = new Set<string>();
   for (const step of draft?.steps ?? []) {
     const row = models.get(step.model);
-    if (row?.locality === "local" || (!row && deciders.some((item) => item.id === step.model))) localSeen = true;
-    if (localSeen && row?.locality === "remote") destinations.add(row.cost.plan_label ?? row.engine_label ?? row.provider ?? "another provider");
+    if (row?.locality === "local" || (!row && deciders.some((item) => item.id === step.model))) asksLocal = true;
+    if (row?.locality === "remote") destinations.add(row.cost.plan_label ?? row.engine_label ?? row.provider ?? "another provider");
   }
   const deciding = draft?.kind === "decisions";
   const needle = search.trim().toLowerCase();
@@ -257,7 +257,7 @@ function OwnerBackupModels({ rows, onSaved }: Props) {
                     </Field>}
                     {/* Nothing follows the last model, so its saved time has no effect there. It is kept for when the order changes. */}
                     {(!last || !validWait(step.wait)) && <Field label="Move on after"
-                      help={`Ask the next model if this one has not begun to answer by then. Empty: the usual time.${row?.cost.kind === "paid" ? " Its provider may still charge for the request." : ""}`}
+                      help={`Ask the next model if this one has not begun to answer by then. Empty: no limit.${row?.cost.kind === "paid" ? " Its provider may still charge for the request. Until the bill is known, spending limits count the most it can cost." : ""}`}
                       error={validWait(step.wait) ? undefined : "Enter 0.1 to 600 seconds."}>
                       <Input type="number" min={0.1} max={600} step="any" placeholder="Seconds" value={step.wait} onChange={(event) => replace({ wait: event.target.value })} />
                     </Field>}
@@ -280,7 +280,7 @@ function OwnerBackupModels({ rows, onSaved }: Props) {
               </ul> : <p className="text-meta text-muted-foreground">{deciding ? "No other decision models." : "No matching chat models."}</p>}
             </>}
           </fieldset>
-          {destinations.size > 0 && <p className="text-meta text-muted-foreground">When a model on your equipment cannot answer, the {deciding ? "question" : "conversation"} goes to {Array.from(destinations).join(" or ")}.</p>}
+          {asksLocal && destinations.size > 0 && <p className="text-meta text-muted-foreground">When this list asks a model that is not on your equipment, the {deciding ? "question" : "conversation"} goes to {Array.from(destinations).join(" or ")}.</p>}
           {error && <p role="alert" className="text-meta">{error}</p>}
           {changed && savedDraft && <p className="text-meta">Saved now: {order(savedDraft)}</p>}
           {draft.editing && snapshot && !savedDraft && <p className="text-meta">This name is no longer saved. Your draft is still here.</p>}

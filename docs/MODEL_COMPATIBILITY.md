@@ -190,9 +190,9 @@ See [streaming speech recipes](LOCAL_CLIENT_RECIPES.md#model-aliases-stable-name
 
 Defaults are the `model_compatibility` config section. The release ships it neutral
 (`registry/defaults/model_compatibility.yml`: no model id). The owner's values are overrides in `admin.db`, edited
-through the config API (`/admin/api/config`) and live on the next request. An install that started on a
-`proxy_config.yml` with a `model_compatibility` block has that block imported once at its first boot of this release.
-After that the file's block is ignored. The section holds:
+through the config API (`/admin/api/config`) and live on the next request. A
+`proxy_config.yml` that still holds a `model_compatibility` block stops the start. Remove the block before you start
+this release, and set the values through `/admin/api/config`. The section holds:
 
 ```yaml
 model_compatibility:

@@ -1027,7 +1027,8 @@ A receipt for a request that a spending limit refused carries:
 ```
 
 - `code` is the error code the caller received: `budget_exceeded`, or
-  `provider_needs_reconciliation` when unsettled charges block paid requests.
+  `provider_needs_reconciliation` when an open charge without a known highest
+  cost blocks paid requests.
 - `limit` names the limit that refused the request. `plan` is the caller's
   access plan (profile) cap, `provider` a cap on the provider (registry or
   owner setting), `global` the owner's gateway-wide cap. `request` is the
@@ -1074,13 +1075,14 @@ description below was not revalidated in this scoped admin-route review.
   charges all count. USD values are decimal strings.
 - `spent_usd` is `null`, with `unknown_reason`, when the spend is not known:
   `ledger_unavailable` (no ledger wired or it cannot be read) or
-  `needs_reconciliation` (the plan has a charge of unknown cost; paid requests
-  are refused until an owner settles it). It is never reported as `0` in
+  `needs_reconciliation` (the plan has an open charge whose highest cost is not
+  known; paid requests are refused until an owner settles it). An open charge
+  whose highest cost is known counts at that amount. It is never reported as `0` in
   these cases. A ledger file that does not exist yet means no paid request has
   reserved spend, which the barrier also counts as `0`.
 - Like the barrier, a `reserved` charge that has expired, has no owning
   process generation, or belongs to another process generation counts as an
-  unreconciled charge, so the spend is unknown (`needs_reconciliation`).
+  open charge, under the same rule.
 - `resets_at` (epoch seconds): for `monthly`, the start of the next UTC month.
   For `daily`, the rolling window has no single reset; this is when the oldest
   counted charge leaves the window and the spend first drops. Always `null`

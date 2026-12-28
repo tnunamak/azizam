@@ -16,18 +16,18 @@ import httpx
 from gateway import run_tag
 
 
-def embedding_input_error(body: Mapping[str, Any], *, path: str) -> str | None:
+def embedding_input_error(body: Mapping[str, Any], *, path: str, translated: bool = False) -> str | None:
     """Check only the missing/empty cases defined by these two wire paths.
 
-    The unprefixed path also receives Ollama translations, where empty input
-    remains meaningful. No other shape is interpreted or changed here.
+    ``translated``: the request is an Ollama one the gateway sends to itself,
+    where empty input remains meaningful. No other shape is interpreted or changed here.
     """
     if path not in {"/openai/v1/embeddings", "/v1/embeddings"}:
         return None
     value = body.get("input")
     if value is None:
         return "input is required; send text or a list of text or token IDs."
-    if path == "/openai/v1/embeddings" and (
+    if not translated and (
         (isinstance(value, str) and not value) or (isinstance(value, list) and not value)
     ):
         return "input must not be empty; send text or a list of text or token IDs."

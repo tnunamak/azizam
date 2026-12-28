@@ -245,6 +245,12 @@ describe("BackupModels", () => {
     fireEvent.click(button("Add cloud/judge"));
     expect(screen.getByText(/Costs money/)).toBeTruthy();
     expect(screen.getByText(/the question goes to Cloud/)).toBeTruthy();
+    // A provider that stands before every local model still gets the question.
+    fireEvent.click(button("Move cloud/judge up"));
+    fireEvent.click(button("Move cloud/judge up"));
+    expect(screen.getByText(/the question goes to Cloud/)).toBeTruthy();
+    fireEvent.click(button("Move cloud/judge down"));
+    fireEvent.click(button("Move cloud/judge down"));
     fireEvent.click(button("Move processor up"));
     editor().querySelectorAll("summary").forEach((summary) => fireEvent.click(summary));
     const waits = within(editor()).getAllByLabelText("Move on after");

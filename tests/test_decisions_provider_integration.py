@@ -626,3 +626,86 @@ def test_openai_decisions_forwards_opaque_bytes_when_explicit_capability_configu
     }
     assert "oa_secret_test_key" not in json.dumps(stored)
     assert "oa_secret_test_key" not in json.dumps(projected)
+
+
+def _list_that_asks_the_provider_first(mp, entries):
+    config = {**proxy.config, "model_aliases": {"decisions": {
+        "stable": {"decide": entries}, "engines": {"small": {"service": "decider", "model": "small-v1"}}}}}
+    mp.setattr(proxy.DECISION_RUNTIME, "config", lambda: config)
+
+
+async def _answered_here(_auth, _profile, _body, _request_id):
+    return proxy.decisions_api.DecisionDispatchResult(
+        body={"model": "small-v1", "answers": TYPESAFE_BODY["answers"], "usage": {}}, backend="decider", engine="cpu")
+
+
+@pytest.mark.parametrize("bill", ["open", "settled"])
+def test_an_answer_from_here_says_what_the_paid_model_asked_first_costs(tmp_path, bill):
+    """The paid step runs out of time (its bill stays open), or answers badly after it was billed."""
+    async def handler(_request: httpx.Request) -> httpx.Response:
+        import asyncio
+        await asyncio.sleep(5 if bill == "open" else 0)
+        return httpx.Response(200, json=TYPESAFE_BODY)
+
+    with _authenticated(_profile()) as (_identity, mp):
+        _install_registry(mp, tmp_path, _provider_registry(
+            price={"input_usd_per_million_tokens": "1.00", "output_usd_per_million_tokens": "0"}))
+        _list_that_asks_the_provider_first(mp, [{"model": "typesafe/jev-latest", "move_on_after_seconds": 0.2}, "small"])
+        mp.setattr(proxy.DECISION_RUNTIME, "dispatch", _answered_here)
+        if bill == "settled":
+            real = decision_provider_execution.systemone
+
+            async def billed_then_failed(*args, **kwargs):
+                result = await real(*args, **kwargs)
+                assert result.status_code == 200
+                raise proxy.decisions_api.DecisionsError(503, "overloaded", "busy")
+
+            mp.setattr(decision_provider_execution, "systemone", billed_then_failed)
+        receipts = _capture_receipts(mp)
+        client = TestClient(proxy.app)
+        with _mock_typesafe_http(handler):
+            response = client.post("/v1/systemone", json={**BODY, "model": "decide"}, headers=AUTH_HEADERS)
+    assert response.status_code == 200, response.text
+    assert response.headers["x-azizam-backend"] == "decider"
+    assert (response.headers["x-azizam-remote"], response.headers["x-azizam-provider"]) == ("1", "typesafe")
+    cost = receipts[-1].cost
+    assert cost["provider"] == "typesafe" and cost["reservation_id"] == 1
+    if bill == "open":
+        assert response.headers["x-azizam-cost-usd"] == "unknown"
+        assert (cost["usd"], cost["reconciliation_status"]) == (None, "needs_reconciliation")
+    else:
+        assert Decimal(response.headers["x-azizam-cost-usd"]) == Decimal(cost["usd"]) == Decimal("0.002")
+        assert cost["reconciliation_status"] == "settled"
+
+
+def test_when_nothing_answers_the_error_still_says_that_a_bill_is_open(tmp_path):
+    async def handler(_request: httpx.Request) -> httpx.Response:
+        import asyncio
+        await asyncio.sleep(5)
+        return httpx.Response(200, json=TYPESAFE_BODY)
+
+    async def down(*_args):
+        raise proxy.decisions_api.DecisionsError(503, "overloaded", "busy")
+
+    with _authenticated(_profile()) as (_identity, mp):
+        _install_registry(mp, tmp_path)
+        _list_that_asks_the_provider_first(mp, [{"model": "typesafe/jev-latest", "move_on_after_seconds": 0.2}, "small"])
+        mp.setattr(proxy.DECISION_RUNTIME, "dispatch", down)
+        receipts = _capture_receipts(mp)
+        with _mock_typesafe_http(handler):
+            response = TestClient(proxy.app).post("/v1/systemone", json={**BODY, "model": "decide"}, headers=AUTH_HEADERS)
+    assert response.status_code == 504 and response.headers["x-azizam-cost-usd"] == "unknown"
+    assert receipts[-1].cost["reconciliation_status"] == "needs_reconciliation" and receipts[-1].cost["reservation_id"] == 1
+
+
+def test_a_decision_made_here_reads_as_free(tmp_path):
+    from gateway.receipt_context import cost_marks
+
+    with _authenticated(_profile()) as (_identity, mp):
+        _install_registry(mp, tmp_path)
+        _list_that_asks_the_provider_first(mp, ["small", "typesafe/jev-latest"])
+        mp.setattr(proxy.DECISION_RUNTIME, "dispatch", _answered_here)
+        receipts = _capture_receipts(mp)
+        response = TestClient(proxy.app).post("/v1/systemone", json={**BODY, "model": "decide"}, headers=AUTH_HEADERS)
+    assert response.status_code == 200 and response.headers["x-azizam-remote"] == "0"
+    assert cost_marks(receipts[-1].to_dict(audience="internal"))["served_locally"] is True

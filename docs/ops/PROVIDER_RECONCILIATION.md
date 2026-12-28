@@ -1,9 +1,22 @@
 # Unknown provider charges
 
 A completed or interrupted paid request whose bill is unknown moves its spend
-ledger row to `needs_reconciliation`. Admissions against an affected provider,
+ledger row to `needs_reconciliation`. What happens next depends on whether the
+gateway knows the most that the request can cost.
+
+**The most is known.** The charge counts against every daily and monthly cap at
+that amount until the bill is known, and other paid requests go on while the cap
+has room. This holds for:
+
+- a chat request with an output limit, for a model with a known price, that uses
+  no tool of the provider's own (a web search, for example);
+- a decision by a model with an input and an output price. State an output price
+  of 0 when answers are free.
+
+**The most is not known**, or the provider named a cost that cannot be read, or
+the charge was recorded before this rule. Admissions against an affected provider,
 access-plan, or global daily/monthly cap return HTTP 402 with code
-`provider_needs_reconciliation`. The barrier remains across restarts and budget
+`provider_needs_reconciliation`. This barrier remains across restarts and budget
 window changes. Unrelated caps remain usable. Uncapped calls retain the unknown
 charge record but do not acquire a budget barrier.
 
@@ -24,7 +37,7 @@ can list and reconcile the charge.
 Current-process reservations before their expiry remain in flight. Chat uses its
 120-second transport timeout; paid Decisions use their 15-second request timeout.
 A request that later supplies an actual bill can still settle an expired charge.
-The budget barrier is conservative for requests that outlive the recorded timeout.
+The budget rule is conservative for requests that outlive the recorded timeout.
 This ownership policy follows the gateway's single-process deployment; separate
 gateway processes sharing a ledger cannot treat one another's reservations as live.
 
@@ -75,8 +88,8 @@ UI can use this status and the endpoints above.
 ## Deployment
 
 No new environment variables or separate migration command are required.
-The ledger schema adds `request_id`, `generation_id`, `process_generation`, and
-`expires_at` columns lazily. On upgrade from a ledger lacking ownership metadata,
+The ledger schema adds `request_id`, `generation_id`, `process_generation`,
+`expires_at`, and `estimate_is_bound` columns lazily. On upgrade from a ledger lacking ownership metadata,
 existing `reserved` rows become
 `needs_reconciliation`: the old schema cannot prove whether those charges were
 completed or still in flight. Reconcile those rows against provider records.

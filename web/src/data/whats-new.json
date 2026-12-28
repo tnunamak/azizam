@@ -2,6 +2,16 @@
   "entries": [
     {
       "date": "2026-12-27",
+      "title": "One slow paid answer no longer stops the others",
+      "detail": "If a paid model is cut short and its bill is not known yet, spending limits count the most it can cost, and other paid requests go on."
+    },
+    {
+      "date": "2026-12-27",
+      "title": "Receipts tell the whole cost of a quick decision",
+      "detail": "A decision made on your own equipment now says that it cost nothing. If a paid model was asked first, the receipt includes what that one costs."
+    },
+    {
+      "date": "2026-12-27",
       "title": "Local models show their thinking levels",
       "detail": "The Models page can now show how hard each local model can think. If an app asks for a level the model does not have, it gets the nearest one, and the receipt says so."
     },

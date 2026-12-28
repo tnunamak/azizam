@@ -4,6 +4,8 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+from dataclasses import replace
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -222,6 +224,37 @@ def _error_result(
         reservation_id=pending["id"] if pending else None,
         reconciliation_status="needs_reconciliation" if pending else reconciliation_status,
     )
+
+
+def earlier_charge(request_id: str, ledger_path: Path, *, own: DecisionDispatchResult | None = None) -> dict[str, Any]:
+    """What paid models asked earlier in this request cost, as the fields a result and its receipt carry; ``{}`` for none.
+
+    ``own`` is the final result, whose own charge is added. An open charge makes the cost of the whole request unknown.
+    """
+    rows = [row for row in providers.request_charges(request_id, path=ledger_path)
+            if own is None or row["id"] != own.reservation_id]
+    if not rows:
+        return {}
+    unknown = next((row for row in rows if row["actual_usd"] is None), None)
+    own_cost = Decimal(str(own.cost_usd)) if own is not None and own.cost_usd is not None else None
+    if unknown is None and (own is None or own_cost is not None):
+        return {"remote": True, "cost_usd": str(sum((Decimal(row["actual_usd"]) for row in rows), own_cost or Decimal(0))),
+                "cost_source": rows[-1]["cost_source"], "reservation_id": rows[-1]["id"],
+                "reconciliation_status": "settled", "charged_by": rows[-1]["provider"]}
+    if unknown is None:  # only the answer's own charge is open, and its result says so already
+        return {}
+    return {"remote": True, "cost_usd": None, "cost_source": UNKNOWN_COST_SOURCE, "reservation_id": unknown["id"],
+            "reconciliation_status": "needs_reconciliation", "charged_by": unknown["provider"]}
+
+
+def with_earlier_charge(result: DecisionDispatchResult, request_id: str, ledger_path: Path) -> DecisionDispatchResult:
+    charge = earlier_charge(request_id, ledger_path, own=result)
+    if not charge:
+        return result
+    cost = charge["cost_usd"]
+    return replace(result, **charge, headers={
+        **result.headers, "x-azizam-remote": "1", "x-azizam-provider": charge["charged_by"],
+        "x-azizam-cost-usd": cost if cost is not None else "unknown"})
 
 
 def _reconciliation_status_for(

@@ -98,7 +98,7 @@ _USAGE_COLUMNS = (
 # The key a request was sent with and the person who made it, for the indexes below and for ``recent``, which must share
 # this text.
 _OWNER_KEY = "CASE WHEN json_valid(receipt_json) THEN json_extract(receipt_json, '$.owner_key_hash') END"
-_MAKER = "CASE WHEN json_valid(receipt_json) THEN json_extract(receipt_json, '$.maker_person_id') END"
+MAKER = "CASE WHEN json_valid(receipt_json) THEN json_extract(receipt_json, '$.maker_person_id') END"
 # SQLite joins at most 500 SELECTs. A person with more apps and keys than this gets the slower single query.
 _MAX_OWNER_WALKS = 400
 # Reading a row by its number costs more than reading it from the usage index, so past this many the index wins.
@@ -126,7 +126,7 @@ CREATE INDEX IF NOT EXISTS receipts_app_profile ON receipts(app_profile);
 DROP INDEX IF EXISTS receipts_app_id;
 CREATE INDEX IF NOT EXISTS receipts_app_recent ON receipts(app_id, created_at, request_id, parent_request_id);
 CREATE INDEX IF NOT EXISTS receipts_owner_key_recent ON receipts({_OWNER_KEY}, created_at, request_id, parent_request_id);
-CREATE INDEX IF NOT EXISTS receipts_maker_recent ON receipts({_MAKER}, created_at, request_id, parent_request_id);
+CREATE INDEX IF NOT EXISTS receipts_maker_recent ON receipts({MAKER}, created_at, request_id, parent_request_id);
 CREATE INDEX IF NOT EXISTS receipts_job_id ON receipts(job_id);
 CREATE INDEX IF NOT EXISTS receipts_parent ON receipts(parent_request_id);
 -- A row whose JSON is malformed holds no link and must not stop a write or the index.
@@ -1064,7 +1064,7 @@ def recent(
         clauses.append("app_profile = ?")
         params.append(app_profile)
     if maker_person_id is not None:
-        clauses.append(f"{_MAKER} = ?")
+        clauses.append(f"{MAKER} = ?")
         params.append(maker_person_id)
     if since_s is not None:
         clauses.append("created_at >= ?")
