@@ -114,12 +114,13 @@ _UNKNOWN_MODEL = re.compile(
 )
 
 # An engine may say in words only that a text is too long for the model, and some call that their own failure (500). The
-# words decide only that; the answer is ours. A busy engine or a limit on use over time is no such thing.
+# words decide only that; the answer is ours. A busy engine, a limit on use over time or one of an account is no such thing.
 _CONTEXT = r"\bcontext (?:length|window|size)\b"
 _OVER = re.compile(r"\btoo (?:large|long|many)\b|\bexceed(?:s|ed|ing)?\b|\b(?:longer|larger) than\b", re.IGNORECASE)
 _OF_TOKENS = re.compile(r"\btokens?\b|" + _CONTEXT, re.IGNORECASE)
 _TOO_LONG = re.compile(r"\b(?:input|prompt|text) (?:is |was )?too (?:large|long)\b|\bmaximum " + _CONTEXT[2:], re.IGNORECASE)
-_BUSY = re.compile(r"\b(?:rate|quota|queued?|load|overloaded|busy|memory|per (?:second|minute|hour|day))\b", re.IGNORECASE)
+_BUSY = re.compile(r"\b(?:rate|quota|queued?|load|overloaded|busy|memory|per (?:second|minute|hour|day|week|month)"
+                   r"|hourly|daily|weekly|monthly|organi[sz]ation|account|billing|credits?|allowance)\b", re.IGNORECASE)
 
 
 def _says_too_long(words: str) -> bool:

@@ -378,6 +378,8 @@ def _by_the_router(words: str) -> str:
     ("embeddings", 500, "Input received. The server load exceeds capacity", 500),
     ("embeddings", 500, _by_the_router("out of memory"), 500),
     ("embeddings", 500, "Too many tokens per minute: rate limit exceeded", 500),
+    ("embeddings", 500, "token limit exceeded for this organization", 500),
+    ("embeddings", 500, "Monthly token allowance exceeded", 500),
     ("embeddings", 422, "tokens must be more than zero", 422),
     ("chat", 500, "too many tokens", 500),
 ])

@@ -8,8 +8,8 @@ the engine's folder is on this computer (``host_memory_admission.engine_dir``). 
   has such a name. Only a plain file with such a name, directly in the folder, is ever removed.
 * A copy goes only when the engine's queue has been read and no prompt in it names the copy.
 
-A job that ends lets its copies go at once (``let_go``). What no job lets go of (a request without a job, a gateway that
-stopped) goes when nothing has used it for ``IDLE_S``: longer than a job may wait for memory between its upload and its prompt.
+A job that ends lets its copies go at once (``let_go``). What no job lets go of (a request without a job, a worker that was
+cancelled, a gateway that stopped) goes when nothing has used it for ``IDLE_S``: longer than a job may wait for memory between its upload and its prompt.
 """
 
 from __future__ import annotations
@@ -86,12 +86,11 @@ def remove_unused(folder: Path, queue: str, *, now: float | None = None) -> list
     busy = names_in(queue)
     removed: list[str] = []
     with _LOCK:
-        kept = set().union(*_OF_JOB.values())
         for path in folder.iterdir():
             name = path.name
             if not _NAME.fullmatch(name) or path.is_symlink() or not path.is_file():
                 continue
-            if name in busy or name in kept:
+            if name in busy:
                 continue
             if name in _FREE or now - max(path.stat().st_mtime, _USED.get(name, 0.0)) > IDLE_S:
                 path.unlink(missing_ok=True)

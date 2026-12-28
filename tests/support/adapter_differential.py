@@ -52,6 +52,7 @@ _UUID = re.compile(r"(?<![0-9A-Za-z])[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 _HEX32 = re.compile(r"(?<![0-9A-Za-z])[0-9a-f]{32}(?![0-9A-Za-z])")
 _REQ_ID = re.compile(r"(?<![0-9A-Za-z])req_[0-9a-f]{32}(?![0-9A-Za-z])")
 _JOB_ID = re.compile(r"(?<![0-9A-Za-z])(mj|vidjob|imgjob|audjob)_[0-9a-f]{32}(?![0-9A-Za-z])")
+_INPUT_COPY = re.compile(r"(?<![0-9A-Za-z])azizam-input-[0-9a-f]{32}(?![0-9A-Za-z])")      # gateway/engine_inputs.py names each upload anew
 _ISO_TIME = re.compile(
     r"(?<![0-9])\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?(?![0-9])"
 )
@@ -178,6 +179,7 @@ class Normalizer:
         value, media = _hold_media_values(value)
         value = _SIG.sub("sig=<sig>", value)
         value = _EXPIRES.sub("expires=<expires>", value)
+        value = _INPUT_COPY.sub("<input copy>", value)
         value = _REQ_ID.sub(lambda m: self.token("req", m.group(0)), value)
         value = _JOB_ID.sub(self._job_token, value)
         value = _UUID.sub(lambda m: self.token("uuid", m.group(0)), value)

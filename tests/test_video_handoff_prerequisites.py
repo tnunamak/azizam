@@ -388,6 +388,9 @@ def test_complex_inputs_submit_the_old_handlers_graph_on_the_declared_path(world
         body.update(model="ltx-2.5-keyframes", input_reference=data_uri,
                     extensions={"com.azizam.workflow": {"last_frame": {"asset_id": asset_id}}})
 
+    from gateway import engine_inputs
+    world.rig.monkeypatch.setattr(engine_inputs, "own_name", str)       # the caller's own name, so the two can be compared
+
     async def drive():
         old = await main_video.create(json_request(body), auth, body_override=body)
         assert old.status_code == 200, old.body
