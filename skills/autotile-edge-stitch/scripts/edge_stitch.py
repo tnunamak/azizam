@@ -100,8 +100,9 @@ def submit_and_wait(workflow: dict, *, comfy_url: str, timeout_s: int = 600) -> 
 def require_8bit_reference(image: Image.Image) -> None:
     # PNG RGB(A) can be decoded by Pillow into 8-bit mode even when its
     # original samples are 16-bit. Inspect the decoder metadata before load.
-    raw_modes = [tile.args[0] if isinstance(tile.args, tuple) and tile.args else tile.args
-                 for tile in getattr(image, "tile", [])]
+    # By position: Pillow 10 keeps plain (decoder, extents, offset, args) tuples, later versions named ones.
+    raw_modes = [args[0] if isinstance(args, tuple) and args else args
+                 for _decoder, _extents, _offset, args in getattr(image, "tile", [])]
     bits = getattr(image, "tag_v2", {}).get(258, ())
     if isinstance(bits, int):
         bits = (bits,)

@@ -112,6 +112,8 @@ class AutotileOfflineContractTests(unittest.TestCase):
                 Image.new(mode, (2, 2)).save(path)
                 with self.subTest(mode=mode), Image.open(path) as image:
                     check(image)
+                    image.tile = [tuple(tile) for tile in image.tile]  # as Pillow 10 keeps them
+                    check(image)
 
     @unittest.skipUnless(importlib.util.find_spec("numpy"), "compares pixels with NumPy")
     def test_hard_composite_keeps_ordinary_image_modes(self):
