@@ -1148,7 +1148,7 @@ def normalize_chat_completion_payload(payload: dict[str, Any], answered: Optiona
             if visible is not None:
                 # Case 1: think tags leaked into content — strip them out.
                 message["content"] = visible.rstrip()
-                if not isinstance(reasoning, str) and split_reasoning:
+                if split_reasoning and not (isinstance(reasoning, str) and reasoning.strip()):
                     message["reasoning_content"] = split_reasoning
                 changed = True
             elif isinstance(reasoning, str) and reasoning and not content:
@@ -1163,11 +1163,14 @@ def normalize_chat_completion_payload(payload: dict[str, Any], answered: Optiona
         delta = choice.get("delta")
         if isinstance(delta, dict):
             content = delta.get("content")
-            if isinstance(content, str) and content.strip() and not answered:
+            if isinstance(content, str) and content.strip() and choice.get("index", 0) not in (answered or ()):
                 # Case 1: a whole leaked block in the first piece of the answer.
-                _, visible = _split_leading_think(content)
+                split_reasoning, visible = _split_leading_think(content)
                 if visible is not None:
                     delta["content"] = visible
+                    reasoning = delta.get("reasoning_content")
+                    if split_reasoning and not (isinstance(reasoning, str) and reasoning.strip()):
+                        delta["reasoning_content"] = split_reasoning
                     changed = True
                 if answered is not None:
                     answered.add(choice.get("index", 0))
