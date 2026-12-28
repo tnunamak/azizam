@@ -952,7 +952,7 @@ def test_a_hold_that_waits_for_a_copy_does_not_stop_the_gateway(db, tmp_path, mo
     assert {what for what, _ in waited_on} == {"hold", "release"} and not any(on_loop for _, on_loop in waited_on), waited_on
 
 
-def test_a_job_cancelled_while_its_hold_waits_lets_go_only_after_the_hold(db, tmp_path, monkeypatch):
+def test_a_job_that_ends_while_its_hold_waits_lets_go_only_after_the_hold(db, tmp_path, monkeypatch):
     """A thread cannot be stopped: a hold that comes after its release would keep a deleted file for hours."""
     calls, copying, copied = [], threading.Event(), threading.Event()
 
@@ -972,8 +972,7 @@ def test_a_job_cancelled_while_its_hold_waits_lets_go_only_after_the_hold(db, tm
     async def cancelled_while_it_waits():
         job = asyncio.ensure_future(core.execute_run(view.job_id))
         assert await asyncio.to_thread(copying.wait, 10)
-        assert WorkflowJobService(port=port, path=db).cancel(view.job_id, Caller()).status == "canceled"
-        calls.clear()  # the cancel itself lets go at once, before there is a hold
+        core._settle_crash(view.job_id)  # the job is over, and its worker is told to stop
         job.cancel()
         await asyncio.sleep(0)
         copied.set()
