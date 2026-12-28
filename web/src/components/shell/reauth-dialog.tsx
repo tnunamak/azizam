@@ -116,7 +116,7 @@ function ReauthForm({ info }: { info: ReauthInfo }) {
         <div className="mt-4">
           <Field
             label="Password"
-            error={message ? <span role="alert">{message}</span> : undefined}
+            error={message || undefined}
           >
             <Input
               ref={input}
