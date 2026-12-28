@@ -14028,9 +14028,10 @@ async def _upload_graph_input(data: bytes, filename: str, mime: str, auth_contex
     """Upload bytes to the graph engine's input dir. Return the stored file name."""
     headers = configured_downstream_headers(auth_context, _graph_service_id(_VIDEO_GRAPH_CAPABILITY))
     engine = _graph_adapter("videos").label
+    stored = engine_inputs.shared_name(filename, data)         # the job keeps this name in its plan
     try:
         async with engine_egress.async_client(timeout=httpx.Timeout(120, connect=10)) as client:
-            resp = await _graph(client, "videos").upload({node_graph.UPLOAD_FIELD: (filename, data, mime)}, headers=headers)
+            resp = await _graph(client, "videos").upload({node_graph.UPLOAD_FIELD: (stored, data, mime)}, headers=headers)
     except TransportFailure as exc:
         raise _VideoAssetError(f"{engine} upload failed.", status=502) from exc
     name = resp.json().get("name") if resp.status == 200 else None
@@ -26029,12 +26030,19 @@ async def _remove_unused_engine_inputs() -> list[str]:
     folder = host_memory_admission.engine_inputs_dir() if _adapter_engine_local() else None
     if folder is None:
         return []
-    async with engine_egress.async_client(timeout=httpx.Timeout(20, connect=5)) as client:
+
+    def of_unfinished_jobs() -> tuple[set[str], str]:
+        holders = engine_inputs.holders()
+        jobs = {str(job.get("job_id")): job for job in media_jobs.unfinished(path=media_jobs.DB_PATH)}
+        return holders - set(jobs), json.dumps([[job, _load_image_media_job_payload(job_id)] for job_id, job in jobs.items()], default=str)
+
+    ended, kept = await asyncio.to_thread(of_unfinished_jobs)
+    async with engine_egress.async_client(timeout=httpx.Timeout(5)) as client:
         reply = await _graph(client, _GRAPH_CAPABILITY, probe=True).queue()
     queue = reply.json() if reply.status == 200 else None
     if not isinstance(queue, Mapping) or not all(isinstance(queue.get(half), list) for half in ("queue_running", "queue_pending")):
         return []
-    return await asyncio.to_thread(engine_inputs.remove_unused, folder, json.dumps(queue))
+    return await asyncio.to_thread(engine_inputs.remove_unused, folder, json.dumps(queue) + kept, ended)
 
 
 async def _engine_input_sweep_loop() -> None:

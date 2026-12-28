@@ -6,7 +6,10 @@ the engine's folder is on this computer (``host_memory_admission.engine_dir``). 
 * Every upload gets a name only this module makes, a new one each time (``own_name``). An engine that keeps one file for two
   equal uploads of one name therefore never shares a copy between two jobs, and a file somebody else put there never
   has such a name. Only a plain file with such a name, directly in the folder, is ever removed.
-* A copy goes only when the engine's queue has been read and no prompt in it names the copy.
+* A copy goes only when the engine's queue has been read, and neither a prompt in it nor an unfinished job names the copy.
+
+A request that keeps the engine's name in its job (a long video's plan) uses ``shared_name``: equal content gives an equal
+name, so that a repeated request is still the same request. Two jobs may then share a copy; it goes only by its age.
 
 A job that ends lets its copies go at once (``let_go``). What no job lets go of (a request without a job, a worker that was
 cancelled, a gateway that stopped) goes when nothing has used it for ``IDLE_S``: longer than a job may wait for memory between its upload and its prompt.
@@ -14,11 +17,12 @@ cancelled, a gateway that stopped) goes when nothing has used it for ``IDLE_S``:
 
 from __future__ import annotations
 
+import hashlib
 import re
 import threading
 import time
 import uuid
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from pathlib import Path
 
 IDLE_S = 6 * 3600.0
@@ -33,10 +37,25 @@ _FREE: dict[str, float] = {}            # copy -> when it was let go of; it wait
 _USED: dict[str, float] = {}            # copy -> when a prompt last named it
 
 
+class _Shared(str):
+    """A name ``shared_name`` made: ``own_name`` leaves it as it is. The same text sent by a caller is not one."""
+
+
+def _name(token: str, filename: object) -> str:
+    suffix = Path(str(filename or "")).suffix.lower()
+    return f"azizam-input-{token}{suffix if _SUFFIX.fullmatch(suffix) else ''}"
+
+
 def own_name(filename: object) -> str:
     """A new name for one upload. It keeps the ending of ``filename``: an engine tells the kind of file by it."""
-    suffix = Path(str(filename or "")).suffix.lower()
-    return f"azizam-input-{uuid.uuid4().hex}{suffix if _SUFFIX.fullmatch(suffix) else ''}"
+    return filename if isinstance(filename, _Shared) else _name(uuid.uuid4().hex, filename)
+
+
+def shared_name(filename: object, content: bytes) -> str:
+    """The name of every upload of this content, for a request that stores the engine's name. It counts as used now."""
+    name = _Shared(_name(hashlib.sha256(content).hexdigest()[:32], filename))
+    used(name)
+    return name
 
 
 def _forget_old(now: float) -> None:
@@ -77,15 +96,26 @@ def let_go(job_id: str) -> bool:
         return bool(names)
 
 
-def remove_unused(folder: Path, queue: str, *, now: float | None = None) -> list[str]:
-    """Remove the copies in ``folder`` that are free or idle and that ``queue``, the engine's answer about its queue read
-    just before, does not name. Returns their names."""
+def holders() -> set[str]:
+    """The jobs that have not let go of their copies. Read it before the list of unfinished jobs: a job that starts
+    between the two is then not taken for one that has ended."""
+    with _LOCK:
+        return set(_OF_JOB)
+
+
+def remove_unused(folder: Path, queue: str, ended: Collection[str] = (), *, now: float | None = None) -> list[str]:
+    """Remove the copies in ``folder`` that are free or idle and that nothing still needs. Returns their names. ``queue`` is
+    the text that may name copies in use: the engine's answer about its queue, read just before, and what the unfinished
+    jobs keep. ``ended`` names jobs that are over without having let go (``holders``)."""
     if folder.is_symlink() or not folder.is_dir():
         return []
     now = time.time() if now is None else now
     busy = names_in(queue)
     removed: list[str] = []
     with _LOCK:
+        for job_id in ended:
+            _FREE.update(dict.fromkeys(_OF_JOB.pop(job_id, ()), now))
+        busy.update(*_OF_JOB.values())
         for path in folder.iterdir():
             name = path.name
             if not _NAME.fullmatch(name) or path.is_symlink() or not path.is_file():

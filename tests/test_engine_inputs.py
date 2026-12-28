@@ -43,8 +43,25 @@ def test_the_copies_of_a_job_go_when_it_is_over_and_no_other_job_loses_its_own(t
     engine_inputs.keep_for("b", [other.name])
     assert engine_inputs.remove_unused(tmp_path, IDLE) == []
     assert engine_inputs.let_go("a") and not engine_inputs.let_go("a")
-    assert engine_inputs.remove_unused(tmp_path, IDLE) == [mine.name]
+    assert engine_inputs.remove_unused(tmp_path, IDLE, now=time.time() + 2 * engine_inputs.IDLE_S) == [mine.name]
     assert not mine.exists() and other.exists()
+
+
+def test_a_job_that_ended_without_letting_go_loses_its_copies_at_the_next_pass(tmp_path):
+    copy = _copy(tmp_path)
+    engine_inputs.keep_for("cancelled", [copy.name])
+    assert engine_inputs.holders() == {"cancelled"} and engine_inputs.remove_unused(tmp_path, IDLE) == []
+    assert engine_inputs.remove_unused(tmp_path, IDLE, engine_inputs.holders()) == [copy.name] and engine_inputs._OF_JOB == {}
+
+
+def test_a_name_a_job_stores_is_the_same_for_the_same_picture_and_only_ours_to_give(tmp_path):
+    name = engine_inputs.shared_name("a.png", b"one")
+    assert name == engine_inputs.shared_name("b.png", b"one") != engine_inputs.shared_name("a.png", b"two")
+    assert engine_inputs.own_name(name) == name != engine_inputs.own_name(str.__str__(name) + "")
+    path = tmp_path / name
+    path.write_bytes(b"one")
+    os.utime(path, (0, 0))
+    assert engine_inputs.remove_unused(tmp_path, IDLE) == []          # a second request has just named it
 
 
 def test_a_copy_a_prompt_in_the_queue_names_stays_until_the_prompt_is_gone(tmp_path):
@@ -108,9 +125,12 @@ def test_the_gateway_removes_a_finished_jobs_copy_only_when_the_queue_was_read(t
     monkeypatch.setattr(proxy, "_graph", lambda *_a, **_k: Session())
     monkeypatch.setattr(proxy, "_adapter_engine_local", lambda: True)
     monkeypatch.setattr(host_memory_admission, "engine_inputs_dir", lambda: tmp_path)
+    waiting = _copy(tmp_path, age_s=engine_inputs.IDLE_S * 2)       # named only by the plan of a job that waits for its turn
+    monkeypatch.setattr(proxy.media_jobs, "unfinished", lambda **_k: [{"job_id": "waits"}])
+    monkeypatch.setattr(proxy, "_load_image_media_job_payload", lambda _id: {"body": {"options": {"chain_plan": {"f": waiting.name}}}})
     engine_inputs.keep_for("job", [copy.name])
     asyncio.run(proxy._WORKFLOW_RUN_PORT.release_inputs("job"))
-    assert copy.exists() is not goes
+    assert copy.exists() is not goes and waiting.exists()
 
 
 def test_an_engine_on_another_computer_is_left_alone(monkeypatch):
@@ -123,3 +143,41 @@ def test_the_input_folder_is_named_by_the_registry(tmp_path):
     assert host_memory_admission.engine_inputs_dir({"AZIZAM_COMFY_DIR": str(tmp_path)}) is None
     (tmp_path / "input").mkdir()
     assert host_memory_admission.engine_inputs_dir({"AZIZAM_COMFY_DIR": str(tmp_path)}) == tmp_path / "input"
+
+
+class _Engine:
+    """A session, an adapter and a request's context: what the two upload places touch. It keeps the name it is given."""
+
+    label = "engine"
+
+    def __init__(self):
+        self.names = []
+
+    async def upload(self, files, *, headers=None):
+        self.names.append(engine_inputs.own_name(files[node_graph.UPLOAD_FIELD][0]))
+        return SimpleNamespace(status=200, json=lambda: {"name": self.names[-1]})
+
+    async def stage_input(self, _connection, *, filename, data, media_type):
+        self.names.append(engine_inputs.own_name(filename))
+        return self.names[-1]
+
+
+def test_a_long_video_sent_twice_stores_the_same_picture_name(monkeypatch):
+    """Its plan holds the name, and the plan is part of what an idempotency key is bound to."""
+    engine = _Engine()
+    monkeypatch.setattr(proxy, "_graph", lambda *_a, **_k: engine)
+    names = [asyncio.run(proxy._upload_graph_input(data, "start.png", "image/png", proxy.NO_AUTH_CONTEXT)) for data in (b"1", b"1", b"2")]
+    assert names[0] == names[1] != names[2] and engine_inputs.names_in(" ".join(names)) == set(names)
+
+
+def test_the_run_of_a_job_keeps_its_copies_under_the_job(monkeypatch):
+    engine = _Engine()
+    port, ref = proxy._WORKFLOW_RUN_PORT, SimpleNamespace(wire_media_type=None, media_type="image/png")
+
+    async def read(_ctx, _ref):
+        return b"x"
+
+    monkeypatch.setattr(port, "_engine_media", lambda _ctx: [("image", ref, "a.png"), ("mask", ref, "b.png")])
+    monkeypatch.setattr(port, "read_media", read)
+    staged = asyncio.run(port._stage_media(SimpleNamespace(job_id="job"), engine, lambda: None))
+    assert engine_inputs._OF_JOB == {"job": set(staged.values())} and len(set(staged.values())) == 2
