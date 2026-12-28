@@ -24,8 +24,10 @@ model_extensions: [.safetensors, .gguf, .ckpt, .pt, .pth, .bin, .sft]
 # Directories that hold the model files; empty: none known, so no prompt has a known size and none waits. The engine
 # directory named by the environment variable below (its models folder and the base paths of its extra-paths file) adds to this list.
 model_roots: []
-# The environment variable that names the engine's directory, the folder under it that holds models, and the engine's own
+# The environment variable that names the engine's directory, the folders under it that hold models and the input files the
+# gateway gives it, and the engine's own
 # file of further model directories (a mapping whose sections may name a base_path).
 engine_dir_env: AZIZAM_COMFY_DIR
 engine_models_folder: models
+engine_inputs_folder: input
 engine_extra_paths_file: extra_model_paths.yaml
