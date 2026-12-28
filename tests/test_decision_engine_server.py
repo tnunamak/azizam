@@ -1756,6 +1756,29 @@ def test_invalid_or_oversize_body_length_is_rejected(length, status, code):
             conn.close()
 
 
+@pytest.mark.parametrize("path,busy,length,status", [
+    ("/v1/systemone", False, 17, 413), ("/v1/systemone", True, 5, 529), ("/v1/elsewhere", False, 5, 404)])
+def test_a_refusal_that_leaves_the_body_unread_closes_the_connection(path, busy, length, status):
+    from http.client import HTTPResponse
+    from urllib.parse import urlparse
+
+    admission = threading.BoundedSemaphore(1)
+    if busy:
+        admission.acquire()
+    handler = _handler_for(UsageScorer(), admission)
+    handler.max_request_body_bytes = 16
+    with _ThreadedServer(handler) as base_url:
+        parsed = urlparse(base_url)
+        with socket.create_connection((parsed.hostname, parsed.port), timeout=3) as conn:
+            conn.sendall(f"POST {path} HTTP/1.1\r\nHost: localhost\r\nContent-Length: {length}\r\n\r\n".encode())
+            response = HTTPResponse(conn)
+            response.begin()
+            assert response.status == status
+            response.read()
+            assert conn.recv(1) == b""
+            response.close()
+
+
 @pytest.mark.parametrize("framing", ["conflicting", "transfer-encoding"])
 def test_ambiguous_body_framing_is_rejected_and_connection_closed(framing):
     from http.client import HTTPResponse

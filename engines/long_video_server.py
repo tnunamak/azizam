@@ -297,8 +297,10 @@ class Gateway:
             return ""
 
     def heard(self, model: str, sound: Path) -> str:
+        """What a model hears in ``sound``. Asked once: a clip can be made without the words, so it does not wait for them."""
         body, kind = multipart({"model": model, "response_format": "json"}, {"file": sound})
-        return str(json.loads(self.call("POST", "/v1/audio/transcriptions", body, {"Content-Type": kind})[1]).get("text") or "")
+        return str(json.loads(self.call("POST", "/v1/audio/transcriptions", body, {"Content-Type": kind},
+                                        patient=False, timeout=120)[1]).get("text") or "")
 
 
 # -------------------------------------------------------------------------------------------------------------- work
@@ -471,9 +473,11 @@ class Maker:
                 "{wish}", self.request["prompt"] or words["no_wish"]), self.folder / "start.png")
             try:
                 found = json.loads(said[said.index("{"):said.rindex("}") + 1])
-                asked = [" ".join(str(move).split()) for move in found["moves"] if str(move).strip()]
-                if str(found["scene"]).strip() and asked:
-                    return " ".join(str(found["scene"]).split()), asked
+                proposed_scene, proposed_moves = found["scene"], found["moves"]
+                if (isinstance(proposed_scene, str) and proposed_scene.strip()
+                        and isinstance(proposed_moves, list) and proposed_moves
+                        and all(isinstance(move, str) and move.strip() for move in proposed_moves)):
+                    return " ".join(proposed_scene.split()), [" ".join(move.split()) for move in proposed_moves]
             except (ValueError, KeyError, TypeError):
                 pass
         return " ".join(part for part in (self.request["prompt"], scene) if part), moves
@@ -591,10 +595,21 @@ class Maker:
         """Each clip's own sound moved towards the middle loudness of all, by no more than ``even_sound_db``; silence stays.
         None is a clip without a sound."""
         most = float(self.recipe["join"].get("even_sound_db", 0))
-        loud = [checks.sound_mean_db(checks.Clip(self.folder / clip["use"], self.folder / "start.png", plan["width"], plan["height"],
-                                                 self.config.ffmpeg)) for clip in plan["clips"]]
+        measured = [checks.Clip(self.folder / clip["use"], self.folder / "start.png", plan["width"], plan["height"],
+                                self.config.ffmpeg) for clip in plan["clips"]]
+        loud = [checks.sound_mean_db(clip) for clip in measured]
         heard = [value for value in loud if value is not None and value > -70]
-        return [None if value is None else max(-most, min(most, median(heard) - value)) if value > -70 else 0.0 for value in loud]
+        gains = []
+        for clip, value in zip(measured, loud):
+            if value is None or value <= -70:
+                gains.append(None if value is None else 0.0)
+                continue
+            gain = max(-most, min(most, median(heard) - value))
+            if gain > 0:
+                peak = checks.sound_peak_db(clip)
+                gain = min(gain, max(0.0, -peak)) if peak is not None else 0.0
+            gains.append(gain)
+        return gains
 
     def _join(self, plan: dict[str, Any]) -> Path:
         """One MP4. Neighbours share ``shared_frames`` frames, which are blended; so is the sound a model made with its clip."""

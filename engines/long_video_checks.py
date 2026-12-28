@@ -123,10 +123,14 @@ def end_worst_place(clip: Clip) -> float:
     width, height = clip._thumb
     last, picture, row = clip.frames[-1], clip.picture, width * 3
     worst = 0.0
-    for top in range(0, height - TILE + 1, TILE):
-        for left in range(0, row - TILE * 3 + 1, TILE * 3):
-            places = [slice(y * row + left, y * row + left + TILE * 3) for y in range(top, top + TILE)]
-            worst = max(worst, sum(distance(last[place], picture[place]) for place in places) / TILE)
+    tile_h, tile_w = min(TILE, height), min(TILE, width)
+    tops = sorted(set(range(0, height - tile_h + 1, tile_h)) | {height - tile_h})
+    lefts = sorted(set(range(0, width - tile_w + 1, tile_w)) | {width - tile_w})
+    for top in tops:
+        for x in lefts:
+            left = x * 3
+            places = [slice(y * row + left, y * row + left + tile_w * 3) for y in range(top, top + tile_h)]
+            worst = max(worst, sum(distance(last[place], picture[place]) for place in places) / tile_h)
     return worst
 
 
