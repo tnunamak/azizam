@@ -409,8 +409,6 @@ class Handler(BaseHTTPRequestHandler):
         self._json(404, decision_engine.error_body("Not found.", code="not_found"))
 
     def do_POST(self) -> None:  # noqa: N802
-        # A refusal may leave the body unread, and an unread body must never become the next request.
-        self.close_connection = True
         if self.path not in {"/v1/systemone", "/typesafe/v1/systemone"}:
             self._json(404, decision_engine.error_body("Not found.", code="not_found"))
             return
@@ -443,6 +441,8 @@ class Handler(BaseHTTPRequestHandler):
                 # Python's integer-conversion limit.
                 length = limit + 1 if len(value) > len(str(limit)) else int(value)
             except ValueError:
+                # Unread framing must never become a subsequent request.
+                self.close_connection = True
                 self._json(400, decision_engine.error_body(
                     "Content-Length must be a non-negative integer.", code="invalid_request",
                 ))
@@ -502,6 +502,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _read_request_body(self, deadline: float, length: int) -> bytes:
         """Read exactly ``length`` validated body bytes before ``deadline``."""
+        # Unread or timed-out framing must never become a subsequent request.
+        self.close_connection = True
         chunks = []
         remaining_bytes = length
         previous_timeout = self.connection.gettimeout()
