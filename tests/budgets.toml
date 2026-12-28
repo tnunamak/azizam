@@ -7,7 +7,7 @@
 # look for cases to merge or drop, then set the next round number. [time] limits what the cases cost.
 [ceilings]
 pytest = 35000
-vitest = 5250
+vitest = 5300
 playwright = 820
 node = 150
 

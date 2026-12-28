@@ -62,6 +62,13 @@ class FixtureTests(unittest.TestCase):
 
 
 class ManualCommitSequences(EngineCase):
+    async def test_pieces_of_a_language_without_spaces_join_without_spaces(self) -> None:
+        rig = await self.rig()
+        item = rt.Item(id="item_pieces", model="stream-model", plan=rt.TurnPlan("item_pieces", "stream-model", None, None),
+                       finals=["你好", "世界"])
+        await rig.session._terminal(item)
+        self.assertEqual(rig.of(COMPLETED)[0]["transcript"], "你好世界")
+
     async def test_A_guide_manual_commit(self) -> None:
         rig = await self.run_sequence("A")
         self.assert_matches(rig, "A")

@@ -38,18 +38,18 @@ describe("partially loaded Library words", () => {
     expect(screen.queryByText("No pictures in your Library yet")).toBeNull();
     expect(screen.getByRole("button", { name: "Show more" })).toBeTruthy();
     expect(screen.getByText("Show more to check more of your Library.")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe(
+      "No compatible pictures loaded yet. Show more to check more of your Library.",
+    );
   });
 
-  it("describes search as loaded-only while another page exists", async () => {
+  it("describes search as loaded-only until the last page is here", async () => {
     read.mockResolvedValueOnce(page([picture], "fixture-next"));
+    read.mockResolvedValueOnce(page([], null));
     openPicker();
     expect(await screen.findByRole("searchbox", { name: "Search loaded pictures" })).toBeTruthy();
     expect(screen.queryByRole("searchbox", { name: "Search your pictures" })).toBeNull();
-  });
-
-  it("keeps the existing whole-list wording after the last page", async () => {
-    read.mockResolvedValueOnce(page([picture], null));
-    openPicker();
+    fireEvent.click(screen.getByRole("button", { name: "Show more" }));
     expect(await screen.findByRole("searchbox", { name: "Search your pictures" })).toBeTruthy();
   });
 

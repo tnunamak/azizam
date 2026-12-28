@@ -173,6 +173,7 @@ describe("Show unavailable", () => {
     fireEvent.click(within(section).getByRole("button", { name: "Show unavailable" }));
     expect(toggle()).toBeChecked();
     expect(within(section).getByRole("button", { name: "down" })).toBeVisible();
+    expect(within(section).getByRole("heading", { name: /^Images/ })).toHaveFocus();
   });
 
   it("hides unavailable chat models by default and counts them in their section", async () => {

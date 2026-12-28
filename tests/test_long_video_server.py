@@ -358,12 +358,14 @@ def test_a_job_nobody_asks_for_stops_its_clip_and_can_go_on_later(tmp_path, pict
 
 
 def test_a_sound_nobody_can_listen_to_now_still_becomes_a_video(tmp_path, picture):
+    asked = []
     with ClipGateway() as gateway, running(tmp_path, gateway) as client:
         route = gateway.route
         gateway.route = lambda handler, method, path, body: (
-            handler.answer(503, {}, Retry_After="1") if path.endswith("/transcriptions") else route(handler, method, path, body))
+            (asked.append(path), handler.answer(503, {}, Retry_After="1")) if path.endswith("/transcriptions") else route(handler, method, path, body))
         assert wait(client, job_of(submit(client, picture, "sung", beeps([300, 500]))))["state"] == "ready"
         assert gateway.orders and all("Words:" not in order["prompt"] for order in gateway.orders)
+        assert len(asked) == len(gateway.orders)  # asked once for each clip, not again and again
 
 
 def test_a_given_sound_is_cut_in_its_pauses_sent_piece_by_piece_and_kept_whole(tmp_path, picture):

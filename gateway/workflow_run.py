@@ -601,6 +601,17 @@ class _AdmissionLost(Exception):
         self.refused = refused
 
 
+async def _to_the_end(call: Callable[..., Any], *args: Any) -> None:
+    """Run ``call`` on a thread and wait until it is done, also when the waiting task is cancelled. A thread cannot be
+    stopped, so a hold taken after its release would stay until its time bound."""
+    work = asyncio.ensure_future(asyncio.to_thread(call, *args))
+    try:
+        await asyncio.shield(work)
+    except asyncio.CancelledError:
+        await asyncio.wait({work})
+        raise
+
+
 def resolve_fact_refs(facts: Mapping[str, Any], refs: Sequence[FactRef], *, job_id: str,
                       generated: Mapping[str, Any]) -> dict[str, Any]:
     """The request facts with every ``FactRef`` filled: the wire id of the job, or the value drawn for a generated input. A ref
@@ -828,11 +839,11 @@ class WorkflowRunCore:
                 return RunRefused(422, INVALID_INPUTS, "a generated input could not be filled",
                                   problems=(ContractError(("inputs",), "generated_value_invalid", _wire_text(str(exc))),))
             # On a thread, here and below: while another request copies a large adapter file, a hold waits for it.
-            await asyncio.to_thread(adapter_choices.hold_run, str(created["job_id"]), req.inputs)     # until the job ends (``execute_run``, ``cancel``)
+            await _to_the_end(adapter_choices.hold_run, str(created["job_id"]), req.inputs)     # until the job ends (``execute_run``, ``cancel``)
             return created
         finally:
             if view is not None and view.hold is not None:
-                await asyncio.to_thread(adapter_choices.release, view.hold)
+                await _to_the_end(adapter_choices.release, view.hold)
 
     def _validate(self, entry: WorkflowEntry, req: RunRequest, profile, *, choices=None,
                   contract: dict[str, Any] | None = None) -> list[ContractError]:
@@ -961,7 +972,7 @@ class WorkflowRunCore:
             try:
                 await self.close_receipt(job_id)
             finally:
-                await asyncio.to_thread(self._release_adapter_copies, job_id)
+                await _to_the_end(self._release_adapter_copies, job_id)
                 await self._release_inputs(job_id)
 
     def _release_adapter_copies(self, job_id: str) -> None:
@@ -1090,7 +1101,7 @@ class WorkflowRunCore:
             return
         caller = port.caller_from_payload(payload)
         # Again: a restart drops every hold.
-        await asyncio.to_thread(adapter_choices.hold_run, job_id, (payload.get("body") or {}).get("inputs") or {})
+        await _to_the_end(adapter_choices.hold_run, job_id, (payload.get("body") or {}).get("inputs") or {})
         if checks:
             problem = self._dispatch_problem(job, pin, caller)
             if problem is not None:

@@ -1138,9 +1138,11 @@ class MeMediaRouterTests(unittest.TestCase):
                 assets=[{"asset_id": asset, "media_type": "image/png"}],
             ), path=self.jobs_db)
         with sqlite3.connect(self.jobs_db) as conn:
-            conn.execute("UPDATE media_jobs SET updated_at = ?", (start - 60,))
-        self.assertEqual(sorted((job["app_id"], job["asset_ids"]) for job in media_jobs.files_made_before(start, path=self.jobs_db) if job["app_id"]),
-                         sorted([(self.app_a["id"], [old_asset]), (self.app_b["id"], [foreign_asset])]))
+            # An entry that is not a file record is passed over.
+            conn.execute("UPDATE media_jobs SET updated_at = ?, job_json = json_insert(job_json, '$.assets[#]', 'odd')", (start - 60,))
+        self.assertCountEqual(
+            [(job["app_id"], job["asset_ids"]) for job in media_jobs.files_made_before(start, path=self.jobs_db)],
+            [(self.app_a["id"], [old_asset]), (self.app_b["id"], [foreign_asset]), (None, [unowned_asset])])
         self.assertEqual(media_jobs.files_made_before(start - 60, path=self.jobs_db), [])
 
         with patch.object(receipt_store, "get_many", wraps=receipt_store.get_many) as read:

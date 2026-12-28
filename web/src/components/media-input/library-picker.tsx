@@ -416,7 +416,9 @@ export function LibraryPicker({
               {state === "loading"
                 ? `Loading your ${noun}s…`
                 : empty
-                  ? `Your Library has no ${noun}s yet.`
+                  ? nextCursor
+                    ? `No compatible ${noun}s loaded yet. Show more to check more of your Library.`
+                    : `Your Library has no ${noun}s yet.`
                   : noMatch
                     ? nextCursor
                       ? `No loaded ${noun}s match “${query.trim()}”. Show more to search more ${noun}s.`

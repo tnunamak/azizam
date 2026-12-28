@@ -650,7 +650,7 @@ function TaskSection({
   return (
     <section aria-labelledby={headingId} id={`task-${task}`} className="scroll-mt-20">
       <div className="bg-muted/40 flex min-h-9 flex-wrap items-baseline gap-x-3 gap-y-0.5 border-b px-4 py-2">
-        <h2 id={headingId} className="text-body font-medium">
+        <h2 id={headingId} tabIndex={-1} className="text-body font-medium outline-none">
           {taskLabels[task]}
           <span className="text-muted-foreground ml-2 font-normal">{rows.length}</span>
         </h2>
@@ -661,7 +661,11 @@ function TaskSection({
           <p className="text-muted-foreground text-meta">{hiddenUnavailable} unavailable hidden</p>
         )}
         {rows.length === 0 && hiddenUnavailable > 0 && (
-          <Button type="button" variant="outline" size="sm" onClick={onShowUnavailable}>Show unavailable</Button>
+          <Button type="button" variant="outline" size="sm" onClick={() => {
+            onShowUnavailable();
+            // The button goes away, so the keyboard goes on from this task's heading.
+            document.getElementById(headingId)?.focus();
+          }}>Show unavailable</Button>
         )}
       </div>
       <ul role="list" aria-labelledby={headingId} className="divide-y border-b last:border-b-0">

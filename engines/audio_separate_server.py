@@ -348,12 +348,12 @@ class Jobs:
             except Exception as exc:  # noqa: BLE001 - the job records that it failed; the service goes on
                 print(f"separation failed: {type(exc).__name__}", file=sys.stderr)
                 error = ENGINE_FAILED
-            try:
-                for leftover in job.folder.glob("*"):
-                    if leftover not in parts.values():
+            for leftover in job.folder.glob("*"):
+                if leftover not in parts.values():
+                    try:
                         leftover.unlink(missing_ok=True)
-            except OSError as exc:  # the job has its result all the same; its folder goes when the job does
-                print(f"a finished job's files could not be removed: {type(exc).__name__}", file=sys.stderr)
+                    except OSError as exc:  # the job has its result all the same; its folder goes when the job does
+                        print(f"a finished job's file could not be removed: {type(exc).__name__}", file=sys.stderr)
             with self.lock:
                 job.parts, job.error = parts, error
                 job.state, job.finished_at = ("failed" if error else "ready"), time.monotonic()

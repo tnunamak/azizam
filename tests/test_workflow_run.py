@@ -952,6 +952,38 @@ def test_a_hold_that_waits_for_a_copy_does_not_stop_the_gateway(db, tmp_path, mo
     assert {what for what, _ in waited_on} == {"hold", "release"} and not any(on_loop for _, on_loop in waited_on), waited_on
 
 
+def test_a_job_cancelled_while_its_hold_waits_lets_go_only_after_the_hold(db, tmp_path, monkeypatch):
+    """A thread cannot be stopped: a hold that comes after its release would keep a deleted file for hours."""
+    calls, copying, copied = [], threading.Event(), threading.Event()
+
+    class Uploads:
+        def hold_copies(self, key, names, *, ttl_s):
+            copying.set()
+            copied.wait(10)
+            calls.append("hold")
+
+        def release(self, key):
+            calls.append("release")
+
+    core, port, view, _ = submitted(db, tmp_path)
+    monkeypatch.setattr(adapter_choices, "UPLOADS", Uploads())
+    port.payloads[view.job_id]["body"]["inputs"][adapter_choices.LORAS_INPUT] = [{"name": "a.safetensors"}]
+
+    async def cancelled_while_it_waits():
+        job = asyncio.ensure_future(core.execute_run(view.job_id))
+        assert await asyncio.to_thread(copying.wait, 10)
+        assert WorkflowJobService(port=port, path=db).cancel(view.job_id, Caller()).status == "canceled"
+        calls.clear()  # the cancel itself lets go at once, before there is a hold
+        job.cancel()
+        await asyncio.sleep(0)
+        copied.set()
+        with pytest.raises(asyncio.CancelledError):
+            await job
+
+    run(cancelled_while_it_waits())
+    assert calls == ["hold", "release"]
+
+
 def test_cancel_stops_a_queued_job_before_it_runs(db, tmp_path):
     core, port, view, _ = submitted(db, tmp_path)
     service = WorkflowJobService(port=port, path=db)

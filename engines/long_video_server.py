@@ -296,11 +296,11 @@ class Gateway:
         except (Refusal, ValueError, KeyError, IndexError, TypeError):
             return ""
 
-    def heard(self, model: str, sound: Path) -> str:
-        """What a model hears in ``sound``. Asked once: a clip can be made without the words, so it does not wait for them."""
+    def heard(self, model: str, sound: Path, **options: Any) -> str:
+        """What a model hears in ``sound``."""
         body, kind = multipart({"model": model, "response_format": "json"}, {"file": sound})
         return str(json.loads(self.call("POST", "/v1/audio/transcriptions", body, {"Content-Type": kind},
-                                        patient=False, timeout=120)[1]).get("text") or "")
+                                        **options)[1]).get("text") or "")
 
 
 # -------------------------------------------------------------------------------------------------------------- work
@@ -525,7 +525,8 @@ class Maker:
         words = self.recipe["words"]
         if "said" not in clip:
             try:
-                heard = " ".join(self.gateway.heard(words["hears"], part).split())
+                # Asked once: a clip can be made without the words, so it does not wait for them.
+                heard = " ".join(self.gateway.heard(words["hears"], part, patient=False, timeout=120).split())
             except (Refusal, ValueError, AttributeError):
                 heard = ""  # nobody here can listen; the clip still gets the sound itself
             clip["said"] = words["said"].replace("{words}", heard) if heard else ""
