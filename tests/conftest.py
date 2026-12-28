@@ -484,6 +484,15 @@ def _test_browser_sends_origin(monkeypatch) -> None:
 
 
 @pytest.fixture
+def callers_file_names(monkeypatch) -> None:
+    """The engine gets each input file under the caller's own name, for a test that follows which file goes where.
+    The names the gateway really gives are the subject of ``test_engine_inputs.py``."""
+    from gateway import engine_inputs
+    monkeypatch.setattr(engine_inputs, "own_name", str)
+    monkeypatch.setattr(engine_inputs, "shared_name", lambda filename, _content: str(filename))
+
+
+@pytest.fixture
 def owner_mesh(monkeypatch):
     """The live registry and its snapshot serve the owner mesh workflow of ``tests/support/mesh_harness.py`` (the release
     ships no mesh workflow; a test of the mesh rows stands in for a deployment that holds one)."""

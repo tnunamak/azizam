@@ -42,6 +42,8 @@ from tests.support.access import access_context, authenticated  # noqa: E402
 from tests.media_test_bytes import mp4_bytes, png_bytes  # noqa: E402
 from _fake_comfy_video import NEW_PROMPT_ID, FakeComfy, succeeded_history  # noqa: E402
 
+pytestmark = pytest.mark.usefixtures("callers_file_names")
+
 NS = "com.azizam.workflow"
 PNG_FIRST = png_bytes((1, 1, 1))
 PNG_LAST = png_bytes((2, 2, 2))

@@ -18,6 +18,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+import pytest
 import proxy  # noqa: E402
 from _fake_comfy_video import succeeded_history  # noqa: E402
 from gateway import media_jobs, video_extend as ve, video_inputs  # noqa: E402
@@ -31,6 +32,8 @@ from test_video_remix_replace import (  # noqa: E402
     SOURCE_PROMPT_ID,
     RemixReplaceBase,
 )
+
+pytestmark = pytest.mark.usefixtures("callers_file_names")
 
 FPS = 24.0
 H3 = ve.engine_for("h3_chain")

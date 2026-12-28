@@ -35,6 +35,8 @@ from tests.test_media_inputs_image_route import (  # noqa: F401  (rig is a fixtu
     NS, OWNER_APP, image_bytes, lease_rows, live_rows, make_engine_remote, rig, stored,
 )
 
+pytestmark = pytest.mark.usefixtures("callers_file_names")
+
 OWNER = {"app_id": OWNER_APP["app_id"], "key_hash": OWNER_APP["key_hash"]}
 
 FORMATS = ["PNG", "JPEG", "WEBP", "GIF"]
