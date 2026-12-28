@@ -166,7 +166,7 @@ def test_a_long_video_sent_twice_stores_the_same_picture_name(monkeypatch):
     """Its plan holds the name, and the plan is part of what an idempotency key is bound to."""
     engine = _Engine()
     monkeypatch.setattr(proxy, "_graph", lambda *_a, **_k: engine)
-    names = [asyncio.run(proxy._upload_graph_input(data, "start.png", "image/png", proxy.NO_AUTH_CONTEXT)) for data in (b"1", b"1", b"2")]
+    names = [asyncio.run(proxy._upload_graph_input(data, engine_inputs.shared_name("start.png", data), "image/png", proxy.NO_AUTH_CONTEXT)) for data in (b"1", b"1", b"2")]
     assert names[0] == names[1] != names[2] and engine_inputs.names_in(" ".join(names)) == set(names)
 
 

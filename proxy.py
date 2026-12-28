@@ -14028,10 +14028,9 @@ async def _upload_graph_input(data: bytes, filename: str, mime: str, auth_contex
     """Upload bytes to the graph engine's input dir. Return the stored file name."""
     headers = configured_downstream_headers(auth_context, _graph_service_id(_VIDEO_GRAPH_CAPABILITY))
     engine = _graph_adapter("videos").label
-    stored = engine_inputs.shared_name(filename, data)         # the job keeps this name in its plan
     try:
         async with engine_egress.async_client(timeout=httpx.Timeout(120, connect=10)) as client:
-            resp = await _graph(client, "videos").upload({node_graph.UPLOAD_FIELD: (stored, data, mime)}, headers=headers)
+            resp = await _graph(client, "videos").upload({node_graph.UPLOAD_FIELD: (filename, data, mime)}, headers=headers)
     except TransportFailure as exc:
         raise _VideoAssetError(f"{engine} upload failed.", status=502) from exc
     name = resp.json().get("name") if resp.status == 200 else None
@@ -14158,7 +14157,7 @@ async def _submit_video_chain(
     try:
         if source_bytes is not None:
             uploaded = await _upload_graph_input(
-                source_bytes, source_name or "source.mp4", "video/mp4", auth_context)
+                source_bytes, engine_inputs.shared_name(source_name or "source.mp4", source_bytes), "video/mp4", auth_context)
         if body.get("input_reference"):
             try:
                 image_bytes, image_name = await _resolve_input_reference(
@@ -14166,7 +14165,8 @@ async def _submit_video_chain(
                     accepts=_input_accepts(_find_video_manifest(workflow_name, workflow_cfg), VIDEO_REFERENCE_INPUT))
             except _InputReferenceError as exc:
                 return _json_error(400, str(exc), param="input_reference")
-            first_frame_image = await _upload_graph_input(image_bytes, image_name, "image/png", auth_context)
+            first_frame_image = await _upload_graph_input(     # the job keeps this name in its plan
+                image_bytes, engine_inputs.shared_name(image_name, image_bytes), "image/png", auth_context)
             if body.get("image_strength") is not None:
                 try:
                     first_frame_strength = max(0.0, min(1.0, float(body["image_strength"])))
