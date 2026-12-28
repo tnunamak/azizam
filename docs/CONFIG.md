@@ -148,8 +148,8 @@ an empty name clears it even when the environment variable is set.
 | `AZIZAM_SUBSCRIPTION_KINDS_DIR` | A second directory of subscription kind rows (`*.yml`), read after the shipped `providers/subscriptions/` ones. A repeated kind id fails startup. Browser-test fixtures use it for a kind that points at a fake upstream. | unset |
 | `AZIZAM_PLAN_RUNNER_HOMES` | The directory that holds the config homes of plans run through a CLI (a kind row with a `runner` section). The Claude plan's home is `<this>/claude-code/owner`; the owner signs in there with the CLI's own login (`CLAUDE_CONFIG_DIR=<home> claude auth login`). The gateway never opens a file in it. | `${XDG_CONFIG_HOME:-~/.config}/azizam` |
 | `AZIZAM_PLAN_RUNNER_BIN_DIR` | A directory searched for a runner's executable (the row's `runner.executable`, e.g. `claude`) before `PATH`. | unset (PATH only) |
-| `AZIZAM_HOST_MEMORY_MARGIN_GB` | GiB that must stay free after a prompt loads model files (default from `registry/host_memory_admission.yml`: 12). |  |
-| `AZIZAM_HOST_MEMORY_WAIT_S` | Seconds a synchronous request waits for host memory before the retryable busy answer (default 300). |  |
+| `AZIZAM_HOST_MEMORY_MARGIN_GB` | GiB that must stay free for personal requests after a prompt loads model files. Service requests have a separate default reserve. | 12 personal, 20 service |
+| `AZIZAM_HOST_MEMORY_WAIT_S` | Seconds a synchronous request waits for host memory before the retryable busy answer. A valid saved memory setting takes precedence over both variables. | 300 |
 | `AZIZAM_HOST_MEMORY_MODEL_ROOTS` | Directories that hold the engine's model files, separated by the path separator. The engine directory (`AZIZAM_COMFY_DIR`) adds its models folder and extra model paths. No known root: no prompt waits. | unset |
 
 ## Status / monitoring
@@ -158,7 +158,8 @@ Service records can declare `health_endpoint` and `health_success_path` in
 their configuration. The latter is a dot-separated JSON object path: an HTTP
 2xx response whose selected value is neither null nor false is positive health
 evidence. The path `.` names the whole reply, for a route that answers a bare
-JSON string. Explicit readiness failure, starting or busy states take precedence.
+JSON string; it also rejects empty text and an empty object. Explicit readiness
+failure, starting or busy states take precedence.
 For example, a `/system_stats` probe can declare `health_success_path: system`.
 An opaque JSON response without such a declaration remains unknown. These
 fields are operator-authored registry data and apply after a registry edit;

@@ -64,7 +64,7 @@ POST /api/blobs/{digest}       POST /ollama/api/blobs/{digest}
 DELETE /api/delete             DELETE /ollama/api/delete
 ```
 
-The read and inference routes translate Ollama request and response bodies in `gateway/protocols/ollama.py`. Chat and generate use the gateway chat path. Embed and embeddings use the gateway embeddings path. Streaming returns Ollama NDJSON. Empty chat or generate requests act as Ollama load or unload probes and do not call the chat backend.
+The read and inference routes translate Ollama request and response bodies in `gateway/protocols/ollama.py`. Chat and generate use the gateway chat path. Embed and embeddings use the gateway embeddings path. Streaming returns Ollama NDJSON. Empty chat or generate requests return Ollama-shaped load or unload acknowledgements and do not call the chat backend. They neither load nor unload a model.
 
 Auth uses the normal gateway API key handling. Ollama discovery has no separate keyless mode. A missing key returns `401 key_required` unless an owner added the client address to an App under **Apps & keys → app menu → Trusted addresses**. A sent key always wins, so a placeholder such as `loopback` returns `401 key_invalid`. `X-Forwarded-For` counts only from `auth.trusted_proxies`. Runtime policy is evaluated with Ollama-specific protocol names such as `ollama.chat`, `ollama.generate`, `ollama.embeddings` and `ollama.models`.
 
@@ -112,10 +112,15 @@ Known limits:
 
 Evidence:
 
-- Route registration and storage ownership checks: `proxy.py` around `create_response`, `retrieve_response`, `response_input_items`, `responses_input_tokens`, `cancel_response` and `delete_response`.
+- Route registration and storage ownership checks: `proxy.py` around `create_response`, `retrieve_response`, `list_response_input_items`, `count_response_input_tokens`, `cancel_response` and `delete_response`.
 - Translation rules: `responses_translator.py`.
 - Store: `responses_store.py`.
 - Conformance tests: `tests/test_openai_responses_conformance.py` and `tests/test_responses_translator.py`.
+
+## TypeSafe System One
+
+The TypeSafe frontend advertises Choice, Score and Noul, with local probabilities and no streaming.
+Public routes: `POST /typesafe/v1/systemone` (also `POST /v1/systemone`) and `GET /typesafe/v1/models`.
 
 ## A1111 `/sdapi/v1`
 
@@ -169,7 +174,7 @@ WS /v1/realtime
 WS /openai/v1/realtime
 ```
 
-The gateway does not implement the Realtime protocol itself. It authenticates and authorizes the client, starts or checks the configured sibling Realtime service, opens an upstream WebSocket to that service, and relays frames both ways. Query parameters are forwarded except `api_key`, which is deliberately not sent upstream.
+For the relay, the gateway does not implement the upstream Realtime protocol itself. It authenticates and authorizes the client, starts or checks the configured sibling Realtime service, opens an upstream WebSocket to that service, and relays frames both ways. Query parameters are forwarded except `api_key`, which is deliberately not sent upstream.
 
 Auth uses the normal gateway key handling. Browser clients can pass the key in an OpenAI-compatible subprotocol named `openai-insecure-api-key.<key>`. If the client offers the `realtime` subprotocol, the gateway echoes `realtime` and does not echo the key subprotocol.
 
@@ -177,9 +182,9 @@ Runtime policy is checked for all routes the sibling service needs: `/v1/audio/t
 
 Known limits:
 
-- A configured `realtime` backend service with a `port` is required. Without it, the route refuses the upgrade with `503 realtime_not_configured`.
-- If the sibling service cannot start or refuses the connection, the route refuses the upgrade with `503`.
-- The gateway relays protocol frames. It does not validate or synthesize Realtime event semantics.
+- The relay requires a configured `realtime` backend service with a `port`. Without one, it refuses the upgrade with `503 realtime_not_configured`.
+- If that service cannot start or refuses the connection, the open connection receives an `error` event and is closed.
+- The relay passes protocol frames without validating or synthesizing Realtime event semantics. A request with `?intent=transcription` is served by the gateway's own transcription-session implementation and does not require the relay service.
 - HTTP Realtime operations, including session/client-secret creation and WebRTC calls, return `unsupported_operation`. Use the [WebSocket recipe](LOCAL_CLIENT_RECIPES.md#recipe-openai-realtime-voice-agents) with a configured sibling service.
 
 Evidence:
@@ -207,9 +212,9 @@ POST   /oauth/revoke
 
 `GET /mcp` and `DELETE /mcp` return `405`.
 
-The MCP facade is a Streamable HTTP JSON-RPC endpoint. It supports the 2026-07-28 stateless revision and legacy handshake revisions 2025-11-25, 2025-06-18 and 2025-03-26. It exposes three generated meta-tools, `capabilities`, `run` and `job`, and two small management tools, `rename_app` and `rename_key`. A seventh tool, `report_problem`, files a report to the operator. It is a tool, not a `run` target: `run` with the target `report_problem` answers an error that names the tool and `POST /gateway/v1/problem-reports`, which takes the same JSON arguments with any App key and reaches the same core. The `capabilities` answer carries a `report_problem` field with both names.
+The MCP facade is a Streamable HTTP JSON-RPC endpoint. It supports the 2026-07-28 stateless revision and legacy handshake revisions 2025-11-25, 2025-06-18 and 2025-03-26. `tools/list` is the complete list of its tools. Three are generated meta-tools, `capabilities`, `run` and `job`; `view_asset` shows a result; `rename_app`, `rename_key`, `requests` and `retention` manage the person's own things; `stt_measurement` measures a transcription. One more, `report_problem`, files a report to the operator. It is a tool, not a `run` target: `run` with the target `report_problem` answers an error that names the tool and `POST /gateway/v1/problem-reports`, which takes the same JSON arguments with any App key and reaches the same core. The `capabilities` answer carries a `report_problem` field with both names.
 
-Tool calls dispatch in process to existing gateway routes with the caller's credentials. `capabilities` reads the workflow catalog and stable aliases. `run` starts a workflow or the speech route. `job` polls, waits for or cancels a media job. Media results are returned as MCP `resource_link` blocks with signed asset URLs. `rename_app` and `rename_key` give one of the signed-in person's own apps or keys a new name (by its current name, or its id when two share a name). They work only for a client the person signed in to (an OAuth connection) and only when that consent included renaming: the grant records the `mcp:rename` scope, which a client cannot ask for and which connections made before it existed lack. Those answer with a tool error that tells the person to disconnect the client on the Connect page and connect it again. An App key is refused. A rename changes a label, not a credential, so it asks for no recent confirmation. They change nothing else: keys and access stay.
+Tool calls dispatch in process to existing gateway routes with the caller's credentials. `capabilities` reads the workflow catalog and stable aliases. `run` starts a workflow or the speech route. `job` polls, waits for or cancels a media job. Media results are returned as MCP `resource_link` blocks with signed asset URLs. A small picture preview comes as a base64 image block beside the link. `rename_app` and `rename_key` give one of the signed-in person's own apps or keys a new name (by its current name, or its id when two share a name). They work only for a client the person signed in to (an OAuth connection) and only when that consent included renaming: the grant records the `mcp:rename` scope, which a client cannot ask for and which connections made before it existed lack. Those answer with a tool error that tells the person to disconnect the client on the Connect page and connect it again. An App key is refused. A rename changes a label, not a credential, so it asks for no recent confirmation. They change nothing else: keys and access stay.
 
 Auth accepts an API key or an OAuth access token in the `Authorization` header. Missing or rejected credentials return `401` with a `WWW-Authenticate` challenge that names the protected-resource metadata and the `mcp` scope. The metadata names the gateway's own authorization server, so clients that cannot send a header (ChatGPT, Claude.ai) sign the person in instead; see `docs/design/MCP_AUTHORIZATION.md`. A browser `Origin` must be the saved public address or listed in `mcp.allowed_origins`.
 

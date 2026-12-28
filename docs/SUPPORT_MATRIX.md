@@ -12,7 +12,8 @@ All execution routes still need a configured, available backend and access-plan 
 
 See [vendor facades](VENDOR_FACADES.md) for protocol limits and [configuration ownership](CONFIG_SOURCE_OF_TRUTH.md).
 
-Regenerate from a clean committed tree: `python3 scripts/gen_support_matrix.py --write`.
+Both commands require Linux x86_64 with `bwrap`, `git`, `ip`, `sha256sum`, `tar`, and `uv`, and a clean committed tree with no untracked nonignored files.
+Regenerate: `python3 scripts/gen_support_matrix.py --write`.
 Check: `scripts/run-hermetic-pytest.sh -q tests/test_support_matrix.py`.
 
 | Method | Route | Support | Limits | Code evidence |
@@ -43,7 +44,7 @@ Check: `scripts/run-hermetic-pytest.sh -q tests/test_support_matrix.py`.
 | `POST` | `/api/show` | partial | Protocol subset or configured-backend feature; see vendor facades | [proxy.py](../proxy.py) `ollama_show` |
 | `GET` | `/api/tags` | partial | Protocol subset or configured-backend feature; see vendor facades | [proxy.py](../proxy.py) `ollama_tags` |
 | `GET` | `/api/version` | partial | Protocol subset or configured-backend feature; see vendor facades | [proxy.py](../proxy.py) `ollama_version` |
-| `GET` | `/docs` | supported | Implemented route; requires applicable policy and backend configuration | [gateway/api_reference.py](../gateway/api_reference.py) `reference` |
+| `GET` | `/docs` | supported | Renders the API schema as HTML; no inference backend needed | [gateway/api_reference.py](../gateway/api_reference.py) `reference` |
 | `GET` | `/gateway/v1/aliases` | supported | Implemented route; requires applicable policy and backend configuration | [gateway/api.py](../gateway/api.py) `list_aliases` |
 | `GET` | `/gateway/v1/aliases/resolve` | supported | Implemented route; requires applicable policy and backend configuration | [gateway/api.py](../gateway/api.py) `resolve_alias_dry_run` |
 | `GET` | `/gateway/v1/assets/{asset_id}` | supported | Implemented route; requires applicable policy and backend configuration | [proxy.py](../proxy.py) `gateway_asset_metadata` |
@@ -183,7 +184,7 @@ Check: `scripts/run-hermetic-pytest.sh -q tests/test_support_matrix.py`.
 | `GET` | `/openai/v1/voices` | supported | Implemented route; requires applicable policy and backend configuration | [proxy.py](../proxy.py) `list_voices` |
 | `GET` | `/openapi.json` | supported | Implemented route; requires applicable policy and backend configuration | FastAPI built-in |
 | `HEAD` | `/openapi.json` | supported | Implemented route; requires applicable policy and backend configuration | FastAPI built-in |
-| `GET` | `/redoc` | supported | Implemented route; requires applicable policy and backend configuration | [gateway/api_reference.py](../gateway/api_reference.py) `reference` |
+| `GET` | `/redoc` | supported | Renders the API schema as HTML; no inference backend needed | [gateway/api_reference.py](../gateway/api_reference.py) `reference` |
 | `POST` | `/rerank` | supported | Implemented route; requires applicable policy and backend configuration | [proxy.py](../proxy.py) `rerank_root` |
 | `POST` | `/sdapi/v1/extra-batch-images` | unsupported | 501 after authentication and policy checks | [gateway/a1111_api.py](../gateway/a1111_api.py) `route` |
 | `POST` | `/sdapi/v1/extra-single-image` | unsupported | 501 after authentication and policy checks | [gateway/a1111_api.py](../gateway/a1111_api.py) `route` |

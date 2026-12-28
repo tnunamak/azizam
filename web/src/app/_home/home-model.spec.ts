@@ -306,12 +306,12 @@ describe("the chooser offers only what the person can use", () => {
     const views = [view("chat", "Chat", "ready", "Ready"), lacks("image", "Images"), lacks("video", "Video"), view("sfx", "Sound effects", "off", "Off")];
     expect(offeredRows([row({ icon_key: "chat" }), row({ icon_key: "image" })], views).map(kindOf)).toEqual(["chat"]);
     expect(gatewayNeeds({ ...NO_FAULTS, capabilities: views }).map((need) => [need.fact, need.action.href])).toEqual([
-      ["Images and Video need a picture engine", "/engines/?add=picture"],
+      ["Images and Video need an engine", "/engines/"],
       ["Sound effects are off", "/engines/"],
     ]);
     expect(gatewayNeeds({ ...NO_FAULTS, noEngine: true, capabilities: views }).map((need) => need.key)).toEqual(["engine-added"]);
-    expect(needsEngineLine(["Images"])).toBe("Images need a picture engine");
-    expect(needsEngineLine(["Video"])).toBe("Video needs a picture engine");
+    expect(needsEngineLine(["Images"])).toBe("Images need an engine");
+    expect(needsEngineLine(["Video"])).toBe("Video needs an engine");
   });
 
   it("offers a row no view knows yet", () => {

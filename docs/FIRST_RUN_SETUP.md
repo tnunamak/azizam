@@ -22,11 +22,15 @@ The server-rendered operator setup console (the old `/setup?operator=1`) is at
 
 ## Docker Compose Quick Start
 
-The fastest path for a self-hosted deployment:
+The fastest path for a self-hosted deployment. Install Docker with Compose
+and Git, then get the code and start the service:
 
 ```bash
+git clone https://github.com/tnunamak/azizam.git && cd azizam
 docker compose up -d
 ```
+
+Wait until `docker compose ps` shows the gateway as healthy.
 
 Then open `http://127.0.0.1:5000/setup/` to claim the first owner account.
 Then create an app and its runtime key in **Apps & keys**. No `.env` file is
@@ -38,11 +42,12 @@ Docker Compose starts two containers:
 - `litellm`, the managed LiteLLM sidecar that executes chat-shaped requests.
 
 `AZIZAM_LITELLM_BASE_URL` is the URL of that sidecar as seen by the
-gateway container. Compose sets it to `http://litellm:4000`. Do not use this
+gateway container. Compose defaults to `http://litellm:4000` when the variable
+is unset; a value in `.env` can override it. Do not use this
 variable for Ollama, llama.cpp, vLLM, or another user engine.
-Add user engines as Services records instead.
+Add user engines in Gateway → Engines instead.
 
-Compose publishes the gateway as `127.0.0.1:${AZIZAM_PORT:-5000}:5000`
+Compose publishes the gateway as `127.0.0.1:${AZIZAM_PORT-5000}:5000`
 and starts from the tracked `proxy_config.yml`. That file is the startup file of
 a fresh install, and it holds only startup keys:
 
@@ -67,7 +72,8 @@ On Linux, Compose also maps `host.docker.internal` to `host-gateway` for the
 The engine must still listen on an address reachable from the container. If a local engine only binds to `127.0.0.1` on the host, either
 start it on `0.0.0.0` for local setup or use another host address the container
 can reach. Binding to `0.0.0.0` exposes the engine to your whole network; restrict
-its port with your firewall so only the gateway container can reach it.
+its port with your firewall so only the `gateway` and `litellm` containers can reach it;
+chat calls leave from `litellm`.
 
 To override the port, store paths, or session key, copy `.env.example` to
 `.env` and uncomment the relevant lines before starting:
@@ -113,6 +119,7 @@ Install these first:
 - **Node.js 22** with `npm`. The Docker build uses Node 22.
 - **sha256sum** and **timeout**. `start.sh` calls both. Check them with
   `command -v sha256sum timeout`.
+- **Git** and **curl**, used to get the code and check the gateway below.
 
 Then follow these steps. Each step has one command or one action.
 
@@ -240,14 +247,14 @@ name `host.docker.internal` instead.
   docker compose exec gateway python3 -c "import urllib.request as r; r.urlopen('http://host.docker.internal:8080/v1/models', timeout=5)"
   ```
 
-  No output means the engine answered with a 2xx status. An `HTTPError` with
-  code `401` or `403` means the engine answered and needs a key, so the path
-  works. A timeout or `Connection refused` error means the listener or the
+  No output means the engine answered with a 2xx status. Any `HTTPError` also
+  means that the engine answered, so the path works; code `401` or `403` says
+  that it needs a key. A timeout or `Connection refused` error means the listener or the
   firewall still blocks the path.
 - If Docker says `Pool overlaps with other one on this address space` when
   Compose starts, set both `AZIZAM_DOCKER_SUBNET` and `AZIZAM_DOCKER_GATEWAY`
-  (the first address in that subnet) to unused values. Use the new subnet in
-  the firewall rule.
+  (the first address in that subnet) to unused values. Write them in `.env`, or
+  the next start uses the old ones. Use the new subnet in the firewall rule.
   To see the subnets already in use, run
   `docker network inspect --format '{{range .IPAM.Config}}{{.Subnet}} {{end}}' $(docker network ls -q)`.
 
@@ -325,7 +332,7 @@ A client connects to the gateway, not to an engine. Use your App key and the
   [reverse proxy setup](REVERSE_PROXY.md). Before you use HTTPS, set
   `admin.oidc.cookie.secure: true` in `proxy_config.yml`. With Compose, then run
   `docker compose up -d --build`. On bare metal, stop it with
-  Ctrl+C and run `start.sh` again, or use `scripts/safe-restart` if it runs as the
+  Ctrl+C and run `./start.sh` again, or use `scripts/safe-restart` if it runs as the
   `azizam` systemd user unit. This step makes the gateway reachable beyond your computer, so read the security
   section of the [README](../README.md#security-model) first. Then use the base
   URL `https://your-gateway-name/openai/v1`. Check it from the other device
@@ -344,6 +351,7 @@ If you just want a working gateway, in order:
    ```bash
    docker compose up -d
    ```
+   Wait until `docker compose ps` shows the gateway as healthy.
 
    For bare metal, follow [Bare-metal install](#bare-metal-install-no-docker).
 
@@ -353,8 +361,8 @@ If you just want a working gateway, in order:
    runtime key it shows. Configure your client against `/openai/v1`.
 5. Add an engine from Gateway → Engines (`/engines/`). Choose the address for
    your layout in [Connect an engine by where it runs](#connect-an-engine-by-where-it-runs).
-   Then keep the public model name the dialog suggests, or rename it. For
-   example, the public name `my-llama` can map to the upstream model
+   For the test below, set the public model name to `my-llama`. For example,
+   it can map to the upstream model
    `TheBloke_Llama-3-8B`.
 6. Test chat with the minted key:
 
@@ -392,6 +400,9 @@ curl -s -X POST http://127.0.0.1:5000/admin/api/operator/services \
        "models": [{"id": "TheBloke_Llama-3-8B", "public_name": "my-llama"}]
      }'
 ```
+
+For a gateway running without Docker and an engine on the same computer,
+use `http://127.0.0.1:8080/v1` as the address in this example.
 
 This is the same path the Add engine dialog takes. `GET /admin/api/engine-definitions`
 lists the kinds of server and their fields. The gateway checks the server
@@ -431,6 +442,10 @@ HTTP APIs:
 7. `POST /openai/v1/chat/completions` verifies unauthenticated 401 first, then
    authenticated chat success.
 
+Both variants use `venv/bin/python` in the repository by default. Prepare
+that environment first, or set `FRESH_INSTANCE_PYTHON` to a Python environment
+with the test dependencies.
+
 Run the native variant with:
 
 ```bash
@@ -449,7 +464,9 @@ Before opening the page, the service needs only the things required to start
 safely. They are the keys of `registry/startup.schema.json`, held in
 `proxy_config.yml`:
 
-- listener host/port,
+- listener host/port (`proxy`),
+- `admin.db_path`, the settings database (`AZIZAM_ADMIN_DB` comes first), and
+  `admin.brand`,
 - optional `admin.session_signing_key` (or
   `AZIZAM_ADMIN_SESSION_KEY`) when you want to externalize the browser
   session secret. If omitted, the gateway creates a persistent
@@ -458,8 +475,10 @@ safely. They are the keys of `registry/startup.schema.json`, held in
   want OIDC before the first local owner login. Otherwise configure OIDC from
   the web app after setup,
 - login boot rules (`auth.trusted_proxies`, `auth.setup_allowed_cidrs`),
-- storage roots (model, image, voice and audio directories) and the image URL
-  signing secret.
+- folders for the image cache, voices and audio workflows, and the image URL
+  signing secret,
+- `mcp` (allowed origins and sign-in) and the largest request bodies
+  (`request_body_limits`).
 
 Start-up refuses any other key and names where that setting lives now, so an
 old `backends:` or `model_aliases:` block never looks live. Engines and
@@ -554,9 +573,10 @@ Admin keys are never runtime keys. Use `oak_...` only for
 | Provider/service enablement                         | the web app for every non-managed registry record; LiteLLM remains a managed substrate | no  |
 | Service-registry export                             | Authenticated `GET /admin/api/config/export`; read-only download of service records | no |
 
-First-run does not require the shipped service-registry export. Full
-provisioning bundles, restore, and authoritative-file reconciliation remain out
-of scope. Default Profiles and user-access defaults are seeded into `admin.db`
+First-run does not require the shipped export. `GET /admin/api/config/export?format=v1`
+also exports the settings, and `POST /admin/api/config/import` puts such a file
+back; it can show first what would change (`dry_run`). A file that the gateway
+follows by itself remains out of scope. Default Profiles and user-access defaults are seeded into `admin.db`
 on startup; once seeded, dashboard state is authoritative.
 
 ## What Not To Build Here

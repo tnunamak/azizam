@@ -13,7 +13,7 @@ required LiteLLM model group or gateway-declared local role. The gateway may
 activate a configured local target before calling LiteLLM, but it does not
 forward these routes directly to Kobold or an embeddings server.
 
-Examples:
+Examples (illustrative model names; configure the matching aliases or model catalog first. Bundled aliases such as `default` ship unset and return `alias_not_configured` until configured):
 
 ```text
 POST /v1/chat/completions      model omitted      -> 400 missing_required_parameter
@@ -28,15 +28,16 @@ POST /v1/images/edits          model=gpt-image-1  -> local image-edit model
 
 See [Speech formats](#speech-formats) for buffered and streaming audio contracts.
 
-Known OpenAI model families used on the wrong endpoint fail with a clear `400`
+Known OpenAI model families used on the wrong endpoint fail with a clear error
 instead of routing silently:
 
 ```text
 POST /v1/chat/completions model=dall-e-3 -> 400 invalid_request_error
-POST /v1/audio/speech     model=gpt-4o   -> 400 invalid_request_error
+POST /v1/audio/speech     model=gpt-4o   -> 404 model_not_found
 ```
 
-Local LLM model names do not bypass LiteLLM. Operators should expose them as
+Local LLM model names do not bypass LiteLLM, except `current` and `current-fast`,
+which go to the engine that is loaded. Operators should expose them as
 LiteLLM model groups or gateway local roles. Unknown LLM model names are left to
 LiteLLM so non-local LiteLLM providers can still work; unknown media model names
 continue to be resolved by the gateway workflow catalog for the relevant media
@@ -241,8 +242,9 @@ configured, disabled, or unavailable, they return a protocol-shaped error rather
 than falling through to Kobold or the embedding server.
 
 `GET /v1/models` is intentionally stricter than secondary discovery projections:
-if the LiteLLM model catalog cannot be reached, `/v1/models` returns `503
-backend_unavailable`. Anthropic and Ollama model-list projections return valid
+if LiteLLM is not available, it returns that service's error. If LiteLLM answers
+but its list cannot be read, `/v1/models` lists the gateway's own names and says
+so in `azizam_catalog_warning`. Anthropic and Ollama model-list projections return valid
 empty protocol-shaped lists in that situation so client discovery does not crash
 the gateway.
 

@@ -385,23 +385,23 @@ describe("a first visit says what this install could also make", () => {
   it("offers chat alone, and tells a member whom to ask for the rest", async () => {
     home([capability("chat"), lacking("image"), lacking("video")]);
     renderHome();
-    expect(await screen.findByText(/Images and Video need a picture engine\. Ask Sam to add one\./)).toBeVisible();
+    expect(await screen.findByText(/Images and Video need an engine\. Ask Sam to add one\./)).toBeVisible();
     expect(screen.queryByRole("button", { name: /Images|Video/ })).toBeNull();
-    expect(screen.queryByRole("link", { name: "Add a picture engine" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Add an engine" })).toBeNull();
   });
 
   it("gives the owner of an empty install the way to add an engine", async () => {
     home([lacking("image")], "owner");
     renderHome({ role: "owner", admin: true });
     expect(await screen.findByText("Nothing is available yet.")).toBeVisible();
-    expect((await screen.findAllByRole("link", { name: "Add a picture engine" }))[0]).toHaveAttribute("href", expect.stringMatching(/^\/engines\/?\?add=picture$/));
+    expect((await screen.findAllByRole("link", { name: "Add an engine" }))[0]).toHaveAttribute("href", expect.stringMatching(/^\/engines\/?$/));
   });
 
   it("says nothing while every kind has an engine, also one that is down", async () => {
     home([capability("chat"), capability("image", { status: "unavailable", available: false, reason_code: "unavailable" })]);
     renderHome();
     await screen.findByRole("textbox", { name: "Ask anything" });
-    expect(screen.queryByText(/picture engine/)).toBeNull();
+    expect(screen.queryByText(/need(?:s)? an engine/)).toBeNull();
   });
 });
 
