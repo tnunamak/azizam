@@ -1112,7 +1112,10 @@ def _find_asset(
     receipts_path: Path,
     prompt_memory_path: Path,
 ) -> dict[str, Any] | None:
+    if not asset_id:
+        return None
     for entry in _media_entries(
+        only=asset_id,
         request=request,
         scope=scope,
         signed_url_builder=signed_url_builder,
@@ -1125,8 +1128,7 @@ def _find_asset(
         receipts_path=receipts_path,
         prompt_memory_path=prompt_memory_path,
     ):
-        if entry.asset_id == asset_id:
-            return entry.build(True)
+        return entry.build(True)
     return None
 
 
@@ -1294,9 +1296,10 @@ def _maker_jobs(
 
 
 def _scoped_jobs(
-    scope: _MediaScope, *, jobs_path: Path, receipts_path: Path,
+    scope: _MediaScope, *, jobs_path: Path, receipts_path: Path, only: str | None = None,
 ) -> list[tuple[dict[str, Any], Mapping[str, Any] | None]]:
-    """Every finished job the viewer may read, newest first, with its receipt. Reads the jobs in one query and their receipts in a few."""
+    """Every finished job the viewer may read, newest first, with its receipt. Reads the jobs in one query and their receipts in a few.
+    ``only`` leaves out the jobs that do not mention this asset."""
     jobs = [
         job for job in media_jobs.recent(
             limit=media_jobs.count(path=jobs_path),
@@ -1304,6 +1307,7 @@ def _scoped_jobs(
             status=media_jobs.STATUS_SUCCEEDED,
             # Only a job stamped with the viewer can be theirs, so the others are not read at all.
             maker_person_ids=None if scope.app_ids is None else [scope.viewer_person_id or ""],
+            mentioning=only,
             path=jobs_path,
         )
         if _job_in_library(job, scope)
@@ -1329,11 +1333,15 @@ def _media_entries(
     media_jobs_path: Path,
     receipts_path: Path,
     prompt_memory_path: Path,
+    only: str | None = None,
 ) -> list[_Entry]:
     """Every Library asset in scope, newest first, as cheap entries.
 
     Reads the jobs in one query and their receipts in a few, so the query
     count does not grow with the Library. Files are not opened here.
+
+    ``only`` asks for one asset. Each rule below looks at one asset at a time, so its entry is the same as in the full
+    listing, without the work for all the others.
     """
     apps = _Apps(admin_db_path)
     out: list[_Entry] = []
@@ -1352,12 +1360,12 @@ def _media_entries(
         """An asset's id is its bytes, so the same bytes stored after the deletion are a new item."""
         return asset_id in deleted and (claim_of(asset_id)[0] or 0) <= deleted[asset_id]
 
-    for job, receipt in _scoped_jobs(scope, jobs_path=media_jobs_path, receipts_path=receipts_path):
+    for job, receipt in _scoped_jobs(scope, jobs_path=media_jobs_path, receipts_path=receipts_path, only=only):
         receipt = _label_receipt(receipt, _library_viewer(scope), apps)
         job_source = None
         for asset in _iter_job_assets(job):
             asset_id = str(asset.get("asset_id") or asset.get("id") or "")
-            if not asset_id or asset_id in seen or (asset_id, job.get("job_id")) in hidden:
+            if not asset_id or asset_id in seen or only not in (None, asset_id) or (asset_id, job.get("job_id")) in hidden:
                 continue
             if _deleted_since(job, asset_id, deleted) and still_deleted(asset_id):
                 continue
@@ -1388,7 +1396,7 @@ def _media_entries(
     if asset_catalog_provider is not None and asset_metadata_reader is not None:
         for asset_id in asset_catalog_provider():
             asset_id = str(asset_id or "")
-            if not asset_id or asset_id in seen or still_deleted(asset_id):
+            if not asset_id or asset_id in seen or only not in (None, asset_id) or still_deleted(asset_id):
                 continue
             metadata = dict(asset_metadata_reader(asset_id) or {})
             owners = {str(value) for value in metadata.get("owner_key_hashes") or [] if isinstance(value, str)}

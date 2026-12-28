@@ -1710,10 +1710,12 @@ def recent(
     job_ids: list[str] | None = None,
     request_ids: list[str] | None = None,
     maker_person_ids: list[str] | None = None,
+    mentioning: str | None = None,
     path: Path = DB_PATH,
 ) -> list[dict[str, Any]]:
     """Return up to ``limit`` most-recently-updated jobs, newest first. ``job_ids``, ``request_ids`` and
-    ``maker_person_ids`` are positive allow-lists."""
+    ``maker_person_ids`` are positive allow-lists. ``mentioning`` keeps the jobs whose record holds this text anywhere:
+    all jobs that made a file, and some that only used it, so the caller still looks at each job's files."""
     if audience not in _AUDIENCES:
         raise ValueError(f"audience must be one of {_AUDIENCES}")
     if limit <= 0:
@@ -1725,6 +1727,10 @@ def recent(
     clauses: list[str] = ["job_id NOT IN (SELECT job_id FROM workflow_job_tombstone)",
                           "COALESCE(json_extract(job_json, '$.metadata.publication_pending'), 0) = 0"]
     params: list[Any] = []
+    if mentioning is not None:
+        # First, so that the record of a job without the text is never parsed.
+        clauses.insert(0, "instr(job_json, ?) > 0")
+        params.append(json.dumps(mentioning)[1:-1])
     if app_ids is not None or owner_key_hashes is not None:
         ownership = []
         for field, values in (("app_id", app_ids), ("owner_key_hash", owner_key_hashes)):
