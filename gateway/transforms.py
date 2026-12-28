@@ -943,19 +943,21 @@ class FinalChatReasoningEffortTransform(ReasoningEffortTransform):
         policy = ctx.get("reasoning")
         transform = ReasoningEffortTransform(policy) if policy is not None else self
         levels = ctx.get("reasoning_efforts")
-        level = None
-        if levels:
-            level = body.get("reasoning_effort")
-            if level is None and "thinking_budget_tokens" not in body and transform._default_effort is not None:
-                level = settled_effort(transform._default_effort, levels)
-            if level is not None:
-                # The limits end at the policy's strongest word, and "max" is above it.
-                body["reasoning_effort"] = level if level in self._VALID else EFFORTS[-1]
-        error = transform.apply(body)
+        level = body.get("reasoning_effort") if levels else None
+        if levels and level is None and "thinking_budget_tokens" not in body and transform._default_effort is not None:
+            level = settled_effort(transform._default_effort, levels)
+        # The limits end at the policy's strongest word, and "max" is above it.
+        limit = body if level is None else {"reasoning_effort": level if level in self._VALID else EFFORTS[-1]}
+        error = transform.apply(limit)
         if error:
             raise TransformRequestError(error, param="reasoning_effort")
         if level is not None:
-            body["reasoning_effort"] = level
+            body.update(reasoning_effort=level, thinking_budget_tokens=limit["thinking_budget_tokens"])
+            if level == "none":
+                # Only "none" is off. A limit of 0 for another level must not say so: a second pass would believe it.
+                switches = body.setdefault(_THINKING_CONTROLS["container_field"], {})
+                if isinstance(switches, dict):
+                    switches[ENABLE_THINKING_KEY] = False
         return body
 
 
