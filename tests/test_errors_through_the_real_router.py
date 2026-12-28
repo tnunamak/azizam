@@ -7,14 +7,11 @@ real request, because the real router (LiteLLM) words and numbers an engine's er
 from __future__ import annotations
 
 import asyncio
-import json
 import os
 import socket
 import subprocess
 import sys
-import threading
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import httpx
@@ -23,12 +20,15 @@ import yaml
 
 import proxy
 from gateway.litellm_substrate import NO_RETRIES, compile_litellm_substrate_config
-from tests.support.fake_upstream import FakeUpstreams, fake_upstreams  # noqa: F401 - fixture
+from tests.support.fake_upstream import FakeUpstreams, fake_upstreams, scenario_from_data  # noqa: F401 - fixture
+from tests.support.fake_upstream.app import FakeUpstream
+from tests.support.fake_upstream.clock import VirtualClock
+from tests.support.fake_upstream.loopback import LoopbackServer
 from tests.support.gateway import LITELLM_MASTER_KEY, ResponseTap, gateway_client, register_litellm, use_admin_db
 
 ROOT = Path(__file__).resolve().parent.parent
-MODEL = "family-model"
 ENGINE_WORDS = "ENGINE-WORDS"
+MESSAGES = [{"role": "user", "content": "hi"}]
 # The router ends when the test closes its input: a test may not signal a process, and none is left if the test run dies.
 RUN_UNTIL_INPUT_CLOSES = """
 import os, runpy, sys, threading
@@ -36,71 +36,51 @@ threading.Thread(target=lambda: (sys.stdin.buffer.read(), os._exit(0)), daemon=T
 del sys.argv[0]
 runpy.run_path(sys.argv[0], run_name="__main__")
 """
-MESSAGES = [{"role": "user", "content": "hi"}]
 
-# form -> (public path, request body)
+# form -> (public path, request body without the model, the path the engine is asked)
 FORMS = {
-    "chat": ("/v1/chat/completions", {"model": MODEL, "messages": MESSAGES}),
-    "responses": ("/v1/responses", {"model": MODEL, "input": "hi", "store": False}),
-    "messages": ("/v1/messages", {"model": MODEL, "max_tokens": 10, "messages": MESSAGES}),
-    "ollama": ("/api/chat", {"model": MODEL, "messages": MESSAGES, "stream": False}),
-    "embeddings": ("/v1/embeddings", {"model": MODEL, "input": "hi"}),
-    "ollama-embeddings": ("/api/embed", {"model": MODEL, "input": "hi"}),
+    "chat": ("/v1/chat/completions", {"messages": MESSAGES}, "/v1/chat/completions"),
+    "responses": ("/v1/responses", {"input": "hi", "store": False}, "/v1/chat/completions"),
+    "messages": ("/v1/messages", {"max_tokens": 10, "messages": MESSAGES}, "/v1/chat/completions"),
+    "ollama": ("/api/chat", {"messages": MESSAGES, "stream": False}, "/v1/chat/completions"),
+    "embeddings": ("/v1/embeddings", {"input": "hi"}, "/v1/embeddings"),
+    "ollama-embeddings": ("/api/embed", {"input": "hi"}, "/v1/embeddings"),
 }
 
 
-def _refusal(status: int, message: str, **fields) -> tuple[int, dict]:
-    return status, {"error": {"code": status, "message": f"{message} {ENGINE_WORDS}", **fields}}
+def _refusal(status: int, message: str, kind: str) -> dict:
+    return {"status": status, "json": {"error": {"code": status, "message": f"{message} {ENGINE_WORDS}", "type": kind}}}
 
 
-EMBEDDING_TOO_LONG = _refusal(500, "input (9002 tokens) is too large to process. increase the physical batch size "
-                                   "(current batch size: 8192)", type="server_error")
-CHAT_TOO_LONG = _refusal(400, "request exceeds the context window: prompt (9002 tokens) leaves no room to answer in the context "
-                              "(4096); requests are never truncated", type="invalid_request_error")
-BUSY = _refusal(503, "Loading model", type="unavailable_error")
-
-
-class _Engine(ThreadingHTTPServer):
-    """An engine that gives every request the answer the test has set."""
-
-    daemon_threads = True
-    answer: tuple[int, dict] | None = None  # None: a stream that breaks off after its first words
-    asked = 0
-
-
-class _Handler(BaseHTTPRequestHandler):
-    server: _Engine
-
-    def log_message(self, *args) -> None:
-        pass
-
-    def do_POST(self) -> None:
-        self.rfile.read(int(self.headers.get("content-length") or 0))
-        self.server.asked += 1
-        if self.server.answer is None:
-            chunk = {"id": "c", "object": "chat.completion.chunk", "created": 1, "model": MODEL,
-                     "choices": [{"index": 0, "delta": {"role": "assistant", "content": "Half"}, "finish_reason": None}]}
-            self.send_response(200)
-            self.send_header("content-type", "text/event-stream")
-            self.end_headers()
-            self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode())
-            return
-        status, body = self.server.answer
-        content = json.dumps(body).encode()
-        self.send_response(status)
-        self.send_header("content-type", "application/json")
-        self.send_header("content-length", str(len(content)))
-        self.end_headers()
-        self.wfile.write(content)
+_BUSY = _refusal(503, "Loading model", "unavailable_error")
+_HALF = {"id": "c", "object": "chat.completion.chunk", "created": 1, "model": "breaks-off",
+         "choices": [{"index": 0, "delta": {"role": "assistant", "content": "Half"}, "finish_reason": None}]}
+# (model, the path the engine is asked) -> the engine's answer, in the words of the engines that run behind Azizam
+ANSWERS = {
+    ("too-long", "/v1/embeddings"): _refusal(
+        500, "input (9002 tokens) is too large to process. increase the physical batch size (current batch size: 8192)", "server_error"),
+    ("too-long", "/v1/chat/completions"): _refusal(
+        400, "request exceeds the context window: prompt (9002 tokens) leaves no room to answer in the context (4096); "
+             "requests are never truncated", "invalid_request_error"),
+    ("busy", "/v1/embeddings"): _BUSY,
+    ("busy", "/v1/chat/completions"): _BUSY,
+    ("breaks-off", "/v1/chat/completions"): {"status": 200, "body": [{"event": _HALF}]},
+}
 
 
 @pytest.fixture(scope="module")
 def stand_in():
-    engine = _Engine(("127.0.0.1", 0), _Handler)
-    threading.Thread(target=engine.serve_forever, daemon=True).start()
-    yield engine
-    engine.shutdown()
-    engine.server_close()
+    """An engine whose answer depends on the model that is asked for."""
+    fake = FakeUpstream(scenario_from_data({
+        "protocol": "openai-compatible", "name": "refusals",
+        "provenance": {"source": "hand-written", "reference": "errors through the real router"},
+        "exchanges": [{"id": f"{model} {path}", "match": {"method": "POST", "path": path, "json": {"model": model}},
+                       "response": answer, "required": False, "repeat": True} for (model, path), answer in ANSWERS.items()],
+    }), VirtualClock(), name="refusals")
+    server = LoopbackServer(fake).start()
+    fake.base_url = server.base_url
+    yield fake
+    server.stop()
 
 
 @pytest.fixture(scope="module")
@@ -108,8 +88,9 @@ def router(stand_in, tmp_path_factory):
     """The router as the product starts it, with the product's own settings and the stand-in as its only engine."""
     folder = tmp_path_factory.mktemp("router")
     config = compile_litellm_substrate_config({})
-    config["model_list"] = [{"model_name": MODEL, "litellm_params": {
-        "model": f"openai/{MODEL}", "api_base": f"http://127.0.0.1:{stand_in.server_port}/v1", "api_key": "none", **NO_RETRIES}}]
+    config["model_list"] = [{"model_name": model, "litellm_params": {
+        "model": f"openai/{model}", "api_base": stand_in.base_url + "/v1", "api_key": "none", **NO_RETRIES}}
+        for model in sorted({model for model, _ in ANSWERS})]
     (folder / "config.yaml").write_text(yaml.safe_dump(config))
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
@@ -144,16 +125,17 @@ def ask(router, stand_in, fake_upstreams: FakeUpstreams, monkeypatch, tmp_path):
     fake_upstreams.router.add(f"127.0.0.1:{proxy.PROXY_PORT}", ResponseTap(proxy.app))
     register_litellm(monkeypatch, use_admin_db(monkeypatch, tmp_path), router)
 
-    def send(form: str, answer: tuple[int, dict] | None, **fields) -> httpx.Response:
-        path, body = FORMS[form]
-        stand_in.answer, stand_in.asked = answer, 0
+    def send(form: str, model: str, **fields) -> httpx.Response:
+        path, body, _ = FORMS[form]
+        before = len(stand_in.requests)
 
         async def call() -> httpx.Response:
             async with asyncio.timeout(30), gateway_client() as client:
-                return await client.post(path, json={**body, **fields})
+                return await client.post(path, json={"model": model, **body, **fields})
 
         response = asyncio.run(call())
-        assert stand_in.asked == 1, f"the engine was asked {stand_in.asked} times: {response.status_code} {response.text}"
+        asked = [request.exchange for request in stand_in.requests[before:]]
+        assert asked == [f"{model} {FORMS[form][2]}"], f"{response.status_code} {response.text}"
         assert ENGINE_WORDS not in response.text and "litellm" not in response.text.lower()
         return response
 
@@ -165,30 +147,25 @@ def _reason(form: str, response: httpx.Response) -> str:
     return error if form.startswith("ollama") else error["message"]
 
 
-@pytest.mark.parametrize("form,answer", [
-    ("embeddings", EMBEDDING_TOO_LONG), ("ollama-embeddings", EMBEDDING_TOO_LONG),
-    ("chat", CHAT_TOO_LONG), ("responses", CHAT_TOO_LONG), ("messages", CHAT_TOO_LONG), ("ollama", CHAT_TOO_LONG),
-], ids=lambda value: value if isinstance(value, str) else "")
-def test_a_text_that_is_too_long_is_named_as_that(ask, form, answer):
-    response = ask(form, answer)
-    assert response.status_code == 400, response.text
-    assert "too long" in _reason(form, response).lower() or "context" in _reason(form, response).lower(), response.text
+@pytest.mark.parametrize("form", FORMS)
+def test_a_text_that_is_too_long_is_named_as_that(ask, form):
+    response = ask(form, "too-long")
+    assert response.status_code == 400 and "longer than the model's context window" in _reason(form, response), response.text
     if form in ("embeddings", "chat", "responses"):
         assert response.json()["error"]["code"] == "context_length_exceeded"
 
 
-@pytest.mark.parametrize("form", ["embeddings", "chat", "responses", "messages", "ollama"])
+@pytest.mark.parametrize("form", FORMS)
 def test_a_busy_engine_is_not_the_persons_mistake(ask, form):
-    response = ask(form, BUSY)
-    assert response.status_code in (502, 503, 529), response.text
-    assert "context_length_exceeded" not in response.text and "too long" not in response.text.lower()
+    response = ask(form, "busy")
+    assert response.status_code == 503, response.text
+    assert "context" not in response.text
 
 
 @pytest.mark.parametrize("form,whole", [
     ("chat", '"finish_reason":"stop"'), ("responses", "response.completed"), ("messages", "message_stop"), ("ollama", '"done":true'),
 ])
 def test_an_answer_that_breaks_off_does_not_end_as_if_it_were_whole(ask, form, whole):
-    response = ask(form, None, stream=True)
-    text = response.text.replace('": ', '":')
-    assert "Half" in text and "error" in text, response.text
+    text = ask(form, "breaks-off", stream=True).text.replace('": ', '":')
+    assert "Half" in text and "error" in text, text
     assert whole not in text
