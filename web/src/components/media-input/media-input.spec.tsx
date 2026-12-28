@@ -898,7 +898,11 @@ test("the dialog's search filters the loaded items by title, and says so when no
   const search = screen.getByRole("searchbox", { name: "Search your pictures" });
   // Keyboard-reachable: a real field, in the header, before the tiles in tab order.
   expect(document.querySelector('[data-slot="library-picker-header"]')!.contains(search)).toBe(true);
+  const results = screen.getByRole("status");
+  expect(results).toHaveTextContent("4 loaded pictures shown");
   fireEvent.change(search, { target: { value: "KITE" } });
+  expect(screen.getByRole("status")).toBe(results);
+  expect(results).toHaveTextContent("2 loaded pictures shown");
   expect(screen.getByRole("button", { name: "A red kite" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Kite over the sea" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "A teal fish" })).toBeNull();

@@ -32,9 +32,10 @@ function CardHeader({ className, ...props }: React.ComponentProps<"div">) {
   );
 }
 
-function CardTitle({ className, ...props }: React.ComponentProps<"div">) {
+function CardTitle({ className, level = 2, ...props }: React.ComponentProps<"h2"> & { level?: 2 | 3 | 4 | 5 | 6 }) {
+  const Heading = `h${level}` as const;
   return (
-    <div
+    <Heading
       data-slot="card-title"
       className={cn("text-heading", className)}
       {...props}

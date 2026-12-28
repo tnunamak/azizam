@@ -229,6 +229,21 @@ class SttChunkMergeTests(unittest.TestCase):
             [first, second], pieces=[(0.0, 25.5), (25.5, 31.0)], duration_seconds=31.0)
         self.assertEqual([segment.get("seek") for segment in merged["segments"]], [0, 2850, None])
 
+    def test_an_engine_without_settings_of_its_own_takes_every_recording_up_to_the_longest_one(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            for own in ({}, {"threshold_seconds": 60, "target_seconds": 30, "search_seconds": 15}):
+                config = stt_chunking.SttExecutionConfig.from_service(
+                    service_id="stt-test", config_directory=Path(directory),
+                    service_config={"host": "127.0.0.1", "port": 9876, "chunking": {"spool_dir": str(Path(directory) / "spool"), **own}})
+                self.assertEqual(config.max_duration_seconds, 4 * 3600)
+                self.assertGreaterEqual(config.deadline_seconds, 1440)
+                for cut in (lambda low, target, high: low, lambda low, target, high: target, lambda low, target, high: high):
+                    pieces = stt_chunking.plan_quietest_frame_segments(
+                        duration_seconds=config.max_duration_seconds, quietest_frame=cut, target_seconds=config.target_seconds,
+                        search_seconds=config.search_seconds, max_segment_seconds=config.max_segment_seconds,
+                        max_segments=config.max_segments)
+                    self.assertEqual(pieces[-1][1], config.max_duration_seconds)
+
     def test_planned_pieces_tile_the_source_without_overlap(self) -> None:
         for quiet_at in ([], [25.0, 95.0], [28.0, 61.0, 118.0]):
             with self.subTest(quiet_at=quiet_at):

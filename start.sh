@@ -14,12 +14,11 @@ if [ -f ".env.local" ]; then
     set +a
 fi
 
-# Use proxy's own isolated venv
-if [ ! -d "venv" ]; then
+# Use proxy's own isolated venv. One without its activate script is left from a start that was stopped in the middle.
+if [ ! -f "venv/bin/activate" ]; then
     echo "Creating venv..."
-    uv venv venv --python 3.12
+    uv venv venv --python 3.12 --allow-existing || { echo "The Python environment could not be made. Is uv installed? Then start again." >&2; exit 1; }
 fi
-
 
 source venv/bin/activate
 
@@ -27,12 +26,17 @@ REQ_FILE="${AZIZAM_REQUIREMENTS_FILE:-requirements.txt}"
 REQ_HASH="$(sha256sum "$REQ_FILE" | cut -d' ' -f1)"
 REQ_STAMP="venv/.requirements.sha256"
 if [ ! -f "$REQ_STAMP" ] || [ "$(cat "$REQ_STAMP")" != "$REQ_HASH" ]; then
-    if [ "${AZIZAM_REQUIREMENTS_HASHES:-false}" = "true" ]; then
-        uv pip install --python ./venv/bin/python --require-hashes -r "$REQ_FILE"
+    REQ_OPTIONS=()
+    [ "${AZIZAM_REQUIREMENTS_HASHES:-false}" = "true" ] && REQ_OPTIONS=(--require-hashes)
+    # The stamp says that the packages are complete, so only a finished installation writes it.
+    if uv pip install --python ./venv/bin/python "${REQ_OPTIONS[@]}" -r "$REQ_FILE"; then
+        echo "$REQ_HASH" > "$REQ_STAMP"
+    elif [ -f "$REQ_STAMP" ]; then
+        echo "The new Python packages could not be installed. Azizam starts with the ones it has and tries again at the next start." >&2
     else
-        uv pip install --python ./venv/bin/python -r "$REQ_FILE"
+        echo "The Python packages could not be installed. Check the internet connection and the disk space, then start again." >&2
+        exit 1
     fi
-    echo "$REQ_HASH" > "$REQ_STAMP"
 fi
 
 # Sweep under the lifetime lock before any child starts. The descriptor survives exec into this shell

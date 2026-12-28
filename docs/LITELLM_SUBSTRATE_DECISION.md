@@ -58,12 +58,13 @@ instead of silently routing to Tabby, Kobold, or an embeddings server.
 Model discovery follows the same ownership:
 
 - `/v1/models` returns LiteLLM's LLM catalog plus Gateway-native workflow model
-  entries. If LiteLLM catalog discovery is unavailable, `/v1/models` returns a
-  protocol-shaped `503 backend_unavailable`.
+  entries. If LiteLLM catalog discovery is unavailable, `/v1/models` returns
+  HTTP 200, includes `azizam_catalog_warning` and lists the gateway's own
+  names, including `current` and `current-fast`.
 - `/anthropic/v1/models` and Ollama `/api/tags` project the LiteLLM catalog
   into their protocol shapes. If LiteLLM catalog discovery is unavailable, those
-  discovery endpoints return valid empty lists rather than raising accidental
-  gateway errors.
+  discovery endpoints return HTTP 200 with `current` and `current-fast`
+  in the appropriate protocol shapes.
 
 LiteLLM configuration is a generated artifact from the gateway service registry.
 The service registry remains the source of truth; generated LiteLLM YAML must not

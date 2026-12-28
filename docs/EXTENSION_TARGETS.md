@@ -11,8 +11,8 @@ validated against an explicit contract.
 |---|---|---|
 | `extensions.com.azizam.workflow` | Manifest-backed workflow controls for local generation/editing jobs. | Implemented for image, audio, and video workflow routes. |
 | `extensions.com.azizam.prompts` | `mode: "forget"` disables prompt retention for one request. | Implemented for media generation, speech, and Responses routes. |
-| `extensions.com.azizam.chat` | Local chat/runtime behavior that is not an OpenAI field. | Proposed. |
-| `extensions.com.azizam.routing` | Per-request routing hints that access plans may allow or deny. | Proposed. |
+| `extensions.com.azizam.chat` | Local chat/runtime behavior that is not an OpenAI field. | Implemented for chat completions and Responses. |
+| `extensions.com.azizam.routing` | Per-request routing hints that access plans may allow or deny. | Implemented for chat completions and Responses. |
 | `extensions.com.azizam.telemetry` | Receipt/debug verbosity preferences without prompt/body capture. | Proposed. |
 
 Do not use extensions for credentials, access plan permissions, backend URLs,
@@ -36,8 +36,8 @@ The live discovery contract is:
 | `POST /v1/images/edits` | `extensions.com.azizam.workflow` | Implemented | Binds controls declared by the selected workflow. Qwen Image Edit exposes `steps`, `cfg`, and `seed`. Send `mask` as a standard multipart field. Manifest-declared extension assets can reference an extra form field with `{"multipart_field":"control_image"}`. |
 | `POST /v1/audio/generate` | `extensions.com.azizam.workflow` | Implemented | ACE Music V1 Flash accepts top-level `tags` and `lyrics`. It uses `prompt` for `tags` when `tags` is absent. Keep `duration` and `seed` top-level. |
 | `POST /v1/videos` | `extensions.com.azizam.workflow` | Implemented | Controls depend on the selected workflow. Keep `size`, `seconds`, `seed`, `prompt`, and `input_reference` top-level. |
-| `POST /v1/chat/completions` | `extensions.com.azizam.chat`, `extensions.com.azizam.routing` | Proposed | Candidate controls: local sampler extras, backend role hints, prompt-cache preferences, fallback preference, receipt verbosity. |
-| `POST /v1/responses` | `extensions.com.azizam.chat`, `extensions.com.azizam.routing`, `extensions.com.azizam.responses` | Proposed | Should share chat extension validation where possible. |
+| `POST /v1/chat/completions` | `extensions.com.azizam.chat`, `extensions.com.azizam.routing` | Implemented | Discover supported controls from `GET /gateway/v1/extensions`. |
+| `POST /v1/responses` | `extensions.com.azizam.chat`, `extensions.com.azizam.routing` | Implemented | Discover supported controls from `GET /gateway/v1/extensions`. |
 | `POST /v1/completions` | `extensions.com.azizam.chat`, `extensions.com.azizam.routing` | Proposed | Same concerns as chat completions, narrower request shape. |
 | `POST /v1/audio/speech` | `extensions.com.azizam.audio` | Proposed | Candidate controls only if Voxtral exposes stable non-OpenAI voice controls. `voice`, `speed`, and `format` stay top-level. |
 | `POST /v1/audio/transcriptions` | `extensions.com.azizam.audio` | Proposed | Candidate controls only for stable local STT controls not expressible in OpenAI fields. |

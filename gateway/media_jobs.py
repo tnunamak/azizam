@@ -1776,6 +1776,25 @@ def recent(
     return out
 
 
+def files_made_before(updated_before: int, *, path: Path = DB_PATH) -> list[dict[str, Any]]:
+    """Whose the jobs are that succeeded before a time, and the ids of the files they made: ``app_id``,
+    ``owner_key_hash`` and ``asset_ids``. The database picks these out, so years of jobs are not read whole."""
+    with _conn(path) as conn:
+        rows = conn.execute(
+            """SELECT json_extract(job_json, '$.app_id'), json_extract(job_json, '$.owner_key_hash'),
+                      json_extract(job_json, '$.assets')
+               FROM media_jobs
+               WHERE status = ? AND updated_at < ? AND json_type(job_json, '$.assets') = 'array'
+                 AND job_id NOT IN (SELECT job_id FROM workflow_job_tombstone)
+                 AND COALESCE(json_extract(job_json, '$.metadata.publication_pending'), 0) = 0""",
+            (STATUS_SUCCEEDED, int(updated_before)),
+        ).fetchall()
+    return [{"app_id": app_id, "owner_key_hash": owner,
+             "asset_ids": [str(asset.get("asset_id") or asset.get("id")) for asset in json.loads(assets)
+                           if isinstance(asset, dict)]}
+            for app_id, owner, assets in rows]
+
+
 def list_jobs(*args, **kwargs):
     """Alias for ``recent`` so call-sites can read more naturally."""
     return recent(*args, **kwargs)

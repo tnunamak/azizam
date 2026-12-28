@@ -224,7 +224,7 @@ Known limits:
 - There is no server-sent event stream on `GET /mcp` and no legacy HTTP+SSE transport; all responses are plain JSON.
 - Prompts, resources, completion, logging, sampling, elicitation and tasks are not offered.
 - The server does not mint an `Mcp-Session-Id`.
-- Only three meta-tools (plus the two rename tools) are exposed. It does not generate one tool per workflow.
+- The MCP server does not generate one tool per workflow; clients discover the available tools with `tools/list`.
 - Feature limits come from the core route that a tool calls, and are returned as tool errors.
 
 Evidence:

@@ -166,6 +166,16 @@ afterEach(() => {
 });
 
 describe("Show unavailable", () => {
+  it("offers the existing availability switch action beside a section with only hidden matches", async () => {
+    renderModels(catalog([unavailable("down", { capability: "image" }), row({ id: "up" })]));
+    await screen.findByRole("button", { name: "up" });
+    const section = screen.getByRole("region", { name: /^Images/ });
+    fireEvent.click(within(section).getByRole("button", { name: "Show unavailable" }));
+    expect(toggle()).toBeChecked();
+    expect(within(section).getByRole("button", { name: "down" })).toBeVisible();
+    expect(within(section).getByRole("heading", { name: /^Images/ })).toHaveFocus();
+  });
+
   it("hides unavailable chat models by default and counts them in their section", async () => {
     renderModels(catalog([unavailable("down"), row({ id: "up" })]));
     await screen.findByRole("button", { name: "up" });

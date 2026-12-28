@@ -30,7 +30,8 @@ describe("PickedSummary image dimensions", () => {
 
     loadImage(1024, 1024);
 
-    expect(screen.getByText("PNG · 1024×1024 · 19 KB")).toBeTruthy();
+    expect(screen.getByText("PNG · 1024×1024 · 19 KB")).not.toHaveClass("whitespace-nowrap");
+    expect(screen.getByText("PNG · 1024×1024 · 19 KB")).toHaveClass("break-words");
     expect(screen.queryByText("PNG · 19 KB")).toBeNull();
 
     rerender(<PickedSummary {...props} previewUrl="blob:second-picture" />);

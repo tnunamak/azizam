@@ -39,9 +39,9 @@ Known surface, not worth first-class support yet.
 | P0 | Anthropic Messages | A/B | Important for Claude-shaped coding agents and tool-use semantics. |
 | P0 | Ollama native API | B/C | Self-hosters treat Ollama as a first-class local protocol, especially for model management. |
 | P1 | Gateway job/assets API | A | Needed for video, music, sound effects, long image jobs, durable polling, cancellation, and assets. |
-| P1 | ElevenLabs-compatible speech | B | Useful if voice agents and TTS clients become a real wedge. |
-| P1 | Gemini GenerateContent | B | Useful for Gemini-native apps and cloud fallback, but not first wedge. |
-| P1 | KoboldAI-compatible API | B/C | Relevant for SillyTavern/roleplay users where native sampler controls matter. |
+| P1 | ElevenLabs-compatible speech | Deferred (target: B) | Useful if voice agents and TTS clients become a real wedge. |
+| P1 | Gemini GenerateContent | Deferred (target: B) | Useful for Gemini-native apps and cloud fallback, but not first wedge. |
+| P1 | KoboldAI-compatible API | Deferred (target: B/C) | Relevant for SillyTavern/roleplay users where native sampler controls matter. |
 | P2 | OpenRouter-specific extensions | C | Mostly OpenAI-compatible; support provider metadata/routing when needed. |
 | P2 | A1111/Forge-compatible image API | C | Useful for SD clients, but more valuable initially as backend adapter. |
 | P2 | ComfyUI native API passthrough | C | Useful for power users, but raw graph/queue API should not be the primary public contract. |

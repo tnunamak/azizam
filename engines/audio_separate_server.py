@@ -131,6 +131,8 @@ def to_wav(config: Config, source: Path, target: Path, rate: int) -> None:
                "-map", "0:a:0", "-t", str(seconds + 1), "-ac", "2", "-ar", str(rate), "-c:a", "pcm_s16le", str(target))
         with wave.open(str(target), "rb") as handle:
             frames = handle.getnframes()
+    except OSError:
+        raise Refusal(503, "audio_processing_unavailable", "The audio could not be prepared on the server. Try again later.") from None
     except (subprocess.SubprocessError, wave.Error, EOFError):
         raise Refusal(400, "unreadable_audio", "The file could not be read as audio.") from None
     if not frames:
@@ -199,8 +201,12 @@ def decode_outputs(answer: Path, folder: Path, max_bytes: float) -> dict[str, Pa
             spans.append((match.end(), end))
             at = end
         skeleton.append(data[at:])
+        rows = json.loads(b"".join(skeleton))["named_audio_outputs"]
+        ids = [str(item["id"]) for item in rows]
+        if len(set(ids)) != len(ids):
+            raise Refusal(502, "duplicate_part", "The separation engine returned the same audio part more than once.")
         outputs = {}
-        for index, item in enumerate(json.loads(b"".join(skeleton))["named_audio_outputs"]):
+        for index, item in enumerate(rows):
             start, end = spans[int(item["audio"])]
             if (end - start) * 3 / 4 > max_bytes:
                 raise Refusal(502, "part_too_large", ANSWER_TOO_BIG)
@@ -344,7 +350,10 @@ class Jobs:
                 error = ENGINE_FAILED
             for leftover in job.folder.glob("*"):
                 if leftover not in parts.values():
-                    leftover.unlink(missing_ok=True)
+                    try:
+                        leftover.unlink(missing_ok=True)
+                    except OSError as exc:  # the job has its result all the same; its folder goes when the job does
+                        print(f"a finished job's file could not be removed: {type(exc).__name__}", file=sys.stderr)
             with self.lock:
                 job.parts, job.error = parts, error
                 job.state, job.finished_at = ("failed" if error else "ready"), time.monotonic()

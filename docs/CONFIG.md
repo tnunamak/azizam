@@ -1,8 +1,7 @@
 # Configuration reference
 
 All configuration is optional unless stated otherwise. The gateway runs
-without any of these env vars set; features that depend on a missing path are
-silently disabled (they return empty data rather than crashing).
+with default values when these env vars are unset. Some optional path-dependent features are disabled when their paths are not configured. Invalid values can be refused.
 
 ## The startup file
 
@@ -152,6 +151,25 @@ an empty name clears it even when the environment variable is set.
 | `AZIZAM_HOST_MEMORY_WAIT_S` | Seconds a synchronous request waits for host memory before the retryable busy answer. A valid saved memory setting takes precedence over both variables. | 300 |
 | `AZIZAM_HOST_MEMORY_MODEL_ROOTS` | Directories that hold the engine's model files, separated by the path separator. The engine directory (`AZIZAM_COMFY_DIR`) adds its models folder and extra model paths. No known root: no prompt waits. | unset |
 
+Host-memory admission is off until the owner enables the saved host-memory setting. These variables supply its defaults; setting them alone does not enable admission.
+
+## Additional operator settings
+
+| Env var | What it controls | Default |
+|---|---|---|
+| `AZIZAM_RESPONSES_DB` | Responses database path. | repo `data/responses.db` |
+| `AZIZAM_METRICS_DB` | Metrics database path. | repo `data/metrics.db` |
+| `AZIZAM_RECEIPTS_DB` | Receipts database path. | repo `data/receipts.db` |
+| `AZIZAM_MEDIA_JOBS_DB` | Media jobs database path. | repo `data/media_jobs.db` |
+| `AZIZAM_ARBITRATION_DB` | Arbitration database path. | repo `data/arbitration.db` |
+| `AZIZAM_PROTOCOLS_DIR` | Directory for protocol descriptions. | `protocols` beside admin.db |
+| `AZIZAM_DRAIN_RETRY_AFTER_S` | Retry-After seconds during drain; accepts integers 1–3600. | 30 |
+| `AZIZAM_ENGINE_CHECK_MAX_CONCURRENT` | Maximum concurrent engine checks. | 2 |
+| `AZIZAM_ENGINE_CHECKS_PER_MINUTE` | Engine checks per minute. | 30 |
+| `AZIZAM_BASE_URL` | Config CLI URL fallback when `AZIZAM_URL` is unset. | unset |
+| `AZIZAM_MEDIA_STAGING_DAYS` | Age in days before old unlocked private staging files qualify for the existing cleanup checks. | 7 |
+| `AZIZAM_MEDIA_SPILL_DAYS` | Age in days before completed-run spill files qualify for existing settlement checks. | 7 |
+
 ## Status / monitoring
 
 Service records can declare `health_endpoint` and `health_success_path` in
@@ -237,9 +255,9 @@ The chat sidecar runs in one of two launch modes, and the defaults differ:
 | `AZIZAM_LITELLM_API_KEY` | Shared secret between the gateway and the LiteLLM sidecar. Treat it as a secret. | Compose: `sk-local-litellm`. `start.sh`: generated when unset |
 | `LITELLM_MASTER_KEY` | Master key for the sidecar | `start.sh`: the value of `AZIZAM_LITELLM_API_KEY`. Compose: the same shared key |
 | `AZIZAM_INTERNAL_LITELLM_KEY` | Internal key used by the gateway for the sidecar. Treat it as a secret. | `start.sh`: generated when unset |
-| `AZIZAM_MANAGE_LITELLM` | Set to `false` to stop `start.sh` from starting and watching its own LiteLLM process | `true` |
-| `AZIZAM_LITELLM_CONFIG_PATH` | Generated sidecar config file. The gateway writes it and the sidecar reads it. A relative path starts at the repository. With Compose, use an absolute path in `/app/data`, which both services share. | Compose: `/app/data/litellm.config.yaml`. `start.sh`: `litellm.config.yaml` in the folder of the admin database |
-| `AZIZAM_LITELLM_PID_FILE` | PID file for the sidecar that `start.sh` manages | `data/litellm.pid` |
+| `AZIZAM_MANAGE_LITELLM` | Use `true` or `false`: the gateway recognizes only literal `true` as managed. Set `false` to stop `start.sh` from starting and watching its own LiteLLM process | `true` |
+| `AZIZAM_LITELLM_CONFIG_PATH` | Generated sidecar config file. The gateway writes it and the sidecar reads it. A relative environment override starts at the repository; without one, the LiteLLM service record's `config_path` is relative to the admin database directory. With Compose, use an absolute path in `/app/data`, which both services share. | Compose: `/app/data/litellm.config.yaml`. `start.sh`: `litellm.config.yaml` in the folder of the admin database |
+| `AZIZAM_LITELLM_PID_FILE` | PID file for the sidecar that `start.sh` manages | `data/litellm.pid` under the launcher; direct sidecar startup defaults to `litellm.pid` beside the generated config |
 | `AZIZAM_LITELLM_RELOAD_INTERVAL` | Seconds between checks of the sidecar config (`start.sh`) | `2` |
 | `AZIZAM_PRISMA_PREFLIGHT_TIMEOUT` | Seconds allowed for Prisma checks and client generation (`start.sh`) | `90` |
 | `DATABASE_URL` | When set, `start.sh` checks Prisma first. It may remove an incomplete Node cache at `PRISMA_NODEENV_DIR`. | unset |
@@ -347,7 +365,8 @@ before JSON body reads. A declared oversized body may receive 413 before auth.
 Environment values override the startup file. Both must be positive byte counts;
 changes apply when the gateway starts. Image, audio, video, asset upload, gateway media,
 workflow and identity routes, and `/sdapi/v1` use the media limit. `/openai/v1`
-media aliases use the same limit. All other routes use the JSON limit, regardless
+media aliases use the same limit. The member adapter upload route has its own limit (the
+owner's adapter cap plus multipart framing). Other routes use the JSON limit, regardless
 of the supplied `Content-Type`. The media default leaves 1 MiB of multipart
 overhead above STT's existing 512 MiB file limit. Route-specific file and field
 limits still apply.

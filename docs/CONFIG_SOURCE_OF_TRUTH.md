@@ -8,8 +8,9 @@ that database, or cannot change while it runs, lives in a small startup file who
 (`registry/startup.schema.json`). The design is `docs/design/CONFIG_HOMES.md`; this note states the policy that
 follows from it.
 
-The inventory of every file-borne setting, `gateway/config_sources.py`, is generated from the section schemas and the
-startup schema. It holds no hand-kept table. A new key in either schema is a new row, and
+The inventory of schema-declared settings, `gateway/config_sources.py`, is generated from the section schemas and the
+startup schema. Environment-only settings and standalone operator settings outside those schemas are not inventoried.
+It holds no hand-kept table. A new key in either schema is a new row, and
 `tests/test_config_sources.py` fails if a row is missing.
 
 For the operator-facing first-run story this model implies, see
@@ -19,8 +20,9 @@ For the operator-facing first-run story this model implies, see
   listener, storage roots, login boot rules and secrets. Start-up refuses a key that is not in
   `registry/startup.schema.json`, and its message names where the setting lives now.
 - **`admin.db` and the dashboard** own runtime product state: owner/admin roles, Apps, Access plans, App API keys,
-  every config section (model aliases, roles, models, `llm`, images, videos, audio, voices, model compatibility,
-  workflow execution, admission caps, instance presentation, service availability), OIDC provider settings, and the
+  every config section (model aliases, roles, models, `llm`, reasoning, images, videos, audio, voices, model compatibility,
+  workflow execution, admission caps, instance presentation, service availability, metrics, client programs, engine modes,
+  model routing and identity), OIDC provider settings, and the
   service/provider registry.
 - **A read-only service-registry export is shipped.** Authenticated
   `GET /admin/api/config/export` serializes the current registry's service
@@ -126,8 +128,9 @@ tombstone, so later boots do not bring it back:
 
 ## Per-domain ownership policy
 
-The generated inventory (`gateway.config_sources.inventory()`) is the single list of file-borne settings, one row per
-section entry and one per startup key, each with its home and how to change it. The table below is the summary.
+The generated inventory (`gateway.config_sources.inventory()`) is the single list of schema-declared settings, one row per
+section entry and one per startup key, each with its home and how to change it. The table below summarizes the durable homes; the declared `identity` section also lives in admin.db.
+See [CONFIG.md](CONFIG.md) for additional environment-only operator variables.
 
 | Domain               | Home                         | Change path                                                            |
 |----------------------|------------------------------|------------------------------------------------------------------------|
@@ -136,7 +139,7 @@ section entry and one per startup key, each with its home and how to change it. 
 | model aliases, roles, models, `llm`, `reasoning`, `model_routing` (owner parts) | `admin.db` config sections | `PATCH /admin/api/config/changes` |
 | images, videos, audio, voices, `model_compatibility` (owner parts) | `admin.db` config sections | `PATCH /admin/api/config/changes` |
 | `resource_admission`, `service_availability`, `engine_modes`, `instance` | `admin.db` config sections | their settings routes, or the config API |
-| `workflow_execution`, `models`, `metrics`, `client_programs` | `admin.db` config sections | `PATCH /admin/api/config/changes`                             |
+| `workflow_execution`, `metrics`, `client_programs` | `admin.db` config sections | `PATCH /admin/api/config/changes`                             |
 | workflow manifests   | repo (provisioned)           | the manifest files themselves                                          |
 | `auth/admin` runtime | `admin.db`                   | instance presentation, OIDC provider settings, trusted addresses, admin list, roles, Access plans, Apps, App keys |
 
@@ -218,5 +221,4 @@ the dashboard as the only edit surface for runtime policy.
 `tests/test_config_sources.py` generates the inventory and checks that it covers every entry the section schemas
 declare and every key the startup schema lists, with unique, sorted ids, the environment variable of each startup key,
 and no values. `tests/test_startup_config.py` checks the startup schema, its moved-key map, and that the tracked
-`proxy_config.yml` is a valid first-run file. Nothing in a table here can drift from the code without one of them
-failing.
+`proxy_config.yml` is a valid first-run file. These tests guard the generated inventory and the startup schema; they do not validate every statement in this document.

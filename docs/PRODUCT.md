@@ -39,7 +39,7 @@ A self-hosted gateway that speaks the vendors' own protocols exactly, so existin
 - The owner's attention rule: "everything in the design that requires cognitive processing carries a cost" (2026-06-04), and "this burns my attention by being repetitive" (2026-10-04).
 - Diagnosability is a hard requirement: "it's not clear if there is a gateway problem or a user problem or a model problem or workflow problem ... users shouldn't have this kind of trouble" (2026-10-02).
 - Terminology: see `docs/design/VOICE.md` (glossary). One name per concept.
-- **Open:** whether members see the Status page at all, or only a readiness line on Home.
+- Members have a Status page.
 - **Open:** guests as a distinct persona (not described by the owner).
 
 ## Brand Commitments

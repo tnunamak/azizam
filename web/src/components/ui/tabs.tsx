@@ -89,7 +89,7 @@ function TabsContent({
     <TabsPrimitive.Content
       data-slot="tabs-content"
       // A panel kept mounted (forceMount) while another tab is open is not hidden by Radix.
-      className={cn("flex-1 outline-none data-[state=inactive]:hidden", className)}
+      className={cn("flex-1 outline-none focus-visible:ring-ring/50 focus-visible:ring-[3px] data-[state=inactive]:hidden", className)}
       {...props}
     />
   );

@@ -1057,8 +1057,7 @@ Use three layers:
 2. Explicit provider-native passthrough for power users.
 3. Generic media job/assets API for long-running work.
 
-Recommended job surface (image.generate first slice and generic generated
-asset serving are wired in `proxy.py`; audio/video job adapters remain next):
+The job surface now covers image, audio, music, sound effects and video generation, with generic generated asset serving:
 
 ```text
 POST /gateway/v1/media/jobs
@@ -1220,11 +1219,6 @@ GET /gateway/v1/media/jobs
 GET /gateway/v1/media/jobs/{id}
 POST /gateway/v1/media/jobs/{id}/events
 POST /gateway/v1/media/jobs/{id}/cancel
-```
-
-The remaining target discovery extensions are:
-
-```text
 GET /gateway/v1/models/{model}/capabilities
 GET /gateway/v1/extensions
 ```

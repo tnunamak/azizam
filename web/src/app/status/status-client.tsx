@@ -1519,6 +1519,7 @@ export function StatusClient() {
   const refreshAll = () => {
     void refetchStatus();
     void refetchRegistry();
+    void refetchOverview();
     providers.refetch();
     model.refetch();
     void activity.refetch();

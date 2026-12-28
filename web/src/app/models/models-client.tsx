@@ -627,10 +627,12 @@ function TaskSection({
   rows,
   hiddenUnavailable,
   onDetail,
+  onShowUnavailable,
 }: {
   task: Task;
   rows: CatalogRow[];
   hiddenUnavailable: number;
+  onShowUnavailable: () => void;
   onDetail: (row: CatalogRow) => void;
 }) {
   const counts = new Map<string, number>();
@@ -648,7 +650,7 @@ function TaskSection({
   return (
     <section aria-labelledby={headingId} id={`task-${task}`} className="scroll-mt-20">
       <div className="bg-muted/40 flex min-h-9 flex-wrap items-baseline gap-x-3 gap-y-0.5 border-b px-4 py-2">
-        <h2 id={headingId} className="text-body font-medium">
+        <h2 id={headingId} tabIndex={-1} className="text-body font-medium outline-none">
           {taskLabels[task]}
           <span className="text-muted-foreground ml-2 font-normal">{rows.length}</span>
         </h2>
@@ -657,6 +659,13 @@ function TaskSection({
         </p>
         {hiddenUnavailable > 0 && (
           <p className="text-muted-foreground text-meta">{hiddenUnavailable} unavailable hidden</p>
+        )}
+        {rows.length === 0 && hiddenUnavailable > 0 && (
+          <Button type="button" variant="outline" size="sm" onClick={() => {
+            onShowUnavailable();
+            // The button goes away, so the keyboard goes on from this task's heading.
+            document.getElementById(headingId)?.focus();
+          }}>Show unavailable</Button>
         )}
       </div>
       <ul role="list" aria-labelledby={headingId} className="divide-y border-b last:border-b-0">
@@ -1096,11 +1105,12 @@ export default function ModelsClient() {
               : "Ask the owner to connect an engine or online provider and give you access to a model."
           }
           action={
-            <Button variant="outline" asChild>
-              <Link prefetch={false} href={viewer.admin ? "/engines/" : "/"}>
-                {viewer.admin ? "Connect an engine" : "Review setup"}
-              </Link>
-            </Button>
+            // A member cannot connect an engine, so there is nothing to press.
+            viewer.admin ? (
+              <Button variant="outline" asChild>
+                <Link prefetch={false} href="/engines/">Connect an engine</Link>
+              </Button>
+            ) : undefined
           }
         />
       ) : (
@@ -1219,6 +1229,7 @@ export default function ModelsClient() {
                   rows={group.rows}
                   hiddenUnavailable={group.hiddenUnavailable}
                   onDetail={selectDetail}
+                  onShowUnavailable={() => setShowUnavailable(true)}
                 />
               ))}
             </div>

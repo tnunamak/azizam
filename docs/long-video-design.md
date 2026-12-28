@@ -79,7 +79,7 @@ builds the graph in code; `proxy.py` routes, validates and records.
 | Total-length cap, clear error | Done, config key |
 | Persisted records, ownership | Done |
 | Mid-chain failure info | Done (segment, counts); no partial video, no resume |
-| Pluggable engines | Registry and routes done; one engine |
+| Pluggable engines | Registry and routes done; two engines (`ltx25_chain`, `h3_chain`) |
 | Latent continuity | Not built (spike shows it works video-only; with audio via core nodes) |
 | H3 engine | Built (`h3_chain`); see "H3 engine" |
 | Audio continuity | Not built |

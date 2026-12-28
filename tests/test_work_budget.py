@@ -487,6 +487,33 @@ def test_a_directory_that_just_changed_is_listed_again_not_trusted(tmp_path: Pat
     assert directory_index.names(tmp_path / "missing") is None
 
 
+def test_a_request_asks_the_filesystem_for_a_directory_once_even_while_files_arrive(tmp_path: Path) -> None:
+    from unittest.mock import patch
+
+    from gateway import directory_index, me_media
+
+    directory_index.forget()
+    cache = _asset_dir(tmp_path, 40)
+    (cache / "new.png").write_bytes(b"x")  # the directory changed a moment ago
+    catalog = me_media.create_asset_catalog_provider(cache)
+    asked: list[str] = []
+    real = directory_index._current
+    with patch.object(directory_index, "_current", lambda directory: asked.append(str(directory)) or real(directory)):
+        with directory_index.held():
+            first = directory_index.names(cache)
+            (cache / "later.png").write_bytes(b"x")
+            with directory_index.held():
+                assert all(directory_index.names(cache) is first for _ in range(100))
+            assert first is not None and "new.png" in first and "later.png" not in first
+            assert directory_index.names(tmp_path / "missing") is None
+            assert len(asked) == 2 and len(catalog()) == 40
+        assert directory_index.names(cache) is None, "outside the block nothing is kept"
+        # The sidecars are read again only when the names changed, however short ago that was.
+        with patch.object(Path, "read_text", side_effect=AssertionError("a sidecar was read again")), directory_index.held():
+            (cache / "later.png").unlink()
+            assert len(catalog()) == 40
+
+
 def test_finding_an_asset_file_costs_no_probe_once_the_directory_is_listed(tmp_path: Path, monkeypatch) -> None:
     from pathlib import Path as P
     from unittest.mock import patch

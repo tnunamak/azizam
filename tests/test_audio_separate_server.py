@@ -131,6 +131,18 @@ def test_one_separation_runs_at_a_time_the_queue_is_bounded_and_a_cancel_keeps_n
         assert all(third in name for name in leftovers(tmp_path)), leftovers(tmp_path)
 
 
+def test_files_that_cannot_be_removed_do_not_stop_the_next_separation(tmp_path):
+    audio = level_wav(500, 4410)
+    with FakeSeparator() as engine, running(tmp_path, engine.url) as client:
+        engine.hold.clear()
+        first = submit(client, audio).json()["job"]["id"]
+        wait(client, first, ("working",))
+        (next((tmp_path / "work").rglob("input.wav")).parent / "a folder").mkdir()  # removing it as a file fails
+        engine.hold.set()
+        assert wait(client, first)["state"] == "ready"
+        assert wait(client, submit(client, audio).json()["job"]["id"])["state"] == "ready"
+
+
 @pytest.mark.parametrize("case", ["memory", "answer_too_big"])
 def test_a_run_the_engine_cannot_finish_fails_without_the_engines_words(tmp_path, case):
     limits = {"max_part_mb": 0.1} if case == "answer_too_big" else {}

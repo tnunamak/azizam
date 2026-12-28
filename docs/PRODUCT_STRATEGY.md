@@ -126,8 +126,7 @@ cost when present, and receipt detail. It starts with a plain monthly summary.
 **Status** shows what is true now: local engines, remote providers, GPU and VRAM,
 queues, and reachability.
 
-**Engines** shows local services. The navigation label changes from "Services"
-to "Engines", but the existing Services route stays unchanged for compatibility.
+**Engines** shows local services at `/engines/`.
 
 **Providers** shows remote providers. It lets the owner enable or disable a
 provider, enter an encrypted write-only key or use an environment reference, configure

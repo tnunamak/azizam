@@ -11,6 +11,7 @@ import json
 import logging
 import sqlite3
 import sys
+import threading
 from dataclasses import dataclass, replace
 from pathlib import Path
 from types import MappingProxyType
@@ -931,6 +932,55 @@ def test_receipt_cancellation_still_attempts_adapter_copy_release():
     with pytest.raises(asyncio.CancelledError):
         run(WorkflowRunCore.execute_run(Lifecycle(), "synthetic-job"))
     assert calls == [(phase, "synthetic-job") for phase in ("execute", "close", "release", "inputs")]
+
+
+def test_a_hold_that_waits_for_a_copy_does_not_stop_the_gateway(db, tmp_path, monkeypatch):
+    """A hold waits while another request copies a large file. It waits on a thread, so everything else goes on."""
+    waited_on = []
+
+    class Uploads:
+        def hold_copies(self, key, names, *, ttl_s):
+            waited_on.append(("hold", threading.current_thread() is threading.main_thread()))
+
+        def release(self, key):
+            waited_on.append(("release", threading.current_thread() is threading.main_thread()))
+
+    core, port, view, _ = submitted(db, tmp_path)
+    monkeypatch.setattr(adapter_choices, "UPLOADS", Uploads())
+    port.payloads[view.job_id]["body"]["inputs"][adapter_choices.LORAS_INPUT] = [{"name": "a.safetensors"}]
+    run(core.execute_run(view.job_id))
+    assert {what for what, _ in waited_on} == {"hold", "release"} and not any(on_loop for _, on_loop in waited_on), waited_on
+
+
+def test_a_job_that_ends_while_its_hold_waits_lets_go_only_after_the_hold(db, tmp_path, monkeypatch):
+    """A thread cannot be stopped: a hold that comes after its release would keep a deleted file for hours."""
+    calls, copying, copied = [], threading.Event(), threading.Event()
+
+    class Uploads:
+        def hold_copies(self, key, names, *, ttl_s):
+            copying.set()
+            copied.wait(10)
+            calls.append("hold")
+
+        def release(self, key):
+            calls.append("release")
+
+    core, port, view, _ = submitted(db, tmp_path)
+    monkeypatch.setattr(adapter_choices, "UPLOADS", Uploads())
+    port.payloads[view.job_id]["body"]["inputs"][adapter_choices.LORAS_INPUT] = [{"name": "a.safetensors"}]
+
+    async def cancelled_while_it_waits():
+        job = asyncio.ensure_future(core.execute_run(view.job_id))
+        assert await asyncio.to_thread(copying.wait, 10)
+        core._settle_crash(view.job_id)  # the job is over, and its worker is told to stop
+        job.cancel()
+        await asyncio.sleep(0)
+        copied.set()
+        with pytest.raises(asyncio.CancelledError):
+            await job
+
+    run(cancelled_while_it_waits())
+    assert calls == ["hold", "release"]
 
 
 def test_cancel_stops_a_queued_job_before_it_runs(db, tmp_path):

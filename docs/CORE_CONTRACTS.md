@@ -311,8 +311,8 @@ lies in the graphs folder with no workflow of its own declares nothing, so it ha
 
 Committed ComfyUI audio and video workflows are expected to have matching
 manifests under `manifests/workflows/` so `/gateway/v1/workflows` and
-`/gateway/v1/capabilities` expose ACE Music V1 Flash, TangoFlux, LTX, and WAN capability
-truth consistently with `proxy_config.yml`.
+`/gateway/v1/capabilities` expose ACE Music V1 Flash, LTX and MiniMax H3 capability
+truth consistently with the workflow manifests.
 
 If a future backend works nothing like ComfyUI, it gets a different binding
 under the same portable inputs when the semantics match. If the semantics do not

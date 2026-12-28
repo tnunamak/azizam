@@ -115,6 +115,16 @@ export function LibraryPicker({
   const shown = needle
     ? assets.filter((asset) => libraryTitle(asset, noun).toLowerCase().includes(needle))
     : assets;
+  // Day headings are local-calendar labels. An open, idle picker has no
+  // other reason to render when midnight passes.
+  const [dayTick, setDayTick] = useState(0);
+  useEffect(() => {
+    if (!open) return;
+    const next = new Date();
+    next.setHours(24, 0, 0, 0);
+    const timer = window.setTimeout(() => setDayTick((tick) => tick + 1), Math.max(1, next.getTime() - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [open, dayTick]);
   const now = new Date();
   const groups = groupLibraryByDay(shown, now);
   // A Library with no dates at all gets no heading: one "Undated" over everything says nothing.
@@ -311,8 +321,8 @@ export function LibraryPicker({
                 size="sm"
                 value={query}
                 onChange={(event) => setQuery(event.currentTarget.value)}
-                placeholder={`Search your ${noun}s`}
-                aria-label={`Search your ${noun}s`}
+                placeholder={nextCursor ? `Search loaded ${noun}s` : `Search your ${noun}s`}
+                aria-label={nextCursor ? `Search loaded ${noun}s` : `Search your ${noun}s`}
                 autoComplete="off"
                 spellCheck={false}
                 // The shared focus ring, not the field's lighter teal edge; the browser's own clear button (a blue x)
@@ -384,8 +394,8 @@ export function LibraryPicker({
               <EmptyState
                 flush
                 icon={Icon}
-                title={`No ${noun}s in your Library yet`}
-                description="Make one, or choose a file from this device."
+                title={nextCursor ? `No compatible ${noun}s loaded yet` : `No ${noun}s in your Library yet`}
+                description={nextCursor ? "Show more to check more of your Library." : "Make one, or choose a file from this device."}
                 action={
                   onChooseFile ? (
                     <Button
@@ -402,13 +412,21 @@ export function LibraryPicker({
                 }
               />
             )}
-            {noMatch && (
-              <p role="status" className="text-muted-foreground text-sm">
-                {nextCursor
-                  ? `No loaded ${noun}s match “${query.trim()}”. Show more to search more ${noun}s.`
-                  : `No ${noun}s match “${query.trim()}”.`}
-              </p>
-            )}
+            <p role="status" aria-atomic="true" className={noMatch ? "text-muted-foreground text-sm" : "sr-only"}>
+              {state === "loading"
+                ? `Loading your ${noun}s…`
+                : empty
+                  ? nextCursor
+                    ? `No compatible ${noun}s loaded yet. Show more to check more of your Library.`
+                    : `Your Library has no ${noun}s yet.`
+                  : noMatch
+                    ? nextCursor
+                      ? `No loaded ${noun}s match “${query.trim()}”. Show more to search more ${noun}s.`
+                      : `No ${noun}s match “${query.trim()}”.`
+                    : state === "ready"
+                      ? `${shown.length} loaded ${noun}${shown.length === 1 ? "" : "s"} shown`
+                      : ""}
+            </p>
             {state === "ready" && shown.length > 0 && (
               // Pictures: days with only a few items sit side by side on one row, each under its own heading, as
               // Google Photos lays out its days, so a day of two pictures does not leave most of a row empty. Every

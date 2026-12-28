@@ -265,7 +265,7 @@ export function HomeComposer({
   const textReady = inputs.text !== "required" || prompt.trim().length > 0;
   const canMake = runnable && missingInput === null && !pickArriving && textReady && model !== null;
   // Why Make waits, naming each missing slot in declaration order.
-  const waitingFor = missingInput ? `Add ${joinNames(missingInputs.map(mediaPhrase))} to start` : !textReady ? "Write what you want to start" : null;
+  const waitingFor = missingInput ? `Add ${joinNames(missingInputs.map(mediaPhrase))} to start` : !textReady ? "Write what you want to start" : pickArriving ? "Wait for the chosen file" : model === null ? "No model name is available yet" : null;
   // A capability that needs a picture can start from words: they become a picture first, in Try, when a capability
   // that makes pictures from words is usable. The offer shows only while the words are typed and no picture is chosen.
   const needsImage = inputs.media.some((input) => input.modality === "image");
@@ -591,9 +591,10 @@ export function HomeComposer({
               <Skeleton className="h-8 w-28 rounded-full motion-reduce:animate-none" />
             )}
             </div>
-            {runnable && missingInput ? (
+            {runnable && waitingFor ? (
               <p className={cn("text-muted-foreground text-meta min-w-0 max-sm:px-1", multipleFiles ? "text-pretty" : "truncate")}>{waitingFor}</p>
-            ) : factsLine ? (
+            ) : null}
+            {factsLine && !(runnable && missingInput) ? (
               <p className="text-muted-foreground text-meta min-w-0 truncate max-sm:px-1">{factsLine}</p>
             ) : null}
           </div>

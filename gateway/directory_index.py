@@ -12,12 +12,18 @@ leave the same time (the same race as git's index). A wall-clock high-water mark
 under the cache lock; a backward reading clears the cache and returns None for that call.
 Such untrusted directories are listed by the caller, as before this module existed.
 In-place rewrites of a file do not change the names and are not seen here.
+
+A request that looks up thousands of files works inside ``held()``: the first question lists the directory (or proves
+the kept names current) and the rest of the request uses that answer, so it asks the filesystem once and not per file.
 """
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import os
 import threading
 import time
+from collections.abc import Iterator
 from pathlib import Path
 
 SETTLE_S = 2.0
@@ -25,6 +31,21 @@ _LOCK = threading.Lock()
 _NAMES: dict[str, tuple[tuple[int, int, int], frozenset[str]]] = {}
 _HIGH_WATER_NS = 0
 _GENERATION = 0
+_HELD: contextvars.ContextVar[dict[str, frozenset[str] | None] | None] = contextvars.ContextVar("directory_names", default=None)
+
+
+@contextlib.contextmanager
+def held() -> Iterator[None]:
+    """Answer every ``names`` call for a directory in this block with its names at the first call. A block inside
+    another uses the outer one's names."""
+    if _HELD.get() is not None:
+        yield
+        return
+    token = _HELD.set({})
+    try:
+        yield
+    finally:
+        _HELD.reset(token)
 
 
 def names(directory: Path) -> frozenset[str] | None:
@@ -32,6 +53,20 @@ def names(directory: Path) -> frozenset[str] | None:
 
     None also means the directory is missing or unreadable: the caller keeps its own check.
     """
+    kept = _HELD.get()
+    if kept is None:
+        return _current(directory)
+    key = str(directory)
+    if key not in kept:
+        listed = _current(directory)
+        if listed is None:
+            with contextlib.suppress(OSError):
+                listed = frozenset(os.listdir(key))
+        kept[key] = listed
+    return kept[key]
+
+
+def _current(directory: Path) -> frozenset[str] | None:
     global _HIGH_WATER_NS, _GENERATION
     key = str(directory)
     # Capture invalidation under the lock, but do directory listing outside it.

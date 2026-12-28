@@ -22,6 +22,15 @@ You need an engine: a server that runs the model, such as llama.cpp, vLLM, LM St
 
 Use Docker Compose, or run without Docker: [bare-metal install](docs/FIRST_RUN_SETUP.md#bare-metal-install-no-docker). The steps below use Compose. No `.env` file is required.
 
+Before you begin, install Git, curl, Docker Engine and the Compose plugin. Check that Docker is running with `docker info` and that `docker compose version` works. The first build needs internet access and free disk space. The engine, not the gateway, uses your graphics card.
+
+```bash
+git clone https://github.com/tnunamak/azizam.git
+cd azizam
+```
+
+Already cloned the repository? Open that folder and continue at step 1.
+
 1. Start the gateway. Open a terminal in this repository's folder and run:
 
    ```bash
@@ -32,7 +41,7 @@ Use Docker Compose, or run without Docker: [bare-metal install](docs/FIRST_RUN_S
 
    If Docker says `Pool overlaps with other one on this address space`, another network already uses the default subnet. Set both `AZIZAM_DOCKER_SUBNET` and `AZIZAM_DOCKER_GATEWAY` (the first address in that subnet) to unused values, then run `docker compose up -d` again. To see the subnets already in use, run `docker network inspect --format '{{range .IPAM.Config}}{{.Subnet}} {{end}}' $(docker network ls -q)`.
 
-2. Check that the gateway answers:
+2. Wait for `docker compose ps` to show the gateway as healthy, then check that the gateway answers. If it is still starting, wait and try again. If it stops, inspect `docker compose logs gateway`.
 
    ```bash
    curl -i http://127.0.0.1:5000/health
@@ -44,13 +53,15 @@ Use Docker Compose, or run without Docker: [bare-metal install](docs/FIRST_RUN_S
 
 4. Open **Apps & keys** and choose **New app**. Name the app and choose who it acts as: **You** or **A service**. **Create app and key** stays off until you choose. To add a key to an app you already have, open its menu and choose **Create key** (**Create another key** if the app has a key). The key starts with `opk_`. Copy it now. It is shown only once.
 
-5. Add your engine. Open **Gateway → Engines**, then click **Add engine**.
+5. Add your engine. If this is a fresh computer, first follow the [Ollama first-answer example](docs/FIRST_RUN_SETUP.md#first-answer-with-ollama). A server must already have a model available before you add it. Open **Gateway → Engines**, then click **Add engine**.
    - For llama.cpp, vLLM, LM Studio or another OpenAI-compatible server, choose **Any OpenAI-compatible server**. Type an address that ends in `/v1`, such as `http://192.0.2.50:8080/v1`.
    - For Ollama, choose **Server with its own model list**. Type the address with no `/v1`, such as `http://192.0.2.50:11434`.
 
    The address must work from where the gateway runs. Read [Connect an engine by where it runs](docs/FIRST_RUN_SETUP.md#connect-an-engine-by-where-it-runs) first. The dialog has several steps, and each has a **Continue** button. **Continue** sends a few harmless requests to the server. Nothing is saved yet. If the server needs a key, enter the engine's key there. Do not enter your App key. Tick the abilities you want, such as chat. Keep or rename the model names it found, then name the engine and click **Add engine**.
 
-   Write down the public model name you kept, such as `my-llama`. Your app sends this name.
+   Write down the public model name you kept, such as `my-llama`. Your app sends this name. For a first answer in Azizam itself, return to **Home**, choose Chat and an available model, type a question, and send it.
+
+   For pictures, see [first picture with ComfyUI](docs/FIRST_RUN_SETUP.md#first-picture-with-comfyui).
 
 6. Connect your app with these values:
    - Base URL: `http://127.0.0.1:5000/openai/v1`
