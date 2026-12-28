@@ -135,7 +135,7 @@ export function PickedSummary({
             <span className="text-muted-foreground text-meta block">
               {source && <span className="max-sm:block">{source}</span>}
               {source && tail ? <span className="max-sm:hidden"> · </span> : null}
-              {tail && <span className="whitespace-nowrap">{tail}</span>}
+              {tail && <span className="break-words">{tail}</span>}
             </span>
           )}
           {drawable && failed && (

@@ -25,6 +25,7 @@ describe.each([
     const control = screen.getByLabelText("Notes");
     expect(control).toHaveAttribute("aria-invalid", "true");
     expect(control).toHaveAccessibleDescription("Too long");
+    expect(screen.getByRole("alert")).toHaveTextContent("Too long");
     expect(screen.queryByText("Optional")).not.toBeInTheDocument();
   });
 

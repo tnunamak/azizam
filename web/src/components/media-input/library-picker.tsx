@@ -402,13 +402,19 @@ export function LibraryPicker({
                 }
               />
             )}
-            {noMatch && (
-              <p role="status" className="text-muted-foreground text-sm">
-                {nextCursor
-                  ? `No loaded ${noun}s match “${query.trim()}”. Show more to search more ${noun}s.`
-                  : `No ${noun}s match “${query.trim()}”.`}
-              </p>
-            )}
+            <p role="status" aria-atomic="true" className={noMatch ? "text-muted-foreground text-sm" : "sr-only"}>
+              {state === "loading"
+                ? `Loading your ${noun}s…`
+                : empty
+                  ? `Your Library has no ${noun}s yet.`
+                  : noMatch
+                    ? nextCursor
+                      ? `No loaded ${noun}s match “${query.trim()}”. Show more to search more ${noun}s.`
+                      : `No ${noun}s match “${query.trim()}”.`
+                    : state === "ready"
+                      ? `${shown.length} loaded ${noun}${shown.length === 1 ? "" : "s"} shown`
+                      : ""}
+            </p>
             {state === "ready" && shown.length > 0 && (
               // Pictures: days with only a few items sit side by side on one row, each under its own heading, as
               // Google Photos lays out its days, so a day of two pictures does not leave most of a row empty. Every

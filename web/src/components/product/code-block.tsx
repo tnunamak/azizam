@@ -58,7 +58,13 @@ export function CodeBlock({
             {copied && activeLanguage === s.language ? <Check /> : <Copy />}
           </Button>
           {s.code ? (
-            <pre className="overflow-x-auto pr-8 font-mono text-xs leading-relaxed">
+            <pre
+              // Long lines scroll sideways, so the keyboard must be able to reach them.
+              tabIndex={0}
+              role="group"
+              aria-label={`${s.language} code`}
+              className="overflow-x-auto pr-8 font-mono text-xs leading-relaxed"
+            >
               <code>{s.code}</code>
             </pre>
           ) : (
