@@ -47,6 +47,7 @@ from fastapi import APIRouter, Body, Query, Request, status
 from fastapi.responses import JSONResponse, Response
 
 from gateway import egress
+from gateway import job_times
 from gateway import output_availability
 from gateway import media_jobs as _media_jobs
 from gateway import result_bundle as _result_bundle
@@ -122,6 +123,10 @@ def _resolve_request_audience(
         return DEFAULT_AUDIENCE
 
 
+# What a job keeps for the gateway's own work; no answer holds it, whoever asks.
+_BOOKKEEPING = frozenset({"accepted_workflow_ids", job_times.REQUESTED_LENGTH_KEY})
+
+
 # One response serializer per resource. ``internal`` is the operator tier: it adds
 # the raw ``metadata`` bag to the admin shape, nothing else. Owner and input
 # identifiers are never in an API body, whatever the audience.
@@ -129,7 +134,7 @@ def _job_body(row: Mapping[str, Any], resolver: output_availability.AssetPathRes
     # ``results`` is the named results the job published (``result_bundle.results_view``), added by the job providers.
     row = dict(row)
     if isinstance(row.get("metadata"), Mapping):
-        row["metadata"] = {k: v for k, v in row["metadata"].items() if k != "accepted_workflow_ids"}
+        row["metadata"] = {k: v for k, v in row["metadata"].items() if k not in _BOOKKEEPING}
     return output_availability.project(
         {k: v for k, v in row.items() if k in _media_jobs.ADMIN_VISIBLE_FIELDS | {"metadata", "remark", "results"}}, resolver)
 
