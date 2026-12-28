@@ -109,8 +109,11 @@ export function parseWorkflowInputs(
   let parsed: unknown;
   try {
     parsed = JSON.parse(json || "{}");
-  } catch {
-    throw new Error("Workflow inputs must be a JSON object.");
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new Error(
+      `This is not valid JSON. Check for a missing comma or quote. (${detail})`,
+    );
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
     throw new Error("Workflow inputs must be a JSON object.");
