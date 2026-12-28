@@ -194,7 +194,8 @@ def test_observe_read_failure_preserves_other_nonempty_part(monkeypatch, failed_
     ]
 
 
-def test_each_operation_issues_the_exact_client_call() -> None:
+def test_each_operation_issues_the_exact_client_call(monkeypatch) -> None:
+    monkeypatch.setattr(node_graph.engine_inputs, "own_name", lambda filename: f"own-{filename}")
     client = RecordingClient()
     s = session(client)
     headers = {"x-route": "a"}
@@ -221,7 +222,7 @@ def test_each_operation_issues_the_exact_client_call() -> None:
         ("GET", f"{base}/queue", {}),
         ("GET", f"{base}/queue", {"headers": headers, "timeout": 10}),
         ("GET", f"{base}/view", {"headers": headers, "params": {"filename": "a.png", "type": "output"}}),
-        ("POST", f"{base}/upload/image", {"headers": headers, "files": {"image": ("a.png", b"png", "image/png")}}),
+        ("POST", f"{base}/upload/image", {"headers": headers, "files": {"image": ("own-a.png", b"png", "image/png")}}),
         ("POST", f"{base}/api/jobs/p1/cancel", {"headers": headers, "timeout": 5}),
         ("POST", f"{base}/api/jobs/p1/cancel", {"headers": headers}),
         ("POST", f"{base}/history", {"headers": headers, "json": {"delete": ["p1"]}}),

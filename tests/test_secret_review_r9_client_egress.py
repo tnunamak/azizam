@@ -362,6 +362,36 @@ def test_a_context_length_error_names_the_window_the_gateway_knows(engine, monke
     assert "4096" in error["message"] and "R9-ENGINE-WORDS" not in response.text and "99999" not in response.text
 
 
+def _by_the_router(words: str) -> str:
+    """The router's own 500 around an engine's error, as LiteLLM answered it on 28 December 2026."""
+    return (f"litellm.InternalServerError: InternalServerError: OpenAIException - Error code: 500 - {{'error': {{'code': 500, 'message': '{words}', "
+            f"'type': 'server_error'}}}}. Received Model Group={MODEL}\nAvailable Model Group Fallbacks=None")
+
+
+@pytest.mark.parametrize("name,status,words,answer", [
+    # The engine calls a text that is too long its own failure, and only its words say what is wrong.
+    ("embeddings", 500, _by_the_router("input (9002 tokens) is too large to process. increase the physical batch size (current batch size: 8192)"), 400),
+    ("embeddings", 400, "This model's maximum context length is 512 tokens.", 400),
+    ("embeddings", 500, "maximum context length exceeded", 400),
+    ("embeddings", 500, "Request exceeds the maximum token limit", 400),
+    ("embeddings", 500, _by_the_router("prompt queue exceeds the maximum size"), 500),
+    ("embeddings", 500, "Input received. The server load exceeds capacity", 500),
+    ("embeddings", 500, _by_the_router("out of memory"), 500),
+    ("embeddings", 500, "Too many tokens per minute: rate limit exceeded", 500),
+    ("embeddings", 500, "token limit exceeded for this organization", 500),
+    ("embeddings", 500, "Monthly token allowance exceeded", 500),
+    ("embeddings", 422, "tokens must be more than zero", 422),
+    ("chat", 500, "too many tokens", 500),
+])
+def test_a_text_too_long_for_the_embeddings_engine_is_named_as_that(engine, name, status, words, answer):
+    path, body, engine_path = ENDPOINTS[name]
+    engine(engine_path, {"status": status, "json": {"error": {"message": words, "type": None, "param": None, "code": str(status)}}})
+    response = _post(path, body(False))
+    assert response.status_code == answer
+    assert (response.json()["error"]["code"] == "context_length_exceeded") is (answer == 400)
+    assert words not in response.text and "litellm" not in response.text
+
+
 def test_a_param_the_caller_did_not_send_is_dropped(engine):
     engine("/v1/chat/completions", {"status": 400, "json": {"error": {"message": "w", "type": "invalid_request_error",
                                                                       "param": "tools", "code": "invalid_value"}}})

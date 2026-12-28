@@ -41,7 +41,7 @@ from urllib.parse import quote
 
 import httpx
 
-from gateway import host_memory_admission, log_scrub
+from gateway import engine_inputs, host_memory_admission, log_scrub
 
 from gateway.engine_protocol.adapter import ADAPTER_INTERFACE_VERSION_V2, AdapterOrigin
 from gateway.engine_protocol.assets import AssetStore, served_media_type
@@ -478,6 +478,7 @@ class GraphSession:
 
     async def submit(self, payload: Mapping[str, Any], *, headers: Any = UNSET, timeout: Any = UNSET) -> WireReply:
         await self._before_work()
+        engine_inputs.used(json.dumps(payload, default=str))
         return await self._send(self.client.post, "/prompt", want_text=True, **supplied(headers=headers, json=payload, timeout=timeout))
 
     async def history(self, prompt_id: str, *, headers: Any = UNSET, timeout: Any = UNSET) -> WireReply:
@@ -502,7 +503,10 @@ class GraphSession:
             raise failure(error) from error
 
     async def upload(self, files: Mapping[str, Any], *, headers: Any = UNSET) -> WireReply:
+        """Hand one file to the engine, under a name of the gateway's own (``engine_inputs``); the answer says which."""
         await self._before_work()
+        filename, *rest = files[UPLOAD_FIELD]
+        files = {**files, UPLOAD_FIELD: (engine_inputs.own_name(filename), *rest)}
         return await self._send(self.client.post, UPLOAD_PATH, want_text=True, **supplied(headers=headers, files=files))
 
     async def cancel(self, prompt_id: str, *, headers: Any = UNSET, timeout: Any = UNSET) -> WireReply:

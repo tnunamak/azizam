@@ -960,6 +960,7 @@ class WorkflowRunCore:
                 await self.close_receipt(job_id)
             finally:
                 self._release_adapter_copies(job_id)
+                await self._release_inputs(job_id)
 
     def _release_adapter_copies(self, job_id: str) -> None:
         """Let go of the engine copies of uploads the job named, once the job is over (or gone). A job still unfinished (its
@@ -968,6 +969,18 @@ class WorkflowRunCore:
             job = media_jobs.get(job_id, audience="internal", path=self._path)
             if job is None or media_jobs.is_terminal(str(job["status"])):
                 adapter_choices.release(job_id)
+
+    async def _release_inputs(self, job_id: str) -> None:
+        """Let go of the engine's copies of the job's input files, once the job is over (or gone). Never raises."""
+        release = getattr(self._port, "release_inputs", None)
+        if release is None:
+            return
+        try:
+            job = media_jobs.get(job_id, audience="internal", path=self._path)
+            if job is None or media_jobs.is_terminal(str(job["status"])):
+                await release(job_id)
+        except Exception:  # noqa: BLE001 - the regular pass removes what is left
+            log.exception("job %s ended but the engine still has its input files", job_id)
 
     async def _execute(self, job_id: str) -> None:
         job = media_jobs.get(job_id, audience="internal", path=self._path)

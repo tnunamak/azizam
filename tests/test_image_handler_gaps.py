@@ -23,6 +23,8 @@ from gateway.receipts import RouteReceipt
 from test_image_route_receipts import _MultipartRequest, _MultipartUpload, _png_bytes
 from tests.support.fake_upstream import fake_upstreams, load_scenario, read_deadline  # noqa: F401
 
+pytestmark = pytest.mark.usefixtures("callers_file_names")
+
 HANG_BOUND_SECONDS = 10
 
 

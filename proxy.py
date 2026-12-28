@@ -280,7 +280,7 @@ from gateway.admin_runtime import (
 from gateway.api import create_gateway_router, create_request_retention_router
 from gateway.request_source import job_maker, note_connection, note_maker, note_trusted_address
 from gateway import availability
-from gateway import availability_reasons, engine_absence
+from gateway import availability_reasons, engine_absence, engine_inputs
 from gateway.availability import availability_evidence_snapshot, evidence_with_current_receipts, lacking_files, missing_files_state, model_availability, project_capabilities, project_service, required_files_missing, unknown_state, with_holds
 from gateway.availability import services_mapping as availability_services_mapping
 from gateway.model_presentation import health_base, join_health, service_health_endpoint
@@ -14157,7 +14157,7 @@ async def _submit_video_chain(
     try:
         if source_bytes is not None:
             uploaded = await _upload_graph_input(
-                source_bytes, source_name or "source.mp4", "video/mp4", auth_context)
+                source_bytes, engine_inputs.shared_name(source_name or "source.mp4", source_bytes), "video/mp4", auth_context)
         if body.get("input_reference"):
             try:
                 image_bytes, image_name = await _resolve_input_reference(
@@ -14165,7 +14165,8 @@ async def _submit_video_chain(
                     accepts=_input_accepts(_find_video_manifest(workflow_name, workflow_cfg), VIDEO_REFERENCE_INPUT))
             except _InputReferenceError as exc:
                 return _json_error(400, str(exc), param="input_reference")
-            first_frame_image = await _upload_graph_input(image_bytes, image_name, "image/png", auth_context)
+            first_frame_image = await _upload_graph_input(     # the job keeps this name in its plan
+                image_bytes, engine_inputs.shared_name(image_name, image_bytes), "image/png", auth_context)
             if body.get("image_strength") is not None:
                 try:
                     first_frame_strength = max(0.0, min(1.0, float(body["image_strength"])))
@@ -15583,6 +15584,7 @@ async def _serve(app: FastAPI):
     engine_inventory_task = asyncio.create_task(engine_inventory.run_loop(engine_inventory_stop, _engine_inventory_sources))
     adapter_sweep_stop = asyncio.Event()
     adapter_sweep_task = asyncio.create_task(_adapter_sweep_loop(adapter_sweep_stop))
+    engine_input_sweep_task = asyncio.create_task(_engine_input_sweep_loop())
     metadata_migration_task = asyncio.create_task(prompt_metadata_migration.background_migration(
         IMAGE_CACHE_DIR, _prompt_migration_state_path(),
     ))
@@ -15613,10 +15615,11 @@ async def _serve(app: FastAPI):
     prompt_memory_task.cancel()
     adapter_sweep_stop.set()
     adapter_sweep_task.cancel()
+    engine_input_sweep_task.cancel()
     engine_inventory_stop.set()
     engine_inventory_task.cancel()
     metadata_migration_task.cancel()
-    await asyncio.gather(prompt_memory_task, adapter_sweep_task, engine_inventory_task, metadata_migration_task,
+    await asyncio.gather(prompt_memory_task, adapter_sweep_task, engine_input_sweep_task, engine_inventory_task, metadata_migration_task,
                          return_exceptions=True)
     state.shutdown_requested = True
     if watchdog is not None:
@@ -26021,6 +26024,37 @@ async def _adapter_sweep_loop(stop_event: asyncio.Event) -> None:
             print(f"[proxy] adapter copy sweep pending: {type(exc).__name__}", flush=True)
 
 
+async def _remove_unused_engine_inputs() -> list[str]:
+    """Remove the graph engine's copies of input files that nothing uses. Nothing goes when the engine is on another
+    computer or its queue cannot be read."""
+    folder = host_memory_admission.engine_inputs_dir() if _adapter_engine_local() else None
+    if folder is None:
+        return []
+
+    def of_unfinished_jobs() -> tuple[set[str], str]:
+        holders = engine_inputs.holders()
+        jobs = {str(job.get("job_id")): job for job in media_jobs.unfinished(path=media_jobs.DB_PATH)}
+        return holders - set(jobs), json.dumps([[job, _load_image_media_job_payload(job_id)] for job_id, job in jobs.items()], default=str)
+
+    ended, kept = await asyncio.to_thread(of_unfinished_jobs)
+    async with engine_egress.async_client(timeout=httpx.Timeout(5)) as client:
+        reply = await _graph(client, _GRAPH_CAPABILITY, probe=True).queue()
+    queue = reply.json() if reply.status == 200 else None
+    if not isinstance(queue, Mapping) or not all(isinstance(queue.get(half), list) for half in ("queue_running", "queue_pending")):
+        return []
+    return await asyncio.to_thread(engine_inputs.remove_unused, folder, json.dumps(queue) + kept, ended)
+
+
+async def _engine_input_sweep_loop() -> None:
+    """Every ``engine_inputs.SWEEP_EVERY_S``: remove the copies no job let go of, or that the queue still named then."""
+    while True:
+        await asyncio.sleep(engine_inputs.SWEEP_EVERY_S)
+        try:
+            await _remove_unused_engine_inputs()
+        except Exception as exc:  # noqa: BLE001 - the next pass tries again
+            print(f"[proxy] input copy sweep pending: {type(exc).__name__}", flush=True)
+
+
 _EPHEMERAL_MEDIA_JOB_PAYLOADS: dict[str, dict[str, Any]] = {}
 _EPHEMERAL_MEDIA_JOB_PAYLOAD_SIZES: dict[str, int] = {}
 _MEDIA_PAYLOAD_LOCK = threading.RLock()
@@ -30317,7 +30351,12 @@ class _WorkflowRunPort:
                 # An engine that answered 200 without a name for the file is told apart from one that refused it.
                 reason = "upload_no_name" if getattr(exc, "status", None) == 200 else "upload_failed"
                 raise node_graph_runner.RunFailed(reason, "upstream", client_errors.REASONS[reason], upstream_status=502) from exc
+            engine_inputs.keep_for(ctx.job_id, [staged[name]])
         return staged
+
+    async def release_inputs(self, job_id: str) -> None:
+        if engine_inputs.let_go(job_id):
+            await _remove_unused_engine_inputs()
 
     async def read_media(self, ctx: workflow_run.RunContext, ref: Any) -> bytes:
         """The bytes of one file the run was given (held in its spool, or named from the Library)."""
@@ -37904,6 +37943,9 @@ async def _forward_litellm_proxy_request(
             ) if resp.status_code == 503 else None
             if local is not None and engine_absence.chat_off(local.backend) is not None:
                 return _chat_off_response(local.backend, code="backend_unavailable", message="", headers=gateway_headers)
+            # Embeddings: the input is the whole request, so words about too many tokens can only mean the input.
+            if request_path == "/v1/embeddings" and (too_long := client_errors.too_long_response(resp.status_code, content)) is not None:
+                resp, content = too_long, too_long.body
             return await _engine_error_response(resp, content, gateway_headers, receipt.request_id,
                                                 request_body=body_json, model=model_name)
         return Response(
@@ -38667,8 +38709,6 @@ async def _forward_internal_litellm_local_upstream(
             )
             return Response(status_code=499)
         await close_llm_response(client, resp)
-        # Embeddings: the input is the whole request, so words about too many tokens can only mean the input.
-        too_long = client_errors.too_long_response(resp.status_code, content) if endpoint == "/embeddings" else None
         if engine_tap is not None and 200 <= resp.status_code < 300:
             try:
                 receipt_telemetry.report_engine_usage(internal_request_id, receipt_telemetry.usage_from_payload(json.loads(content).get("usage")))
@@ -38678,11 +38718,9 @@ async def _forward_internal_litellm_local_upstream(
             request_path=hop_path,
             parent_request_id=internal_request_id,
             body=body,
-            status_code=too_long.status_code if too_long is not None else resp.status_code,
+            status_code=resp.status_code,
             terminal_reason="completed" if 200 <= resp.status_code < 400 else "failed",
         )
-        if too_long is not None:
-            return too_long
         return Response(
             content=content,
             status_code=resp.status_code,

@@ -248,7 +248,7 @@
               "sha256": "f3b51772604a6b6908a27ebfe2c9fa7d34167cfdb752d650b46b669834a09551"
             },
             "crlf_after_body": true,
-            "headers": "Content-Disposition: form-data; name=\"image\"; filename=\"in.png\"\r\nContent-Type: image/png"
+            "headers": "Content-Disposition: form-data; name=\"image\"; filename=\"<input copy>.png\"\r\nContent-Type: image/png"
           }
         ],
         "preamble": ""
@@ -257,7 +257,7 @@
         "accept": "*/*",
         "accept-encoding": "gzip, deflate, br",
         "connection": "keep-alive",
-        "content-length": "245",
+        "content-length": "288",
         "content-type": "multipart/form-data; boundary=<boundary>",
         "host": "comfy.fk.test"
       },
@@ -448,7 +448,7 @@
               "sha256": "c90c2a7ee0090831a9e6c2fb0e129d3ef8924e5d3579715f267c35c0d49f2951"
             },
             "crlf_after_body": true,
-            "headers": "Content-Disposition: form-data; name=\"image\"; filename=\"in.png\"\r\nContent-Type: image/png"
+            "headers": "Content-Disposition: form-data; name=\"image\"; filename=\"<input copy>.png\"\r\nContent-Type: image/png"
           }
         ],
         "preamble": ""
@@ -457,7 +457,7 @@
         "accept": "*/*",
         "accept-encoding": "gzip, deflate, br",
         "connection": "keep-alive",
-        "content-length": "245",
+        "content-length": "288",
         "content-type": "multipart/form-data; boundary=<boundary>",
         "host": "comfy.fk.test"
       },

@@ -212,6 +212,10 @@ class ReceiptPort(Port):
         super().__init__(db)
         self.closed: list[tuple[str, str, str]] = []
         self.recovered: list[tuple[str, str, str]] = []
+        self.inputs_released: list[str] = []
+
+    async def release_inputs(self, job_id):
+        self.inputs_released.append(job_id)
 
     async def close_receipt(self, request_id, status, reason):
         self.closed.append((request_id, status, reason))
@@ -291,6 +295,7 @@ def test_an_exception_outside_the_adapter_settles_the_job(db, tmp_path, marker, 
     assert view.job_id not in port.payloads                         # the payload is released
     assert not (tmp_path / "jobs" / view.job_id).exists()           # and so is the adopted upload on disk
     assert port.closed == [("req-k4", "failed", "internal_error")]  # the receipt closes once, with the job's own reason
+    assert port.inputs_released == [view.job_id]                    # the engine's copies of its input files are let go of
 
 
 def test_a_cancelled_worker_leaves_the_job_unfinished_and_its_receipt_open(db, tmp_path):
@@ -309,7 +314,7 @@ def test_a_cancelled_worker_leaves_the_job_unfinished_and_its_receipt_open(db, t
     assert port.engine_calls == 1
     assert media_jobs.get(view.job_id, audience="internal", path=db)["status"] == "running"
     assert view.job_id in port.payloads and (tmp_path / "jobs" / view.job_id).is_dir()    # recovery still needs both
-    assert port.closed == []
+    assert port.closed == [] and port.inputs_released == []
 
 
 # ------------------------------------------------------------------------------------------------------ item 4

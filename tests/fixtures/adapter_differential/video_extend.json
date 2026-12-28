@@ -192,7 +192,7 @@
               "sha256": "eb63beed550e4cde9441827584c0b63fec2c4b69abc407f7d670422c118ddd54"
             },
             "crlf_after_body": true,
-            "headers": "Content-Disposition: form-data; name=\"image\"; filename=\"video_<job:1>.mp4\"\r\nContent-Type: video/mp4"
+            "headers": "Content-Disposition: form-data; name=\"image\"; filename=\"<input copy>.mp4\"\r\nContent-Type: video/mp4"
           }
         ],
         "preamble": ""
@@ -201,7 +201,7 @@
         "accept": "*/*",
         "accept-encoding": "gzip, deflate, br",
         "connection": "keep-alive",
-        "content-length": "2931",
+        "content-length": "2935",
         "content-type": "multipart/form-data; boundary=<boundary>",
         "host": "comfy.fk.test"
       },

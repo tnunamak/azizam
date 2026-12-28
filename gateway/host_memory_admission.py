@@ -41,7 +41,7 @@ WAITING_PHASE = "waiting_for_memory"
 _DECLARATION = Path(__file__).resolve().parents[1] / "registry" / "host_memory_admission.yml"
 _KEYS = {"schema_version", "margin_gb", "wait_s", "job_wait_s", "poll_s", "report_s",
          "resident_ttl_s", "retry_after_s", "model_extensions", "model_roots", "engine_dir_env",
-         "engine_models_folder", "engine_extra_paths_file"}
+         "engine_models_folder", "engine_inputs_folder", "engine_extra_paths_file"}
 SETTING_KEY = "host_memory_admission"
 PERSONAL, SERVICE = admin_store.APP_KINDS
 ENV_MARGIN, ENV_WAIT, ENV_ROOTS = ("AZIZAM_HOST_MEMORY_MARGIN_GB", "AZIZAM_HOST_MEMORY_WAIT_S", "AZIZAM_HOST_MEMORY_MODEL_ROOTS")
@@ -89,15 +89,25 @@ def _engine_roots(directory: str, models_folder: str, extra_file: str) -> list[s
 
 
 def engine_models_dir(environ: Mapping[str, str] | None = None) -> Path | None:
-    """The models folder of the engine directory the registry file names, or None when no engine directory is set or the
-    folder is missing. It is a folder on this computer: an engine on another computer has no directory here."""
+    """The engine's models folder (``_engine_folder``)."""
+    return _engine_folder("engine_models_folder", environ)
+
+
+def engine_inputs_dir(environ: Mapping[str, str] | None = None) -> Path | None:
+    """The folder where the engine keeps the input files it is given (``_engine_folder``)."""
+    return _engine_folder("engine_inputs_folder", environ)
+
+
+def _engine_folder(key: str, environ: Mapping[str, str] | None) -> Path | None:
+    """A folder of the engine directory the registry file names, or None when no engine directory is set or the folder is
+    missing. It is a folder on this computer: an engine on another computer has no directory here."""
     env = os.environ if environ is None else environ
     document = safe_load_strict(_DECLARATION.read_text(encoding="utf-8"))
     engine_dir = env.get(str(document["engine_dir_env"]))
     if not engine_dir:
         return None
-    models = Path(engine_dir) / str(document["engine_models_folder"])
-    return models if models.is_dir() else None
+    folder = Path(engine_dir) / str(document[key])
+    return folder if folder.is_dir() else None
 
 
 def load_policy(environ: Mapping[str, str] | None = None) -> HostMemoryPolicy:
