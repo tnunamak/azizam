@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
-import pytest
+from PIL import Image
 
 
 RUNTIME = Path(__file__).resolve().parents[1] / "skills" / "autotile-edge-stitch" / "scripts" / "runtime.py"
@@ -47,15 +47,14 @@ class AutotileOfflineContractTests(unittest.TestCase):
 
     def test_a_tile_may_carry_the_name_of_another_tiles_scratch_file(self):
         """The mask of ``b`` was once written to ``_b_mask.png`` in the output folder, over the tile ``_b_mask``."""
-        image = pytest.importorskip("PIL.Image")
-        pytest.importorskip("numpy")
-        with TemporaryDirectory() as tmp, mock.patch.dict(sys.modules), \
+        # The pixel work is not under test, so the script gets a stand-in for numpy, which the test environment lacks.
+        with TemporaryDirectory() as tmp, mock.patch.dict(sys.modules, {"numpy": mock.MagicMock()}), \
                 mock.patch.object(sys, "path", [str(RUNTIME.parent), *sys.path]):
             root, out = Path(tmp), Path(tmp) / "tiles"
             out.mkdir()
             earlier = [f"_b_{part}" for part in ("canvas", "mask", "big")]
             for tid in earlier:  # seed tiles that exist already are kept as they are
-                image.new("RGB", (4, 4), (10, 20, 30)).save(out / f"{tid}.png")
+                Image.new("RGB", (4, 4), (10, 20, 30)).save(out / f"{tid}.png")
             before = {tid: (out / f"{tid}.png").read_bytes() for tid in earlier}
             spec = root / "spec.json"
             spec.write_text(json.dumps({"tile_size": 4, "edge_width": 1, "default_prompt": "grass", "tiles": [
@@ -64,11 +63,17 @@ class AutotileOfflineContractTests(unittest.TestCase):
             main = runpy.run_path(str(RUNTIME.with_name("build_set.py")))["main"]
 
             def stitch(reference, mask, prompt, output, **_options):
-                image.open(reference).save(output)
+                Image.open(reference).save(output)
 
-            argv = ["build_set.py", "--spec", str(spec), "--out-dir", str(out), "--seed-model", "fixture"]
-            replaced = {"run_edge_stitch": stitch, "GatewayImageClient": mock.Mock(), "comfy_cli_args": lambda _args: []}
+            argv = ["build_set.py", "--spec", str(spec), "--out-dir", str(out), "--seed-model", "fixture", "--skip-verify"]
+            blank = Image.new("RGB", (4, 4))
+            replaced = {"run_edge_stitch": stitch, "build_constraint_canvas": lambda *_args: (blank, blank),
+                        "Image": mock.Mock(open=Image.open, fromarray=lambda _pixels: blank), "GatewayImageClient": mock.Mock(), "comfy_cli_args": lambda _args: []}
             with mock.patch.dict(main.__globals__, replaced), mock.patch.object(sys, "argv", argv):
                 self.assertEqual(main(), 0)
             self.assertEqual({tid: (out / f"{tid}.png").read_bytes() for tid in earlier}, before)
             self.assertEqual({path.stem for path in out.iterdir()}, {*earlier, "b"})
+
+
+if __name__ == "__main__":
+    unittest.main()
