@@ -443,28 +443,30 @@ export function snippetsFor(row: CatalogRow, origin: string) {
   const multipartFields = Object.fromEntries(Object.entries(body)
     .filter(([name]) => name !== fileField)
     .map(([name, value]) => [name, typeof value === "string" ? value : JSON.stringify(value)]));
-  // Generated audio can be MP3, FLAC or another type; the response's
-  // Content-Type, not this route name, identifies its format.
-  const binaryFile = path.includes("/audio/speech") ? "speech.mp3"
-    : path.endsWith("/audio/generate") ? "generated-audio" : null;
+  // Generated audio can be MP3, FLAC or another type. Only the answer's Content-Type says which, so the examples take
+  // the file's ending from it, and curl prints it.
+  const typedAudio = path.endsWith("/audio/generate");
+  const binaryFile = path.includes("/audio/speech") ? "speech.mp3" : typedAudio ? "generated-audio" : null;
+  const pythonFile = typedAudio ? '"generated-audio." + response.headers["Content-Type"].split("/")[-1].replace("mpeg", "mp3")' : `"${binaryFile}"`;
+  const javascriptFile = typedAudio ? '"generated-audio." + response.headers.get("Content-Type").split("/").pop().replace("mpeg", "mp3")' : `"${binaryFile}"`;
   return [
     {
       language: "curl",
       code: isMultipart
         ? `curl ${shellSingleQuote(url)} \\\n  -H "Authorization: Bearer $AZIZAM_API_KEY" \\\n${Object.entries(multipartFields).map(([name, value]) => `  --form-string ${shellSingleQuote(`${name}=${value}`)}`).join(" \\\n")} \\\n  -F ${fileField}=@${fileName}`
-        : `curl ${shellSingleQuote(url)} \\\n  -H "Authorization: Bearer $AZIZAM_API_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d ${shellSingleQuote(json)}${binaryFile ? " \\\n  --output " + binaryFile : ""}`,
+        : `curl ${shellSingleQuote(url)} \\\n  -H "Authorization: Bearer $AZIZAM_API_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d ${shellSingleQuote(json)}${binaryFile ? " \\\n  --output " + binaryFile : ""}${typedAudio ? " \\\n  --write-out '%{content_type}\\n'" : ""}`,
     },
     {
       language: "Python",
       code: isMultipart
         ? `import os\nimport json\nimport requests\n\nwith open("${fileName}", "rb") as media:\n    response = requests.post(\n        ${JSON.stringify(url)},\n        headers={"Authorization": f"Bearer {os.environ['AZIZAM_API_KEY']}"},\n        data=json.loads(${JSON.stringify(JSON.stringify(multipartFields))}),\n        files={"${fileField}": media},\n        timeout=120,\n    )\nresponse.raise_for_status()\nprint(response.json())`
-        : `import os\nimport json\nimport requests\n\nresponse = requests.post(\n    ${JSON.stringify(url)},\n    headers={\n        "Authorization": f"Bearer {os.environ['AZIZAM_API_KEY']}",\n        "Content-Type": "application/json",\n    },\n    json=json.loads(${JSON.stringify(json)}),\n    timeout=120,\n)\nresponse.raise_for_status()\n${binaryFile ? 'open("' + binaryFile + '", "wb").write(response.content)' : "print(response.json())"}`,
+        : `import os\nimport json\nimport requests\n\nresponse = requests.post(\n    ${JSON.stringify(url)},\n    headers={\n        "Authorization": f"Bearer {os.environ['AZIZAM_API_KEY']}",\n        "Content-Type": "application/json",\n    },\n    json=json.loads(${JSON.stringify(json)}),\n    timeout=120,\n)\nresponse.raise_for_status()\n${binaryFile ? `open(${pythonFile}, "wb").write(response.content)` : "print(response.json())"}`,
     },
     {
       language: "JavaScript",
       code: isMultipart
         ? `import { readFile } from "node:fs/promises";\n\nconst form = new FormData();\nconst fields = ${JSON.stringify(multipartFields)};\nfor (const [name, value] of Object.entries(fields)) form.set(name, String(value));\nform.set("${fileField}", new Blob([await readFile("${fileName}")]), "${fileName}");\n\nconst response = await fetch(${JSON.stringify(url)}, {\n  method: "POST",\n  headers: { Authorization: \`Bearer \${process.env.AZIZAM_API_KEY}\` },\n  body: form,\n});\nif (!response.ok) throw new Error(await response.text());\nconsole.log(await response.json());`
-        : `${binaryFile ? 'import { writeFile } from "node:fs/promises";\n\n' : ""}const response = await fetch(${JSON.stringify(url)}, {\n  method: "POST",\n  headers: {\n    Authorization: \`Bearer \${process.env.AZIZAM_API_KEY}\`,\n    "Content-Type": "application/json",\n  },\n  body: JSON.stringify(${JSON.stringify(body, null, 2)}),\n});\nif (!response.ok) throw new Error(await response.text());\n${binaryFile ? 'await writeFile("' + binaryFile + '", Buffer.from(await response.arrayBuffer()));' : "console.log(await response.json());"}`,
+        : `${binaryFile ? 'import { writeFile } from "node:fs/promises";\n\n' : ""}const response = await fetch(${JSON.stringify(url)}, {\n  method: "POST",\n  headers: {\n    Authorization: \`Bearer \${process.env.AZIZAM_API_KEY}\`,\n    "Content-Type": "application/json",\n  },\n  body: JSON.stringify(${JSON.stringify(body, null, 2)}),\n});\nif (!response.ok) throw new Error(await response.text());\n${binaryFile ? `await writeFile(${javascriptFile}, Buffer.from(await response.arrayBuffer()));` : "console.log(await response.json());"}`,
     },
   ];
 }

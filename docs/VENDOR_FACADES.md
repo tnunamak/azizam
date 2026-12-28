@@ -119,7 +119,8 @@ Evidence:
 
 ## TypeSafe System One
 
-The TypeSafe frontend advertises Choice, Score and Noul, with local probabilities and no streaming.
+The TypeSafe frontend advertises Choice, Score and Noul, without streaming.
+The local engine computes the probabilities on this computer; a paid provider computes its own.
 Public routes: `POST /typesafe/v1/systemone` (also `POST /v1/systemone`) and `GET /typesafe/v1/models`.
 
 ## A1111 `/sdapi/v1`

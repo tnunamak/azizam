@@ -346,9 +346,10 @@ In the API key field, paste the `opk_...` value itself. Do not type the text
 
 If you just want a working gateway, in order:
 
-1. Start the service with Docker Compose:
+1. Get the code and start the service with Docker Compose:
 
    ```bash
+   git clone https://github.com/tnunamak/azizam.git && cd azizam
    docker compose up -d
    ```
    Wait until `docker compose ps` shows the gateway as healthy.
@@ -444,7 +445,8 @@ HTTP APIs:
 
 Both variants use `venv/bin/python` in the repository by default. Prepare
 that environment first, or set `FRESH_INSTANCE_PYTHON` to a Python environment
-with the test dependencies.
+that holds the gateway's dependencies and the test dependencies. The native
+variant starts the gateway with it. Git must be installed.
 
 Run the native variant with:
 
