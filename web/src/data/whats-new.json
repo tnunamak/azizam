@@ -1,6 +1,16 @@
 {
   "entries": [
     {
+      "date": "2026-12-28",
+      "title": "Ollama apps no longer show a model's thinking as its answer",
+      "detail": "Some models write their thinking in front of the answer. An app that uses the Ollama form now gets only the answer, and gets the thinking separately if it asks for it."
+    },
+    {
+      "date": "2026-12-28",
+      "title": "A waiting file job says why it waits",
+      "detail": "On the Try page, a job that works on a file now shows the reason for a pause. Before, it only said that it was reconnecting."
+    },
+    {
       "date": "2026-12-27",
       "title": "One slow paid answer no longer stops the others",
       "detail": "If a paid model is cut short and its bill is not known yet, spending limits count the most it can cost, and other paid requests go on. They still wait for the owner when the prices do not say what the most is."
