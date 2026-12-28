@@ -33,8 +33,8 @@ class CardReading:
     total_mb: dict[int, int]
     unreadable: frozenset[int] = frozenset()
     at: float = 0.0
-    # Kept by the card rule: the engines that worked, and those the gateway unloaded, at some moment since the reading began.
-    worked: set[str] = field(default_factory=set)
+    # Kept by the card rule: the engines that worked with the largest amount each stated (``None``: whole), and those the gateway unloaded, at some moment since the reading began.
+    worked: dict[str, int | None] = field(default_factory=dict)
     emptied: set[str] = field(default_factory=set)
 
 

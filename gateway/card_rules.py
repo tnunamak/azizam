@@ -145,6 +145,11 @@ class Verdict:
     why: str = ""
 
 
+def _larger(one: int | None, other: int | None) -> int | None:
+    """The larger of two amounts; ``None`` is the whole amount of the engine."""
+    return None if one is None or other is None else max(one, other)
+
+
 def _today() -> str:
     return time.strftime("%Y-%m-%d", time.gmtime())
 
@@ -344,14 +349,14 @@ class CardRules:
             holding = self._held.get(engine.id)
             if holding is None:
                 holding = self._held[engine.id] = _Holding(need_mb=need_mb)
-            elif engine.id not in _IN_JOB.get() and not self._within(holding, need_mb):
-                holding.need_mb = need_mb
+            elif engine.id not in _IN_JOB.get():
+                holding.need_mb = _larger(holding.need_mb, need_mb)
             holding.granted = True
             holding.count += 1
             holding.sent += 1
             self._last_work[engine.id] = time.monotonic()
             for reading in self._readings():
-                reading.worked.add(engine.id)
+                reading.worked[engine.id] = _larger(reading.worked.get(engine.id, 0), holding.need_mb)
         return Hold(self, engine.id)
 
     def _leave(self, engine_id: str) -> None:
@@ -475,19 +480,22 @@ class CardRules:
 
     def _growth(self, engine: Engine, reading: CardReading | None, need_mb: int | None = 0) -> int:
         """What the engine may still take on its card, for the work it holds and for ``need_mb`` more work beside it. The caller
-        made sure that its amount is known. An engine that is not held counts whole: what it did last is not known here."""
-        holding = self._held.get(engine.id)
-        if need_mb is None or holding is None and not need_mb or holding is not None and holding.need_mb is None:
+        made sure that its amount is known. What it worked with since the reading began counts too, also when that work has
+        ended: it may have left memory that the reading does not show."""
+        amount = need_mb
+        if (holding := self._held.get(engine.id)) is not None:
+            amount = _larger(amount, holding.need_mb)
+        if reading is not None:
+            amount = _larger(amount, reading.worked.get(engine.id, 0))
+        if amount is None:
             amount = engine.need_mb or 0
-        else:
-            amount = max(need_mb, holding.need_mb or 0 if holding is not None else 0)
         held = reading.held_mb.get(engine.id, {}).get(engine.card or 0, 0) if reading is not None else 0
         return max(0, amount - held)
 
     def _judge(self, engine: Engine, reading: CardReading | None, need_mb: int | None) -> Verdict:
         card = engine.card
         others = tuple(sorted(
-            other_id for other_id in set(self._held) | (reading.worked if reading is not None else set())
+            other_id for other_id in set(self._held) | set(reading.worked if reading is not None else ())
             if other_id != engine.id and (other := self.plan.engines.get(other_id)) is not None and other.cards & engine.cards))
         if engine.need_mb is None or card is None:
             return Verdict(UNKNOWN, others=others, why="no_amount" if engine.need_mb is None else "several_cards")
@@ -605,7 +613,7 @@ class CardRules:
             loop = asyncio.get_running_loop()
             task = next((task for _reading, task in self._making if task.get_loop() is loop), None)
             if task is None:
-                begun = CardReading({}, {}, {}, worked=set(self._held))
+                begun = CardReading({}, {}, {}, worked={engine_id: held.need_mb for engine_id, held in self._held.items()})
                 task = loop.create_task(self._take(begun))
                 self._making.append((begun, task))
         try:

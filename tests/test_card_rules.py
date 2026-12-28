@@ -531,6 +531,22 @@ def test_a_large_job_does_not_join_the_place_of_a_small_one() -> None:
     run(go())
 
 
+def test_what_a_large_job_left_counts_beside_a_small_one_until_a_new_reading_shows_it() -> None:
+    """The model found this order: a reading, a picture that takes memory and ends, then a song."""
+    cards = Cards(STUDIO, DECISIONS, wait_s=0.05)
+
+    async def go():
+        await cards.rules._fresh_reading()
+        async with studio_job(cards, "picture"):
+            cards.held = {"pictures": {0: 20000}}
+        await cards.rules._settle(DECISIONS)
+        async with studio_job(cards, "song"):
+            old = cards.rules._reading
+            assert cards.rules._judge(DECISIONS, old, None).kind == card_rules.SHORT
+
+    run(go())
+
+
 def test_the_requests_of_a_job_belong_to_its_place() -> None:
     cards = Cards(STUDIO, DECISIONS, wait_s=0.05)
 

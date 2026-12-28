@@ -2,6 +2,16 @@
   "entries": [
     {
       "date": "2026-12-28",
+      "title": "A text that is too long is refused with the reason",
+      "detail": "When an app sends a longer text than the embeddings model takes, it now hears exactly that and can send a shorter one. Before, it only heard that something had failed."
+    },
+    {
+      "date": "2026-12-28",
+      "title": "A typing mistake in Advanced JSON is called one",
+      "detail": "On the Try page, a missing comma or quote in Advanced JSON now gets a plain sentence that says what to look for."
+    },
+    {
+      "date": "2026-12-28",
       "title": "A 3D model that cannot be finished says so at once",
       "detail": "If the picture engine restarts while it makes a 3D model, you now get a clear message right away and can start again. Before, the request waited up to 15 minutes and kept everyone else waiting."
     },

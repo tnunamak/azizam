@@ -8,7 +8,7 @@ watches. It works out what it would decide, records it, and changes nothing.
 
 ## The rule
 
-1. A request to an engine that is already at work joins it.
+1. A request to an engine that is already at work joins it, unless its kind of job takes more than the work under way.
 2. Any other request needs room: what its engine must still take, beside what every other engine at work there may still take,
    must fit in the free memory. An engine that has its memory already needs no more, so it passes.
 3. Without room, idle engines are asked to give their memory back: only when that is enough, and as few as possible.
@@ -57,6 +57,7 @@ the revision of that moment, apply at once and need no restart. Requests that wa
 | --- | --- |
 | `resources.gpu.devices` | the cards the engine uses, for example `[0]` |
 | `resources.vram_gb_estimate` | the most memory it holds, in GiB; a pool's `resource_capacity.max_claim_bytes` counts too |
+| `resources.job_vram_gb` | optional: what one kind of job takes, in GiB, by its workflow, for example `{"my-song-workflow": 7}`. Every other job and request counts with the amount above |
 | `residency.unload` | how to free its memory, for an engine that may be asked to leave |
 
 Choose the amounts so that the engines which must stay loaded fit beside the largest one: for each card, the largest amount plus

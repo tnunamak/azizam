@@ -4,7 +4,8 @@
    An engine is HELD from the first request that starts work on it until its work ends. A request joins a holding that
    was GRANTED (its room was checked). A holding carried over a restart only keeps others out.
    A holding has the largest amount any of its requests stated, until it ends. A request that needs more than that does
-   not join: it needs room like any other.
+   not join: it needs room like any other. A reading remembers the largest amount each engine worked with since it began: a
+   large job that ended meanwhile may have left memory that the reading does not show.
    Any other request needs room: what its engine must still take, beside what every engine that worked since the
    reading began may still take, must fit in the free memory of that reading.
    A reading has two parts that are not one step: the memory of each engine, then the free memory. *)
@@ -40,7 +41,7 @@ vars == <<res, held, granted, amt, load, queue, seq, seen, unloading, st, line, 
 card == <<res, unloading, half, selfs, oom, boots>>
 
 Zero == [e \in Engines |-> 0]
-None == [on |-> FALSE, res |-> Zero, free |-> 0, since |-> {}]
+None == [on |-> FALSE, res |-> Zero, free |-> 0, since |-> Zero]
 
 RECURSIVE Sum(_, _)
 Sum(f, S) == IF S = {} THEN 0 ELSE LET x == CHOOSE x \in S : TRUE IN f[x] + Sum(f, S \ {x})
@@ -49,14 +50,13 @@ Minus(a, b) == IF a > b THEN a - b ELSE 0
 Max(a, b)   == IF a > b THEN a ELSE b
 Count(e)   == Cardinality({r \in Reqs : On[r] = e /\ st[r] = "sent"})
 Working(e) == Count(e) > 0 \/ queue[e] > 0
-Holding    == {e \in Engines : held[e]}
 
-Amount(x)  == IF held[x] THEN amt[x] ELSE Need[x]
+Amount(x)  == Max(IF held[x] THEN amt[x] ELSE 0, IF CountEnded THEN rd.since[x] ELSE 0)
 Growth(x)  == Minus(Amount(x), rd.res[x])
 Wanted(r)  == Max(Want[r], IF held[On[r]] THEN amt[On[r]] ELSE 0)
-Own(r)     == Minus(Wanted(r), rd.res[On[r]])
+Own(r)     == Minus(Max(Wanted(r), Amount(On[r])), rd.res[On[r]])
 Joins(r)   == granted[On[r]] /\ (JoinsUnchecked \/ Want[r] <= amt[On[r]])
-Others(e)  == (Holding \cup (IF CountEnded THEN rd.since ELSE {})) \ {e}
+Others(e)  == Engines \ {e}   \* an engine that did no work since the reading began has the amount 0
 Fits(r)    == /\ rd.on /\ ~unloading[On[r]]
               /\ Own(r) + Sum([x \in Engines |-> Growth(x)], Others(On[r])) <= rd.free
 
@@ -72,7 +72,7 @@ Send(r) == LET e == On[r] IN
   /\ amt' = [amt EXCEPT ![e] = Wanted(r)] /\ load' = [load EXCEPT ![e] = Max(@, Want[r])]
   /\ seq' = [seq EXCEPT ![e] = @ + 1]
   /\ queue' = IF e \in Queued THEN [queue EXCEPT ![e] = @ + 1] ELSE queue
-  /\ rd' = [rd EXCEPT !.since = @ \cup {e}] /\ half' = [half EXCEPT !.since = @ \cup {e}]
+  /\ rd' = [rd EXCEPT !.since[e] = Max(@, Wanted(r))] /\ half' = [half EXCEPT !.since[e] = Max(@, Wanted(r))]
 
 \* A request that needs no more memory passes a line; one that needs more joins its end.
 Arrive(r) == LET e == On[r] IN
@@ -85,7 +85,8 @@ Arrive(r) == LET e == On[r] IN
 
 ReadBegin == /\ ~half.on
              /\ half' = [on |-> TRUE, res |-> IF ResidentFirst THEN res ELSE Zero,
-                         free |-> IF ResidentFirst THEN 0 ELSE Free, since |-> Holding]
+                         free |-> IF ResidentFirst THEN 0 ELSE Free, 
+                         since |-> [e \in Engines |-> IF held[e] THEN amt[e] ELSE 0]]
              /\ UNCHANGED <<res, held, granted, amt, load, queue, seq, seen, unloading, st, line, rd, selfs, oom, boots>>
 ReadEnd == /\ half.on
            /\ rd' = [half EXCEPT !.res = IF ResidentFirst THEN @ ELSE res,
