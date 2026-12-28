@@ -231,15 +231,17 @@ def test_custom_file_changes_answers_at_import_and_is_never_read_again(tmp_path,
             raise AssertionError("presentation data reread during a request")
         return original(path, *args, **kwargs)
 
-    monkeypatch.setattr(Path, "read_text", no_read)
-    monkeypatch.setattr(re, "compile", lambda *a, **k: pytest.fail("pattern recompiled during a request"))
-    for _ in range(2):
-        assert isolated.engine_label({"name": "Orion Npu", "capabilities": ["chat"]}, "internal") == "Orion NPU (chat)"
-        row = isolated.capability_presentation(
-            Capability(intent="image.generate", backend="test", model="demo"),
-            {"description": "Draws marshmallow clouds."},
-        )
-        assert row["summary"] == "Generate or edit images from your prompts."
+    # Undone when the block ends, so that a failure can be reported: pytest itself compiles patterns and reads files.
+    with monkeypatch.context() as request:
+        request.setattr(Path, "read_text", no_read)
+        request.setattr(re, "compile", lambda *a, **k: pytest.fail("pattern recompiled during a request"))
+        for _ in range(2):
+            assert isolated.engine_label({"name": "Orion Npu", "capabilities": ["chat"]}, "internal") == "Orion NPU (chat)"
+            row = isolated.capability_presentation(
+                Capability(intent="image.generate", backend="test", model="demo"),
+                {"description": "Draws marshmallow clouds."},
+            )
+            assert row["summary"] == "Generate or edit images from your prompts."
     assert reads == [default]
     assert presentation.engine_label({"name": "Orion Npu", "capabilities": ["chat"]}, "internal") == "Orion Npu (chat)"
     assert image_row("Draws marshmallow clouds.")["summary"] == "Draws marshmallow clouds."
