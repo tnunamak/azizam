@@ -117,18 +117,19 @@ _UNKNOWN_MODEL = re.compile(
 # words decide only that; the answer is ours. A busy engine, a limit on use over time or one of an account is no such thing.
 _CONTEXT = r"\bcontext (?:length|window|size)\b"
 _OVER = re.compile(r"\btoo (?:large|long|many)\b|\bexceed(?:s|ed|ing)?\b|\b(?:longer|larger) than\b", re.IGNORECASE)
+_OF_CONTEXT = re.compile(_CONTEXT, re.IGNORECASE)
 _OF_TOKENS = re.compile(r"\btokens?\b|" + _CONTEXT, re.IGNORECASE)
 _TOO_LONG = re.compile(r"\b(?:input|prompt|text) (?:is |was )?too (?:large|long)\b|\bmaximum " + _CONTEXT[2:], re.IGNORECASE)
 _BUSY = re.compile(r"\b(?:rate|quota|queued?|load|overloaded|busy|memory|per (?:second|minute|hour|day|week|month)"
                    r"|hourly|daily|weekly|monthly|organi[sz]ation|account|billing|credits?|allowance)\b", re.IGNORECASE)
 
 
-def _says_too_long(words: str) -> bool:
+def _says_too_long(words: str, measure: re.Pattern[str]) -> bool:
     return not _BUSY.search(words) and any(
-        _TOO_LONG.search(part) or (_OVER.search(part) and _OF_TOKENS.search(part)) for part in re.split(r"[.;]\s", words))
+        _TOO_LONG.search(part) or (_OVER.search(part) and measure.search(part)) for part in re.split(r"[.;]\s", words))
 
 
-_TOO_LONG_STATUSES = frozenset({400, 413, 422, 500})
+_TOO_LONG_STATUSES = frozenset({400, 413, 422})
 
 _RETRY_AFTER_NUMBER = re.compile(r"^[0-9]{1,9}(\.[0-9]{1,3})?$")
 _RETRY_AFTER_MAX = 86400
@@ -251,12 +252,15 @@ def error_code(body: bytes | str | None) -> str | None:
     return error_fields(error)["code"]
 
 
-def too_long_response(status: int, body: bytes | str | None) -> Response | None:
+def too_long_response(status: int, body: bytes | str | None, *, embeddings: bool) -> Response | None:
     """The refusal of a text that is longer than the model takes, when an engine's error says that in words only.
 
     It is the caller's to change, so it is a 400 with the code apps know, whatever status the engine used. ``None`` for any
-    other error, and for one that names a code of ours already."""
-    if status not in _TOO_LONG_STATUSES:
+    other error, and for one that names a code of ours already.
+
+    For embeddings the input is the whole request, so words about too many tokens can only mean the input, and engines call
+    it their own failure (500). In a chat such words can mean the length of the answer, so there they must name the context."""
+    if status not in _TOO_LONG_STATUSES and not (embeddings and status == 500):
         return None
     try:
         parsed = json.loads(body) if body else None
@@ -264,7 +268,7 @@ def too_long_response(status: int, body: bytes | str | None) -> Response | None:
         return None
     error = parsed.get("error") if isinstance(parsed, Mapping) else None
     words = error.get("message") if isinstance(error, Mapping) else error
-    if not isinstance(words, str) or not _says_too_long(words):
+    if not isinstance(words, str) or not _says_too_long(words, _OF_TOKENS if embeddings else _OF_CONTEXT):
         return None
     if isinstance(error, Mapping) and error_fields(error)["code"] is not None:
         return None

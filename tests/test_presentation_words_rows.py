@@ -62,47 +62,66 @@ def image_row(description=None, **metadata):
     )
 
 
-@pytest.mark.parametrize("source,expected", [
-    ("Orion Cpu", "Orion (CPU)"), ("Orion Gpu", "Orion (GPU)"),
-    ("Orion Stt", "Orion STT"), ("Orion Tts", "Orion TTS"),
-    ("Orion cpu", "Orion cpu"), ("Orion cPu", "Orion cPu"),
-])
-def test_acronym_fixes_are_exact_and_only_hardware_gets_parentheses(source, expected):
-    assert presentation._preserve_engine_acronyms(source) == expected
+def test_acronym_fixes_are_exact_and_only_hardware_gets_parentheses():
+    rows = [
+        ("Orion Cpu", "Orion (CPU)"), ("Orion Gpu", "Orion (GPU)"),
+        ("Orion Stt", "Orion STT"), ("Orion Tts", "Orion TTS"),
+        ("Orion cpu", "Orion cpu"), ("Orion cPu", "Orion cPu"),
+    ]
+    failures = []
+    for source, expected in rows:
+        try:
+            actual = presentation._preserve_engine_acronyms(source)
+        except Exception as exc:
+            failures.append(f"{source!r}: raised {type(exc).__name__}: {exc}")
+            continue
+        if actual != expected:
+            failures.append(f"{source!r}: expected {expected!r}, got {actual!r}")
+    assert not failures, "\n".join(failures)
 
 
-@pytest.mark.parametrize("name,caps,expected", [
-    ("Orion(CPU) (provider)", [], "Orion(CPU)"),
-    ("Orion(CPU) (Provider)", [], "Orion(CPU)"),
-    ("Orion(CPU) (PROVIDER)", [], "Orion(CPU) (PROVIDER)"),
-    ("Local Orion", ["chat"], "Orion (chat)"),
-    ("Remote Orion", ["chat"], "Orion (chat)"),
-    ("local Orion", ["chat"], "local Orion (chat)"),
-    ("LOCAL Orion", ["chat"], "LOCAL Orion (chat)"),
-    ("Remote Orion", [], "Remote Orion"),
-    ("Orion server", ["chat"], "Orion (chat)"),
-    ("Orion provider", ["chat"], "Orion (chat)"),
-    ("Orion engine", ["chat"], "Orion (chat)"),
-    ("Orion SERVER", ["chat"], "Orion (chat)"),
-    ("Orion PROVIDER", ["chat"], "Orion (chat)"),
-    ("Orion ENGINE", ["chat"], "Orion (chat)"),
-    ("Orion engine", [], "Orion engine"),
-    ("Orion-stt", ["transcriptions"], "Orion (transcription)"),
-    ("Orion-STT", ["transcriptions"], "Orion (transcription)"),
-    ("Orion-tts", ["speech"], "Orion (voice)"),
-    ("Orion-TTS", ["speech"], "Orion (voice)"),
-    ("Orion-stt", ["chat"], "Orion-stt (chat)"),
-    ("Orion-tts", [], "Orion-tts"),
-    ("Local Orion-stt server (provider)", ["transcriptions"], "Orion (transcription)"),
-    ("Orion (CPU); internal", ["chat"], "Orion (CPU)"),
-    ("Orion (GPU); internal", ["chat"], "Orion (GPU)"),
-    ("Orion(STT)", ["chat"], "Orion(STT)"),
-    ("Orion(TTS)", ["chat"], "Orion(TTS)"),
-    ("Orion (STT)", ["chat"], "Orion (chat)"),
-    ("Orion (cpu)", ["chat"], "Orion (cpu) (chat)"),
-])
-def test_each_strip_word_and_case_and_cleanup_order_is_pinned(name, caps, expected):
-    assert presentation.engine_label({"name": name, "capabilities": caps}, "internal") == expected
+def test_each_strip_word_and_case_and_cleanup_order_is_pinned():
+    rows = [
+        ("Orion(CPU) (provider)", [], "Orion(CPU)"),
+        ("Orion(CPU) (Provider)", [], "Orion(CPU)"),
+        ("Orion(CPU) (PROVIDER)", [], "Orion(CPU) (PROVIDER)"),
+        ("Local Orion", ["chat"], "Orion (chat)"),
+        ("Remote Orion", ["chat"], "Orion (chat)"),
+        ("local Orion", ["chat"], "local Orion (chat)"),
+        ("LOCAL Orion", ["chat"], "LOCAL Orion (chat)"),
+        ("Remote Orion", [], "Remote Orion"),
+        ("Orion server", ["chat"], "Orion (chat)"),
+        ("Orion provider", ["chat"], "Orion (chat)"),
+        ("Orion engine", ["chat"], "Orion (chat)"),
+        ("Orion SERVER", ["chat"], "Orion (chat)"),
+        ("Orion PROVIDER", ["chat"], "Orion (chat)"),
+        ("Orion ENGINE", ["chat"], "Orion (chat)"),
+        ("Orion engine", [], "Orion engine"),
+        ("Orion-stt", ["transcriptions"], "Orion (transcription)"),
+        ("Orion-STT", ["transcriptions"], "Orion (transcription)"),
+        ("Orion-tts", ["speech"], "Orion (voice)"),
+        ("Orion-TTS", ["speech"], "Orion (voice)"),
+        ("Orion-stt", ["chat"], "Orion-stt (chat)"),
+        ("Orion-tts", [], "Orion-tts"),
+        ("Local Orion-stt server (provider)", ["transcriptions"], "Orion (transcription)"),
+        ("Orion (CPU); internal", ["chat"], "Orion (CPU)"),
+        ("Orion (GPU); internal", ["chat"], "Orion (GPU)"),
+        ("Orion(STT)", ["chat"], "Orion(STT)"),
+        ("Orion(TTS)", ["chat"], "Orion(TTS)"),
+        ("Orion (STT)", ["chat"], "Orion (chat)"),
+        ("Orion (cpu)", ["chat"], "Orion (cpu) (chat)"),
+    ]
+    failures = []
+    for name, caps, expected in rows:
+        label = f"{name!r} capabilities={caps!r}"
+        try:
+            actual = presentation.engine_label({"name": name, "capabilities": caps}, "internal")
+        except Exception as exc:
+            failures.append(f"{label}: raised {type(exc).__name__}: {exc}")
+            continue
+        if actual != expected:
+            failures.append(f"{label}: expected {expected!r}, got {actual!r}")
+    assert not failures, "\n".join(failures)
 
 
 @pytest.mark.parametrize("title", ["tts", "TTS", "stt", "STT"])
@@ -212,15 +231,17 @@ def test_custom_file_changes_answers_at_import_and_is_never_read_again(tmp_path,
             raise AssertionError("presentation data reread during a request")
         return original(path, *args, **kwargs)
 
-    monkeypatch.setattr(Path, "read_text", no_read)
-    monkeypatch.setattr(re, "compile", lambda *a, **k: pytest.fail("pattern recompiled during a request"))
-    for _ in range(2):
-        assert isolated.engine_label({"name": "Orion Npu", "capabilities": ["chat"]}, "internal") == "Orion NPU (chat)"
-        row = isolated.capability_presentation(
-            Capability(intent="image.generate", backend="test", model="demo"),
-            {"description": "Draws marshmallow clouds."},
-        )
-        assert row["summary"] == "Generate or edit images from your prompts."
+    # Undone when the block ends, so that a failure can be reported: pytest itself compiles patterns and reads files.
+    with monkeypatch.context() as request:
+        request.setattr(Path, "read_text", no_read)
+        request.setattr(re, "compile", lambda *a, **k: pytest.fail("pattern recompiled during a request"))
+        for _ in range(2):
+            assert isolated.engine_label({"name": "Orion Npu", "capabilities": ["chat"]}, "internal") == "Orion NPU (chat)"
+            row = isolated.capability_presentation(
+                Capability(intent="image.generate", backend="test", model="demo"),
+                {"description": "Draws marshmallow clouds."},
+            )
+            assert row["summary"] == "Generate or edit images from your prompts."
     assert reads == [default]
     assert presentation.engine_label({"name": "Orion Npu", "capabilities": ["chat"]}, "internal") == "Orion Npu (chat)"
     assert image_row("Draws marshmallow clouds.")["summary"] == "Draws marshmallow clouds."

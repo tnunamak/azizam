@@ -2,6 +2,11 @@
   "entries": [
     {
       "date": "2026-12-28",
+      "title": "An app is told when a chat is too long for the model",
+      "detail": "When a chat has grown longer than a local model can read, your app now gets exactly that reason, so it can shorten the chat and go on. Before, it only heard that the request was rejected."
+    },
+    {
+      "date": "2026-12-28",
       "title": "A text that is too long is refused with the reason",
       "detail": "When an app sends a longer text than the embeddings model takes, it now hears exactly that and can send a shorter one. Before, it only heard that something had failed."
     },

@@ -381,15 +381,24 @@ def _by_the_router(words: str) -> str:
     ("embeddings", 500, "token limit exceeded for this organization", 500),
     ("embeddings", 500, "Monthly token allowance exceeded", 500),
     ("embeddings", 422, "tokens must be more than zero", 422),
+    ("chat", 400, _by_the_router("request exceeds the context window: prompt (9002 tokens) leaves no room to answer in the context (4096)"), 400),
     ("chat", 500, "too many tokens", 500),
 ])
-def test_a_text_too_long_for_the_embeddings_engine_is_named_as_that(engine, name, status, words, answer):
+def test_a_text_that_is_too_long_for_the_engine_is_named_as_that(engine, name, status, words, answer):
     path, body, engine_path = ENDPOINTS[name]
     engine(engine_path, {"status": status, "json": {"error": {"message": words, "type": None, "param": None, "code": str(status)}}})
     response = _post(path, body(False))
     assert response.status_code == answer
     assert (response.json()["error"]["code"] == "context_length_exceeded") is (answer == 400)
     assert words not in response.text and "litellm" not in response.text
+
+
+@pytest.mark.parametrize("words", ["max_tokens is too large: 9000. This model supports at most 4096 completion tokens", "too many tools"])
+def test_a_chat_refused_for_another_reason_is_not_called_too_long(engine, words):
+    path, body, engine_path = ENDPOINTS["chat"]
+    engine(engine_path, {"status": 400, "json": {"error": {"message": words, "type": "invalid_request_error", "param": None, "code": None}}})
+    response = _post(path, body(False))
+    assert response.status_code == 400 and response.json()["error"]["code"] is None
 
 
 def test_a_param_the_caller_did_not_send_is_dropped(engine):

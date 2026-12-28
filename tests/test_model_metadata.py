@@ -485,13 +485,27 @@ _CAPABILITY_ROWS = [
 ]
 
 
-@pytest.mark.parametrize("intent,expected", _CAPABILITY_ROWS, ids=[row[0] for row in _CAPABILITY_ROWS])
-@pytest.mark.parametrize("declared", [True, False], ids=["declared-io", "empty-io"])
-def test_capability_table_rows_keep_exact_metadata(intent, expected, declared):
-    inputs = expected.input_modalities if declared else ()
-    outputs = expected.output_modalities if declared else ()
-    actual = mm.from_capability(intent, inputs, outputs)
-    assert actual == expected
+def _assert_capability_metadata_cases(cases):
+    failures = []
+    for label, intent, inputs, outputs, expected in cases:
+        try:
+            actual = mm.from_capability(intent, inputs, outputs)
+        except Exception as exc:
+            failures.append(f"{label}: raised {type(exc).__name__}: {exc}")
+            continue
+        if actual != expected:
+            failures.append(f"{label}: expected {expected!r}, got {actual!r}")
+    assert not failures, "\n".join(failures)
+
+
+def test_capability_table_rows_keep_exact_metadata():
+    _assert_capability_metadata_cases(
+        (f"{intent}:{'declared-io' if declared else 'empty-io'}", intent,
+         expected.input_modalities if declared else (),
+         expected.output_modalities if declared else (), expected)
+        for declared in (True, False)
+        for intent, expected in _CAPABILITY_ROWS
+    )
 
 
 def _capability_pair_types():
@@ -512,47 +526,56 @@ def test_unfamiliar_capability_uses_each_unambiguous_pair(inputs, outputs, expec
     assert actual == mm.ModelMetadata(expected, inputs, outputs)
 
 
-@pytest.mark.parametrize("intent,inputs,outputs,expected", [
-    ("image.sonify", ("text",), ("audio",), "audio"),
-    ("image.sonify", ("audio",), ("text",), "audio"),
-    ("audio.describe", ("image",), ("text",), "image"),
-    ("video.rank", ("text",), ("embedding",), "embedding"),
-    ("chat.completions", ("text",), ("audio",), "audio"),
-    ("decision.classify", ("text",), ("image",), "image"),
-])
-def test_unambiguous_declared_pair_overrides_exact_or_family_intent(intent, inputs, outputs, expected):
-    assert mm.from_capability(intent, inputs, outputs) == mm.ModelMetadata(expected, inputs, outputs)
-
-
-@pytest.mark.parametrize("intent,expected", [
-    ("chat.completions", "language"),
-    ("text.rerank", "reranking"),
-    ("decision.choose", "decision"),
-    ("smell.infer", "language"),
-])
-def test_ambiguous_text_pair_uses_intent_then_type_of(intent, expected):
-    assert mm.from_capability(intent, ["text"], ["text"]) == mm.ModelMetadata(
-        expected, ("text",), ("text",),
+def test_unambiguous_declared_pair_overrides_exact_or_family_intent():
+    rows = [
+        ("image.sonify", ("text",), ("audio",), "audio"),
+        ("image.sonify", ("audio",), ("text",), "audio"),
+        ("audio.describe", ("image",), ("text",), "image"),
+        ("video.rank", ("text",), ("embedding",), "embedding"),
+        ("chat.completions", ("text",), ("audio",), "audio"),
+        ("decision.classify", ("text",), ("image",), "image"),
+    ]
+    _assert_capability_metadata_cases(
+        (f"{intent} {inputs!r} -> {outputs!r}", intent, inputs, outputs,
+         mm.ModelMetadata(expected, inputs, outputs))
+        for intent, inputs, outputs, expected in rows
     )
 
 
-@pytest.mark.parametrize("intent,inputs,outputs,expected", [
-    ("image.generate", (), ("audio",), mm.ModelMetadata("image", ("text",), ("audio",))),
-    ("image.generate", ("audio",), (), mm.ModelMetadata("image", ("audio",), ("image",))),
-    ("smell.infer", (), (), None),
-    (None, (), (), None),
-])
-def test_empty_modalities_keep_intent_defaults_or_unknown(intent, inputs, outputs, expected):
-    assert mm.from_capability(intent, inputs, outputs) == expected
+def test_ambiguous_text_pair_uses_intent_then_type_of():
+    rows = [
+        ("chat.completions", "language"),
+        ("text.rerank", "reranking"),
+        ("decision.choose", "decision"),
+        ("smell.infer", "language"),
+    ]
+    _assert_capability_metadata_cases(
+        (intent, intent, ["text"], ["text"], mm.ModelMetadata(expected, ("text",), ("text",)))
+        for intent, expected in rows
+    )
 
 
-@pytest.mark.parametrize("intent,expected", [
-    ("chat.completions", "language"),
-    ("smell.infer", "video"),
-])
-def test_unlisted_pair_uses_intent_then_type_of(intent, expected):
-    assert mm.from_capability(intent, ["video"], ["text"]) == mm.ModelMetadata(
-        expected, ("video",), ("text",),
+def test_empty_modalities_keep_intent_defaults_or_unknown():
+    rows = [
+        ("image.generate", (), ("audio",), mm.ModelMetadata("image", ("text",), ("audio",))),
+        ("image.generate", ("audio",), (), mm.ModelMetadata("image", ("audio",), ("image",))),
+        ("smell.infer", (), (), None),
+        (None, (), (), None),
+    ]
+    _assert_capability_metadata_cases(
+        (f"{intent!r} {inputs!r} -> {outputs!r}", intent, inputs, outputs, expected)
+        for intent, inputs, outputs, expected in rows
+    )
+
+
+def test_unlisted_pair_uses_intent_then_type_of():
+    rows = [
+        ("chat.completions", "language"),
+        ("smell.infer", "video"),
+    ]
+    _assert_capability_metadata_cases(
+        (intent, intent, ["video"], ["text"], mm.ModelMetadata(expected, ("video",), ("text",)))
+        for intent, expected in rows
     )
 
 

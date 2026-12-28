@@ -22,8 +22,8 @@ function loadImage(width: number, height: number) {
 }
 
 describe("PickedSummary image dimensions", () => {
-  it("shows the pixel size after the type only once the image loads", () => {
-    render(<PickedSummary {...props} />);
+  it("shows pixel size only after load and clears it for a new preview URL", () => {
+    const { rerender } = render(<PickedSummary {...props} />);
 
     expect(screen.getByText("PNG · 19 KB")).toBeTruthy();
     expect(screen.queryByText("PNG · 1024×1024 · 19 KB")).toBeNull();
@@ -32,12 +32,6 @@ describe("PickedSummary image dimensions", () => {
 
     expect(screen.getByText("PNG · 1024×1024 · 19 KB")).toBeTruthy();
     expect(screen.queryByText("PNG · 19 KB")).toBeNull();
-  });
-
-  it("clears the old pixel size when the preview URL changes", () => {
-    const { rerender } = render(<PickedSummary {...props} />);
-    loadImage(1024, 1024);
-    expect(screen.getByText("PNG · 1024×1024 · 19 KB")).toBeTruthy();
 
     rerender(<PickedSummary {...props} previewUrl="blob:second-picture" />);
 

@@ -12,7 +12,8 @@ A request that keeps the engine's name in its job (a long video's plan) uses ``s
 name, so that a repeated request is still the same request. Two jobs may then share a copy; it goes only by its age.
 
 A job that ends lets its copies go at once (``let_go``). What no job lets go of (a request without a job, a worker that was
-cancelled, a gateway that stopped) goes when nothing has used it for ``IDLE_S``: longer than a job may wait for memory between its upload and its prompt.
+cancelled, a gateway that stopped) goes by its age: ``DONE_S`` after a prompt that named it was last sent or seen in the
+queue, else ``IDLE_S`` after the upload, which is longer than a job may wait for memory between its upload and its prompt.
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ from collections.abc import Collection, Iterable
 from pathlib import Path
 
 IDLE_S = 6 * 3600.0
+DONE_S = 1800.0         # longer than the pause between two prompts of one request
 SWEEP_EVERY_S = 600.0
 
 _NAME = re.compile(r"azizam-input-[0-9a-f]{32}(?:\.[a-z0-9]{1,8})?")
@@ -34,7 +36,8 @@ _SUFFIX = re.compile(r"\.[a-z0-9]{1,8}")
 _LOCK = threading.Lock()
 _OF_JOB: dict[str, set[str]] = {}       # job -> the copies it was given
 _FREE: dict[str, float] = {}            # copy -> when it was let go of; it waits only for the engine's queue
-_USED: dict[str, float] = {}            # copy -> when a prompt last named it
+_USED: dict[str, float] = {}            # copy -> when a request or a prompt last named it
+_SENT: dict[str, float] = {}            # copy -> when a prompt that names it was last sent, or seen in the queue
 
 
 class _Shared(str):
@@ -60,7 +63,7 @@ def shared_name(filename: object, content: bytes) -> str:
 
 def _forget_old(now: float) -> None:
     """What is older than ``IDLE_S`` needs no note: the file's own age says the same. The caller holds the lock."""
-    for notes in (_FREE, _USED):
+    for notes in (_FREE, _USED, _SENT):
         for name in [name for name, at in notes.items() if now - at > IDLE_S]:
             del notes[name]
 
@@ -77,8 +80,15 @@ def keep_for(job_id: str, names: Iterable[str]) -> None:
             _OF_JOB.setdefault(job_id, set()).update(own)
 
 
+def sent(prompt: str) -> None:
+    """A prompt is on its way to the engine: the copies it names are in use now, and may go soon after it."""
+    used(prompt)
+    with _LOCK:
+        _SENT.update(dict.fromkeys(names_in(prompt), time.time()))
+
+
 def used(text: str) -> None:
-    """A prompt is on its way to the engine: the copies it names are in use now."""
+    """The copies this text names are in use now."""
     names = names_in(text)
     with _LOCK:
         now = time.time()
@@ -121,10 +131,13 @@ def remove_unused(folder: Path, queue: str, ended: Collection[str] = (), *, now:
             if not _NAME.fullmatch(name) or path.is_symlink() or not path.is_file():
                 continue
             if name in busy:
+                if name in _SENT:
+                    _SENT[name] = now
                 continue
-            if name in _FREE or now - max(path.stat().st_mtime, _USED.get(name, 0.0)) > IDLE_S:
+            last = max(path.stat().st_mtime, _USED.get(name, 0.0), _SENT.get(name, 0.0))
+            if name in _FREE or now - last > (DONE_S if name in _SENT else IDLE_S):
                 path.unlink(missing_ok=True)
                 removed.append(name)
-                _FREE.pop(name, None)
-                _USED.pop(name, None)
+                for notes in (_FREE, _USED, _SENT):
+                    notes.pop(name, None)
     return sorted(removed)

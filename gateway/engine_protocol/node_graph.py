@@ -478,7 +478,7 @@ class GraphSession:
 
     async def submit(self, payload: Mapping[str, Any], *, headers: Any = UNSET, timeout: Any = UNSET) -> WireReply:
         await self._before_work()
-        engine_inputs.used(json.dumps(payload, default=str))
+        engine_inputs.sent(json.dumps(payload, default=str))
         return await self._send(self.client.post, "/prompt", want_text=True, **supplied(headers=headers, json=payload, timeout=timeout))
 
     async def history(self, prompt_id: str, *, headers: Any = UNSET, timeout: Any = UNSET) -> WireReply:
