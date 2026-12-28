@@ -29,6 +29,17 @@ def test_a_pool_states_its_cards_and_its_claim() -> None:
     assert (plan.engines["mesh"].cards, plan.engines["mesh"].need_mb) == (frozenset({0}), 10240)
 
 
+def test_a_record_states_what_one_kind_of_job_takes() -> None:
+    plan = card_plan.build({
+        "studio": record(9301, resources={"vram_gb_estimate": 14, "job_vram_gb": {"song": 7, "film": 15, "odd": "8", "none": 0}}),
+        "unsaid": record(9302, resources={"job_vram_gb": {"song": 7}}), "wrong": record(9303, resources={"vram_gb_estimate": 1, "job_vram_gb": [7]})})
+    studio = plan.engines["studio"]
+    assert studio.job_mb == {"song": 7168, "film": 15360}
+    assert studio.need_mb == 15360  # never less than one of its jobs
+    assert plan.engines["unsaid"].need_mb is None
+    assert plan.engines["wrong"].job_mb == {}
+
+
 @pytest.mark.parametrize("amount", [None, 0, -1, True, "8", float("nan")])
 def test_an_amount_that_is_not_stated_is_unknown_and_never_guessed(amount) -> None:
     plan = card_plan.build({"voice": record(9301, resources={"vram_gb_estimate": amount})})

@@ -37,7 +37,8 @@ async def hold(service_id: str | None, job_id: str, *, cancelled: Callable[[], A
             job_retry_hint.write(job_id, RETRY_AFTER_S, path=path)
             _event(job_id, job_retry_hint.WAITING, {"phase": job_retry_hint.WAITING, "reason": "gpu_busy", "wait_s": int(wait_s)}, path)
 
-    async with engine_egress.hold_card(service_id, cancelled=cancelled, on_wait=waiting, resumed=resumed):
+    kind = (media_jobs.get(job_id, audience="internal", include_deleted=True, path=path) or {}).get("workflow")
+    async with engine_egress.hold_card(service_id, cancelled=cancelled, on_wait=waiting, kind=kind, resumed=resumed):
         if waited_since is not None:
             for _try in range(2):  # a caller that times out must not read this job as still waiting
                 with _courtesy():

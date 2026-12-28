@@ -55,6 +55,13 @@ def need_of(record: Mapping[str, Any]) -> int | None:
     return math.ceil(claim / _MIB) if claim is not None else None
 
 
+def job_needs_of(record: Mapping[str, Any]) -> dict[str, int]:
+    """MiB one kind of job takes, by its workflow, where the record states it. A value that is no amount states nothing."""
+    stated = _declared(record, "resources").get("job_vram_gb")
+    amounts = {kind: _positive(value) for kind, value in stated.items()} if isinstance(stated, Mapping) else {}
+    return {kind: math.ceil(gigabytes * 1024) for kind, gigabytes in amounts.items() if isinstance(kind, str) and gigabytes is not None}
+
+
 def _freeing_paths(record: Mapping[str, Any], prefixes: Collection[str]) -> frozenset[str]:
     """The paths of the operations that only give memory back: they are never work."""
     residency, operations = residency_config(record), _declared(record, "protocol_operations")
@@ -88,7 +95,7 @@ def build(services: Mapping[str, Any], *, releasable: Collection[str] = (),
         prefixes = set().union(*reached.values())
         unload = residency_config(record).get("unload")
         parts[service_id] = {
-            "cards": cards, "need": need_of(record), "addresses": set(reached),
+            "cards": cards, "need": need_of(record), "jobs": job_needs_of(record), "addresses": set(reached),
             "work": frozenset(prefix + path for prefix in (*prefixes, "") for path in use["work_paths"]) if use else None,
             "own_queue": bool(use and use.get("queue")), "freeing": _freeing_paths(record, prefixes),
             "unload": service_id in releasable or (isinstance(unload, Mapping) and bool(unload.get("op"))),
@@ -103,6 +110,11 @@ def build(services: Mapping[str, Any], *, releasable: Collection[str] = (),
         rows = [parts[service_id] for service_id in group]
         engine_id = group[0]
         needs = [row["need"] for row in rows if row["need"] is not None]
+        jobs: dict[str, int] = {}
+        for kind, amount in ((kind, amount) for row in rows for kind, amount in row["jobs"].items()):
+            jobs[kind] = max(amount, jobs.get(kind, 0))
+        if needs:
+            needs.extend(jobs.values())  # the whole amount is never less than one kind of job
         cards = frozenset().union(*(row["cards"] for row in rows))
         works = [row["work"] for row in rows]
         engine = Engine(
@@ -111,7 +123,7 @@ def build(services: Mapping[str, Any], *, releasable: Collection[str] = (),
             work_paths=None if None in works else frozenset().union(*works),
             freeing_paths=frozenset().union(*(row["freeing"] for row in rows)),
             own_queue=any(row["own_queue"] for row in rows), can_unload=any(row["unload"] for row in rows),
-            services=tuple(group),
+            services=tuple(group), job_mb=jobs,
         )
         engines[engine_id] = engine
         by_address.update(dict.fromkeys(engine.addresses, engine_id))

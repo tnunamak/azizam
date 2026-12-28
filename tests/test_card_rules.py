@@ -486,6 +486,83 @@ def test_an_unload_is_refused_while_a_request_that_passed_waits_to_be_sent() -> 
         run(go())
 
 
+# ---- one amount for each kind of job -------------------------------------------------------------------------------------
+
+STUDIO = replace(PICTURES, job_mb={"song": 7000})
+
+
+def studio_job(cards: Cards, kind: str | None):
+    return cards.rules.hold_for_job("pictures", kind=kind, cancelled=lambda: False, on_wait=lambda _s: None)
+
+
+@pytest.mark.parametrize("kind,starts", [("song", True), ("picture", False), (None, False)])
+def test_speech_starts_beside_a_song_and_waits_beside_a_job_that_states_no_amount(kind, starts) -> None:
+    cards = Cards(STUDIO, DECISIONS, wait_s=0.05)
+
+    async def go():
+        async with studio_job(cards, kind):
+            with contextlib.nullcontext() if starts else pytest.raises(CardBusy):
+                (await cards.rules.enter(DECISIONS)).leave()
+
+    cards.queue = ["the job"]
+    run(go())
+
+
+def test_a_large_job_does_not_join_the_place_of_a_small_one() -> None:
+    """The model's ``CardRules-broken-small-join``: the picture would take the memory that the decision was promised."""
+    cards = Cards(STUDIO, DECISIONS)
+
+    async def picture():
+        async with studio_job(cards, "picture"):
+            pass
+
+    async def go():
+        async with studio_job(cards, "song"):
+            deciding = await cards.rules.enter(DECISIONS)
+            waiting = asyncio.create_task(picture())
+            await settled(cards.rules, 1)
+            (await cards.rules.enter(PICTURES, need_mb=6000)).leave()  # as much as was granted, or less, joins
+            deciding.leave()
+            await waiting
+            with pytest.raises(CardBusy):  # the holding has the picture's amount now
+                with card_rules.no_wait():
+                    await cards.rules.enter(DECISIONS)
+
+    run(go())
+
+
+def test_the_requests_of_a_job_belong_to_its_place() -> None:
+    cards = Cards(STUDIO, DECISIONS, wait_s=0.05)
+
+    async def go():
+        async with studio_job(cards, "song"):
+            deciding = await cards.rules.enter(DECISIONS)
+            own = await cards.rules.enter(STUDIO)
+            deciding.leave()
+            own.leave()
+            (await cards.rules.enter(DECISIONS)).leave()
+        await cards.rules.enter(DECISIONS)
+        with pytest.raises(CardBusy):  # the same request outside the job counts whole
+            await cards.rules.enter(STUDIO)
+
+    run(go())
+
+
+def test_the_shadow_also_looks_at_a_large_job_beside_a_small_one() -> None:
+    cards = Cards(STUDIO, DECISIONS, enabled=False)
+    cards.queue = ["the song"]
+
+    async def go():
+        async with studio_job(cards, "song"):
+            await cards.rules.enter(DECISIONS)
+            await asyncio.gather(*cards.rules._shadow)
+            await cards.rules.enter(STUDIO, need_mb=20000)
+            await asyncio.gather(*cards.rules._shadow)
+
+    run(go())
+    assert cards.outcomes() == [("pictures", "would_pass"), ("decisions", "would_pass"), ("pictures", "would_wait")]
+
+
 # ---- the cost ------------------------------------------------------------------------------------------------------------
 
 

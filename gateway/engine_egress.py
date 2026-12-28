@@ -620,7 +620,7 @@ class _Cards(Protocol):
     def engine_for(self, address: str, method: str, path: str | None) -> Any: ...
     async def enter(self, engine: Any) -> Any: ...
     def hold_for_job(self, service_id: str, *, cancelled: Callable[[], Any], on_wait: Callable[[float], None],
-                     resumed: bool = False) -> AbstractAsyncContextManager[None]: ...
+                     kind: str | None = None, resumed: bool = False) -> AbstractAsyncContextManager[None]: ...
     def begin_unload(self, service_id: str) -> bool: ...
     def end_unload(self, service_id: str) -> None: ...
 
@@ -641,11 +641,11 @@ async def _enter_card(key: str, method: str, path: str | None) -> Callable[[], N
 
 
 def hold_card(service_id: str | None, *, cancelled: Callable[[], Any], on_wait: Callable[[float], None],
-              resumed: bool = False) -> AbstractAsyncContextManager[None]:
+              kind: str | None = None, resumed: bool = False) -> AbstractAsyncContextManager[None]:
     """The card check for a whole job of one service (``CardRules.hold_for_job``). The requests inside it join the holding."""
     if _cards is None or service_id is None:
         return nullcontext()
-    return _cards.hold_for_job(service_id, cancelled=cancelled, on_wait=on_wait, resumed=resumed)
+    return _cards.hold_for_job(service_id, cancelled=cancelled, on_wait=on_wait, kind=kind, resumed=resumed)
 
 
 def _nothing() -> None:

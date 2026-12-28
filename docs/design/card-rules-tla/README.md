@@ -21,6 +21,8 @@ What is checked:
 | --- | --- | --- |
 | `CardRules.cfg` | the rule as built, four requests | passes, 7,485,946 states |
 | `CardRules-waits-end.cfg` | every wait ends, two requests | passes, 49,765 states |
+| `CardRules-waits-end-one-engine.cfg` | the same for a large and a small job of one engine | passes, 100,072 states |
+| `CardRules-broken-small-join.cfg` | a large job joining a holding that was granted for a small one | breaks `NoShortage` |
 | `CardRules-broken-reading-order.cfg` | reading free memory before the processes | breaks `NoShortage` |
 | `CardRules-broken-ended-uncounted.cfg` | forgetting an engine that worked during a reading | breaks `NoShortage` |
 | `CardRules-broken-carried-join.cfg` | joining work that was never checked, after a restart or a switch-on | breaks `NoShortage` |

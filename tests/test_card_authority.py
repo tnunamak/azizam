@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+from dataclasses import replace
 from types import SimpleNamespace
 
 import httpx
@@ -54,6 +55,23 @@ def asked_to_cancel(job_id: str) -> bool:
 def kinds(job_id: str) -> list[str]:
     return [event["event_type"] for event in media_jobs.events(job_id, audience="internal", path=media_jobs.DB_PATH)
             if event["event_type"] in (job_retry_hint.WAITING, job_retry_hint.READY)]
+
+
+def test_a_job_counts_as_what_its_workflow_takes(job) -> None:
+    song = media_jobs.create(media_jobs.MediaJob(request_id="req-2", intent="audio.generate", workflow="song",
+                                                 status=media_jobs.STATUS_RUNNING), path=media_jobs.DB_PATH).job_id
+    cards = Cards(replace(PICTURES, job_mb={"song": 7000}), DECISIONS)
+    amounts = []
+
+    async def go():
+        for job_id in (song, job):
+            async with card_jobs.hold("pictures", job_id, cancelled=lambda: False, path=media_jobs.DB_PATH):
+                amounts.append(cards.rules._held["pictures"].need_mb)
+            await cards.rules._settle(DECISIONS)
+
+    with through_egress(cards):
+        run(go())
+    assert amounts == [7000, None]
 
 
 def test_a_job_that_waits_says_so_and_says_when_it_goes_on(job) -> None:
