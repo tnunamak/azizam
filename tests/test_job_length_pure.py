@@ -18,6 +18,10 @@ class JobLengthTest(unittest.TestCase):
         self.assertIsNone(job_times.usual_for_length([(5, 10), (20, 40), (60, 120)], 30))
         self.assertIsNone(job_times.usual_for_length([(5, 50), (6, 55), (60, 120)], 30))
 
+    def test_one_odd_run_between_two_groups_does_not_hide_the_estimate(self):
+        runs = [(30, 30)] * 5 + [(45, 400)] + [(120, 210)] * 5
+        self.assertEqual(job_times.usual_for_length(runs, 60), 90)
+
     def test_many_newer_runs_of_another_length_do_not_hide_the_ones_that_count(self):
         runs = [(30, 20)] * 60 + [(600, 300)] * 3
         self.assertEqual(job_times.usual_for_length(runs, 600), 300)

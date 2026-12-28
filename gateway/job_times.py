@@ -141,10 +141,10 @@ def usual_for_length(runs: Sequence[tuple[float | None, float]], length: float |
     here = around(length, known)
     if here is not None:
         return here[1]
-    below, above = [run for run in known if run[0] < length], [run for run in known if run[0] > length]
-    if not below or not above:
-        return None
-    low, high = around(max(below)[0], below), around(min(above)[0], above)
+    # Outward from the length asked for, to the first group that agrees: one odd run beside it does not count.
+    sizes = sorted({size for size, _ in known})
+    low = next(filter(None, (around(size, [run for run in known if run[0] < length]) for size in reversed(sizes) if size < length)), None)
+    high = next(filter(None, (around(size, [run for run in known if run[0] > length]) for size in sizes if size > length)), None)
     if low is None or high is None or high[1] < low[1]:
         return None
     return round(low[1] + (high[1] - low[1]) * (length - low[0]) / (high[0] - low[0]))
