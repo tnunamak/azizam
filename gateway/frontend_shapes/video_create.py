@@ -142,9 +142,9 @@ def _old_spelling(snapshot: RegistrySnapshot, row: FrontendRow, name: str) -> st
 def select(shape: OpenAIVideoCreate, body: Mapping[str, Any], row: FrontendRow, snapshot: RegistrySnapshot,
            hooks: Any) -> Picked | Response:
     """Select the workflow from the body and registry before a receipt opens."""
-    named = body.get("model") or shape.default_target()
-    if named is not None and not isinstance(named, str):
+    if body.get("model") is not None and not isinstance(body["model"], str):
         return refuse(400, "model must be a string", param="model")
+    named = body.get("model") or shape.default_target()
     public_model = str(named) if named is not None else ""
     resolved = hooks.resolve_model(public_model)
     if isinstance(resolved, Response):

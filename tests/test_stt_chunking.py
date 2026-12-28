@@ -232,8 +232,9 @@ class SttChunkMergeTests(unittest.TestCase):
     def test_an_engine_without_settings_of_its_own_takes_every_recording_up_to_the_longest_one(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             for own in ({}, {"threshold_seconds": 60, "target_seconds": 30, "search_seconds": 15}):
-                unset = dict.fromkeys(("threshold_seconds", "target_seconds", "max_duration_seconds", "max_segments", "deadline_seconds"))
-                config = _config(Path(directory), **{**unset, **own})
+                config = stt_chunking.SttExecutionConfig.from_service(
+                    service_id="stt-test", config_directory=Path(directory),
+                    service_config={"host": "127.0.0.1", "port": 9876, "chunking": {"spool_dir": str(Path(directory) / "spool"), **own}})
                 self.assertEqual(config.max_duration_seconds, 4 * 3600)
                 self.assertGreaterEqual(config.deadline_seconds, 1440)
                 for cut in (lambda low, target, high: low, lambda low, target, high: target, lambda low, target, high: high):

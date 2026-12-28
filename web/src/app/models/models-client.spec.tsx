@@ -1155,12 +1155,13 @@ describe("loading, errors and an empty catalog", () => {
 
   it.each([
     [owner, "Connect an engine", "/engines", "Connect an engine to run models on your equipment, or connect an online provider."],
-    [member, "Review setup", "/", "Ask the owner to connect an engine or online provider and give you access to a model."],
+    [member, null, null, "Ask the owner to connect an engine or online provider and give you access to a model."],
   ])("points an empty catalog at the next step for $role", async (viewer, label, href, description) => {
     renderModels(catalog([]), viewer);
     expect(await screen.findByText("No models are available yet")).toBeVisible();
     expect(screen.getByText(description)).toBeVisible();
-    expect(screen.getByRole("link", { name: label })).toHaveAttribute("href", href);
+    if (label && href) expect(screen.getByRole("link", { name: label })).toHaveAttribute("href", href);
+    else expect(screen.queryByRole("link", { name: /setup|engine/i })).toBeNull();
     expect(screen.queryByRole("searchbox")).toBeNull();
   });
 });

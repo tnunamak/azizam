@@ -1020,7 +1020,8 @@ def test_video_create_size_is_clamped_to_the_nearest_supported_size(tmp_path):
         assert seen["error_type"] == "invalid_request_error"
 
 
-def test_video_create_non_string_model_is_refused_without_an_engine_call(tmp_path):
+@pytest.mark.parametrize("model", [17, False])
+def test_video_create_non_string_model_is_refused_without_an_engine_call(tmp_path, model):
     """A numeric ``model`` is either refused 400 `invalid_request_error` (allowed by video-texts.md) or, as the old create
     route did, answered by an unhandled 500. Either way no engine call is made and no video is created."""
     seen = {}
@@ -1029,7 +1030,7 @@ def test_video_create_non_string_model_is_refused_without_an_engine_call(tmp_pat
         _comfy(rig)
 
     async def drive(rig):
-        response = await rig.call("POST", "/v1/videos", json_body={"prompt": "x", "model": 17})
+        response = await rig.call("POST", "/v1/videos", json_body={"prompt": "x", "model": model})
         seen["status"], seen["text"] = response.status_code, response.text
         seen["engine"] = len(rig.recorder.engine)
 

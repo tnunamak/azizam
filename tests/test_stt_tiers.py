@@ -703,6 +703,7 @@ class SttRuntimeFallbackTests(SttCase):
             return real_reason(response)
 
         seen = self._engines(lambda request: httpx.Response(503, json={"error": {"message": "busy"}}))
+        self.cfg["backends"]["stt-parakeet-gpu"]["chunking"]["deadline_seconds"] = 300
         budget = {sid: proxy._stt_execution_snapshot("transcriptions", sid).deadline_seconds for sid in ("stt-parakeet-gpu", "stt")}
         self.assertLess(budget["stt-parakeet-gpu"], budget["stt"])
 

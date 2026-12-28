@@ -827,10 +827,12 @@ class WorkflowRunCore:
             except (ManifestError, generated_defaults.GeneratedValueUnavailable) as exc:
                 return RunRefused(422, INVALID_INPUTS, "a generated input could not be filled",
                                   problems=(ContractError(("inputs",), "generated_value_invalid", _wire_text(str(exc))),))
-            adapter_choices.hold_run(str(created["job_id"]), req.inputs)     # until the job ends (``execute_run``, ``cancel``)
+            # On a thread, here and below: while another request copies a large adapter file, a hold waits for it.
+            await asyncio.to_thread(adapter_choices.hold_run, str(created["job_id"]), req.inputs)     # until the job ends (``execute_run``, ``cancel``)
             return created
         finally:
-            adapter_choices.release(view.hold if view is not None else None)
+            if view is not None and view.hold is not None:
+                await asyncio.to_thread(adapter_choices.release, view.hold)
 
     def _validate(self, entry: WorkflowEntry, req: RunRequest, profile, *, choices=None,
                   contract: dict[str, Any] | None = None) -> list[ContractError]:
@@ -959,7 +961,7 @@ class WorkflowRunCore:
             try:
                 await self.close_receipt(job_id)
             finally:
-                self._release_adapter_copies(job_id)
+                await asyncio.to_thread(self._release_adapter_copies, job_id)
                 await self._release_inputs(job_id)
 
     def _release_adapter_copies(self, job_id: str) -> None:
@@ -1087,7 +1089,8 @@ class WorkflowRunCore:
             self._fail(job_id, SPOOL_MISSING, "internal", "The job's request was not kept, so it cannot start.")
             return
         caller = port.caller_from_payload(payload)
-        adapter_choices.hold_run(job_id, (payload.get("body") or {}).get("inputs") or {})     # again: a restart drops every hold
+        # Again: a restart drops every hold.
+        await asyncio.to_thread(adapter_choices.hold_run, job_id, (payload.get("body") or {}).get("inputs") or {})
         if checks:
             problem = self._dispatch_problem(job, pin, caller)
             if problem is not None:

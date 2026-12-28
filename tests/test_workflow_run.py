@@ -11,6 +11,7 @@ import json
 import logging
 import sqlite3
 import sys
+import threading
 from dataclasses import dataclass, replace
 from pathlib import Path
 from types import MappingProxyType
@@ -931,6 +932,24 @@ def test_receipt_cancellation_still_attempts_adapter_copy_release():
     with pytest.raises(asyncio.CancelledError):
         run(WorkflowRunCore.execute_run(Lifecycle(), "synthetic-job"))
     assert calls == [(phase, "synthetic-job") for phase in ("execute", "close", "release", "inputs")]
+
+
+def test_a_hold_that_waits_for_a_copy_does_not_stop_the_gateway(db, tmp_path, monkeypatch):
+    """A hold waits while another request copies a large file. It waits on a thread, so everything else goes on."""
+    waited_on = []
+
+    class Uploads:
+        def hold_copies(self, key, names, *, ttl_s):
+            waited_on.append(("hold", threading.current_thread() is threading.main_thread()))
+
+        def release(self, key):
+            waited_on.append(("release", threading.current_thread() is threading.main_thread()))
+
+    core, port, view, _ = submitted(db, tmp_path)
+    monkeypatch.setattr(adapter_choices, "UPLOADS", Uploads())
+    port.payloads[view.job_id]["body"]["inputs"][adapter_choices.LORAS_INPUT] = [{"name": "a.safetensors"}]
+    run(core.execute_run(view.job_id))
+    assert {what for what, _ in waited_on} == {"hold", "release"} and not any(on_loop for _, on_loop in waited_on), waited_on
 
 
 def test_cancel_stops_a_queued_job_before_it_runs(db, tmp_path):

@@ -168,7 +168,7 @@ it("shows busy as a quiet word in the row and as the status badge in Details", a
 
 it("provides actions for the initial empty catalog and a search that matches nothing", async () => {
   renderCatalog([]);
-  expect(await screen.findByRole("link", { name: "Review setup" })).toHaveAttribute("href", "/");
+  expect(await screen.findByText("No models are available yet")).toBeVisible();
   cleanup();
   renderCatalog([row()]);
   const search = await screen.findByRole("searchbox");

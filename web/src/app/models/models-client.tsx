@@ -1101,11 +1101,12 @@ export default function ModelsClient() {
               : "Ask the owner to connect an engine or online provider and give you access to a model."
           }
           action={
-            <Button variant="outline" asChild>
-              <Link prefetch={false} href={viewer.admin ? "/engines/" : "/"}>
-                {viewer.admin ? "Connect an engine" : "Review setup"}
-              </Link>
-            </Button>
+            // A member cannot connect an engine, so there is nothing to press.
+            viewer.admin ? (
+              <Button variant="outline" asChild>
+                <Link prefetch={false} href="/engines/">Connect an engine</Link>
+              </Button>
+            ) : undefined
           }
         />
       ) : (
