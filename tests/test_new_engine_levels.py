@@ -10,6 +10,7 @@ import pytest
 
 import proxy
 from gateway import receipt_store
+from gateway.alias_policy import ResolvedRequestTarget, request_adjustments
 from gateway.reasoning_efforts import reported_levels
 from gateway.transforms import REGISTRY, TransformContext, run_request_pipeline
 from tests.support.fake_upstream import fake_upstreams, scenario_from_data  # noqa: F401 - fixture
@@ -33,9 +34,17 @@ FOUR = ["none", "low", "high", "xhigh"]
 
 
 def _sent(body: dict[str, Any], levels: Any = (), policy: Any = None) -> dict[str, Any]:
+    """What leaves the gateway: the real order of steps, twice, as a request that comes back from LiteLLM goes."""
+    once = _pass(body, levels, policy)
+    assert _pass(once, levels, policy) == once, "a second pass changes nothing"
+    return once
+
+
+def _pass(body: dict[str, Any], levels: Any, policy: Any) -> dict[str, Any]:
+    target = ResolvedRequestTarget("m", "eng", "m", (), (), reasoning_efforts=tuple(levels))
     context = TransformContext({"request_path": "/v1/chat/completions", "reasoning_efforts": tuple(levels),
                                 **({"reasoning": policy} if policy else {})})
-    return run_request_pipeline([*START], copy.deepcopy(body), context, REGISTRY)
+    return run_request_pipeline(request_adjustments(target, START), copy.deepcopy(body), context, REGISTRY)
 
 
 @pytest.mark.parametrize("level", ["none", "low", "high", "xhigh", "max"])
@@ -45,7 +54,6 @@ def test_a_model_with_levels_gets_the_level_and_the_limit_others_get_the_limit_a
     assert "reasoning_effort" not in alone and "thinking_budget_tokens" in alone
     both = _sent({"reasoning_effort": level}, [*FOUR, "max"])
     assert both == {**alone, "reasoning_effort": level}
-    assert _sent(both, [*FOUR, "max"]) == both, "a second pass changes nothing"
 
 
 def test_no_level_asked_sends_none_unless_the_owner_set_a_default():
@@ -53,6 +61,13 @@ def test_no_level_asked_sends_none_unless_the_owner_set_a_default():
     assert _sent({"thinking_budget_tokens": 7}, FOUR, {"default_effort": "medium"}) == {"thinking_budget_tokens": 7}
     owner = _sent({}, FOUR, {"default_effort": "medium"})
     assert owner == _sent({"reasoning_effort": "high"}, FOUR), "the default becomes a level the model has"
+
+
+def test_only_none_turns_thinking_off():
+    no_limit_left = _sent({"reasoning_effort": "high"}, FOUR, {"effort_budgets": {"high": 0}})
+    assert no_limit_left == {"reasoning_effort": "high", "thinking_budget_tokens": 0}
+    contrary = _sent({"chat_template_kwargs": {"enable_thinking": True}}, FOUR, {"default_effort": "none"})
+    assert contrary["reasoning_effort"] == "none" and contrary["chat_template_kwargs"] == {"enable_thinking": False}
 
 
 @pytest.mark.parametrize("reported, levels", [
