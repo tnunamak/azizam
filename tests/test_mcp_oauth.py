@@ -358,6 +358,16 @@ def test_token_request_cannot_switch_resource(world):
     assert resp.status_code == 400 and resp.json()["error"] == "invalid_target"
 
 
+def test_a_resource_that_is_no_address_is_invalid_target(world):
+    client_id = world.register()["client_id"]
+    resp = world.authorize(client_id, resource="http://[x")
+    assert parse_qs(urlsplit(resp.headers["location"]).query)["error"] == ["invalid_target"]
+    verifier = secrets.token_urlsafe(48)
+    code = world.code_for(client_id, verifier)
+    resp = world.exchange(client_id, code, verifier, resource="http://[x")
+    assert resp.status_code == 400 and resp.json()["error"] == "invalid_target"
+
+
 # ------------------------------------------------------- replay and rotation
 
 

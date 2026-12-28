@@ -2399,12 +2399,12 @@ def _render_backend_readiness(payload: dict) -> str:
     backends = payload.get("backends") or []
     bmap = {b.get("name"): b for b in backends if isinstance(b, dict)}
 
-    # ComfyUI: warm if backend up
+    # ComfyUI: its health answer says that it is up, not that a model is loaded
     graph = next((bmap[name] for name in _GRAPH_WORDS["backend_names"] if bmap.get(name)), None)
     if graph:
         live = graph.get("live_status") or graph.get("status")
         if live == "up":
-            cards.append((_GRAPH_WORDS["label"], _pill("warm"), "responding to /system_stats", ""))
+            cards.append((_GRAPH_WORDS["label"], _pill("up"), "responding to /system_stats", ""))
         else:
             cards.append((_GRAPH_WORDS["label"], _pill("down"), str(live or "?"), ""))
 

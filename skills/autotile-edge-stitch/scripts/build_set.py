@@ -39,7 +39,7 @@ Outputs are written to <out-dir>/<tile_id>.png. The spec is processed in the
 order listed; tiles referencing not-yet-generated neighbors error out.
 """
 from __future__ import annotations
-import argparse, json, os, subprocess, sys, time
+import argparse, json, os, subprocess, sys, tempfile, time
 from pathlib import Path
 import numpy as np
 from PIL import Image
@@ -230,22 +230,18 @@ def main() -> int:
             neighbor_paths[direction] = generated[neighbor_id]
 
         canvas, mask = build_constraint_canvas(size, edge_w, neighbor_paths)
-        canvas_path = contained_path(args.out_dir, f"_{tid}_canvas.png")
-        mask_path = contained_path(args.out_dir, f"_{tid}_mask.png")
-        big_out_path = contained_path(args.out_dir, f"_{tid}_big.png")
-        canvas.save(canvas_path); mask.save(mask_path)
-
         # edge_stitch produces a 3*size output (same shape as the 3x3 canvas).
-        # We then crop the center cell out as the final tile.
-        try:
+        # We then crop the center cell out as the final tile. The files in
+        # between stay out of the output folder: any name there can be a tile's.
+        with tempfile.TemporaryDirectory(prefix="build-set-") as scratch:
+            canvas_path, mask_path, big_out_path = (Path(scratch) / f"{tid}_{part}.png" for part in ("canvas", "mask", "big"))
+            canvas.save(canvas_path); mask.save(mask_path)
             run_edge_stitch(canvas_path, mask_path, prompt, big_out_path,
                             seed=args.seed + i, steps=args.steps, edge_config=edge_config)
             big = np.array(Image.open(big_out_path).convert("RGB"))
             center = big[size:size * 2, size:size * 2]
             Image.fromarray(center).save(out_path)
             generated[tid] = out_path
-        finally:
-            canvas_path.unlink(missing_ok=True); mask_path.unlink(missing_ok=True); big_out_path.unlink(missing_ok=True)
 
         if not args.skip_verify:
             checks = verify_adjacencies(out_path, neighbor_paths, edge_w)
