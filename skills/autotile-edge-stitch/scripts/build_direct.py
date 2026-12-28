@@ -24,6 +24,7 @@ build with diagnostics.
 """
 from __future__ import annotations
 import argparse, json, os, subprocess, sys, time, uuid
+from contextlib import contextmanager
 from pathlib import Path
 import numpy as np
 from PIL import Image
@@ -33,10 +34,25 @@ from runtime import (GatewayImageClient, add_comfy_args, add_gateway_args, comfy
 EDGE_STITCH = Path(__file__).parent / "edge_stitch.py"
 
 
+@contextmanager
+def atomic_picture(out_path: Path):
+    # Only the completed image becomes visible at its reusable final name.
+    temporary = out_path.with_name(f".{out_path.stem}.{uuid.uuid4().hex}{out_path.suffix}")
+    # The exclusive create uses the same default mode/umask as the usual image write.
+    with temporary.open("xb"):
+        pass
+    try:
+        yield temporary
+        os.replace(temporary, out_path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def gen_seamless(client: GatewayImageClient, prompt: str, size: int, out_path: Path, model: str | None) -> None:
     """Generate a texture through the public OpenAI Images API."""
     print(f"    seamless {out_path.name}...")
-    out_path.write_bytes(client.generate(model=model, prompt=prompt, size=size))
+    with atomic_picture(out_path) as temporary:
+        temporary.write_bytes(client.generate(model=model, prompt=prompt, size=size))
 
 
 # Quadrant geometry for a 4-bit S-V2 tile code (bit 0 = TL, 1 = TR, 2 = BL, 3 = BR).
@@ -84,7 +100,15 @@ def build_tile_canvas_mask(bits: int, size: int,
 def generate_tile(bits: int, size: int, prompt: str, seed: int, steps: int,
                   filled_material: np.ndarray, empty_reference: np.ndarray,
                   out_path: Path, comfy_input: Path, edge_config: list[str]) -> None:
-    """Generate one of the 16 tiles through the configured edge stitcher."""
+    """Generate one of the 16 tiles without publishing incomplete output."""
+    with atomic_picture(out_path) as temporary:
+        _generate_tile(bits, size, prompt, seed, steps, filled_material, empty_reference,
+                       temporary, comfy_input, edge_config)
+
+
+def _generate_tile(bits: int, size: int, prompt: str, seed: int, steps: int,
+                   filled_material: np.ndarray, empty_reference: np.ndarray,
+                   out_path: Path, comfy_input: Path, edge_config: list[str]) -> None:
     if bits == 0:
         # All-empty tile: just save a fully-transparent image.
         rgba = np.zeros((size, size, 4), dtype=np.uint8)
@@ -233,7 +257,8 @@ def build_layer_direct(layer_id: str, filled_prompt: str, transition_prompt: str
         filled_arr = np.array(Image.open(sub_filled).convert("RGB"))
         rgba = np.dstack([filled_arr, np.full((size, size), 255, dtype=np.uint8)])
         for bits in range(16):
-            Image.fromarray(rgba).save(layer_dir / f"tile_{bits:02d}.png")
+            with atomic_picture(layer_dir / f"tile_{bits:02d}.png") as temporary:
+                Image.fromarray(rgba).save(temporary)
         print(f"  {layer_id}: base layer, 16 tiles identical")
         return {"id": layer_id, "is_base": True, "size": size}
 

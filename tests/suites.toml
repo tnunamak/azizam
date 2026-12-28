@@ -75,6 +75,11 @@ framework = "pytest"
 case = "tests/test_transition_failure_recovery.py::test_autotile_validator_refuses_oversize_tile_with_correct_quadrants"
 reason = "numpy is not in the hermetic lock"
 
+[[skip]]
+framework = "pytest"
+case = "tests/test_autotile_offline_contract.py::AutotileOfflineContractTests::test_hard_composite_keeps_ordinary_image_modes"
+reason = "numpy is not in the hermetic lock"
+
 # Design captures (train r106): each saves built pages for a side-by-side check, and skips unless its
 # screenshot directory variable is set (the test.skip in the file names it). The gate never sets it.
 

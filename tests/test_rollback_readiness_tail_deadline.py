@@ -110,7 +110,7 @@ def test_tail_uses_one_deadline_and_removes_private_files(tmp_path, monkeypatch,
         assert clock["now"] == budget + 1.0
         assert code == 3
         assert body == {
-            "ready": False, "reason": "store_unreadable", "job_ids": [], "inventory": [],
+            "ready": False, "reason": "store_timeout", "job_ids": [], "inventory": [],
         }
         if expires_at == "inventory":
             assert "readiness-enter" not in events

@@ -14,6 +14,7 @@ import argparse
 from contextlib import closing
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import sqlite3
@@ -63,7 +64,7 @@ class StoreRefused(Exception):
 
 def _check_snapshot_deadline(deadline: float) -> None:
     if time.monotonic() >= deadline:
-        raise StoreRefused("store_unreadable")
+        raise StoreRefused("store_timeout")
 
 
 def _copy_file(source: Path, destination: Path, deadline: float) -> None:
@@ -118,8 +119,8 @@ def refused(reason: str) -> tuple[int, dict]:
     return 3, {"ready": False, "reason": reason, "job_ids": [], "inventory": []}
 
 
-def inspect_store(store: str, *, reads_tombstones: bool = False) -> tuple[int, dict]:
-    deadline = time.monotonic() + BACKUP_TIMEOUT_SECONDS
+def inspect_store(store: str, *, reads_tombstones: bool = False, timeout_seconds: float | None = None) -> tuple[int, dict]:
+    deadline = time.monotonic() + (BACKUP_TIMEOUT_SECONDS if timeout_seconds is None else timeout_seconds)
     try:
         source = Path(store).resolve(strict=True)
         before = fingerprint(source)
@@ -154,8 +155,7 @@ def inspect_store(store: str, *, reads_tombstones: bool = False) -> tuple[int, d
 
             def check_deadline(_status: int, _remaining: int, _total: int) -> None:
                 # SQLite also calls progress for BUSY/LOCKED retries.
-                if time.monotonic() >= deadline:
-                    raise StoreRefused("store_unreadable")
+                _check_snapshot_deadline(deadline)
 
             with closing(sqlite3.connect(uri, uri=True, timeout=0)) as reader:
                 with closing(sqlite3.connect(str(snapshot))) as writer:
@@ -171,6 +171,7 @@ def inspect_store(store: str, *, reads_tombstones: bool = False) -> tuple[int, d
             # A store with no job table (a 0-byte file, a wrong database)
             # proves nothing about running jobs; the helpers would call it empty.
             with closing(sqlite3.connect(str(snapshot))) as copy:
+                copy.set_progress_handler(lambda: int(time.monotonic() >= deadline), 1000)
                 has_jobs = copy.execute(
                     "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'media_jobs'"
                 ).fetchone()
@@ -208,21 +209,38 @@ def inspect_store(store: str, *, reads_tombstones: bool = False) -> tuple[int, d
         return refused(error.reason)
     except ImportError:
         return refused("gateway_reader_unavailable")
-    except (OSError, sqlite3.Error, ValueError, TypeError, AttributeError):
+    except sqlite3.Error as error:
+        # SQLite reports a deadline progress-handler interruption as OperationalError.
+        if getattr(error, "sqlite_errorcode", None) == sqlite3.SQLITE_INTERRUPT and time.monotonic() >= deadline:
+            return refused("store_timeout")
+        return refused("store_unreadable")
+    except (OSError, ValueError, TypeError, AttributeError):
         # Includes unreadable SQLite headers/schema/rows (a job_json that is
         # valid JSON but not an object) and failed snapshots.
         return refused("store_unreadable")
 
 
+def positive_seconds(value: str) -> float:
+    try:
+        seconds = float(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError("expected positive finite seconds") from None
+    if not math.isfinite(seconds) or seconds <= 0:
+        raise argparse.ArgumentTypeError("expected positive finite seconds")
+    return seconds
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--store", required=True, help="the job store, with submissions stopped")
+    parser.add_argument("--timeout-seconds", type=positive_seconds, default=BACKUP_TIMEOUT_SECONDS,
+                        help="snapshot deadline in seconds (default 30)")
     parser.add_argument("--json", action="store_true", help="emit one JSON result object")
     parser.add_argument("--target-commit", help="the build the rollback switches to; a target that hides deleted jobs "
                         "is not held by deleted rows the reaper has not removed yet")
     args = parser.parse_args(argv)
     reads = target_reads_tombstones(args.target_commit)
-    code, result = inspect_store(args.store, reads_tombstones=reads)
+    code, result = inspect_store(args.store, reads_tombstones=reads, timeout_seconds=args.timeout_seconds)
     if args.target_commit is not None:
         result = {**result, "target_reads_tombstones": reads}
     if args.json:

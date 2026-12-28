@@ -129,7 +129,7 @@ def test_missing_shm_copy_uses_one_deadline_and_preserves_source(tmp_path, monke
     else:
         assert clock["now"] > budget > 0
         assert code == 3
-        assert body == {"ready": False, "reason": "store_unreadable", "job_ids": [], "inventory": []}
+        assert body == {"ready": False, "reason": "store_timeout", "job_ids": [], "inventory": []}
         assert evaluations == [], "expired snapshots must never reach readiness evaluation"
         if expires_at in ("db-copy", "wal-copy"):
             target = wal if expires_at == "wal-copy" else path
