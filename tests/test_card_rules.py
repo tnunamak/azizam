@@ -626,8 +626,8 @@ def test_the_shadow_also_looks_at_a_large_job_beside_a_small_one() -> None:
             cards.queue = ["the song"]
             await cards.rules.enter(DECISIONS)
             await asyncio.gather(*cards.rules._shadow)
-            await cards.rules.enter(STUDIO, need_mb=20000)
-            await asyncio.gather(*cards.rules._shadow)
+            async with studio_job(cards, "picture"):
+                await asyncio.gather(*cards.rules._shadow)
 
     run(go())
     assert cards.outcomes() == [("pictures", "would_pass"), ("decisions", "would_pass"), ("pictures", "would_wait")]
