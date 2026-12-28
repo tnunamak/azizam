@@ -18,7 +18,7 @@ IDLE = '{"queue_running": [], "queue_pending": []}'
 
 @pytest.fixture(autouse=True)
 def _no_notes(monkeypatch):
-    for notes in ("_OF_JOB", "_FREE", "_USED"):
+    for notes in ("_OF_JOB", "_FREE", "_USED", "_SENT"):
         monkeypatch.setattr(engine_inputs, notes, {})
 
 
@@ -77,6 +77,17 @@ def test_after_a_restart_a_copy_nobody_used_for_long_goes_and_a_fresh_or_used_on
     engine_inputs.used(json.dumps({"prompt": {"1": {"inputs": {"image": used.name}}}}))
     assert engine_inputs.remove_unused(tmp_path, IDLE) == [old.name]
     assert used.exists() and fresh.exists()
+
+
+def test_a_request_without_a_job_loses_its_copy_half_an_hour_after_the_engine_is_done(tmp_path):
+    copy, never_sent = _copy(tmp_path), _copy(tmp_path)
+    engine_inputs.sent(json.dumps({"prompt": {"1": {"inputs": {"image": copy.name}}}}))
+    start, queue = time.time(), json.dumps({"queue_running": [[1, "p", {"1": {"inputs": {"image": copy.name}}}]], "queue_pending": []})
+    long_run = start + 3 * engine_inputs.DONE_S
+    assert engine_inputs.remove_unused(tmp_path, queue, now=long_run) == []
+    assert engine_inputs.remove_unused(tmp_path, IDLE, now=long_run + engine_inputs.DONE_S - 5) == []     # its next prompt may follow
+    assert engine_inputs.remove_unused(tmp_path, IDLE, now=long_run + engine_inputs.DONE_S + 5) == [copy.name]
+    assert never_sent.exists()
 
 
 def test_only_a_plain_file_with_a_name_of_ours_ever_goes(tmp_path):
