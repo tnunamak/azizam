@@ -122,6 +122,21 @@ test("a run in progress is found again after a reload, and can be canceled", asy
   expect(submitted).toHaveLength(1);
 });
 
+test("a pause while the file is worked on is said in the gateway's words, not as a lost connection", async () => {
+  const user = userEvent.setup();
+  panel();
+  await chooseFile(user, "Audio", songFile());
+  const serve = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation(async (input, init) =>
+    String(input) === "/me/api/jobs/job-1"
+      ? Response.json({ error: { message: "Sound is paused until 10 PM.", code: "service_paused" } }, { status: 503 })
+      : serve(input, init));
+  await user.click(screen.getByRole("button", { name: "Split into parts" }));
+  expect(await screen.findByText("Sound is paused until 10 PM.")).toBeVisible();
+  expect(screen.queryByText("Reconnecting…")).toBeNull();
+  expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
+});
+
 test("a song from the Library is used as it is, not uploaded again", async () => {
   const user = userEvent.setup();
   panel();
