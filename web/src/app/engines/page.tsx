@@ -140,6 +140,7 @@ function EnginesContents() {
     error: registryError,
     isError: registryIsError,
     isPending: registryIsPending,
+    isFetching: registryIsFetching,
     refetch: refetchRegistry,
   } = useQuery({
     queryKey: queryKeys.serviceRegistry,
@@ -391,7 +392,7 @@ function EnginesContents() {
     );
   }
 
-  if (registryIsError) {
+  if (registryIsError && registryData === undefined) {
     return (
       <div className="flex flex-col gap-6">
         <PageHeader title="Engines" />
@@ -439,6 +440,14 @@ function EnginesContents() {
       />
 
       <div className="space-y-(--space-section)">
+        {registryIsError && (
+          <div className="flex flex-wrap items-center gap-2" role="status">
+            <p>Couldn’t refresh the engines. Showing the last loaded list.</p>
+            <Button variant="outline" size="sm" onClick={() => void refetchRegistry()} disabled={registryIsFetching}>
+              {registryIsFetching ? "Trying again…" : "Try again"}
+            </Button>
+          </div>
+        )}
         <Modes
           engines={services.filter((service) => !infrastructureIds.has(service.id))}
           engineName={(id) => {

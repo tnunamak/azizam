@@ -76,7 +76,7 @@ class Refusal(Exception):
 
 
 class PromptEnded(Refusal):
-    """ComfyUI itself reported that the submitted prompt ended in error: nothing is left to cancel."""
+    """The submitted prompt has ended or disappeared: nothing is left to cancel."""
 
 
 def upstream_object(response: httpx.Response, step: str) -> dict[str, Any]:
@@ -161,7 +161,7 @@ class Pixal3DService:
         queue = upstream_object(await client.get(f"{base}/queue"), "queue")
         if queue.get("queue_running") or queue.get("queue_pending"):
             raise Refusal(503, "ComfyUI is busy", retry_after=30)
-        name = f"pixal3d-{uuid.uuid4().hex}.png"
+        name = "pixal3d-input.png"
         up = await client.post(f"{base}/upload/image", files={"image": (name, data, "image/png")}, data={"overwrite": "true"})
         stored = upstream_object(up, "image upload").get("name") or name
         prefix = f"pixal3d/{uuid.uuid4().hex}"
@@ -213,6 +213,22 @@ class Pixal3DService:
         deadline = asyncio.get_running_loop().time() + self.timeout
         while True:
             history = upstream_object(await client.get(f"{self.base_url}/history/{prompt_id}"), "history")
+            if prompt_id not in history:
+                queue = upstream_object(await client.get(f"{self.base_url}/queue"), "queue")
+                rows = []
+                for key in ("queue_running", "queue_pending"):
+                    group = queue.get(key)
+                    if not isinstance(group, list) or any(
+                        not isinstance(row, list) or len(row) < 2 or not isinstance(row[1], str)
+                        for row in group
+                    ):
+                        raise Refusal(502, "ComfyUI returned an invalid queue reply")
+                    rows.extend(group)
+                if not any(row[1] == prompt_id for row in rows):
+                    # It may have completed between the history and queue reads.
+                    history = upstream_object(await client.get(f"{self.base_url}/history/{prompt_id}"), "history")
+                    if prompt_id not in history:
+                        raise PromptEnded(502, "ComfyUI lost the job and probably restarted")
             if prompt_id in history:
                 entry = history[prompt_id]
                 if not isinstance(entry, dict):

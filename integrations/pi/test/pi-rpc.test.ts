@@ -16,6 +16,7 @@ let gateway: MockGateway;
 const dirs: string[] = [];
 const freshAgentDir = () => {
 	// Disk-backed ~/.tmp, not RAM-backed /tmp.
+	mkdirSync(join(homedir(), ".tmp"), { recursive: true });
 	const dir = mkdtempSync(join(homedir(), ".tmp", "pi-azizam-test-"));
 	dirs.push(dir);
 	return dir;

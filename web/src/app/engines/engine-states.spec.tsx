@@ -1,8 +1,8 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { api, ApiError, type ServiceRegistry, type StatusPayload } from "@/lib/api";
+import { api, ApiError, queryKeys, type ServiceRegistry, type StatusPayload } from "@/lib/api";
 import { modesApi } from "@/lib/engine-modes";
 import { enginesApi } from "@/lib/engines-api";
 import { definitions, engineView } from "./__fixtures__/test-utils";
@@ -134,13 +134,13 @@ function mount(
   const stSpy = vi.spyOn(api, "status");
   if (st instanceof Error) stSpy.mockRejectedValue(st);
   else stSpy.mockResolvedValue(st);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
   render(
-    <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })}
-    >
+    <QueryClientProvider client={client}>
       <Page />
     </QueryClientProvider>,
   );
+  return { client, regSpy };
 }
 const gatewayError = (code: string, message: string) =>
   new ApiError(code, message, 503);
@@ -214,6 +214,19 @@ it("reports an unloadable engine list as unknown and keeps the gateway's words u
   ).toBeVisible();
   await user.click(screen.getByText("Technical details"));
   expect(screen.getByText("Registry offline")).toBeVisible();
+});
+
+it("retains the last loaded engine list when a registry refresh fails", async () => {
+  const user = userEvent.setup();
+  const { client, regSpy } = mount();
+  await screen.findByRole("row", { name: /Local chat engine/ });
+  regSpy.mockRejectedValueOnce(gatewayError("offline", "Registry offline"));
+  await act(async () => { await client.invalidateQueries({ queryKey: queryKeys.serviceRegistry }); });
+  expect(await screen.findByText("Couldn’t refresh the engines. Showing the last loaded list.")).toBeVisible();
+  expect(screen.getByRole("row", { name: /Local chat engine/ })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(screen.queryByText("Couldn’t refresh the engines. Showing the last loaded list.")).toBeNull());
+  expect(screen.getByRole("row", { name: /Local chat engine/ })).toBeVisible();
 });
 
 const unobserved = {
