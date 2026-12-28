@@ -11,7 +11,10 @@ has room. This holds for:
 - a chat request with an output limit, for a model with a known price, that uses
   no tool of the provider's own (a web search, for example);
 - a decision by a model with an input and an output price. State an output price
-  of 0 when answers are free.
+  of 0 when answers are free. A record that adds its own fields to every request
+  (`request_fields`) does not count, because those fields are not in the estimate.
+
+An estimate of $0 is no maximum, unless the owner prices that very model at 0.
 
 **The most is not known**, or the provider named a cost that cannot be read, or
 the charge was recorded before this rule. Admissions against an affected provider,

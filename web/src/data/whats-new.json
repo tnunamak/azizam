@@ -3,7 +3,7 @@
     {
       "date": "2026-12-27",
       "title": "One slow paid answer no longer stops the others",
-      "detail": "If a paid model is cut short and its bill is not known yet, spending limits count the most it can cost, and other paid requests go on."
+      "detail": "If a paid model is cut short and its bill is not known yet, spending limits count the most it can cost, and other paid requests go on. They still wait for the owner when the prices do not say what the most is."
     },
     {
       "date": "2026-12-27",

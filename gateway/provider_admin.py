@@ -331,7 +331,7 @@ def create_provider_admin_router(
                 provider_id=provider_id,
                 path=ledger_path,
             )
-            _update_reconciled_receipt_cost(row, path=receipts_path)
+            _update_reconciled_receipt_cost(row, path=receipts_path, ledger_path=ledger_path)
             _audit_provider_reconciliation(store, ctx, provider_id, row)
         except _RouteError as exc:
             return exc.as_response()
@@ -1379,14 +1379,20 @@ def _audit_provider_reconciliation(
     )
 
 
-def _update_reconciled_receipt_cost(row: Mapping[str, Any], *, path: Path) -> None:
+def _update_reconciled_receipt_cost(row: Mapping[str, Any], *, path: Path, ledger_path: Path) -> None:
     request_id = row.get("request_id")
     if not isinstance(request_id, str) or not request_id:
         return
+    # One request may have asked two paid models: its receipt gives their sum, and stays open while one of them is.
+    others = [charge for charge in provider_core.request_charges(request_id, path=ledger_path) if charge["id"] != row.get("id")]
+    still_open = next((charge for charge in others if charge["actual_usd"] is None), None)
+    if still_open is not None:
+        return
+    total = sum((Decimal(charge["actual_usd"]) for charge in others), Decimal(str(row.get("actual_usd"))))
     receipt_store.update_cost(
         request_id,
         {
-            "usd": row.get("actual_usd"),
+            "usd": str(total),
             "source": row.get("cost_source") or "owner-reported",
             "provider": row.get("provider"),
             "cost_class": "paid-remote",

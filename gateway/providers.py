@@ -909,7 +909,13 @@ def estimate_typesafe_cost(provider: ProviderRef, body: Mapping[str, Any]) -> Co
     if estimated is None:
         return Cost(None, "missing-provider-price", provider.id, provider.cost_class)
     source = FREE if estimated == 0 and _costs_nothing(provider, model) else "price-table"
-    return Cost(estimated, source, provider.id, provider.cost_class, upper_bound=priced)
+    return Cost(estimated, source, provider.id, provider.cost_class,
+                upper_bound=priced and _is_a_bound(estimated, free=source == FREE) and not provider.config.get(REQUEST_FIELDS))
+
+
+def _is_a_bound(estimated: Decimal, *, free: bool = False) -> bool:
+    """An estimate of 0 bounds nothing unless the model is proven free: a provider that bills after all has no limit then."""
+    return estimated > 0 or free
 
 
 def _decision_answer_tokens(body: Mapping[str, Any]) -> int:
@@ -973,7 +979,7 @@ def estimate_chat_cost(provider: ProviderRef, body: Mapping[str, Any]) -> Cost:
             return Cost(None, "missing-provider-price", provider.id, provider.cost_class)
         estimate_source = "litellm"
     return Cost(estimated, estimate_source, provider.id, provider.cost_class,
-                upper_bound=not _may_bill_beyond_tokens(body))
+                upper_bound=_is_a_bound(estimated) and not _may_bill_beyond_tokens(body))
 
 
 def _may_bill_beyond_tokens(body: Mapping[str, Any]) -> bool:

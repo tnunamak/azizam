@@ -329,3 +329,27 @@ def test_a_decision_estimate_counts_the_answer_when_its_price_is_known(monkeypat
              for answer in ({}, {'output_usd_per_million_tokens': '0'}, {'output_usd_per_million_tokens': '10'})]
     assert [cost.upper_bound for cost in costs] == [False, True, True]
     assert costs[0].usd == costs[1].usd < costs[2].usd
+    ref, _ = _capped(monkeypatch, input_usd_per_million_tokens='1', output_usd_per_million_tokens='1')
+    adds_fields = replace(ref, config={**ref.config, 'request_fields': {'extra': 'x' * 4000}})
+    assert not providers.estimate_typesafe_cost(adds_fields, body).upper_bound
+
+
+def test_a_price_of_zero_for_the_whole_provider_is_no_highest_cost(monkeypatch):
+    zero = {'input_usd_per_million_tokens': '0', 'output_usd_per_million_tokens': '0'}
+    ref, _ = _capped(monkeypatch, **zero)
+    chat = providers.estimate_chat_cost(ref, {'model': 'm', 'messages': [], 'max_tokens': 10})
+    decision = {'model': 'm', 'state': 's', 'questions': {}}
+    assert (chat.usd, chat.upper_bound) == (0, False)
+    assert not providers.estimate_typesafe_cost(ref, decision).upper_bound
+    assert providers.estimate_typesafe_cost(_capped(monkeypatch, models={'m': zero})[0], decision).upper_bound
+
+
+class UnreadableStreamBillTests(ReconciliationExecutionFixture):
+    async def test_a_cost_that_cannot_be_read_is_seen_in_a_damaged_stream_too(self):
+        self.body = {**self.body, 'stream': True}
+        send = AsyncMock(return_value=(_Client(), _Response(headers={'content-type': 'text/event-stream'}, chunks=[
+            b'data: malformed\n\n', b'data: {"id":"g","usage":{"cost":"1e1000"}}\n\n', b'data: [DONE]\n\n'])))
+        first, _ = await self._execute(send=send)
+        await _body(first)
+        second, _ = await self._execute(send=send)
+        assert second.status_code == 402 and b'provider_needs_reconciliation' in second.body
