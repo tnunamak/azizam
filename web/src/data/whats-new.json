@@ -2,8 +2,8 @@
   "entries": [
     {
       "date": "2026-12-28",
-      "title": "Ollama apps no longer show a model's thinking as its answer",
-      "detail": "Some models write their thinking in front of the answer. An app that uses the Ollama form now gets only the answer, and gets the thinking separately if it asks for it."
+      "title": "An app no longer shows a model's thinking as its answer",
+      "detail": "Some models write their thinking in front of the answer. Apps that use the Ollama form now get only the answer. If an app asks for the thinking, in the Ollama or the Anthropic form, it gets it separately."
     },
     {
       "date": "2026-12-28",

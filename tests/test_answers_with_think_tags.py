@@ -85,7 +85,18 @@ def test_other_tags_are_answer_text(answer):
 def test_a_leading_think_block_is_taken_out(content, answer):
     assert whole(content)["content"] == [{"type": "text", "text": answer}]
     for pieces in cuts(content):
-        assert joined(streamed(pieces)).lstrip() == answer, pieces
+        assert joined(streamed(pieces)) == answer, pieces
+
+
+@pytest.mark.parametrize("content, answer", LEAKED)
+def test_a_caller_who_asked_for_thinking_gets_the_leading_block_as_thinking(content, answer):
+    thought = "a" if content.startswith("<think>a<") else "why"
+    assert whole(content, thinking=True)["content"] == [
+        {"type": "thinking", "thinking": thought, "signature": ""}, {"type": "text", "text": answer}]
+    for pieces in cuts(content):
+        found = streamed(pieces, thinking=True)
+        assert (joined(found, "thinking"), joined(found)) == (thought, answer), pieces
+        assert [e["content_block"]["type"] for e in found if e["type"] == "content_block_start"] == ["thinking", "text"]
 
 
 @pytest.mark.parametrize("answer", ORDINARY + [a for _, a in LEAKED])
