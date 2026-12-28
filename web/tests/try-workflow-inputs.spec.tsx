@@ -618,7 +618,7 @@ describe("WorkflowInputs", () => {
     );
 
     expect(
-      screen.getByText("Workflow inputs must be a JSON object."),
+      screen.getByText(/^This is not valid JSON\. Check for a missing comma or quote\./),
     ).toBeVisible();
     expect(
       screen.getByRole("textbox", { name: /Prompt Required/ }),
