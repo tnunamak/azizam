@@ -114,12 +114,19 @@ _UNKNOWN_MODEL = re.compile(
 )
 
 # An engine may say in words only that a text is too long for the model, and some call that their own failure (500). The
-# words decide only that; the answer is ours. A limit on use over time is no such thing.
-_TOO_LONG = re.compile(
-    r"\b(?:tokens?|input|prompt|text)\b.*\b(?:too (?:large|long)|exceed(?:s|ed|ing)?|(?:longer|larger) than)\b"
-    r"|\btoo many tokens\b|\b(?:maximum|exceed(?:s|ed|ing)?)\b.*\bcontext (?:length|window|size)\b"
-    r"|\bcontext (?:length|window|size)\b.*\bexceed(?:s|ed|ing)?\b", re.IGNORECASE | re.DOTALL)
-_USE_OVER_TIME = re.compile(r"\b(?:rate|quota|per (?:second|minute|hour|day))\b", re.IGNORECASE)
+# words decide only that; the answer is ours. A busy engine or a limit on use over time is no such thing.
+_CONTEXT = r"\bcontext (?:length|window|size)\b"
+_OVER = re.compile(r"\btoo (?:large|long|many)\b|\bexceed(?:s|ed|ing)?\b|\b(?:longer|larger) than\b", re.IGNORECASE)
+_OF_TOKENS = re.compile(r"\btokens?\b|" + _CONTEXT, re.IGNORECASE)
+_TOO_LONG = re.compile(r"\b(?:input|prompt|text) (?:is |was )?too (?:large|long)\b|\bmaximum " + _CONTEXT[2:], re.IGNORECASE)
+_BUSY = re.compile(r"\b(?:rate|quota|queued?|load|overloaded|busy|memory|per (?:second|minute|hour|day))\b", re.IGNORECASE)
+
+
+def _says_too_long(words: str) -> bool:
+    return not _BUSY.search(words) and any(
+        _TOO_LONG.search(part) or (_OVER.search(part) and _OF_TOKENS.search(part)) for part in re.split(r"[.;]\s", words))
+
+
 _TOO_LONG_STATUSES = frozenset({400, 413, 422, 500})
 
 _RETRY_AFTER_NUMBER = re.compile(r"^[0-9]{1,9}(\.[0-9]{1,3})?$")
@@ -256,7 +263,7 @@ def too_long_response(status: int, body: bytes | str | None) -> Response | None:
         return None
     error = parsed.get("error") if isinstance(parsed, Mapping) else None
     words = error.get("message") if isinstance(error, Mapping) else error
-    if not isinstance(words, str) or not _TOO_LONG.search(words) or _USE_OVER_TIME.search(words):
+    if not isinstance(words, str) or not _says_too_long(words):
         return None
     if isinstance(error, Mapping) and error_fields(error)["code"] is not None:
         return None
