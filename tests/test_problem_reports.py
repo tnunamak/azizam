@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 from gateway import admin_store, log_scrub, mcp_server, problem_reports, secret_store
 from gateway.admin_api import AdminAuthError, AdminContext
 from gateway.mcp_server import McpDeps
-from gateway.problem_reports import Caller, ProblemReportError, ProblemReports
+from gateway.problem_reports import CLOSED_KEPT_S, Caller, ProblemReportError, ProblemReports
 from tests.test_mcp_server import ALIASES, CATALOG, H, Core
 
 WEBHOOK = {"id": "ops", "type": "webhook", "url": "https://hooks.example.com/t/secret-topic", "format": "json",
@@ -231,6 +231,26 @@ def test_a_resolved_report_reopens_when_it_comes_back(tmp_path):
     svc.note_failure(A1, FAILURE)
     run(svc.submit(A1, {"category": "failure", "target": "video-long", "summary": "x again"}))
     assert svc.get(first["report_id"])["status"] == "open"
+
+
+def test_a_closed_report_ends_after_a_while_but_an_open_one_and_a_workaround_stay(tmp_path):
+    clock = {"now": 1_800_000_000.0}
+    svc = ProblemReports(tmp_path / "problem_reports.db", destinations=lambda: [], post=FakePoster(), now=lambda: clock["now"])
+
+    def report(summary: str) -> str:
+        return run(svc.submit(A1, {"category": "missing_capability", "summary": summary}))["report_id"]
+
+    kept_open, resolved, ignored, helpful = (report(words) for words in ("stays open", "was solved", "is nothing", "has a way round"))
+    svc.update(resolved, status="resolved")
+    svc.update(ignored, status="ignored")
+    svc.update(helpful, status="resolved", workaround="Ask for less.")
+    clock["now"] += CLOSED_KEPT_S
+    report("on the last day")
+    assert svc.get(resolved) and svc.get(ignored)
+    clock["now"] += 1
+    report("a day later")
+    assert svc.get(resolved) is None and svc.get(ignored) is None
+    assert svc.get(kept_open) and svc.get(helpful)
 
 
 def test_secrets_and_control_text_never_rest_in_the_store(tmp_path):

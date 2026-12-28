@@ -74,6 +74,7 @@ Operator-side facts come from stores the gateway already has (`media_jobs`); no 
   failure to attach, the fingerprint uses the tool, target and the first 120 normalized characters of the summary.
 - The same fingerprint from any agent updates one row: `count`, distinct apps (up to 20), `first_seen`, `last_seen`,
   and the latest summary and workaround. A resolved report that comes back reopens.
+- A resolved or ignored report that has not come back for 90 days is removed. One with an operator workaround stays.
 - The agent's response states whether it was a duplicate.
 - Rate limit: 20 reports per App per hour, in memory (a restart clears it). Over the limit the call returns an error
   result and stores nothing.

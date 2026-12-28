@@ -45,6 +45,7 @@ FAILURE_WINDOW_S = 30 * 60
 FAILURES_PER_CALLER = 5
 HOURLY_LIMIT = 20
 NOTIFY_COUNTS = (1, 10, 100, 1000)
+CLOSED_KEPT_S = 90 * 86400      # a closed report that did not come back goes after this; one with a workaround stays
 NOTIFY_TIMEOUT_S = 5.0
 MAX_APPS = 20
 
@@ -273,6 +274,8 @@ class ProblemReports:
         text = lambda value, limit: clean_text(value, limit) if value else None  # noqa: E731
         with closing(self._connect()) as conn:
             conn.execute("BEGIN IMMEDIATE")
+            conn.execute("DELETE FROM problem_reports WHERE status != 'open' AND operator_workaround IS NULL AND last_seen < ?",
+                         (now - CLOSED_KEPT_S,))
             old = conn.execute("SELECT * FROM problem_reports WHERE fingerprint=?", (fingerprint,)).fetchone()
             context_json = json.dumps(context, sort_keys=True, default=str)
             if old is None:

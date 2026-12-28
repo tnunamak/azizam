@@ -12,6 +12,7 @@ import httpx
 import pytest
 
 from engines import local3d_stages_service as svc
+from gateway import engine_inputs
 from tests.support.fake_upstream import HandlerTransport, fake_upstreams, scenario_from_data  # noqa: F401 - fixture
 
 GLB = b"glTF\x02\x00\x00\x00in-model"
@@ -153,7 +154,8 @@ def test_texture_refine_patches_the_graph_and_returns_the_refined_model(fake_ups
     fake, app = comfy_app(fake_upstreams, [{}, DONE], tmp_path)
     response = refine(app, {"seed": "7", "resolution": "1536", "steps": "30"})
     assert (response.status_code, response.content) == (200, OUT)
-    assert b"\x89PNG-ref" in fake.calls("upload")[0].body
+    upload = fake.calls("upload")[0].body
+    assert b"\x89PNG-ref" in upload and len(engine_inputs.names_in(upload.decode("latin-1"))) == 1
     prompt = fake.calls("prompt")[0].json["prompt"]
     assert prompt[svc.REFERENCE_NODE]["inputs"]["image"] == "ref-up.png"
     assert prompt[svc.PREP_NODE]["inputs"]["mesh_path"].endswith("in.glb")
