@@ -152,7 +152,7 @@
     {
       "path": "gateway/workflow_run.py",
       "function": "_create",
-      "source_sha256": "1e2c978fafa8ba64604a954fb9731962243605d7dcdbe0120a7e1b743ae13c71",
+      "source_sha256": "ca5b25fef2ad8f0b9a44a52638de1e88864199e214e08143334279ce3441c9ab",
       "call": "append_event",
       "event": "'queued'",
       "access": "content:job:read"
@@ -160,7 +160,7 @@
     {
       "path": "proxy.py",
       "function": "_submit_audio_media_job",
-      "source_sha256": "0debe2cbe4f0e335b1bd680121ccdeb7c0cbc3cda36943df9b6d741e3f1346d3",
+      "source_sha256": "44bada73a741acce80b1bed54a46235997e6ed26b119cad0f5af8e4f1ba4920f",
       "call": "append_event",
       "event": "'queued'",
       "access": "content:job:read"
@@ -176,7 +176,7 @@
     {
       "path": "proxy.py",
       "function": "gateway_image_generations_media_job",
-      "source_sha256": "a57fc6a206dd857c099d5868de3a8862c6fecbfd1250921b3c73089f4e46fbfb",
+      "source_sha256": "5c13b6e11d24cc1418a1b5df5d46b62c23ecfc8b1dcf76517de2887092bfec17",
       "call": "append_event",
       "event": "'queued'",
       "access": "content:job:read"

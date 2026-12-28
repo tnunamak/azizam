@@ -22,6 +22,7 @@ from typing import Any
 MAKING_STARTED_KEY = "making_started_at"      # Unix seconds: the engine was first seen at work on this attempt
 PROGRESS_READING_KEY = "progress_reading"     # 1 to 99: the last percent the engine itself reported
 ENGINE_QUEUE_KEY = "engine_queue_ahead"       # jobs before this one in the engine's own queue, while it waits there
+REQUESTED_LENGTH_KEY = "requested_length_seconds"  # duration asked for, unchanged across attempts
 ATTEMPT_KEYS = (MAKING_STARTED_KEY, PROGRESS_READING_KEY, ENGINE_QUEUE_KEY)      # a new attempt starts without them
 
 WAITING, MAKING = "waiting", "making"
@@ -36,9 +37,48 @@ RUNS_SPREAD = 2            # the middle half of the runs must lie within this fa
 
 
 def _seconds(value: Any) -> float | None:
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    return float(value)
+    try:
+        number = float(value)
+    except OverflowError:
+        return None
+    return number if math.isfinite(number) and number > 0 else None
+
+
+def requested_length(contract: Mapping[str, Any], inputs: Mapping[str, Any],
+                     facts: Mapping[str, Any] | None = None) -> float | None:
+    """Read a typed duration from the selected workflow, never from a model name or prompt."""
+    specs, facts = contract.get("inputs") or {}, facts or {}
+
+    def declared(name: str) -> float | None:
+        spec = specs.get(name) or {}
+        if spec.get("type") not in ("number", "integer"):
+            return None
+        return _seconds(inputs.get(name, spec.get("default")))
+
+    moving = contract.get("video")
+    if not moving:
+        return declared("duration") or declared("seconds")
+    if not moving.get("length"):
+        return None
+    total = _seconds(facts.get("total_seconds"))
+    if total is not None:
+        return total
+    roles = moving.get("roles") or {}
+    rate_name = roles.get("frame_rate", "frame_rate")
+    frames = _seconds(facts.get("length_frames")) or declared(roles.get("length", "length_frames"))
+    rate = _seconds(facts.get("frame_rate")) or declared(rate_name)
+    if rate is None and rate_name not in inputs and "frame_rate" not in facts:
+        rate = _seconds((moving.get("grid") or {}).get("fps"))
+    if frames is not None and rate is not None:
+        return _seconds(frames / rate)
+    return _seconds(facts.get("actual_seconds")) or declared("seconds") or declared("duration")
+
+
+def length_of(job: Mapping[str, Any]) -> float | None:
+    """The duration saved in the job's internal metadata, if known."""
+    return _seconds((job.get("metadata") or {}).get(REQUESTED_LENGTH_KEY))
 
 
 def making_since(job: Mapping[str, Any]) -> int | None:
@@ -75,6 +115,39 @@ def usual_from_runs(seconds: Sequence[float]) -> int | None:
         return None
     low, middle, high = statistics.quantiles([max(1.0, value) for value in seconds], n=4, method="inclusive")
     return round(middle) if high <= RUNS_SPREAD * low else None
+
+
+def usual_for_length(runs: Sequence[tuple[float | None, float]], length: float | None) -> int | None:
+    """Use the usual time of nearby runs, or interpolate consistent groups on either side; with sparse groups,
+    use the usual time of runs scaled by length only if they agree. Never extrapolate, or guess from unlabeled runs."""
+    if length is None:
+        return usual_from_runs([seconds for _, seconds in runs])
+    length = _seconds(length)
+    if length is None:
+        return None
+    known = sorted((size, seconds) for raw, seconds in runs if (size := _seconds(raw)) is not None)
+    if not known or length < known[0][0] or length > known[-1][0]:
+        return None
+
+    def nearby(size: float, anchor: float) -> bool:
+        return max(size, anchor) <= 1.2 * min(size, anchor)
+
+    close = [seconds for size, seconds in known if nearby(size, length)]
+    if len(close) >= RUNS_MIN:
+        return usual_from_runs(close)
+    lower = [(size, seconds) for size, seconds in known if size < length]
+    upper = [(size, seconds) for size, seconds in known if size > length]
+    if lower and upper:
+        low = [(size, seconds) for size, seconds in lower if nearby(size, lower[-1][0])]
+        high = [(size, seconds) for size, seconds in upper if nearby(size, upper[0][0])]
+        if len(low) >= RUNS_MIN and len(high) >= RUNS_MIN:
+            a, b = (statistics.median([size for size, _ in group]) for group in (low, high))
+            ta, tb = (usual_from_runs([seconds for _, seconds in group]) for group in (low, high))
+            if ta is None or tb is None or tb < ta:
+                return None
+            return max(1, round(ta + (tb - ta) * (length - a) / (b - a)))
+    scaled = [seconds * (length / size) for size, seconds in known]
+    return usual_from_runs(scaled) if all(math.isfinite(value) for value in scaled) else None
 
 
 def ask_again_after_s(typical_s: Any, started_at_s: Any, now_s: float) -> int:
