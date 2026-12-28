@@ -406,6 +406,24 @@ describe("a first visit says what this install could also make", () => {
 });
 
 describe("H4 the facts line says what a run costs and how long it takes", () => {
+  it("shows the missing prompt as well as model facts when a chosen task needs words", async () => {
+    stubFetch({ "/me/api/home": () => homePayload({ capabilities: [capability("image", { typical_seconds: 9 })] }), "/me/api/media": () => ({ assets: [] }) });
+    renderHome();
+    expect(await screen.findByText("No charge · about 9 s")).toBeVisible();
+    expect(screen.getByText("Write what you want to start")).toBeVisible();
+    fireEvent.change(await promptBox(), { target: { value: "A square" } });
+    expect(screen.queryByText("Write what you want to start")).toBeNull();
+  });
+
+  it("explains an unresolved model name without allowing Make", async () => {
+    stubFetch({ "/me/api/home": () => homePayload({ capabilities: [capability("image", { title: undefined, use_name: undefined, recommended_model: undefined, use_names: [] })] }), "/me/api/media": () => ({ assets: [] }) });
+    renderHome();
+    fireEvent.change(await promptBox(), { target: { value: "A square" } });
+    expect(screen.getByText("No model name is available yet")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Make" })).toHaveAttribute("title", "No model name is available yet");
+    expect(screen.getByRole("button", { name: "Make" })).toHaveAttribute("aria-disabled", "true");
+  });
+
   it("reads a local model as no charge with its time", async () => {
     stubFetch({ "/me/api/home": () => homePayload({ capabilities: [capability("image", { typical_seconds: 9 })] }), "/me/api/media": () => ({ assets: [] }) });
     renderHome();

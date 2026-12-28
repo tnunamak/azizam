@@ -627,10 +627,12 @@ function TaskSection({
   rows,
   hiddenUnavailable,
   onDetail,
+  onShowUnavailable,
 }: {
   task: Task;
   rows: CatalogRow[];
   hiddenUnavailable: number;
+  onShowUnavailable: () => void;
   onDetail: (row: CatalogRow) => void;
 }) {
   const counts = new Map<string, number>();
@@ -657,6 +659,9 @@ function TaskSection({
         </p>
         {hiddenUnavailable > 0 && (
           <p className="text-muted-foreground text-meta">{hiddenUnavailable} unavailable hidden</p>
+        )}
+        {rows.length === 0 && hiddenUnavailable > 0 && (
+          <Button type="button" variant="outline" size="sm" onClick={onShowUnavailable}>Show unavailable</Button>
         )}
       </div>
       <ul role="list" aria-labelledby={headingId} className="divide-y border-b last:border-b-0">
@@ -1219,6 +1224,7 @@ export default function ModelsClient() {
                   rows={group.rows}
                   hiddenUnavailable={group.hiddenUnavailable}
                   onDetail={selectDetail}
+                  onShowUnavailable={() => setShowUnavailable(true)}
                 />
               ))}
             </div>
