@@ -36930,7 +36930,8 @@ def _relayed_engine_headers(headers: Mapping[str, str]) -> dict[str, str]:
 
 
 async def _engine_error_response(resp: Any, content: bytes | None, gateway_headers: Mapping[str, str], request_id: str,
-                                 *, request_body: Mapping[str, Any] | None = None, model: str | None = None) -> Response:
+                                 *, request_body: Mapping[str, Any] | None = None, model: str | None = None,
+                                 embeddings: bool = False) -> Response:
     """An engine's or sidecar's error reply, passed on without its words or its headers (decisions D44 and D45).
 
     The caller gets the status, the error type and machine code the engine named when each is on the fixed list, the
@@ -36938,6 +36939,8 @@ async def _engine_error_response(resp: Any, content: bytes | None, gateway_heade
     the gateway knows from its records), ``Retry-After`` as a number, and ``gateway_headers``: values the gateway made
     itself, never the engine's headers (an engine echoes what it was sent, and a header is where it would come back).
     """
+    if (too_long := client_errors.too_long_response(resp.status_code, content, embeddings=embeddings)) is not None:
+        resp, content = too_long, too_long.body
     limits: dict[str, int] = {}
     if model and client_errors.error_code(content) == "context_length_exceeded":
         window = await _context_window_for_model_id(model)
@@ -37943,11 +37946,8 @@ async def _forward_litellm_proxy_request(
             ) if resp.status_code == 503 else None
             if local is not None and engine_absence.chat_off(local.backend) is not None:
                 return _chat_off_response(local.backend, code="backend_unavailable", message="", headers=gateway_headers)
-            # Embeddings: the input is the whole request, so words about too many tokens can only mean the input.
-            if request_path == "/v1/embeddings" and (too_long := client_errors.too_long_response(resp.status_code, content)) is not None:
-                resp, content = too_long, too_long.body
             return await _engine_error_response(resp, content, gateway_headers, receipt.request_id,
-                                                request_body=body_json, model=model_name)
+                                                request_body=body_json, model=model_name, embeddings=request_path == "/v1/embeddings")
         return Response(
             content=content,
             status_code=resp.status_code,

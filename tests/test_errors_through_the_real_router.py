@@ -22,13 +22,20 @@ import pytest
 import yaml
 
 import proxy
-from gateway.litellm_substrate import compile_litellm_substrate_config
+from gateway.litellm_substrate import NO_RETRIES, compile_litellm_substrate_config
 from tests.support.fake_upstream import FakeUpstreams, fake_upstreams  # noqa: F401 - fixture
 from tests.support.gateway import LITELLM_MASTER_KEY, ResponseTap, gateway_client, register_litellm, use_admin_db
 
 ROOT = Path(__file__).resolve().parent.parent
 MODEL = "family-model"
 ENGINE_WORDS = "ENGINE-WORDS"
+# The router ends when the test closes its input: a test may not signal a process, and none is left if the test run dies.
+RUN_UNTIL_INPUT_CLOSES = """
+import os, runpy, sys, threading
+threading.Thread(target=lambda: (sys.stdin.buffer.read(), os._exit(0)), daemon=True).start()
+del sys.argv[0]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
 MESSAGES = [{"role": "user", "content": "hi"}]
 
 # form -> (public path, request body)
@@ -48,8 +55,8 @@ def _refusal(status: int, message: str, **fields) -> tuple[int, dict]:
 
 EMBEDDING_TOO_LONG = _refusal(500, "input (9002 tokens) is too large to process. increase the physical batch size "
                                    "(current batch size: 8192)", type="server_error")
-CHAT_TOO_LONG = _refusal(400, "the request exceeds the available context size. try increasing the context size",
-                         type="exceed_context_size_error", n_prompt_tokens=9002, n_ctx=4096)
+CHAT_TOO_LONG = _refusal(400, "request exceeds the context window: prompt (9002 tokens) leaves no room to answer in the context "
+                              "(4096); requests are never truncated", type="invalid_request_error")
 BUSY = _refusal(503, "Loading model", type="unavailable_error")
 
 
@@ -102,7 +109,7 @@ def router(stand_in, tmp_path_factory):
     folder = tmp_path_factory.mktemp("router")
     config = compile_litellm_substrate_config({})
     config["model_list"] = [{"model_name": MODEL, "litellm_params": {
-        "model": f"openai/{MODEL}", "api_base": f"http://127.0.0.1:{stand_in.server_port}/v1", "api_key": "none"}}]
+        "model": f"openai/{MODEL}", "api_base": f"http://127.0.0.1:{stand_in.server_port}/v1", "api_key": "none", **NO_RETRIES}}]
     (folder / "config.yaml").write_text(yaml.safe_dump(config))
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
@@ -111,8 +118,9 @@ def router(stand_in, tmp_path_factory):
     env.pop("DATABASE_URL", None)
     with (folder / "log.txt").open("wb") as log:
         child = subprocess.Popen(
-            [sys.executable, str(ROOT / "gateway/litellm_launcher.py"), "--config", str(folder / "config.yaml"),
-             "--host", "127.0.0.1", "--port", str(port), "--telemetry", "False"], cwd=folder, env=env, stdout=log, stderr=log)
+            [sys.executable, "-c", RUN_UNTIL_INPUT_CLOSES, str(ROOT / "gateway/litellm_launcher.py"),
+             "--config", str(folder / "config.yaml"), "--host", "127.0.0.1", "--port", str(port), "--telemetry", "False"],
+            cwd=folder, env=env, stdin=subprocess.PIPE, stdout=log, stderr=log)
     url = f"http://127.0.0.1:{port}"
     try:
         deadline = time.monotonic() + 90
@@ -127,12 +135,8 @@ def router(stand_in, tmp_path_factory):
             time.sleep(0.1)
         yield url
     finally:
-        child.terminate()
-        try:
-            child.wait(10)
-        except subprocess.TimeoutExpired:
-            child.kill()
-            child.wait()
+        child.stdin.close()
+        child.wait(20)
 
 
 @pytest.fixture
