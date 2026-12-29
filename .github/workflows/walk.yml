@@ -15,7 +15,7 @@ permissions:
 jobs:
   walk:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 45  # the install alone took 17 minutes on 29 Dec 2026; the walk has its own limit below
     env:
       JOURNEY: ${{ inputs.journey }}
     steps:
@@ -42,6 +42,7 @@ jobs:
           npm ci --prefix web
           npx --prefix web playwright install --with-deps chromium-headless-shell
       - name: Walk
+        timeout-minutes: 15  # about 5 on the usual machine
         run: |
           mkdir -p "$RUNNER_TEMP/evidence"
           venv/bin/python .agents/skills/verify-azizam/scripts/verify.py "$JOURNEY" --evidence-dir "$RUNNER_TEMP/evidence"
