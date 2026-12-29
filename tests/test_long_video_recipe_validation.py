@@ -48,6 +48,13 @@ def test_the_shipped_recipes_still_load():
     assert set(recipes) == {"still-minute", "still-minute-fine", "voice-minute", "voice-minute-fine"}
 
 
+def nulled(place, key):
+    """The invented recipe with a JSON null, which is not the same as a part that is left out."""
+    made = copy.deepcopy(VALID)
+    (made[place] if place else made)[key] = None
+    return made
+
+
 def limited(**limits):
     """The invented recipe with one check of its own: ``limits`` are its bounds."""
     return recipe(checks=[{"measure": "flash", "says": "it flashes", **limits}])
@@ -67,13 +74,16 @@ def test_a_recipe_that_would_fail_later_is_refused_with_its_name_and_the_field(t
     named = r"recipe 'invented-loop': "
     refused = [
         (named + "id is used by more than one recipe", [[VALID, recipe(name="Another loop")]]),
-        ("recipe number 2: id must be a name", [[VALID, recipe(id=ident)] for ident in (None, "", "   ", 7, True)]),
+        ("recipe number 2: id must be a name", [[VALID, recipe(id=ident)] for ident in (None, "", "   ", 7, True)] + [[VALID, nulled(None, "id")]]),
         (named + r"clip\.fps must be a positive finite number",
-         [[recipe(clip__fps=fps)] for fps in (0, 0.0, -24, "24", None, True, math.nan, math.inf)]),
+         [[recipe(clip__fps=fps)] for fps in (0, 0.0, -24, "24", None, True, math.nan, math.inf)]
+         + [[nulled("clip", "fps")]]),
         (named + r"join\.skip_frames must be a whole number", [[recipe(join__skip_frames=skip)] for skip in (-1, 1.5, True, "2")]),
         (named + r"clip\.frames must be a list of whole numbers",
          [[recipe(clip__frames=frames)] for frames in ([25.5], [True], [25, 24.0], ["25"])]),
         (named + r"join\.shared_frames must be a whole number", [[recipe(join__shared_frames=shared)] for shared in (2.5, True, "3")]),
+        (named + r"join\.even_sound_db must be a finite number",
+         [[recipe(join__even_sound_db=even)] for even in (math.nan, math.inf, -6, "6", True)]),
         (named + "needs sizes, and clips longer than their joins",
          [[recipe(clip__frames=[8], join__skip_frames=2, join__shared_frames=3)]]),
         (named + r"checks\[0\]\.min of the check 'flash' is greater than its max",

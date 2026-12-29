@@ -115,6 +115,14 @@ def test_the_level_is_measured_on_the_very_sound_the_join_keeps(subtests, tmp_pa
                 the_level_is_measured_on_the_very_sound_the_join_keeps_case(folder, patch, skip, sound_frames)
 
 
+def test_a_check_of_the_sound_hears_only_what_the_join_keeps(tmp_path):
+    """A click in the four dropped frames is no reason to make a clip again."""
+    loud = {"measure": "sound_peak_db", "max": -12.0, "says": "too loud"}
+    work, plan = maker(tmp_path, [f"{CLICK}+{QUIET}", LOUD.replace("0.2", "0.9")], {**RECIPE, "checks": [loud]})
+    found = [[fault["measure"] for fault in work._faults(plan, clip, tmp_path / clip["use"])] for clip in plan["clips"]]
+    assert found == [[], ["sound_peak_db"]]
+
+
 def test_a_clip_without_sound_gets_silence_and_one_silent_where_it_is_kept_stays_so_and_pulls_no_neighbour(tmp_path, monkeypatch):
     """A clip with no sound at all is silence in the video. A clip whose sound is only a click in the dropped frames is
     silence too, and it is not counted, so the two clips with a sound are levelled between themselves, as if it were not there."""

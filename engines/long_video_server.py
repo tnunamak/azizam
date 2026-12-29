@@ -147,6 +147,9 @@ def load_recipes(path: Path) -> dict[str, dict[str, Any]]:
             raise ValueError(f"{where}: join.skip_frames must be a whole number, zero or more")
         if not _whole_number(join.get("shared_frames")):
             raise ValueError(f"{where}: join.shared_frames must be a whole number")
+        even = join.get("even_sound_db", 0)
+        if not _finite_number(even) or even < 0:
+            raise ValueError(f"{where}: join.even_sound_db must be a finite number, zero or more")
         seconds = recipe["seconds"]
         if "min" in seconds:
             low = seconds["min"]
@@ -589,7 +592,7 @@ class Maker:
 
     def _faults(self, plan: dict[str, Any], clip: dict[str, Any], path: Path) -> list[dict[str, Any]]:
         seen = checks.Clip(path, self.folder / "start.png", plan["width"], plan["height"], self.config.ffmpeg, self.skip,
-                           pictures=self.pictures)
+                           sound_span=(self.skip / self.fps, (clip["frames"] - self.skip) / self.fps), pictures=self.pictures)
         found: list[dict[str, Any]] = []
         if len(seen.all_frames) != clip["frames"]:  # everything after this counts in frames, so no recipe can waive it
             return [{"measure": "frames", "hard": True, "value": len(seen.all_frames), "says": "the clip has the wrong length"}]

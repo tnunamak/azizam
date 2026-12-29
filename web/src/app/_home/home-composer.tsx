@@ -609,7 +609,7 @@ export function HomeComposer({
             {runnable && mediaLimitNotice ? (
               <p className="text-muted-foreground text-meta min-w-0 max-w-full break-words text-pretty max-sm:px-1">{mediaLimitNotice}</p>
             ) : null}
-            {factsLine && !mediaLimitNotice && !(runnable && missingInput) ? (
+            {factsLine && !(runnable && (mediaLimitNotice || missingInput)) ? (
               <p className="text-muted-foreground text-meta min-w-0 max-w-full break-words text-pretty max-sm:px-1">{factsLine}</p>
             ) : null}
           </div>

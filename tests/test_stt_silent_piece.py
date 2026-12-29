@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from gateway import stt_chunking as stt
+from gateway.stt_failure import RunSite
 
 
 def refused(code="no_speech", status=400):
@@ -34,8 +35,7 @@ class SilentPieceTests(unittest.IsolatedAsyncioTestCase):
                 target_seconds=1, search_seconds=0.1, max_segment_seconds=100,
                 max_segment_declared=True, max_segments=20, max_decoded_bytes=0,
                 backend_config={})
-            site = SimpleNamespace(at=lambda *args: None, planned=lambda *args, **kwargs: None,
-                                   piece_done=lambda *args: None)
+            site = RunSite()
             cleanup = SimpleNamespace(add=lambda *args: None, release=AsyncMock())
             async def decode(src, dest, **kwargs):
                 dest.write_bytes(bytes(n * 32000))  # fixture byte length, no real recording

@@ -86,7 +86,7 @@ on 2026-10-02; those scripts are not part of the test suite.
 | **OpenAI Realtime speech-to-speech relay** (`wss://.../v1/realtime`, `/openai/v1/realtime`, without `intent=transcription`) | WebSocket session: `session.update` (instructions, voice, tools, server VAD, PCM16 24 kHz), `input_audio_buffer.append`, `speech_started`/`speech_stopped`, input transcription, `response.create`/`cancel`, audio and transcript deltas, function calls, `response.done` | Works | `tests/test_realtime_proxy.py` (relay and auth); Live: `openai` Python 2.28.0 `realtime.connect` and `@openai/agents` 0.14.3 `RealtimeSession` (voice turns, barge-in, function call) |
 | | Turn handling, tools, barge-in | Done by the sibling Hugging Face `speech-to-speech` service, not the gateway. About 1.5 to 2 s from end of speech to first audio. | same |
 | | WebRTC (`/v1/realtime/calls`), `client_secrets`, SIP, `conversation.item.truncate` (accepted, no effect), server-side audio formats other than PCM16 24 kHz, `semantic_vad` | Not supported, or not tested | documented gap |
-| **OpenAI Realtime transcription** (`/v1/realtime?intent=transcription`, `/openai/v1/realtime?intent=transcription`, WebSocket) | Gateway-native transcription sessions, PCM16 mono at 16, 24 or 48 kHz, manual commits or server VAD, transcript delta and terminal events | Works | `tests/test_realtime_transcription.py`, `tests/test_realtime_transcription_route.py` |
+| **OpenAI Realtime transcription** (`/v1/realtime?intent=transcription`, `/openai/v1/realtime?intent=transcription`, WebSocket) | Gateway-native transcription sessions, PCM16 mono at 16, 24 or 48 kHz, manual commits (`server_vad` is refused for now), transcript delta and terminal events | Works | `tests/test_realtime_transcription.py`, `tests/test_realtime_transcription_route.py` |
 | **A1111 / SD WebUI** (`/sdapi/v1`, host root) | `txt2img`, `options`, `sd-models`, `samplers`, `schedulers`, `upscalers`, `latent-upscale-modes`, `sd-vae`, `progress`, `interrupt` | Works | `tests/test_a1111_api.py`; Live: SillyTavern 1.18.0 server code against a temporary gateway |
 | | Hires fix, `restore_faces`, ADetailer and other scripts, LoRA tags, styles, variation seeds | Unsupported: 422 that names the field | same |
 | | Negative prompt, sampler, scheduler, `cfg_scale`, `clip_skip` on a model that does not use them | Dropped; the names are in the `x-azizam-ignored-params` header | same |
@@ -945,9 +945,10 @@ Use `session.type: "transcription"`, with
 `session.audio.input.format: {"type": "audio/pcm", "rate": 24000}` and
 `session.audio.input.transcription.model` set to the transcription model
 available on your gateway. The accepted mono PCM16 sample rates are 16000,
-24000 and 48000 Hz. Use server VAD when available, or set
-`session.audio.input.turn_detection` to `null` and send
-`input_audio_buffer.commit` yourself. Append base64 PCM with
+24000 and 48000 Hz. Leave `session.audio.input.turn_detection` out or set it to
+`null`, and send `input_audio_buffer.commit` yourself after each utterance. This
+version has no speech detector for these sessions, so it refuses `server_vad`
+with the code `server_vad_unavailable`. Append base64 PCM with
 `input_audio_buffer.append`; consume
 `conversation.item.input_audio_transcription.delta` (when supplied) and
 `conversation.item.input_audio_transcription.completed` or
