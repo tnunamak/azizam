@@ -490,6 +490,9 @@ class GatewayMediaJobsStoreTests(unittest.TestCase):
             "code": "media_job_cancel_conflict",
             "message": "Cancel only a job that has not finished.",
         })
+        with closing(self._client(audience="admin")) as operator:
+            result = operator.post(f"/gateway/v1/media/jobs/{seeded['job_id']}/cancel", json={})
+        self.assertEqual(result.json()["error"]["message"], "This job has already finished")
 
     def test_cancel_unknown_job_returns_404(self) -> None:
         client = self._client()

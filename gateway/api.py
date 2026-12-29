@@ -773,7 +773,7 @@ def create_gateway_router(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 content=_error_payload(
                     "invalid_media_job",
-                    _client_safe_message(str(exc), audience),
+                    "Use a supported intent and check the job fields for that intent." if audience == "client" else str(exc),
                 ),
             )
         except Exception as exc:  # noqa: BLE001
@@ -812,7 +812,7 @@ def create_gateway_router(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 content=_error_payload(
                     "invalid_media_job_query",
-                    _client_safe_message(str(exc), audience),
+                    "Set status to a valid job status or leave it out." if audience == "client" else str(exc),
                 ),
             )
         except Exception as exc:  # noqa: BLE001
@@ -914,7 +914,7 @@ def create_gateway_router(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 content=_error_payload(
                     "invalid_media_job_event_query",
-                    _client_safe_message(str(exc), audience),
+                    "Send only one cursor: after_id or after_sequence." if audience == "client" else str(exc),
                 ),
             )
         except Exception as exc:  # noqa: BLE001
@@ -985,7 +985,7 @@ def create_gateway_router(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 content=_error_payload(
                     "invalid_media_job_event",
-                    _client_safe_message(str(exc), audience),
+                    "Use progress or note as the event type and send only the fields that event accepts." if audience == "client" else str(exc),
                 ),
             )
         except Exception as exc:  # noqa: BLE001
@@ -1037,7 +1037,7 @@ def create_gateway_router(
                 status_code=status.HTTP_409_CONFLICT,
                 content=_error_payload(
                     "media_job_cancel_conflict",
-                    _client_safe_message(str(exc), audience),
+                    "Cancel only a job that has not finished." if audience == "client" else str(exc),
                 ),
             )
         except Exception as exc:  # noqa: BLE001

@@ -210,6 +210,9 @@ def test_set_model_is_remembered_per_key_and_validated(env):
         unknown = env.client.post("/sdapi/v1/options", json={"sd_model_checkpoint": "sd15"}, headers=H)
         assert hidden.status_code == unknown.status_code == 422
         assert hidden.json() == unknown.json()
+        reply = env.client.post("/sdapi/v1/txt2img", json={"prompt": "x"}, headers=H)
+        assert reply.status_code == 200
+        assert json.loads(reply.json()["info"])["sd_model_name"] == "krea"
 
 
 def test_samplers_schedulers_upscalers_and_vae_have_the_shapes_sillytavern_reads(env):
@@ -225,6 +228,7 @@ def test_samplers_schedulers_upscalers_and_vae_have_the_shapes_sillytavern_reads
 def test_progress_is_idle_when_nothing_runs(env):
     body = env.client.get("/sdapi/v1/progress", headers=H).json()
     assert body["progress"] == 0.0 and body["state"]["job_count"] == 0
+    assert body["textinfo"] is None
 
 
 # ------------------------------------------------------------------ txt2img
@@ -524,7 +528,7 @@ def _interrupt_between_callers(owner_a, owner_b, *, deny_b=False):
             if key not in owners:
                 return JSONResponse({"error": {"message": "Invalid API key."}}, status_code=401)
             # Like the proxy's AuthContext: an identity carrying the credential hash.
-            return SimpleNamespace(owner=owners[key], identity=SimpleNamespace(key_hash=f"hash-{key[-1]}"))
+            return SimpleNamespace(owner=owners[key], identity=identity(key_hash=f"hash-{key[-1]}"))
 
         async def slow_call(request, method, path, **kwargs):
             key = request.headers["authorization"]
