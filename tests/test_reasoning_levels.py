@@ -357,6 +357,27 @@ def test_no_thinking_at_another_door_is_no_thinking_at_the_engine(engine, monkey
     assert sent.json["reasoning_effort"] == "none" and sent.json["thinking_budget_tokens"] == 0
 
 
+@pytest.mark.parametrize("declared, asked, used", [
+    (["none", "minimal", "high"], "minimal", "minimal"),
+    (FOUR, "minimal", "low"),
+    (None, "minimal", None),
+    (FOUR, "none", "none"),
+])
+def test_responses_minimal_uses_the_selected_engines_levels(engine, monkeypatch, fake_upstreams, declared, asked, used):  # noqa: F811
+    models = [{**engine[0], "reasoning_efforts": declared}, engine[1]]
+    monkeypatch.setitem(proxy.config["backends"]["eng"], "models", models)
+    fake_upstreams.router.add(f"127.0.0.1:{proxy.PROXY_PORT}", ResponseTap(proxy.app))
+    fake = routed_engine(monkeypatch, fake_upstreams)
+    response = asyncio.run(_post({"model": "base", "input": "hi", "reasoning": {"effort": asked}}, "/v1/responses"))
+    assert response.status_code == 200, response.text
+    [sent] = fake.calls("chat")
+    assert sent.json.get("reasoning_effort") == used
+    assert (sent.json.get("chat_template_kwargs", {}).get("enable_thinking") is False) == (used in (None, "none"))
+    if used == "low":
+        assert response.headers["x-azizam-reasoning-effort-asked"] == "minimal"
+        assert response.headers["x-azizam-reasoning-effort-used"] == "low"
+
+
 @pytest.mark.parametrize("stream", [False, True])
 @pytest.mark.parametrize("path, asks", [
     ("/v1/messages", {"max_tokens": 16, "output_config": {"effort": "medium"}, "thinking": {"type": "adaptive"}}),

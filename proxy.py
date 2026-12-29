@@ -35984,7 +35984,7 @@ async def create_response(request: Request):
             )
             tool_mapping = responses_translator.ToolMapping(req_body, prior_messages)
             cc_body = responses_translator.to_chat_completions(
-                req_body, prior_messages=prior_messages, tool_mapping=tool_mapping
+                req_body, prior_messages=prior_messages, tool_mapping=tool_mapping, defer_minimal=True,
             )
         except responses_translator.ResponsesTranslationError as e:
             return _responses_error(e.message, code=e.code, param=e.param, status=e.status)
@@ -36735,13 +36735,15 @@ def _prepare_resolved_openai_request(
     # Callers must not pick an adapter; only an operator's model row may (its overlay sets `lora`
     # below). Dropping it here, before any transform, keeps that true for every local record.
     prepared.pop("lora", None)
+    note = level_note if level_note is not None else {}
+    if note.get("responses_minimal") and not (target and target.reasoning_efforts):
+        responses_translator.apply_binary_minimal(prepared)
     if target is None:
         return None, prepared, None
     source = runtime_config if runtime_config is not None else config
     specs = request_adjustments(target, _per_backend_transform_specs(
         execution_service_id, runtime_config=source,
     ))
-    note = level_note if level_note is not None else {}
     note.pop("settled", None)
     context = _TransformContext({"request_path": request_path, "reasoning": source.get("reasoning") or {},
                                  "reasoning_efforts": target.reasoning_efforts, **note})
@@ -36770,9 +36772,11 @@ def _level_note(request: Request) -> dict[str, Any]:
     step = model_fallbacks.current()
     noted_for, note = getattr(request.state, "level_note", None) or (None, None)
     if note is None or noted_for != step:
+        owner_level = step is not None and step.reasoning_effort is not None
         note = {
             "thinking_off": bool(request.headers.get(_THINKING_NOT_REQUESTED_HEADER)) and _is_internal_protocol_forward(request),
-            "owner_level": step is not None and step.reasoning_effort is not None,
+            "responses_minimal": not owner_level and getattr(request.state, "responses_minimal", False),
+            "owner_level": owner_level,
         }
         request.state.level_note = (step, note)
     return note
@@ -37561,6 +37565,9 @@ async def _forward_litellm_proxy_request(
             return admission
 
         identity = auth_context.identity
+        if _level_note(request).get("responses_minimal"):
+            body_json = dict(body_json)
+            responses_translator.apply_binary_minimal(body_json)
         if request.headers.get(_THINKING_NOT_REQUESTED_HEADER) and _is_internal_protocol_forward(request):
             body_json = {key: value for key, value in body_json.items() if key != "reasoning_effort"}
         return await provider_execution.execute_paid_litellm(
@@ -38122,6 +38129,9 @@ async def _try_protocol_request(request, auth_context, op, *, body=None, receipt
         return _protocol_failure(error)
     if target is None:
         return None
+    if op == "chat" and _level_note(request).get("responses_minimal"):
+        body = dict(body)
+        responses_translator.apply_binary_minimal(body)
     dimensions = None
     if op == "chat":
         try:
@@ -38338,6 +38348,10 @@ async def _handle_openai_litellm_request(request: Request, request_path: str) ->
     parsed_body, parse_error = parse_openai_json_body(body_peek)
     if parse_error is not None:
         return parse_error
+    if is_trusted_loopback and parsed_body.get("reasoning_effort") == "minimal":
+        outer_receipt = auth_context.retention_receipt
+        if outer_receipt is not None and outer_receipt.protocol == "openai.responses":
+            request.state.responses_minimal = True
 
     if request_path == "/v1/embeddings":
         input_error = embedding_input_error(parsed_body, path=request.scope["path"], translated=is_trusted_loopback)

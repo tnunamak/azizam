@@ -875,7 +875,9 @@ def prepare_route_request(body, record, provider, *, surface):
         if any(not isinstance(tool, Mapping) or tool.get("type") != "function" for tool in tools):
             raise RequestError("route_fields_unsupported", "This route cannot preserve these tools.")
         try:
-            body = responses_translator.to_chat_completions(dict(body))
+            body = responses_translator.to_chat_completions(
+                dict(body), defer_minimal=provider is None and bool(record.get("reasoning_efforts")),
+            )
         except responses_translator.ResponsesTranslationError as error:
             raise RequestError(error.code, error.message, param=error.param) from error
     payload = {**body, "model": str(record["id"])}
