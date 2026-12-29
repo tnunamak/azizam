@@ -24,7 +24,7 @@ def test_the_extra_directory_adds_kinds_after_the_shipped_ones(tmp_path, monkeyp
 
 def test_without_the_setting_only_the_shipped_kinds_load(monkeypatch):
     monkeypatch.delenv(subscription_kinds.EXTRA_KINDS_DIR_ENV, raising=False)
-    assert set(subscription_kinds.load_kinds()) == {"chatgpt", "claude"}
+    assert set(subscription_kinds.load_kinds()) == {"chatgpt", "chatgpt-voice", "claude"}
 
 
 def test_a_repeated_kind_id_fails_instead_of_replacing_the_shipped_row(tmp_path, monkeypatch):
