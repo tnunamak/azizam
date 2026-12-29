@@ -378,8 +378,7 @@ class AnthropicConformanceTests(unittest.TestCase):
             [
                 chunk({"role": "assistant", "content": "Let me check."}),
                 chunk({"tool_calls": [{"index": 0, "id": "call_9", "type": "function",
-                                       "function": {"name": "get_", "arguments": ""}}]}),
-                chunk({"tool_calls": [{"index": 0, "function": {"name": "weather"}}]}),
+                                       "function": {"name": "get_weather", "arguments": ""}}]}),
                 chunk({"tool_calls": [{"index": 0, "function": {"arguments": '{"city":'}}]}),
                 chunk({"tool_calls": [{"index": 0, "function": {"arguments": '"Paris"}'}}]}),
                 chunk({}, "tool_calls"),

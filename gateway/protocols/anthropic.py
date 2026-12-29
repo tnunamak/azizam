@@ -518,7 +518,7 @@ class MessagesStreamTranslator:
         self._next_index = 0
         self._open_kind: str | None = None
         # Anthropic tool blocks must be contiguous (start, deltas, stop). The
-        # first tool call streams once its name is complete; another call that starts while it is
+        # first tool call streams live; a later call that starts while it is
         # open is buffered whole and sent after it, so arguments that arrive
         # interleaved by upstream index stay with their own call.
         self._live_tool_key: Any = None
@@ -669,7 +669,7 @@ class MessagesStreamTranslator:
         if self._tagged_shown or not self.thinking or not reasoning:
             return []
         self._tagged_shown = True
-        if self._open_kind == "tool_use" or self._pending_tools:
+        if self._open_kind == "tool_use":
             self._hold("thinking", reasoning)
             return []
         return self._thinking_frames(reasoning)
@@ -700,7 +700,7 @@ class MessagesStreamTranslator:
 
         # Opening a text or thinking block would stop the open tool blocks, and
         # an upstream may still send their arguments; hold it until they stop.
-        holding = self._open_kind == "tool_use" or bool(self._pending_tools)
+        holding = self._open_kind == "tool_use"
         reasoning = delta.get("reasoning_content")
         if isinstance(reasoning, str) and reasoning:
             if not self.thinking:
@@ -756,19 +756,10 @@ class MessagesStreamTranslator:
             if call.get("id") and pending["synthetic_id"]:
                 pending["block"]["id"] = call["id"]
                 pending["synthetic_id"] = False
-            if isinstance(fn.get("name"), str):
-                pending["block"]["name"] += fn["name"]
+            if fn.get("name") and not pending["block"]["name"]:
+                pending["block"]["name"] = fn["name"]
             if arguments:
                 pending["arguments"].append(arguments)
-            # A block's name cannot change after its start. An arguments-only
-            # delta ends the name prefix and lets the first call stream live.
-            if (arguments and not fn.get("name") and pending["block"]["name"]
-                    and self._open_kind != "tool_use" and len(self._pending_tools) == 1 and not self._held):
-                del self._pending_tools[key]
-                frames.extend(self._open_block("tool_use", pending["block"]))
-                self._live_tool_key = key
-                frames.append(self._delta({"type": "input_json_delta", "partial_json": "".join(pending["arguments"])}))
-                return frames
             return []
         if key != self._live_tool_key:
             block = {
@@ -778,12 +769,16 @@ class MessagesStreamTranslator:
                 "input": {},
             }
             self._emitted_tool = True
-            self._pending_tools[key] = {
-                "block": block,
-                "synthetic_id": not call.get("id"),
-                "arguments": [arguments] if arguments else [],
-            }
-            return []
+            if self._open_kind == "tool_use":
+                self._pending_tools[key] = {
+                    "block": block,
+                    "synthetic_id": not call.get("id"),
+                    "arguments": [arguments] if arguments else [],
+                }
+                return []
+            frames.extend(self._close_and_flush_tools())
+            frames.extend(self._open_block("tool_use", block))
+            self._live_tool_key = key
         if arguments:
             frames.append(
                 self._delta({"type": "input_json_delta", "partial_json": arguments})
@@ -803,7 +798,7 @@ class MessagesStreamTranslator:
 
         held = self._splitter.finish()
         if held:
-            if self._open_kind == "tool_use" or self._pending_tools:
+            if self._open_kind == "tool_use":
                 self._hold("text", held)
             else:
                 frames.extend(self._text_frames(held))
