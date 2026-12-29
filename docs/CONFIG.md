@@ -309,6 +309,10 @@ engine page shows which values came from there (`stt_chunking.from_bundled_defau
 | `native_long_audio_offline` | `true` when the engine takes long offline transcription audio whole. |
 | `native_long_audio_streaming` | `true` when the engine takes long streaming transcription audio whole. |
 
+A silence that is long for a piece (a fifth of `target_seconds`, at least 3 seconds) gets a piece of its own, because an engine can lose
+speech that is only a small part of a piece. This holds for a recording below `threshold_seconds` too. Nothing is left out. An engine that
+charges, or that sets `native_long_audio_offline`, keeps the usual cuts.
+
 An engine that reads only WAV declares `upload_format: wav16k` in its service record, beside `chunking`. The gateway then
 turns every upload (MP3, M4A, OGG, FLAC, WebM) into a 16 kHz mono WAV before it sends it. Left out, or `as_sent`, the file goes to the
 engine as it came. The owner sets it on the engine's page ("Convert recordings to WAV first"). An entry written by hand

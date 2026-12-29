@@ -527,7 +527,8 @@ class Measurements:
         segments = [(0.0, duration)]
         if settings["enabled"]:
             try:
-                segments = stt_chunking.plan_quietest_frame_segments(duration_seconds=duration,
+                silences = stt_chunking.long_silences(pcm, duration_seconds=duration, target_seconds=settings["target_seconds"])
+                segments = stt_chunking.plan_around_silences(duration_seconds=duration, silences=silences,
                     quietest_frame=stt_chunking.quietest_frame_reader(pcm), target_seconds=settings["target_seconds"],
                     search_seconds=settings["search_seconds"], max_segment_seconds=settings["max_segment_seconds"], max_segments=512)
             finally:

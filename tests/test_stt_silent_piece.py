@@ -115,28 +115,39 @@ class LongSilenceTests(unittest.IsolatedAsyncioTestCase):
             (((ROOM, 26), (SPEECH, 5)), [(26, 31)]),
             (((SPEECH, 5), (0, 20), (SPEECH, 5)), [(0, 5), (25, 30)]),
             (((SPEECH, 70), (ROOM, 200), (SPEECH, 0.5), (ROOM, 9)), [(270, 270.5)]),
+            (((ROOM, 20), (SPEECH, 0.4), (ROOM, 20)), [(20, 20.4)]),
         ):
             with self.subTest(parts=parts):
                 pcm.write_bytes(recording(*parts))
                 total = sum(seconds for _, seconds in parts)
                 options = dict(self.usual, quietest_frame=stt.quietest_frame_reader(pcm), duration_seconds=total)
-                pieces = stt.plan_around_silences(silences=stt.long_silences(pcm, shortest_seconds=6), **options)
+                pieces = stt.plan_around_silences(silences=stt.long_silences(pcm, duration_seconds=total, target_seconds=30), **options)
                 self.assertEqual((pieces[0][0], pieces[-1][1]), (0, total))
                 self.assertEqual([end for _, end in pieces[:-1]], [start for start, _ in pieces[1:]])
                 for low, high in spoken_at:
                     [piece] = [piece for piece in pieces if piece[0] <= low and high <= piece[1]]
-                    self.assertLessEqual(piece[1] - piece[0], high - low + 2.2)
+                    self.assertLessEqual(piece[1] - piece[0], high - low + 3.1)
                 # Too many pieces for the engine's limit: the usual plan, not a refusal.
                 options["max_segments"] = len(stt.plan_quietest_frame_segments(**options))
                 if options["max_segments"] < len(pieces):
-                    self.assertEqual(stt.plan_around_silences(silences=stt.long_silences(pcm, shortest_seconds=6), **options),
+                    self.assertEqual(stt.plan_around_silences(silences=stt.long_silences(pcm, duration_seconds=total, target_seconds=30), **options),
                                      stt.plan_quietest_frame_segments(**options))
+        # Settings at their edge: every piece keeps a length and the hard maximum, else the usual plan is taken.
+        pcm.write_bytes(recording((SPEECH, 9.3), (ROOM, 3.1), (SPEECH, 31.7), (ROOM, 7), (SPEECH, 12.4)))
+        for target, search, rate in ((8, 2, 16000), (8, 0, 11025), (30, 0, 11025), (5, 2.5, 44100)):
+            pieces = stt.plan_around_silences(
+                duration_seconds=63.5, silences=stt.long_silences(pcm, duration_seconds=63.5, target_seconds=target),
+                quietest_frame=stt.quietest_frame_reader(pcm), target_seconds=target, search_seconds=search,
+                max_segment_seconds=target, max_segments=99, sample_rate=rate)
+            counts = [round(high * rate) - round(low * rate) for low, high in pieces]
+            self.assertTrue(0 < min(counts) and max(counts) <= target * rate, (target, search, rate, pieces))
         for parts in (((SPEECH, 40), (ROOM, 5), (SPEECH, 40)), ((0, 90),), ((ROOM, 90),)):
             pcm.write_bytes(recording(*parts))   # a short pause, or no speech to tell from the silence
-            self.assertEqual(stt.long_silences(pcm, shortest_seconds=6), [], parts)
+            total = sum(seconds for _, seconds in parts)
+            self.assertEqual(stt.long_silences(pcm, duration_seconds=total, target_seconds=30), [], parts)
 
     async def test_a_short_recording_with_a_long_silence_is_cut_and_an_engine_that_charges_keeps_its_plan(self):
-        async def run(parts, *, priced=False, native=False):
+        async def run(parts, *, priced=False, native=False, refuses=(2,)):
             source, sent = self.folder / "source.wav", []
             source.write_bytes(b"fixture")
             total = sum(seconds for _, seconds in parts)
@@ -148,7 +159,7 @@ class LongSilenceTests(unittest.IsolatedAsyncioTestCase):
 
             async def post(path, name):
                 sent.append(name)
-                silent = len(sent) == 2   # the engine refuses the silence, and reports what the speech used
+                silent = len(sent) in refuses   # the engine refuses a silence or a click, and reports what the speech used
                 return refused() if silent else spoken(f"part {len(sent)}", True, usage=True)
 
             with patch.multiple(stt, _validate_media_paths=lambda *a, **kw: None, request_supports_chunking=lambda *a, **kw: True,
@@ -163,7 +174,12 @@ class LongSilenceTests(unittest.IsolatedAsyncioTestCase):
         paused = ((SPEECH, 5), (ROOM, 20), (SPEECH, 5))
         outcome = await run(paused)
         self.assertEqual((outcome.mode, outcome.merged_payload["text"]), ("chunked", "part 1 part 3"))
-        self.assertEqual([word["start"] for word in outcome.merged_payload["words"]], [0.1, 24.1])
+        first, last = (word["start"] for word in outcome.merged_payload["words"])
+        self.assertEqual(first, 0.1)
+        self.assertTrue(23.5 <= last <= 24.7, last)
+        clicked = ((SPEECH, 5), (ROOM, 10), (SPEECH, 0.2), (ROOM, 10), (SPEECH, 5))
+        outcome = await run(clicked, refuses=(2, 3, 4))
+        self.assertEqual((outcome.mode, outcome.merged_payload["text"]), ("chunked", "part 1 part 5"))
         for case in ({"priced": True}, {"native": True}):
             self.assertEqual((await run(paused, **case)).mode, "passthrough", case)
         self.assertEqual((await run(((SPEECH, 30),))).mode, "passthrough")
