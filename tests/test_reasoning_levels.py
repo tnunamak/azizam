@@ -378,6 +378,16 @@ def test_responses_minimal_uses_the_selected_engines_levels(engine, monkeypatch,
         assert response.headers["x-azizam-reasoning-effort-used"] == "low"
 
 
+def test_responses_none_refuses_a_model_that_cannot_turn_reasoning_off(engine, monkeypatch, fake_upstreams):  # noqa: F811
+    models = [{**engine[0], "reasoning_efforts": ["low", "high"]}, engine[1]]
+    monkeypatch.setitem(proxy.config["backends"]["eng"], "models", models)
+    fake_upstreams.router.add(f"127.0.0.1:{proxy.PROXY_PORT}", ResponseTap(proxy.app))
+    fake = routed_engine(monkeypatch, fake_upstreams)
+    response = asyncio.run(_post({"model": "base", "input": "hi", "reasoning": {"effort": "none"}}, "/v1/responses"))
+    assert response.status_code == 400, response.text
+    assert fake.calls("chat") == []
+
+
 @pytest.mark.parametrize("stream", [False, True])
 @pytest.mark.parametrize("path, asks", [
     ("/v1/messages", {"max_tokens": 16, "output_config": {"effort": "medium"}, "thinking": {"type": "adaptive"}}),

@@ -36777,6 +36777,7 @@ def _level_note(request: Request) -> dict[str, Any]:
         owner_level = step is not None and step.reasoning_effort is not None
         note = {
             "thinking_off": bool(request.headers.get(_THINKING_NOT_REQUESTED_HEADER)) and _is_internal_protocol_forward(request),
+            "responses_loopback": getattr(request.state, "responses_loopback", False),
             "responses_minimal": not owner_level and getattr(request.state, "responses_minimal", False),
             "owner_level": owner_level,
         }
@@ -38353,10 +38354,11 @@ async def _handle_openai_litellm_request(request: Request, request_path: str) ->
     parsed_body, parse_error = parse_openai_json_body(body_peek)
     if parse_error is not None:
         return parse_error
-    if is_trusted_loopback and parsed_body.get("reasoning_effort") == "minimal":
+    if is_trusted_loopback:
         outer_receipt = auth_context.retention_receipt
         if outer_receipt is not None and outer_receipt.protocol == "openai.responses":
-            request.state.responses_minimal = True
+            request.state.responses_loopback = True
+            request.state.responses_minimal = parsed_body.get("reasoning_effort") == "minimal"
 
     if request_path == "/v1/embeddings":
         input_error = embedding_input_error(parsed_body, path=request.scope["path"], translated=is_trusted_loopback)

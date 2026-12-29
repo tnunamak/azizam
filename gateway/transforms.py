@@ -985,6 +985,11 @@ class SettleReasoningEffortTransform:
         off = not ctx.get("owner_level") and (switch is False or bool(ctx.get("thinking_off")))
         if asked is None and not off:
             return body
+        # Responses asks for off explicitly. Refuse a model that cannot provide it.
+        if "none" not in levels and not ctx.get("owner_level") and (
+            (path == "reasoning.effort" and asked == "none") or (ctx.get("responses_loopback") and off)
+        ):
+            raise TransformRequestError("This model cannot turn reasoning off.", param="reasoning.effort")
         try:
             used = settled_effort("none" if asked is None else asked, levels)
             if off:
