@@ -153,7 +153,7 @@ _USER_PARTS = "user-parts"
 _USER_ROLES = ("user", _USER_PARTS)
 _PICTURE_PARTS = ("image_url", "input_image")
 _FILE_PARTS = ("file", "input_file")
-_PDF = re.compile(r"data:application/pdf;base64,([A-Za-z0-9+/=\s]+)", re.IGNORECASE)
+_PDF = re.compile(r"data:application/pdf(?:;[^,;]*)*;base64,([A-Za-z0-9+/=\s]+)", re.IGNORECASE)
 
 
 def _refused_part(part: Any, *, param: str, why: str = "is not supported here for this plan model") -> RequestError:
@@ -245,10 +245,10 @@ def _answer_schema(fmt: Any, *, param: str) -> str | None:
                            "schema.", param=param)
     try:
         jsonschema.validators.validator_for(schema).check_schema(schema)
-    except jsonschema.SchemaError as problem:
-        raise RequestError("plan_unsupported_parameter", f"The schema is not a valid JSON Schema: {problem.message[:200]}",
-                           param=param) from None
-    text = json.dumps(schema, sort_keys=True, separators=(",", ":"))
+        text = json.dumps(schema, sort_keys=True, separators=(",", ":"))
+    except Exception as problem:  # noqa: BLE001 - a caller's schema: its checker also fails on odd types and deep nesting
+        why = f": {problem.message[:200]}" if isinstance(problem, jsonschema.SchemaError) else "."
+        raise RequestError("plan_unsupported_parameter", f"The schema is not a valid JSON Schema{why}", param=param) from None
     if len(text) > _MAX_SCHEMA_BYTES:
         raise RequestError("plan_unsupported_parameter", f"The schema is longer than {_MAX_SCHEMA_BYTES} characters.",
                            param=param)
@@ -605,7 +605,10 @@ def _user_fragments(text: str) -> list[str | tuple[str, dict[str, Any] | None]]:
         if part["type"] == "file":
             files += 1
             data = "".join(part["file"]["file_data"].split(",", 1)[1].split())
-            whole = data.startswith("JVBERi")  # "%PDF-" in base64
+            try:
+                whole = base64.b64decode(data, validate=True).startswith(b"%PDF-")
+            except ValueError:
+                whole = False
             fragments.append((f"file {files}", {"type": "document", "source": {
                 "type": "base64", "media_type": "application/pdf", "data": data}} if whole else None))
             continue
@@ -984,7 +987,10 @@ class _Run:
                         yield item
                 return
             fresh, pictures = False, True
-            addresses = await asyncio.to_thread(_addresses, self._payload["turns"])
+            # The addresses of older messages, then those of the newest: an old one has more likely died.
+            turns = self._payload["turns"]
+            older, newest = await asyncio.to_thread(lambda: (_addresses(turns[:-1]), _addresses(turns[-1:])))
+            addresses = [found for found in (older, newest) if found]
             while True:
                 attempt = await self._runner._plan(self._kind, self._payload, self._credential, fresh=fresh, pictures=pictures)
                 outcome = None
@@ -1004,8 +1010,8 @@ class _Run:
                     pictures = False
                 elif outcome == "address_dead" and addresses:
                     # Perhaps an older one, in the session: a new session, with a mark in the place of each address.
-                    self._runner._refused_pictures.add(attempt.conversation, addresses)
-                    addresses, fresh = [], True
+                    self._runner._refused_pictures.add(attempt.conversation, addresses.pop(0))
+                    fresh = True
                 elif outcome is not None:
                     yield self._failed("runner_session_lost")
                     return

@@ -39,7 +39,7 @@ def test_discovery_derives_rows_and_pins_without_mutating_source(connected):
     assert services == original
 
 
-@pytest.mark.parametrize('kind,inputs', [('claude', ('text', 'image')), ('chatgpt', ('text', 'image')), ('unknown', None)])
+@pytest.mark.parametrize('kind,inputs', [('claude', ('text', 'image', 'file')), ('chatgpt', ('text', 'image', 'file')), ('unknown', None)])
 def test_a_plan_model_says_which_inputs_it_takes(kind, inputs):
     snapshot = build(connection_service(), connection_models={'test-owner': {'models': {'alpha': []}, 'kind': kind}})
     assert snapshot.services['plan-source']['config']['models'][0].get('input_modalities') == inputs

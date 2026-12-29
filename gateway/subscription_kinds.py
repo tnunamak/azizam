@@ -201,7 +201,7 @@ def normalize_kind(raw: Mapping[str, Any], *, source: Path | str = "<memory>") -
             not isinstance(name, str) or not name.isascii() or not name.isidentifier()
             for name in dropped_fields)):
         raise ValueError(f"{source}: dropped_fields must be a list of parameter names")
-    modalities = raw.get("input_modalities", [])
+    modalities = raw.get("input_modalities") or []
     if not isinstance(modalities, list) or any(item not in INPUT_MODALITIES for item in modalities):
         raise ValueError(f"{source}: input_modalities must be a list of {', '.join(INPUT_MODALITIES)}")
     oauth, upstream = raw.get("oauth") or {}, raw.get("upstream") or {}
