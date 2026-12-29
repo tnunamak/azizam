@@ -1834,10 +1834,10 @@ async def _execute_chunking(
                     advised = retry_after(next((v for k, v in response.headers.items() if k.lower() == "retry-after"), None))
                     if advised is not None and int(advised) >= deadline_at - time.monotonic():
                         break  # keep the refusal when the requested wait cannot fit
-                site.retried(failure, part_try + 1)
                 delay = int(advised) if advised is not None else stt_failure.RETRY_DELAYS_S[part_try - 1]
                 await await_with_cancellation(asyncio.sleep(delay), cancellation_waiters=cancellation_waiters,
                                               deadline_at=deadline_at, on_cancel=on_cancel)
+                site.retried(failure, part_try + 1)
             if not upstream_response_succeeded(response.status_code):
                 site.at("read")  # the engine answered, and refused this piece
                 return ChunkingOutcome(

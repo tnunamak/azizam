@@ -204,11 +204,13 @@ class PartRetryTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as temp_dir, patch.object(stt_failure, "RETRY_DELAYS_S", (30.0, 30.0)):
             post = _scripted({3: [_lost()]})
             started = time.monotonic()
-            with contextlib.redirect_stdout(io.StringIO()):
+            with contextlib.redirect_stdout(io.StringIO()) as journal:
                 error, site, _ = await _drive(Path(temp_dir), post, deadline_s=0.3)
             self.assertLess(time.monotonic() - started, 5)
             self.assertIsInstance(error, stt_chunking.SttDeadlineExceeded)
             self.assertEqual(stt_failure.classify(error, site).cause, "deadline")
+            self.assertEqual(site.retries, 0)
+            self.assertNotIn("retrying", journal.getvalue())
             self.assertEqual([part for part, _ in post.calls], [1, 2, 3])  # the retry was never started
 
     async def test_cancellation_during_a_retry_wait_cancels_the_request(self):
