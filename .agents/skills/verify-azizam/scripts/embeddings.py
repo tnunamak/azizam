@@ -95,9 +95,9 @@ def embeddings(run, rows):
 
     answer, said = ask("/openai/v1/embeddings", input="fixture text that is too long")
     refusal = said.get("error") or {}
-    # Today the engine's exact reason is replaced by a generic refusal.
-    row("engine-says-too-long", (400, "invalid_request_error", "context_length_exceeded", "This text has 9000 tokens, and the model takes 8192."), (answer.status_code, refusal.get("type"), refusal.get("code"), refusal.get("message")),
-        known=refusal.get("message") == "The engine rejected the request.")
+    row("engine-says-too-long", (400, "invalid_request_error", "context_length_exceeded",
+                                 "The request is longer than the model's context window."),
+        (answer.status_code, refusal.get("type"), refusal.get("code"), refusal.get("message")))
     answer, said = ask("/openai/v1/embeddings", input=texts[0], model="fixture-nobody")
     refusal = said.get("error") or {}
     row("model-that-nobody-has", (400, "model_not_found", "model"), (answer.status_code, refusal.get("code"), refusal.get("param")))

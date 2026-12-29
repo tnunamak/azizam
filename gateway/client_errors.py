@@ -126,6 +126,13 @@ _BUSY = re.compile(r"\b(?:rate|quota|queued?|load|overloaded|busy|memory|per (?:
 
 # The app's own limit for the answer. An error that names it is about the answer, however short the chat is.
 _ANSWER_LIMIT = re.compile(r"\bmax_(?:completion_|output_|new_)?tokens\b", re.IGNORECASE)
+# A router can keep only the sentence and lose the error code. The two
+# counts decide the comparison, never the limit we tell the caller.
+_INPUT_AND_LIMIT = re.compile(
+    r"\b(?:text|input|prompt) (?:has|contains) ([0-9]{1,12}) tokens?,? (?:and |but )?"
+    r"(?:the |this )?model (?:takes|accepts|supports) (?:up to |at most )?([0-9]{1,12})\b(?![.,][0-9])",
+    re.IGNORECASE,
+)
 
 
 def _says_too_long(words: str, *, embeddings: bool) -> bool:
@@ -133,7 +140,8 @@ def _says_too_long(words: str, *, embeddings: bool) -> bool:
         return False
     parts = re.split(r"[.;]\s", words)
     if embeddings:
-        return any(_TOO_LONG.search(part) or (_OVER.search(part) and _OF_TOKENS.search(part)) for part in parts)
+        return any(_TOO_LONG.search(part) or (_OVER.search(part) and _OF_TOKENS.search(part)) for part in parts) or any(
+            int(used) > int(limit) > 0 for used, limit in _INPUT_AND_LIMIT.findall(words))
     # A picture can be too large too, so in a chat the words must name tokens or the context.
     return not _ANSWER_LIMIT.search(words) and any(
         (_TOO_LONG.search(part) and _OF_TOKENS.search(words)) or (_OVER.search(part) and _OF_CONTEXT.search(part)) for part in parts)
