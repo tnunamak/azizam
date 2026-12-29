@@ -601,7 +601,7 @@
                 "observed_at": "<time>",
                 "quality": "declared",
                 "resource_class": "disk",
-                "value": 6
+                "value": 5
               },
               {
                 "name": "total_disk_mb",

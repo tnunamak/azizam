@@ -480,7 +480,8 @@ for _scenario in ("stt_json", "stt_verbose_json", "stt_chunked", "stt_stream_nat
         RERECORDED[_scenario] += "; the receipt names the model that was asked for and the engine's model that was used"
 RERECORDED["stt_chunked"] += (
     "; the four generated WAV pieces use the transcription protocol's 16 kHz mono default instead of the "
-    "recording's 8 kHz. Only their lengths, RIFF sizes, digests and multipart content lengths change."
+    "recording's 8 kHz. Their lengths, RIFF sizes, digests and multipart content lengths change. "
+    "Reusing the planning audio for extraction reduces the receipt's requested disk space from 6 to 5 MiB."
 )
 
 # A shared app can say who made something (docs/design/SIGNED_NAMES.md): the stored video job gains the named person, empty here.
