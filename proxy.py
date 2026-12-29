@@ -6831,7 +6831,10 @@ def _stt_engine_answer(
     response = _stt_response_from_upstream(upstream, form_fields, **shaping)
     if stt_chunking.upstream_response_succeeded(upstream.status_code):
         return response
-    return _stt_fail(receipt, site, response, cause="engine_refused", stage="read", detail={"status": upstream.status_code})
+    cause = stt_failure.refusal_cause(upstream.status_code, upstream.body)
+    if cause != "engine_refused":
+        _with_error_fields(response, {"message": stt_failure.person_sentence(cause)})
+    return _stt_fail(receipt, site, response, cause=cause, stage="read", detail={"status": upstream.status_code})
 
 
 async def proxy_stt_request(request: Request, auth_context: AuthContext, *, final: bool = True, **attempt: Any) -> Response:

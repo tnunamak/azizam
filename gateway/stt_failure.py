@@ -32,7 +32,7 @@ except ImportError:  # pragma: no cover - the package's older name
 CAUSES = (
     "engine_unavailable", "engine_connection_lost", "engine_timeout", "engine_refused", "engine_not_admitted",
     "low_memory", "disk_full", "capacity_busy",
-    "media_tool_failed", "media_tool_timeout", "invalid_audio", "too_long", "too_many_segments",
+    "media_tool_failed", "media_tool_timeout", "invalid_audio", "no_speech", "too_long", "too_many_segments",
     "response_too_large", "invalid_backend_payload", "merge_failed", "split_incompatible",
     "upload_rejected", "configuration_refused", "file_unreadable", "cleanup_failed",
     "deadline", "cancelled", "internal_error",
@@ -125,6 +125,30 @@ MEMORY_RESUME_AVG10, MEMORY_FLOOR_PERCENT = _CATALOG.memory_resume_avg10, _CATAL
 
 def person_sentence(cause: str) -> str:
     return _ROWS[cause].person
+
+
+_NO_SPEECH = re.compile(
+    r"\b(?:(?:no speech|only silence) (?:was )?(?:detected|found)|silence (?:instead of|where) speech)\b",
+    re.IGNORECASE,
+)
+
+
+def refusal_cause(status: int, body: bytes) -> str:
+    """Classify a refused recording. Neither the words nor an unknown code leave here."""
+    if status not in (400, 422):
+        return "engine_refused"
+    try:
+        payload = json.loads(body)
+    except (ValueError, TypeError):
+        return "engine_refused"
+    error = payload.get("error") if isinstance(payload, dict) else None
+    if isinstance(error, dict):
+        if error.get("code") in ("no_speech", "no_speech_detected"):
+            return "no_speech"
+        error = error.get("message")
+    if isinstance(error, str) and _NO_SPEECH.search(error):
+        return "no_speech"
+    return "engine_refused"
 
 
 def owner_sentence(cause: str) -> str:
