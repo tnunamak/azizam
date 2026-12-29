@@ -180,6 +180,7 @@ def normalize_kind(raw: Mapping[str, Any], *, source: Path | str = "<memory>") -
     if not kind_id or not kind_id.replace("-", "").replace("_", "").isalnum():
         raise ValueError(f"{source}: invalid subscription kind id")
     # Static imports here avoid coupling the data types to implementation import order.
+    from gateway.model_metadata import INPUT_MODALITIES
     from gateway.provider_connections import CONNECT_MECHANISMS
     from gateway.provider_protocols import REQUEST_PROTOCOLS
 
@@ -201,8 +202,8 @@ def normalize_kind(raw: Mapping[str, Any], *, source: Path | str = "<memory>") -
             for name in dropped_fields)):
         raise ValueError(f"{source}: dropped_fields must be a list of parameter names")
     modalities = raw.get("input_modalities", [])
-    if not isinstance(modalities, list) or any(item not in ("text", "image") for item in modalities):
-        raise ValueError(f"{source}: input_modalities must be a list of text and image")
+    if not isinstance(modalities, list) or any(item not in INPUT_MODALITIES for item in modalities):
+        raise ValueError(f"{source}: input_modalities must be a list of {', '.join(INPUT_MODALITIES)}")
     oauth, upstream = raw.get("oauth") or {}, raw.get("upstream") or {}
     prefix = str(raw.get("model_prefix") or "").strip()
     if not prefix or "/" in prefix:
