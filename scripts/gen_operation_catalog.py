@@ -4,10 +4,16 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from tempfile import TemporaryDirectory
 from pathlib import Path
 
 import yaml
+
+# The script is also invoked directly by the catalog agreement check.
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from gateway.strict_yaml import safe_load_strict
 
 
 PROJECTED = (
@@ -114,7 +120,7 @@ LOCAL_EXPORTS = "intent_exports"
 
 def local_capability_gaps(source: Path) -> list[dict[str, str]]:
     """Conservatively enumerate gaps without copying payloads or inventing relations."""
-    document = yaml.safe_load(source.read_text(encoding="utf-8"))
+    document = safe_load_strict(source.read_text(encoding="utf-8"))
     if not isinstance(document, dict) or set(document) - {LOCAL_EXPORTS} != {"schema_version", *LOCAL_LISTS, *LOCAL_DEFAULTS}:
         raise ValueError("Every local source top-level key must be classified")
     if not isinstance(document.get(LOCAL_EXPORTS, {}), dict):
@@ -142,7 +148,7 @@ def local_capability_gaps(source: Path) -> list[dict[str, str]]:
 
 def local_alias_operations(source: Path, protocol_words: dict, existing: list[dict]) -> tuple[list[dict], list[dict]]:
     """Project only alias identity and literal spellings; keep remaining gaps explicit."""
-    rows = yaml.safe_load(source.read_text(encoding="utf-8"))["alias_operations"]
+    rows = safe_load_strict(source.read_text(encoding="utf-8"))["alias_operations"]
     seen = {operation["id"] for operation in existing}
     operations = []
     relations = []
@@ -177,7 +183,7 @@ MODELS_WORDS_GAP_REASON = "Words are projected; intent_prefixes and examples are
 
 def models_catalog_projection(source: Path, existing: list[dict]) -> tuple[list[dict], list[dict]]:
     """Project unambiguous literal words, never prefixes or example payloads."""
-    document = yaml.safe_load(source.read_text(encoding="utf-8"))
+    document = safe_load_strict(source.read_text(encoding="utf-8"))
     # quick_tests are copy-paste examples shown beside a model, not operation facts: classified, with no gap row.
     if not isinstance(document, dict) or set(document) - {"quick_tests"} != {"schema_version", "row_id_placeholder", "operations"}:
         raise ValueError("Every models source top-level key must be classified")
@@ -239,7 +245,7 @@ def missing_model_operations(source: Path, vocabulary: dict, existing: list[dict
     """Declare exact corroborated identities only; examples never grant execution."""
     # Reuse the strict shape/selector validation before inspecting any example.
     models_catalog_projection(source, [])
-    rows = yaml.safe_load(source.read_text(encoding="utf-8"))["operations"]
+    rows = safe_load_strict(source.read_text(encoding="utf-8"))["operations"]
     known = {operation["id"]: operation for operation in existing}
     if len(known) != len(existing):
         raise ValueError("Duplicate declared operation")
@@ -286,9 +292,11 @@ FRONTEND_GAP_REASON = "Admission, runtime policy and receipt bindings need defin
 
 def protocol_frontend_gaps(source: Path) -> list[dict[str, str]]:
     """Count unresolved operation bindings without rewriting frontend behavior."""
-    document = yaml.safe_load(source.read_text(encoding="utf-8"))
+    document = safe_load_strict(source.read_text(encoding="utf-8"))
     if not isinstance(document, dict) or set(document) != {"records", "frontends", "input_contract"}:
         raise ValueError("Every frontend source section must be classified")
+    if not isinstance(document["input_contract"], dict):
+        raise ValueError("Frontend input contract must be a mapping")
     gaps = []
     for section, route_key in (("records", "registered_routes"), ("frontends", "routes")):
         rows = document[section]
@@ -304,12 +312,14 @@ def protocol_frontend_gaps(source: Path) -> list[dict[str, str]]:
                 raise ValueError("Frontend operation routes must be mappings")
             # Position records source precedence without copying executable policy payloads.
             gaps.append({"source": source.name, "key": f"{section}[{order}]:{row['id']}", "reason": FRONTEND_GAP_REASON})
+    gaps.append({"source": source.name, "key": "input_contract",
+                 "reason": "Compatibility input mappings are not operation facts."})
     return gaps
 
 
 
 def generate(source: Path, media_source: Path | None = None, local_source: Path | None = None, models_source: Path | None = None, frontends_source: Path | None = None) -> str:
-    document = yaml.safe_load(source.read_text(encoding="utf-8"))
+    document = safe_load_strict(source.read_text(encoding="utf-8"))
     expected = {name for name, _ in PROJECTED} | {name for name, _ in UNEXPRESSED}
     if not isinstance(document, dict) or set(document) - {"dispatch_relations", "presentation"} != expected:
         raise ValueError("Every source top-level key must be classified")

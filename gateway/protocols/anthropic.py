@@ -796,6 +796,13 @@ class MessagesStreamTranslator:
             self.response_id = _messages_response_id(None)
             frames.append(self._message_start())
 
+        # An upstream EOF without its terminal reason does not confirm that
+        # streamed tool arguments are complete. Do not publish a clean stop.
+        if self._emitted_tool and self._finish_reason is None:
+            error = {"type": "api_error", "message": "The upstream stream ended before confirming the tool call."}
+            frames.append(_anthropic_sse_frame("error", {"type": "error", "error": error}))
+            return frames
+
         held = self._splitter.finish()
         if held:
             if self._open_kind == "tool_use":

@@ -145,7 +145,7 @@ def composite_tile(palette: dict[str, np.ndarray], filled_bits: int, size: int) 
     sub-tile at each of the 4 quadrants.
 
     filled_bits: 4-bit code, bit0=TL, bit1=TR, bit2=BL, bit3=BR.
-    Each sub-tile in `palette` is half-size (size/2 × size/2 × 3).
+    Each sub-tile in `palette` is full-size (size × size × 3).
     Output: full-size tile (size × size × 3).
     """
     h = size // 2
@@ -186,16 +186,16 @@ def composite_tile(palette: dict[str, np.ndarray], filled_bits: int, size: int) 
         else:
             sub = palette[f"trans_{sub_corner}"]
 
-        # The sub-tile is full-size (size × size). We extract just the
-        # quadrant of the sub-tile that corresponds to our quadrant position.
-        if quadrant == "TL":
-            tile[:h, :h] = sub[:h, :h]
-        elif quadrant == "TR":
-            tile[:h, h:] = sub[:h, h:]
-        elif quadrant == "BL":
-            tile[h:, :h] = sub[h:, :h]
-        elif quadrant == "BR":
-            tile[h:, h:] = sub[h:, h:]
+        # The source's filled and opposite corners were preserved by the
+        # inpaint mask. For a transition use a neighboring generated quarter
+        # rather than stamping either of those unmodified material corners.
+        slices = {"TL": (slice(0, h), slice(0, h)),
+                  "TR": (slice(0, h), slice(h, size)),
+                  "BL": (slice(h, size), slice(0, h)),
+                  "BR": (slice(h, size), slice(h, size))}
+        clockwise = {"TL": "TR", "TR": "BR", "BR": "BL", "BL": "TL"}
+        source = clockwise[quadrant] if sub_key == "trans" else quadrant
+        tile[slices[quadrant]] = sub[slices[source]]
     return tile
 
 
