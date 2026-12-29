@@ -680,6 +680,21 @@ def test_an_answer_follows_the_schema_that_the_app_sent(env, surface):
     assert json.loads(text) == {"answer": "echo: hi"}  # the JSON alone, without the words that came before it
     argv = runs(env)[0]["argv"]
     assert json.loads(argv[argv.index("--json-schema") + 1]) == schema
+    # With every tool denied by name the real binary (2.1.358) denies its own answer tool and answers in words.
+    assert "--disallowedTools" not in argv and argv[argv.index("--tools") + 1] == ""
+
+
+def test_words_are_not_passed_on_as_the_json_that_was_asked_for(env):
+    connect(env)
+    (env.tmp / "bin" / "claude").write_text(f"""#!{sys.executable}
+import json, sys
+sys.stdin.readline()
+print(json.dumps({{"type": "system", "subtype": "init", "tools": ["StructuredOutput"], "mcp_servers": [], "apiKeySource": "none"}}))
+print(json.dumps({{"type": "result", "subtype": "success", "is_error": False, "num_turns": 1, "result": "I cannot.", "usage": {{}}}}))
+""")
+    response = run(dispatch(env, {"model": MODEL, "messages": [{"role": "user", "content": "hi"}],
+                                  "response_format": {"type": "json_object"}}))
+    assert response.status_code == 502 and "I cannot." not in response.body.decode()
 
 
 @pytest.mark.parametrize("fmt", [{"type": "grammar"}, {"type": "json_schema"}, {"type": "json_schema", "json_schema": {
