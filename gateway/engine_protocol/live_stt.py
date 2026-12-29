@@ -47,6 +47,7 @@ MAX_LINE_BYTES = 1024 * 1024
 # A failed engine answer is read only to end the request cleanly; none of it is passed on.
 MAX_ERROR_BODY_BYTES = 64 * 1024
 SEND_TIMEOUT_S = 30.0
+MAX_PENDING_EVENTS = 64
 # A query the record supplies as data may not replace one the adapter sets.
 _CORE_QUERY = ("model", "sample_rate", "channels", "sample_format", "language", "prompt")
 
@@ -150,7 +151,8 @@ class _SseTurn:
         self._reader, self._writer, self._wire = reader, writer, wire
         self._deadline_at = deadline_at
         self._release = release
-        self._queue: asyncio.Queue[LiveEvent | None] = asyncio.Queue()
+        # Reserve space for a failure and the end marker even when the client has stopped reading.
+        self._queue: asyncio.Queue[LiveEvent | None] = asyncio.Queue(maxsize=MAX_PENDING_EVENTS + 2)
         self._send_lock = asyncio.Lock()
         self._finished = False       # the terminating chunk was written
         self._ended = False          # a terminal event (or the end marker) was queued
@@ -196,9 +198,7 @@ class _SseTurn:
 
     async def abort(self) -> None:
         """Cut the connection without the terminating chunk: the engine treats the audio as cut, never as a final."""
-        self._ended = True
-        self._queue.put_nowait(None)
-        await self._close()
+        await self._end()
 
     def events(self) -> AsyncIterator[LiveEvent]:
         return self._events()
@@ -327,10 +327,14 @@ class _SseTurn:
         kind = event.get("type") if isinstance(event, dict) else None
         if name == "error" or kind == "error":
             self._fail(_ENGINE_FAILED)
+        elif kind == "transcript.text.partial" and isinstance(event.get("text"), str):
+            # Revisions replace earlier text. Leave room for the authoritative final.
+            if self._queue.qsize() < MAX_PENDING_EVENTS - 1:
+                self._queue.put_nowait(Partial(event["text"]))
+        elif self._queue.qsize() >= MAX_PENDING_EVENTS:
+            self._fail(_TIMEOUT)  # never silently lose settled text
         elif kind == "transcript.text.delta" and isinstance(event.get("delta"), str):
             self._queue.put_nowait(Delta(event["delta"]))
-        elif kind == "transcript.text.partial" and isinstance(event.get("text"), str):
-            self._queue.put_nowait(Partial(event["text"]))
         elif kind == "transcript.text.done" and isinstance(event.get("text"), str):
             self._saw_final = True
             self._queue.put_nowait(Final(event["text"]))

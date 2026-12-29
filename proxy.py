@@ -23673,6 +23673,8 @@ async def _handle_realtime_transcription(websocket: WebSocket, offered: list[str
             message = await session.next_frame(websocket.receive)
             if message is None:
                 reason, client_gone = session.ended, gone.is_set()
+                if reason == "client_timeout":
+                    client_gone, code = True, 1008
                 break
             if message["type"] == "websocket.disconnect":
                 client_gone, code = True, message.get("code") or 1000
@@ -23704,7 +23706,8 @@ async def _handle_realtime_transcription(websocket: WebSocket, offered: list[str
         await owner.settle()
         if websocket.application_state == WebSocketState.CONNECTED:
             with contextlib.suppress(Exception):
-                await websocket.close(code=code if 1000 <= code < 5000 else 1000, reason=reason)
+                await asyncio.wait_for(websocket.close(code=code if 1000 <= code < 5000 else 1000, reason=reason),
+                                       deps.ending_wait_s)
 
 
 async def realtime_v1(websocket: WebSocket):

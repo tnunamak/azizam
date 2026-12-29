@@ -629,6 +629,16 @@ class FailureAndLimitTests(EngineCase):
         await rig.session.close(reason=rig.session.ended)
         self.assertEqual([r.status for r in rig.turn_records], ["failed"])
 
+    async def test_a_blocked_delta_send_ends_an_active_session_even_while_waiting_for_input(self) -> None:
+        rig = await self.rig(send_timeout_s=0.05)
+        await rig.send(UPDATE_MANUAL)
+        rig.session._send_text = lambda text: asyncio.Event().wait()
+        await rig.append(400, speech=True)
+        self.assertIsNone(await asyncio.wait_for(rig.session.next_frame(self._silence), 1))
+        self.assertEqual(rig.session.ended, "client_timeout")
+        await rig.close()
+        self.assertTrue(rig.turns[0]._closed)
+
     async def test_a_client_that_no_longer_reads_does_not_hold_the_end(self) -> None:
         now = [1000.0]
         rig = await self.rig(clock=lambda: now[0], session_seconds=60, ending_wait_s=0.1)

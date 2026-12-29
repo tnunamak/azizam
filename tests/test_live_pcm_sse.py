@@ -43,6 +43,26 @@ async def until(condition, timeout: float = 3.0) -> None:
 
 
 class FullDuplexTests(unittest.IsolatedAsyncioTestCase):
+    async def test_a_slow_reader_gets_bounded_revisions_and_the_complete_final(self) -> None:
+        async with FakeLiveEngine(mode="partials", bytes_per_word=64) as engine:
+            turn = await LivePcmSseAdapter().invoke(connection(engine), "stt.live", request())
+            await turn.send(CHUNK * 2)
+            await turn.finish()
+            await until(lambda: turn._closed)
+            events = await collect(turn)
+            self.assertLess(len(events), 100)
+            self.assertEqual(events[-1], Final(" ".join(f"word{i}" for i in range(200))))
+
+    async def test_a_slow_reader_who_misses_settled_text_gets_a_failure(self) -> None:
+        async with FakeLiveEngine(bytes_per_word=64) as engine:
+            turn = await LivePcmSseAdapter().invoke(connection(engine), "stt.live", request())
+            await turn.send(CHUNK * 2)
+            await turn.finish()
+            await until(lambda: turn._closed)
+            events = await collect(turn)
+            self.assertLess(len(events), 100)
+            self.assertIsInstance(events[-1], Failure)
+
     async def test_a_delta_arrives_while_the_request_body_is_still_open(self) -> None:
         async with FakeLiveEngine(bytes_per_word=2 * len(CHUNK)) as engine:
             turn = await LivePcmSseAdapter().invoke(connection(engine), "stt.live", request())

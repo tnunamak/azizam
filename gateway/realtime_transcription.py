@@ -159,6 +159,7 @@ class SessionDeps:
     idle_rotate_s: float = 20.0             # design 1.7: a manual item with no audio this long ends its engine request
     session_seconds: float = SESSION_SECONDS  # design 1.7: a session ends at this age, whatever the client does
     idle_close_s: float = 900.0             # design 1.7: a session whose client sends nothing this long ends
+    send_timeout_s: float = 30.0            # a client that stops reading cannot hold the engine indefinitely
     ending_wait_s: float = 5.0              # design 1.6: at either limit, speech already received has this long to finish
     clock: Callable[[], float] = time.monotonic
     wall_ms: Callable[[], int] = lambda: int(time.time() * 1000)
@@ -374,6 +375,7 @@ class TranscriptionSession:
         self._deps = deps
         self._send_text = send_text
         self._send_lock = asyncio.Lock()
+        self._send_failed = asyncio.Event()
         self._id = new_id("sess")
         self._started_at = deps.clock()
         self._created_at_s = int(time.time())
@@ -415,8 +417,14 @@ class TranscriptionSession:
         """Send events back to back: nothing else the session sends can fall between them."""
         async with self._send_lock:
             for event in events:
-                if not self._closed:
-                    await self._send_text(json.dumps({"event_id": new_id("event"), **event}))
+                if self._closed or self._send_failed.is_set():
+                    return
+                try:
+                    async with asyncio.timeout(self._deps.send_timeout_s):
+                        await self._send_text(json.dumps({"event_id": new_id("event"), **event}))
+                except TimeoutError:
+                    self._send_failed.set()
+                    return
 
     async def _error(self, refused: SessionRefused, client_event_id: Any = None) -> None:
         await self._send({"type": "error", "error": {
@@ -439,8 +447,20 @@ class TranscriptionSession:
         left = self._started_at + self._deps.session_seconds - self._deps.clock()
         expires_first = left <= self._deps.idle_close_s
         if left > 0:
-            with contextlib.suppress(asyncio.TimeoutError):
-                return await asyncio.wait_for(receive(), min(left, self._deps.idle_close_s))
+            frame = asyncio.ensure_future(receive())
+            failed = asyncio.create_task(self._send_failed.wait())
+            try:
+                done, _ = await asyncio.wait((frame, failed), timeout=min(left, self._deps.idle_close_s),
+                                             return_when=asyncio.FIRST_COMPLETED)
+                if self._send_failed.is_set():
+                    self.ended = "client_timeout"
+                    return None
+                if frame in done:
+                    return frame.result()
+            finally:
+                frame.cancel()
+                failed.cancel()
+                await asyncio.gather(frame, failed, return_exceptions=True)
         self.ended = "session_expired" if expires_first else "idle"
         try:
             await asyncio.wait_for(self._finish_speech(), self._deps.ending_wait_s)
