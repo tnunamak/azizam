@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import json
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -326,9 +327,12 @@ async def _post(body: dict[str, Any], path: str = "/v1/chat/completions"):
         return await client.post(path, json=body)
 
 
-def routed_engine(monkeypatch, fake_upstreams, *, stream: bool = False):  # noqa: F811
-    fake = fake_upstreams.asgi(load_scenario(f"openai-compatible/chat-{'stream' if stream else 'text'}", model="base", **(
-        {} if stream else {"content": "Hello"})), host="litellm.fk.test")
+def routed_engine(monkeypatch, fake_upstreams, *, stream: bool = False, optional: bool = False):  # noqa: F811
+    scenario = load_scenario(f"openai-compatible/chat-{'stream' if stream else 'text'}", model="base", **(
+        {} if stream else {"content": "Hello"}))
+    if optional:
+        scenario = replace(scenario, exchanges=tuple(replace(exchange, required=False) for exchange in scenario.exchanges))
+    fake = fake_upstreams.asgi(scenario, host="litellm.fk.test")
     register_litellm(monkeypatch, proxy.ADMIN_DB_PATH, fake.base_url)
     monkeypatch.setattr(proxy, "_activate_prepared_litellm_local_target", AsyncMock(return_value=None))
     return fake
@@ -382,7 +386,7 @@ def test_responses_none_refuses_a_model_that_cannot_turn_reasoning_off(engine, m
     models = [{**engine[0], "reasoning_efforts": ["low", "high"]}, engine[1]]
     monkeypatch.setitem(proxy.config["backends"]["eng"], "models", models)
     fake_upstreams.router.add(f"127.0.0.1:{proxy.PROXY_PORT}", ResponseTap(proxy.app))
-    fake = routed_engine(monkeypatch, fake_upstreams)
+    fake = routed_engine(monkeypatch, fake_upstreams, optional=True)
     response = asyncio.run(_post({"model": "base", "input": "hi", "reasoning": {"effort": "none"}}, "/v1/responses"))
     assert response.status_code == 400, response.text
     assert fake.calls("chat") == []
