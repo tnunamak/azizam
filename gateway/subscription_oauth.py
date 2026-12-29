@@ -535,6 +535,9 @@ class SubscriptionService:
         views = []
         for kind in self.kinds.values():
             row = await asyncio.to_thread(self.store.connection, kind.id)
+            if not getattr(self.mechanisms.get(kind.mechanism), "offered", True) and (
+                    row is None or row["status"] == subscription_store.DISCONNECTED):
+                continue  # the owner cannot connect it from here, so there is no row to show
             if row is not None and row["status"] == subscription_store.CONNECTED and (
                     row["models_at"] is None or self._clock() - row["models_at"] > MODELS_TTL_SECONDS) and (
                     row["last_error_at"] is None or self._clock() - row["last_error_at"] >= REFRESH_BACKOFF_SECONDS):

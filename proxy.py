@@ -134,6 +134,7 @@ from gateway import gateway_messages, video_grid, video_source
 from gateway import video_job_records, prompt_metadata_migration
 from gateway import image_graph_roles, image_map_targets
 from gateway import realtime_proxy, realtime_transcription
+from gateway.protocols import live_calls
 from gateway import definition_store, generated_defaults, job_envelope, output_selectors, pinned_definitions, result_bundle
 from gateway import pinned_runtime, request_spool, workflow_run
 from gateway.engine_protocol import graph_round
@@ -23471,6 +23472,17 @@ def _realtime_service_id() -> str:
     return model_metadata.SERVICE_CAPABILITY_METADATA.undeclared_services.get(_REALTIME_CAPABILITY, "")
 
 
+async def live_sessions(request: Request) -> Response:
+    """Open a live spoken call on a connected plan (gateway/protocols/live_calls.py)."""
+    auth_context = await asyncio.to_thread(authenticate_request, request, live_calls.PATH)
+    if isinstance(auth_context, Response):
+        return auth_context
+    denied = await asyncio.to_thread(_enforce_runtime_route_policy, auth_context, live_calls.PATH)
+    if denied is not None:
+        return denied
+    return await live_calls.open_call(request, auth_context.identity, SUBSCRIPTIONS)
+
+
 async def _handle_realtime(websocket: WebSocket) -> None:
     offered = [p.strip() for p in websocket.headers.get("sec-websocket-protocol", "").split(",") if p.strip()]
     subprotocol_key = realtime_proxy.key_from_subprotocols(offered)
@@ -39957,6 +39969,7 @@ FRONTEND_TRANSLATORS.register("identity", {
     "videos.remix": SelfAuthOp(videos_remix, frozenset({"POST"}), openapi_extra=VIDEOS_REMIX_OPENAPI, auth=operation_security.APP_KEY),
     "videos.edit": SelfAuthOp(videos_edit, frozenset({"POST"}), openapi_extra=VIDEOS_EDIT_OPENAPI, auth=operation_security.APP_KEY),
     "videos.extend": SelfAuthOp(videos_extend, frozenset({"POST"}), openapi_extra=VIDEOS_EXTEND_OPENAPI, auth=operation_security.APP_KEY),
+    "live.sessions": SelfAuthOp(live_sessions, frozenset({"POST"}), auth=operation_security.APP_KEY),
     "rerank": SelfAuthOp(rerank_v1, frozenset({"POST"}), auth=operation_security.APP_KEY),
     "rerank.v2": SelfAuthOp(rerank_v2, frozenset({"POST"}), auth=operation_security.APP_KEY),
     "rerank.root": SelfAuthOp(rerank_root, frozenset({"POST"}), auth=operation_security.APP_KEY),

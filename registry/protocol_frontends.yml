@@ -13,7 +13,7 @@
 records:
   - id: openai
     # Stored-receipt protocol vocabulary; owner projections read this data.
-    receipt_protocols: [openai.chat, openai.responses, openai.images, openai.audio, openai.video, openai.decisions, openai.models, openai.rerank]
+    receipt_protocols: [openai.chat, openai.responses, openai.images, openai.audio, openai.video, openai.decisions, openai.models, openai.rerank, openai.live]
     name: OpenAI-compatible
     protocol: openai
     source: builtin
@@ -659,6 +659,14 @@ records:
         mcp_not_exposed: "HTTP-only protocol operation; no MCP input/result contract is declared."
         translator: identity
         intent: unsupported.realtime
+      # Opens a spoken call on a connected plan (gateway/protocols/live_calls.py). The connection itself must be granted.
+      - methods: [POST]
+        canonical: /v1/live/sessions
+        alias: /openai/v1/live/sessions
+        mcp_not_exposed: "HTTP-only protocol operation; no MCP input/result contract is declared."
+        translator: identity
+        intent: live.sessions
+        runtime_policy: {protocol: openai.live, intent: realtime.session}
       - methods: [WEBSOCKET]
         canonical: /v1/realtime
         mcp_not_exposed: "HTTP-only protocol operation; no MCP input/result contract is declared."
