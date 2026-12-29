@@ -17,7 +17,9 @@ def document():
 
 @pytest.mark.parametrize("normalize", [False, True])
 @pytest.mark.parametrize("timestamps", ["PTS+10/TB", r"PTS+10/TB*gte(T\,30)"])
-def test_a_late_start_or_gap_keeps_all_the_audio(fake_upstreams, tmp_path, normalize, timestamps):
+# The smaller limit is below the whole recording at 48 kHz, so its pieces are cut from the upload itself.
+@pytest.mark.parametrize("max_decoded_bytes", [16 * 1024**2, 6_000_000])
+def test_a_late_start_or_gap_keeps_all_the_audio(fake_upstreams, tmp_path, normalize, timestamps, max_decoded_bytes):
     import subprocess
     from gateway import stt_chunking as stt
     from gateway.engine_protocol.chunked_stt import ChunkedSttAdapter
@@ -34,7 +36,7 @@ def test_a_late_start_or_gap_keeps_all_the_audio(fake_upstreams, tmp_path, norma
         upload = _Upload(source)
         call, _ = _stt_run(tmp_path, [("file", upload)], enabled=True, min_free_bytes=1,
                            threshold_seconds=70, target_seconds=50, search_seconds=0,
-                           max_segment_seconds=65, max_duration_seconds=150, max_decoded_bytes=16 * 1024**2)
+                           max_segment_seconds=65, max_duration_seconds=150, max_decoded_bytes=max_decoded_bytes)
         call.wav16k_input = normalize
         call.resource_lease = stt.SttResourceGate().acquire(
             request_id="late", config=call.execution, upload_bytes=source.stat().st_size)

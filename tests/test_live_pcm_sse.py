@@ -190,6 +190,26 @@ class EndingTests(unittest.IsolatedAsyncioTestCase):
             events = await asyncio.wait_for(collect(turn), 3)
             self.assertEqual([e.code for e in events], ["engine_timeout"])
 
+    async def test_the_deadline_ends_an_engine_that_only_sends_keepalives(self) -> None:
+        async def serve(reader, writer) -> None:
+            writer.write(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\r\n")
+            try:
+                while True:
+                    writer.write(b": keepalive\n\n" * 64)
+                    await writer.drain()
+                    await asyncio.sleep(0)
+            except ConnectionError:
+                pass
+            finally:
+                writer.close()
+
+        server = await asyncio.start_server(serve, "127.0.0.1", 0)
+        async with server:
+            target = Connection(address=f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}", timeouts=Timeouts())
+            turn = await LivePcmSseAdapter().invoke(target, "stt.live", request(deadline_at=time.monotonic() + 0.2))
+            events = await asyncio.wait_for(collect(turn), 3)
+            self.assertEqual([e.code for e in events], ["engine_timeout"])
+
 
 class OpeningTests(unittest.IsolatedAsyncioTestCase):
     async def test_a_refused_connection_is_the_gateways_backend_unavailable_error(self) -> None:
