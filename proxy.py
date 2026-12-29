@@ -12902,13 +12902,23 @@ async def _resolve_video_workflow_asset(
         data, name = await _resolve_input_reference(value, auth_context, request=request, holder=holder, accepts=accepts)
     except _InputReferenceError as exc:
         raise _VideoAssetError(f"{param}: {exc}", param=param, echoes_input=True) from exc
+    return data, *_reference_name_and_type(name, data)
+
+
+def _reference_name_and_type(name: str, data: bytes) -> tuple[str, str]:
+    """The name and media type a reference goes to the engine with.
+
+    A picture keeps its own name and what that name says, also when its bytes are of a kind the gateway does not know
+    (BMP, TIFF). Anything else goes by its bytes, and its name gets the matching suffix.
+    """
     measured, suffix = sniff(data)
+    unknown = measured == "application/octet-stream"
     named = asset_types.media_type_for_suffix(Path(name).suffix)
-    if measured.startswith("image/") and named.startswith("image/"):
-        return data, name, named  # Keep the historical names of picture inputs.
-    if named != measured:
+    if named.startswith("image/") and (unknown or measured.startswith("image/")):
+        return name, named
+    if named != measured and not unknown:
         name = str(Path(name).with_suffix(suffix))
-    return data, name, measured
+    return name, measured
 
 
 async def _resolve_video_workflow_assets(

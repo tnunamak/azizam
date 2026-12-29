@@ -34,7 +34,9 @@ def test_a_picture_is_not_called_png_when_it_is_not_one():
     import proxy
 
     jpeg, unknown = b"\xff\xd8\xff" + b"0" * 64, b"0" * 64
-    assert proxy._reference_picture_type("a.jpg", unknown) == "image/jpeg"
-    assert proxy._reference_picture_type("a.bmp", unknown) == "image/bmp"
-    assert proxy._reference_picture_type("download.zzz", jpeg) == "image/jpeg"
-    assert proxy._reference_picture_type("download.zzz", unknown) == "application/octet-stream"
+    kind = proxy._reference_name_and_type
+    assert kind("a.jpg", unknown) == ("a.jpg", "image/jpeg")
+    assert kind("a.bmp", unknown) == ("a.bmp", "image/bmp")
+    assert kind("download.zzz", jpeg) == ("download.jpg", "image/jpeg")
+    assert kind("download.zzz", unknown) == ("download.zzz", "application/octet-stream")
+    assert kind("reference.png", b"RIFF" + b"0" * 4 + b"WAVE" + b"0" * 64) == ("reference.wav", "audio/wav")
