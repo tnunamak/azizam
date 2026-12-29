@@ -51,6 +51,7 @@ jobs:
             ~/.tmp/azizam-hermetic-python
           key: small-change-${{ hashFiles('tests/requirements-hermetic.lock') }}
       - name: Install sandbox tools
+        timeout-minutes: 4   # 29 Dec: one machine hung here for 11 minutes and held a release; the step takes seconds
         run: |
           sudo apt-get update -q
           sudo apt-get install -yq --no-install-recommends bubblewrap iproute2 ffmpeg strace
