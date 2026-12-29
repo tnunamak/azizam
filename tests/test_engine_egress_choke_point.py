@@ -527,7 +527,15 @@ def _call_name(node: ast.Call) -> str:
 
 
 class _Module:
-    """One parsed module: parents, the outermost function of each node, the httpx names it binds."""
+    """One parsed module: parents, the outermost function of each node, the httpx names it binds.
+
+    The references and calls a scan can ask for are indexed once, here, in the
+    same walk that builds the parents: each scan test used to walk every one of
+    the ~500 scanned trees again (clients, then transports, then shortcuts,
+    then other libraries, then websockets), so the file paid for the same
+    traversal five times.  A query now merges the indexed rows for the names it
+    asks about, in the order the walk found them.
+    """
 
     def __init__(self, path: Path, source: str | None = None, *, tree: ast.Module | None = None) -> None:
         self.relative = _relative(path)
@@ -535,6 +543,7 @@ class _Module:
         self.parent: dict[ast.AST, ast.AST] = {}
         self.owner: dict[ast.AST, str] = {}
         self.annotation: set[ast.AST] = set()
+        nodes = list(ast.walk(self.tree))
 
         def visit(node: ast.AST, owner: str) -> None:
             for child in ast.iter_child_nodes(node):
@@ -546,7 +555,9 @@ class _Module:
                 visit(child, name)
 
         visit(self.tree, "")
-        for node in ast.walk(self.tree):
+        self.httpx_names = {"httpx"}
+        self.from_httpx: dict[str, str] = {}
+        for node in nodes:
             notes = []
             if isinstance(node, ast.arg) and node.annotation is not None:
                 notes.append(node.annotation)
@@ -556,13 +567,40 @@ class _Module:
                 notes.append(node.annotation)
             for note in notes:
                 self.annotation.update(ast.walk(note))
-        self.httpx_names = {"httpx"}
-        self.from_httpx: dict[str, str] = {}
-        for node in ast.walk(self.tree):
             if isinstance(node, ast.Import):
                 self.httpx_names.update(alias.asname or alias.name for alias in node.names if alias.name == "httpx")
             elif isinstance(node, ast.ImportFrom) and node.module == "httpx":
                 self.from_httpx.update({alias.asname or alias.name: alias.name for alias in node.names})
+        # (walk position, node, owner, site) by httpx attribute, and by call name.
+        self._references: dict[str, list[tuple[int, ast.AST, str, str]]] = {}
+        self._from_imports: list[tuple[int, ast.AST, str, str, frozenset]] = []
+        self._calls: dict[str, list[tuple[int, ast.Call, str]]] = {}
+        for position, node in enumerate(nodes):
+            if isinstance(node, ast.Call):
+                name = _call_name(node)
+                if name:
+                    self._calls.setdefault(name, []).append(
+                        (position, node, self.owner.get(node, "<module>")))
+            if node in self.annotation:
+                continue
+            attribute = None
+            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+                if node.value.id in self.httpx_names:
+                    attribute = node.attr
+            elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+                attribute = self.from_httpx.get(node.id)
+            elif isinstance(node, ast.ImportFrom) and node.module == "httpx":
+                self._from_imports.append((position, node, self.owner.get(node, "<module>"), self.site(node),
+                                            frozenset(alias.name for alias in node.names)))
+                continue
+            elif isinstance(node, ast.Call) and _call_name(node) == "getattr" and len(node.args) == 2:
+                target, name = node.args
+                if (isinstance(target, ast.Name) and target.id in self.httpx_names
+                        and isinstance(name, ast.Constant) and isinstance(name.value, str)):
+                    attribute = name.value
+            if attribute is not None:
+                self._references.setdefault(attribute, []).append(
+                    (position, node, self.owner.get(node, "<module>"), self.site(node)))
 
     def site(self, node: ast.AST) -> str:
         parent = self.parent.get(node)
@@ -570,28 +608,14 @@ class _Module:
 
     def httpx_references(self, attributes: set[str]) -> list[tuple[ast.AST, str, str]]:
         """(node, owner, site text) of each value reference to ``httpx.<attribute>`` (annotations are not values)."""
-        found = []
-        for node in ast.walk(self.tree):
-            if node in self.annotation:
-                continue
-            hit = False
-            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
-                hit = node.value.id in self.httpx_names and node.attr in attributes
-            elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
-                hit = self.from_httpx.get(node.id) in attributes
-            elif isinstance(node, ast.ImportFrom) and node.module == "httpx":
-                hit = any(alias.name in attributes or alias.name == "*" for alias in node.names)
-            elif isinstance(node, ast.Call) and _call_name(node) == "getattr" and len(node.args) == 2:
-                target, name = node.args
-                hit = (isinstance(target, ast.Name) and target.id in self.httpx_names
-                       and isinstance(name, ast.Constant) and name.value in attributes)
-            if hit:
-                found.append((node, self.owner.get(node, "<module>"), self.site(node)))
-        return found
+        found = [row for attribute in attributes for row in self._references.get(attribute, ())]
+        found += [row[:4] for row in self._from_imports if row[4] & attributes or "*" in row[4]]
+        return [(node, owner, site) for _position, node, owner, site in sorted(found, key=lambda row: row[0])]
 
     def calls(self, names: set[str]) -> list[tuple[ast.Call, str, str]]:
-        return [(node, self.owner.get(node, "<module>"), ast.unparse(node)) for node in ast.walk(self.tree)
-                if isinstance(node, ast.Call) and _call_name(node) in names]
+        found = [row for name in names for row in self._calls.get(name, ())]
+        return [(node, owner, ast.unparse(node))
+                for _position, node, owner in sorted(found, key=lambda row: row[0])]
 
 
 @cache
