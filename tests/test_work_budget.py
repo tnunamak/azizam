@@ -454,13 +454,13 @@ def test_the_asset_catalog_reads_each_sidecar_once_until_the_directory_changes(t
     cache = _asset_dir(tmp_path, 40)
     catalog = me_media.create_asset_catalog_provider(cache)
     reads: list[str] = []
-    real = P.read_text
+    real = P.open
 
     def counting(self, *args, **kwargs):
         reads.append(self.name)
         return real(self, *args, **kwargs)
 
-    with patch.object(P, "read_text", counting):
+    with patch.object(P, "open", counting):
         first = catalog()
         after_first = len(reads)
         for _ in range(5):
@@ -508,8 +508,8 @@ def test_a_request_asks_the_filesystem_for_a_directory_once_even_while_files_arr
             assert directory_index.names(tmp_path / "missing") is None
             assert len(asked) == 2 and len(catalog()) == 40
         assert directory_index.names(cache) is None, "outside the block nothing is kept"
-        # The sidecars are read again only when the names changed, however short ago that was.
-        with patch.object(Path, "read_text", side_effect=AssertionError("a sidecar was read again")), directory_index.held():
+        # Unchanged sidecars are reused even when other files appear and disappear.
+        with patch.object(Path, "open", side_effect=AssertionError("a sidecar was read again")), directory_index.held():
             (cache / "later.png").unlink()
             assert len(catalog()) == 40
 
@@ -531,10 +531,19 @@ def test_finding_an_asset_file_costs_no_probe_once_the_directory_is_listed(tmp_p
         probes.append(self.name)
         return real(self, *args, **kwargs)
 
-    with patch.object(P, "exists", counting):
+    joined = []
+    join = P.__truediv__
+
+    def join_path(self, name):
+        if self == cache:
+            joined.append(name)
+        return join(self, name)
+
+    with patch.object(P, "exists", counting), patch.object(P, "__truediv__", join_path):
         found = [proxy.asset_cache_path(f"aud_{n:064x}") for n in range(30)]
         found += [proxy.asset_cache_path(f"aud_{n:064x}") for n in range(30)]
     assert [path.name for path in found[:30]] == [f"{n:064x}.mp3" for n in range(30)]
+    assert joined == [path.name for path in found], "only build paths for the chosen files"
     assert probes == [], f"{len(probes)} exists() probes for 60 lookups"
     first_suffix = proxy._ASSET_SUFFIXES_BY_KIND["aud"][0]
     assert proxy.asset_cache_path(f"aud_{12345:064x}").name == f"{12345:064x}{first_suffix}"  # absent: the first candidate
@@ -665,3 +674,23 @@ def test_a_persons_newest_requests_are_found_without_reading_everybodys(tmp_path
             assert not [step for step in plan if step.startswith("SCAN receipts")], (statement[:200], plan)
     monkeypatch.setattr(receipt_store, "_MAX_OWNER_WALKS", 1)  # a person with very many apps and keys: slower, never different
     check()
+
+
+def test_unusual_asset_suffixes_cost_one_directory_walk_per_listing(tmp_path, monkeypatch):
+    from unittest.mock import patch
+
+    import proxy
+    from gateway import directory_index
+
+    monkeypatch.setattr(proxy, "IMAGE_CACHE_DIR", tmp_path)
+    ids = [f"ast_{i:064x}" for i in range(8)]
+    for ident in ids:
+        for suffix in (".tmp", ".meta.json", ".xyz", ".custom"):
+            (tmp_path / (ident[4:] + suffix)).touch()
+    with directory_index.held(), patch.object(directory_index, "stored_digest", wraps=directory_index.stored_digest) as parse:
+        found = [proxy.asset_cache_path(ident).name for ident in ids]
+        assert found == [ident[4:] + ".custom" for ident in ids]
+        assert parse.call_count == len(ids) * 4
+    (tmp_path / found[0]).unlink()
+    with directory_index.held():
+        assert proxy.asset_cache_path(ids[0]).suffix == ".xyz"

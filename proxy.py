@@ -128,7 +128,7 @@ from gateway import secret_store, runtime_secrets, projection, sqlite_startup
 from gateway import chat_turns, directory_index, idle_connections, loop_watchdog, request_connections, run_slots, video_extend
 from gateway import held_recordings, request_history, request_history_api, request_history_capture, request_history_slot
 from gateway.http_tls import tls_context
-from gateway import asset_claims, asset_types, declared_job_files, declared_operation_job, domain_rows, policy_protocol, media_delivery, media_job_intents, media_fetch, media_metadata, provenance
+from gateway import asset_claims, asset_metadata, asset_types, declared_job_files, declared_operation_job, domain_rows, policy_protocol, media_delivery, media_job_intents, media_fetch, media_metadata, provenance
 from gateway import ownership, video_subject, thumbnails, output_availability
 from gateway import gateway_messages, video_grid, video_source
 from gateway import video_job_records, prompt_metadata_migration
@@ -8909,13 +8909,7 @@ def _asset_metadata_path(asset_id: str) -> Path | None:
 
 def _read_asset_metadata(asset_id: str) -> dict[str, Any]:
     path = _asset_metadata_path(asset_id)
-    if path is None or not path.exists():
-        return {}
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except Exception:
-        return {}
-    return data if isinstance(data, dict) else {}
+    return asset_metadata.read(path) if path is not None else {}
 
 
 def _write_asset_metadata(asset_id: str, metadata: Mapping[str, Any]) -> None:
@@ -9170,7 +9164,7 @@ def _parse_asset_id(asset_id: str) -> tuple[str, str] | None:
     kind, digest = asset_id.split("_", 1)
     if kind not in _ASSET_SUFFIXES_BY_KIND:
         return None
-    if len(digest) != 64 or not all(c in "0123456789abcdef" for c in digest):
+    if re.fullmatch(r"[0-9a-f]{64}", digest) is None:
         return None
     return kind, digest
 
@@ -9180,24 +9174,25 @@ def asset_cache_path(asset_id: str) -> Optional[Path]:
     if parsed is None:
         return None
     kind, digest = parsed
-    candidates = [IMAGE_CACHE_DIR / f"{digest}{suffix}" for suffix in _ASSET_SUFFIXES_BY_KIND[kind]]
-    # An id with no fixed suffixes (ast_) has no probe list; the listing finds its file.
-    default = candidates[0] if candidates else IMAGE_CACHE_DIR / f"{digest}.bin"
+    suffixes = _ASSET_SUFFIXES_BY_KIND[kind]
     listed = directory_index.names(IMAGE_CACHE_DIR)  # one listing for every asset, not five probes each
     if listed is None:
-        for candidate in candidates:
+        for suffix in suffixes:
+            candidate = IMAGE_CACHE_DIR / (digest + suffix)
             if candidate.exists():
                 return candidate
         try:
             listed = os.listdir(IMAGE_CACHE_DIR)
         except OSError:
-            return default
-    found = next((candidate for candidate in candidates if candidate.name in listed), None)
-    if found is not None:
-        return found
+            listed = []
+    # Test names in suffix order before building the one path we need.
+    for suffix in suffixes:
+        name = digest + suffix
+        if name in listed:
+            return IMAGE_CACHE_DIR / name
     # The output kept its own suffix (a .gif or .webp from ComfyUI `gifs` or `images`).
     other = directory_index.stored_name(listed, digest)
-    return IMAGE_CACHE_DIR / other if other else default
+    return IMAGE_CACHE_DIR / (other or digest + (suffixes[0] if suffixes else ".bin"))
 
 
 def asset_media_type(asset_id: str, path: Path | None = None) -> str:
@@ -17305,7 +17300,7 @@ app.include_router(create_request_retention_router(ledger_provider=_gateway_rete
 _PERSON_LIBRARY: dict[str, Any] = {
     "asset_path_resolver": lambda asset_id: asset_cache_path(asset_id),
     "asset_media_type_resolver": lambda asset_id, path: asset_media_type(asset_id, path),
-    "asset_catalog_provider": lambda: me_media.create_asset_catalog_provider(IMAGE_CACHE_DIR)(),
+    "asset_catalog_provider": me_media.LibraryCatalog(lambda: IMAGE_CACHE_DIR),
     "asset_metadata_reader": _read_asset_metadata,
     "admin_db_path": lambda: ADMIN_STORE.path,
     "media_jobs_path": lambda: media_jobs.DB_PATH,

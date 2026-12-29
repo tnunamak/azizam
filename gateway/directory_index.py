@@ -31,7 +31,15 @@ _LOCK = threading.Lock()
 _NAMES: dict[str, tuple[tuple[int, int, int], frozenset[str]]] = {}
 _HIGH_WATER_NS = 0
 _GENERATION = 0
-_HELD: contextvars.ContextVar[dict[str, frozenset[str] | None] | None] = contextvars.ContextVar("directory_names", default=None)
+
+
+class _Listing:
+    def __init__(self):
+        self.names: dict[str, frozenset[str] | None] = {}
+        self.by_digest: dict[frozenset[str], dict[str, str]] = {}
+
+
+_HELD: contextvars.ContextVar[_Listing | None] = contextvars.ContextVar("directory_names", default=None)
 
 
 @contextlib.contextmanager
@@ -41,7 +49,7 @@ def held() -> Iterator[None]:
     if _HELD.get() is not None:
         yield
         return
-    token = _HELD.set({})
+    token = _HELD.set(_Listing())
     try:
         yield
     finally:
@@ -57,13 +65,13 @@ def names(directory: Path) -> frozenset[str] | None:
     if kept is None:
         return _current(directory)
     key = str(directory)
-    if key not in kept:
+    if key not in kept.names:
         listed = _current(directory)
         if listed is None:
             with contextlib.suppress(OSError):
                 listed = frozenset(os.listdir(key))
-        kept[key] = listed
-    return kept[key]
+        kept.names[key] = listed
+    return kept.names[key]
 
 
 def _current(directory: Path) -> frozenset[str] | None:
@@ -126,4 +134,15 @@ def stored_digest(name: str) -> str | None:
 
 def stored_name(names: "frozenset[str] | list[str] | tuple[str, ...]", digest: str) -> str | None:
     """The file in ``names`` that holds ``digest``'s bytes, or None."""
-    return min((name for name in names if stored_digest(name) == digest), default=None)
+    listing = _HELD.get()
+    if listing is None or not isinstance(names, frozenset):
+        return min((name for name in names if stored_digest(name) == digest), default=None)
+    # Only build this on the first fallback. Fixed-suffix lookups do not need it.
+    if names not in listing.by_digest:
+        files: dict[str, str] = {}
+        for name in names:
+            key = stored_digest(name)
+            if key is not None and (key not in files or name < files[key]):
+                files[key] = name
+        listing.by_digest[names] = files
+    return listing.by_digest[names].get(digest)
