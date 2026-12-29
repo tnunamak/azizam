@@ -242,7 +242,9 @@ class _SseTurn:
             while not self._ended:
                 event = self._wire.next_event()
                 if event is h11.NEED_DATA:
-                    timeout = None if self._deadline_at is None else max(0.001, self._deadline_at - time.monotonic())
+                    timeout = None if self._deadline_at is None else self._deadline_at - time.monotonic()
+                    if timeout is not None and timeout <= 0:  # also when an engine keeps sending keepalives
+                        raise asyncio.TimeoutError
                     data = await asyncio.wait_for(self._reader.read(65536), timeout)
                     self._wire.receive_data(data)  # b"" is the end of the stream
                     continue

@@ -1387,7 +1387,9 @@ async def extract_segment(
     expected = end_seconds - start_seconds
     rate, channels = source_format
     # Only raw PCM supports exact input seeking. Compressed sources must decode
-    # from the beginning and trim on the same integer sample grid.
+    # from the beginning and trim on the same integer sample grid. Times are
+    # counted from the samples, as in planning, so a gap in the recording's
+    # own times cannot shorten a piece.
     start_sample = round(start_seconds * rate)
     seek_sample = (start_sample // rate) * rate if source_is_pcm else 0
     input_options = (["-f", "s16le", "-ar", str(rate), "-ac", str(channels),
@@ -1406,7 +1408,7 @@ async def extract_segment(
             "-i",
             os.fspath(source_path),
             "-map", f"0:a:{audio_index}",
-            "-af", trim + ",asetpts=PTS-STARTPTS",
+            "-af", trim + ",asetpts=N/SR/TB",
             "-t", str(_segment_sample_count(start_seconds, end_seconds, rate) / rate),
             "-fs", str(config.max_decoded_bytes),
             "-vn", "-ar", str(rate), "-ac", str(channels),
