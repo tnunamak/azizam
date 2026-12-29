@@ -107,6 +107,18 @@ SNIFFED_MEDIA_TYPES = frozenset({
 })
 
 
+def _mp4_has_only_sound(data: bytes) -> bool:
+    """Whether the tracks an MP4 file declares are sound and none is a picture. A cut file declares none: not known."""
+    sound, at = False, data.find(b"hdlr")
+    while at >= 0:
+        kind = data[at + 12:at + 16]  # after the box name: version and flags, a reserved word, then the track's kind
+        if kind == b"vide":
+            return False
+        sound = sound or kind == b"soun"
+        at = data.find(b"hdlr", at + 4)
+    return sound
+
+
 def sniff(data: bytes, hint: str | None = None) -> tuple[str, str]:
     """(media type, suffix) from magic bytes, falling back to ``hint``."""
     if data[:8] == b"\x89PNG\r\n\x1a\n":
@@ -118,7 +130,7 @@ def sniff(data: bytes, hint: str | None = None) -> tuple[str, str]:
     if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
         return "image/webp", ".webp"
     if data[4:8] == b"ftyp":
-        if data[8:12] in (b"M4A ", b"M4B "):  # the brands of a file that holds only sound
+        if data[8:12] in (b"M4A ", b"M4B ") or _mp4_has_only_sound(data):  # the brands of a file that holds only sound
             return "audio/mp4", ".m4a"
         return "video/mp4", ".mp4"
     if data[:4] == b"RIFF" and data[8:12] == b"WAVE":

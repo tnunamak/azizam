@@ -987,8 +987,10 @@ class SettleReasoningEffortTransform:
         container = body.get(_THINKING_CONTROLS["container_field"])
         switch = container.get(ENABLE_THINKING_KEY) if isinstance(container, dict) else None
         # "thinking_off": the caller said off in its API's own words, which the gateway translated to a weak level.
+        # "responses_off": the same wish at the Responses door, which also holds when an owner's switch turned thinking on.
         # "owner_level": the owner set this step's level, which counts whatever the caller asked.
-        off = not ctx.get("owner_level") and (switch is False or bool(ctx.get("thinking_off")))
+        off = not ctx.get("owner_level") and (
+            switch is False or bool(ctx.get("thinking_off")) or bool(ctx.get("responses_off")))
         if asked is None and not off:
             return body
         # Responses asks for off explicitly. Refuse a model that cannot provide it.

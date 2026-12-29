@@ -40,3 +40,15 @@ def test_a_picture_is_not_called_png_when_it_is_not_one():
     assert kind("download.zzz", jpeg) == ("download.jpg", "image/jpeg")
     assert kind("download.zzz", unknown) == ("download.zzz", "application/octet-stream")
     assert kind("reference.png", b"RIFF" + b"0" * 4 + b"WAVE" + b"0" * 64) == ("reference.wav", "audio/wav")
+
+
+def test_an_mp4_file_with_only_a_sound_track_is_sound():
+    from gateway.workflow_call import sniff
+
+    def track(kind: bytes) -> bytes:
+        return b"\x00\x00\x00\x20hdlr" + b"\x00" * 8 + kind + b"\x00" * 12
+
+    head = b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isommp42"
+    assert sniff(head + track(b"soun")) == ("audio/mp4", ".m4a")
+    assert sniff(head + track(b"soun") + track(b"vide")) == ("video/mp4", ".mp4")
+    assert sniff(head + track(b"mdir")) == sniff(head) == ("video/mp4", ".mp4")

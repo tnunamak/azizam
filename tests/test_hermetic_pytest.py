@@ -82,8 +82,8 @@ def test_production_checkout_path_is_not_visible() -> None:
 
 def test_host_pid_and_ipc_namespaces_are_not_visible() -> None:
     assert not Path(f"/proc/{os.environ['HERMETIC_HOST_RUNNER_PID']}").exists()
-    assert os.readlink("/proc/1/ns/pid") != os.environ["HERMETIC_HOST_PID_NAMESPACE"]
-    assert os.readlink("/proc/1/ns/ipc") != os.environ["HERMETIC_HOST_IPC_NAMESPACE"]
+    assert os.readlink("/proc/self/ns/pid") != os.environ["HERMETIC_HOST_PID_NAMESPACE"]
+    assert os.readlink("/proc/self/ns/ipc") != os.environ["HERMETIC_HOST_IPC_NAMESPACE"]
 
 
 def test_interpreter_and_imports_are_inside_fresh_environment() -> None:

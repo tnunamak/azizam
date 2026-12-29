@@ -56,7 +56,11 @@ def names(value: Any) -> frozenset[str]:
     if value is None:
         return frozenset()
     if not isinstance(value, (list, tuple)) or not all(_safe_name(name) for name in value):
-        raise ValueError(f"{FIELD} must list ordinary body names outside the router's reserved fields")
+        # Only a plain word is repeated in the message; anything else could be a pasted secret.
+        words = [name for name in value if isinstance(name, str) and _NAME.fullmatch(name) and not _safe_name(name)] if (
+            isinstance(value, (list, tuple))) else []
+        named = f": {', '.join(words)}" if words else ""
+        raise ValueError(f"{FIELD} must list ordinary body names outside the router's reserved fields{named}")
     if len(set(value)) != len(value):
         raise ValueError(f"{FIELD} must list distinct body names")
     return frozenset(value)

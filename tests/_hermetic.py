@@ -185,9 +185,9 @@ def assert_hermetic_environment() -> None:
             pytest.exit("pytest namespace must not have an IPv4 route", returncode=2)
     if Path(f"/proc/{os.environ['HERMETIC_HOST_RUNNER_PID']}").exists():
         pytest.exit("pytest namespace exposes the host runner process", returncode=2)
-    if os.readlink("/proc/1/ns/pid") == os.environ["HERMETIC_HOST_PID_NAMESPACE"]:
+    if os.readlink("/proc/self/ns/pid") == os.environ["HERMETIC_HOST_PID_NAMESPACE"]:
         pytest.exit("pytest namespace shares the host PID namespace", returncode=2)
-    if os.readlink("/proc/1/ns/ipc") == os.environ["HERMETIC_HOST_IPC_NAMESPACE"]:
+    if os.readlink("/proc/self/ns/ipc") == os.environ["HERMETIC_HOST_IPC_NAMESPACE"]:
         pytest.exit("pytest namespace shares the host IPC namespace", returncode=2)
     try:
         validate_test_environment()
