@@ -340,7 +340,7 @@ class AnthropicRequestTranslationTests(unittest.TestCase):
         part = {"type": "file", "file": {"filename": "document.pdf", "file_data": "data:application/pdf;base64,JVBE"}}
         self.assertEqual(self._user_message([pdf, {"type": "text", "text": "read"}])["content"],
                          [part, {"type": "text", "text": "read"}])
-        named = {"type": "file", "file": {**part["file"], "filename": "Bill"}}
+        named = {"type": "file", "file": {**part["file"], "filename": "Bill.pdf"}}
         self.assertEqual(self._user_message([{**pdf, "title": "Bill"}])["content"],
                          [{"type": "text", "text": "Title: Bill"}, named])
         for data in ("", None):

@@ -1610,3 +1610,11 @@ def test_a_wrong_usage_read_row_is_refused_at_load(change):
     runner = {**KIND.row["runner"], "usage_read": {**KIND.row["runner"]["usage_read"], **change}}
     with pytest.raises(ValueError, match="usage_read"):
         claude_code_runner.RUNNER.validate({**KIND.row, "runner": runner}, source="test")
+
+
+def test_a_file_in_an_old_tool_result_is_a_mark_and_not_its_bytes():
+    for part in ({"type": "file", "file": {"file_data": "data:application/pdf;base64,JVBE"}},
+                 {"type": "input_file", "file_data": "data:application/pdf;base64,JVBE"}):
+        said = "".join(claude_code_runner._result_replay_fragments(json.dumps(["c1", [part, {"type": "text", "text": "a"}]])))
+        assert "file not shown" in said and "JVBE" not in said
+        assert json.loads(said)[0] == "c1" and json.loads(said)[1][1] == {"type": "text", "text": "a"}

@@ -9296,16 +9296,31 @@ def build_signed_image_url(request: Request, image_id: str, metadata_mode: str |
 
 
 
-def _local_file_refusal(body: Mapping[str, Any]) -> Response | None:
-    """A local engine leaves out a file part without a word and answers as if it was never sent: refuse it here."""
+def _with_files_read(body: Mapping[str, Any]) -> Mapping[str, Any]:
+    """A chat for a local engine, which leaves out a file part without a word and answers as if it was never sent.
+
+    A file in the newest user message is refused by name. One from earlier, for example from before the chat moved to a
+    local model, becomes a mark, so the chat can go on."""
     messages = body.get("messages")
-    for message in messages if isinstance(messages, list) else ():
-        content = message.get("content") if isinstance(message, Mapping) else None
-        if isinstance(content, list) and any(isinstance(p, Mapping) and p.get("type") in ("file", "input_file") for p in content):
-            return openai_error_response(
-                "This model cannot read files. Send the text of the file, or pick a model whose entry in the model list "
-                "takes files.", status_code=400, param="messages", code="files_not_accepted")
-    return None
+    if not isinstance(messages, list):
+        return body
+
+    def is_file(part: Any) -> bool:
+        return isinstance(part, Mapping) and part.get("type") in ("file", "input_file")
+
+    holding = [i for i, message in enumerate(messages) if isinstance(message, Mapping)
+               and isinstance(message.get("content"), list) and any(map(is_file, message["content"]))]
+    if not holding:
+        return body
+    newest = max((i for i, message in enumerate(messages) if isinstance(message, Mapping) and message.get("role") == "user"), default=-1)
+    if newest in holding:
+        raise provider_protocols.RequestError(
+            "files_not_accepted", "This model cannot read files. Send the text of the file, or pick a model whose entry in "
+            "the model list takes files.", param="messages")
+    mark = {"type": "text", "text": "[file not shown: this model cannot read files]"}
+    return {**body, "messages": [
+        {**message, "content": [mark if is_file(part) else part for part in message["content"]]} if i in holding else message
+        for i, message in enumerate(messages)]}
 
 
 def has_vision_content(messages) -> bool:
@@ -19513,7 +19528,7 @@ def _with_usage_ask(request: Request, request_path: str, body: Mapping[str, Any]
 
 
 def _edge_takes_usage_ask(snapshot, edge, surface: str) -> bool:
-    """Only streamed chat on a local engine edge gets the ask: plan and paid edges, and Responses, treat the field their own way."""
+    """Only chat on a local engine edge gets the ask when it streams, and has its files looked at: plan and paid edges, and Responses, treat the field their own way."""
     return surface == "chat" and model_routes.route_step(snapshot.services, edge).kind == "local"
 
 
@@ -19556,7 +19571,7 @@ async def _model_route_response(request: Request, auth_context: AuthContext, bod
 
     async def prepare(edge, original):
         if _edge_takes_usage_ask(snapshot, edge, surface):
-            original = _with_usage_ask(request, "/v1/chat/completions", original)
+            original = _with_usage_ask(request, "/v1/chat/completions", _with_files_read(original))
         scoped = _pure_resolve_request_target(edge.model_id, runtime_config=runtime_view, service_id=edge.service_id,
                                                route_index=snapshot.model_routes, required=True)
         scoped = replace(scoped, alias_overlay_specs=target.alias_overlay_specs)
@@ -38480,7 +38495,11 @@ async def _handle_openai_litellm_request(request: Request, request_path: str) ->
         request_path in {"/v1/chat/completions", "/v1/completions"}
         and _is_use_loaded_model_alias(parsed_body.get("model"))
     ):
-        return _local_file_refusal(parsed_body) or await _forward_current_loaded_openai_request(
+        try:
+            parsed_body = dict(_with_files_read(parsed_body))
+        except provider_protocols.RequestError as error:
+            return openai_error_response(error.message, status_code=error.status, param=error.param, code=error.code)
+        return await _forward_current_loaded_openai_request(
             request,
             request_path=request_path,
             auth_context=auth_context,
@@ -38506,9 +38525,10 @@ async def _handle_openai_litellm_request(request: Request, request_path: str) ->
             "/v1/completions",
         }:
             if _configured_litellm_local_model_target(str(parsed_body.get("model") or "")) is not None:
-                refusal = _local_file_refusal(parsed_body)
-                if refusal is not None:
-                    return refusal
+                try:
+                    parsed_body = dict(_with_files_read(parsed_body))
+                except provider_protocols.RequestError as error:
+                    return openai_error_response(error.message, status_code=error.status, param=error.param, code=error.code)
                 parsed_body = _with_usage_ask(request, request_path, parsed_body)
             activation_error, litellm_body = await _prepare_litellm_local_llm_request(
                 auth_context,

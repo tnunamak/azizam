@@ -1170,7 +1170,8 @@ def _document_parts(block: dict[str, Any], where: str, *, images: bool, files: b
         data = source.get("data")
         if not isinstance(data, str) or not data:
             raise AnthropicTranslationError(f"{where}.source.data is required")
-        pdf = {"filename": title or "document.pdf", "file_data": f"data:application/pdf;base64,{data}"}
+        name = title or "document"
+        pdf = {"filename": name if name.lower().endswith(".pdf") else f"{name}.pdf", "file_data": f"data:application/pdf;base64,{data}"}
         return [*([{"type": "text", "text": heading}] if heading else []), {"type": "file", "file": pdf}]
     if kind == "text":
         data = source.get("data")

@@ -11,9 +11,11 @@ import asyncio
 import json
 
 import httpx
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from fastapi.testclient import TestClient
 
 import proxy
 from tests.support.config_snapshot import derived_patch
@@ -260,11 +262,41 @@ class TestContextWindowProbe:
 
 
 @pytest.mark.parametrize("kind", ["file", "input_file"])
-def test_a_local_model_refuses_a_file_that_its_engine_would_leave_out(kind):
-    def refusal(content):
-        return proxy._local_file_refusal({"messages": [{"role": "user", "content": content}]})
+def test_a_local_model_refuses_a_new_file_and_marks_an_old_one(kind):
+    file = {"type": kind, "file": {"file_data": "data:application/pdf;base64,JVBE"}}
+    text = {"type": "text", "text": "read"}
+    asked = {"role": "user", "content": [text, file]}
+    for messages in ([asked], [asked, {"role": "assistant", "content": "wait"}, {"role": "tool", "tool_call_id": "a", "content": "b"}]):
+        with pytest.raises(proxy.provider_protocols.RequestError) as caught:
+            proxy._with_files_read({"messages": messages})
+        assert caught.value.code == "files_not_accepted" and caught.value.status == 400
+    later = {"messages": [asked, {"role": "assistant", "content": "ok"}, {"role": "user", "content": "more"},
+                          {"role": "tool", "tool_call_id": "a", "content": [file]}]}
+    read = proxy._with_files_read(later)["messages"]
+    mark = {"type": "text", "text": "[file not shown: this model cannot read files]"}
+    assert read[0]["content"] == [text, mark] and read[3]["content"] == [mark] and read[1:3] == later["messages"][1:3]
+    assert asked["content"] == [text, file]  # the caller's own messages stay as they are
+    for body in ({"messages": None}, {"messages": ["odd", {"role": "user", "content": [text, "odd"]}]}):
+        assert proxy._with_files_read(body) is body
 
-    answer = refusal([{"type": "text", "text": "read"}, {"type": kind, "file": {"file_data": "data:application/pdf;base64,JVBE"}}])
-    assert answer.status_code == 400 and json.loads(answer.body)["error"]["code"] == "files_not_accepted"
-    assert refusal("read") is None and refusal([{"type": "text", "text": "read"}, "odd"]) is None
-    assert proxy._local_file_refusal({"messages": None}) is None
+
+def test_a_file_is_refused_on_the_way_to_the_loaded_model_and_to_a_named_local_model():
+    from tests.support import access
+    body = {"messages": [{"role": "user", "content": [{"type": "file", "file": {"file_data": "data:application/pdf;base64,JVBE"}}]}]}
+    sent = AsyncMock()
+    runtime = SimpleNamespace(enabled=True, base_url="http://litellm.test", api_key="k", service_id="litellm")
+    for loaded in (True, False):
+        with access.authenticated(), patch.object(proxy, "_model_route_response", AsyncMock(return_value=None)), \
+             patch.object(proxy, "resolve_stable_alias", return_value=None), \
+             patch.object(proxy, "_try_protocol_request", AsyncMock(return_value=None)), \
+             patch.object(proxy, "_model_dispatch_admission_response", return_value=None), \
+             patch.object(proxy, "_service_availability_response", return_value=None), \
+             patch.object(proxy, "_litellm_runtime_config", return_value=runtime), \
+             patch.object(proxy, "_is_use_loaded_model_alias", return_value=loaded), \
+             patch.object(proxy, "_configured_litellm_local_model_target", return_value=object()), \
+             patch.object(proxy, "_prepare_litellm_local_llm_request", sent), \
+             patch.object(proxy, "_forward_litellm_proxy_request", sent), \
+             patch.object(proxy, "_forward_current_loaded_openai_request", sent):
+            response = TestClient(proxy.app).post("/v1/chat/completions", json={**body, "model": "made-up-local"})
+        assert response.status_code == 400 and response.json()["error"]["code"] == "files_not_accepted", response.text
+    sent.assert_not_called()
