@@ -11,9 +11,15 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # The Python tests and the browser journeys are each shared by several machines (GitHub gives an account 20 at once).
+  # scripts/ci/hosted_cases.py names the same numbers and refuses a release when a part is missing.
   python-tests:
-    name: Python tests
+    name: Python tests ${{ matrix.part }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
 
@@ -65,11 +71,16 @@ jobs:
           mkdir -p "$RUNNER_TEMP/ci-cases"
           printf '%s\n' "$PWD" > "$RUNNER_TEMP/ci-cases/root.txt"
       - name: Run hermetic pytest
-        run: scripts/run-hermetic-pytest.sh --junit-xml-out "$RUNNER_TEMP/ci-cases/pytest.xml" -q -rsx -n 4 --dist worksteal --order-seed "$GITHUB_RUN_ID"
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/shard.py "${{ matrix.part }}" "${{ strategy.job-total }}" > "$RUNNER_TEMP/files.txt"
+          mapfile -t files < "$RUNNER_TEMP/files.txt"
+          (( ${#files[@]} > 0 ))
+          scripts/run-hermetic-pytest.sh --junit-xml-out "$RUNNER_TEMP/ci-cases/pytest.xml" -q -rsx -n 4 --dist worksteal --order-seed "$GITHUB_RUN_ID" "${files[@]}"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ci-cases-python
+          name: ci-cases-python-${{ matrix.part }}
           path: ${{ runner.temp }}/ci-cases/
           if-no-files-found: error
           retention-days: 1
@@ -183,8 +194,12 @@ jobs:
           retention-days: 1
 
   web-e2e:
-    name: Production UI journey
+    name: Production UI journey ${{ matrix.part }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6, 7, 8, "other"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -216,10 +231,14 @@ jobs:
           printf '%s\n' "$PWD" > "$RUNNER_TEMP/ci-cases/root.txt"
       - name: Check routes, accessibility and real API journeys
         working-directory: web
+        env:
+          PART: ${{ matrix.part }}
         run: |
           set -uo pipefail
           failed=0
-          for spec in main live-data household; do
+          specs=(main); shard=(--shard="$PART/8")
+          [[ $PART != other ]] || { specs=(live-data household); shard=(); }
+          for spec in "${specs[@]}"; do
             case "$spec" in
               main) config=playwright.config.ts; port=18650 ;;
               live-data) config=playwright.live-data.config.ts; port=18670 ;;
@@ -228,20 +247,20 @@ jobs:
             CASE_RECEIPTS_FILE="$RUNNER_TEMP/ci-cases/$spec.jsonl" \
               UI_E2E_STATE_ROOT="$RUNNER_TEMP/ui-state/$spec" UI_E2E_PORT="$port" \
               UI_E2E_RUN_ID="$GITHUB_RUN_ID" UI_E2E_PYTHON="$GITHUB_WORKSPACE/venv/bin/python" \
-              python3 -I "$GITHUB_WORKSPACE/scripts/ci/quiet_network.py" ./node_modules/.bin/playwright test --config "$config" || failed=1
+              python3 -I "$GITHUB_WORKSPACE/scripts/ci/quiet_network.py" ./node_modules/.bin/playwright test --config "$config" "${shard[@]}" || failed=1
           done
           exit "$failed"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ci-cases-browser
+          name: ci-cases-browser-${{ matrix.part }}
           path: ${{ runner.temp }}/ci-cases/
           if-no-files-found: error
           retention-days: 1
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: foundation-browser-results
+          name: foundation-browser-results-${{ matrix.part }}
           path: |
             web/test-results/screens/
             web/test-results/report/

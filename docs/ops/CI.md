@@ -98,6 +98,9 @@ were still stored.
 - The hosted full round (`ci.yml`) runs only when started by hand
   (`gh workflow run CI --ref <branch>`). It uploads diagnostics only when a
   job fails, keeps them 1 day, and cancels an older run on the same ref.
+  Five machines share the Python tests (`scripts/ci/shard.py`, balanced by `tests/ci_seconds.json`) and nine the browser
+  journeys. The "Case policy" job joins all parts and refuses the run when a part is missing or empty, a test file ran
+  nowhere, or a case ran on two machines.
 
 ## Order seed
 
