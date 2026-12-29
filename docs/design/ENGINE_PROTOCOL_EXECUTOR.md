@@ -380,9 +380,10 @@ description, give it a unique `id` and matching `executor: adapter:<id>`,
 omit `serves` so it cannot become the default, and set
 `normalized_wav: {sample_rate: 24000, channels: 2}`. Set the service's
 `protocol` or `connection.protocol` to that id. The loader accepts integer
-rates from 8000 through 48000 Hz and one or two channels. Omitting the block
-selects 16000 Hz mono. This applies to generated PCM16 pieces and whole
-uploads converted with the existing `upload_format: wav16k` switch. Unconverted
+rates from 8000 through 48000 Hz and one or two channels. This setting applies
+to generated PCM16 pieces and uploads converted with `upload_format: wav16k`.
+Without it, pieces retain the source rate and channels. Converted uploads
+and pieces from sources above the format limits use 16000 Hz mono. Unconverted
 whole uploads keep their original format. The private signal used to find
 quiet cuts stays at 16 kHz mono.
 

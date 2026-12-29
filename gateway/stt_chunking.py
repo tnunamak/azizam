@@ -65,6 +65,8 @@ from gateway.transition_gate import TransitionUnavailable
 
 
 _T = TypeVar("_T")
+# The pre-existing WAV conversion format. Unconverted pieces keep their source format when it fits.
+DEFAULT_WAV_FORMAT = MappingProxyType({"sample_rate": 16_000, "channels": 1})
 # Cuts are chosen on 20 ms frames of the decoded 16 kHz mono signal, one frame every 10 ms.
 _PLANNING_SAMPLE_RATE = 16_000
 _FRAME_SAMPLES = 320
@@ -1658,12 +1660,14 @@ async def _execute_chunking(
             cancellation_waiters=cancellation_waiters,
             deadline_at=deadline_at,
             on_cancel=on_cancel,
-            enforce_format_limits=piece_format is None,
+            enforce_format_limits=False,
         )
         site.at("decode")
         audio_index = probed.audio_index
         # Keep the private energy signal independent of the WAVs sent to the service.
-        # Callers that request no conversion retain the probed source format.
+        # Existing services keep the original samples unless the source exceeds the format limits.
+        if piece_format is None and (probed.sample_rate > config.max_sample_rate or probed.channels > config.max_channels):
+            piece_format = (DEFAULT_WAV_FORMAT["sample_rate"], DEFAULT_WAV_FORMAT["channels"])
         piece_rate, piece_channels = piece_format or (probed.sample_rate, probed.channels)
         if resource_lease is not None:
             resource_lease.workspace = source_path.parent

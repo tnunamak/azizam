@@ -50,6 +50,7 @@ def test_a_late_start_or_gap_keeps_all_the_audio(fake_upstreams, tmp_path, norma
     assert len(seen) == 2
     for request in seen:
         with wave.open(io.BytesIO(request.content[request.content.index(b"RIFF"):])) as wav:
+            assert wav.getframerate() == (16000 if normalize else 48000)
             assert wav.getnframes() == 50 * wav.getframerate()
 
 
@@ -59,7 +60,7 @@ def test_a_late_start_or_gap_keeps_all_the_audio(fake_upstreams, tmp_path, norma
 ])
 def test_bad_audio_format_refused_when_loading_protocol(field, bad):
     doc = document()
-    doc.setdefault("normalized_wav", {})[field] = bad
+    doc["normalized_wav"] = {"sample_rate": 16000, "channels": 1, field: bad}
     with pytest.raises(description.DescriptionError, match="normalized_wav"):
         description.parse_description(doc, source="test.yml")
 

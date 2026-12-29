@@ -86,9 +86,9 @@
           {
             "body": {
               "kind": "binary",
-              "len": 640718,
-              "magic": "52494646c6c60900",
-              "sha256": "4320b59e314706ba86e838348f115edf2535ed957e7b02abd8532b1d657c6aaa"
+              "len": 320398,
+              "magic": "5249464686e30400",
+              "sha256": "2813c8f1f2cca6dfc7112805ac2607b7a2c8ab26a47a0b40bd2f9039af4e1872"
             },
             "crlf_after_body": true,
             "headers": "Content-Disposition: form-data; name=\"file\"; filename=\"long.chunk000.wav\"\r\nContent-Type: audio/wav"
@@ -100,7 +100,7 @@
         "accept": "*/*",
         "accept-encoding": "identity",
         "connection": "keep-alive",
-        "content-length": "641102",
+        "content-length": "320782",
         "content-type": "multipart/form-data; boundary=<boundary>",
         "host": "127.0.0.1:5092"
       },
@@ -138,9 +138,9 @@
           {
             "body": {
               "kind": "binary",
-              "len": 640078,
-              "magic": "5249464646c40900",
-              "sha256": "c2e2c0760118814de87ea2f896ce0e6975e22911c070cedf46031ffcb426bd13"
+              "len": 320078,
+              "magic": "5249464646e20400",
+              "sha256": "58b07a9dbf7d5edda7c1a6f324da8ea3958764430c3e4fc989b2f90b1a6c213c"
             },
             "crlf_after_body": true,
             "headers": "Content-Disposition: form-data; name=\"file\"; filename=\"long.chunk001.wav\"\r\nContent-Type: audio/wav"
@@ -152,7 +152,7 @@
         "accept": "*/*",
         "accept-encoding": "identity",
         "connection": "keep-alive",
-        "content-length": "640462",
+        "content-length": "320462",
         "content-type": "multipart/form-data; boundary=<boundary>",
         "host": "127.0.0.1:5092"
       },
@@ -190,9 +190,9 @@
           {
             "body": {
               "kind": "binary",
-              "len": 640078,
-              "magic": "5249464646c40900",
-              "sha256": "1c1f53e81786337e3983070c35dcb0abf9b4971d5adf012b33e063b1e26add25"
+              "len": 320078,
+              "magic": "5249464646e20400",
+              "sha256": "93e45ecfdeda047c6ba76cbccccfd63bb4e6e79a1364eb87af410c53b5944b66"
             },
             "crlf_after_body": true,
             "headers": "Content-Disposition: form-data; name=\"file\"; filename=\"long.chunk002.wav\"\r\nContent-Type: audio/wav"
@@ -204,7 +204,7 @@
         "accept": "*/*",
         "accept-encoding": "identity",
         "connection": "keep-alive",
-        "content-length": "640462",
+        "content-length": "320462",
         "content-type": "multipart/form-data; boundary=<boundary>",
         "host": "127.0.0.1:5092"
       },
@@ -242,9 +242,9 @@
           {
             "body": {
               "kind": "binary",
-              "len": 479438,
-              "magic": "52494646c6500700",
-              "sha256": "f5245afe1a66d7ce873aecdf688a5ed8e85193410c8d697ac644c86e85d87c95"
+              "len": 239758,
+              "magic": "5249464686a80300",
+              "sha256": "65ff5107779b7837fe53f463c754c22b1bc5a16578f6c365344daf6920ef4eb3"
             },
             "crlf_after_body": true,
             "headers": "Content-Disposition: form-data; name=\"file\"; filename=\"long.chunk003.wav\"\r\nContent-Type: audio/wav"
@@ -256,7 +256,7 @@
         "accept": "*/*",
         "accept-encoding": "identity",
         "connection": "keep-alive",
-        "content-length": "479822",
+        "content-length": "240142",
         "content-type": "multipart/form-data; boundary=<boundary>",
         "host": "127.0.0.1:5092"
       },
@@ -601,7 +601,7 @@
                 "observed_at": "<time>",
                 "quality": "declared",
                 "resource_class": "disk",
-                "value": 5
+                "value": 6
               },
               {
                 "name": "total_disk_mb",

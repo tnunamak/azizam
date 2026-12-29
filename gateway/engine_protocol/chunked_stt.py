@@ -203,7 +203,7 @@ class _RunWire:
         self._client = client
         self._url = url
         self._run = run
-        self._wav = normalized_wav or _DEFAULT_PROTOCOL.normalized_wav
+        self._wav = normalized_wav or stt_chunking.DEFAULT_WAV_FORMAT
         self._filenames = filenames if filenames is not None else load_shipped_description(_DEFAULT_PROTOCOL.id).multipart_filenames
 
     def _request(self, files: list[tuple[str, tuple[str, Any, str]]]) -> httpx.Request:
@@ -342,7 +342,7 @@ class ChunkedSttAdapter:
         self.adapter_id = description.adapter_identity
         self.built_from = AdapterOrigin.of(description)
         self.label = description.label or _DEFAULT_LABEL
-        self._wav = description.normalized_wav or _DEFAULT_PROTOCOL.normalized_wav
+        self._wav = description.normalized_wav
         self._filenames = description.multipart_filenames
         if not self._filenames:
             raise ValueError("multipart_filenames is required")
@@ -425,7 +425,7 @@ class ChunkedSttAdapter:
                 source_stem=Path(upload.filename or self._filenames["chunk_stem"]).stem or self._filenames["chunk_stem"],
                 fields=run.fields,
                 config=execution,
-                piece_format=(self._wav["sample_rate"], self._wav["channels"]),
+                piece_format=(self._wav["sample_rate"], self._wav["channels"]) if self._wav else None,
                 post_file=lambda path, filename: wire.post_file(path, filename, "audio/wav"),
                 cancellation_waiters=run.cancellation_waiters,
                 deadline_at=run.deadline_at,
