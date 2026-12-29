@@ -22,6 +22,7 @@ SHIPPED_IMAGES = {
     "custom_nodes_key": "comfy_custom_nodes", "view_key": "comfy_view", "ws_state_key": "comfy_ws_state",
     "version_key": "comfyui_version", "stats_error_key": "comfy_stats", "gpu_budget_key": "comfyui_gb",
     "gpu_budget_var": "GPU0_COMFYUI", "output_root_key": "comfy_output_root", "output_video_key": "comfy_output_video",
+    "video_alias_pattern": r"^(?P<alias>[A-Za-z0-9.\-]+?)_\d{4,}_",
     "queue_running_series": "comfy_queue_running", "queue_pending_series": "comfy_queue_pending",
     "dir_env": "AZIZAM_COMFY_DIR", "output_dir_env": "AZIZAM_COMFY_OUTPUT_DIR",
     "custom_nodes_env": "AZIZAM_COMFY_CUSTOM_NODES_DIR", "baseline_field": "comfy_baseline_bytes",

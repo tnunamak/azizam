@@ -13,6 +13,7 @@
 #   *_series: metric series the sampler stores.
 #   dir_env / output_dir_env / custom_nodes_env: the environment variables that place the engine's directory, its
 #          output directory and its custom-nodes directory (the first is the parent the other two default to).
+#   video_alias_pattern: a filename pattern whose named `alias` group labels a recent video, or null to show no alias.
 #   disabled_reason / operator_mode_reason: published receipt reasons when the graph service cannot run.
 #   baseline_field: the field of the stored VRAM measurements that holds the engine's baseline.
 #   client_id_attr: the attribute of the gateway module that holds the engine's websocket client id.
@@ -42,6 +43,7 @@ status_words:
     gpu_budget_var: GPU0_COMFYUI
     output_root_key: comfy_output_root
     output_video_key: comfy_output_video
+    video_alias_pattern: '^(?P<alias>[A-Za-z0-9.\-]+?)_\d{4,}_'
     queue_running_series: comfy_queue_running
     queue_pending_series: comfy_queue_pending
     dir_env: AZIZAM_COMFY_DIR
