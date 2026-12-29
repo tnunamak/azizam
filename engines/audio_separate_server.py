@@ -46,19 +46,20 @@ import re
 import secrets
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
 import threading
 import time
-import urllib.error
-import urllib.request
 import wave
 from collections import deque
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import IO, Any
+from urllib.parse import urlsplit
 
 from python_multipart.multipart import MultipartParser, parse_options_header
 
@@ -141,9 +142,50 @@ def to_wav(config: Config, source: Path, target: Path, rate: int) -> None:
         raise Refusal(413, "audio_too_long", f"The audio is too long. The limit is {seconds:g} seconds.")
 
 
+@contextmanager
+def engine_response(config: Config, path: str, body: bytes | None = None):
+    """Bound the whole exchange, including a slow header or a single trickling read."""
+    timeout = config.limits["engine_timeout_s"]
+    if body is None:
+        timeout = min(timeout, 5)
+    deadline = time.monotonic() + timeout
+    url = urlsplit(config.engine_url + path)
+    connection = http.client.HTTPSConnection if url.scheme == "https" else http.client.HTTPConnection
+    conn = connection(url.hostname, url.port, timeout=timeout)
+    try:
+        conn.connect()
+        # The response can own the socket after getresponse(), so retain it here.
+        sock = conn.sock
+
+        def interrupt() -> None:
+            with suppress(OSError):
+                sock.shutdown(socket.SHUT_RDWR)
+
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError
+        timer = threading.Timer(remaining, interrupt)
+        timer.daemon = True
+        timer.start()
+        try:
+            conn.request("GET" if body is None else "POST", url.path, body,
+                         {"Content-Type": "application/json"} if body is not None else {})
+            with conn.getresponse() as response:
+                yield response
+            # A shutdown can look like an ordinary end of a close-delimited response.
+            if time.monotonic() >= deadline:
+                raise TimeoutError
+        finally:
+            timer.cancel()
+    finally:
+        conn.close()
+
+
 def check_engine(config: Config) -> None:
     try:
-        with urllib.request.urlopen(config.engine_url + "/health", timeout=5) as answer:
+        with engine_response(config, "/health") as answer:
+            if not 200 <= answer.status < 300:
+                raise Refusal(503, "engine_down", ENGINE_DOWN)
             answer.read(4096)
     except (OSError, http.client.HTTPException):
         raise Refusal(503, "engine_down", ENGINE_DOWN) from None
@@ -162,28 +204,30 @@ def check_engine(config: Config) -> None:
 def run_engine(config: Config, upstream_id: str, wav: Path, answer: Path) -> None:
     """Ask the engine to separate ``wav`` and stream its (large) JSON answer to ``answer``."""
     body = json.dumps({"model": upstream_id, "request": {"audio": str(wav)}}).encode()
-    request = urllib.request.Request(config.engine_url + "/v1/tasks/run", data=body,
-                                     headers={"Content-Type": "application/json"})
     # Room for eight full parts in base64.
     room = int(config.limits["max_part_mb"] * 1024 * 1024 * 8 * 4 / 3) + 65536
     try:
-        with urllib.request.urlopen(request, timeout=config.limits["engine_timeout_s"]) as response, answer.open("wb") as out:
-            while chunk := response.read(1024 * 1024):
-                room -= len(chunk)
-                if room < 0:
-                    raise Refusal(502, "part_too_large", ANSWER_TOO_BIG)
-                out.write(chunk)
-    except urllib.error.HTTPError as error:
+        with engine_response(config, "/v1/tasks/run", body) as response:
+            if 200 <= response.status < 300:
+                with answer.open("wb") as out:
+                    while chunk := response.read(1024 * 1024):
+                        room -= len(chunk)
+                        if room < 0:
+                            raise Refusal(502, "part_too_large", ANSWER_TOO_BIG)
+                        out.write(chunk)
+                return
+            error = response.read(65536)
+    except (OSError, http.client.HTTPException):
+        raise Refusal(503, "engine_down", "The separation engine stopped answering.") from None
+    else:
         try:
-            kind = json.loads(error.read(65536))["error"]["type"]
+            kind = json.loads(error)["error"]["type"]
         except (ValueError, KeyError, TypeError):
             kind = None
-        print(f"engine answered {error.code}", file=sys.stderr)
+        print(f"engine answered {response.status}", file=sys.stderr)
         if kind == "insufficient_memory":
             raise Refusal(503, "short_of_memory", SHORT_OF_MEMORY) from None
         raise Refusal(502, "engine_failed", ENGINE_FAILED) from None
-    except (OSError, http.client.HTTPException):
-        raise Refusal(503, "engine_down", "The separation engine stopped answering.") from None
 
 
 def decode_outputs(answer: Path, folder: Path, max_bytes: float) -> dict[str, Path]:

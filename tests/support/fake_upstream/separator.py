@@ -11,6 +11,7 @@ import io
 import json
 import struct
 import threading
+import time
 import wave
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -35,6 +36,7 @@ class FakeSeparator:
         self.levels = levels or LEVELS
         self.runs: list[dict] = []
         self.refuse: tuple[int, dict] | None = None
+        self.trickle_path = ""
         self.hold = threading.Event()
         self.hold.set()
         engine = self
@@ -49,6 +51,15 @@ class FakeSeparator:
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
+                if self.path == engine.trickle_path:
+                    try:
+                        for byte in data[:16]:
+                            self.wfile.write(bytes([byte]))
+                            time.sleep(0.1)
+                        self.wfile.write(data[16:])
+                    except OSError:
+                        pass  # the client reached its deadline
+                    return
                 self.wfile.write(data)
 
             def do_GET(self):  # noqa: N802
