@@ -956,7 +956,7 @@ class ChunkExecutionTests(unittest.IsolatedAsyncioTestCase):
                 cancellation_waiters=(), deadline_at=asyncio.get_running_loop().time() + 10, on_cancel=None,
             )
             with patch.object(stt_chunking, "probe_audio", new=AsyncMock(return_value=stt_chunking.ProbedAudio(75, 8000, 1))), planning_pcm(75, [20.0, 40.0, 60.0]), patch.object(stt_chunking, "extract_segment", new=AsyncMock(side_effect=extract)):
-                with self.assertRaises(stt_chunking.SttBackendTimeout):
+                with patch.object(stt_failure, "RETRY_DELAYS_S", (0, 0)), self.assertRaises(stt_chunking.SttBackendTimeout):
                     await stt_chunking.execute_chunking(post_file=timeout_post, **common)
                 outcome = await stt_chunking.execute_chunking(post_file=redirect_post, **common)
             self.assertEqual(outcome.mode, "upstream_error")
