@@ -674,3 +674,23 @@ def test_a_persons_newest_requests_are_found_without_reading_everybodys(tmp_path
             assert not [step for step in plan if step.startswith("SCAN receipts")], (statement[:200], plan)
     monkeypatch.setattr(receipt_store, "_MAX_OWNER_WALKS", 1)  # a person with very many apps and keys: slower, never different
     check()
+
+
+def test_unusual_asset_suffixes_cost_one_directory_walk_per_listing(tmp_path, monkeypatch):
+    from unittest.mock import patch
+
+    import proxy
+    from gateway import directory_index
+
+    monkeypatch.setattr(proxy, "IMAGE_CACHE_DIR", tmp_path)
+    ids = [f"ast_{i:064x}" for i in range(8)]
+    for ident in ids:
+        for suffix in (".tmp", ".meta.json", ".xyz", ".custom"):
+            (tmp_path / (ident[4:] + suffix)).touch()
+    with directory_index.held(), patch.object(directory_index, "stored_digest", wraps=directory_index.stored_digest) as parse:
+        found = [proxy.asset_cache_path(ident).name for ident in ids]
+        assert found == [ident[4:] + ".custom" for ident in ids]
+        assert parse.call_count == len(ids) * 4
+    (tmp_path / found[0]).unlink()
+    with directory_index.held():
+        assert proxy.asset_cache_path(ids[0]).suffix == ".xyz"
