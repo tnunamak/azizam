@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import sys
+from itertools import product
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -359,17 +360,16 @@ def catalog_rows(order, inventories, health, *, off=(), one_row_per_engine=False
     return row.availability, workflows_catalog._availability(rows)
 
 
-@pytest.mark.parametrize("order", [ENGINES, ENGINES[::-1]])
-@pytest.mark.parametrize("other_list", ["complete", "absent"])
-@pytest.mark.parametrize("how", ["down", "off"])
-@pytest.mark.parametrize("one_row_per_engine", [False, True])
-def test_the_catalog_names_what_the_only_answering_engine_lacks(order, other_list, how, one_row_per_engine):
-    inventories = {ANSWERING: kept(LACKING), **({OTHER: kept(ALL_THERE)} if other_list == "complete" else {})}
-    health = {ANSWERING: {"status": "up"}, **({OTHER: {"status": "down"}} if how == "down" else {})}
-    for shown in catalog_rows(order, inventories, health, off=(OTHER,) if how == "off" else (),
-                              one_row_per_engine=one_row_per_engine):
-        assert (shown["available"], shown["status"], shown["reason_code"]) == (False, "unavailable", "required_file_missing")
-        assert [item["name"] for item in shown["missing"]] == ["NodeA", "vae:vae.safetensors"]
+def test_the_catalog_names_what_the_only_answering_engine_lacks():
+    for case in product([ENGINES, ENGINES[::-1]], ["complete", "absent"], ["down", "off"], [False, True]):
+        order, other_list, how, one_row_per_engine = case
+        inventories = {ANSWERING: kept(LACKING), **({OTHER: kept(ALL_THERE)} if other_list == "complete" else {})}
+        health = {ANSWERING: {"status": "up"}, **({OTHER: {"status": "down"}} if how == "down" else {})}
+        for shown in catalog_rows(order, inventories, health, off=(OTHER,) if how == "off" else (),
+                                  one_row_per_engine=one_row_per_engine):
+            state = (shown["available"], shown["status"], shown["reason_code"])
+            assert state == (False, "unavailable", "required_file_missing"), case
+            assert [item["name"] for item in shown["missing"]] == ["NodeA", "vae:vae.safetensors"], case
 
 
 @pytest.mark.parametrize("order", [ENGINES, ENGINES[::-1]])

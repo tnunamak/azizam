@@ -53,9 +53,9 @@ class TestEngineFaultData(unittest.TestCase):
         self.assertEqual(checks.end_worst_place(tiny), 20)
 
     def test_evening_gain_respects_peak_headroom(self):
-        maker = SimpleNamespace(recipe={"join": {"even_sound_db": 6}}, folder=Path("."),
+        maker = SimpleNamespace(recipe={"join": {"even_sound_db": 6}}, folder=Path("."), skip=0, fps=24.0,
                                 config=SimpleNamespace(ffmpeg="unused"))
-        plan = {"width": 96, "height": 52, "clips": [{"use": str(i)} for i in range(5)]}
+        plan = {"width": 96, "height": 52, "clips": [{"use": str(i), "kept": 48} for i in range(5)]}
         mean = {"0": -36, "1": -20, "2": -20, "3": None, "4": -80}
         peak = {"0": -1}
         with patch.object(video.checks, "sound_mean_db", side_effect=lambda clip: mean[clip.path.name]), \
