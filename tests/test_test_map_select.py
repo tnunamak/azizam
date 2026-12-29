@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import itertools
 import json
+import os
 import subprocess
 import sys
 import textwrap
@@ -541,3 +542,82 @@ def test_the_command_prints_the_files_or_all_with_the_reason(repo, tmp_path):
     for unusable in ("\n", cut_off, whole.replace(repo.map["base"], "f" * 40), json.dumps({"version": 1, "tests": {}})):
         done = run(unusable)
         assert done.stdout.split() == ["ALL"] and done.stderr
+
+
+def chosen(repo: Repo, head: str | None) -> set[str]:
+    """What select picks for the commit HEAD, or for the working tree as it stands (None), committing nothing."""
+    picked = testmap_select.select(repo.map, repo.path, repo.map["base"], testmap_select.WorkTree(repo.path) if head is None else head)
+    return {name.removeprefix("tests/test_").removesuffix(".py") for name in picked}
+
+
+def write(repo: Repo, change: Mapping[str, str | None]) -> None:
+    """Change the working tree only, as an editor does."""
+    for name, body in change.items():
+        path = repo.path / name
+        if body is None:
+            path.unlink()
+        else:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text(body))
+
+
+def test_an_unstaged_edit_is_chosen_by_the_same_rules_as_a_commit(repos):
+    committed, local = next(repos), next(repos)
+    committed.commit(edit("return 4\n", "return 40\n"))
+    write(local, edit("return 4\n", "return 40\n"))
+    assert chosen(local, None) == chosen(committed, "HEAD") == {"box", "reader"}
+    assert chosen(local, "HEAD") == set()  # by commit, the edit does not exist yet
+
+
+def test_a_staged_edit_counts_and_the_disk_decides_where_staged_and_unstaged_differ(repo):
+    write(repo, edit("return 4\n", "return 40\n"))
+    git(repo.path, "add", A)
+    assert chosen(repo, None) == {"box", "reader"}
+    write(repo, edit("return size\n", "return size + 1\n"))  # on the disk Box.size is back as committed; helper changed
+    assert chosen(repo, None) == {"used", "reader"}
+
+
+def test_a_new_test_file_that_git_does_not_track_runs_and_an_ignored_one_does_not(repo):
+    write(repo, {"tests/test_fresh.py": "def test():\n    pass\n", "tests/test_scratch.py": "def test():\n    pass\n"})
+    (repo.path / ".git" / "info").mkdir(exist_ok=True)
+    (repo.path / ".git" / "info" / "exclude").write_text("tests/test_scratch.py\n")
+    assert chosen(repo, None) == {"fresh"}  # it has no entry in the map
+
+
+def test_a_file_deleted_only_from_the_disk_is_chosen_like_a_committed_deletion(repos):
+    committed, local = next(repos), next(repos)
+    committed.commit({"pkg/peek.py": None})
+    write(local, {"pkg/peek.py": None})
+    assert chosen(local, None) == chosen(committed, "HEAD") != set()
+
+
+def test_a_clean_tree_is_chosen_like_its_commit_even_when_file_times_changed(repo):
+    repo.commit(edit("return 4\n", "return 40\n"))
+    for path in (A, "rules/a.yml", "tests/conftest.py"):
+        os.utime(repo.path / path, ns=(1, 1))  # the index no longer vouches for these files
+    assert chosen(repo, None) == chosen(repo, "HEAD") == {"box", "reader"}
+
+
+def test_an_unstaged_change_to_a_shared_file_still_selects_everything(repo):
+    write(repo, {"tests/conftest.py": "import os\n"})
+    with pytest.raises(testmap_select.SelectAll, match="conftest"):
+        chosen(repo, None)
+
+
+def test_choosing_by_the_working_tree_leaves_the_files_and_the_index_alone(repo):
+    write(repo, edit("return 4\n", "return 40\n"))
+    os.utime(repo.path / "rules/a.yml", ns=(1, 1))  # a plain `git diff` would refresh the index for this one
+
+    def everything() -> dict[Path, bytes]:
+        return {path: path.read_bytes() for path in repo.path.rglob("*") if path.is_file()}
+
+    before = everything()
+    assert chosen(repo, None) == {"box", "reader"}
+    assert everything() == before
+
+
+def test_a_new_file_staged_then_removed_from_disk_does_not_count(repo):
+    write(repo, {"tests/test_gone.py": "def test_gone(): pass\n"})
+    git(repo.path, "add", "tests/test_gone.py")
+    write(repo, {"tests/test_gone.py": None})
+    assert chosen(repo, None) == chosen(repo, "HEAD")

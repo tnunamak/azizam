@@ -30,10 +30,13 @@ import functools
 import gzip
 import itertools
 import json
+import os
 from pathlib import Path, PurePosixPath
 import re
+import shutil
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 
 VERSION = 3
 MODULE = "<module>"
@@ -937,16 +940,68 @@ def changed_files(repo: Path, old: str, new: str) -> list[tuple[str, str]]:
     return [(status, path) for status, path in zip(fields[::2], fields[1::2])]
 
 
+class WorkTree(Tree):
+    """The files of the working tree as they stand, in place of a commit: staged and unstaged edits, deleted files, and
+    new files that Git does not ignore.
+
+    Every text is read from the disk, which is what the selected tests then run against, so what is staged never
+    decides a selection on its own. It writes nothing: only commands that leave the index alone, and no optional lock.
+    """
+
+    def __init__(self, repo: Path):
+        self.repo = repo
+
+    def git(self, *args: str, **env: str) -> str:
+        return subprocess.run(["git", "-C", str(self.repo), *args], check=True, capture_output=True,
+                              env={**os.environ, "GIT_OPTIONAL_LOCKS": "0", **env}).stdout.decode(errors="surrogateescape")
+
+    @functools.cached_property
+    def untracked(self) -> set[str]:
+        return set(self.git("ls-files", "-z", "--others", "--exclude-standard").split("\0")) - {""}
+
+    @functools.cached_property
+    def blobs(self) -> dict[str, str]:
+        tracked = set(self.git("ls-files", "-z", "--cached").split("\0")) - {""}
+        return {path: path for path in sorted(tracked | self.untracked) if (self.repo / path).is_file()}
+
+    @functools.cached_property
+    def python(self) -> dict[str, str]:
+        return {path: self.text(path) for path in self.blobs if path.endswith(".py")}
+
+    def text(self, path: str) -> str:
+        file = self.repo / path
+        if file.is_symlink():
+            return os.readlink(file)
+        return file.read_bytes().decode(errors="surrogateescape")
+
+    @functools.cache
+    def changed_since(self, revision: str) -> list[tuple[str, str]]:
+        """Compare with the bytes on disk, including when the index has a different version."""
+        # Git refreshes the index to distinguish an edit from a touched timestamp.
+        # Give it a private copy, since even a list-only check must leave the real index alone.
+        source = Path(self.git("rev-parse", "--path-format=absolute", "--git-path", "index").removesuffix("\n"))
+        with TemporaryDirectory(prefix="azizam-test-index-") as scratch:
+            index = str(Path(scratch) / "index")
+            if source.exists():
+                shutil.copyfile(source, index)
+            fields = self.git("-c", "diff.autoRefreshIndex=true", "diff", "--name-status", "-z", "--no-renames",
+                              "--no-ext-diff", revision, "--", GIT_INDEX_FILE=index).split("\0")
+        status = {path: kind for kind, path in zip(fields[::2], fields[1::2])}
+        for path in self.untracked:
+            status[path] = "M" if status.get(path) == "D" else status.get(path, "A")
+        return [(kind, path) for path, kind in sorted(status.items())]
+
+
 def is_test(path: str) -> bool:
     return path.startswith("tests/") and PurePosixPath(path).name.startswith("test_") and path.endswith(".py")
 
 
-def select(data: dict, repo: Path, base: str, head: str) -> dict[str, str]:
+def select(data: dict, repo: Path, base: str, head: str | WorkTree) -> dict[str, str]:
     """Each selected test file with the first reason for it. Raises SelectAll."""
     if data.get("version") != VERSION:
         raise SelectAll(f"the map has version {data.get('version')}, not {VERSION}")
     tests: dict[str, dict] = data["tests"]
-    old, new = Tree(repo, base), Tree(repo, head)
+    old, new = Tree(repo, base), (head if isinstance(head, WorkTree) else Tree(repo, head))
     selected: dict[str, str] = {}
     same: dict[tuple[str, int], tuple[list[str], list[str]]] = {}  # tests that share one list of functions (load)
     for test, entry in tests.items():
@@ -956,7 +1011,8 @@ def select(data: dict, repo: Path, base: str, head: str) -> dict[str, str]:
     for (path, _), (names, group) in same.items():
         for name in names:
             ran.setdefault((path, name), []).append(group)
-    for status, path in changed_files(repo, old.revision, new.revision):
+    changes = new.changed_since(old.revision) if isinstance(new, WorkTree) else changed_files(repo, old.revision, new.revision)
+    for status, path in changes:
         if EVERYTHING.search(path):
             raise SelectAll(f"{path} is shared by every test")
         if status not in ("A", "M", "D"):

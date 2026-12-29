@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """Run only the tests that a change can break, and say which it left out and why.
 
-Usage: scripts/test-affected [--github] [--list] [--base REF] [--e2e] [-- PYTEST_ARGS...]
+Usage: scripts/test-affected [--github] [--list] [--local] [--base REF] [--e2e] [-- PYTEST_ARGS...]
 
   scripts/test-affected --github   on up to 14 of GitHub's machines at once: about a minute and a half, no load here.
                                    Push the commit first.
   scripts/test-affected            on this computer.
   scripts/test-affected --list     only say what would run.
+  scripts/test-affected --local    choose by the working tree as it stands, not by HEAD: staged and unstaged edits and
+                                   new files that Git does not ignore. With --list it only says what would run. It
+                                   leaves the checkout and Git index alone.
   ... --e2e                        also all browser journeys, about 6 minutes on GitHub. A journey does not import the pages
                                    it visits, so nothing shows which ones a change can break.
 
@@ -19,6 +22,12 @@ another one.
 
 Without a map (--base REF, default origin/main, is then the commit to compare with) Python test files are picked by their
 imports, which is most of them for a change of the gateway. When the rule cannot tell, everything runs.
+
+Which version is checked: without --local, HEAD, so an edit that is not committed yet does not change the choice (the
+chosen tests still run on the files as they are). With --local, the working tree: what is on the disk counts, also where
+the staged version of a file differs from it, and so does each new file that Git does not ignore. One list of changed
+paths (testmap_select.WorkTree) then feeds the Python choice, the web choice and the count printed. --github always runs
+a pushed commit, so it refuses --local.
 
 This is a check while working. The full run (scripts/ci-local) still decides about a release: only it runs everything,
 with the build and the fresh installation.
@@ -309,15 +318,19 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--base", help="without a map: the commit to compare with (default origin/main)")
     parser.add_argument("--list", action="store_true", help="print the selection and exit")
+    parser.add_argument("--local", action="store_true",
+                        help="choose by the working tree (staged, unstaged and new files Git does not ignore), not HEAD")
     parser.add_argument("--github", action="store_true", help="run it on GitHub's machines; push the commit first")
     parser.add_argument("--e2e", action="store_true", help="also run all browser journeys (about 6 minutes on GitHub)")
     parser.add_argument("pytest_args", nargs="*")
     args = parser.parse_args()
     if args.github and args.pytest_args:
         parser.error("--github takes no pytest arguments")
+    if args.github and args.local:
+        parser.error("--github runs a pushed commit, so it takes no --local")
     sys.stdout.reconfigure(line_buffering=True)  # keep our lines ahead of pytest's
 
-    every = [name for name in git("ls-files", "tests").splitlines() if testmap_select.is_test(name)]
+    tree = testmap_select.WorkTree(ROOT) if args.local else None
     path = None if args.base else fetched_map()
     why: dict[str, str] = {}
     entries: dict[str, dict] = {}
@@ -325,27 +338,52 @@ def main() -> int:
         data = testmap_select.load(path)
         base, entries = data["base"], data["tests"]
         print(f"compared with {base[:9]}, whose test map is {path}")
-        try:
-            why = testmap_select.select(data, ROOT, base, "HEAD")
-            selected = list(why)
-            left_out = f"none of them ran the changed code or read a changed file at {base[:9]}"
-        except (testmap_select.SelectAll, KeyError, subprocess.CalledProcessError) as exc:
-            selected, left_out = None, ""
-            print(f"python: {exc}, so everything runs")
     else:
         base = git("merge-base", args.base or "origin/main", "HEAD").strip()
         print(f"compared with {base[:9]}, by static imports: there is no test map for a commit that HEAD contains")
-        selected = affected_python_tests(changed_files(base))
-        left_out = "none of them imports or names a changed file"
-        if selected is None:
-            print("python: shared test harness changed, or a Python file went away, so everything runs")
-    changed = changed_files(base)
+
+    if tree is not None:
+        print("checked: the working tree as it stands, with staged and unstaged edits and new files Git does not ignore")
+    test_paths = tree.files() if tree is not None else git("ls-files", "tests").splitlines()
+    every = [name for name in test_paths if testmap_select.is_test(name)]
+    try:
+        changed = [name for _, name in tree.changed_since(base)] if tree is not None else changed_files(base)
+    except (OSError, subprocess.CalledProcessError) as exc:
+        changed = None
+        print(f"cannot compare the files: {exc}, so everything runs")
+
+    left_out = ""
+    if changed is None:
+        selected, readers, web_reason = None, None, "cannot compare the files"
+    else:
+        if path:
+            try:
+                why = testmap_select.select(data, ROOT, base, tree if tree is not None else "HEAD")
+                selected = list(why)
+                left_out = f"none of them ran the changed code or read a changed file at {base[:9]}"
+            except (testmap_select.SelectAll, OSError, KeyError, subprocess.CalledProcessError) as exc:
+                selected = None
+                print(f"python: {exc}, so everything runs")
+        else:
+            selected = affected_python_tests(changed)
+            if selected is None:
+                print("python: shared test harness changed, or a Python file went away, so everything runs")
+            elif tree is not None:
+                selected = sorted((set(selected) & set(every)) | {name for name in every if name in changed})
+            left_out = "none of them imports or names a changed file"
+
+        readers, web_reason = web_tests(changed)
+        if tree is not None and readers is not None and any(
+            name.startswith("web/") and not name.endswith(".md") for name in changed
+        ):
+            # Vitest's own changed-file search does not see all working-tree changes, including untracked files.
+            readers, web_reason = None, "web code changed in the working tree"
     chosen = every if selected is None else selected
     cost = {name: max(0.5, entries.get(name, {}).get("cpu_s", START_UP_S + 3) - START_UP_S) for name in chosen}
-    readers, web_reason = web_tests(changed)
     web_runs = readers is None or bool(readers)
 
-    print(f"{len(changed)} changed file(s)")
+    if changed is not None:
+        print(f"{len(changed)} changed file(s)")
     print(f"python: {len(chosen)} of {len(every)} test files, about {sum(cost.values()):.0f} s of work")
     if len(chosen) < len(every):
         print(f"  left out: {len(every) - len(chosen)}; {left_out}")
@@ -369,7 +407,7 @@ def main() -> int:
     rc = 0
     if chosen:
         command = [str(ROOT / "scripts" / "run-hermetic-pytest.sh"), "-q", "-n", "auto",
-                   "--dist", "worksteal", *([] if selected is None else selected), *args.pytest_args]
+                   "--dist", "worksteal", *([] if selected is None and tree is None else chosen), *args.pytest_args]
         rc |= subprocess.run(command, cwd=ROOT).returncode
     if web_runs:
         for check in (["npx", "tsc", "--noEmit"], ["npm", "run", "lint"], ["npm", "run", "doctor"]):
