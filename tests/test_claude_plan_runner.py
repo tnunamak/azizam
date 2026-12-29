@@ -384,11 +384,21 @@ def test_required_tool_choice_is_refused_before_anything_runs(env, extra):
     assert runs(env) == []
 
 
-def test_images_are_refused_by_name(env):
+@pytest.mark.parametrize("message", [
+    {"role": "user", "content": [{"type": "image_url", "image_url": {"url": "data:image/png;base64,AA=="}}]},
+    {"role": "user", "content": [{"type": "image_url", "image_url": {"url": "http://example.test/a.png"}}]},
+    {"role": "user", "content": [{"type": "image_url", "image_url": {"url": "https://example.test/a.png"}}] * 21},
+    {"role": "system", "content": [{"type": "image_url", "image_url": {"url": "https://example.test/a.png"}}]},
+])
+def test_a_picture_that_cannot_be_sent_is_refused_in_the_words_chat_clients_know(env, message):
+    """Hermes looks for these words; it then leaves the picture out and asks again, so the chat goes on."""
     connect(env)
-    response = run(dispatch(env, {"model": MODEL, "messages": [{"role": "user", "content": [
-        {"type": "image_url", "image_url": {"url": "data:image/png;base64,AA=="}}]}]}))
-    assert response.status_code == 400 and body_of(response)["error"]["code"] == "plan_unsupported_content"
+    response = run(dispatch(env, {"model": MODEL, "messages": [message, *([] if message["role"] == "user" else [
+        {"role": "user", "content": "hi"}])]}))
+    error = body_of(response)["error"]
+    assert response.status_code == 400 and error["code"] == "plan_unsupported_content"
+    assert "image_url is not supported" in error["message"]
+    assert runs(env) == []
 
 
 @pytest.mark.parametrize("scenario", [{"tools": ["Bash"]}, {"mcp_servers": [{"name": "x", "status": "connected"}]},
@@ -618,6 +628,73 @@ def test_a_chat_whose_pictures_are_refused_goes_on_once_without_them(env):
     assert {b["type"] for b in _sent(second)} == {"text"}
     text = "".join(b["text"] for b in _sent(second))
     assert "[picture 1 not replayed]" in text and "[picture 2 not replayed]" in text and "base64," not in text
+
+
+def _asked(*parts, surface="chat"):
+    """A user message: each part is text, or the base64 of a picture (``png:``) or an address."""
+    out = []
+    for part in parts:
+        url = "data:image/png;base64," + part[4:] if part.startswith("png:") else part if part.startswith("https:") else None
+        if surface == "responses":
+            out.append({"type": "input_image", "image_url": url} if url else {"type": "input_text", "text": part})
+        else:
+            out.append({"type": "image_url", "image_url": {"url": url}} if url else {"type": "text", "text": part})
+    return {"role": "user", "content": out}
+
+
+@pytest.mark.parametrize("surface", ["chat", "responses"])
+def test_a_picture_in_a_message_and_the_text_message_after_it_are_answered(env, surface):
+    connect(env)
+    red, where = _tiny_replay_png(1), "https://example.test/a.png"
+    first = _asked("look", "png:" + red, "and", where, surface=surface)
+    def ask(messages):
+        response = run(dispatch(env, {"model": MODEL, **({"input": messages, "store": False} if surface == "responses"
+                                                        else {"messages": messages})},
+                                **({"surface": "responses"} if surface == "responses" else {})))
+        assert response.status_code == 200
+        body = body_of(response)
+        return body["choices"][0]["message"]["content"] if surface == "chat" else body["output"][0]["content"][0]["text"]
+    reply = ask([first])
+    assert _sent(runs(env)[0]) == [
+        {"type": "text", "text": "look"},
+        {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": red}},
+        {"type": "text", "text": "and"},
+        {"type": "image", "source": {"type": "url", "url": where}}]
+    ask([first, {"role": "assistant", "content": reply}, {"role": "user", "content": "thanks"}])
+    # The session holds the picture: only the new words go, on a copy of that session.
+    assert _sent(runs(env)[1]) == [{"type": "text", "text": "thanks"}]
+    assert "--resume" in runs(env)[1]["argv"]
+
+
+def test_an_older_picture_goes_along_when_a_chat_is_rebuilt_and_a_broken_one_is_a_mark(env):
+    connect(env)
+    good, broken = _tiny_replay_png(1), "AAAA"
+    response = run(dispatch(env, {"model": MODEL, "messages": [
+        _asked("one", "png:" + good, "png:" + broken), {"role": "assistant", "content": "seen elsewhere"},
+        {"role": "user", "content": "and now?"}]}))
+    assert response.status_code == 200
+    sent = _sent(runs(env)[0])
+    assert [b["source"]["data"] for b in sent if b["type"] == "image"] == [good]
+    text = "".join(b["text"] for b in sent if b["type"] == "text")
+    assert "[user]\none" in text and "[picture 1]" in text and "[picture 2 unavailable]" in text and "[user]\nand now?" in text
+
+
+def test_a_message_whose_picture_the_service_refuses_is_answered_without_it(env):
+    connect(env)
+    env.scenario(refuse_pictures=True)
+    assert run(dispatch(env, {"model": MODEL, "messages": [_asked("look", "png:" + _tiny_replay_png(1))]})).status_code == 200
+    first, second = runs(env)
+    assert [b["type"] for b in _sent(first)] == ["text", "image"]
+    assert _sent(second) == [{"type": "text", "text": 'look"[picture 1 not replayed]"'}]
+
+
+def test_all_pictures_of_the_newest_message_go_beyond_the_limits_for_older_ones(monkeypatch):
+    data = [_tiny_replay_png(i) for i in range(12)]
+    monkeypatch.setattr(claude_code_runner, "_MAX_REPLAY_IMAGE_BYTES", 1)
+    monkeypatch.setattr(claude_code_runner, "_MAX_ONE_REPLAY_IMAGE_BYTES", 1)
+    turns = claude_code_runner._chat_payload({"messages": [_asked(*("png:" + d for d in data))]})["turns"]
+    claude_code_runner._check_turns(turns, "messages")
+    assert [b["source"]["data"] for b in claude_code_runner._transcript_blocks(turns, resumed=False)] == data
 
 
 def test_a_refused_chat_without_pictures_is_not_tried_again(env):
