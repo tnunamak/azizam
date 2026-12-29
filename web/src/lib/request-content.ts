@@ -157,10 +157,10 @@ function turnsOf(body: Json): Turn[] {
 }
 
 /** What came back for a conversation: the model's words and the tools it called, from the reply's own shape. */
-function replyOf(received: unknown): Reply {
+function replyOf(received: unknown, summaryStatus: number | null | undefined): Reply {
   const reply = isObject(received) ? received : {};
   const body = reply.body;
-  const status = typeof reply.status === "number" ? reply.status : null;
+  const status = typeof reply.status === "number" ? reply.status : summaryStatus;
   // A failure is said even when the body was not kept: the status is kept either way.
   const failure = failureWords(status, body);
   if (!isObject(body) || "omitted" in body) return { kept: false, text: "", lines: [], failure };
@@ -256,7 +256,7 @@ export function contentOf(record: RequestHistoryRecord): RequestContent {
   const receivedBody = isObject(received) && isObject(received.body) ? received.body : undefined;
 
   if (shape === "conversation") {
-    return { shape, turns: turnsOf(body), reply: replyOf(received) };
+    return { shape, turns: turnsOf(body), reply: replyOf(received, status) };
   }
   if (shape === "media") {
     const prompt =

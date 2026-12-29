@@ -116,11 +116,40 @@ class EngineGone(Exception):
 # ---------------------------------------------------------------------------------------------------------- recipes
 
 
+def _finite_number(value: Any) -> bool:
+    """A JSON number that arithmetic can use: not a boolean, not NaN, not infinite."""
+    return not isinstance(value, bool) and isinstance(value, (int, float)) and math.isfinite(value)
+
+
+def _whole_number(value: Any) -> bool:
+    """A frame count: a JSON integer, never a boolean or a fraction."""
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 def load_recipes(path: Path) -> dict[str, dict[str, Any]]:
     """The recipes by id. A recipe that could not run is refused here, not in the middle of an hour of work."""
     recipes = {}
-    for recipe in json.loads(path.read_text(encoding="utf-8"))["recipes"]:
-        where, clip, join = f"recipe {recipe.get('id')!r}", recipe["clip"], recipe["join"]
+    for number, recipe in enumerate(json.loads(path.read_text(encoding="utf-8"))["recipes"], 1):
+        ident = recipe.get("id")
+        if not isinstance(ident, str) or not ident.strip():
+            raise ValueError(f"recipe number {number}: id must be a name that is not blank")
+        if ident in recipes:
+            raise ValueError(f"recipe {ident!r}: id is used by more than one recipe")
+        where, clip, join = f"recipe {ident!r}", recipe["clip"], recipe["join"]
+        fps = clip.get("fps")
+        if not _finite_number(fps) or fps <= 0:
+            raise ValueError(f"{where}: clip.fps must be a positive finite number")
+        frames = clip["frames"]
+        if not isinstance(frames, list) or not all(_whole_number(count) for count in frames):
+            raise ValueError(f"{where}: clip.frames must be a list of whole numbers")
+        skip = join.get("skip_frames", 0)
+        if not _whole_number(skip) or skip < 0:
+            raise ValueError(f"{where}: join.skip_frames must be a whole number, zero or more")
+        if not _whole_number(join.get("shared_frames")):
+            raise ValueError(f"{where}: join.shared_frames must be a whole number")
+        even = join.get("even_sound_db", 0)
+        if not _finite_number(even) or even < 0:
+            raise ValueError(f"{where}: join.even_sound_db must be a finite number, zero or more")
         seconds = recipe["seconds"]
         if "min" in seconds:
             low = seconds["min"]
@@ -131,7 +160,7 @@ def load_recipes(path: Path) -> dict[str, dict[str, Any]]:
             raise ValueError(f"{where}: sound is none, optional or required")
         if recipe["sound"] != "none" and not clip.get("sound_input"):
             raise ValueError(f"{where}: a recipe that takes a sound names the clip's sound_input")
-        if not recipe["sizes"] or not clip["frames"] or min(clip["frames"]) - join.get("skip_frames", 0) <= 2 * join["shared_frames"]:
+        if not recipe["sizes"] or not frames or min(frames) - skip <= 2 * join["shared_frames"]:
             raise ValueError(f"{where}: needs sizes, and clips longer than their joins")
         if join["shared_frames"] < 1:
             raise ValueError(f"{where}: two clips share at least one frame, the picture itself")
@@ -139,16 +168,21 @@ def load_recipes(path: Path) -> dict[str, dict[str, Any]]:
             raise ValueError(f"{where}: a recipe that hears the words says where they go")
         if not recipe["words"]["moves"]:
             raise ValueError(f"{where}: needs at least one move")
-        for rule in recipe["checks"]:
+        for place, rule in enumerate(recipe["checks"]):
             if rule["measure"] not in checks.MEASURES and rule["measure"] != "words_heard":
                 raise ValueError(f"{where}: unknown measure {rule['measure']!r}")
             if "min" not in rule and "max" not in rule:
                 raise ValueError(f"{where}: the check {rule['measure']!r} has no limit")
+            for bound in ("min", "max"):
+                if bound in rule and not _finite_number(rule[bound]):
+                    raise ValueError(f"{where}: checks[{place}].{bound} of the check {rule['measure']!r} must be a finite number")
+            if "min" in rule and "max" in rule and rule["min"] > rule["max"]:
+                raise ValueError(f"{where}: checks[{place}].min of the check {rule['measure']!r} is greater than its max")
         if recipe["bad_clip"]["then"] == "reuse" and recipe["sound"] != "none":
             raise ValueError(f"{where}: a clip made to one part of a sound cannot stand in for another part")
         if recipe["bad_clip"]["then"] not in ("reuse", "best", "fail"):
             raise ValueError(f"{where}: bad_clip.then is reuse, best or fail")
-        recipes[recipe["id"]] = recipe
+        recipes[ident] = recipe
     return recipes
 
 
@@ -331,7 +365,8 @@ class Job:
 
 @dataclass(frozen=True)
 class Part:
-    """``frames`` frames of a file, after its first ``skip``; ``gain`` in dB for its sound, None when it has none."""
+    """``frames`` frames of a file, after its first ``skip``; ``gain`` in dB for its sound, None when it has none or when the
+    given sound is heard instead."""
 
     path: Path
     skip: int
@@ -360,6 +395,7 @@ class Maker:
         self.fps = float(recipe["clip"]["fps"])
         self.shared = int(recipe["join"]["shared_frames"])
         self.skip = int(recipe["join"].get("skip_frames", 0))  # the first frames of a clip that a model never gets right
+        self.pictures = checks.Pictures()  # the picture at the canvas size, read once for every clip and try of this job
 
     def ffmpeg(self, *args: str) -> None:
         """One step of ffmpeg. A cancel or a stop of the service ends it at once."""
@@ -555,7 +591,9 @@ class Maker:
             done.replace(target)
 
     def _faults(self, plan: dict[str, Any], clip: dict[str, Any], path: Path) -> list[dict[str, Any]]:
-        seen, found = checks.Clip(path, self.folder / "start.png", plan["width"], plan["height"], self.config.ffmpeg, self.skip), []
+        seen = checks.Clip(path, self.folder / "start.png", plan["width"], plan["height"], self.config.ffmpeg, self.skip,
+                           sound_span=(self.skip / self.fps, (clip["frames"] - self.skip) / self.fps), pictures=self.pictures)
+        found: list[dict[str, Any]] = []
         if len(seen.all_frames) != clip["frames"]:  # everything after this counts in frames, so no recipe can waive it
             return [{"measure": "frames", "hard": True, "value": len(seen.all_frames), "says": "the clip has the wrong length"}]
         for rule in self.recipe["checks"]:
@@ -594,10 +632,12 @@ class Maker:
 
     def _gains(self, plan: dict[str, Any]) -> list[float | None]:
         """Each clip's own sound moved towards the middle loudness of all, by no more than ``even_sound_db``; silence stays.
-        None is a clip without a sound."""
+        None is a clip without a sound. Only the sound that ``_merge`` keeps of a clip is measured, from the same frames: a
+        click in the first ``skip_frames``, which nobody hears, must not make the rest of the clip quieter."""
         most = float(self.recipe["join"].get("even_sound_db", 0))
         measured = [checks.Clip(self.folder / clip["use"], self.folder / "start.png", plan["width"], plan["height"],
-                                self.config.ffmpeg) for clip in plan["clips"]]
+                                self.config.ffmpeg, sound_span=(self.skip / self.fps, clip["kept"] / self.fps))
+                    for clip in plan["clips"]]
         loud = [checks.sound_mean_db(clip) for clip in measured]
         heard = [value for value in loud if value is not None and value > -70]
         gains = []
@@ -623,7 +663,9 @@ class Maker:
     def _joined(self, plan: dict[str, Any]) -> Path:
         clips, join, done = plan["clips"], self.recipe["join"], self.folder / "video.mp4"
         given = self.folder / "sound.wav"
-        parts = [Part(self.folder / clip["use"], self.skip, clip["kept"], gain) for clip, gain in zip(clips, self._gains(plan))]
+        # A given sound is all that is heard: the clips' own sound is not measured, and the groups below carry silence.
+        gains = [None] * len(clips) if given.is_file() else self._gains(plan)
+        parts = [Part(self.folder / clip["use"], self.skip, clip["kept"], gain) for clip, gain in zip(clips, gains)]
         level = 0
         while len(parts) > JOIN_AT_ONCE:  # lossless in between
             groups = [parts[at:at + JOIN_AT_ONCE] for at in range(0, len(parts), JOIN_AT_ONCE)]
@@ -666,9 +708,14 @@ class Maker:
             if given is None:
                 graph.append(f"[{sound}][a{number}]acrossfade=d={share:.6f}:c1=qsin:c2=qsin[y{number}]")
                 sound = f"y{number}"
-        if given is not None:  # the picture ends shortly after the sound, not at the end of a clip that was longer
+        if given is not None:  # the picture ends half a second after the last sample, however long the clips came out
             args += ["-i", str(given)]
-            frames = min(frames, round((len(checks.quiet_curve(self.config.ffmpeg, given)) * 0.02 + 0.5) * self.fps))
+            with wave.open(str(given)) as heard:
+                ends = math.ceil(heard.getnframes() * self.fps / heard.getframerate() + self.fps / 2)
+            if ends > frames:  # the clips ended too early: their last frame stays on screen
+                graph.append(f"[{video}]tpad=stop_mode=clone:stop={ends - frames}[held]")
+                video = "held"
+            frames = ends
             graph.append(f"[{len(parts)}:a]apad=whole_dur={frames / self.fps:.6f}[given]")
             sound = "given"
         self.ffmpeg(*args, "-filter_complex", ";".join(graph), "-map", f"[{video}]", "-map", f"[{sound}]", "-frames:v", str(frames),

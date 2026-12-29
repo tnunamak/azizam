@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import { useViewer } from "@/components/shell/session";
 import { receiptSelectionKeys } from "@/lib/receipt-selection";
-import { formatTimestamp } from "@/lib/format";
+import { formatRequestDuration, formatTimestamp, toDate } from "@/lib/format";
 import { networkFetch } from "@/lib/network-error";
 import { memberTerms, taskNames } from "@/lib/terms";
 import { capabilityLabels as registeredCapabilityLabels, capabilityRequestNouns } from "@/lib/capability-words";
@@ -227,7 +227,7 @@ export default function UsagePage() {
   function downloadCsv() {
     if (!data || isFetching) return;
     const csv = usageCsv(data.receipts.map((receipt) => {
-      const date = receipt.createdAt === null ? null : new Date(receipt.createdAt);
+      const date = toDate(receipt.createdAt);
       return {
         date: date && !Number.isNaN(date.getTime()) ? date.toISOString() : "",
         app: receipt.sourceLabel ?? nullableString(object(receipt.raw).app_label) ?? "",
@@ -1013,7 +1013,7 @@ function ReceiptsList({
                   {(receipt.createdAt || receipt.durationMs != null) ? (
                     <p className="text-muted-foreground mt-1 text-meta">
                       {[receipt.createdAt ? <time key="time" {...formatTimestamp(receipt.createdAt)} /> : null,
-                        receipt.durationMs != null ? formatDuration(receipt.durationMs) : null]
+                        receipt.durationMs != null ? formatRequestDuration(receipt.durationMs, true) : null]
                         .filter(Boolean)
                         .map((part, index) => <span key={index}>{index ? " · " : ""}{part}</span>)}
                     </p>
@@ -1530,12 +1530,6 @@ function formatNumber(value: number | null) {
 
 function formatRequests(value: number | null) {
   return value === null ? "Unknown" : `${formatNumber(value)} ${value === 1 ? "request" : "requests"}`;
-}
-
-function formatDuration(value: number | null) {
-  if (value == null) return "";
-  if (value < 1000) return `${Math.round(value)} ms`;
-  return `${(value / 1000).toFixed(value < 10_000 ? 1 : 0)} s`;
 }
 
 function spendCoverageDetail(summary: UsageSummary) {

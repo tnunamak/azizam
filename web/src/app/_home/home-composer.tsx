@@ -4,6 +4,7 @@ import Link from "next/link";
 import {
   useCallback,
   useEffect,
+  useId,
   useRef,
   useState,
   type ClipboardEvent,
@@ -34,6 +35,7 @@ import type { CapabilityStateKey, CapabilityView } from "@/lib/capability-state"
 import { FILE_MISSING_NOTE } from "@/lib/workflow-availability";
 import type { HomeCapability } from "./home-api";
 import { rememberMade, storeHomeHandoff } from "./handoff";
+import { homeMediaLimitNotice } from "./presentation";
 import { AttachFileButton, HomeMediaInput, PickedFileChip, SlotControl, type PasteTakers, type PickedFrom } from "./home-media-input";
 import {
   capabilityIs,
@@ -195,6 +197,7 @@ export function HomeComposer({
   chooser?: boolean;
 }) {
   const router = useRouter();
+  const waitingForId = useId();
   const viewByKind = new Map(views.map((view) => [view.key, view]));
   const selected = selectedRow(rows, views, chosenKind);
   const kind = selected ? kindOf(selected) : "";
@@ -274,6 +277,7 @@ export function HomeComposer({
   const multipleFiles = inputs.media.length > 1;
   const filesBesideWords = multipleFiles || (inputs.text === "required" && inputs.media.length > 0);
   const textReady = inputs.text !== "required" || prompt.trim().length > 0;
+  const mediaLimitNotice = homeMediaLimitNotice(selected?.required_media_inputs?.length, inputs.media.length);
   const canMake = runnable && missingInput === null && !pickArriving && textReady && model !== null;
   // Why Make waits, naming each missing slot in declaration order.
   const waitingFor = missingInput ? `Add ${joinNames(missingInputs.map(mediaPhrase))} to start` : !textReady ? "Write what you want to start" : pickArriving ? "Wait for the chosen file" : model === null ? "No model name is available yet" : null;
@@ -600,10 +604,13 @@ export function HomeComposer({
             )}
             </div>
             {runnable && waitingFor ? (
-              <p className={cn("text-muted-foreground text-meta min-w-0 max-sm:px-1", multipleFiles ? "text-pretty" : "truncate")}>{waitingFor}</p>
+              <p id={waitingForId} className="text-muted-foreground text-meta min-w-0 max-w-full break-words text-pretty max-sm:px-1">{waitingFor}</p>
             ) : null}
-            {factsLine && !(runnable && missingInput) ? (
-              <p className="text-muted-foreground text-meta min-w-0 truncate max-sm:px-1">{factsLine}</p>
+            {runnable && mediaLimitNotice ? (
+              <p className="text-muted-foreground text-meta min-w-0 max-w-full break-words text-pretty max-sm:px-1">{mediaLimitNotice}</p>
+            ) : null}
+            {factsLine && !(runnable && (mediaLimitNotice || missingInput)) ? (
+              <p className="text-muted-foreground text-meta min-w-0 max-w-full break-words text-pretty max-sm:px-1">{factsLine}</p>
             ) : null}
           </div>
           <button
@@ -611,6 +618,7 @@ export function HomeComposer({
             data-slot="button"
             data-variant="default"
             aria-disabled={!canMake}
+            aria-describedby={runnable && waitingFor ? waitingForId : undefined}
             title={!canMake && runnable ? (waitingFor ?? undefined) : undefined}
             onClick={(event) => {
               if (!canMake) event.preventDefault();

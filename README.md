@@ -39,7 +39,7 @@ Already cloned the repository? Open that folder and continue at step 1.
 
    The first start builds the gateway image. This can take several minutes.
 
-   If Docker says `Pool overlaps with other one on this address space`, another network already uses the default subnet. Set both `AZIZAM_DOCKER_SUBNET` and `AZIZAM_DOCKER_GATEWAY` (the first address in that subnet) to unused values, then run `docker compose up -d` again. To see the subnets already in use, run `docker network inspect --format '{{range .IPAM.Config}}{{.Subnet}} {{end}}' $(docker network ls -q)`.
+   If Docker says `Pool overlaps with other one on this address space`, another network already uses the default subnet. Set both `AZIZAM_DOCKER_SUBNET` and `AZIZAM_DOCKER_GATEWAY` (the first address in that subnet) to unused values. Write them in `.env`, or the next start uses the old ones. Then run `docker compose up -d` again. To see the subnets already in use, run `docker network inspect --format '{{range .IPAM.Config}}{{.Subnet}} {{end}}' $(docker network ls -q)`.
 
 2. Wait for `docker compose ps` to show the gateway as healthy, then check that the gateway answers. If it is still starting, wait and try again. If it stops, inspect `docker compose logs gateway`.
 

@@ -15,7 +15,12 @@ export interface WorkflowAvailability {
    * engines, naming the engine it waits on ("ComfyUI is down.").
    */
   reason?: string;
-  missing?: { kind: "model" | "node" | "custom_node"; name: string }[];
+  /**
+   * What the engine lacks. The gateway sends kind "custom_node" for an add-on
+   * node and "model" for a model file; "node" is the older spelling of an
+   * add-on node. Any other kind is named without calling it a file.
+   */
+  missing?: { kind: string; name: string }[];
   /** The engine that limits a composed workflow; used for the owner's link. */
   engine?: string;
   /** The owner's own sentence, for everyone, while a mode keeps its engine out of use. */
@@ -130,15 +135,8 @@ export function workflowAvailabilityView(
   const view = baseAvailabilityView(availability, owner, engineBinding);
   if (!owner || availability?.available !== false) return view;
 
-  const missing = availability.missing?.filter(({ name }) => name.trim()) ?? [];
-  if (!missing.length) return view;
-  const nodes = missing.filter(({ kind }) => kind === "node" || kind === "custom_node").length;
-  const files = missing.length - nodes;
-  const counts = [
-    nodes ? `${nodes} ${nodes === 1 ? "node" : "nodes"}` : "",
-    files ? `${files} ${files === 1 ? "file" : "files"}` : "",
-  ].filter(Boolean).join(" and ");
-  const missingText = `${counts} ${missing.length === 1 ? "is" : "are"} missing: ${missing.map(({ name }) => name).join(", ")}.`;
+  const missingText = missingSentence(availability.missing);
+  if (!missingText) return view;
   return {
     ...view,
     text: availability.reason_code === "required_file_missing" || !view.text
@@ -146,6 +144,48 @@ export function workflowAvailabilityView(
       : `${view.text} ${missingText}`,
     fix: { href: enginesHref(availability.engine ?? engineBinding), action: "Open Engines" },
   };
+}
+
+interface MissingGroup {
+  one: string;
+  many: string;
+  names: string[];
+}
+
+/**
+ * Names what is missing by what the owner has to do: an add-on node is
+ * installed as a node, a model file goes in a models folder. Null when no
+ * item has a name.
+ */
+function missingSentence(missing: WorkflowAvailability["missing"]): string | null {
+  const nodes: MissingGroup = { one: "add-on node", many: "add-on nodes", names: [] };
+  const models: MissingGroup = { one: "model file", many: "model files", names: [] };
+  const other: MissingGroup = { one: "item", many: "items", names: [] };
+  for (const { kind, name } of missing ?? []) {
+    const named = typeof name === "string" ? name.trim() : "";
+    if (!named) continue;
+    const spelled = typeof kind === "string" ? kind.trim().toLowerCase() : "";
+    const group = spelled === "custom_node" || spelled === "node" ? nodes : spelled === "model" ? models : other;
+    group.names.push(named);
+  }
+  const groups = [nodes, models, other].filter(({ names }) => names.length);
+  if (!groups.length) return null;
+  const noun = (group: MissingGroup) => {
+    const word = group.names.length === 1 ? group.one : group.many;
+    // Beside the kinds named above, an unfamiliar kind is another item, never a file.
+    return group === other && groups.length > 1 ? `other ${word}` : word;
+  };
+  const counts = groups.map((group) => `${group.names.length} ${noun(group)}`);
+  const listed = counts.length > 1
+    ? `${counts.slice(0, -1).join(", ")} and ${counts[counts.length - 1]}`
+    : counts[0];
+  if (groups.length === 1)
+    return `${listed} ${groups[0].names.length === 1 ? "is" : "are"} missing: ${groups[0].names.join(", ")}.`;
+  const byKind = groups.map((group) => {
+    const label = noun(group);
+    return `${label[0].toUpperCase()}${label.slice(1)}: ${group.names.join(", ")}.`;
+  });
+  return `${listed} are missing. ${byKind.join(" ")}`;
 }
 
 function baseAvailabilityView(

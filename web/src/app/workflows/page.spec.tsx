@@ -477,6 +477,34 @@ describe("WorkflowsPage empathy copy", () => {
     expect(screen.getByRole("dialog")).not.toHaveTextContent(/text and text|a file/);
   });
 
+  test("an owner reads a missing add-on node apart from a missing model file in the row and the sheet", async () => {
+    // The row the gateway lists when the engine lacks a node class and a model file
+    // (tests/test_required_files_availability.py, gateway/workflow_requirements.py).
+    serve([{ ...workflows[0], id: "w.ready", title: "Ready one" }, {
+      ...workflows[0],
+      id: "image.generate.first-picture",
+      title: "First picture",
+      engine_binding: "comfyui",
+      availability: {
+        status: "unavailable", reason_code: "required_file_missing", available: false,
+        reason: "A model file or node it needs is missing on its engine: NodeA, vae:vae.safetensors.",
+        missing: [{ kind: "custom_node", name: "NodeA" }, { kind: "model", name: "vae:vae.safetensors" }],
+      },
+    }]);
+    renderWorkflows(owner);
+    fireEvent.click(await screen.findByText("Not set up (1)"));
+    const words = "1 add-on node and 1 model file are missing. Add-on node: NodeA. Model file: vae:vae.safetensors.";
+    const card = screen.getByRole("listitem", { name: "First picture" });
+    expect(within(card).getByText(words)).toBeVisible();
+    expect(within(card).getByRole("link", { name: "Open Engines" })).toHaveAttribute("href", "/engines?service=comfyui");
+    expect(within(card).queryByRole("link", { name: "Open in Try" })).toBeNull();
+    expect(card).not.toHaveTextContent(/2 files|Model files?: NodeA/);
+    fireEvent.click(within(card).getByRole("button", { name: "Details for First picture" }));
+    const sheet = within(screen.getByRole("dialog"));
+    expect(sheet.getByText(words)).toBeVisible();
+    expect(sheet.getByRole("link", { name: "Open Engines" })).toHaveAttribute("href", "/engines?service=comfyui");
+  });
+
   test("without declared labels it falls back to the media kind, then to the input name, and de-duplicates", async () => {
     serve([{
       ...workflows[0],

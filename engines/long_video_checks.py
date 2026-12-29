@@ -11,8 +11,9 @@ import re
 import subprocess
 from array import array
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cached_property
+from itertools import accumulate
 from pathlib import Path
 from statistics import median
 
@@ -51,6 +52,22 @@ def distance(one: bytes, other: bytes) -> float:
     return sum(abs(a - b) for a, b in zip(one, other)) / len(one)
 
 
+class Pictures:
+    """The small pictures of the stills of one piece of work, each read once for each size it is asked at and kept in memory
+    only, so that its clips and their new tries are held against the same bytes without reading the still again. A still that
+    ffmpeg could not read is not kept: the next clip reads it again, and fails the same way."""
+
+    def __init__(self) -> None:
+        self._read: dict[tuple[str, Path, int, int], bytes] = {}
+
+    def small(self, ffmpeg: str, still: Path, width: int, height: int) -> bytes:
+        """The still as ``Clip.picture`` reads it on its own."""
+        key = (ffmpeg, Path(still), width, height)
+        if key not in self._read:
+            self._read[key] = small_frames(ffmpeg, still, width, height)[0]
+        return self._read[key]
+
+
 @dataclass(frozen=True)
 class Clip:
     """One clip and the still it was made from, both at the canvas ``width`` x ``height``."""
@@ -61,6 +78,8 @@ class Clip:
     height: int
     ffmpeg: str = "ffmpeg"
     skip: int = 0
+    sound_span: tuple[float, float] | None = None  # (start, length) in seconds of the sound the join keeps; None: all of it
+    pictures: Pictures | None = field(default=None, compare=False, repr=False, kw_only=True)  # shared by one job's clips
 
     @property
     def _thumb(self) -> tuple[int, int]:
@@ -80,6 +99,8 @@ class Clip:
 
     @cached_property
     def picture(self) -> bytes:
+        if self.pictures is not None:
+            return self.pictures.small(self.ffmpeg, self.still, *self._thumb)
         return small_frames(self.ffmpeg, self.still, *self._thumb)[0]
 
     @cached_property
@@ -97,7 +118,14 @@ class Clip:
 
     @cached_property
     def loudness(self) -> dict[str, float]:
-        said = _run(self.ffmpeg, "-i", str(self.path), "-map", "0:a:0?", "-af", "volumedetect", "-f", "null", "-").stderr
+        """The mean and the loudest sample in dB; empty when the clip has no sound. With ``sound_span``, of only the sound
+        the join keeps, cut as it cuts it: what it drops is never heard, and what is missing at the end is silence."""
+        chain = "volumedetect"
+        if self.sound_span is not None:
+            start, length = self.sound_span
+            chain = (f"aresample=48000,aformat=channel_layouts=stereo,atrim=start={start:.6f},asetpts=PTS-STARTPTS,"
+                     f"apad=whole_dur={length:.6f},atrim=end={length:.6f},volumedetect")
+        said = _run(self.ffmpeg, "-i", str(self.path), "-map", "0:a:0?", "-af", chain, "-f", "null", "-").stderr
         return {name.decode(): float(value) for name, value in re.findall(rb"(max|mean)_volume: (-?[\d.]+) dB", said)}
 
 
@@ -119,19 +147,26 @@ def end_from_start(clip: Clip) -> float:
 
 def end_worst_place(clip: Clip) -> float:
     """The same at the join, but only in the one place of the picture (about an eighth of it each way) where it is worst: a
-    hand or a cup that did not come back changes the whole picture too little to see it in ``end_distance``."""
+    hand or a cup that did not come back changes the whole picture too little to see it in ``end_distance``.
+
+    Every place where a tile fits counts, not only a grid of them: a hand that lands across the lines of a grid would read
+    as little as a quarter of its change. Running sums along each row and then down the columns visit every place in one pass."""
     width, height = clip._thumb
-    last, picture, row = clip.frames[-1], clip.picture, width * 3
-    worst = 0.0
+    changed = [abs(a - b) for a, b in zip(clip.frames[-1], clip.picture)]
+    pixels = list(map(sum, zip(changed[0::3], changed[1::3], changed[2::3])))  # red, green and blue of one pixel together
     tile_h, tile_w = min(TILE, height), min(TILE, width)
-    tops = sorted(set(range(0, height - tile_h + 1, tile_h)) | {height - tile_h})
-    lefts = sorted(set(range(0, width - tile_w + 1, tile_w)) | {width - tile_w})
-    for top in tops:
-        for x in lefts:
-            left = x * 3
-            places = [slice(y * row + left, y * row + left + tile_w * 3) for y in range(top, top + tile_h)]
-            worst = max(worst, sum(distance(last[place], picture[place]) for place in places) / tile_h)
-    return worst
+    strips: list[list[int]] = []  # for each row, the sum of every run of ``tile_w`` pixels in it
+    column = [0] * (width - tile_w + 1)  # the sum of the last ``tile_h`` strips, one tile for each left edge
+    worst = 0
+    for y in range(height):
+        line = list(accumulate(pixels[y * width:(y + 1) * width], initial=0))
+        strips.append([line[x + tile_w] - line[x] for x in range(width - tile_w + 1)])
+        column = [total + part for total, part in zip(column, strips[y])]
+        if y >= tile_h:
+            column = [total - part for total, part in zip(column, strips[y - tile_h])]
+        if y >= tile_h - 1:
+            worst = max(worst, *column)
+    return worst / (tile_h * tile_w * 3)
 
 
 def farthest(clip: Clip) -> float:

@@ -156,12 +156,15 @@ _ASYNCIO_GLOBALS = ("sleep", "wait_for", "to_thread", "create_task")
 @pytest.fixture(autouse=True)
 def _the_server_has_memory_to_spare(monkeypatch: pytest.MonkeyPatch) -> None:
     """A test sees a server with memory to spare, whatever the host running it has: a transcription is refused or held
-    when memory is short, and the machine that runs the tests is often short. A test of that sets its own reading."""
-    from gateway import host_memory_admission, stt_failure
+    when memory is short, and the machine that runs the tests is often short. A test of that sets its own reading.
+
+    The same holds for room on the disk: pieces of a recording go to the temporary folder, which is often in memory."""
+    from gateway import host_memory_admission, stt_chunking, stt_failure
 
     monkeypatch.setattr(stt_failure, "memory_pressure_avg10", lambda: 0.0)
     monkeypatch.setattr(host_memory_admission, "read_mem_available", lambda: 64 << 30)
     monkeypatch.setattr(host_memory_admission, "read_mem_total", lambda: 128 << 30)
+    monkeypatch.setattr(stt_chunking, "_disk_free_bytes", lambda _path: 64 << 30)
 
 
 @pytest.fixture(autouse=True)

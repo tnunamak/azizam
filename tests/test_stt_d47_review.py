@@ -22,33 +22,42 @@ async def chunk(source, execution, post, **kwargs):
         deadline_at=asyncio.get_running_loop().time() + 120, on_cancel=None, **kwargs)
 
 
-@pytest.mark.parametrize("constraint", ["decode_cap", "disk"])
 @pytest.mark.parametrize("rate,channels,codec,suffix", [
     (48000, 2, "libmp3lame", "mp3"), (22050, 1, "libmp3lame", "mp3"),
     (48000, 2, "libopus", "ogg"),
 ])
-def test_source_trim_matches_shared_pcm_under_decode_cap(tmp_path, rate, channels, codec, suffix, constraint):
-    source = tmp_path / f"noise.{suffix}"
+def test_source_trim_matches_shared_pcm_under_decode_cap(tmp_path, subtests, rate, channels, codec, suffix):
+    encoded = tmp_path / f"noise.{suffix}"
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i",
         f"anoisesrc=r={rate}:d=4.003:seed=47", "-ac", str(channels), "-c:a", codec,
-        *(["-q:a", "4"] if codec == "libmp3lame" else []), str(source)], check=True)
+        *(["-q:a", "4"] if codec == "libmp3lame" else []), str(encoded)], check=True)
+    source_bytes = encoded.read_bytes()
 
-    async def run(limit, limited_disk=False):
+    async def run(constraint):
+        # The disk budget counts every file beside the source, so each run starts in a directory of its own.
+        work = tmp_path / constraint
+        work.mkdir()
+        source = work / encoded.name
+        source.write_bytes(source_bytes)
         sent = []
         async def post(path, _name):
-            assert (tmp_path / "extraction-source.pcm").exists() == (not limited_disk and limit > 150000)
+            assert (work / "extraction-source.pcm").exists() == (constraint == "unrestricted")
             with wave.open(str(path)) as audio:
                 sent.append(audio.readframes(audio.getnframes()))
             return stt.UpstreamResponse(200, b'{"text":"piece"}', {})
-        execution = config(tmp_path, target_seconds=0.4, search_seconds=0.1,
-            threshold_seconds=0.5, max_segment_seconds=0.5, max_decoded_bytes=limit, min_free_bytes=1024**2 if limited_disk else 1)
-        if limited_disk:
-            total = source.stat().st_size + 4 * 32000 + 2 * round(0.5 * rate) * channels * 2 + execution.min_free_bytes + 4096
+        # The decode cap is enough for planning and two segment buffers, but not the full source PCM.
+        execution = config(work, target_seconds=0.4, search_seconds=0.1,
+            threshold_seconds=0.5, max_segment_seconds=0.5,
+            max_decoded_bytes=150000 if constraint == "decode_cap" else 2**20,
+            min_free_bytes=1024**2 if constraint == "disk" else 1)
+        if constraint == "disk":
+            total = len(source_bytes) + 4 * 32000 + 2 * round(0.5 * rate) * channels * 2 + execution.min_free_bytes + 4096
             def free_bytes(_root):
-                return total - sum(path.stat().st_size for path in tmp_path.iterdir() if path.is_file())
+                return total - sum(path.stat().st_size for path in work.iterdir() if path.is_file())
+            assert free_bytes(work) == total - len(source_bytes)
             gate = stt.SttResourceGate()
             with patch.object(stt, "_disk_free_bytes", side_effect=free_bytes):
-                lease = gate.acquire(request_id="disk", config=execution, upload_bytes=source.stat().st_size)
+                lease = gate.acquire(request_id="disk", config=execution, upload_bytes=len(source_bytes))
                 try:
                     outcome = await chunk(source, execution, post, resource_lease=lease)
                 finally:
@@ -57,13 +66,14 @@ def test_source_trim_matches_shared_pcm_under_decode_cap(tmp_path, rate, channel
         else:
             outcome = await chunk(source, execution, post)
         assert outcome.mode == "chunked"
+        assert not list(work.glob("*.pcm"))
+        assert source.read_bytes() == source_bytes
         return sent
 
-    shared = asyncio.run(run(2**20))
-    # Enough for planning and two segment buffers, but not the full source PCM.
-    streamed = asyncio.run(run(150000 if constraint == "decode_cap" else 2**20, constraint == "disk"))
-    assert streamed == shared
-    assert not list(tmp_path.glob("*.pcm"))
+    shared = asyncio.run(run("unrestricted"))
+    for constraint in ("decode_cap", "disk"):
+        with subtests.test(constraint):
+            assert asyncio.run(run(constraint)) == shared
 
 
 def test_two_hour_stereo_uses_bounded_source_extraction(tmp_path):
