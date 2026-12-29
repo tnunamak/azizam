@@ -222,7 +222,10 @@ class GatewayMediaJobsStoreTests(unittest.TestCase):
             },
         )
         self.assertEqual(response.status_code, 400)
-        self.assertEqual(response.json()["error"]["code"], "invalid_media_job")
+        self.assertEqual(response.json()["error"], {
+            "code": "invalid_media_job",
+            "message": "Use a supported intent and check the job fields for that intent.",
+        })
 
     def test_list_returns_recent_jobs_client_filtered(self) -> None:
         self._seed(request_id="req_a")
@@ -267,9 +270,10 @@ class GatewayMediaJobsStoreTests(unittest.TestCase):
             "/gateway/v1/media/jobs", params={"status": "bogus"}
         )
         self.assertEqual(response.status_code, 400)
-        self.assertEqual(
-            response.json()["error"]["code"], "invalid_media_job_query"
-        )
+        self.assertEqual(response.json()["error"], {
+            "code": "invalid_media_job_query",
+            "message": "Set status to a valid job status or leave it out.",
+        })
 
     def test_get_returns_filtered_job(self) -> None:
         seeded = self._seed()
@@ -402,6 +406,12 @@ class GatewayMediaJobsStoreTests(unittest.TestCase):
 
     def test_list_events_unknown_job_returns_404(self) -> None:
         client = self._client()
+        conflict = client.get("/gateway/v1/media/jobs/mj_missing/events", params={"after_id": 1, "after_sequence": 1})
+        self.assertEqual(conflict.status_code, 400)
+        self.assertEqual(conflict.json()["error"], {
+            "code": "invalid_media_job_event_query",
+            "message": "Send only one cursor: after_id or after_sequence.",
+        })
         response = client.get("/gateway/v1/media/jobs/mj_missing/events")
 
         self.assertEqual(response.status_code, 404)
@@ -420,9 +430,10 @@ class GatewayMediaJobsStoreTests(unittest.TestCase):
             },
         )
         self.assertEqual(response.status_code, 400)
-        self.assertEqual(
-            response.json()["error"]["code"], "invalid_media_job_event"
-        )
+        self.assertEqual(response.json()["error"], {
+            "code": "invalid_media_job_event",
+            "message": "Use progress or note as the event type and send only the fields that event accepts.",
+        })
 
     def test_append_event_missing_type_returns_400(self) -> None:
         seeded = self._seed()
@@ -475,9 +486,10 @@ class GatewayMediaJobsStoreTests(unittest.TestCase):
             json={},
         )
         self.assertEqual(response.status_code, 409)
-        self.assertEqual(
-            response.json()["error"]["code"], "media_job_cancel_conflict"
-        )
+        self.assertEqual(response.json()["error"], {
+            "code": "media_job_cancel_conflict",
+            "message": "Cancel only a job that has not finished.",
+        })
 
     def test_cancel_unknown_job_returns_404(self) -> None:
         client = self._client()
