@@ -39045,7 +39045,10 @@ class _ChatCompletionSseRepair:
         if not self._repair or self.failed:
             return rest
         rest = _normalize_chat_completion_sse_chunk(rest, self._start)
-        return rest + _held_chat_event(self._start)
+        held = _held_chat_event(self._start)
+        if held and rest.strip():
+            rest = rest.rstrip(b"\r\n") + b"\n\n"  # the last event may have come without its blank line
+        return rest + held
 
 
 def _held_chat_event(start: ChatStreamStart) -> bytes:
@@ -39088,6 +39091,9 @@ def _normalize_chat_completion_sse_chunk(chunk: bytes, start: ChatStreamStart | 
         except json.JSONDecodeError:
             out_lines.append(line)
             continue
+        if isinstance(payload, dict) and payload.get("error") and (tail := _held_chat_event(start)):
+            out_lines.append(tail.decode())  # what the engine said before the error goes before it
+            changed = True
         if isinstance(payload, dict) and start.normalize(payload):
             out_lines.append(f"{prefix}data: {json.dumps(payload, separators=(',', ':'))}{newline}")
             changed = True

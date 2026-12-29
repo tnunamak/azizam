@@ -1101,18 +1101,24 @@ class ChatStreamStart:
         if not isinstance(choices, list):
             return False
         changed = False
-        for choice in choices:
+        self._header.update({k: payload[k] for k in ("id", "object", "model", "created") if k in payload})
+        for place, choice in enumerate(choices):
             if not isinstance(choice, dict):
                 continue
-            index = choice.get("index", 0)
-            delta = choice.get("delta")
-            if not isinstance(index, int) or index in self._answered or not isinstance(delta, dict):
+            index = choice.get("index")
+            if type(index) is not int:
+                index = place  # some engines leave it out or send null
+            if index in self._answered:
                 continue
+            delta = choice.get("delta")
+            if not isinstance(delta, dict):
+                if index not in self._pending or choice.get("finish_reason") is None:
+                    continue
+                delta = choice["delta"] = {}  # the end came without a delta; the held text still goes with it
             content = delta.get("content")
             if isinstance(content, str) and content:
                 if index not in self._pending:
                     self._pending[index] = LeadingThinkSplitter(), []
-                    self._header = {k: payload[k] for k in ("id", "object", "model", "created") if k in payload}
                 splitter, pieces = self._pending[index]
                 pieces.append(content)
                 visible = splitter.feed(content)
@@ -1134,10 +1140,15 @@ class ChatStreamStart:
                     delta["content"] = "".join(self._pending.pop(index)[1])
                     changed = True
                 self._answered.add(index)
+            elif index in self._pending and (delta.get("tool_calls") or delta.get("function_call")):
+                # No answer came before the call: the text goes out unchanged, and in its place, before the call.
+                delta["content"] = "".join(self._pending.pop(index)[1])
+                self._answered.add(index)
+                changed = True
         return changed
 
     def finish(self) -> dict[str, Any] | None:
-        """Some streams end at [DONE] without a final choice delta."""
+        """The held text of a stream that ends at [DONE], in an error or in nothing, without a final choice delta."""
         if not self._pending:
             return None
         choices = [{"index": index, "delta": {"content": "".join(pieces)}, "finish_reason": None}

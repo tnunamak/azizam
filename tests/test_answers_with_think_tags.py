@@ -192,6 +192,51 @@ def test_chat_stream_keeps_a_literal_prefix_at_the_end(end):
         assert wire.endswith(end)
 
 
+def repaired(*payloads, end: bytes = b"") -> list[dict]:
+    repair = proxy._ChatCompletionSseRepair()
+    wire = b"".join(repair.feed(f"data: {json.dumps(p)}\n\n".encode()) for p in payloads)
+    wire += repair.feed(end) + repair.flush()
+    return [json.loads(event[6:]) for event in wire.decode().split("\n\n") if event.startswith("data: {")]
+
+
+CALL = {"index": 0, "id": "t", "function": {"name": "f", "arguments": "{}"}}
+
+
+def test_text_before_a_tool_call_stays_before_it():
+    found = repaired(chunk({"content": "<think>why</think>"}), chunk({"tool_calls": [CALL]}), chunk({}, "tool_calls"))
+    deltas = [c["choices"][0]["delta"] for c in found]
+    assert deltas == [{"content": ""}, {"tool_calls": [CALL], "content": "<think>why</think>"}, {}]
+
+
+def test_a_tool_call_with_nothing_before_it_leaves_the_repair_on():
+    found = repaired(chunk({"tool_calls": [CALL]}), chunk({"content": "<think>why</think>answer"}))
+    assert found[1]["choices"][0]["delta"] == {"content": "answer", "reasoning_content": "why"}
+
+
+@pytest.mark.parametrize("last", [{"finish_reason": "stop"}, {"index": None, "delta": None, "finish_reason": "stop"}])
+def test_an_end_without_a_delta_carries_the_held_text(last):
+    found = repaired(chunk({"content": " <th"}), {"choices": [last]}, end=b"data: [DONE]\n\n")
+    assert [c["choices"][0].get("delta") for c in found] == [{"content": ""}, {"content": " <th"}]
+
+
+def test_a_choice_without_a_number_is_repaired():
+    found = repaired({"choices": [{"index": None, "delta": {"content": "<think>why</think>Hi"}},
+                                  {"index": None, "delta": {"content": "hello"}}]})
+    assert [c["delta"] for c in found[0]["choices"]] == [{"content": "Hi", "reasoning_content": "why"}, {"content": "hello"}]
+
+
+def test_held_text_goes_before_an_error_and_names_its_answer():
+    found = repaired(chunk({"role": "assistant"}), {"choices": [{"index": 0, "delta": {"content": " <th"}}]},
+                     {"error": {"message": "x"}}, end=b"data: [DONE]\n\n")
+    assert ["error" in c for c in found] == [False, False, False, True]
+    assert found[2]["choices"][0]["delta"]["content"] == " <th" and found[2]["id"] == "chatcmpl-1"
+
+
+def test_held_text_is_its_own_event_when_the_stream_stops_short():
+    found = repaired(end=b'data: {"choices":[{"delta":{"content":" <th"}}]}\n')
+    assert [c["choices"][0]["delta"]["content"] for c in found] == ["", " <th"]
+
+
 def test_a_tool_call_before_the_tag_does_not_show_the_thinking():
     call = {"index": 0, "id": "t", "function": {"name": "f", "arguments": "{}"}}
     for pieces in cuts("<think>why</think>answer"):
