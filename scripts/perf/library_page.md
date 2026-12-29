@@ -1,14 +1,43 @@
 # What a Library page has to read
 
-A person with 30,500 items waits seconds for the next 24. An older picture can jump to the front when its embedded date changes. Changing the maker in an upload's metadata can move it from one person's Library to another. Neither edit has to change the folder timestamp.
+Opening another page reuses the metadata of unchanged files. The gateway still checks each file version on every use and decides what the signed-in person can see on each request. A change of maker, a picture with a new date and a deletion all affect the next page.
 
-## Reproduce
+## Warm pages
 
-Run `./venv/bin/python -m scripts.perf.library_page --items 5700` and repeat with `--items 30500`. The script creates new temporary stores and files. It calls the listing with a request scope, the same fresh catalog provider as the gateway, direct paths for the fixture's known formats and placeholder links. It excludes HTTP, session validation and signing. The route test in `tests/test_library_perf.py` compares the small fixture through HTTP with this direct call.
+Run `./venv/bin/python -m scripts.perf.library_page --items 566` and repeat with 1000, 5700 and 30500. The script makes a temporary family and calls the listing in a request scope. It uses the gateway's catalog, direct paths for the fixture's known formats and placeholder links. Times exclude fixture creation, HTTP, session validation and signing. The route test in `tests/test_library_perf.py` compares the small fixture through HTTP with this direct call.
 
-The two invented people have 12,000 or 60,000 ordinary and special items between them, plus the few files the list suppresses. The first person's exact listed counts are below. The generator uses one request per ordinary item overall, with multi-file jobs, other receipts and prompts for a third of the files. This keeps unrelated traffic smaller than the general five-year fixture. A shared App belongs to the second person. The first made the same video twice in it. The examples also include a hidden sibling, a deletion that leaves another person's item, an upload with an embedded date, a poster, an input and its output.
+In the three job-heavy fixtures the first person has the listed count below. The other has a separate history of 1,000, 6,300 or 29,500 ordinary files. There are multi-file jobs, unrelated receipts and prompts for a third of the files. In a shared App owned by the second person, the first made the same video twice. The examples also include a hidden sibling, a deletion that leaves another person's item, an upload with an embedded date, a poster, an input and its output.
 
-## Measurements
+The 566-item fixture has 5,016 media files and their sidecars. Of those, 4,507 came from an API without a job, including 141 files with a nonstandard suffix. The viewer passes the initial owner-key check on 4,000 files with no recorded maker. The receipt names another person for all 4,000. The other 507 API files name the viewer as maker.
+
+For the comparison below, I alternated the original listing at `d287ed726` with the new listing at `e897c27f6` on the same files and checked the complete responses for equality. I used each revision's gateway filename and sidecar functions instead of the fixture shortcuts. The original gateway builds a catalog provider on each call. A caller that keeps the original provider between requests can get much faster single-item reads than that baseline. The table shows median wall times in milliseconds on one Linux host with CPython 3.12. I ran three warm pairs in the API case, nine pairs at 1,000 and 5,700, and one complete pair at 30,500. I primed both versions first except at 30,500, where I primed the new reader.
+
+| Work | Before | After | Speedup |
+|---|---:|---:|---:|
+| 566, page outside a request | 3,450 | 292 | 11.81× |
+| 566, page in a GET request scope | 989 | 259 | 3.81× |
+| 566, one upload outside a request | 203 | 8.7 | 23.3× |
+| 566, one upload in a GET request scope | 208 | 3.4 | 61.9× |
+| 1,000, page in a GET request scope | 206 | 69 | 2.97× |
+| 5,700, page in a GET request scope | 1,228 | 434 | 2.83× |
+| 30,500, page in a GET request scope | 22,240 | 4,027 | 5.52× |
+
+The 30,500-item timing was especially sensitive to disk load. CPU times were 10,765 and 2,610 ms. The first pair finished before the sandbox timeout. A second run reached its time limit before completing another pair, so this row is a single observation.
+
+A GET already shared one receipt connection. Outside a request, the number of receipt connections fell from 4,508 to three. In both modes the 4,508 receipt queries became 11. One query loads job receipts, eight read just App and maker on candidates without a recorded maker, and two load the 507 full API receipts that passed. A cached picture's embedded request id still takes precedence over its sidecar. A new grant is checked again with the full receipt. The first traced GET in a fresh process took 569 ms. The warm unscoped page ranged from 212 to 323 ms.
+
+The unscoped API listing beat the 5× goal. A GET gained less because it already shared a connection. The two job-heavy targets fell just short of 3×. In an earlier probe at 5,700 items, projecting fewer job receipt fields saved about 8 ms and source labels took about 4 ms in all, so neither justified a separate code path.
+
+## File versions and memory
+
+* The gateway saves claims, makers, grants and origins through `proxy._write_asset_metadata`. The same writer handles removal of a claim during deletion and cleanup of input assets. Engines supply the media bytes to the gateway. No engine in this tree writes an asset sidecar. The ownership migration, both UI seeders and the verification script also write through the private I/O helpers. They create a temporary file in the same directory and replace the old file. Both history generators create new files exclusively.
+* A hit requires the same path, device, inode, size, modification time and change time, down to the filesystem's timestamp resolution. Replacing a file changes its inode even if the writer preserves length and timestamps. For an in-place edit, change time also covers a restored modification time. In a local probe, 500 consecutive equal-length edits changed the version every time, and 500 atomic replacements changed inode every time. An external in-place writer that leaves **all** fields unchanged within one clock tick cannot be detected this way. Use atomic replacement.
+* The process keeps parsed file contents only. Readers that edit metadata get independent copies. The catalog reads selected fields to skip unrelated files. The job maker check (`_job_in_library`), cache maker check (`_cache_in_library`) and receipt access check (`_label_receipt`) still decide each request. The process remembers no viewer decisions, pages or signed links.
+* With 60,004 sidecars and 21,166 pictures from the large fixture, the memory charged was 71.35 MB and 19.39 MB respectively. The limits are 96 MiB and 64 MiB per process. The charge counts the parsed trees, paths, versions and an allowance for dictionary entries. Process RSS also includes allocator overhead and other data. Each insertion evicts only as many old entries as needed. A single oversized record is read without keeping it. Cold reads and working sets that exceed the budgets can take longer.
+
+## Original cost breakdown
+
+These measurements predate the change. They explain why the earlier target of 100 ms at 30,500 items requires a different file update contract. The page still checks files across the Library. There is no stored index.
 
 Milliseconds on Linux, CPython 3.12, local disk, 28 December 2026. The one-minute load average was 28–32. Fixture creation and the large runs were split across processes to stay within the test sandbox limits. These are individual observations on invented data. Use the script for comparisons on the same host. The general history benchmark's 424 and 2,130 ms are from a different setup.
 
@@ -55,14 +84,8 @@ Give the reader all paths in advance, an open directory descriptor and hot files
 | Read other metadata | 46.0 | 199.6 |
 | Check both sets by stat alone | 58.2 | 262.3 |
 
-Another hot run took 150.0, 199.7 and 249.6 ms respectively. These are costs of the current synchronous filesystem interfaces on this machine, not universal lower bounds.
+Another hot run took 150.0, 199.7 and 249.6 ms respectively. These costs depend on the host and filesystem.
 
 * Paging jobs before reading files misses uploads and can choose the wrong first item. An arbitrary off-page picture can supply the newest date. A poster or input can disappear from the list because of a different entry. Kind alone is usually cheap from the prefix.
 * A process cache starts empty. Once populated, folder identity, names and database versions still miss both in-place edits exercised by the test. Per-file validation alone exceeded the budget. A watcher could accelerate some warm reads but cannot cover startup, a replaced directory or lost events without rebuilding. A time limit on cached answers would delay deletions.
 * Keep the current access decisions. The job's stamped maker is checked by `_job_in_library`. The upload's recorded or derived makers are checked by `_cache_in_library`. Owning a shared App does not grant its other makers' files. A signed URL and a request-bound builder must never be reused across requests.
-
-## Design to evaluate separately
-
-To move this work off the page, first define how file changes become authoritative. One option is to index **file facts shared across viewers** at ingest, including the digest, file version, embedded date, maker and claim references, and source edges. Keep job-to-file links for every job, including those without a creating receipt. Keep the existing viewer rules, live prompt expiry, winner selection, deletion and hiding checks. Use those facts to select candidates by date and id and hydrate only the requested page. Benchmark the remaining joins, search and facets before committing to a schema.
-
-This needs an explicit contract for external changes. A write must invalidate affected facts before the next read. On an unknown folder version, lost notifications or recovery, revalidate before serving results, accepting a slow read or waiting for startup reconciliation. Otherwise an index can be fast and wrong. No such index or change to the file contract is included here.
