@@ -370,6 +370,7 @@ from gateway.chat_extensions import (
     validate_responses_extensions,
 )
 from gateway.transforms import (
+    ChatStreamStart,
     REGISTRY as _TRANSFORM_REGISTRY,
     TransformContext as _TransformContext,
     run_request_pipeline as _run_request_pipeline,
@@ -39018,7 +39019,7 @@ class _ChatCompletionSseRepair:
         self._pending = b""
         self._repair = repair
         self._request_fields = request_fields
-        self._answered: set[Any] = set()  # choices whose answer text has started
+        self._start = ChatStreamStart()
         self.failed = False  # an event said that the answer went wrong, so the request did not succeed
 
     def feed(self, chunk: bytes) -> bytes:
@@ -39032,23 +39033,31 @@ class _ChatCompletionSseRepair:
         # An error event inside the stream carries the engine's own words; it goes out without them (decision D44).
         self.failed = self.failed or client_errors.stream_went_wrong(data[:end])
         whole = client_errors.rewrite_stream_errors(data[:end], request_fields=self._request_fields)
-        return _normalize_chat_completion_sse_chunk(whole, self._answered) if self._repair else whole
+        return _normalize_chat_completion_sse_chunk(whole, self._start) if self._repair else whole
 
     def flush(self) -> bytes:
         rest, self._pending = self._pending, b""
         self.failed = self.failed or client_errors.stream_went_wrong(rest)
-        return client_errors.rewrite_stream_errors(rest, request_fields=self._request_fields)
+        rest = client_errors.rewrite_stream_errors(rest, request_fields=self._request_fields)
+        if not self._repair or self.failed:
+            return rest
+        rest = _normalize_chat_completion_sse_chunk(rest, self._start)
+        return rest + _held_chat_event(self._start)
 
 
-def _normalize_chat_completion_sse_chunk(chunk: bytes, answered: Optional[set] = None) -> bytes:
+def _held_chat_event(start: ChatStreamStart) -> bytes:
+    tail = start.finish()
+    return f"data: {json.dumps(tail)}\n\n".encode() if tail else b""
+
+
+def _normalize_chat_completion_sse_chunk(chunk: bytes, start: ChatStreamStart | None = None) -> bytes:
     try:
         text = chunk.decode("utf-8")
     except UnicodeDecodeError:
         return chunk
-    # Every chunk is read until the answer starts; after that only one that may need a repair.
-    if "data:" not in text or ("reasoning_content" not in text and "</think>" not in text.lower()
-                               and (answered or '"content"' not in text)):
+    if "data:" not in text:
         return chunk
+    start = start or ChatStreamStart()
     out_lines: list[str] = []
     changed = False
     for line in text.splitlines(keepends=True):
@@ -39066,6 +39075,9 @@ def _normalize_chat_completion_sse_chunk(chunk: bytes, answered: Optional[set] =
             newline = "\n"
         data = data.strip()
         if not data or data == "[DONE]":
+            if data == "[DONE]" and (tail := _held_chat_event(start)):
+                out_lines.append(tail.decode())
+                changed = True
             out_lines.append(line)
             continue
         try:
@@ -39073,7 +39085,7 @@ def _normalize_chat_completion_sse_chunk(chunk: bytes, answered: Optional[set] =
         except json.JSONDecodeError:
             out_lines.append(line)
             continue
-        if isinstance(payload, dict) and _normalize_chat_completion_payload(payload, answered):
+        if isinstance(payload, dict) and start.normalize(payload):
             out_lines.append(f"{prefix}data: {json.dumps(payload, separators=(',', ':'))}{newline}")
             changed = True
         else:

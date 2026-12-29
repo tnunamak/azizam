@@ -434,15 +434,27 @@ def answers_in_every_form(run):
         answer = f"answer {unique('leading')}"
         compare(protocol + "/leading-think-block", answer,
                 lambda: plain_view(protocol, success(protocol, "leading").json())[1])
-        # Today every stream but Anthropic hands the whole leaked block
-        # over as answer text; the whole answer and the other forms take it out.
         compare(protocol + "/leading-think-block/stream", answer,
                 lambda protocol=protocol: stream_view(
-                    protocol, success(protocol, "leading", stream=True))[0 if protocol in ("ollama", "generate") else 1],
-                known=f"<think>reason {unique('leading')}</think>answer {unique('leading')}"
-                if protocol != "anthropic" else None)
-    def leading_reasoning(protocol):
-        value = success(protocol, "leading").json()
+                    protocol, success(protocol, "leading", stream=True))[0 if protocol in ("ollama", "generate") else 1])
+
+    # These forms show reasoning only to an app that asked for it.
+    thinking = {"anthropic": {"thinking": {"type": "enabled", "budget_tokens": 1024}, "max_tokens": 2048},
+                "ollama": {"think": True}, "generate": {"think": True}}
+
+    def leading_reasoning(protocol, stream):
+        response = success(protocol, "leading", stream=stream, extra=thinking.get(protocol))
+        if stream:
+            if protocol in ("ollama", "generate"):
+                rows = [json.loads(line) for line in response.text.splitlines() if line.strip()]
+                return "".join(row.get("message", row).get("thinking", "") for row in rows)
+            events = [e for e in sse(response) if isinstance(e, dict)]
+            if protocol == "chat":
+                return "".join(c["delta"].get("reasoning_content") or "" for e in events for c in e["choices"])
+            if protocol == "responses":
+                return "".join(e["delta"] for e in events if e["type"] == "response.reasoning_text.delta")
+            return "".join(e["delta"].get("thinking", "") for e in events if e["type"] == "content_block_delta")
+        value = response.json()
         if protocol == "chat":
             return value["choices"][0]["message"].get("reasoning_content")
         if protocol == "responses":
@@ -450,12 +462,12 @@ def answers_in_every_form(run):
                            for b in x["content"] if b["type"] == "reasoning_text")
         if protocol == "anthropic":
             return "".join(b["thinking"] for b in value["content"] if b["type"] == "thinking")
-        return value["message"].get("thinking") or "dropped"
-    for protocol in ("chat", "responses", "anthropic", "ollama"):
-        # Today Anthropic and Ollama drop that reasoning instead of naming it.
-        compare(protocol + "/leading-think-is-reasoning", f"reason {unique('leading')}",
-                lambda protocol=protocol: leading_reasoning(protocol),
-                known="" if protocol == "anthropic" else "dropped" if protocol == "ollama" else None)
+        return value.get("message", value).get("thinking")
+
+    for protocol in routes:
+        for stream in (False, True):
+            compare(protocol + "/leading-think-is-reasoning" + ("/stream" if stream else ""),
+                    f"reason {unique('leading')}", lambda: leading_reasoning(protocol, stream))
 
     # The list of models holds exactly the one model this gateway offers.
     compare("model-list-exact", ["current", "current-fast", model], lambda: sorted(m["id"] for m in run.models(run.key)))

@@ -166,6 +166,32 @@ def test_each_choice_of_a_stream_has_its_own_start():
     assert second["choices"][0]["delta"] == {"content": "two", "reasoning_content": "why"}
 
 
+def test_chat_stream_repairs_interleaved_choices_before_the_protocol_translators():
+    repair = proxy._ChatCompletionSseRepair()
+    pairs = [("one ", " <th"), ("<think>", "ink>why</thi"), ("literal", "nk>"), ("</think>", "\n two")]
+    wire = b""
+    for pair in pairs:
+        choices = [{"index": index, "delta": {"content": text}} for index, text in enumerate(pair)]
+        wire += repair.feed(f"data: {json.dumps({'choices': choices})}\n\n".encode())
+    wire += repair.feed(b"data: [DONE]\n\n") + repair.flush()
+    deltas = [json.loads(line[6:])["choices"] for line in wire.splitlines() if line.startswith(b"data: {")]
+    def joined_field(index, key):
+        return "".join(row[index]["delta"].get(key, "") for row in deltas)
+    assert joined_field(0, "content") == "one <think>literal</think>"
+    assert joined_field(0, "reasoning_content") == ""
+    assert joined_field(1, "content") == "two"
+    assert joined_field(1, "reasoning_content") == "why"
+
+
+@pytest.mark.parametrize("end", [b"", b"data: [DONE]\n\n", b'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n'])
+def test_chat_stream_keeps_a_literal_prefix_at_the_end(end):
+    repair = proxy._ChatCompletionSseRepair()
+    wire = repair.feed(b'data: {"choices":[{"delta":{"content":" <th"}}]}\n\n' + end) + repair.flush()
+    assert wire.count(b' <th') == 1
+    if b"[DONE]" in end:
+        assert wire.endswith(end)
+
+
 def test_a_tool_call_before_the_tag_does_not_show_the_thinking():
     call = {"index": 0, "id": "t", "function": {"name": "f", "arguments": "{}"}}
     for pieces in cuts("<think>why</think>answer"):

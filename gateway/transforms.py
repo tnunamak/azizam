@@ -1083,6 +1083,69 @@ def _split_leading_think(content: str) -> tuple[Optional[str], Optional[str]]:
     return splitter.reasoning.strip() or None, visible
 
 
+class ChatStreamStart:
+    """Apply the whole-answer rule once per choice, across any number of deltas.
+
+    Until an answer follows the closing tag, the prefix may be the entire
+    message. Preserve it in that case, just as _split_leading_think does:
+    the receiving protocol decides how to handle unfinished thinking.
+    """
+
+    def __init__(self) -> None:
+        self._pending: dict[int, tuple[LeadingThinkSplitter, list[str]]] = {}
+        self._answered: set[int] = set()
+        self._header: dict[str, Any] = {}
+
+    def normalize(self, payload: dict[str, Any]) -> bool:
+        choices = payload.get("choices")
+        if not isinstance(choices, list):
+            return False
+        changed = False
+        for choice in choices:
+            if not isinstance(choice, dict):
+                continue
+            index = choice.get("index", 0)
+            delta = choice.get("delta")
+            if not isinstance(index, int) or index in self._answered or not isinstance(delta, dict):
+                continue
+            content = delta.get("content")
+            if isinstance(content, str) and content:
+                if index not in self._pending:
+                    self._pending[index] = LeadingThinkSplitter(), []
+                    self._header = {k: payload[k] for k in ("id", "object", "model", "created") if k in payload}
+                splitter, pieces = self._pending[index]
+                pieces.append(content)
+                visible = splitter.feed(content)
+                if splitter.opened:
+                    visible = visible.lstrip()
+                if visible:
+                    if splitter.opened and not delta.get("reasoning_content"):
+                        thought = splitter.reasoning.strip()
+                        if thought:
+                            delta["reasoning_content"] = thought
+                            changed = True
+                    del self._pending[index]
+                    self._answered.add(index)
+                if visible != content:
+                    delta["content"] = visible
+                    changed = True
+            if choice.get("finish_reason") is not None or delta.get("refusal"):
+                if index in self._pending:
+                    delta["content"] = "".join(self._pending.pop(index)[1])
+                    changed = True
+                self._answered.add(index)
+        return changed
+
+    def finish(self) -> dict[str, Any] | None:
+        """Some streams end at [DONE] without a final choice delta."""
+        if not self._pending:
+            return None
+        choices = [{"index": index, "delta": {"content": "".join(pieces)}, "finish_reason": None}
+                   for index, (_, pieces) in self._pending.items()]
+        self._pending.clear()
+        return {**self._header, "choices": choices}
+
+
 def split_reasoning_visible_text(text: Any) -> tuple[Optional[str], Optional[str]]:
     """Split a ``reasoning_content`` field that also carries the answer.
 

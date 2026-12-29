@@ -19,7 +19,8 @@ a returned tool result; structured output, reasoning and refusal; and a
 truncated upstream stream that does not falsely signal a successful answer.
 An answer that only mentions the words for thinking, in any form, whole or
 streamed, arrives whole and uncut; a leading thinking block is taken out
-of the answer and named as reasoning. An answer cut by the length limit
+of the answer and named as reasoning in both forms. Messages and Ollama
+callers opt in to see the thinking. An answer cut by the length limit
 inside a tool call keeps the words already written and the complete first
 call, and the end is named as the limit. A second Responses turn that
 names the first answer by its item number reaches the engine word for
