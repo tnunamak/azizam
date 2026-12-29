@@ -39,9 +39,8 @@ merge_cases.py. Rules, each failing the step with one line per violation:
 - time: every first-attempt pytest case takes at most tests/budgets.toml
   [time] pytest_case_max_s (setup, call and teardown, as cases.jsonl records
   it), unless a [time.slow] entry matches its ID (`*` matches any text) with a
-  max_s it stays within and a reason. When the cases together take more than
-  pytest_total_s, the summary names the five slowest files; that never fails
-  the gate, because the sum is as much the machine's speed as the suite's. A case over its limit but within pytest_case_fail_factor
+  max_s it stays within and a reason. When cases together exceed pytest_total_s scaled by bounded same-run
+  CPU calibration, the gate fails and names the five slowest files. A case over its limit but within pytest_case_fail_factor
   times it is a warning in the summary, not a failure (wall time moves with
   host load). An entry whose file is gone is stale. With --base-budgets, no
   limit may rise above the target branch's.
@@ -66,9 +65,11 @@ from __future__ import annotations
 import argparse
 import datetime
 import json
+import math
 import os
 import re
 import sys
+import statistics
 import tomllib
 from collections import defaultdict
 from pathlib import Path
@@ -299,8 +300,29 @@ def _case_pattern(pattern: str) -> re.Pattern[str]:
     return re.compile(".*".join(re.escape(part) for part in pattern.split("*")))
 
 
+# Reference seconds for the fixed CPU workload in tests/conftest.py. This is
+# an initial quiet-host calibration, not a measured historical GitHub baseline.
+PYTEST_CPU_REFERENCE_S = 0.085
+PYTEST_CPU_MAX_SCALE = 1.6
+
+
+def pytest_time_scale(cases: list[dict]) -> tuple[float, int]:
+    """Median of valid first-attempt samples, never relax on sparse evidence."""
+    samples = []
+    for row in cases:
+        if row.get("framework") != "pytest" or row.get("attempt") != 0:
+            continue
+        value = row.get("cpu_calibration_s")
+        if (isinstance(value, (int, float)) and not isinstance(value, bool)
+                and math.isfinite(value) and value > 0):
+            samples.append(value)
+    if len(samples) < 3:
+        return 1.0, len(samples)
+    return min(PYTEST_CPU_MAX_SCALE, max(1.0, statistics.median(samples) / PYTEST_CPU_REFERENCE_S)), len(samples)
+
+
 def check_time(cases: list[dict], budgets: dict, files: list[str], base: dict | None = None) -> tuple[list[str], str]:
-    """The per-case ceiling of the Python tier, and a remark when the whole tier takes long, in seconds of test time."""
+    """Fixed per-case limits and a bounded machine-adjusted total test-time limit."""
     limits = budgets.get("time")
     if not isinstance(limits, dict) or "pytest_case_max_s" not in limits or "pytest_total_s" not in limits:
         return ["time: tests/budgets.toml [time] needs pytest_case_max_s and pytest_total_s"], "time unchecked"
@@ -348,12 +370,16 @@ def check_time(cases: list[dict], budgets: dict, files: list[str], base: dict | 
     for name in ("pytest_case_max_s", "pytest_total_s", "pytest_case_fail_factor"):
         if name in base_limits and float(limits.get(name, 1.0)) > float(base_limits[name]):
             problems.append(f"time: {name} is {limits.get(name, 1.0)}, above {base_limits[name]} on the target branch; it only falls")
-    summary = f"time pytest {total:.0f}/{total_max:g} s, slowest {slowest[1]:.1f} s"
+    scale, sample_count = pytest_time_scale(cases)
+    effective_max = total_max * scale
+    summary = (f"time pytest {total:.0f}/{effective_max:g} s, slowest {slowest[1]:.1f} s"
+               f"; scale {scale:.3f} ({sample_count} CPU samples)")
     if warnings:
         summary += f"; {len(warnings)} over their ceiling under {factor:g}x (warning): {', '.join(warnings[:3])}"
-    if total > total_max:
+    if total > effective_max:
+        problems.append(f"time: pytest total {total:.1f} s exceeds {effective_max:g} s (scale {scale:.3f})")
         top = sorted(per_file.items(), key=lambda item: -item[1])[:5]
-        summary += f"; over {total_max:g} s, slowest files: {', '.join(f'{name} {seconds:.0f} s' for name, seconds in top)}"
+        summary += f"; over {effective_max:g} s, slowest files: {', '.join(f'{name} {seconds:.0f} s' for name, seconds in top)}"
     return problems, summary
 
 

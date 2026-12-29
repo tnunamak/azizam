@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import sys
 import xml.etree.ElementTree as ET
@@ -65,6 +66,16 @@ def pytest_cases(report: Path, root: Path) -> list[dict]:
             elif child.tag == "skipped" and outcome == "passed":
                 outcome = "xfailed" if child.get("type") == "pytest.xfail" else "skipped"
         seconds = float(testcase.get("time") or 0)
+        calibration = None
+        for prop in testcase.findall("./properties/property"):
+            if prop.get("name") == "cpu_calibration_s":
+                try:
+                    sample = float(prop.get("value", ""))
+                except ValueError:
+                    continue
+                if math.isfinite(sample) and sample > 0:
+                    calibration = sample
+                    break
         if case in cases:
             previous = cases[case]
             previous["duration_s"] += seconds
@@ -73,6 +84,8 @@ def pytest_cases(report: Path, root: Path) -> list[dict]:
         else:
             cases[case] = {"framework": "pytest", "config": "", "project": "", "case": case,
                            "file": case.split("::", 1)[0], "outcome": outcome, "attempt": 0, "duration_s": seconds}
+        if calibration is not None:
+            cases[case]["cpu_calibration_s"] = calibration
     return list(cases.values())
 
 

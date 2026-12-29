@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import importlib.util
+import timeit
+from unittest.mock import patch
 from pathlib import Path
 
 import pytest
@@ -16,12 +18,55 @@ GUARDED = ("request map + JSON write", "SSE event, parsed and mapped", "whole in
 GUARD_RATIO = 6.0
 
 
+def _interleaved(executor, hand, number: int, scale: float, *, rounds: int = 25) -> tuple[float, float]:
+    """Alternating short rounds; Timer disables GC during each sample."""
+    count = max(1, int(number * scale / 5))
+    timers = (timeit.Timer(executor), timeit.Timer(hand))
+    best = [float("inf"), float("inf")]
+    for round_index in range(rounds):
+        for i in (range(2) if round_index % 2 == 0 else reversed(range(2))):
+            best[i] = min(best[i], timers[i].timeit(number=count))
+    return tuple(value * 1e6 / count for value in best)
+
+
 @pytest.fixture(scope="module")
-def rows() -> dict[str, dict[str, float]]:
+def pairs():
     spec = importlib.util.spec_from_file_location("bench_engine_protocol", BENCH)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return module.measure(scale=0.05)
+    calls = []
+
+    def capture(fn, number, repeat=9, scale=1.0):
+        calls.append((fn, number, scale))
+        # The benchmark defines the workload and per-event units. Collect its
+        # callables without measuring them in two separate batches.
+        return 3.0
+
+    with patch.object(module, "best", capture):
+        layout = module.measure(scale=0.05)
+    assert len(calls) == 2 * len(layout)
+    result = {}
+    for i, (name, row) in enumerate(layout.items()):
+        executor, n, scale = calls[2 * i]
+        hand, hand_n, hand_scale = calls[2 * i + 1]
+        assert (n, scale) == (hand_n, hand_scale)
+        assert row["executor_us"] == row["hand_written_us"]
+        result[name] = (executor, hand, n, scale, row["executor_us"] / 3.0)
+    return result
+
+
+@pytest.fixture(scope="module")
+def rows(pairs) -> dict[str, dict[str, float]]:
+    result = {}
+    for name in GUARDED:
+        executor, hand, n, scale, unit = pairs[name]
+        a, b = _interleaved(executor, hand, n, scale)
+        result[name] = {"executor_us": a * unit, "hand_written_us": b * unit, "ratio": a / b}
+    return result
+
+
+def _assert_guard(row):
+    assert row["ratio"] < GUARD_RATIO, row
 
 
 def test_the_benchmark_reports_executor_and_hand_written_cost_per_case(rows) -> None:
@@ -33,4 +78,16 @@ def test_the_benchmark_reports_executor_and_hand_written_cost_per_case(rows) -> 
 
 @pytest.mark.parametrize("case", GUARDED)
 def test_executor_overhead_stays_near_a_hand_written_mapping(rows, case) -> None:
-    assert rows[case]["ratio"] < GUARD_RATIO, rows[case]
+    _assert_guard(rows[case])
+
+
+def test_interleaved_guard_still_rejects_a_deliberately_slower_executor(pairs) -> None:
+    executor, hand, n, scale, _ = pairs["SSE event, parsed and mapped"]
+
+    def slower():
+        for _ in range(20):
+            executor()
+
+    a, b = _interleaved(slower, hand, n, scale)
+    with pytest.raises(AssertionError):
+        _assert_guard({"ratio": a / b})

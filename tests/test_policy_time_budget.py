@@ -1,7 +1,6 @@
-"""scripts/ci/policy.py's time rule: a per-case ceiling, and a remark when the whole Python tier takes long.
+"""scripts/ci/policy.py's time rule: a per-case ceiling, and a bounded same-run machine-adjusted total ceiling.
 
-A new slow case fails the gate unless tests/budgets.toml [time.slow] lists it with a reason. The tier's summed test
-time never fails it: on 26 December 2026 the same passing tests took 4,941 s on one GitHub machine and 6,419 s on another."""
+A new slow case fails the gate unless tests/budgets.toml [time.slow] lists it with a reason. The total uses a bounded calibration because on 26 December 2026 the same passing tests took 4,941 s on one GitHub machine and 6,419 s on another."""
 from __future__ import annotations
 
 import importlib.util
@@ -28,7 +27,7 @@ def test_cases_within_the_ceiling_and_budget_pass() -> None:
     problems, summary = policy.check_time([_case("tests/test_a.py::t1", 4.9), _case("tests/test_b.py::t2", 1.0)],
                                           _budgets(), FILES)
     assert problems == []
-    assert summary == "time pytest 6/100 s, slowest 4.9 s"
+    assert summary == "time pytest 6/100 s, slowest 4.9 s; scale 1.000 (0 CPU samples)"
 
 
 def test_an_unlisted_case_over_the_ceiling_fails_and_names_the_case() -> None:
@@ -45,13 +44,13 @@ def test_a_listed_case_may_take_its_max_s_and_not_more() -> None:
     assert over == ["time: tests/test_a.py::crash[1] took 12.5 s, over its [time.slow] max_s 12"]
 
 
-def test_a_tier_over_its_time_passes_and_names_its_five_slowest_files() -> None:
+def test_a_tier_over_its_time_fails_without_calibration_and_names_its_five_slowest_files() -> None:
     # Every first-attempt pytest case counts, and nothing else.
     cases = [_case(f"tests/test_{name}.py::t{i}", 4.0) for name, count in zip("abcdef", (10, 7, 5, 4, 3, 1)) for i in range(count)]
     cases += [_case("web/x.test.ts::t", 50.0, framework="vitest"), _case("tests/test_a.py::t0", 50.0, attempt=1)]
     problems, summary = policy.check_time(cases, _budgets(total=100.0), FILES)
-    assert problems == []
-    assert summary == ("time pytest 120/100 s, slowest 4.0 s; over 100 s, slowest files: tests/test_a.py 40 s, "
+    assert problems == ["time: pytest total 120.0 s exceeds 100 s (scale 1.000)"]
+    assert summary == ("time pytest 120/100 s, slowest 4.0 s; scale 1.000 (0 CPU samples); over 100 s, slowest files: tests/test_a.py 40 s, "
                        "tests/test_b.py 28 s, tests/test_c.py 20 s, tests/test_d.py 16 s, tests/test_e.py 12 s")
 
 
@@ -100,3 +99,26 @@ def test_the_fail_factor_only_falls_against_the_target_branch() -> None:
     base["time"]["pytest_case_fail_factor"] = 3
     assert policy.check_time([], budgets, FILES, base=base)[0] == [
         "time: pytest_case_fail_factor is 4, above 3 on the target branch; it only falls"]
+
+def test_machine_scale_is_conservative_bounded_and_uses_the_median() -> None:
+    ref = policy.PYTEST_CPU_REFERENCE_S
+    for samples, total, scale, fails in [
+        ([1.0, 1.0, 1.0], 120, 1.0, True),
+        ([1.3, 1.3, 1.3, 100.0, 0.2], 120, 1.3, False),
+        ([1.3, 1.3, 1.3], 140, 1.3, True),
+        ([100.0, 100.0, 100.0], 170, 1.6, True),
+        ([0.5, 0.5, 0.5], 120, 1.0, True),
+        ([100.0, 100.0], 120, 1.0, True),
+        ([float("nan"), float("inf"), -1], 120, 1.0, True),
+        ([], 120, 1.0, True),
+    ]:
+        cases = [_case(f"tests/test_a.py::t{i}", total / 30) for i in range(30)]
+        for row, sample in zip(cases, samples):
+            row["cpu_calibration_s"] = ref * sample
+        cases.extend([
+            {**_case("tests/test_a.py::t0", 0, attempt=1), "cpu_calibration_s": ref * 100},
+            {**_case("web/x.test.ts::t", 0, framework="vitest"), "cpu_calibration_s": ref * 100},
+        ])
+        problems, summary = policy.check_time(cases, _budgets(case_max=8), FILES)
+        assert bool(problems) is fails, (samples, problems, summary)
+        assert f"scale {scale:.3f}" in summary
