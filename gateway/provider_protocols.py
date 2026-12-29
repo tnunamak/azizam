@@ -69,6 +69,7 @@ REQUEST_PROTOCOLS: dict[str, RequestProtocol] = {"openai-responses-plan": respon
 # A protocol kept as an instance registers itself after its class is defined (as connection mechanisms do). This
 # static import also permits importing that module before this one.
 from gateway.protocols import claude_code_runner as _claude_code_runner  # noqa: E402
+from gateway.protocols import live_calls as _live_calls  # noqa: E402
 
 
 @dataclass

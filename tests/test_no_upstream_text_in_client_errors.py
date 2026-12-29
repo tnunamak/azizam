@@ -33,6 +33,8 @@ NOT_SINKS = BUILTIN_ERRORS | {"describe_error", "client_error", "upstream_error_
 
 # "file::function": why the text cannot carry a credential an upstream was sent.
 ALLOWED: dict[str, str] = {
+    "gateway/protocols/live_calls.py::open_call": "the plan's own voice-limit sentence for the person (\"Voice is unavailable until ...\"), from the one field the "
+                                                   "provider row names, as one line of at most 300 characters; the owner asked for it to be passed on. Without it the answer is a fixed sentence",
     "gateway/frontend_shapes/_base.py::Shape.abandon_gpu_wait": "the read() is job_retry_hint.read, which returns only an integer delay from the job's own events; the message is the fixed GPU_BUSY_COPY sentence (through stored_failure), never upstream text",
     "gateway/subscription_execution.py::execute_route_attempt": "protocol.classify_error and reply.failure return fixed Refusal values from the provider row; raw bytes and upstream error codes are used only for table lookup, and upstream messages never enter the response",
 

@@ -1,0 +1,69 @@
+# Live spoken calls on the owner's ChatGPT plan. The plan connection of chatgpt.yml does not cover them: OpenAI answers
+# its token with 401 "no_matching_rule" for every voice address (measured 2026-12-29) and documents it as text only
+# (developers.openai.com/siwc/token-sharing-open-source/preview-limitations).
+# This connection holds the kind of sign-in Codex uses. Another program makes it once; it is then moved here, and from
+# that moment only the gateway renews it. A kind that is not connected is not offered (gateway/connections/moved_sign_in.py).
+id: chatgpt-voice
+display_name: ChatGPT voice
+mechanism: oauth-moved
+protocol: live-calls
+billing_mode: plan
+model_prefix: chatgpt-voice
+oauth:
+  token_url: https://auth.openai.com/oauth/token
+  discovery_url: https://auth.openai.com/.well-known/openid-configuration
+  issuer: https://auth.openai.com
+  client_id: app_EMoamEEZ73f0CkXaXp7hrann
+  refresh_margin_seconds: 3600
+upstream:
+  base_url: https://chatgpt.com/backend-api/codex
+  read_timeout_seconds: 25
+# One call is one request: an SDP offer goes up, the SDP answer comes back, and the call's id is in the Location header.
+# The sound then goes directly between the caller's device and OpenAI; the gateway never carries it.
+# Shape: openai/codex, codex-rs/codex-api/src/endpoint/realtime_call.rs. One real call made with it on 2026-12-29.
+live_calls:
+  path: /realtime/calls
+  query: {intent: quicksilver, architecture: avas}
+  headers: {originator: azizam, OpenAI-Alpha: quicksilver=v2}
+  # Each carries one new id per call.
+  call_id_headers: [session-id, thread-id, x-session-id]
+  # Headers taken from the access token's own claims: header name -> the path of the claim.
+  claim_headers:
+    ChatGPT-Account-ID: ["https://api.openai.com/auth", chatgpt_account_id]
+    x-openai-internal-codex-residency: ["https://api.openai.com/auth", chatgpt_data_residency]
+  # The plan has one live model, whatever model of the public API the caller names. The answer names it.
+  model: gpt-live-1.1-codex
+  # Where a session names its voice, in the caller's shape and in the plan's.
+  voice_path: [audio, output, voice]
+  # The plan's voices. Another voice is not sent, the plan's own default speaks, and the answer says so.
+  voices: [sol, arbor, breeze, cove, ember, juniper, maple, spruce, vale]
+  # Session fields of the public call shape (POST /v1/live/sessions) -> the names this plan uses.
+  session_fields: {instructions: instructions, delegation: delegation, input: initial_items}
+  # The dialect of the call's data channel. It is not the public API's; the answer names it for the caller.
+  data_channel_protocol: frameless_bidi
+  # Where a refusal carries the plan's own sentence for the person ("Voice is unavailable until ...").
+  notice: [voice_limit_message, description_markdown]
+usage_windows:
+  - used_percent: x-codex-primary-used-percent
+    window_minutes: x-codex-primary-window-minutes
+    resets_at: x-codex-primary-reset-at
+    resets_after_seconds: x-codex-primary-reset-after-seconds
+  - used_percent: x-codex-secondary-used-percent
+    window_minutes: x-codex-secondary-window-minutes
+    resets_at: x-codex-secondary-reset-at
+    resets_after_seconds: x-codex-secondary-reset-after-seconds
+usage_page_url: https://chatgpt.com/settings/usage
+status_errors:
+  400: {status: 400, code: live_call_rejected, message: "The plan service rejected this call. Check the session and the SDP offer."}
+  401: {status: 503, code: plan_connection_invalid, message: "The gateway's plan connection is no longer valid. The owner needs to connect again."}
+  403: {status: 403, code: plan_forbidden, message: "The upstream refused this call for your plan."}
+  422: {status: 400, code: live_call_rejected, message: "The plan service rejected this call. Check the session and the SDP offer."}
+  429: {status: 429, code: plan_usage_limit_exceeded, message: "The voice limit of the connected plan was reached. Try again later."}
+  default: {status: 502, code: plan_upstream_error, message: "The upstream plan service could not open the call."}
+terminal_refresh_errors:
+  - invalid_grant
+  - invalid_refresh_token
+  - token_expired
+  - refresh_token_expired
+  - refresh_token_invalidated
+  - refresh_token_reused

@@ -183,7 +183,8 @@ class OAuthPkceMechanism:
         connection = await asyncio.to_thread(ctx.store.connection, kind.id)
         status, body = await self._post_form(ctx, str(kind.oauth["token_url"]), {
             "grant_type": "refresh_token", "client_id": connection["client_id"],
-            "refresh_token": str(tokens["refresh_token"]), "resource": str(kind.oauth["resource"])})
+            "refresh_token": str(tokens["refresh_token"]),
+            **({"resource": str(kind.oauth["resource"])} if kind.oauth.get("resource") else {})})
         if status == 200 and isinstance(body, Mapping) and body.get("access_token"):
             fresh = self._token_set(ctx, body, now=ctx.clock(), previous=tokens)
             # A refresh is started by a request, not by the owner's browser: no sign-in to check.
@@ -357,3 +358,6 @@ def validate(config: Mapping[str, Any], *, source: Any) -> None:
 
 
 CONNECT_MECHANISMS["oauth-pkce-dynamic"] = OAuthPkceMechanism()
+
+# It extends the class above, so it can only be imported from here.
+from gateway.connections import moved_sign_in as _moved_sign_in  # noqa: E402,F401

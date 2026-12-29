@@ -30219,6 +30219,34 @@
         "summary": "Images Content"
       }
     },
+    "/openai/v1/live/sessions": {
+      "post": {
+        "description": "Open a live spoken call on a connected plan (gateway/protocols/live_calls.py).",
+        "operationId": "live_sessions_openai_v1_live_sessions_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "AppKeyBearer": []
+          },
+          {
+            "AppKeyApiKey": []
+          },
+          {
+            "AppKeyXApiKey": []
+          }
+        ],
+        "summary": "Live Sessions"
+      }
+    },
     "/openai/v1/models": {
       "get": {
         "description": "OpenAI-compatible model list. Returns:\n  1. LiteLLM's OpenAI-shaped LLM model catalog when the substrate is enabled\n  2. Gateway-native media workflow model IDs\n\nEach entry the gateway can classify also carries `type`, `architecture`\nand, when known, `max_tokens` and `tags` (docs/api/MODEL_METADATA.md).",
@@ -37731,6 +37759,34 @@
           }
         ],
         "summary": "Images Content"
+      }
+    },
+    "/v1/live/sessions": {
+      "post": {
+        "description": "Open a live spoken call on a connected plan (gateway/protocols/live_calls.py).",
+        "operationId": "live_sessions_v1_live_sessions_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "AppKeyBearer": []
+          },
+          {
+            "AppKeyApiKey": []
+          },
+          {
+            "AppKeyXApiKey": []
+          }
+        ],
+        "summary": "Live Sessions"
       }
     },
     "/v1/messages": {

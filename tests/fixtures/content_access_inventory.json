@@ -3448,6 +3448,18 @@
       "access": "none"
     },
     {
+      "handler": "proxy.live_sessions",
+      "method": "POST",
+      "path": "/openai/v1/live/sessions",
+      "access": "own-account"
+    },
+    {
+      "handler": "proxy.live_sessions",
+      "method": "POST",
+      "path": "/v1/live/sessions",
+      "access": "own-account"
+    },
+    {
       "handler": "proxy.rerank_root",
       "method": "POST",
       "path": "/rerank",

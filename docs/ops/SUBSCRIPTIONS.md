@@ -230,3 +230,40 @@ Reviewed and left for later:
 - A model slug is not checked against a pattern before it goes into the upstream request body.
 - A refusal that arrives mid-stream is sent as one error event, not as deltas.
 - The event splitter turns CRLF into LF over the whole buffer, which copies large chunks.
+
+## Live voice calls on your ChatGPT plan
+
+An app that offers live voice calls can open them through Azizam with its app
+key. The sound goes directly between the person's device and OpenAI. Azizam
+opens the call, lists it with the app that asked, and counts it on the
+"ChatGPT voice" row in "Providers". It does not know how long a call lasted.
+
+The ordinary ChatGPT connection covers text only, so calls use a second one,
+"ChatGPT voice". Azizam cannot make that sign-in itself. A program that signs
+in the way Codex does makes it, and it is then moved to Azizam:
+
+1. Write `{"client_id": "...", "access_token": "...", "refresh_token": "..."}`
+   to a file that only your account can read.
+2. Send its path as the owner:
+   `POST /admin/api/subscriptions/chatgpt-voice/import` with
+   `{"path": "/path/to/file", "remove_source": true}`.
+3. Remove the sign-in from the program that made it. If two programs renew one
+   sign-in, OpenAI ends it for both.
+4. In "People", choose "Access plans" and select the "ChatGPT voice" plan for
+   the person and for the app. Both must have it.
+
+The app then sends `POST /v1/live/sessions` in the shape of OpenAI's Live API:
+
+```json
+{"session": {"instructions": "...", "audio": {"output": {"voice": "sol"}}, "delegation": {"type": "client"}},
+ "transport": {"type": "webrtc", "sdp": "v=0..."}}
+```
+
+The answer holds the call's id, the SDP answer and `"protocol":
+"frameless_bidi"`. That names the dialect of the data channel, which is Codex's
+and not the public API's. The plan has its own voices; another voice is left
+out and named in the `x-azizam-dropped-params` header. When the plan's voice
+time is used up, the refusal carries ChatGPT's own sentence.
+
+When "Providers" says that this sign-in ended, repeat steps 1 to 3 with a new
+sign-in. Azizam has no button for it.

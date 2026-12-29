@@ -43,6 +43,7 @@ from gateway.capability_ids import MODEL_KIND_LABELS, capabilities_without_inner
 from gateway.discovery import WorkflowRecord, bundled_workflow_ids, bundled_workflow_manifests, summarize_workflow
 from gateway.manifests import Provenance, enforce_contract, manifest_identity
 from gateway.reasoning_efforts import level_problem
+from gateway import engine_request_fields
 from gateway.workflow_policy import FACT_NAMES, NEEDS_CONFIGURATION_CODE, release_facts, stored_facts
 from gateway.transition_gate import ServicePaths, domain_violations
 from gateway import frontend_profiles, transition_profiles
@@ -1342,6 +1343,7 @@ def service_from_backend_config(
     validate_provider_secret_refs(service_id, safe_config, secret_refs)
     validate_provider_native_passthrough_disabled(service_id, safe_config)
     validate_request_fields(service_id, safe_config, raw.get("capabilities"))
+    validate_extra_request_fields(service_id, safe_config)
     if is_remote_provider_config(safe_config):
         safe_config["provider_id"] = canonical_provider_id(
             safe_config.get("provider_id") or service_id
@@ -1532,6 +1534,7 @@ def normalize_service_record(
     if not isinstance(secret_refs, Mapping):
         secret_refs = {}
     validate_service_numbers(service_id, config)
+    validate_extra_request_fields(service_id, config)
     if check_secrets:
         validate_provider_secret_refs(service_id, config, secret_refs)
         validate_provider_native_passthrough_disabled(service_id, config)
@@ -1846,6 +1849,15 @@ def validate_provider_native_passthrough_disabled(
         reason = engine_check.static_blocked_reason(native_host_url(config))
         if reason:
             raise ValueError(f"service {service_id!r}: native pass-through cannot reach its host. {reason}")
+
+
+def validate_extra_request_fields(service_id: str, config: Mapping[str, Any]) -> None:
+    try:
+        fields = engine_request_fields.names(config.get(engine_request_fields.FIELD))
+    except ValueError as error:
+        raise ValueError(f"service {service_id!r}: {error}") from None
+    if fields and (is_remote_provider_config(config) or config.get("execution_substrate")):
+        raise ValueError(f"service {service_id!r}: extra_request_fields are for local inference engines")
 
 
 def validate_request_fields(service_id: str, config: Mapping[str, Any], capabilities: Any) -> None:

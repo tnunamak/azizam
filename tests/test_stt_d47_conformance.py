@@ -603,7 +603,7 @@ def test_normalized_wav_decode_is_bounded_and_path_checked(tmp_path):
                         await wire.prepared_wav(SimpleNamespace(file=handle))
                 command = media.await_args.args[0]
                 assert "-t" in command and "-fs" in command
-                assert (tmp_path / "normalized-16k.wav").stat().st_size < 11000
+                assert (tmp_path / "normalized.wav").stat().st_size < 11000
                 request.workspace = tmp_path.parent / "escape"
                 with patch.object(stt, "run_media_command", new=AsyncMock()) as rejected:
                     with pytest.raises(stt.SttConfigurationError):

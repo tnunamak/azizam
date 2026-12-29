@@ -59,7 +59,8 @@ class _Reports:
 
 
 @pytest.fixture
-def rig(capsys):
+def rig(capsys, monkeypatch):
+    monkeypatch.setattr(stt_failure, "RETRY_DELAYS_S", (0, 0))
     case = _Rig()
     case.setUp()
     # One engine and no tier behind it, so a failed attempt is the request's failure and nothing else answers it.
@@ -316,7 +317,7 @@ class FaultingMedia:
         self.real = off_loop_spawn.start
 
     async def __call__(self, argv, **kwargs):
-        kind = "probe" if argv[0] == "ffprobe" else "extract" if "-af" in argv else "decode"
+        kind = "probe" if argv[0] == "ffprobe" else "extract" if any("atrim=" in arg for arg in argv) else "decode"
         self.counts[kind] += 1
         if kind == self.kind and self.counts[kind] == self.nth:
             if isinstance(self.fault, OSError):

@@ -107,6 +107,44 @@ SNIFFED_MEDIA_TYPES = frozenset({
 })
 
 
+_MP4_BOXES_READ = 4096  # far more than a real file needs before its tracks are known; a crafted one stops here
+# Tracks that carry no picture and no sound of their own: subtitles, chapters, time codes, the phone's own notes.
+_MP4_QUIET_TRACKS = frozenset({b"text", b"sbtl", b"subt", b"hint", b"meta", b"tmcd"})
+
+
+def _mp4_has_only_sound(data: bytes) -> bool:
+    """Whether an MP4 file declares a sound track and nothing to look at, read from its boxes (a size, then a name).
+    False when that is not known: a cut or damaged file, or one with more boxes than a real file needs."""
+    left = _MP4_BOXES_READ
+
+    def boxes(at: int, end: int):
+        nonlocal left
+        while at + 8 <= end:
+            left -= 1
+            size, name, head = int.from_bytes(data[at:at + 4], "big"), data[at + 4:at + 8], 8
+            if size == 1:  # a long box: its size follows the name
+                size, head = int.from_bytes(data[at + 8:at + 16], "big"), 16
+            elif size == 0:  # the last box runs to the end
+                size = end - at
+            if left < 0 or size < head or at + size > end:
+                raise ValueError
+            yield name, at + head, at + size
+            at += size
+
+    def inside(name: bytes, at: int, end: int) -> tuple[int, int]:
+        return next(((start, stop) for found, start, stop in boxes(at, end) if found == name), (end, end))
+
+    kinds = set()
+    try:
+        for name, start, stop in boxes(*inside(b"moov", 0, len(data))):
+            if name == b"trak":
+                at, end = inside(b"hdlr", *inside(b"mdia", start, stop))
+                kinds.add(data[at + 8:min(at + 12, end)])  # after version, flags and a reserved word: the track's kind
+    except ValueError:
+        return False
+    return b"soun" in kinds and kinds <= _MP4_QUIET_TRACKS | {b"soun"}
+
+
 def sniff(data: bytes, hint: str | None = None) -> tuple[str, str]:
     """(media type, suffix) from magic bytes, falling back to ``hint``."""
     if data[:8] == b"\x89PNG\r\n\x1a\n":
@@ -118,7 +156,7 @@ def sniff(data: bytes, hint: str | None = None) -> tuple[str, str]:
     if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
         return "image/webp", ".webp"
     if data[4:8] == b"ftyp":
-        if data[8:12] in (b"M4A ", b"M4B "):  # the brands of a file that holds only sound
+        if data[8:12] in (b"M4A ", b"M4B ") or _mp4_has_only_sound(data):  # the brands of a file that holds only sound
             return "audio/mp4", ".m4a"
         return "video/mp4", ".mp4"
     if data[:4] == b"RIFF" and data[8:12] == b"WAVE":

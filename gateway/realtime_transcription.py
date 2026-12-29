@@ -158,6 +158,7 @@ class SessionDeps:
     idle_rotate_s: float = 20.0             # design 1.7: a manual item with no audio this long ends its engine request
     session_seconds: float = SESSION_SECONDS  # design 1.7: a session ends at this age, whatever the client does
     idle_close_s: float = 900.0             # design 1.7: a session whose client sends nothing this long ends
+    send_timeout_s: float = 30.0            # a client that stops reading cannot hold the engine indefinitely
     ending_wait_s: float = 5.0              # design 1.6: at either limit, speech already received has this long to finish
     clock: Callable[[], float] = time.monotonic
     wall_ms: Callable[[], int] = lambda: int(time.time() * 1000)
@@ -373,6 +374,7 @@ class TranscriptionSession:
         self._deps = deps
         self._send_text = send_text
         self._send_lock = asyncio.Lock()
+        self._send_failed = asyncio.Event()
         self._id = new_id("sess")
         self._started_at = deps.clock()
         self._created_at_s = int(time.time())
@@ -414,8 +416,14 @@ class TranscriptionSession:
         """Send events back to back: nothing else the session sends can fall between them."""
         async with self._send_lock:
             for event in events:
-                if not self._closed:
-                    await self._send_text(json.dumps({"event_id": new_id("event"), **event}))
+                if self._closed or self._send_failed.is_set():
+                    return
+                try:
+                    async with asyncio.timeout(self._deps.send_timeout_s):
+                        await self._send_text(json.dumps({"event_id": new_id("event"), **event}))
+                except TimeoutError:
+                    self._send_failed.set()
+                    return
 
     async def _error(self, refused: SessionRefused, client_event_id: Any = None) -> None:
         await self._send({"type": "error", "error": {
@@ -438,8 +446,20 @@ class TranscriptionSession:
         left = self._started_at + self._deps.session_seconds - self._deps.clock()
         expires_first = left <= self._deps.idle_close_s
         if left > 0:
-            with contextlib.suppress(asyncio.TimeoutError):
-                return await asyncio.wait_for(receive(), min(left, self._deps.idle_close_s))
+            frame = asyncio.ensure_future(receive())
+            failed = asyncio.create_task(self._send_failed.wait())
+            try:
+                done, _ = await asyncio.wait((frame, failed), timeout=min(left, self._deps.idle_close_s),
+                                             return_when=asyncio.FIRST_COMPLETED)
+                if self._send_failed.is_set():
+                    self.ended = "client_timeout"
+                    return None
+                if frame in done:
+                    return frame.result()
+            finally:
+                frame.cancel()
+                failed.cancel()
+                await asyncio.gather(frame, failed, return_exceptions=True)
         self.ended = "session_expired" if expires_first else "idle"
         try:
             await asyncio.wait_for(self._finish_speech(), self._deps.ending_wait_s)
@@ -608,7 +628,7 @@ class TranscriptionSession:
             item.first_audio_at = now
         item.last_audio_at = now
         item.audio16_bytes += len(pcm16)
-        if item.open_failure is not None or item.failure is not None:
+        if item.open_failure is not None:
             return
         if item.live is None:
             await self._open_engine_request(item)
@@ -625,7 +645,12 @@ class TranscriptionSession:
         out = item.resampler.process(pcm16) if item.resampler is not None else pcm16
         item.request_audio16 += len(pcm16)
         item.audio_bytes_out += len(out)
-        await item.live.turn.send(out)
+        opened = item.live
+        try:
+            await opened.turn.send(out)
+        except Exception as error:  # an adapter failure belongs to this request, not to the socket
+            await self._request_failed(item, opened, error)
+            return
         if not item.vad:
             self._arm_idle(item)
 
@@ -646,14 +671,31 @@ class TranscriptionSession:
         item.idle = None
         if item.state == "collecting" and item.live is not None:
             old, item.live = item.live, None
-            self._spawn(old.turn.finish())
+            self._spawn(self._finish_rotated(item, old))
 
     async def _rotate(self, item: Item) -> None:
         old = item.live
         item.live = None
         if old is not None:
-            await old.turn.finish()
+            self._spawn(self._finish_rotated(item, old))
         await self._open_engine_request(item)
+
+    async def _request_failed(self, item: Item, opened: OpenedTurn, error: Exception) -> None:
+        if item.live is opened:
+            item.live = None
+        if item.failure is None:
+            item.failure = (Failure("engine_timeout", "The transcription engine did not answer in time.")
+                            if isinstance(error, TimeoutError) else
+                            Failure("engine_connection_lost", "The transcription engine dropped the connection."))
+        with contextlib.suppress(Exception):
+            await opened.turn.abort()
+
+    async def _finish_rotated(self, item: Item, opened: OpenedTurn) -> None:
+        """End the audio body. The engine has its own deadline, and the item's final wait starts at commit."""
+        try:
+            await opened.turn.finish()
+        except Exception as error:
+            await self._request_failed(item, opened, error)
 
     # -- VAD mode ---------------------------------------------------------------------------------------------------
 
@@ -776,13 +818,17 @@ class TranscriptionSession:
         await self._send(*([before] if before else []), committed)
         self._last_committed = item.id
         item.committed_at = self._deps.clock()
-        if item.live is not None:
-            await item.live.turn.finish()
-            item.live = None
-        item.turns.put_nowait(None)
-        item.committed.set()
         item.deadline = asyncio.get_running_loop().call_later(self._deps.final_wait_s, self._final_overdue, item)
-        self._apply_pending_rate()
+        opened, item.live = item.live, None
+        try:
+            if opened is not None:
+                await asyncio.wait_for(opened.turn.finish(), self._deps.final_wait_s)
+        except Exception as error:
+            await self._request_failed(item, opened, error)
+        finally:
+            item.turns.put_nowait(None)
+            item.committed.set()
+            self._apply_pending_rate()
 
     async def _commit_silence(self) -> None:
         """Row 12: audio the VAD saw as silence is committed with an empty transcript and no engine call."""
@@ -832,9 +878,9 @@ class TranscriptionSession:
 
     def _final_overdue(self, item: Item) -> None:
         """The engine's final did not come within the budget: the item fails and its request is cut."""
-        if item.state != "committed" or item.failure is not None:
+        if item.state != "committed":
             return
-        item.failure = Failure("engine_timeout", "The transcription engine did not answer in time.")
+        item.failure = item.failure or Failure("engine_timeout", "The transcription engine did not answer in time.")
         if item.task is not None:
             item.task.cancel()
         item.task = self._spawn(self._settle_failed(item))   # the end of the session waits for the item's task
@@ -852,9 +898,10 @@ class TranscriptionSession:
                 opened = await item.turns.get()
                 if opened is None:
                     break
-                await self._consume(item, opened)
-                if item.failure is not None:
-                    break
+                try:
+                    await self._consume(item, opened)
+                except Exception as error:
+                    await self._request_failed(item, opened, error)
             if item.state == "abandoned":
                 return
             await item.committed.wait()
@@ -875,7 +922,7 @@ class TranscriptionSession:
                 item.finals.append(event.text)
                 got_final = True
             elif isinstance(event, Failure):
-                item.failure = event
+                item.failure = item.failure or event
                 return
             elif isinstance(event, Partial):
                 pass  # revisable text needs the stabilizer (design 5, a later slice); the final carries the text

@@ -613,13 +613,13 @@ def _configured_engine_base(record: Mapping[str, Any]) -> str:
         return ""  # The grid reports the field-level configuration refusal.
 
 
-def _managed_chat_origin(config: Mapping[str, Any]) -> str:
-    """The address of the chat engine the gateway runs on this computer, from its service record ("" when none).
+def _managed_chat_target(config: Mapping[str, Any]) -> tuple[str, str] | None:
+    """The id and address of the chat engine the gateway runs on this computer.
 
     The first record that declares chat and a lifecycle driver other than ``external``; the origin is the one the
     gateway dials (``service_registry.engine_origin``). A record that names no address is not probed.
     """
-    for cfg in ((config or {}).get("backends") or {}).values():
+    for service_id, cfg in ((config or {}).get("backends") or {}).items():
         if not isinstance(cfg, Mapping):
             continue
         lifecycle = cfg.get("lifecycle")
@@ -630,8 +630,8 @@ def _managed_chat_origin(config: Mapping[str, Any]) -> str:
         if driver not in {"external", "none"} and capabilities & {"chat", "completions"}:
             origin = _configured_engine_base(cfg)
             if origin:
-                return origin
-    return ""
+                return service_id, origin
+    return None
 
 
 async def _chat_props_and_slots(config: Mapping[str, Any]) -> tuple[Optional[dict], Optional[list[dict]]]:
@@ -654,9 +654,10 @@ async def _chat_props_and_slots(config: Mapping[str, Any]) -> tuple[Optional[dic
         except Exception:
             return None
 
-    origin = _managed_chat_origin(config)
-    if not origin:  # no record names an address: nothing is probed
+    target = _managed_chat_target(config)
+    if target is None:  # no record names an address: nothing is probed
         return None, None
+    _, origin = target
     try:
         async with engine_egress.async_client(timeout=_HTTP_TIMEOUT, verify=tls_context()) as client:
             props = await _get(client, service_registry.join_base_path(origin, "/props"))
@@ -889,6 +890,8 @@ async def _gpu_workloads(
     gpus: Optional[list[dict]],
     graph_queue: Optional[dict],
     slots: Optional[list[dict]],
+    *,
+    chat_evidence: str | None = None,
 ) -> Optional[list[dict]]:
     if gpus is None:
         return None
@@ -932,12 +935,9 @@ async def _gpu_workloads(
                 }
             else:
                 used_mb = g.get("memory_used_mb")
-                if used_mb is None:
-                    workload = {"label": "unknown", "detail": f"{workload_label}: memory reading and slots endpoint unavailable"}
-                elif int(used_mb) > 5 * 1024:
-                    workload = {"label": "loaded", "detail": f"{workload_label}: model resident (slots endpoint unavailable)"}
-                else:
-                    workload = {"label": "idle", "detail": f"{workload_label}: no model resident"}
+                usage = f"{used_mb} MiB in use on this card" if used_mb is not None else "card memory reading unavailable"
+                evidence = f"{chat_evidence}; " if chat_evidence else ""
+                workload = {"label": "unknown", "detail": f"{workload_label}: {evidence}GPU residency unknown, {usage}"}
         out.append({**g, "active_workload": workload})
     return out
 
@@ -3742,11 +3742,20 @@ async def build_status_payload(config: dict) -> dict:
     auth_keys_window = first["auth_keys_window"] or {}
     recent_events = first["recent_events"] or []
 
+    chat = _managed_chat_target(config)
+    chat_evidence = None
+    if chat is not None:
+        if any(row.get("service_id") == chat[0] and row.get("live_status") == "stopped"
+               for row in backends or []):
+            chat_evidence = "chat service stopped"
+        elif any(_reported_chat_model(props)):
+            chat_evidence = "chat service reports a loaded model"
+
     # Phase 2: the sections that read phase 1 answers. The backend history is read here and written by the backend
     # sampler, at its own cadence. A build adds no samples, so they do not come at the times a build happens to run.
     second = await gather_sections({
         "models": _section(_build_models, config, props, slots, speech_health=speech_health),
-        "gpu_workloads": _gpu_workloads(gpus_raw, graph_queue, slots),
+        "gpu_workloads": _gpu_workloads(gpus_raw, graph_queue, slots, chat_evidence=chat_evidence),
         "vram_attribution": _section(_vram_attribution, gpus_raw, config),
         "metrics": _section(_metrics_section, gpus_raw, disk, backends),
     }, errors=errors, stale=stale)
@@ -4008,6 +4017,12 @@ async def build_status_payload(config: dict) -> dict:
     }
 
 
+def _reported_chat_model(props: Mapping[str, Any] | None) -> tuple[str | None, str | None]:
+    if not isinstance(props, Mapping):
+        return None, None
+    return props.get("model_alias"), props.get("model_path")
+
+
 def _build_models(
     config: dict,
     props: Optional[dict],
@@ -4032,14 +4047,11 @@ def _build_models(
 
     props_total_slots = None
     props_n_ctx = None
-    props_model_alias = None
-    props_model_path = None
+    reported_alias, reported_path = _reported_chat_model(props)
     vision_modality = None
     speculative_type = None
     if isinstance(props, dict):
         props_total_slots = props.get("total_slots")
-        props_model_alias = props.get("model_alias")
-        props_model_path = props.get("model_path")
         modalities = props.get("modalities") or {}
         if isinstance(modalities, dict):
             vision_modality = modalities.get("vision")
@@ -4100,7 +4112,7 @@ def _build_models(
 
     tts = _resolve_tts_engine(args, speech_health, _speech_unit(config))
 
-    loaded_name = props_model_alias or (Path(loaded_path).name if loaded_path else None)
+    loaded_name = reported_alias or (Path(loaded_path).name if loaded_path else None)
     if vision_modality is not None:
         vision_capable = bool(vision_modality)
     else:
@@ -4113,7 +4125,7 @@ def _build_models(
     tensor_split_info = _annotate_tensor_split(tensor_split_raw)
 
     return {
-        "loaded_llm_path": props_model_path or loaded_path,
+        "loaded_llm_path": reported_path or loaded_path,
         "loaded_llm_name": loaded_name,
         _CHAT_WORDS["aux_path_key"]: aux_path,
         "vision_capable": vision_capable,

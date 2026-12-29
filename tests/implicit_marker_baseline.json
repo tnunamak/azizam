@@ -75,7 +75,7 @@
     "status_endpoint.py": {
       "/props": 1,
       "class_type": 15,
-      "model_path": 3,
+      "model_path": 1,
       "nvidia-smi": 2
     }
   }

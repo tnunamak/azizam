@@ -361,6 +361,18 @@ class AnthropicConformanceTests(unittest.TestCase):
         self.assertEqual(final["usage"], {"output_tokens": 3, "input_tokens": 9})
         self.assertEqual(self.sent[0]["stream_options"], {"include_usage": True})
 
+    def test_interleaved_calls_can_repeat_their_names(self) -> None:
+        names = ["lookup", "sum"]
+        stream = sse([
+            chunk({"tool_calls": [{"index": i, "id": f"call_{i}", "type": "function",
+                                    "function": {"name": names[i], "arguments": fragment}}]})
+            for fragment in ('{"n":', '1}') for i in range(2)
+        ] + [chunk({}, "tool_calls")])
+        tools = [{"name": name, "input_schema": {"type": "object"}} for name in names]
+        reply = self.post(stream, self.USER | {"stream": True, "tools": tools}, stream=True)
+        blocks = check_event_sequence(parse_events(reply.text))
+        self.assertEqual([(b["name"], b["input"]) for b in blocks.values()], [(name, {"n": 1}) for name in names])
+
     def test_tool_stream_emits_tool_use_block_with_json_deltas(self) -> None:
         stream = sse(
             [

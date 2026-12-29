@@ -368,12 +368,24 @@ requests differ in timing and error handling and the slice preserves them.
 typed `SttRun` (the parsed uploads, the form fields, the execution limits and
 core's cleanup owner, cancellation waiters, deadline and hooks) or an `SttUpload`
 (one buffered post of audio core holds in memory). The adapter owns the client,
-the 16 kHz preparation, the chunk plan, the chunk posts and their merge
+WAV preparation at the protocol's rate and channel count, the chunk plan, the chunk posts and their merge
 (`stt_chunking.execute_chunking`), the bounded read, the event-stream relay and
 the mapping of httpx errors to the `Stt*` failures. It registers what it opens on
 core's cleanup owner under the names and in the order core always used. Core
 keeps admission, the resource gate, receipts, the deadline and the response
 shaping.
+
+For a service that needs stereo at 24 kHz, copy the shipped `chunked-stt`
+description, give it a unique `id` and matching `executor: adapter:<id>`,
+omit `serves` so it cannot become the default, and set
+`normalized_wav: {sample_rate: 24000, channels: 2}`. Set the service's
+`protocol` or `connection.protocol` to that id. The loader accepts integer
+rates from 8000 through 48000 Hz and one or two channels. This setting applies
+to generated PCM16 pieces and uploads converted with `upload_format: wav16k`.
+Without it, pieces retain the source rate and channels. Converted uploads
+and pieces from sources above the format limits use 16000 Hz mono. Unconverted
+whole uploads keep their original format. The private signal used to find
+quiet cuts stays at 16 kHz mono.
 
 A long recording is still one request, so `submit`, `poll` and the other job
 methods raise `UnsupportedByAdapter` for the speech and transcription adapters.

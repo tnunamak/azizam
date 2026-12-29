@@ -250,6 +250,10 @@
    "The request is longer than the model's context window."
   ],
   [
+   "unsupported_reasoning_effort",
+   "The model does not support the requested reasoning effort."
+  ],
+  [
    "model_not_found",
    "The model was not found."
   ],

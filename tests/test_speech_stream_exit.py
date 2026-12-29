@@ -64,6 +64,35 @@ def transcode(chunks=None):
 
 
 class SpeechStreamExitTests(unittest.IsolatedAsyncioTestCase):
+    async def test_encoder_exit_and_consumer_close_both_join_the_paused_source(self) -> None:
+        for close in (False, True):
+            with self.subTest(close=close):
+                started, released = asyncio.Event(), asyncio.Event()
+                async def stalled():
+                    try:
+                        yield b"\x01\x02"
+                        started.set()
+                        await asyncio.Event().wait()
+                    finally:
+                        await asyncio.sleep(0.02)
+                        released.set()
+
+                process = FakeProcess(1)
+                async def read(_size):
+                    await started.wait()
+                    return b"encoded" if close else b""
+                process.stdout.read.side_effect = read
+                with patch.object(speech_stream.off_loop_spawn, "start", AsyncMock(return_value=process)):
+                    stream = transcode(stalled())
+                    if close:
+                        self.assertEqual(await anext(stream), b"encoded")
+                        await asyncio.wait_for(stream.aclose(), 1)
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, "ffmpeg exited"):
+                            await asyncio.wait_for(anext(stream), 1)
+                    self.assertTrue(released.is_set())
+                    self.assertTrue(process.pipes_closed)
+
     async def test_exit_zero_preserves_output_and_input(self) -> None:
         for exited in (False, True):
             with self.subTest(exited=exited):

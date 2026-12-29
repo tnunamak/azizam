@@ -34,7 +34,68 @@ def test_a_picture_is_not_called_png_when_it_is_not_one():
     import proxy
 
     jpeg, unknown = b"\xff\xd8\xff" + b"0" * 64, b"0" * 64
-    assert proxy._reference_picture_type("a.jpg", unknown) == "image/jpeg"
-    assert proxy._reference_picture_type("a.bmp", unknown) == "image/bmp"
-    assert proxy._reference_picture_type("download.zzz", jpeg) == "image/jpeg"
-    assert proxy._reference_picture_type("download.zzz", unknown) == "application/octet-stream"
+    kind = proxy._reference_name_and_type
+    assert kind("a.jpg", unknown) == ("a.jpg", "image/jpeg")
+    assert kind("a.bmp", unknown) == ("a.bmp", "image/bmp")
+    assert kind("download.zzz", jpeg) == ("download.jpg", "image/jpeg")
+    assert kind("download.zzz", unknown) == ("download.zzz", "application/octet-stream")
+    assert kind("reference.png", b"RIFF" + b"0" * 4 + b"WAVE" + b"0" * 64) == ("reference.wav", "audio/wav")
+
+
+def box(name: bytes, body: bytes = b"") -> bytes:
+    return (8 + len(body)).to_bytes(4, "big") + name + body
+
+
+HEAD = box(b"ftyp", b"isom\x00\x00\x02\x00isommp42")
+
+
+def movie(*kinds: bytes, padding: int = 0) -> bytes:
+    """The box that lists the tracks, one per kind, each with ``padding`` bytes of its own tables."""
+    tracks = (box(b"trak", box(b"tkhd", b"\x00" * 84) + box(b"mdia", box(b"hdlr", b"\x00" * 8 + kind + b"\x00" * 12)
+                                                          + box(b"minf", b"\x00" * padding))) for kind in kinds)
+    return box(b"moov", box(b"mvhd", b"\x00" * 100) + b"".join(tracks))
+
+
+def test_an_mp4_file_with_only_a_sound_track_is_sound():
+    from gateway.workflow_call import sniff
+
+    sound, video = ("audio/mp4", ".m4a"), ("video/mp4", ".mp4")
+    assert sniff(HEAD + movie(b"soun")) == sniff(HEAD + movie(b"soun", b"text", b"meta")) == sound
+    assert sniff(HEAD + movie(b"soun", b"vide")) == sniff(HEAD + movie(b"soun", b"pict")) == video
+    assert sniff(HEAD + movie(b"meta")) == sniff(HEAD + movie()) == sniff(HEAD) == video
+    # A phone writes the sound first and the list of tracks last; a long box carries its size after its name.
+    long_box = b"\x00\x00\x00\x01mdat" + (16 + 9000).to_bytes(8, "big") + b"hdlr" * 2250
+    assert sniff(HEAD + long_box + movie(b"soun")) == sound
+    assert sniff(HEAD + box(b"mdat", b"\x00\x00\x00\x20hdlr" + b"\x00" * 8 + b"soun") + movie(b"vide")) == video
+
+
+def test_an_mp4_file_that_is_cut_or_crafted_stays_a_video():
+    from gateway import workflow_call
+
+    whole = HEAD + movie(b"soun", b"vide")
+    assert {workflow_call.sniff(whole[:end])[0] for end in range(12, len(whole) + 1)} == {"video/mp4"}
+    for bad in (b"\x00\x00\x00\x02moov", b"\x00\x00\x00\x01moov", b"\xff\xff\xff\xffmoov", b"\x00\x00\x00\x00free"):
+        assert workflow_call.sniff(HEAD + bad + movie(b"soun"))[0] == "video/mp4"
+    many = box(b"free") * workflow_call._MP4_BOXES_READ
+    assert workflow_call.sniff(HEAD + many + movie(b"soun"))[0] == "video/mp4"
+
+
+def test_an_upload_is_measured_whole_and_not_by_its_start(tmp_path):
+    import asyncio
+
+    from gateway.request_spool import FileRequestSpool
+
+    async def staged(data: bytes) -> str:
+        async def chunks():
+            yield data
+        spool = FileRequestSpool(tmp_path, max_bytes=1 << 20)
+        try:
+            return (await spool.stage("clip", chunks(), filename="a.mp4", wire_media_type="video/mp4")).media_type
+        finally:
+            spool.release()
+
+    late = HEAD + box(b"mdat", b"\x00" * 9000)
+    assert asyncio.run(staged(late + movie(b"soun"))) == "audio/mp4"
+    # The picture's track comes after more than 4 KB of the sound's: the file is still a video.
+    assert asyncio.run(staged(HEAD + movie(b"soun", b"vide", padding=9000))) == "video/mp4"
+    assert asyncio.run(staged(b"")) == "application/octet-stream"

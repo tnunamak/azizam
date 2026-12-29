@@ -276,9 +276,11 @@ Rules that make this hold, not hope:
 A piece is a pure function of its audio. The merge is positional: each
 validated piece reply, with its full `verbose_json` and original offsets, is
 committed to its slot once (`merge_transcription_payloads`,
-`stt_chunking.py:1680`). So a retryable cause (table above) on one piece
-retries that piece: at most 3 tries per piece (two delays, 0.5 s then 2 s)
-and 6 per run, inside the request's deadline and cancellation. A failure
+`stt_chunking.py`). Each piece gets at most 3 tries, with at most 6 retries
+across the recording. The waits are 1 s and 12 s. For an unpriced engine
+that answers 429 or 503, a valid `Retry-After` sets the wait instead. If it
+cannot fit before the deadline, the caller gets the refusal. Cancellation
+and the request deadline apply throughout. A failure
 **before** the send (the file, the admission, a refused connection) is
 always safe to retry. A failure **after** the body was sent is ambiguous: the
 engine may have done the work. On a local engine that costs only time; on a

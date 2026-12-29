@@ -560,3 +560,29 @@ it("saves the top reasoning level, refetches, and explains a model above the cei
   await waitFor(() => expect(calls.filter((call) => call.path === "/admin/api/subscriptions")).toHaveLength(2));
   expect(select).toHaveValue("low");
 });
+
+it("speaks of calls, not models, for a connection that opens live calls", async () => {
+  const day = { requests: 2, incomplete_attempts: 2 };
+  list = [{
+    ...notConnected, kind: "voice", display_name: "Example voice", status: "connected", connection_id: "voice-owner",
+    connected_at: 1_700_000_000, routes: [], opens: "calls",
+    token_totals: { day, week: { ...day, requests: 5, incomplete_attempts: 5 } },
+  }];
+  render(<QueryClientProvider client={new QueryClient()}><SubscriptionsSection enabled /></QueryClientProvider>);
+  await userEvent.click(await screen.findByRole("button", { name: "Open Example voice subscription" }));
+  expect(screen.getByRole("group", { name: "Live calls" })).toHaveTextContent("counts the calls but not their length");
+  expect(screen.getByRole("row", { name: "Calls 2 5" })).toBeInTheDocument();
+  expect(screen.queryByText(/model|token|reasoning/i)).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Actions for Example voice subscription" }));
+  expect(screen.queryByText("Check now")).toBeNull();
+});
+
+it("offers no sign-in button for an ended sign-in that is made in another program", async () => {
+  list = [{
+    ...notConnected, kind: "voice", display_name: "Example voice", status: "needs_reconnect", connection_id: "voice-owner", routes: [], opens: "calls",
+  }];
+  render(<QueryClientProvider client={new QueryClient()}><SubscriptionsSection enabled /></QueryClientProvider>);
+  await userEvent.click(await screen.findByRole("button", { name: "Open Example voice subscription" }));
+  expect(screen.getAllByText(/Live calls fail until a new sign-in is moved here/).length).toBeGreaterThan(0);
+  expect(screen.queryByRole("button", { name: /Sign in again/ })).toBeNull();
+});

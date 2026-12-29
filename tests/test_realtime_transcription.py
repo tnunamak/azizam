@@ -62,6 +62,65 @@ class FixtureTests(unittest.TestCase):
 
 
 class ManualCommitSequences(EngineCase):
+    async def test_a_pause_does_not_start_the_committed_items_final_deadline(self) -> None:
+        rig = await self.rig(idle_rotate_s=0.04, final_wait_s=0.15)
+        await rig.send(UPDATE_MANUAL)
+        self.engine.delay_s = 0.2
+        await rig.append(200, speech=True)
+        await rig.wait_for(lambda: self.engine.requests and self.engine.requests[0].finished, timeout=2)
+        self.engine.delay_s = 0
+        await rig.append(400, speech=True)
+        await rig.send({"type": "input_audio_buffer.commit"})
+        await rig.settle_all(timeout=1)
+        self.assertEqual(rig.of(FAILED), [])
+        self.assertEqual([event["transcript"] for event in rig.of(COMPLETED)], ["word0 word0 word1"])
+
+    async def test_a_broken_request_fails_once_and_the_next_item_can_finish(self) -> None:
+        from unittest.mock import AsyncMock
+        for operation in ("send", "finish", "events"):
+            with self.subTest(operation):
+                rig = await self.rig(final_wait_s=0.3)
+                await rig.send(UPDATE_MANUAL)
+                open_turn = rig.deps.open_turn
+
+                async def broken(plan):
+                    opened = await open_turn(plan)
+                    if len(rig.turns) == 1:
+                        if operation == "events":
+                            def events():
+                                raise ConnectionResetError()
+                            opened.turn.events = events
+                        else:
+                            setattr(opened.turn, operation, AsyncMock(side_effect=ConnectionResetError()))
+                    return opened
+
+                from dataclasses import replace
+                rig.session._deps = replace(rig.deps, open_turn=broken)
+                for _ in range(2):
+                    await rig.append(300, speech=True)
+                    await rig.send({"type": "input_audio_buffer.commit"})
+                    await rig.settle_all(timeout=1)
+                self.assertEqual(rig.terminal_ids(), rig.committed_ids())
+                self.assertEqual([record.status for record in rig.turn_records], ["failed", "succeeded"])
+                self.assertTrue(rig.turns[0]._closed)
+
+    async def test_a_hung_rotated_request_is_cut_when_the_committed_item_times_out(self) -> None:
+        self.engine.mode = "hang"
+        rig = await self.rig(idle_rotate_s=0.05, final_wait_s=0.15)
+        await rig.send(UPDATE_MANUAL)
+        await rig.append(400, speech=True)
+        await rig.wait_for(lambda: self.engine.requests and self.engine.requests[0].terminated, timeout=1)
+        await asyncio.sleep(0.2)
+        self.assertFalse(self.engine.requests[0].client_closed)
+        self.engine.mode = "settled"
+        await rig.append(400, speech=True)
+        await rig.send({"type": "input_audio_buffer.commit"})
+        await rig.settle_all(timeout=1)
+        await rig.wait_for(lambda: self.engine.requests[0].client_closed, timeout=1)
+        self.assertEqual(len(self.engine.requests), 2)
+        self.assertEqual([event["error"]["code"] for event in rig.of(FAILED)], ["engine_timeout"])
+        self.assertEqual(rig.terminal_ids(), rig.committed_ids())
+
     async def test_pieces_of_a_language_without_spaces_join_without_spaces(self) -> None:
         rig = await self.rig()
         item = rt.Item(id="item_pieces", model="stream-model", plan=rt.TurnPlan("item_pieces", "stream-model", None, None),
@@ -584,6 +643,16 @@ class FailureAndLimitTests(EngineCase):
         self.assertEqual([e["error"]["code"] for e in rig.of(FAILED)], ["engine_timeout"])
         await rig.session.close(reason=rig.session.ended)
         self.assertEqual([r.status for r in rig.turn_records], ["failed"])
+
+    async def test_a_blocked_delta_send_ends_an_active_session_even_while_waiting_for_input(self) -> None:
+        rig = await self.rig(send_timeout_s=0.05)
+        await rig.send(UPDATE_MANUAL)
+        rig.session._send_text = lambda text: asyncio.Event().wait()
+        await rig.append(400, speech=True)
+        self.assertIsNone(await asyncio.wait_for(rig.session.next_frame(self._silence), 1))
+        self.assertEqual(rig.session.ended, "client_timeout")
+        await rig.close()
+        self.assertTrue(rig.turns[0]._closed)
 
     async def test_a_client_that_no_longer_reads_does_not_hold_the_end(self) -> None:
         now = [1000.0]

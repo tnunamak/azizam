@@ -77,8 +77,6 @@ def _load_presentation_words(path: Path) -> Mapping[str, Any]:
         for index, word in enumerate(loaded[key]):
             if word in seen:
                 fail(f"{key}[{index}]", "duplicate word")
-            if key == "home_inventory_capabilities" and word not in CAPABILITY_LABELS:
-                fail(f"{key}[{index}]", "unknown capability")
             seen.add(word)
     key = "chat_profile_descriptions"
     rows = raw[key]

@@ -134,6 +134,7 @@ from gateway import gateway_messages, video_grid, video_source
 from gateway import video_job_records, prompt_metadata_migration
 from gateway import image_graph_roles, image_map_targets
 from gateway import realtime_proxy, realtime_transcription
+from gateway.protocols import live_calls
 from gateway import definition_store, generated_defaults, job_envelope, output_selectors, pinned_definitions, result_bundle
 from gateway import pinned_runtime, request_spool, workflow_run
 from gateway.engine_protocol import graph_round
@@ -184,7 +185,7 @@ from gateway import voice_audio
 from gateway import voices_api
 from gateway import a1111_api
 from gateway import management_keys, mcp_oauth, mcp_oauth_store, mcp_server, session_guard
-from gateway.workflow_call import CallError
+from gateway.workflow_call import CallError, sniff
 from gateway.workflow_view import requirements_of
 from gateway import binding_descriptors, binding_registry, identity_api, identity_scene
 from gateway import likeness as likeness_module
@@ -377,6 +378,7 @@ from gateway.transforms import (
     run_response_pipeline as _run_response_pipeline,
     TransformRequestError as _TransformRequestError,
     ENABLE_THINKING_KEY as _ENABLE_THINKING_KEY,
+    thinking_is_switched_off as _thinking_is_switched_off,
     normalize_chat_completion_payload as _normalize_chat_completion_payload,
 )
 from gateway import toolcall_detection
@@ -434,6 +436,7 @@ from gateway.image_output import (
     quality_steps_from_manifest,
 )
 from gateway.litellm_runtime import write_litellm_config_artifact
+from gateway import engine_request_fields
 from gateway.litellm_substrate import (
     engine_headers,
     litellm_known_model_names,
@@ -441,6 +444,7 @@ from gateway.litellm_substrate import (
     litellm_public_model_records,
     litellm_public_model_service_ids,
     record_served_model_id,
+    routed_engine_fields,
     serving_service_id,
     set_own_listen_port,
 )
@@ -5445,8 +5449,11 @@ async def _stream_tts_upstream(
                     )
                 if stream_format == "sse":
                     source = speech_stream.pcm_to_sse(source)
-                async for chunk in source:
-                    yield chunk
+                try:
+                    async for chunk in source:
+                        yield chunk
+                finally:
+                    await source.aclose()
             finally:
                 await upstream.aclose()
 
@@ -12853,8 +12860,8 @@ async def _resolve_video_workflow_asset(
     holder: media_inputs.Holder | None = None,
     accepts: tuple[str, ...] = (),
 ) -> tuple[bytes, str, str]:
-    """Resolve one workflow asset to (bytes, filename, content_type). ``accepts`` is the contract input's list for a
-    picture; a video is not yet measured by the resolver, so it does not use it.
+    """Resolve one workflow asset to (bytes, filename, content_type). ``accepts`` is the contract input's list.
+    The duration-bearing source video uses its own resolver and is not yet measured here.
 
     Accepted values: a gateway video id (`video_...` or `{"video_id": ...}`,
     video inputs only), an `asset_id` (images only), an http(s) URL, a data:
@@ -12896,13 +12903,23 @@ async def _resolve_video_workflow_asset(
         data, name = await _resolve_input_reference(value, auth_context, request=request, holder=holder, accepts=accepts)
     except _InputReferenceError as exc:
         raise _VideoAssetError(f"{param}: {exc}", param=param, echoes_input=True) from exc
-    return data, name, _reference_picture_type(name, data)
+    return data, *_reference_name_and_type(name, data)
 
 
-def _reference_picture_type(name: str, data: bytes) -> str:
-    """A reference picture's media type: what its name says when that is a picture type, else what its bytes are."""
+def _reference_name_and_type(name: str, data: bytes) -> tuple[str, str]:
+    """The name and media type a reference goes to the engine with.
+
+    A picture keeps its own name and what that name says, also when its bytes are of a kind the gateway does not know
+    (BMP, TIFF). Anything else goes by its bytes, and its name gets the matching suffix.
+    """
+    measured, suffix = sniff(data)
+    unknown = measured == "application/octet-stream"
     named = asset_types.media_type_for_suffix(Path(name).suffix)
-    return named if named.startswith("image/") else media_inputs.measure(data).media_type
+    if named.startswith("image/") and (unknown or measured.startswith("image/")):
+        return name, named
+    if named != measured and not unknown:
+        name = str(Path(name).with_suffix(suffix))
+    return name, measured
 
 
 async def _resolve_video_workflow_assets(
@@ -23455,6 +23472,17 @@ def _realtime_service_id() -> str:
     return model_metadata.SERVICE_CAPABILITY_METADATA.undeclared_services.get(_REALTIME_CAPABILITY, "")
 
 
+async def live_sessions(request: Request) -> Response:
+    """Open a live spoken call on a connected plan (gateway/protocols/live_calls.py)."""
+    auth_context = await asyncio.to_thread(authenticate_request, request, live_calls.PATH)
+    if isinstance(auth_context, Response):
+        return auth_context
+    denied = await asyncio.to_thread(_enforce_runtime_route_policy, auth_context, live_calls.PATH)
+    if denied is not None:
+        return denied
+    return await live_calls.open_call(request, auth_context.identity, SUBSCRIPTIONS)
+
+
 async def _handle_realtime(websocket: WebSocket) -> None:
     offered = [p.strip() for p in websocket.headers.get("sec-websocket-protocol", "").split(",") if p.strip()]
     subprotocol_key = realtime_proxy.key_from_subprotocols(offered)
@@ -23670,6 +23698,8 @@ async def _handle_realtime_transcription(websocket: WebSocket, offered: list[str
             message = await session.next_frame(websocket.receive)
             if message is None:
                 reason, client_gone = session.ended, gone.is_set()
+                if reason == "client_timeout":
+                    client_gone, code = True, 1008
                 break
             if message["type"] == "websocket.disconnect":
                 client_gone, code = True, message.get("code") or 1000
@@ -23701,7 +23731,8 @@ async def _handle_realtime_transcription(websocket: WebSocket, offered: list[str
         await owner.settle()
         if websocket.application_state == WebSocketState.CONNECTED:
             with contextlib.suppress(Exception):
-                await websocket.close(code=code if 1000 <= code < 5000 else 1000, reason=reason)
+                await asyncio.wait_for(websocket.close(code=code if 1000 <= code < 5000 else 1000, reason=reason),
+                                       deps.ending_wait_s)
 
 
 async def realtime_v1(websocket: WebSocket):
@@ -30956,8 +30987,7 @@ def _new_row_spool() -> request_spool.FileRequestSpool:
     limits = _WORKFLOW_RUN_PORT.result_limits()
     # The bytes decide a file's type, as for every other upload: the declared type never makes a file something it is not.
     return request_spool.FileRequestSpool(
-        _workflow_run_spool_root(), max_bytes=getattr(limits, "max_asset_bytes", 256 * 1024 * 1024),
-        measure=lambda head, _declared: media_inputs.measure(head).media_type)
+        _workflow_run_spool_root(), max_bytes=getattr(limits, "max_asset_bytes", 256 * 1024 * 1024))
 
 
 # Receipts that a row handed off to the run core, by request id, until the core closes them at the job's end.
@@ -35992,7 +36022,7 @@ async def create_response(request: Request):
             )
             tool_mapping = responses_translator.ToolMapping(req_body, prior_messages)
             cc_body = responses_translator.to_chat_completions(
-                req_body, prior_messages=prior_messages, tool_mapping=tool_mapping
+                req_body, prior_messages=prior_messages, tool_mapping=tool_mapping, defer_minimal=True,
             )
         except responses_translator.ResponsesTranslationError as e:
             return _responses_error(e.message, code=e.code, param=e.param, status=e.status)
@@ -36743,13 +36773,15 @@ def _prepare_resolved_openai_request(
     # Callers must not pick an adapter; only an operator's model row may (its overlay sets `lora`
     # below). Dropping it here, before any transform, keeps that true for every local record.
     prepared.pop("lora", None)
+    note = level_note if level_note is not None else {}
+    if note.get("responses_minimal") and not (target and target.reasoning_efforts):
+        responses_translator.apply_binary_minimal(prepared)
     if target is None:
         return None, prepared, None
     source = runtime_config if runtime_config is not None else config
     specs = request_adjustments(target, _per_backend_transform_specs(
         execution_service_id, runtime_config=source,
     ))
-    note = level_note if level_note is not None else {}
     note.pop("settled", None)
     context = _TransformContext({"request_path": request_path, "reasoning": source.get("reasoning") or {},
                                  "reasoning_efforts": target.reasoning_efforts, **note})
@@ -36778,9 +36810,12 @@ def _level_note(request: Request) -> dict[str, Any]:
     step = model_fallbacks.current()
     noted_for, note = getattr(request.state, "level_note", None) or (None, None)
     if note is None or noted_for != step:
+        owner_level = step is not None and step.reasoning_effort is not None
         note = {
             "thinking_off": bool(request.headers.get(_THINKING_NOT_REQUESTED_HEADER)) and _is_internal_protocol_forward(request),
-            "owner_level": step is not None and step.reasoning_effort is not None,
+            "responses_off": getattr(request.state, "responses_off", False),
+            "responses_minimal": not owner_level and getattr(request.state, "responses_minimal", False),
+            "owner_level": owner_level,
         }
         request.state.level_note = (step, note)
     return note
@@ -37354,6 +37389,7 @@ async def _forward_current_loaded_openai_request(
                 headers=headers,
                 body=execution_body,
                 read_timeout=connection.read_timeout,
+                engine_fields=engine_request_fields.select(record, body),
             )
 
             record_request_shape_stage(
@@ -37569,6 +37605,9 @@ async def _forward_litellm_proxy_request(
             return admission
 
         identity = auth_context.identity
+        if _level_note(request).get("responses_minimal"):
+            body_json = dict(body_json)
+            responses_translator.apply_binary_minimal(body_json)
         if request.headers.get(_THINKING_NOT_REQUESTED_HEADER) and _is_internal_protocol_forward(request):
             body_json = {key: value for key, value in body_json.items() if key != "reasoning_effort"}
         return await provider_execution.execute_paid_litellm(
@@ -37705,6 +37744,8 @@ async def _forward_litellm_proxy_request(
         ),
         body=body,
         read_timeout=read_timeout,
+        engine_fields=routed_engine_fields(live_registry, model_name, body_for_litellm, pinned_service=route_service_id),
+        through_router=True,
     )
 
     terminal_body = body_for_litellm
@@ -38130,6 +38171,9 @@ async def _try_protocol_request(request, auth_context, op, *, body=None, receipt
         return _protocol_failure(error)
     if target is None:
         return None
+    if op == "chat" and _level_note(request).get("responses_minimal"):
+        body = dict(body)
+        responses_translator.apply_binary_minimal(body)
     dimensions = None
     if op == "chat":
         try:
@@ -38346,6 +38390,12 @@ async def _handle_openai_litellm_request(request: Request, request_path: str) ->
     parsed_body, parse_error = parse_openai_json_body(body_peek)
     if parse_error is not None:
         return parse_error
+    if is_trusted_loopback:
+        outer_receipt = auth_context.retention_receipt
+        if outer_receipt is not None and outer_receipt.protocol == "openai.responses":
+            # Read before any alias or service default can add a switch: only the caller's own "none" may be refused.
+            request.state.responses_off = _thinking_is_switched_off(parsed_body)
+            request.state.responses_minimal = parsed_body.get("reasoning_effort") == "minimal"
 
     if request_path == "/v1/embeddings":
         input_error = embedding_input_error(parsed_body, path=request.scope["path"], translated=is_trusted_loopback)
@@ -38593,6 +38643,7 @@ async def _forward_internal_litellm_local_upstream(
         headers=connection.headers,
         body=json.dumps(body).encode("utf-8"),
         read_timeout=connection.read_timeout,
+        engine_fields=engine_request_fields.select(record, body),
     )
 
     # This route runs behind LiteLLM's own httpx client, not the original
@@ -39918,6 +39969,7 @@ FRONTEND_TRANSLATORS.register("identity", {
     "videos.remix": SelfAuthOp(videos_remix, frozenset({"POST"}), openapi_extra=VIDEOS_REMIX_OPENAPI, auth=operation_security.APP_KEY),
     "videos.edit": SelfAuthOp(videos_edit, frozenset({"POST"}), openapi_extra=VIDEOS_EDIT_OPENAPI, auth=operation_security.APP_KEY),
     "videos.extend": SelfAuthOp(videos_extend, frozenset({"POST"}), openapi_extra=VIDEOS_EXTEND_OPENAPI, auth=operation_security.APP_KEY),
+    "live.sessions": SelfAuthOp(live_sessions, frozenset({"POST"}), auth=operation_security.APP_KEY),
     "rerank": SelfAuthOp(rerank_v1, frozenset({"POST"}), auth=operation_security.APP_KEY),
     "rerank.v2": SelfAuthOp(rerank_v2, frozenset({"POST"}), auth=operation_security.APP_KEY),
     "rerank.root": SelfAuthOp(rerank_root, frozenset({"POST"}), auth=operation_security.APP_KEY),

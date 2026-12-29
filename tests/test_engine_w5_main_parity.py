@@ -14,6 +14,7 @@ from starlette.requests import Request
 import proxy
 from tests.registry_test_helpers import seed_registry_document
 from gateway import service_registry
+from gateway.backends.llm_execution import LlmExecutionRequest
 from gateway.litellm_substrate import compile_litellm_config_from_registry
 from tests.support.fake_upstream import fake_upstreams, scenario_from_data  # noqa: F401
 
@@ -41,7 +42,7 @@ def test_live_shaped_hop_keeps_main_url_headers_body_and_read_timeout(monkeypatc
     captured = []
     class Captured(BaseException): pass
     def capture(**kwargs):
-        captured.append(kwargs)
+        captured.append(LlmExecutionRequest(**kwargs))
         raise Captured()
     monkeypatch.setattr(proxy, 'LlmExecutionRequest', capture)
     monkeypatch.setattr(proxy, '_dispatch_admission_response', lambda *args, **kwargs: None)
@@ -58,7 +59,7 @@ def test_live_shaped_hop_keeps_main_url_headers_body_and_read_timeout(monkeypatc
                                 upstream_base='http://127.0.0.1:5051', body=copy.deepcopy(body),
                                 activation=SimpleNamespace(backend_model='default'), target_model='default', lease=None))
     assert captured[0] == captured[1]
-    assert captured[1]['read_timeout'] == 1800
+    assert captured[1].read_timeout == 1800
 
 
 @pytest.mark.parametrize('service_id', list(LIVE['services']))
