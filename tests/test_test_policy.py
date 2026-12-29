@@ -385,6 +385,14 @@ def _inject_stale_skip(x: Injections):
     return f"{row['case']} was not skipped in this run; remove the entry"
 
 
+def test_a_case_that_skips_in_only_some_runs_may_also_pass() -> None:
+    case = {"framework": "pytest", "config": "", "project": "", "case": "tests/test_a.py::test_b", "outcome": "passed"}
+    entry = {"framework": "pytest", "case": case["case"], "reason": "x"}
+    assert policy.check_skips([case], {"skip": [entry]}) != []
+    for outcome in ("passed", "skipped"):
+        assert policy.check_skips([{**case, "outcome": outcome}], {"skip": [{**entry, "in_some_runs": True}]}) == []
+
+
 def _inject_skip_allowance_is_per_project(x: Injections):
     case = "web/e2e/activity.spec.ts > plays audio"
     x.tree.append("tests/suites.toml", f'\n[[skip]]\nframework = "playwright"\nconfig = "playwright.config.ts"\n'
@@ -486,11 +494,14 @@ def test_injected_violations_fail_the_policy(violations) -> None:
     assert "policy: FAILED" in result.stdout
 
 
-@pytest.mark.parametrize("name", list(INJECTIONS))
-def test_injected_violation_fails(violations, name: str) -> None:
+def test_every_injected_violation_is_named_in_the_one_run(violations) -> None:
+    """One case for every injection: they already share the single policy run above,
+    so a case per injection only re-asserted a substring of the same output.  Every
+    missing finding is named, so a rule that stops firing is still identified."""
     result, findings = violations
-    for message in findings[name]:
-        assert message in result.stdout, result.stdout
+    missing = [f"{name}: {message}" for name in INJECTIONS for message in findings[name]
+               if message not in result.stdout]
+    assert not missing, "injected violations not reported:\n" + "\n".join(missing) + "\n" + result.stdout
 
 
 def _ratchets(budgets: dict, base: str) -> list[str]:
@@ -502,18 +513,25 @@ def budgets(template: Template) -> dict:
     return tomllib.loads((template.root / "tests/budgets.toml").read_text(encoding="utf-8"))
 
 
-def test_a_removed_ratchet_fails(budgets: dict) -> None:
+def test_ratchets_against_the_target_branch(budgets: dict) -> None:
+    """Every ratchet row in one case; each row is a pure check on its own dict copy."""
+    now = budgets["ratchets"]["ad_hoc_upstream_fake_files"]
     renamed = {**budgets, "ratchets": {"renamed_ratchet": 1}}
-    assert "ratchets: ad_hoc_upstream_fake_files was removed from tests/budgets.toml" in "\n".join(_ratchets(renamed, _base(5)))
-
-
-@pytest.mark.parametrize("delta", [0, 1], ids=["equal", "fell"])
-def test_a_ratchet_at_or_below_the_target_branch_passes(budgets: dict, delta: int) -> None:
-    assert _ratchets(budgets, _base(budgets["ratchets"]["ad_hoc_upstream_fake_files"] + delta)) == []
-
-
-def test_a_target_branch_without_ratchets_imposes_none(budgets: dict) -> None:
-    assert _ratchets(budgets, _base(None)) == []
+    rows = [
+        ("removed", renamed, _base(5),
+         ["ratchets: ad_hoc_upstream_fake_files was removed from tests/budgets.toml"]),
+        ("equal", budgets, _base(now), []),
+        ("fell", budgets, _base(now + 1), []),
+        ("target branch without ratchets", budgets, _base(None), []),
+    ]
+    wrong = []
+    for label, row_budgets, base, expected in rows:
+        problems = _ratchets(row_budgets, base)
+        if problems != expected and not all(message in "\n".join(problems) for message in expected):
+            wrong.append(f"{label}: {problems}")
+        elif not expected and problems:
+            wrong.append(f"{label}: {problems}")
+    assert not wrong, "ratchet rows wrong:\n" + "\n".join(wrong)
 
 
 def test_a_module_that_skips_itself_is_not_a_counted_case() -> None:

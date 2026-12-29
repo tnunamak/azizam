@@ -147,9 +147,10 @@ CASES = [
     "missing", "text", "directory",
 ]
 TEXT_SHAPES = ["empty", "old-schema", "running", "retained-deleted", "missing"]
-# Two text shapes run as a subprocess (READY alone; REFUSED with job ids and rows); the printer is the same function for the
-# rest, so those call main() in this process. Starting a process costs the import of the job reader each time.
-TEXT_IN_PROCESS = {"old-schema", "retained-deleted", "missing"}
+# Four shapes run as a subprocess (READY and REFUSED, in JSON and in text); the decision and the printer are the
+# same functions for the rest, so those call main() in this process. Starting a process costs the import of the
+# job reader each time, and every row used to pay it.
+AS_SUBPROCESS = {("empty", True), ("running", True), ("empty", False), ("running", False)}
 
 
 def run_cli_in_process(path, capsys, *args):
@@ -175,33 +176,43 @@ def run_cli_in_process(path, capsys, *args):
     return SimpleNamespace(returncode=code, stdout=captured.out)
 
 
-@pytest.mark.parametrize("case, json_output", [(case, True) for case in CASES] + [(case, False) for case in TEXT_SHAPES],
-                         ids=[f"{case}-json" for case in CASES] + [f"{case}-text" for case in TEXT_SHAPES])
-def test_readiness_cli_preserves_source_and_reports_inventory(tmp_path, capsys, case, json_output):
-    # URI punctuation must name this exact path, never become URI options.
-    path = tmp_path / "source ?#% mode=rw.db"
-    code, reason, job_ids, inventory = seed(path, case)
-    flags = ["--json"] if json_output else []
-    if not json_output and case in TEXT_IN_PROCESS:
-        result = run_cli_in_process(path, capsys, *flags)
-    else:
-        result = run_cli(tmp_path, path, *flags)
-    assert result.returncode == code, result.stdout
-    if json_output:
-        assert json.loads(result.stdout) == {
-            "ready": code == 0, "reason": reason,
-            "job_ids": job_ids, "inventory": inventory,
-        }
-        assert len(result.stdout.splitlines()) == 1
-    else:
-        lines = result.stdout.splitlines()
-        assert lines[-1] == ("READY" if code == 0 else f"REFUSED {reason}")
-        # Human mode still gives one complete inventory row per line.
-        rows = [json.loads(line) for line in lines if line.startswith("{")]
-        assert rows == inventory
-        job_lines = [line for line in lines if line.startswith("JOB_IDS ")]
-        assert job_lines == (["JOB_IDS " + json.dumps(job_ids)] if job_ids else [])
-        assert len(lines) == len(inventory) + bool(job_ids) + 1
+def test_readiness_cli_preserves_source_and_reports_inventory(tmp_path, capsys):
+    """Every case and output shape in one case: each row seeds its own store in its own
+    directory, and every row that answers wrong is named, so no rule hides behind another."""
+    wrong = []
+    rows = [(case, True) for case in CASES] + [(case, False) for case in TEXT_SHAPES]
+    for case, json_output in rows:
+        label = f"{case}-{'json' if json_output else 'text'}"
+        row_dir = tmp_path / label
+        row_dir.mkdir()
+        # URI punctuation must name this exact path, never become URI options.
+        path = row_dir / "source ?#% mode=rw.db"
+        code, reason, job_ids, inventory = seed(path, case)
+        flags = ["--json"] if json_output else []
+        try:
+            if (case, json_output) in AS_SUBPROCESS:
+                result = run_cli(row_dir, path, *flags)
+            else:
+                result = run_cli_in_process(path, capsys, *flags)
+            assert result.returncode == code, result.stdout
+            if json_output:
+                assert json.loads(result.stdout) == {
+                    "ready": code == 0, "reason": reason,
+                    "job_ids": job_ids, "inventory": inventory,
+                }
+                assert len(result.stdout.splitlines()) == 1
+            else:
+                lines = result.stdout.splitlines()
+                assert lines[-1] == ("READY" if code == 0 else f"REFUSED {reason}")
+                # Human mode still gives one complete inventory row per line.
+                found_rows = [json.loads(line) for line in lines if line.startswith("{")]
+                assert found_rows == inventory
+                job_lines = [line for line in lines if line.startswith("JOB_IDS ")]
+                assert job_lines == (["JOB_IDS " + json.dumps(job_ids)] if job_ids else [])
+                assert len(lines) == len(inventory) + bool(job_ids) + 1
+        except Exception as error:  # noqa: BLE001 - every row is named
+            wrong.append(f"{label}: {error}")
+    assert not wrong, "readiness rows wrong:\n" + "\n".join(wrong)
 
 
 def test_store_argument_is_required_and_never_checks_a_default(tmp_path):
@@ -501,16 +512,25 @@ def test_reader_import_failure_refuses_with_distinct_reason(monkeypatch):
     }
 
 
-@pytest.mark.parametrize("invalid", ["0", "-1", "words", "nan", "inf"])
-def test_snapshot_timeout_rejects_invalid_seconds(tmp_path, capsys, invalid):
-    with pytest.raises(SystemExit) as stopped:
-        _load_script().main(["--store", str(tmp_path / "invented.db"), "--timeout-seconds", invalid])
-    assert stopped.value.code == 2
-    assert "positive finite" in capsys.readouterr().err
+def test_snapshot_timeout_rejects_invalid_seconds(tmp_path, capsys):
+    wrong = []
+    for invalid in ("0", "-1", "words", "nan", "inf"):
+        try:
+            with pytest.raises(SystemExit) as stopped:
+                _load_script().main(["--store", str(tmp_path / "invented.db"), "--timeout-seconds", invalid])
+            assert stopped.value.code == 2
+            assert "positive finite" in capsys.readouterr().err
+        except Exception as error:  # noqa: BLE001 - every row is named
+            wrong.append(f"{invalid}: {error}")
+    assert not wrong, "invalid timeouts accepted or misreported:\n" + "\n".join(wrong)
 
 
-@pytest.mark.parametrize("expired", [False, True])
-def test_sqlite_interrupt_at_deadline_reports_timeout(tmp_path, monkeypatch, expired):
+def test_sqlite_interrupt_at_deadline_reports_timeout(tmp_path, monkeypatch):
+    for expired in (False, True):
+        _interrupt_at_deadline(tmp_path, monkeypatch, expired)
+
+
+def _interrupt_at_deadline(tmp_path, monkeypatch, expired):
     import runpy
     path = tmp_path / "invented.sqlite"
     path.write_bytes(b"synthetic")

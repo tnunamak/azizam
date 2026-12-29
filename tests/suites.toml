@@ -450,3 +450,9 @@ reason = "numpy ships with the face service, not the hermetic lock; the module s
 framework = "pytest"
 case = "tests/test_workflow_overrides_rollback.py::test_the_code_before_the_step_serves_the_migrated_run_control_patch_and_writes_over_it"
 reason = "needs AZIZAM_PREVIOUS_CHECKOUT, a checkout before workflow-overrides-off; the hermetic runner carries one tree"
+[[skip]]
+framework = "pytest"
+case = "tests/test_hermetic_pytest.py::test_a_full_xdist_run_finds_the_suite_bytecode_the_runner_prewarmed"
+reason = "GitHub runs the suite in parts, by file; only an undivided run on one computer prewarms bytecode"
+in_some_runs = true
+

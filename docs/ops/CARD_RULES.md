@@ -81,6 +81,9 @@ for 30 days. They hold engine names, amounts and times; nothing about a request 
 - `decisions` counts outcomes by day. With authority: `passed`, `joined`, `made_room` (idle engines
   in `asked` gave way), `waited`, `sent_elsewhere`, `refused`, `cancelled`. While it watches: `would_pass`, `would_ask`,
   `would_wait`, `would_send_elsewhere`, `would_refuse`. `why` says the reason, and `max_short_mb` how much was missing.
+- `waits` lists the requests that were held up, or would have been, by the UTC hour. `beside` names the engines at work on the
+  card, each with the MB its work stated, so a song and a picture of one engine are two rows; `all` is work that stated nothing,
+  `ended` is work that had just finished.
 
 ## Every way in
 

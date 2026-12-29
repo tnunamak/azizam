@@ -12,6 +12,7 @@ import os
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Mapping
 from urllib.parse import urlsplit
@@ -179,6 +180,7 @@ def normalize_kind(raw: Mapping[str, Any], *, source: Path | str = "<memory>") -
     if not kind_id or not kind_id.replace("-", "").replace("_", "").isalnum():
         raise ValueError(f"{source}: invalid subscription kind id")
     # Static imports here avoid coupling the data types to implementation import order.
+    from gateway.model_metadata import INPUT_MODALITIES
     from gateway.provider_connections import CONNECT_MECHANISMS
     from gateway.provider_protocols import REQUEST_PROTOCOLS
 
@@ -199,6 +201,9 @@ def normalize_kind(raw: Mapping[str, Any], *, source: Path | str = "<memory>") -
             not isinstance(name, str) or not name.isascii() or not name.isidentifier()
             for name in dropped_fields)):
         raise ValueError(f"{source}: dropped_fields must be a list of parameter names")
+    modalities = raw.get("input_modalities") or []
+    if not isinstance(modalities, list) or any(item not in INPUT_MODALITIES for item in modalities):
+        raise ValueError(f"{source}: input_modalities must be a list of {', '.join(INPUT_MODALITIES)}")
     oauth, upstream = raw.get("oauth") or {}, raw.get("upstream") or {}
     prefix = str(raw.get("model_prefix") or "").strip()
     if not prefix or "/" in prefix:
@@ -230,6 +235,17 @@ def _usage_page_url(raw: Any, source: Path | str) -> str:
     if parts is None or parts.scheme != "https" or not parts.netloc:
         raise ValueError(f"{source}: usage_page_url must be an https address")
     return raw
+
+
+@lru_cache(maxsize=1)
+def _bundled_kinds() -> dict[str, SubscriptionKind]:
+    return load_kinds()
+
+
+def input_modalities_of(kind_id: Any) -> tuple[str, ...]:
+    """What the models of this plan take, for the model list; empty when the plan does not say."""
+    kind = _bundled_kinds().get(str(kind_id or ""))
+    return tuple(kind.row.get("input_modalities") or ()) if kind is not None else ()
 
 
 def load_kinds(path: Path = KINDS_DIR) -> dict[str, SubscriptionKind]:

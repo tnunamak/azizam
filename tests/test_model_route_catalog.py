@@ -39,6 +39,12 @@ def test_discovery_derives_rows_and_pins_without_mutating_source(connected):
     assert services == original
 
 
+@pytest.mark.parametrize('kind,inputs', [('claude', ('text', 'image', 'file')), ('chatgpt', ('text', 'image', 'file')), ('unknown', None)])
+def test_a_plan_model_says_which_inputs_it_takes(kind, inputs):
+    snapshot = build(connection_service(), connection_models={'test-owner': {'models': {'alpha': []}, 'kind': kind}})
+    assert snapshot.services['plan-source']['config']['models'][0].get('input_modalities') == inputs
+
+
 def test_owner_record_wins_whole_and_refresh_drops_only_derived_rows():
     services = connection_service()
     owner = {'id': 'alpha', 'upstream_model': 'owner-wire', 'routes': [
@@ -61,7 +67,7 @@ def test_discovery_cache_reader_is_read_only_and_contains_no_connection_identity
                    ('test-owner', 'test-kind', '{"alpha":["low"]}', 'disconnected', 'private@example.test', 'private-client'))
     before = path.read_bytes()
     result = subscription_store.cached_model_discovery(path)
-    assert result == {'test-owner': {'models': {'alpha': ['low']}, 'status': 'disconnected'}}
+    assert result == {'test-owner': {'models': {'alpha': ['low']}, 'status': 'disconnected', 'kind': 'test-kind'}}
     assert path.read_bytes() == before
     assert subscription_store.cached_model_discovery(tmp_path / 'missing.db') == {}
     assert not (tmp_path / 'missing.db').exists()

@@ -134,8 +134,16 @@ def test_mutant_ids_name_the_change_and_survive_edits_elsewhere(tmp_path):
     assert [i for i in first if ":6:" not in i] == [i for i in edited if ":6:" not in i]
 
 
-def test_a_planted_survivor_is_reported_and_a_kill_names_its_test(session):
-    report = score_in(session, {BOUNDARY, RETURN_LOW})
+@pytest.fixture(scope="module")
+def combined_report(session):
+    """One scoring run for the survivor, kill and equivalent cases below: each used to
+    re-run its own mutants through pytest subprocesses to prove one row of the report."""
+    survivors = {CLAMP_LOW: {"id": CLAMP_LOW, "class": "equivalent", "reason": "clamp(low) is low"}}
+    return score_in(session, {BOUNDARY, RETURN_LOW, CLAMP_LOW}, survivors)
+
+
+def test_a_planted_survivor_is_reported_and_a_kill_names_its_test(combined_report):
+    report = combined_report
     mutants = by_id(report)
 
     assert mutants[BOUNDARY]["status"] == "survived"
@@ -143,7 +151,6 @@ def test_a_planted_survivor_is_reported_and_a_kill_names_its_test(session):
     assert mutants[RETURN_LOW]["status"] == "killed"
     assert mutants[RETURN_LOW]["killers"] == ["tests/test_calc.py::test_clamp_below"]
     assert report["counts"]["survived"] == 1 and report["counts"]["killed"] == 1
-    assert report["score"] == 0.5
 
 
 def test_a_survivor_of_its_own_tests_is_killed_by_the_wide_pass(tmp_path):
@@ -155,14 +162,13 @@ def test_a_survivor_of_its_own_tests_is_killed_by_the_wide_pass(tmp_path):
     assert mutant["killers"] == ["tests/test_boundary.py::test_label_at_the_boundary"]
 
 
-def test_an_equivalent_classification_leaves_the_score_denominator(session):
-    survivors = {CLAMP_LOW: {"id": CLAMP_LOW, "class": "equivalent", "reason": "clamp(low) is low"}}
-
-    report = score_in(session, {CLAMP_LOW, RETURN_LOW}, survivors)
+def test_an_equivalent_classification_leaves_the_score_denominator(combined_report):
+    report = combined_report
 
     assert by_id(report)[CLAMP_LOW]["status"] == "equivalent"
     assert report["counts"]["equivalent"] == 1
-    assert report["score"] == 1.0
+    # One killed, one survived, one equivalent: the score is 1/2, not 1/3.
+    assert report["score"] == 0.5
 
 
 def test_a_killer_id_with_spaces_in_its_parameter_is_read_whole():

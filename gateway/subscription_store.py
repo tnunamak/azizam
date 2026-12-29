@@ -42,13 +42,13 @@ def cached_model_discovery(path: Path) -> dict[str, dict[str, Any]]:
             return {}
         columns = {row[1] for row in conn.execute("PRAGMA table_info(subscription_connections)")}
         identity = "connection_id" if "connection_id" in columns else "kind || '-owner'"
-        rows = conn.execute(f"SELECT {identity}, models_json, status FROM subscription_connections").fetchall()
+        rows = conn.execute(f"SELECT {identity}, kind, models_json, status FROM subscription_connections").fetchall()
         out = {}
-        for connection_id, encoded, status in rows:
+        for connection_id, kind, encoded, status in rows:
             models = json.loads(encoded or "{}")
             if isinstance(models, list):
                 models = {slug: [] for slug in models}
-            out[connection_id] = {"models": models, "status": status}
+            out[connection_id] = {"models": models, "status": status, "kind": kind}
         return out
     finally:
         conn.close()

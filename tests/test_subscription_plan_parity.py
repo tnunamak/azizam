@@ -282,6 +282,23 @@ def _tool_output(content):
     return next(item["output"] for item in items if item["type"] == "function_call_output")
 
 
+@pytest.mark.parametrize("role", ["user", "tool"])
+def test_a_file_in_a_chat_goes_to_the_plan_with_its_name_and_content(role):
+    from gateway.protocols import responses_plan
+    from gateway.provider_protocols import RequestError
+    data = "data:application/pdf;base64,YQ=="
+    def item(file):
+        message = {"role": role, "content": [{"type": "text", "text": "read"}, {"type": "file", "file": file}]}
+        if role == "tool":
+            message["tool_call_id"] = "call1"
+        sent = responses_plan._chat_to_responses({"messages": [message]}, KIND, "gpt-6.1-terra")["input"][0]
+        return sent["output" if role == "tool" else "content"]
+    assert item({"filename": "a.pdf", "file_data": data}) == [
+        {"type": "input_text", "text": "read"}, {"type": "input_file", "filename": "a.pdf", "file_data": data}]
+    with pytest.raises(RequestError, match="file_data"):
+        item({"file_id": "file-1"})
+
+
 def test_an_image_tool_result_goes_to_the_plan_as_input_image():
     # Responses function_call_output.output may be a list of input_text and input_image items (OpenAI input items).
     out = _tool_output([{"type": "text", "text": "the page"},

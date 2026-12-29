@@ -217,6 +217,11 @@ class ArbitrationStore:
                             others TEXT NOT NULL, asked TEXT NOT NULL,
                             count INTEGER NOT NULL, max_short_mb INTEGER NOT NULL, max_ms REAL NOT NULL, sum_ms REAL NOT NULL,
                             PRIMARY KEY (day, engine, outcome, why, others, asked)) WITHOUT ROWID""")
+        # What was held up, by the hour and by the work beside it.
+        conn.execute("""CREATE TABLE IF NOT EXISTS card_waits (
+                            hour TEXT NOT NULL, engine TEXT NOT NULL, outcome TEXT NOT NULL, beside TEXT NOT NULL,
+                            count INTEGER NOT NULL, max_short_mb INTEGER NOT NULL,
+                            PRIMARY KEY (hour, engine, outcome, beside)) WITHOUT ROWID""")
         conn.execute("""CREATE TABLE IF NOT EXISTS card_peaks (
                             day TEXT NOT NULL, engine TEXT NOT NULL, card INTEGER NOT NULL, max_mb INTEGER NOT NULL,
                             PRIMARY KEY (day, engine, card)) WITHOUT ROWID""")
@@ -609,12 +614,18 @@ class ArbitrationStore:
                 "max_short_mb = MAX(max_short_mb, excluded.max_short_mb), max_ms = MAX(max_ms, excluded.max_ms), "
                 "sum_ms = sum_ms + excluded.sum_ms", record["decisions"])
             conn.executemany(
+                "INSERT INTO card_waits (hour, engine, outcome, beside, count, max_short_mb) "
+                "VALUES (:hour, :engine, :outcome, :beside, :count, :max_short_mb) "
+                "ON CONFLICT (hour, engine, outcome, beside) DO UPDATE SET count = count + excluded.count, "
+                "max_short_mb = MAX(max_short_mb, excluded.max_short_mb)", record["waits"])
+            conn.executemany(
                 "INSERT INTO card_peaks (day, engine, card, max_mb) VALUES (:day, :engine, :card, :max_mb) "
                 "ON CONFLICT (day, engine, card) DO UPDATE SET max_mb = MAX(max_mb, excluded.max_mb)", record["peaks"])
             conn.execute("INSERT INTO card_plan (id, at, plan) VALUES (1, ?, ?) "
                          "ON CONFLICT (id) DO UPDATE SET at = excluded.at, plan = excluded.plan",
                          (now, json.dumps(record["plan"], sort_keys=True)))
             conn.execute("DELETE FROM card_decisions WHERE day < ?", (oldest,))
+            conn.execute("DELETE FROM card_waits WHERE hour < ?", (oldest,))
             conn.execute("DELETE FROM card_peaks WHERE day < ?", (oldest,))
 
         with self._lock:
@@ -678,6 +689,7 @@ def read_cards(path: str | os.PathLike[str]) -> dict[str, Any]:
         return {
             "at": plan["at"] if plan else None, "plan": json.loads(plan["plan"]) if plan else None,
             "decisions": [dict(row) for row in conn.execute("SELECT * FROM card_decisions ORDER BY day DESC, count DESC")],
+            "waits": [dict(row) for row in conn.execute("SELECT * FROM card_waits ORDER BY hour DESC, count DESC")],
             "peaks": [dict(row) for row in conn.execute(
                 "SELECT engine, card, MAX(max_mb) AS max_mb FROM card_peaks GROUP BY engine, card ORDER BY engine, card")],
         }

@@ -1,15 +1,21 @@
 #!/usr/bin/env python3
 """Join all required hosted case reports and apply the local case policy."""
 import argparse
+from collections import Counter
+import json
 from pathlib import Path
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
 
+# How many machines share the Python tests and the main browser journeys: the same numbers as in .github/workflows/ci.yml.
+PYTHON_PARTS, BROWSER_PARTS = 5, 8
+SHARED = {("pytest", ""), ("playwright", "playwright.config.ts")}
 REPORTS = {
-    "python": ("pytest.xml",),
+    **{f"python-{part}": ("pytest.xml",) for part in range(PYTHON_PARTS)},
     "unit": ("vitest.jsonl", "compat.jsonl", "sweep.jsonl", "pi.jsonl"),
-    "browser": ("main.jsonl", "live-data.jsonl", "household.jsonl"),
+    **{f"browser-{part}": ("main.jsonl",) for part in range(1, BROWSER_PARTS + 1)},
+    "browser-other": ("live-data.jsonl", "household.jsonl"),
 }
 
 
@@ -40,6 +46,20 @@ def report_args(inputs: Path, root: Path) -> list[str]:
     return args
 
 
+def refuse_doubles(cases: Path) -> None:
+    """A case that two machines ran means the parts overlap, and then the counts and times are wrong too.
+
+    Only the two shared sets are read. The web unit tests run on one machine, and there a name may appear twice."""
+    first = Counter()
+    for line in cases.read_text().splitlines():
+        row = json.loads(line)
+        if row["attempt"] == 0 and (row["framework"], row["config"]) in SHARED:
+            first[row["framework"], row["config"], row["project"], row["case"]] += 1
+    doubled = [key[-1] for key, times in first.items() if times > 1]
+    if doubled:
+        raise ValueError(f"{len(doubled)} case(s) ran on more than one machine: {', '.join(sorted(doubled)[:5])}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", required=True, type=Path)
@@ -57,6 +77,10 @@ def main():
     subprocess.run([sys.executable, str(scripts / "merge_cases.py"),
                     "--sha", options.sha, "--seed", str(options.seed),
                     "--out", str(options.out), *args], check=True)
+    try:
+        refuse_doubles(options.out)
+    except ValueError as error:
+        parser.exit(1, f"{error}\n")
     subprocess.run([sys.executable, str(scripts / "policy.py"),
                     "--root", str(root), "--cases", str(options.out)], check=True)
 

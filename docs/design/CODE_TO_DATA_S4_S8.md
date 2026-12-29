@@ -385,7 +385,7 @@ stays for robustness (a job queued during the deploy window by the old build).
   `running_jobs` for every running media job, then `retained_deleted_jobs` for tombstoned job rows still present.
   Both functions are read-only. A build without tombstones would show those rows again, so for such a target rollback
   waits until the normal 24-hour reaper removes them; the guard never reaps or resurrects them. Every build since
-  fc6e2b36d hides a tombstoned job from the same reads as the current build, so `scripts/rollback_readiness.py
+  8a43f3bd2 (fc6e2b36d before the history was started anew) hides a tombstoned job from the same reads as the current build, so `scripts/rollback_readiness.py
   --target-commit REV` passes `target_reads_tombstones=True` when REV contains that commit, and retained deleted rows
   do not hold the rollback (a 2026-11-13 drill on a copy of the live data: six retained deleted jobs, hidden from get
   and from both job lists on the current and the target build alike). Known gap in both builds: the low-level store

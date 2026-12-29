@@ -525,6 +525,8 @@ def with_connection_models(services: Mapping[str, Any], discoveries: Mapping[str
     candidate services) or whose effort list is malformed is left out and logged by connection id and slug only. A cache
     entry must never stop the owner's registry from building.
     """
+    from gateway.subscription_kinds import input_modalities_of
+
     out = dict(services)
     claimed = {name for service in services.values() for row in model_records(service.get("config") or {})
                if row.get("execution_only") is not True for name in (row.get("id"), row.get("model_group")) if name}
@@ -537,6 +539,7 @@ def with_connection_models(services: Mapping[str, Any], discoveries: Mapping[str
         connection_id = source.get("connection_id")
         discovery = discoveries.get(connection_id) or {}
         found = discovery.get("models") if isinstance(discovery, Mapping) else None
+        inputs = input_modalities_of(discovery.get("kind")) if isinstance(discovery, Mapping) else ()
         derived: list[dict[str, Any]] = []
         local_ids = {row.get("id") for row in model_records(config)}
         for mid, efforts in (found.items() if isinstance(found, Mapping) else ()):
@@ -548,6 +551,7 @@ def with_connection_models(services: Mapping[str, Any], discoveries: Mapping[str
                 continue
             row = {"id": mid, "model_group": mid, "upstream_model": mid,
                    "reasoning_efforts": list(efforts),
+                   **({"input_modalities": list(inputs)} if inputs else {}),
                    "routes": [{"id": f"{sid}/{mid}", "service_id": sid, "model_id": mid}]}
             if mid in claimed:
                 # Preserve the exact plan pin without claiming the owner's

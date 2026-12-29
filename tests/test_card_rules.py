@@ -699,10 +699,36 @@ def test_rows_of_the_record_end_after_their_time(tmp_path) -> None:
     store = ArbitrationStore(tmp_path / "ledger.db")
     now = 1_900_000_000.0
     day = time.strftime("%Y-%m-%d", time.gmtime(now))
-    store.record_cards({"decisions": [{**row, "day": day}], "peaks": [], "plan": {}}, now=now)
-    store.record_cards({"decisions": [], "peaks": [], "plan": {}}, now=now + (CARD_RECORD_DAYS + 1) * 86400)
+    store.record_cards({"decisions": [{**row, "day": day}], "waits": [{**row, "hour": f"{day}T10", "beside": ""}], "peaks": [], "plan": {}}, now=now)
+    store.record_cards({"decisions": [], "waits": [], "peaks": [], "plan": {}}, now=now + (CARD_RECORD_DAYS + 1) * 86400)
     store.close()
-    assert read_cards(tmp_path / "ledger.db")["decisions"] == []
+    seen = read_cards(tmp_path / "ledger.db")
+    assert (seen["decisions"], seen["waits"]) == ([], [])
+
+
+def test_the_record_tells_the_hour_of_a_wait_and_the_size_of_the_job_beside_it(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from gateway import card_report
+    from gateway.arbitration.store import ArbitrationStore
+
+    cards = Cards(STUDIO, DECISIONS, enabled=False)
+    cards.outside = 14000
+    store = ArbitrationStore(tmp_path / "ledger.db")
+
+    async def decide_beside(job: str, times: int) -> None:
+        async with studio_job(cards, job):
+            for _ in range(times):
+                (await cards.rules.enter(DECISIONS)).leave()
+                await asyncio.gather(*cards.rules._shadow)
+
+    for hour, job, times in (("2030-01-01T10", "song", 1), ("2030-01-01T10", "picture", 2), ("2030-01-01T11", "picture", 1)):
+        monkeypatch.setattr(card_rules, "_hour", lambda hour=hour: hour)
+        run(decide_beside(job, times))
+        store.record_cards(cards.rules.take_record(), now=time.time())
+    store.close()
+    waits = card_report.build_report(tmp_path / "ledger.db")["waits"]
+    assert {(row["hour"][-2:], row["beside"]): row["count"] for row in waits if row["engine"] == "decisions"} == {
+        ("10", "pictures=7000"): 1, ("10", "pictures=all"): 2, ("11", "pictures=all"): 1}
+    assert {row["outcome"] for row in waits} == {"would_wait"}
 
 
 def test_the_report_of_a_ledger_without_a_record_is_a_plain_error(tmp_path, capsys: pytest.CaptureFixture[str]) -> None:

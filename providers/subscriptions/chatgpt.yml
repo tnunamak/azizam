@@ -7,6 +7,8 @@ mechanism: oauth-pkce-dynamic
 protocol: openai-responses-plan
 billing_mode: plan
 model_prefix: chatgpt-plan
+# What every model of the plan takes, as the model list tells it.
+input_modalities: [text, image, file]
 oauth:
   authorize_url: https://auth.openai.com/api/accounts/authorize
   token_url: https://auth.openai.com/api/accounts/oauth/token

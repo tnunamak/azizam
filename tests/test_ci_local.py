@@ -718,7 +718,9 @@ def test_static_checks_overlap_browsers_after_build_in_native_slot(world: World)
     assert (world.receipts / "logs/web-check.log").read_text() == "type-log\nlint-log\ndoctor-log\n"
 
 
-@pytest.mark.parametrize("stage", ["TYPE", "LINT", "DOCTOR"])
+# TYPE proves the short-circuit (no lint or doctor log), DOCTOR proves all three ran in
+# order (a lint/doctor reorder loses the lint log); LINT was the same branch again.
+@pytest.mark.parametrize("stage", ["TYPE", "DOCTOR"])
 def test_static_check_failure_is_fatal_with_its_own_receipt(world: World, stage: str) -> None:
     result = world.run(**{f"FAKE_{stage}_RC": "17"})
     assert result.returncode == 1, result.stdout + result.stderr
@@ -823,15 +825,6 @@ def test_the_critical_path_follows_pytest_when_it_is_slowest(world: World) -> No
     assert path == ["python-hermetic", "e2e-tree-unchanged", "journey-clock", "cases", "policy"]
 
 
-def test_the_critical_path_follows_the_web_build_when_it_is_slowest(world: World) -> None:
-    result = world.run(FAKE_WEB_BUILD="sleep 2.5", FAKE_BROWSER_GATE="sleep 0.3")
-    assert result.returncode == 0, result.stdout + result.stderr
-    path = json.loads((world.receipts / "cost.json").read_text())["critical_path"]["steps"]
-    assert path[:2] == ["web-npm-ci", "web-build"]
-    assert path[2] in ("e2e-main", "e2e-live-data", "e2e-household")  # the three browser lanes tie
-    assert path[3:] == ["e2e-tree-unchanged", "journey-clock", "cases", "policy"]
-
-
 def test_the_cost_table_is_sorted_by_wall_clock(world: World) -> None:
     result = world.run(FAKE_PYTEST_SECONDS="1.5", FAKE_WEB_BUILD="sleep 0.5")
     assert result.returncode == 0, result.stdout + result.stderr
@@ -871,8 +864,8 @@ def test_the_wait4_wrapper_returns_a_signalled_steps_shell_status(tmp_path: Path
     assert float(wall) >= 0 and float(user) >= 0 and float(system) >= 0 and int(peak_kb) > 0
 
 
-def test_gate_cost_prints_the_median_and_worst_of_the_last_runs(world: World) -> None:
-    root = world.tmp / "receipts"
+def test_gate_cost_prints_the_median_and_worst_of_the_last_runs(tmp_path: Path) -> None:
+    root = tmp_path / "receipts"
     for index, (wall, started) in enumerate([(10, "2026-10-01T00:00:00Z"), (20, "2026-10-02T00:00:00Z"),
                                              (90, "2026-10-03T00:00:00Z")]):
         run = root / f"{index:040x}"
@@ -892,6 +885,15 @@ def test_critical_path_takes_the_longest_chain_and_ignores_unmeasured_predecesso
     durations = {"a": 1.0, "b": 2.0, "c": 4.0, "d": 0.5, "e": 6.0}
     deps = {"a": (), "b": ("a",), "c": ("a", "b"), "d": ("missing",), "e": ()}
     assert gate_cost.critical_path(durations, deps) == (["a", "b", "c"], 7.0)
+    # The web build slowest, on the real gate graph: fabricated durations, no gate run.
+    # (The pytest-slowest run above is the end-to-end proof real durations feed this.)
+    durations = {name: 0.1 for name in gate_cost.GATE_DEPS}
+    durations.update({"web-npm-ci": 1.0, "web-build": 2.5, "e2e-main": 0.3,
+                      "e2e-live-data": 0.3, "e2e-household": 0.3})
+    path, _seconds = gate_cost.critical_path(durations, gate_cost.GATE_DEPS)
+    assert path[:2] == ["web-npm-ci", "web-build"], path
+    assert path[2] in ("e2e-main", "e2e-live-data", "e2e-household"), path  # the three browser lanes tie
+    assert path[3:] == ["e2e-tree-unchanged", "journey-clock", "cases", "policy"], path
 
 
 @pytest.mark.parametrize(("existing", "version", "install_rc"), [
@@ -1052,20 +1054,32 @@ def test_the_first_run_journey_is_timed_end_to_end_into_cost_json(world: World) 
     assert path[-3:] == ["journey-clock", "cases", "policy"]
 
 
-def test_a_journey_over_ten_minutes_fails_the_gate_but_keeps_cost_json(world: World) -> None:
-    result = world.run(FAKE_COMPOSE_S="595", FAKE_FIRST_RUN_S="5")
-    assert result.returncode == 1, result.stdout + result.stderr
-    assert (world.receipts / "steps/journey-clock.tsv").read_text().split("\t")[1] == "1"
-    journey = json.loads((world.receipts / "cost.json").read_text())["journey"]
+def test_a_journey_over_the_bar_or_missing_a_half_fails(tmp_path: Path, monkeypatch) -> None:
+    """journey_clock is pure file-to-file; the timed end-to-end journey above proves the
+    wiring, and a step failing the gate is proven generically.  Both failure rows here."""
+    spec = importlib.util.spec_from_file_location("journey_clock", ROOT / "scripts/ci/journey_clock.py")
+    assert spec is not None and spec.loader is not None
+    journey_clock = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(journey_clock)
+    compose = tmp_path / "compose.json"
+    compose.write_text(json.dumps({"bringup_s": 595.0}))
+    first_run = tmp_path / "first-run.json"
+    first_run.write_text(json.dumps({"elapsed_seconds": 5.0}))
+    out = tmp_path / "cost.json"
+    argv = ["journey_clock", "--compose", str(compose), "--first-run", str(first_run), "--out", str(out)]
+    monkeypatch.setattr(sys, "argv", argv)
+    with pytest.raises(SystemExit) as stopped:  # 595 + 5 is not strictly under the 600 bar
+        journey_clock.main()
+    assert "took 600" in str(stopped.value)
+    journey = json.loads(out.read_text())["journey"]
     assert journey["total_s"] == 600.0 and journey["limit_s"] == 600 and journey["passed"] is False
-    assert not (world.receipts / "PASS").exists()
 
-
-def test_a_journey_with_no_browser_time_fails_the_gate(world: World) -> None:
-    result = world.run(FAKE_NO_FIRST_RUN_TIME="1")
-    assert result.returncode == 1, result.stdout + result.stderr
-    assert (world.receipts / "steps/journey-clock.tsv").read_text().split("\t")[1] == "1"
-    assert "journey" not in json.loads((world.receipts / "cost.json").read_text())
+    first_run.unlink()
+    out.write_text(json.dumps({"schema": 1}))
+    with pytest.raises(SystemExit) as stopped:
+        journey_clock.main()
+    assert "no usable" in str(stopped.value)
+    assert "journey" not in json.loads(out.read_text())
 
 
 def test_target_without_signoff_runs_budget_comparison(world: World) -> None:
@@ -1201,30 +1215,35 @@ def cache_unit(tmp_path, monkeypatch):
     return helper, root, calls, install
 
 
-@pytest.mark.parametrize("name", ["ESBUILD_BINARY_PATH", "PLAYWRIGHT_BROWSERS_PATH",
-                                  "CUSTOM_BINARY_PATH", "CUSTOM_BROWSERS_PATH"])
-def test_cache_unit_binary_environment(cache_unit, monkeypatch, name):
+def test_cache_unit_binary_environment(cache_unit, monkeypatch):
+    # The code joins on the _BINARY_PATH/_BROWSERS_PATH suffix, so custom names prove
+    # both branches and that it is not an allowlist of the two known names.
     helper, root, calls, install = cache_unit
-    monkeypatch.setenv(name, "/first")
-    install()
-    install()
-    assert len(calls) == 1
-    monkeypatch.setenv(name, "/second")
-    install()
-    assert len(calls) == 2
-
-
-@pytest.mark.parametrize(("filesystem", "device"), [
-    ("tmpfs", "tmpfs"), ("ramfs", "ramfs"), ("devtmpfs", "udev"),
-    ("ext4", "/dev/ram0"), ("ext4", "/dev/zram1"),
-])
-def test_cache_unit_refuses_memory_filesystems(cache_unit, monkeypatch, filesystem, device):
-    helper, root, calls, install = cache_unit
-    monkeypatch.setattr(helper, "output", lambda *args: filesystem if args[0] == "stat"
-                        else device if args[0] == "findmnt" else "fixed")
-    with pytest.raises(ValueError, match="memory-backed"):
+    for name in ("CUSTOM_BINARY_PATH", "CUSTOM_BROWSERS_PATH"):
+        before = len(calls)
+        monkeypatch.setenv(name, "/first")
         install()
-    assert not root.exists() and not calls
+        install()
+        assert len(calls) == before + 1, name
+        monkeypatch.setenv(name, "/second")
+        install()
+        assert len(calls) == before + 2, name
+
+
+def test_cache_unit_refuses_memory_filesystems(cache_unit, monkeypatch):
+    helper, root, calls, install = cache_unit
+    wrong = []
+    for filesystem, device in [("tmpfs", "tmpfs"), ("ramfs", "ramfs"), ("devtmpfs", "udev"),
+                               ("ext4", "/dev/ram0"), ("ext4", "/dev/zram1")]:
+        monkeypatch.setattr(helper, "output", lambda *args, fs=filesystem, dev=device:
+                            fs if args[0] == "stat" else dev if args[0] == "findmnt" else "fixed")
+        try:
+            with pytest.raises(ValueError, match="memory-backed"):
+                install()
+            assert not root.exists() and not calls
+        except Exception as error:  # noqa: BLE001 - every row is named
+            wrong.append(f"{filesystem} {device}: {error}")
+    assert not wrong, "memory filesystems not refused:\n" + "\n".join(wrong)
 
 
 def test_cache_unit_preserves_unmarked_directory(cache_unit):

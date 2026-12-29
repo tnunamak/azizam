@@ -32,6 +32,7 @@ def build_report(path: Path) -> dict:
         "decisions": [{**{key: value for key, value in row.items() if key != "sum_ms"},
                        "max_ms": round(row["max_ms"], 2), "mean_ms": round(row["sum_ms"] / row["count"], 2)}
                       for row in seen["decisions"]],
+        "waits": seen["waits"],
     }
 
 

@@ -37,7 +37,9 @@ BACKUP_TIMEOUT_SECONDS = 30.0
 # the same reads as this build, so deleted rows the reaper has not removed yet cannot resurface after the switch.
 # If a later change makes more reads hide deleted jobs, move this to that commit: an older target would show them again.
 # Store reads also filter from T60 onward; the threshold stays because higher-level reads already honour tombstones.
-TOMBSTONE_READER_COMMIT = "fc6e2b36d7fea6afbb23a8cb1679f0dbe5e29434"
+# The first commit of today's history (it was started anew in November 2026) already has that reader; a commit of the older
+# history is contained in no release since, so it would hold back every way back for as long as a deleted job is stored.
+TOMBSTONE_READER_COMMIT = "8a43f3bd2950b9da13d15a51fc0ce46d05f16228"
 REPO = Path(__file__).resolve().parents[1]
 
 
