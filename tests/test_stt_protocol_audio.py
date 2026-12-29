@@ -15,6 +15,44 @@ def document():
     return yaml.safe_load((description.REGISTRY_DIR / "chunked-stt.yml").read_text())
 
 
+@pytest.mark.parametrize("normalize", [False, True])
+@pytest.mark.parametrize("timestamps", ["PTS+10/TB", r"PTS+10/TB*gte(T\,30)"])
+def test_a_late_start_or_gap_keeps_all_the_audio(fake_upstreams, tmp_path, normalize, timestamps):
+    import subprocess
+    from gateway import stt_chunking as stt
+    from gateway.engine_protocol.chunked_stt import ChunkedSttAdapter
+
+    # The video starts at zero. Writing to a pipe leaves this WebM without a duration.
+    source = tmp_path / "late.webm"
+    source.write_bytes(subprocess.check_output([
+        "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=s=16x16:r=1:d=1",
+        "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono:d=100", "-af", f"asetpts={timestamps}",
+        "-c:a", "libopus", "-c:v", "libvpx", "-f", "webm", "pipe:1"]))
+    seen = _serve_stt(fake_upstreams, lambda request: httpx.Response(200, json={"text": "words"}))
+
+    async def go():
+        upload = _Upload(source)
+        call, _ = _stt_run(tmp_path, [("file", upload)], enabled=True, min_free_bytes=1,
+                           threshold_seconds=70, target_seconds=50, search_seconds=0,
+                           max_segment_seconds=65, max_duration_seconds=150, max_decoded_bytes=16 * 1024**2)
+        call.wav16k_input = normalize
+        call.resource_lease = stt.SttResourceGate().acquire(
+            request_id="late", config=call.execution, upload_bytes=source.stat().st_size)
+        call.resource_lease.workspace = tmp_path
+        try:
+            return await ChunkedSttAdapter().invoke(STT_CONN, "stt.transcribe", call)
+        finally:
+            await call.cleanup.aclose()
+            call.resource_lease.release()
+            upload.file.close()
+
+    assert run(go()).mode == "chunked"
+    assert len(seen) == 2
+    for request in seen:
+        with wave.open(io.BytesIO(request.content[request.content.index(b"RIFF"):])) as wav:
+            assert wav.getnframes() == 50 * wav.getframerate()
+
+
 @pytest.mark.parametrize("field,bad", [
     ("sample_rate", 0), ("sample_rate", 48001), ("sample_rate", "16000"),
     ("channels", True), ("channels", 3), ("channels", 1.5), ("rate", 16000),

@@ -148,6 +148,19 @@ class OllamaConformanceTests(unittest.TestCase):
         self.assertTrue(self.sent[0]["stream"])
         self.assertEqual(self.sent[0]["stream_options"], {"include_usage": True})
 
+    def test_interleaved_calls_can_repeat_their_names(self) -> None:
+        names = ["lookup", "sum"]
+        stream = sse([
+            chunk({"tool_calls": [{"index": i, "id": f"call_{i}", "type": "function",
+                                    "function": {"name": names[i], "arguments": fragment}}]})
+            for fragment in ('{"n":', '1}') for i in range(2)
+        ] + [chunk({}, "tool_calls")])
+        tools = [{"type": "function", "function": {"name": name, "parameters": {"type": "object"}}}
+                 for name in names]
+        reply = self.post("/api/chat", {**self.CHAT, "tools": tools}, stream, stream=True)
+        calls = [call["function"] for obj in ndjson(reply) for call in obj["message"].get("tool_calls", [])]
+        self.assertEqual(calls, [{"name": name, "arguments": {"n": 1}} for name in names])
+
     def test_chat_stream_tool_call_is_one_complete_object(self) -> None:
         up = sse(
             [

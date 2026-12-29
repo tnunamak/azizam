@@ -218,11 +218,13 @@ class PartRetryTests(unittest.IsolatedAsyncioTestCase):
         cancelled: list[bool] = []
         with tempfile.TemporaryDirectory() as temp_dir, patch.object(stt_failure, "RETRY_DELAYS_S", (30.0, 30.0)):
             post = _scripted({3: [_lost()]})
-            with contextlib.redirect_stdout(io.StringIO()):
-                error, _, _ = await _drive(Path(temp_dir), post, deadline_s=20, waiters=(disconnect,),
+            with contextlib.redirect_stdout(io.StringIO()) as journal:
+                error, site, _ = await _drive(Path(temp_dir), post, deadline_s=20, waiters=(disconnect,),
                                            on_cancel=lambda: cancelled.append(True))
             self.assertIsInstance(error, stt_chunking.SttCancelled)
             self.assertEqual(cancelled, [True])
+            self.assertEqual(site.retries, 0)
+            self.assertNotIn("retrying", journal.getvalue())
             self.assertEqual([part for part, _ in post.calls], [1, 2, 3])
 
 
