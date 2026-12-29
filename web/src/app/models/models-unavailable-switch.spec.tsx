@@ -6,6 +6,7 @@ import ModelsClient from "./models-client";
 import { ViewerContext, type Viewer } from "@/components/shell/session";
 import { accountApi } from "@/lib/account-api";
 import { productApi, type CatalogRow, type ModelsCatalog } from "@/lib/product-api";
+import { FILE_MISSING_NOTE, MEMBER_SETUP_NOTE } from "@/lib/workflow-availability";
 
 vi.mock("@/lib/product-api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/product-api")>();
@@ -35,6 +36,8 @@ const member: Viewer = {
   role: "member",
   admin: false,
 };
+
+const owner: Viewer = { ...member, name: "Owner", email: "owner@example.test", role: "owner", admin: true };
 
 function row(overrides: Partial<CatalogRow> = {}): CatalogRow {
   return {
@@ -273,5 +276,76 @@ describe("Show unavailable", () => {
       await user.keyboard("{Escape}");
       await user.click(screen.getByRole("button", { name: "Clear filters" }));
     }
+  });
+});
+
+describe("Missing files", () => {
+  /** A picture model that waits on files, as the gateway sends it now: the code, the names and the engine. */
+  const needsFiles = () => task("dream-sketch", "image", {
+    availability: {
+      ...row().availability,
+      status: "unavailable",
+      available: false,
+      reason: "Install what this workflow needs.",
+      reason_code: "required_file_missing",
+      missing: [{ kind: "model", name: "dreamy-lines-v2.safetensors" }, { kind: "node", name: "SketchTiler" }],
+      engine: "picture-box",
+    } as CatalogRow["availability"],
+  });
+  /** The same model from an older gateway: only the code. */
+  const shortNeedsFiles = () => task("dream-sketch", "image", {
+    availability: { available: false, status: "unavailable", measured: true, reason_code: "required_file_missing" },
+  });
+  const listed = (id: string) => document.querySelector<HTMLElement>(`li[data-model="${id}"]`)!;
+  async function details(id: string) {
+    fireEvent.click(await screen.findByRole("button", { name: id }));
+    return screen.findByRole("dialog");
+  }
+  beforeEach(() => window.history.replaceState(null, "", "?unavailable=1"));
+
+  it("names the missing files and links to their engine for an owner", async () => {
+    renderModels(catalog([row({ id: "up" }), needsFiles()]), owner);
+    await screen.findByRole("button", { name: "dream-sketch" });
+    expect(within(listed("dream-sketch")).getAllByText("Missing files").length).toBeGreaterThan(0);
+    const sheet = await details("dream-sketch");
+    expect(within(sheet).getByText("Missing files")).toBeVisible();
+    expect(within(sheet).queryByText("Unavailable")).toBeNull();
+    expect(within(sheet).getByText("1 node and 1 file are missing: dreamy-lines-v2.safetensors, SketchTiler.")).toBeVisible();
+    expect(within(sheet).getByRole("link", { name: "Open Engines" })).toHaveAttribute("href", "/engines?service=picture-box");
+    expect(within(sheet).queryByRole("link", { name: "Check status" })).toBeNull();
+  });
+
+  it("gives plain missing-file help without a file or engine name when the details carry only the code", async () => {
+    renderModels(catalog([row({ id: "up" }), shortNeedsFiles()]), owner);
+    const sheet = await details("dream-sketch");
+    expect(within(sheet).getByText("Missing files")).toBeVisible();
+    expect(within(sheet).getByText(FILE_MISSING_NOTE)).toBeVisible();
+    expect(within(sheet).queryByRole("link", { name: /Engines|status/i })).toBeNull();
+  });
+
+  it.each([["complete", needsFiles], ["short", shortNeedsFiles]])(
+    "gives a viewer who does not manage engines the general help (%s details)",
+    async (_, fixture) => {
+      renderModels(catalog([row({ id: "up" }), fixture()]));
+      const sheet = await details("dream-sketch");
+      expect(within(sheet).getByText("Missing files")).toBeVisible();
+      expect(within(sheet).getByText(MEMBER_SETUP_NOTE)).toBeVisible();
+      expect(within(sheet).queryByText(/dreamy-lines|SketchTiler|picture-box/)).toBeNull();
+      expect(within(sheet).queryByRole("link", { name: /Engines|status/i })).toBeNull();
+    },
+  );
+
+  it("leaves the switch, the counts and other unavailable models as they were", async () => {
+    window.history.replaceState(null, "", "/models");
+    renderModels(catalog([row({ id: "up" }), needsFiles(), unavailable("down", { capability: "image" })]));
+    await screen.findByRole("button", { name: "up" });
+    expect(screen.queryByRole("button", { name: "dream-sketch" })).toBeNull();
+    expect(within(screen.getByRole("region", { name: /^Images/ })).getByText("2 unavailable hidden")).toBeVisible();
+    fireEvent.click(toggle());
+    expect(ids()).toEqual(expect.arrayContaining(["up", "dream-sketch", "down"]));
+    expect(within(listed("down")).getAllByText("Unavailable").length).toBeGreaterThan(0);
+    expect(within(listed("down")).queryByText("Missing files")).toBeNull();
+    const sheet = await details("down");
+    expect(within(sheet).getByRole("link", { name: "Check status" })).toHaveAttribute("href", "/status/");
   });
 });

@@ -62,6 +62,9 @@ const OWNER_SETUP_NOTE = "Unavailable. Check its setup.";
 export const MEMBER_SETUP_NOTE =
   "Not available right now. The person who manages Azizam can set it up.";
 
+/** Plain help for a missing file when nothing names the file or the engine. */
+export const FILE_MISSING_NOTE = "A file it needs is missing on its engine. Install it in Engines.";
+
 const WAIT_NOTE: Record<string, string> = {
   starting: "Try again in a moment.",
   busy: "Busy with other requests. Try again soon.",
@@ -92,7 +95,7 @@ function ownerSetupHelp(
   const statusPage = { href: "/status", action: "Open Status" };
   if (code === "required_file_missing")
     return {
-      text: availability.reason?.trim() || "A file it needs is missing on its engine. Install it in Engines.",
+      text: availability.reason?.trim() || FILE_MISSING_NOTE,
       fix: engines,
     };
   if (code === "unavailable_disabled")
