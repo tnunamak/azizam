@@ -26,8 +26,8 @@ def test_bad_audio_format_refused_when_loading_protocol(field, bad):
         description.parse_description(doc, source="test.yml")
 
 
-@pytest.mark.parametrize("custom", [False, True])
-def test_service_wav_has_requested_frames_and_continuous_times(fake_upstreams, tmp_path, monkeypatch, custom):
+@pytest.mark.parametrize("custom,normalize", [(False, True), (True, True), (False, False), (True, False)])
+def test_service_wav_has_requested_frames_and_continuous_times(fake_upstreams, tmp_path, monkeypatch, custom, normalize):
     doc = document()
     doc.update(id="dictation", executor="adapter:dictation")
     rate, channels = (24000, 2) if custom else (16000, 1)
@@ -40,8 +40,8 @@ def test_service_wav_has_requested_frames_and_continuous_times(fake_upstreams, t
     adapter = reviewed.adapter_for_backend({"protocol": "dictation"}, "transcriptions")
     source = tmp_path / "recording.wav"
     with wave.open(str(source), "wb") as wav:
-        wav.setparams((1, 2, 8000, 0, "NONE", ""))
-        wav.writeframes(bytes(8000 * 2 * 5))
+        wav.setparams((1, 2, 96000, 0, "NONE", ""))
+        wav.writeframes(bytes(96000 * 2 * 5))
     seen = _serve_stt(fake_upstreams, lambda request: httpx.Response(200, json={
         "text": "words", "segments": [{"start": 0, "end": 9, "text": "words"}]}))
 
@@ -49,7 +49,7 @@ def test_service_wav_has_requested_frames_and_continuous_times(fake_upstreams, t
         upload = _Upload(source)
         call, _ = _stt_run(tmp_path, [("file", upload)], enabled=True, threshold_seconds=3,
                            target_seconds=2, search_seconds=0, max_segment_seconds=2)
-        call.wav16k_input = True
+        call.wav16k_input = normalize
         call.fields = [("response_format", "verbose_json")]
         call.multipart_fields = dict(call.fields)
         try:

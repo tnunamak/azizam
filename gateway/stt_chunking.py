@@ -1405,7 +1405,7 @@ async def extract_segment(
             "-af", trim + ",asetpts=PTS-STARTPTS",
             "-t", str(_segment_sample_count(start_seconds, end_seconds, rate) / rate),
             "-fs", str(config.max_decoded_bytes),
-            "-vn",
+            "-vn", "-ar", str(rate), "-ac", str(channels),
             "-acodec",
             "pcm_s16le",
             os.fspath(destination_path),
@@ -1534,7 +1534,7 @@ async def guard_uncut_uploads(
             if site is not None:
                 site.at("probe")
             probed = await probe_audio(path, config=config, cancellation_waiters=cancellation_waiters,
-                                       deadline_at=deadline_at, on_cancel=on_cancel)
+                                       deadline_at=deadline_at, on_cancel=on_cancel, enforce_format_limits=False)
             if site is not None:
                 site.at("decode")
             await decode_planning_pcm(path, pcm_path, config=config, cancellation_waiters=cancellation_waiters,
@@ -1593,6 +1593,7 @@ async def execute_chunking(
     cleanup: "SttCleanupOwner | None" = None,
     resource_lease: SttResourceLease | None = None,
     site: stt_failure.RunSite | None = None,
+    piece_format: tuple[int, int] | None = None,
 ) -> ChunkingOutcome:
     """Release shared media as soon as chunk processing ends, even with an outer owner.
 
@@ -1605,7 +1606,7 @@ async def execute_chunking(
         outcome = await _execute_chunking(source_path=source_path, source_stem=source_stem, fields=fields, config=config,
             post_file=post_file, cancellation_waiters=cancellation_waiters, deadline_at=deadline_at,
             on_cancel=on_cancel, on_attempt_started=on_attempt_started, cleanup=owner, resource_lease=resource_lease,
-            site=site)
+            site=site, piece_format=piece_format)
         completed = True
         return outcome
     finally:
@@ -1632,6 +1633,7 @@ async def _execute_chunking(
     cleanup: "SttCleanupOwner",
     resource_lease: SttResourceLease | None = None,
     site: stt_failure.RunSite,
+    piece_format: tuple[int, int] | None,
 ) -> ChunkingOutcome:
     """Probe, plan, extract, and submit chunks without a whole-file replay."""
     _validate_media_paths(source_path, config, source_path.parent / "planning-16k.pcm")
@@ -1641,8 +1643,8 @@ async def _execute_chunking(
     probed: ProbedAudio | None = None
     planning_duration: float | None = None
     verified_duration: float | None = None
-    source_sample_rate = _PLANNING_SAMPLE_RATE
-    source_channels = 1
+    piece_rate = _PLANNING_SAMPLE_RATE
+    piece_channels = 1
     extraction_source = source_path
     source_is_pcm = False
     pcm_path = source_path.parent / "planning-16k.pcm"
@@ -1654,18 +1656,20 @@ async def _execute_chunking(
             cancellation_waiters=cancellation_waiters,
             deadline_at=deadline_at,
             on_cancel=on_cancel,
+            enforce_format_limits=piece_format is None,
         )
         site.at("decode")
         audio_index = probed.audio_index
-        source_sample_rate = probed.sample_rate
-        source_channels = probed.channels
+        # Keep the private energy signal independent of the WAVs sent to the service.
+        # Callers that request no conversion retain the probed source format.
+        piece_rate, piece_channels = piece_format or (probed.sample_rate, probed.channels)
         if resource_lease is not None:
             resource_lease.workspace = source_path.parent
         if resource_lease is not None and probed.duration_seconds:
             duration = min(probed.duration_seconds, config.max_duration_seconds)
             planning_bytes = min(config.max_decoded_bytes, math.ceil(duration * _PLANNING_SAMPLE_RATE) * 2) + 2
             segment_bytes = min(config.max_decoded_bytes,
-                math.ceil(min(duration, config.max_segment_seconds) * source_sample_rate) * source_channels * 2 + 128)
+                math.ceil(min(duration, config.max_segment_seconds) * piece_rate) * piece_channels * 2 + 128)
             resource_lease.resize(resource_lease.written_bytes + planning_bytes + 2 * segment_bytes)
         cleanup.add("planning_pcm", lambda: _unlink_chunk_path(pcm_path))
         try:
@@ -1680,7 +1684,7 @@ async def _execute_chunking(
                 expected_duration_seconds=probed.duration_seconds, audio_index=audio_index,
             )
             planning_duration = pcm_path.stat().st_size / (_PLANNING_SAMPLE_RATE * 2)
-            verified_duration = planning_duration + (1 / _PLANNING_SAMPLE_RATE if source_sample_rate != _PLANNING_SAMPLE_RATE else 0)
+            verified_duration = planning_duration + (1 / _PLANNING_SAMPLE_RATE if probed.sample_rate != _PLANNING_SAMPLE_RATE else 0)
             if planning_duration <= 0:
                 raise SttMediaCommandFailed("STT planning decode holds no audio")
         except SttMediaCommandFailed as error:
@@ -1690,38 +1694,38 @@ async def _execute_chunking(
             return ChunkingOutcome("passthrough", 0, "below_threshold", verified_duration_seconds=verified_duration)
         plan_options = dict(quietest_frame=quietest_frame_reader(pcm_path), target_seconds=config.target_seconds,
             search_seconds=config.search_seconds, max_segment_seconds=config.max_segment_seconds,
-            max_segments=config.max_segments, sample_rate=source_sample_rate)
+            max_segments=config.max_segments, sample_rate=piece_rate)
         site.at("plan")
         segments = await asyncio.to_thread(plan_quietest_frame_segments, duration_seconds=planning_duration, **plan_options)
-        projected_source_bytes = math.ceil(verified_duration * source_sample_rate) * source_channels * 2
-        use_shared_pcm = len(segments) > 1 and projected_source_bytes <= config.max_decoded_bytes
+        projected_piece_bytes = math.ceil(verified_duration * piece_rate) * piece_channels * 2
+        use_shared_pcm = len(segments) > 1 and projected_piece_bytes <= config.max_decoded_bytes
         if resource_lease is not None and len(segments) > 1:
             segment_bytes = min(config.max_decoded_bytes,
-                max(_segment_sample_count(start, end, source_sample_rate) for start, end in segments) * source_channels * 2 + 128)
+                max(_segment_sample_count(start, end, piece_rate) for start, end in segments) * piece_channels * 2 + 128)
             base_bytes = resource_lease.written_bytes + 2 * segment_bytes
             resource_lease.resize(base_bytes)
-            if use_shared_pcm and (source_sample_rate != _PLANNING_SAMPLE_RATE or source_channels != 1):
+            if use_shared_pcm and (piece_rate != _PLANNING_SAMPLE_RATE or piece_channels != 1):
                 try:
-                    resource_lease.resize(base_bytes + projected_source_bytes + source_channels * 2)
+                    resource_lease.resize(base_bytes + projected_piece_bytes + piece_channels * 2)
                 except SttResourceLimitExceeded:
                     use_shared_pcm = False
         if use_shared_pcm:
             extraction_source = source_path.parent / "extraction-source.pcm"
             source_is_pcm = True
             cleanup.add("extraction_pcm", lambda: _unlink_chunk_path(extraction_source))
-            if source_sample_rate == _PLANNING_SAMPLE_RATE and source_channels == 1:
+            if piece_rate == _PLANNING_SAMPLE_RATE and piece_channels == 1:
                 pcm_path.replace(extraction_source)
             else:
                 await decode_planning_pcm(source_path, extraction_source, config=config,
                     cancellation_waiters=cancellation_waiters, deadline_at=deadline_at, on_cancel=on_cancel,
-                    sample_rate=source_sample_rate, channels=source_channels,
+                    sample_rate=piece_rate, channels=piece_channels,
                     resource_lease=resource_lease, expected_duration_seconds=verified_duration, audio_index=audio_index)
-            decoded_duration = extraction_source.stat().st_size / (source_sample_rate * source_channels * 2)
+            decoded_duration = extraction_source.stat().st_size / (piece_rate * piece_channels * 2)
             if decoded_duration != planning_duration:
                 segments = await asyncio.to_thread(plan_quietest_frame_segments, duration_seconds=decoded_duration, **plan_options)
             planning_duration = decoded_duration
             verified_duration = planning_duration
-            probed = ProbedAudio(planning_duration, source_sample_rate, source_channels)
+            probed = ProbedAudio(planning_duration, piece_rate, piece_channels)
     except (
         asyncio.CancelledError,
         SttCancelled,
@@ -1741,7 +1745,7 @@ async def _execute_chunking(
 
     if config.max_segment_declared and planning_duration > config.max_segment_seconds and (
         not segments or len(segments) <= 1 or any(
-            _segment_sample_count(start, end, source_sample_rate) > math.floor(config.max_segment_seconds * source_sample_rate)
+            _segment_sample_count(start, end, piece_rate) > math.floor(config.max_segment_seconds * piece_rate)
             for start, end in segments)
     ):
         raise SttAudioNotSplittable("split_failed", limit_seconds=config.max_segment_seconds, duration_seconds=planning_duration)
@@ -1783,7 +1787,7 @@ async def _execute_chunking(
                     cancellation_waiters=cancellation_waiters,
                     deadline_at=deadline_at,
                     on_cancel=on_cancel,
-                    source_format=(source_sample_rate, source_channels),
+                    source_format=(piece_rate, piece_channels),
                     source_is_pcm=source_is_pcm, audio_index=0 if source_is_pcm else audio_index,
                 )
             except SttSetupFailure as error:
@@ -1835,7 +1839,7 @@ async def _execute_chunking(
     site.at("merge")
     try:
         merged = merge_transcription_payloads(
-            payloads, pieces=segments if verbose else None, duration_seconds=verified_duration, sample_rate=source_sample_rate)
+            payloads, pieces=segments if verbose else None, duration_seconds=verified_duration, sample_rate=piece_rate)
     except SttChunkResponseError as error:
         raise SttChunkResponseError("STT chunk replies could not be merged", cause="merge_failed") from error
     return ChunkingOutcome("chunked", attempts_started, merged_payload=merged)

@@ -423,6 +423,7 @@ class ChunkedSttAdapter:
                 source_stem=Path(upload.filename or self._filenames["chunk_stem"]).stem or self._filenames["chunk_stem"],
                 fields=run.fields,
                 config=execution,
+                piece_format=(self._wav["sample_rate"], self._wav["channels"]),
                 post_file=lambda path, filename: wire.post_file(path, filename, "audio/wav"),
                 cancellation_waiters=run.cancellation_waiters,
                 deadline_at=run.deadline_at,
