@@ -150,6 +150,31 @@ class StatusBuildTests(unittest.IsolatedAsyncioTestCase):
                 payload = await asyncio.wait_for(build, timeout=10)
         self.assertEqual(payload["metrics"], {"available": True})
 
+    async def test_chat_gpu_status_uses_service_evidence_when_slots_are_missing(self):
+        self.isolate_sections()
+        config = {"backends": {"custom-chat": {
+            "capabilities": ["chat"], "lifecycle": {"driver": "systemd"},
+            "host": "127.0.0.1", "port": 9020,
+        }}}
+        rows = [{"service_id": "unrelated-service", "live_status": "stopped"}]
+        gpu = next(row for row in status.gpu_observation.status_devices(status._GRAPH_WORDS)
+                   if row.get("workload") == "slots")
+        label = next(role["label"] for role in gpu["roles"] if role["key"] == gpu["workload_role"])
+        with patch.object(status, "_gpus_raw", return_value=[{"index": gpu["index"], "memory_used_mb": 512}]), \
+                patch.object(status, "_backend_grid", AsyncMock(return_value=rows)), \
+                patch.object(status, "_chat_props_and_slots", AsyncMock(
+                    side_effect=[({"model_path": "/models/fixture"}, None), (None, None), (None, None)])):
+            loaded = await status.build_status_payload(config)
+            unknown = await status.build_status_payload(config)
+            rows.append({"service_id": "custom-chat", "live_status": "stopped"})
+            stopped = await status.build_status_payload(config)
+        for payload, message in ((loaded, "chat service reports a loaded model; "),
+                                 (unknown, ""), (stopped, "chat service stopped; ")):
+            workload = payload["gpus"][0]["active_workload"]
+            self.assertEqual(workload["label"], "unknown")
+            self.assertEqual(workload["detail"],
+                             f"{label}: {message}GPU residency unknown, 512 MiB in use on this card")
+
     async def test_worker_uses_detached_config_and_live_jobs_stay_on_loop(self):
         proxy = self.isolate_sections()
         proxy._video_progress = {"test": {"status": "running", "percent": 50}}

@@ -123,7 +123,7 @@ def test_disabled_records_are_not_probed_or_listed(address, enabled, probed):
     asyncio.run(status_endpoint._chat_props_and_slots(config))
     assert probed == []
     assert status_endpoint._unconfigured_rows(config) == []
-    assert status_endpoint._managed_chat_origin(config) in ("", None)
+    assert status_endpoint._managed_chat_target(config) is None
 
 
 def test_a_disabled_chat_record_does_not_win_the_props_selection(probed):
