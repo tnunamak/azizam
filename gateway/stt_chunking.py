@@ -1749,6 +1749,7 @@ async def _execute_chunking(
             return ChunkingOutcome("passthrough", 0, "setup_failed_before_attempt", verified_duration_seconds=verified_duration)
         raise SttSetupFailure("STT service response transforms cannot run") from error
     payloads: list[Mapping[str, Any]] = []
+    first_silent_response: UpstreamResponse | None = None
     verbose = _wants_verbose(fields)
     attempts_started = 0
     priced = engine_is_priced(config)
@@ -1808,6 +1809,13 @@ async def _execute_chunking(
                         cancellation_waiters=cancellation_waiters, deadline_at=deadline_at, on_cancel=on_cancel)
             if not upstream_response_succeeded(response.status_code):
                 site.at("read")  # the engine answered, and refused this piece
+                if not priced and stt_failure.refusal_cause(response.status_code, response.body) == "no_speech":
+                    if first_silent_response is None:
+                        first_silent_response = response
+                    # Keep one payload per planned piece so later verbose times retain their offsets.
+                    payloads.append({"text": "", **({"segments": []} if verbose else {})})
+                    site.piece_done(end - start)
+                    continue
                 return ChunkingOutcome(
                     "upstream_error",
                     attempts_started,
@@ -1819,6 +1827,13 @@ async def _execute_chunking(
         finally:
             await cleanup.release(f"segment_{index:03d}", lambda path=chunk_path: _unlink_chunk_path(path))
 
+    if first_silent_response is not None and (
+        not any(payload["text"].strip() for payload in payloads)
+        or any(payload.get("usage") is not None for payload in payloads)
+    ):
+        # Preserve the original refusal for all-silent input or an incomplete usage aggregate.
+        # A refused chunk provides no usage measurement; do not invent one or drop known usage.
+        return ChunkingOutcome("upstream_error", attempts_started, upstream_response=first_silent_response)
     site.at("merge")
     try:
         merged = merge_transcription_payloads(
