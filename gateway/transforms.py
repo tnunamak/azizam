@@ -1101,7 +1101,7 @@ class ChatStreamStart:
         if not isinstance(choices, list):
             return False
         changed = False
-        self._header.update({k: payload[k] for k in ("id", "object", "model", "created") if k in payload})
+        self._header.update({k: payload[k] for k in ("id", "object", "model", "created") if payload.get(k) is not None})
         for place, choice in enumerate(choices):
             if not isinstance(choice, dict):
                 continue

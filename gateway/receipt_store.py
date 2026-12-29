@@ -948,14 +948,15 @@ def maker_facts(request_ids: Iterable[str], *, path: Path = DB_PATH) -> dict[str
         for start in range(0, len(ids), 500):
             chunk = ids[start:start + 500]
             for key, raw in conn.execute(
-                "SELECT request_id, CASE WHEN json_valid(receipt_json) THEN "
+                "SELECT request_id, CASE WHEN json_valid(receipt_json) AND NOT instr(receipt_json, char(0)) THEN "
                 "json_extract(receipt_json, '$.app_id', '$.maker_person_id') END "
                 f"FROM receipts WHERE request_id IN ({','.join('?' for _ in chunk)})", chunk,
             ):
-                if raw is None:
+                pair = _safe_loads(raw) if raw is not None else None
+                if not isinstance(pair, list):  # Python refuses some damaged records that SQLite reads
                     fallback.append(key)
                     continue
-                app, maker = json.loads(raw)
+                app, maker = pair
                 result[key] = {"app_id": app, "maker_person_id": maker}
     if fallback:
         result.update(get_many(fallback, path=path))

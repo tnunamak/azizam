@@ -7,8 +7,8 @@ import sys
 import threading
 from collections import OrderedDict
 from collections.abc import Callable
-from copy import deepcopy
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -86,6 +86,14 @@ def _sidecar(path: str) -> dict:
         return {}
 
 
+def _own(note: dict) -> dict:
+    """A separate copy. The note came from JSON, so JSON copies it whole, also when it is nested too deep for deepcopy."""
+    try:
+        return json.loads(json.dumps(note))
+    except RecursionError:
+        return {}
+
+
 @dataclass(frozen=True, slots=True)
 class CatalogNote:
     """One file version. Copy its full contents only if the viewer may read the item."""
@@ -115,10 +123,10 @@ def catalog_note(
         request_id = origin.get("request_id") if isinstance(origin, dict) else None
         fields = {"maker_person_ids": makers, "owner_key_hashes": owners,
                   "origin": {"request_id": request_id if isinstance(request_id, str) else None}}
-        return ident, CatalogNote(fields, lambda: deepcopy(note))
+        return ident, CatalogNote(fields, partial(_own, note))
     return ident, None
 
 
 def read(path: Path) -> dict[str, Any]:
     """Return the caller's own copy. Writers edit nested claims, owners and origins."""
-    return deepcopy(_sidecar(str(path)))
+    return _own(_sidecar(str(path)))

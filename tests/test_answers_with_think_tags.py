@@ -232,6 +232,12 @@ def test_held_text_goes_before_an_error_and_names_its_answer():
     assert found[2]["choices"][0]["delta"]["content"] == " <th" and found[2]["id"] == "chatcmpl-1"
 
 
+@pytest.mark.parametrize("end", [b"", b"\n", b"\r\n"])
+def test_held_text_is_not_lost_when_the_error_itself_breaks_off(end):
+    found = repaired(chunk({"content": " <th"}), end=b'data: {"error":{"message":"x"}}' + end)
+    assert [c["choices"][0]["delta"]["content"] if "choices" in c else "error" for c in found] == ["", " <th", "error"]
+
+
 def test_held_text_is_its_own_event_when_the_stream_stops_short():
     found = repaired(end=b'data: {"choices":[{"delta":{"content":" <th"}}]}\n')
     assert [c["choices"][0]["delta"]["content"] for c in found] == ["", " <th"]

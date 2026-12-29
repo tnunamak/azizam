@@ -597,6 +597,8 @@ def test_unstamped_uploads_use_receipt_makers_before_loading_full_receipts(tmp_p
         "mine": (None, alice),
         "personal": (family.apps[1], None),
         "invalid": (None, bob),
+        "nul": (None, bob),
+        "huge": (None, bob),
     }
     for key, (app, maker) in receipts.items():
         receipt_store.record(RouteReceipt(
@@ -605,10 +607,12 @@ def test_unstamped_uploads_use_receipt_makers_before_loading_full_receipts(tmp_p
         ), path=family.receipts)
     with sqlite3.connect(family.receipts) as db:
         db.execute("UPDATE receipts SET receipt_json='bad' WHERE request_id='invalid'")
+        db.execute("UPDATE receipts SET receipt_json=receipt_json || char(0) || 'x' WHERE request_id='nul'")
+        db.execute("UPDATE receipts SET receipt_json=? WHERE request_id='huge'", ('{"app_id":' + "9" * 5000 + "}",))
     expected = set()
     cases = [("shared", None, False), ("other", None, False), ("unknown", None, True),
              ("mine", None, True), ("personal", None, False), ("gone", None, True),
-             ("invalid", None, True), ("mine", "other", False), ("other", "mine", True)]
+             ("invalid", None, True), ("nul", None, True), ("huge", None, True), ("mine", "other", False), ("other", "mine", True)]
     for i, (key, embedded, visible) in enumerate(cases * 4):
         digest = f"{i:064x}"
         ident = "img_" + digest
@@ -618,7 +622,10 @@ def test_unstamped_uploads_use_receipt_makers_before_loading_full_receipts(tmp_p
                 provenance.PROVENANCE_KEY: json.dumps({"request_id": embedded})})
         family.path(ident).write_bytes(picture)
         note = {"asset_id": ident, "owner_key_hashes": ["user:" + alice], "origin": {"request_id": key}}
-        (family.images / (digest + ".meta.json")).write_text(json.dumps(note))
+        text = json.dumps(note)
+        if key == "gone":  # too deep for an ordinary copy
+            text = text[:-1] + ', "x": ' + "[" * 900 + "]" * 900 + "}"
+        (family.images / (digest + ".meta.json")).write_text(text)
         if visible:
             expected.add(ident)
 

@@ -39037,7 +39037,7 @@ class _ChatCompletionSseRepair:
         rest, self._pending = self._pending, b""
         self.failed = self.failed or client_errors.stream_went_wrong(rest)
         rest = client_errors.rewrite_stream_errors(rest, request_fields=self._request_fields)
-        if not self._repair or self.failed:
+        if not self._repair:
             return rest
         rest = _normalize_chat_completion_sse_chunk(rest, self._start)
         held = _held_chat_event(self._start)
