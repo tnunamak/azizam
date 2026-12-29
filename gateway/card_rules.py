@@ -55,6 +55,8 @@ RECHECK_S = 0.5
 ASK_AGAIN_S = 10.0
 RETRY_AFTER_S = 10
 MAX_SHADOW_TASKS = 8
+# The outcomes of a request that nothing held up: the record by the hour leaves them out.
+_WENT_ON = frozenset({"passed", "joined", "would_pass"})
 RECORD_FLUSH_S = 30.0
 
 FITS, UNKNOWN, SHORT, IMPOSSIBLE = "fits", "unknown", "short", "impossible"
@@ -154,6 +156,10 @@ def _today() -> str:
     return time.strftime("%Y-%m-%d", time.gmtime())
 
 
+def _hour() -> str:
+    return time.strftime("%Y-%m-%dT%H", time.gmtime())
+
+
 class _Ticket:
     __slots__ = ("engine", "loop", "wake", "asked")
 
@@ -248,6 +254,7 @@ class CardRules:
         self._was_enabled = False
         self._shadow: set[asyncio.Task[None]] = set()
         self._rows: dict[tuple[Any, ...], dict[str, Any]] = {}
+        self._waits: dict[tuple[str, str, str, str], dict[str, int]] = {}
         self._peaks: dict[tuple[str, str, int], int] = {}
 
     # ---- what the records say --------------------------------------------------------------------------------------------
@@ -718,16 +725,30 @@ class CardRules:
             row["max_short_mb"] = max(row["max_short_mb"], verdict.short_mb)
             row["max_ms"] = max(row["max_ms"], took)
             row["sum_ms"] += took
+            if outcome not in _WENT_ON:
+                wait = self._waits.setdefault((_hour(), engine.id, outcome, self._beside(verdict.others)), {"count": 0, "max_short_mb": 0})
+                wait["count"] += 1
+                wait["max_short_mb"] = max(wait["max_short_mb"], verdict.short_mb)
+
+    def _beside(self, others: tuple[str, ...]) -> str:
+        """The engines at work on the card, each with the amount its work stated: that amount tells one kind of job from another."""
+        def amount(engine_id: str) -> str:
+            holding = self._held.get(engine_id)
+            return "ended" if holding is None else "all" if holding.need_mb is None else f"{holding.need_mb}"
+        return ",".join(f"{engine_id}={amount(engine_id)}" for engine_id in others)
 
     def take_record(self) -> dict[str, Any]:
         """What was counted since the last call, and the plan it was counted under."""
         with self._lock:
             rows, self._rows = self._rows, {}
             peaks, self._peaks = self._peaks, {}
+            waits, self._waits = self._waits, {}
             plan = self.plan
         names = ("day", "engine", "outcome", "why", "others", "asked")
         return {
             "decisions": [{**dict(zip(names, key, strict=True)), **row} for key, row in rows.items()],
+            "waits": [{"hour": hour, "engine": engine, "outcome": outcome, "beside": beside, **row}
+                      for (hour, engine, outcome, beside), row in waits.items()],
             "peaks": [{"day": day, "engine": engine, "card": card, "max_mb": amount} for (day, engine, card), amount in peaks.items()],
             "plan": {
                 "decides": bool(self._enabled()),
