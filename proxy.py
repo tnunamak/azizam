@@ -28923,6 +28923,7 @@ async def _submit_declared_operation_job(*, request: Request, payload: Mapping[s
     # closed by the task that runs the job. It names the work and the engine, never the input or the result.
     receipt = RouteReceipt(
         protocol="gateway.media", intent=intent, path="/gateway/v1/media/jobs", request_id=request_id, job_id=created.job_id,
+        requested_model=model if isinstance(model, str) else None,
         backend=target.engine_id, api_key_name=caller.name if caller else None, app_id=caller.app_id if caller else None,
         owner_key_hash=_asset_owner_key(auth_context), app_profile=plan_ref(caller),
         visibility=_access_for_auth_context(auth_context).receipt_detail)
@@ -29082,6 +29083,9 @@ async def gateway_image_generations_media_job(request: Request):
     if invalid_controls is not None:
         await run_receipt_write(finish_image_route_receipt, receipt, invalid_controls)
         return invalid_controls
+    # Keep the caller's spelling before shortening a workflow id, including on a replay.
+    if isinstance(body.get("model"), str):
+        receipt.requested_model = body["model"]
     body = _image_job_body_with_short_model(body)
     request_id, request_hash, idempotency = _image_media_job_request_id(
         body=body,
@@ -29122,6 +29126,8 @@ async def gateway_image_generations_media_job(request: Request):
     if protocol_target is not None:
         receipt.backend = protocol_target.engine_id
     model = str(body.get("model", default_model_for_operation("images")))
+    if "model" not in body:
+        receipt.requested_model = model
     try:
         resolved_model = resolve_model_for_operation("images", model).effective_model
     except ModelCompatibilityError as error:
@@ -32555,6 +32561,8 @@ async def audio_generate(request: Request, *, intents: frontend_mount.ExecutionI
     receipt = await media_ingestion.start_receipt(request, auth_context, intent=intents.require_receipt())
     try:
         response = await proxy_audio_generate(request, auth_context, receipt=receipt)
+        if receipt.requested_model and receipt.resolved_model:
+            setattr(request.state, request_history_capture.DEFAULT_MODEL_KEY, receipt.requested_model)
     except BaseException as error:
         await run_receipt_write(media_ingestion.finish_receipt, receipt, status_code=499 if isinstance(error, asyncio.CancelledError) else 500)
         raise
