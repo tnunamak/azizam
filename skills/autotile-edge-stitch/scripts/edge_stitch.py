@@ -120,7 +120,13 @@ def hard_post_composite(reference: Path, inpainted: Path, mask: Path, output: Pa
     except SystemExit:
         ref_image.close()
         raise
-    out_image = Image.open(inpainted).convert(ref_image.mode)
+    with Image.open(inpainted) as generated:
+        if ref_image.mode == "P":
+            # Quantize to the reference palette, not a new adaptive palette.
+            out_image = generated.convert("RGB").quantize(
+                palette=ref_image, dither=Image.Dither.NONE)
+        else:
+            out_image = generated.convert(ref_image.mode)
     ref = np.array(ref_image)
     out = np.array(out_image)
     m = np.array(Image.open(mask).convert("L"))
@@ -140,6 +146,8 @@ def hard_post_composite(reference: Path, inpainted: Path, mask: Path, output: Pa
     result_image = Image.fromarray(composited, mode=ref_image.mode)
     if ref_image.mode == "P" and ref_image.palette is not None:
         result_image.putpalette(ref_image.palette)
+        if "transparency" in ref_image.info:
+            result_image.info["transparency"] = ref_image.info["transparency"]
     result_image.save(output)
     result_image.close()
     ref_image.close(); out_image.close()

@@ -147,6 +147,7 @@ def project_capability(
     service_records: Mapping[str, Any],
     evidence: Mapping[str, Mapping[str, Any]],
     records: Mapping[str, WorkflowRecord],
+    inventories: Mapping[str, Any] | None = None,
 ) -> AvailabilityProjection:
     """The state of one capability: of the engine that runs it, or of the engines a gateway-composed workflow needs."""
     record = records.get(capability.workflow or capability.resolved_workflow or "")
@@ -157,10 +158,12 @@ def project_capability(
         )
     requirements = requirements_of(record.contract) if record else None
     if capability.backend == "gateway" and isinstance(requirements, Mapping):
-        return _project_required_dependencies(capability, requirements, records, service_records, evidence)
-    engine = workflow_engine(service_records, capability.backend, record.id) if record else None
-    return project_service(engine or capability.backend, service_records=service_records, evidence=evidence,
-                           fallback_capability=capability)
+        projection = _project_required_dependencies(capability, requirements, records, service_records, evidence)
+    else:
+        engine = workflow_engine(service_records, capability.backend, record.id) if record else None
+        projection = project_service(engine or capability.backend, service_records=service_records, evidence=evidence,
+                                     fallback_capability=capability)
+    return _with_missing_files(projection, record, service_records, inventories, evidence)
 
 
 def project_capabilities(
@@ -189,9 +192,8 @@ def project_capabilities(
                 health="unhealthy",
             ))
             continue
-        projection = _with_missing_files(
-            project_capability(capability, service_records=service_records, evidence=evidence, records=records),
-            records.get(capability.workflow or capability.resolved_workflow or ""), service_records, inventories)
+        projection = project_capability(capability, service_records=service_records, evidence=evidence, records=records,
+                                        inventories=inventories)
         lifecycle, health = _capability_states(projection)
         out.append(replace(
             capability,
@@ -203,21 +205,39 @@ def project_capabilities(
 
 
 def _with_missing_files(projection: AvailabilityProjection, record: WorkflowRecord | None,
-                        service_records: Mapping[str, Any], inventories: Mapping[str, Any] | None) -> AvailabilityProjection:
+                        service_records: Mapping[str, Any], inventories: Mapping[str, Any] | None,
+                        evidence: Mapping[str, Mapping[str, Any]] | None = None) -> AvailabilityProjection:
     """``projection``, or why its engine cannot run ``record``: a fresh list of an engine that runs lacks what it needs.
 
     An engine that is off is not judged by its last list. A file may have been added since, and only a request starts the
     engine, so an old list must not hide the choice that would start it.
+
+    Health comes before the choice between engines, as in ``workflow_availability``: another engine the workflow can run
+    on is no way to run it while it is known to be down or off, so neither its list nor its lack of one keeps the
+    workflow available, and what it lacks is not named. An engine whose health is not known, or that starts on demand,
+    still counts, with or without a list.
     """
     if record is None or not inventories or projection.status not in MODEL_LIST_SERVING_STATUSES - {"idle"}:
         return projection
-    gaps = [missing for _, missing in _binding_file_gaps(record, inventories, service_records)]
+    bindings = _binding_file_gaps(record, inventories, service_records)
+    if len(bindings) > 1:
+        services = _services_mapping(service_records)
+        bindings = [(service_id, missing) for service_id, missing in bindings
+                    if service_id == projection.service_id or not _known_out(service_id, service_records, evidence, services)]
+    gaps = [missing for _, missing in bindings]
     if not gaps or not all(gaps):       # nothing is judged, or one way to run it has everything
         return projection
     missing = gaps[0]
     names = ", ".join(item["name"] for item in missing)
     return replace(projection, status="unavailable", idle_startable=False, missing=tuple(missing),
                    reason=f"A model file or node it needs is missing on its engine: {names}.")
+
+
+def _known_out(service_id: str, service_records: Mapping[str, Any], evidence: Mapping[str, Mapping[str, Any]] | None,
+               services: Mapping[str, Any]) -> bool:
+    """Whether the engine ``service_id`` is known now to be down or off: registered, and its projection unavailable."""
+    return service_id in services and project_service(
+        service_id, service_records=service_records, evidence=evidence or {}, services=services).status == "unavailable"
 
 
 def _project_required_dependencies(

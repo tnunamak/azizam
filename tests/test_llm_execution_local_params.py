@@ -80,7 +80,7 @@ def test_extra_body_fields_are_scoped_to_the_selected_service(monkeypatch, tmp_p
 def test_service_save_and_execution_both_refuse_router_fields(name):
     from gateway import service_registry
 
-    with pytest.raises(ValueError, match="router's reserved fields"):
+    with pytest.raises(ValueError, match=f"router's reserved fields: {name}$"):
         service_registry.upsert_service_in_registry(
             {"services": {}}, service_id="fixture-engine",
             raw={"protocol": "openai", "base_url": "http://engine.fk.test", "extra_request_fields": [name]},

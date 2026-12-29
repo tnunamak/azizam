@@ -229,6 +229,8 @@ def _deliberate(key: str) -> str | None:
         return "access-plans"
     if path == MANAGEMENT_KEYS_PATH or path.startswith(MANAGEMENT_KEYS_PATH + "/"):
         return "management_keys"  # a person makes, lists and revokes their own management keys; tests/test_management_keys.py
+    if path in {"/v1/live/sessions", "/openai/v1/live/sessions"}:
+        return "live_calls"  # opens a spoken call on a connected plan, added after the baseline; tests/test_live_calls.py
     if path == "/admin/api/activity/backup-models":
         return "backup_use"  # the owner reads how often each backup model answered, added after the baseline
     if path.startswith("/admin/api/apps/") and path.endswith("/signed-names"):
@@ -460,6 +462,11 @@ def test_routing_differs_from_baseline_only_where_reviewed(current):
             expected = {"POST": template, "HEAD": f"405 allow=POST via {template}"}.get(_method_of(key))
             if outcome == expected or (expected is None and route_matrix.is_catch_all(outcome)):
                 continue
+        if kind == "live_calls" and key not in old:
+            template = f"{key.split(' ', 1)[1]} live_sessions"
+            expected = {"POST": template, "HEAD": f"405 allow=POST via {template}"}.get(_method_of(key))
+            if outcome == expected or (expected is None and route_matrix.is_catch_all(outcome)):
+                continue
         if kind == "cancel_own_job" and key not in old:
             template = "/me/api/jobs/{job_id}/cancel cancel_own_job"
             expected = {"POST": template, "HEAD": f"405 allow=POST via {template}"}.get(_method_of(key))
@@ -569,6 +576,9 @@ def test_live_outcomes_differ_from_baseline_only_where_reviewed(current, live_cl
             continue
         if kind == "subscriptions" and key not in old:
             continue
+        if kind == "live_calls" and key not in old:
+            assert _method_of(key) != "POST" and "2" not in {part.split(": ", 1)[1][0] for part in new[key].split("; ")}, key
+            continue  # POST has a real handler; no other method answers anybody
         if kind == "media_job_results" and key not in old:
             continue  # GET is the result route; the other methods answer as the catch-all does
         if kind == "mesh" and key not in old:

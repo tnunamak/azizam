@@ -1862,3 +1862,26 @@ describe("Home progress and greeting boundaries", () => {
     expect(greetingFor(date(18, 0), "Sam", false)).toBe("Good evening, Sam");
   });
 });
+
+describe("Home explains a missing workflow file", () => {
+  it("shows the general reason and keeps Make unavailable even after a recent good request", async () => {
+    stubFetch({
+      "/me/api/home": () => homePayload({
+        receipts: [{ intent: "image.generate", status: "succeeded", accepted_at_ms: Date.now() }],
+        capabilities: [capability("chat"), capability("image", {
+          status: "unavailable", available: false, reason_code: "required_file_missing",
+        })],
+      }),
+      "/me/api/media": () => ({ assets: [] }),
+    });
+    renderHome();
+    const group = await screen.findByRole("group", { name: "What to make" });
+    fireEvent.click(within(group).getByRole("button", { name: /Images/ }));
+    expect(await screen.findByText("This model is missing a file it needs. Ask the owner to install it.")).toBeVisible();
+    fireEvent.change(await promptBox(), { target: { value: "A square" } });
+    const make = screen.getByRole("button", { name: "Make" });
+    expect(make).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(make);
+    expect(push).not.toHaveBeenCalled();
+  });
+});

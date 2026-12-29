@@ -110,7 +110,8 @@ def test_plan_summary_falls_back_to_the_id_without_a_label():
 
 def test_connection_labels_come_from_the_kind_display_name(tmp_path):
     _connect(_store(tmp_path))
-    assert provider_connections.connection_labels(tmp_path / "admin.db") == {"chatgpt-owner": "ChatGPT", "claude-owner": "Claude"}
+    assert provider_connections.connection_labels(tmp_path / "admin.db") == {
+        "chatgpt-owner": "ChatGPT", "chatgpt-voice-owner": "ChatGPT voice", "claude-owner": "Claude"}
 
 
 @pytest.fixture

@@ -315,15 +315,21 @@ class SubscriptionService:
         except DiscoveryError as error:
             raise SubscriptionError(error.status, error.code, error.message) from None
 
+    @staticmethod
+    def _opens_calls(kind: SubscriptionKind) -> bool:
+        """Whether the connection opens live calls and lists no models."""
+        return bool(getattr(REQUEST_PROTOCOLS.get(kind.protocol), "opens_calls", False))
+
     async def refresh_models(self, kind_id: str) -> dict[str, list[str]]:
         kind = await asyncio.to_thread(self.kind, kind_id)
         try:
             credential = await self.acquire(kind_id)
-            models = await self._fetch_models(kind, credential)
+            models = {} if self._opens_calls(kind) else await self._fetch_models(kind, credential)
         except SubscriptionError as error:
             await self.note_error(kind_id, error.code)
             raise
-        await asyncio.to_thread(self.store.set_models, kind_id, models)
+        if not self._opens_calls(kind):  # nothing was asked of one that opens calls, so nothing new is known
+            await asyncio.to_thread(self.store.set_models, kind_id, models)
         if self.changed is not None:
             await asyncio.to_thread(self.changed)
         return models
@@ -491,10 +497,13 @@ class SubscriptionService:
         details = self.mechanisms[ctx.kind.mechanism].status(ctx, row)
         view = {**base, "connection_id": row["connection_id"], "generation": row["generation"], "status": row["status"], "connected_by": row["connected_by"], **details}
         view.setdefault("connected_at", row["connected_at"])
-        view["top_effort"] = row["top_effort"]
-        view["models"] = list(row["models"])
-        view["model_details"] = [{"slug": slug, "efforts": list(row["efforts"].get(slug) or [])} for slug in row["models"]]
-        view["models_checked_at"] = row["models_at"]
+        if self._opens_calls(ctx.kind):
+            view["opens"] = "calls"
+        else:
+            view["top_effort"] = row["top_effort"]
+            view["models"] = list(row["models"])
+            view["model_details"] = [{"slug": slug, "efforts": list(row["efforts"].get(slug) or [])} for slug in row["models"]]
+            view["models_checked_at"] = row["models_at"]
         view["status_changed_at"] = row["updated_at"]
         view["last_ok_at"] = row["last_ok_at"]
         if row["last_error_code"]:
@@ -535,7 +544,10 @@ class SubscriptionService:
         views = []
         for kind in self.kinds.values():
             row = await asyncio.to_thread(self.store.connection, kind.id)
-            if row is not None and row["status"] == subscription_store.CONNECTED and (
+            if not getattr(self.mechanisms.get(kind.mechanism), "offered", True) and (
+                    row is None or row["status"] == subscription_store.DISCONNECTED):
+                continue  # the owner cannot connect it from here, so there is no row to show
+            if row is not None and row["status"] == subscription_store.CONNECTED and not self._opens_calls(kind) and (
                     row["models_at"] is None or self._clock() - row["models_at"] > MODELS_TTL_SECONDS) and (
                     row["last_error_at"] is None or self._clock() - row["last_error_at"] >= REFRESH_BACKOFF_SECONDS):
                 self._refresh_in_background(kind.id)

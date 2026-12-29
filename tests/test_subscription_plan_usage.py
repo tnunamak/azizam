@@ -177,7 +177,8 @@ def test_a_kind_row_with_a_usage_page_that_is_not_an_https_address_is_refused(va
 
 def test_each_shipped_plan_kind_names_its_providers_usage_page():
     pages = {kind_id: kind.usage_page_url for kind_id, kind in subscription_kinds.load_kinds().items()}
-    assert pages == {"chatgpt": "https://chatgpt.com/settings/usage", "claude": "https://claude.ai/settings/usage"}
+    assert pages == {"chatgpt": "https://chatgpt.com/settings/usage", "chatgpt-voice": "https://chatgpt.com/settings/usage",
+                     "claude": "https://claude.ai/settings/usage"}
 
 
 # ------------------------------------------------------------------ the owner's API

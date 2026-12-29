@@ -1183,6 +1183,25 @@ class AnthropicResponseTranslationTests(unittest.TestCase):
         self.assertEqual(starts, list(range(len(starts))), "block indexes are contiguous")
         return [blocks[i] for i in starts]
 
+    def test_tool_eof_without_finish_reason_errors(self):
+        translator = anthro.MessagesStreamTranslator()
+        translator.feed({"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "fixture",
+            "function": {"name": "fixture", "arguments": "{\"part\":"}}]}}]})
+        end = "".join(translator.finish())
+        self.assertIn("event: error", end)
+        self.assertNotIn("event: message_stop", end)
+        self.assertNotIn('"stop_reason":"tool_use"', end.replace(" ", ""))
+        self.assertEqual(translator.finish(), [])
+
+    def test_explicit_tool_calls_reason_remains_clean(self):
+        translator = anthro.MessagesStreamTranslator()
+        translator.feed({"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "fixture",
+            "function": {"name": "fixture", "arguments": "{}"}}]}, "finish_reason": "tool_calls"}]})
+        end = "".join(translator.finish())
+        self.assertIn('"stop_reason":"tool_use"', end.replace(" ", ""))
+        self.assertIn("event: message_stop", end)
+        self.assertNotIn("event: error", end)
+
     def test_stream_interleaved_parallel_tool_arguments_stay_with_their_call(self) -> None:
         chunks = [
             self._tool_chunk(0, '{"n":', call_id="call_A", name="count"),

@@ -3682,7 +3682,7 @@
    "PUT": "/{path:path} unmatched_route"
   }
  },
- "openapi_sha256": "f8fdfba3e0c61567658c5db7e0db6e5b3254c07a1d1859a3064b1ea45ee79ea1",
+ "openapi_sha256": "1bcce7b68cc5fdbc26ffd61ed04ed352226f5b3c0bd2351907d402e6321585c4",
  "policy": {
   "aliases": [
    {
@@ -4006,6 +4006,13 @@
     ]
    },
    {
+    "alias": "/openai/v1/live/sessions",
+    "canonical": "/v1/live/sessions",
+    "methods": [
+     "POST"
+    ]
+   },
+   {
     "alias": "/typesafe/v1/systemone",
     "canonical": "/v1/systemone",
     "methods": [
@@ -4150,6 +4157,10 @@
     "capability_trust_tier": "stable",
     "intent": "image.generate",
     "protocol": "openai.images"
+   },
+   "/v1/live/sessions": {
+    "intent": "realtime.session",
+    "protocol": "openai.live"
    },
    "/v1/models": {
     "intent": "models.list",

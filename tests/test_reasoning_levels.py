@@ -201,6 +201,14 @@ def test_only_the_callers_own_none_is_refused_when_a_model_cannot_be_off():
     assert refused.value.code == "unsupported_reasoning_effort"
 
 
+def test_the_callers_none_holds_when_an_owners_switch_turned_thinking_on():
+    on = {"chat_template_kwargs": {"enable_thinking": True}}
+    with pytest.raises(TransformRequestError):
+        settle({}, levels=["low", "high"], responses_off=True)
+    out, seen = settle(on, responses_off=True)
+    assert out == {"reasoning_effort": "none", **OFF} and seen == ("none", "none")
+
+
 def test_the_owners_level_for_a_step_counts_whatever_the_app_asked():
     out, seen = settle({"reasoning_effort": "high", **OFF}, owner_level=True, thinking_off=True)
     assert out == {"reasoning_effort": "high"} and seen == ("high", "high")

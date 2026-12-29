@@ -111,7 +111,8 @@ def test_the_first_model_that_answers_is_the_only_one_asked():
 
 @pytest.mark.parametrize("status, code", [(503, "backend_unavailable"), (502, "x"), (500, "x"), (529, "overloaded"), (504, "timeout"),
                                           (408, "x"), (429, "plan_limit"), (404, "model_not_found"), (400, "alias_not_configured"),
-                                          (400, "unsupported_reasoning_effort")])
+                                          (400, "unsupported_reasoning_effort"),
+                                          (400, "plan_unsupported_reasoning_effort")])
 def test_a_first_model_that_cannot_answer_leads_to_the_next(status, code):
     run = Run({"local": refused(status, code), "cloud": ok()})
     response, _ = run.go()
@@ -127,6 +128,19 @@ def test_a_fault_of_the_request_or_the_caller_is_the_answer(status, code):
     run = Run({"local": refused(status, code)})
     response, raw = run.go()
     assert run.models == ["local"] and response.status_code == status and code in raw
+
+
+@pytest.mark.parametrize("body", [b"", b"[]", b"null", b'{"error": "x"}', b'{"error": []}', b'{"error": {"code": 5}}',
+                                  b'{"error": {"code": ["x"], "param": "reasoning"}}', b'{"error": {"code": {"x": 1}}}'])
+def test_an_error_of_an_odd_shape_has_no_code(body):
+    assert model_fallbacks.error_code(body) is None
+
+
+def test_a_reasoning_field_of_the_wrong_shape_is_the_answer():
+    wrong = {"error": {"code": "plan_unsupported_reasoning_effort", "message": "reasoning must be an object.", "param": "reasoning"}}
+    run = Run({"local": JSONResponse(wrong, 400)})
+    response, raw = run.go()
+    assert run.models == ["local"] and response.status_code == 400 and "must be an object" in raw
 
 
 @pytest.mark.parametrize("status", [400, 404, 413, 429, 503])

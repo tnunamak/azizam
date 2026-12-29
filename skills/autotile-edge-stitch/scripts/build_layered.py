@@ -140,10 +140,14 @@ def add_alpha_for_layer(sub_path: Path, filled_corner: str, size: int) -> None:
     # When df is small (close to filled), alpha should be high
     # When de is small (close to empty), alpha should be low
     # Use df / (df + de) — pixels equidistant get 0.5
-    eps = 1e-6
-    alpha_f = de / (df + de + eps)  # in [0,1], high when far from empty
+    distance = df + de
+    alpha_f = np.divide(de, distance, out=np.full_like(de, 0.5), where=distance > 1e-6)
     alpha = np.clip(alpha_f, 0, 1)
     alpha8 = (alpha * 255).astype(np.uint8)
+    # These corners were preserved by the inpaint mask, so their coverage
+    # is known irrespective of the colors of the materials.
+    alpha8[f_slc] = 255
+    alpha8[e_slc] = 0
 
     rgba = np.dstack([sub_rgb.astype(np.uint8), alpha8])
     Image.fromarray(rgba).save(sub_path)

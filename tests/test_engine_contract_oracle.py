@@ -93,7 +93,9 @@ def test_frontend_route_graph_is_frozen() -> None:
     # before that change the digest was f9b65e5b01c09f2cd8a1d8ddb5a5ec0ac38d219013cd3d36a2a69caf95185c58.
     # Train 101: POST /v1/assets and its /openai alias (upload an image once, send its id in a chat image part); before them the
     # digest was 8cf497463c537c485a6fbc2bb0404c1edf33e00d15bba4cc4308d3d82a1390e9.
-    assert _digest(graph) == "dd0e9e635e60a905ee4c6671106eb9ff6cb4a442740a41cf8a5dd4b15bd0de75"
+    # Train 207: POST /v1/live/sessions and its /openai alias (open a spoken call on a connected plan); before them the digest was
+    # dd0e9e635e60a905ee4c6671106eb9ff6cb4a442740a41cf8a5dd4b15bd0de75.
+    assert _digest(graph) == "2a272582d6c402e434439c816b8391aeb4c45f8aa1220f09f82700d6e9f2e860"
 
 
 def _build_registry() -> WorkflowRegistry:
