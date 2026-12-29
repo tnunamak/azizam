@@ -1110,6 +1110,7 @@ def test_owner_name_never_publishes_an_email(home_case):
 @pytest.mark.parametrize("kind", ["image", "video"])
 def test_home_reads_kept_workflow_files_and_recommends_a_working_choice(home_case, monkeypatch, kind):
     from gateway import engine_inventory
+    from gateway.workflow_policy import PolicyFacts
 
     case = home_case
     engine = "service"
@@ -1118,7 +1119,9 @@ def test_home_reads_kept_workflow_files_and_recommends_a_working_choice(home_cas
     missing, working = "first-model", "second-model"
     case.health = {"_availability_evidence": {engine: {"status": "up"}}}
     case.workflows = tuple(SimpleNamespace(
-        id=name, supported_backends=(engine,), manifest={}, facts={},
+        id=name, supported_backends=(engine,), manifest={},
+        facts=PolicyFacts(exposure="default", trust_tier="stable", resource_tier="interactive", resource_class="local",
+                          selection_rank=0 if name == missing else 1),
         contract={"bindings": {engine: {"requires": {"models": [
             {"role": "diffusion_model", "path": f"{name}.safetensors"},
         ]}}}},
