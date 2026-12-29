@@ -177,6 +177,61 @@ def test_list_query_count_does_not_grow_with_the_library(library: Library) -> No
     assert large == small, f"{small} statements for 8 assets, {large} for 120"
 
 
+def test_one_item_is_the_same_as_in_the_full_listing_and_the_others_are_not_built(library: Library, monkeypatch) -> None:
+    mine = [library.add(library.app_a, created_at=1_700_000_000 + index, model=f"m{index}") for index in range(6)]
+    theirs = library.add(library.app_b, created_at=1_700_000_100)
+    # The same file from a second, later job, and a job that only names another file as its source.
+    for request_id, made, used in (("again", mine[0], None), ("edit", f"img_{'e' * 64}", mine[1])):
+        with request_source.acting_as(app_id=library.app_a["id"], person_id=library.alice["id"]):
+            media_jobs.create(media_jobs.MediaJob(
+                request_id=request_id, app_id=library.app_a["id"], intent="image.edit", status=media_jobs.STATUS_SUCCEEDED,
+                created_at=1_700_000_200, updated_at=1_700_000_200, metadata={"source_asset_id": used},
+                assets=[{"asset_id": made, "kind": "image", "model": "later"}]), path=library.jobs)
+    # Files with no job: an upload of Alice's, one of Bob's, and one whose record is gone.
+    uploads = {f"img_{letter * 64}": owner for letter, owner in (("a", library.alice), ("b", library.bob))}
+    for asset_id in uploads:
+        library.path_of(asset_id).write_bytes(_png(8, 8))
+    built: list[str] = []
+    real = me_media._asset_created_at
+    monkeypatch.setattr(me_media, "_asset_created_at", lambda path, *rest: (built.append(str(path)), real(path, *rest))[1])
+
+    read: list[list[dict]] = []
+    recent = media_jobs.recent
+    monkeypatch.setattr(media_jobs, "recent", lambda *args, **kwargs: (read.append(recent(*args, **kwargs)), read[-1])[1])
+
+    def entries(only: str | None = None) -> list[me_media._Entry]:
+        return me_media._media_entries(
+            request=None, scope=me_media._member_media_scope(library.alice["id"], library.admin),
+            signed_url_builder=lambda request, asset_id, mode: f"http://t/{mode}/{asset_id}",
+            asset_path_resolver=library.path_of, asset_media_type_resolver=lambda asset_id, path: "image/png",
+            asset_catalog_provider=lambda: [*uploads, f"img_{'c' * 64}"],
+            asset_metadata_reader=lambda asset_id: {"maker_person_ids": [uploads[asset_id]["id"]]} if asset_id in uploads else {},
+            admin_db_path=library.admin, media_jobs_path=library.jobs, receipts_path=library.receipts,
+            prompt_memory_path=library.jobs, only=only)
+
+    whole = {entry.asset_id: entry for entry in entries()}
+    assert set(whole) == {*mine, f"img_{'e' * 64}", f"img_{'a' * 64}"} and whole[mine[0]].model == "later"
+    for asset_id, entry in whole.items():
+        built.clear()
+        [alone] = entries(asset_id)
+        assert len(built) == 1  # not one per item of the Library
+        assert {job["job_id"] for job in read[-1]} == {job["job_id"] for job in read[0] if asset_id in json.dumps(job)}
+        assert alone.sort_key == entry.sort_key and alone.build(True) == entry.build(True)
+    for absent in (theirs, f"img_{'b' * 64}", f"img_{'c' * 64}", f"img_{'d' * 64}", mine[0][:-1], "%"):
+        assert entries(absent) == []
+
+
+@pytest.mark.parametrize("ascii_only", [False, True])
+def test_a_job_is_found_by_text_with_other_letters_however_its_record_was_written(library: Library, ascii_only: bool) -> None:
+    library.add(library.app_a, created_at=1_700_000_000)
+    with sqlite3.connect(library.jobs) as conn:
+        record = json.loads(conn.execute("SELECT job_json FROM media_jobs").fetchone()[0])
+        record["assets"][0]["asset_id"] = "img_caf\u00e9"
+        conn.execute("UPDATE media_jobs SET job_json=?", (json.dumps(record, ensure_ascii=ascii_only),))
+    assert len(media_jobs.recent(mentioning="img_caf\u00e9", path=library.jobs)) == 1
+    assert media_jobs.recent(mentioning="img_cafe", path=library.jobs) == []
+
+
 def test_server_timing_reports_db_build_and_total(library: Library) -> None:
     library.add(library.app_a, created_at=1_700_000_000)
     header = library.client.get("/me/api/media").headers["server-timing"]
