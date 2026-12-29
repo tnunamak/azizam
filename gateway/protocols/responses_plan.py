@@ -143,6 +143,14 @@ def _user_parts(content: Any) -> list[dict[str, Any]]:
             if not isinstance(url, str) or not url:
                 raise RequestError("plan_unsupported_content", "An image needs an address.", param="messages")
             parts.append({"type": "input_image", "image_url": url})
+        elif kind == "file":
+            file = part.get("file")
+            data = file.get("file_data") if isinstance(file, Mapping) else None
+            if not isinstance(data, str) or not data:  # a file id belongs to an account the plan cannot read
+                raise RequestError("plan_unsupported_content", "A file needs its content in file_data.", param="messages")
+            name = file.get("filename")
+            parts.append({"type": "input_file", "filename": name if isinstance(name, str) and name else "file.pdf",
+                          "file_data": data})
         else:
             raise RequestError("plan_unsupported_content", f"A {kind or 'this'} content part is not supported.", param="messages")
     if not parts:
@@ -186,10 +194,10 @@ def _chat_to_responses(body: Mapping[str, Any], kind: SubscriptionKind, slug: st
                               "arguments": function.get("arguments") or "{}"})
         elif role == "tool":
             content = message.get("content")
-            has_image = isinstance(content, list) and any(
-                isinstance(part, Mapping) and part.get("type") == "image_url" for part in content)
-            # A function_call_output may carry input_text and input_image items, as Codex sends them.
-            output = _user_parts(content) if has_image else _text_of(content, param="messages")
+            has_media = isinstance(content, list) and any(
+                isinstance(part, Mapping) and part.get("type") in ("image_url", "file") for part in content)
+            # A function_call_output may carry input_text, input_image and input_file items.
+            output = _user_parts(content) if has_media else _text_of(content, param="messages")
             items.append({"type": "function_call_output", "call_id": message.get("tool_call_id"), "output": output})
         else:
             raise RequestError("plan_input_required", f"The role {role!r} is not supported.", param="messages")

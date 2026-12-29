@@ -9,6 +9,8 @@ mechanism: cli-sign-in
 protocol: claude-code-runner
 billing_mode: plan
 model_prefix: claude-plan
+# What every model of the plan takes, as the model list tells it.
+input_modalities: [text, image]
 # Shown to the owner beside the grant in the access plan editor.
 grant_note: >-
   Claude's terms expect each person who uses a Claude plan to sign in and pay for their own plan. Giving this plan to
