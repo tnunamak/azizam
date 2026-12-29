@@ -843,6 +843,28 @@ class LibraryCatalog:
     def __call__(self) -> list[str]:
         return self.scan()
 
+    def contains(self, asset_id: str) -> bool:
+        """Which ids the sidecar or the stored filename contributes for this digest."""
+        parsed = _parse_asset_id(asset_id)
+        if parsed is None:
+            return False
+        kind, digest = parsed
+        directory = _resolve_path(self.directory)
+        ident, _, _ = asset_metadata.catalog_fields(str(directory / (digest + ".meta.json")))
+        if ident == asset_id:
+            return True
+        # Older sidecars can omit the id. A caller cannot invent another prefix
+        # for the same bytes just because its path resolver would find them.
+        names = directory_index.names(directory)
+        if names is None:
+            return False
+        for name in names:
+            if name.startswith(digest):
+                stem, suffix = os.path.splitext(name)
+                if stem == digest and _prefix_for_suffix(suffix.lower()) == kind and (directory / name).is_file():
+                    return True
+        return False
+
     def scan(self, scope: _MediaScope | None = None) -> list[str]:
         directory = _resolve_path(self.directory)
         names = directory_index.names(directory)
@@ -1410,8 +1432,13 @@ def _media_entries(
                               created_at=created_at, source=job_source),
             ))
     if asset_catalog_provider is not None and asset_metadata_reader is not None:
-        catalog = (asset_catalog_provider.scan(scope) if isinstance(asset_catalog_provider, LibraryCatalog)
-                   else asset_catalog_provider())
+        if isinstance(asset_catalog_provider, LibraryCatalog):
+            if only is not None:
+                catalog = [only] if only not in seen and asset_catalog_provider.contains(only) else []
+            else:
+                catalog = asset_catalog_provider.scan(scope)
+        else:
+            catalog = asset_catalog_provider()
         candidates = []
         request_ids = set()
         for asset_id in catalog:

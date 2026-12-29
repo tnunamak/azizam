@@ -560,3 +560,21 @@ def test_files_without_jobs_share_receipt_queries_and_keep_the_maker_check(tmp_p
         return scoped, (len(opens), len(reads))
 
     assert measure(8) == measure(80) == ((1, 2), (2, 2))
+
+
+def test_one_library_item_checks_only_its_own_files(tmp_path, monkeypatch):
+    family = Family(tmp_path / "family", 20, 10)
+    monkeypatch.setattr(proxy, "IMAGE_CACHE_DIR", family.images)
+    providers = family.providers()
+    providers.pop("signed_url_builder")
+    providers.update(asset_metadata_reader=proxy._read_asset_metadata, asset_path_resolver=proxy.asset_cache_path)
+    alice, bob = family.people
+    upload = family.ids["upload"]
+    with patch.object(me_media.LibraryCatalog, "scan", side_effect=AssertionError("scanned the whole catalog")):
+        assert me_media.owned_library_asset(alice, upload, **providers)["id"] == upload
+        assert me_media.owned_library_asset(bob, upload, **providers) is None
+        assert me_media.owned_library_asset(alice, "aud_" + upload[4:], **providers) is None
+        note = proxy._read_asset_metadata(upload)
+        del note["asset_id"]
+        proxy._write_asset_metadata(upload, note)
+        assert me_media.owned_library_asset(alice, upload, **providers)["id"] == upload
