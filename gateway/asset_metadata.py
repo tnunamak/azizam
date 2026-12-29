@@ -84,9 +84,14 @@ def _sidecar(path: str) -> dict:
         return {}
 
 
-def asset_id(path: str) -> str | None:
-    ident = _sidecar(path).get("asset_id")
-    return ident if isinstance(ident, str) else None
+def catalog_fields(path: str) -> tuple[str | None, tuple[str, ...], tuple[str, ...]]:
+    note = _sidecar(path)
+    ident = note.get("asset_id")
+    makers = note.get("maker_person_ids")
+    owners = note.get("owner_key_hashes")
+    return (ident if isinstance(ident, str) else None,
+            tuple(v for v in makers if isinstance(v, str)) if makers and isinstance(makers, (list, str, dict)) else (),
+            tuple(v for v in owners if isinstance(v, str)) if owners and isinstance(owners, (list, str, dict)) else ())
 
 
 def read(path: Path) -> dict[str, Any]:

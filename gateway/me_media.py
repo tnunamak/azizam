@@ -829,25 +829,57 @@ def _actor_from_session(session: AdminSession | None, admin_db_path: Path) -> _A
 
 
 def create_asset_catalog_provider(cache_dir: Path) -> AssetCatalogProvider:
-    def catalog() -> list[str]:
-        if not cache_dir.exists():
-            return []
-        # A sidecar can name a different kind than the file suffix. Check both, including
-        # when an existing sidecar changed without changing the directory's names.
+    # Callers can supply an independent metadata reader. Only the gateway's paired
+    # disk reader can narrow the catalog by the claims on these same sidecars.
+    return LibraryCatalog(cache_dir).__call__
+
+
+class LibraryCatalog:
+    """The disk catalog paired with the gateway's digest-based metadata reader."""
+
+    def __init__(self, directory: PathProvider):
+        self.directory = directory
+
+    def __call__(self) -> list[str]:
+        return self.scan()
+
+    def scan(self, scope: _MediaScope | None = None) -> list[str]:
+        directory = _resolve_path(self.directory)
+        names = directory_index.names(directory)
+        if names is None:
+            if not directory.exists():
+                return []
+            names = os.listdir(directory)
         ids: set[str] = set()
-        with os.scandir(cache_dir) as files:
-            for file in files:
-                if file.name.endswith(".meta.json"):
-                    ident = asset_metadata.asset_id(file.path)
-                    if ident and _parse_asset_id(ident) is not None:
-                        ids.add(ident)
-                elif file.is_file():
-                    digest, suffix = os.path.splitext(file.name)
-                    if _HEX_DIGEST.fullmatch(digest):
-                        ids.add(f"{_prefix_for_suffix(suffix.lower())}_{digest}")
+        candidates: set[str] = set()
+        prefix = os.path.join(str(directory), "")
+        for name in names:
+            if not name.endswith(".meta.json"):
+                continue
+            ident, makers, owners = asset_metadata.catalog_fields(prefix + name)
+            digest = name.removesuffix(".meta.json")
+            if scope is not None:
+                if _cache_candidate(scope, makers, owners):
+                    candidates.add(digest)
+                elif not ident or (len(digest) == 64 and ident.endswith("_" + digest)):
+                    continue
+                # A misplaced sidecar may name a different digest. Check that id
+                # against its own sidecar below, never the misplaced file's claims.
+            if ident and _parse_asset_id(ident) is not None:
+                ids.add(ident)
+        # The suffix can name a different kind from the one recorded in metadata.
+        for name in names:
+            if scope is not None and name[:64] not in candidates:
+                continue
+            digest, suffix = os.path.splitext(name)
+            if _HEX_DIGEST.fullmatch(digest) and (directory / name).is_file():
+                ids.add(f"{_prefix_for_suffix(suffix.lower())}_{digest}")
         return sorted(ids)
 
-    return catalog
+
+def _cache_candidate(scope: _MediaScope, makers: Iterable[str], owners: Iterable[str]) -> bool:
+    """Only a prefilter. The full maker decision follows on a fresh read of each candidate."""
+    return scope.viewer_person_id in makers or (bool(owners) and decide_own(scope._key_viewer, owners))
 
 
 def conservative_asset_deleter(
@@ -1323,7 +1355,7 @@ def _media_entries(
     """Every Library asset in scope, newest first, as cheap entries.
 
     Reads the jobs in one query and their receipts in a few, so the query
-    count does not grow with the Library. Files are not opened here.
+    count does not grow with the Library. File facts are checked by version.
 
     ``only`` asks for one asset. Each rule below looks at one asset at a time, so its entry is the same as in the full
     listing, without the work for all the others.
@@ -1379,7 +1411,9 @@ def _media_entries(
                 ),
             ))
     if asset_catalog_provider is not None and asset_metadata_reader is not None:
-        for asset_id in asset_catalog_provider():
+        catalog = (asset_catalog_provider.scan(scope) if isinstance(asset_catalog_provider, LibraryCatalog)
+                   else asset_catalog_provider())
+        for asset_id in catalog:
             asset_id = str(asset_id or "")
             if not asset_id or asset_id in seen or only not in (None, asset_id) or still_deleted(asset_id):
                 continue
@@ -1387,7 +1421,7 @@ def _media_entries(
             owners = {str(value) for value in metadata.get("owner_key_hashes") or [] if isinstance(value, str)}
             recorded = {str(value) for value in metadata.get("maker_person_ids") or [] if isinstance(value, str)}
             # A cheap candidate test before any file is read. The grant is the maker decision below.
-            if scope.viewer_person_id not in recorded and not decide_own(scope._key_viewer, owners):
+            if not _cache_candidate(scope, recorded, owners):
                 continue
             path = asset_path_resolver(asset_id)
             if path is None or not path.exists():

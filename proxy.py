@@ -17295,7 +17295,7 @@ app.include_router(create_request_retention_router(ledger_provider=_gateway_rete
 _PERSON_LIBRARY: dict[str, Any] = {
     "asset_path_resolver": lambda asset_id: asset_cache_path(asset_id),
     "asset_media_type_resolver": lambda asset_id, path: asset_media_type(asset_id, path),
-    "asset_catalog_provider": lambda: me_media.create_asset_catalog_provider(IMAGE_CACHE_DIR)(),
+    "asset_catalog_provider": me_media.LibraryCatalog(lambda: IMAGE_CACHE_DIR),
     "asset_metadata_reader": _read_asset_metadata,
     "admin_db_path": lambda: ADMIN_STORE.path,
     "media_jobs_path": lambda: media_jobs.DB_PATH,

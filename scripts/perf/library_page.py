@@ -120,7 +120,7 @@ class Family:
         return dict(admin_db_path=self.admin, media_jobs_path=self.jobs, receipts_path=self.receipts,
                     prompt_memory_path=self.jobs, signed_url_builder=lambda _, ident, mode: f"/{ident}/{mode}",
                     asset_path_resolver=self.path, asset_media_type_resolver=lambda _, p: asset_types.media_type_for_suffix(p.suffix),
-                    asset_catalog_provider=lambda: me_media.create_asset_catalog_provider(self.images)(),
+                    asset_catalog_provider=me_media.LibraryCatalog(self.images),
                     asset_metadata_reader=self.sidecar)
 
     def page(self, query=b"", person=0):
@@ -182,10 +182,8 @@ def profile(family: Family):
             (family, "sidecar", "unseen and page sidecars"),
         ):
             stack.enter_context(patch.object(module, name, measure(label, getattr(module, name))))
-        # Production creates the catalog provider afresh on every call. Time its sort separately.
-        original = me_media.create_asset_catalog_provider
-        stack.enter_context(patch.object(me_media, "create_asset_catalog_provider",
-                                         lambda path: measure("catalog", original(path))))
+        # Time the catalog separately from sorting.
+        stack.enter_context(patch.object(me_media.LibraryCatalog, "scan", measure("catalog", me_media.LibraryCatalog.scan)))
         stack.enter_context(patch.object(me_media, "sorted", measure("sort", sorted), create=True))
         page = measure("page and facets", family.page)()
     for label, ns in costs.most_common():

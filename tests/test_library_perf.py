@@ -502,3 +502,18 @@ def test_family_pages_and_changes_without_a_folder_change(tmp_path, monkeypatch)
         assert client.delete(f"{url}/{ids['output']}").status_code == 200
         after = {a["id"] for a in page(limit=100)["assets"]}
         assert ids["output"] not in after and ids["input"] in after
+
+
+def test_library_checks_only_relevant_sidecars_twice(tmp_path):
+    family = Family(tmp_path / "family", 31, 100)
+    with patch.object(family, "sidecar", wraps=family.sidecar) as read:
+        actual = family.page()
+    # Nobody else's files or unclaimed files need a second lookup. Only the
+    # candidate uploads and the files on the page can need a full sidecar.
+    assert read.call_count <= len(actual["assets"]) + 10
+    # A caller with independent providers gets the complete catalog and does
+    # the same candidate check using its own reader.
+    providers = family.providers()
+    providers["asset_catalog_provider"] = me_media.create_asset_catalog_provider(family.images)
+    with patch.object(family, "providers", return_value=providers):
+        assert family.page() == actual
