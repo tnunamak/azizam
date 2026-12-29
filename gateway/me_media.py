@@ -29,7 +29,7 @@ from gateway.content_access import CreationRecord, JobRecord, Own, Viewer, decid
 from gateway.content_makers import job_receipt_ids as _job_receipt_ids
 from gateway.runtime_auth import RuntimeIdentity
 
-from gateway import asset_claims, asset_types, content_makers, directory_index, admin_store, mcp_oauth_store, request_connections, server_timing, thumbnails, me_make, media_jobs, media_metadata, ownership, prompt_memory, provenance, receipt_context, receipt_store, record_ownership, request_history, retention, sqlite_startup
+from gateway import asset_claims, asset_metadata, asset_types, content_makers, directory_index, admin_store, mcp_oauth_store, request_connections, server_timing, thumbnails, me_make, media_jobs, media_metadata, ownership, prompt_memory, provenance, receipt_context, receipt_store, record_ownership, request_history, retention, sqlite_startup
 from gateway.admin_oidc import AdminSession
 from gateway.model_ids import display_model_id
 from gateway.capability_ids import CAPABILITY_LABELS, INTENT_CAPABILITIES
@@ -829,44 +829,82 @@ def _actor_from_session(session: AdminSession | None, admin_db_path: Path) -> _A
 
 
 def create_asset_catalog_provider(cache_dir: Path) -> AssetCatalogProvider:
-    memo: dict[str, tuple[frozenset[str], list[str]]] = {}
+    # Callers can supply an independent metadata reader. Only the gateway's paired
+    # disk reader can narrow the catalog by the claims on these same sidecars.
+    return LibraryCatalog(cache_dir).__call__
 
-    def scan() -> list[str]:
+
+class LibraryCatalog:
+    """The disk catalog paired with the gateway's digest-based metadata reader."""
+
+    def __init__(self, directory: PathProvider):
+        self.directory = directory
+
+    def __call__(self) -> list[str]:
+        return self.scan()[0]
+
+    def contains(self, asset_id: str) -> bool:
+        """Which ids the sidecar or the stored filename contributes for this digest."""
+        parsed = _parse_asset_id(asset_id)
+        if parsed is None:
+            return False
+        kind, digest = parsed
+        directory = _resolve_path(self.directory)
+        ident, _ = asset_metadata.catalog_note(str(directory / (digest + ".meta.json")))
+        if ident == asset_id:
+            return True
+        # Older sidecars can omit the id. A caller cannot invent another prefix
+        # for the same bytes just because its path resolver would find them.
+        names = directory_index.names(directory)
+        if names is None:
+            return False
+        for name in names:
+            if name.startswith(digest):
+                stem, suffix = os.path.splitext(name)
+                if stem == digest and _prefix_for_suffix(suffix.lower()) == kind and (directory / name).is_file():
+                    return True
+        return False
+
+    def scan(self, scope: _MediaScope | None = None) -> tuple[list[str], dict[str, asset_metadata.CatalogNote]]:
+        directory = _resolve_path(self.directory)
+        names = directory_index.names(directory)
+        if names is None:
+            if not directory.exists():
+                return [], {}
+            names = os.listdir(directory)
         ids: set[str] = set()
-        for meta_path in cache_dir.glob("*.meta.json"):
-            try:
-                data = json.loads(meta_path.read_text(encoding="utf-8"))
-            except Exception:
+        candidates: dict[str, asset_metadata.CatalogNote] = {}
+        select = partial(_cache_candidate, scope) if scope is not None else None
+        prefix = os.path.join(str(directory), "")
+        for name in names:
+            if not name.endswith(".meta.json"):
                 continue
-            asset_id = data.get("asset_id") if isinstance(data, Mapping) else None
-            if isinstance(asset_id, str) and _parse_asset_id(asset_id) is not None:
-                ids.add(asset_id)
-        for path in cache_dir.iterdir():
-            if not path.is_file() or path.name.endswith(".meta.json"):
+            ident, note = asset_metadata.catalog_note(prefix + name, select)
+            digest = name.removesuffix(".meta.json")
+            if scope is not None:
+                if note is not None:
+                    candidates[digest] = note
+                elif not ident or (len(digest) == 64 and ident.endswith("_" + digest)):
+                    continue
+                # A misplaced sidecar may name a different digest. Check that id
+                # against its own sidecar below, never the misplaced file's claims.
+            if ident and _parse_asset_id(ident) is not None:
+                ids.add(ident)
+        # The suffix can name a different kind from the one recorded in metadata.
+        for name in names:
+            if scope is not None and name[:64] not in candidates:
                 continue
-            digest = path.stem
-            if len(digest) != 64 or not all(c in "0123456789abcdef" for c in digest):
-                continue
-            suffix = path.suffix.lower()
-            ids.add(f"{_prefix_for_suffix(suffix)}_{digest}")
-        return sorted(ids)
+            digest, suffix = os.path.splitext(name)
+            if _HEX_DIGEST.fullmatch(digest):
+                ident = f"{_prefix_for_suffix(suffix.lower())}_{digest}"
+                if ident not in ids and (directory / name).is_file():
+                    ids.add(ident)
+        return sorted(ids), candidates
 
-    def catalog() -> list[str]:
-        if not cache_dir.exists():
-            return []
-        # The ids follow from the file names (and the asset id each sidecar holds, which never
-        # changes), so while the names are unchanged the sidecars are not read again.
-        listed = directory_index.names(cache_dir)
-        if listed is None:
-            return scan()
-        hit = memo.get("ids")
-        if hit is not None and hit[0] == listed:
-            return list(hit[1])
-        ids = scan()
-        memo["ids"] = (listed, ids)
-        return list(ids)
 
-    return catalog
+def _cache_candidate(scope: _MediaScope, makers: Iterable[str], owners: Iterable[str]) -> bool:
+    """Only a prefilter. The full maker decision follows after receipt lookup."""
+    return scope.viewer_person_id in makers or (bool(owners) and decide_own(scope._key_viewer, owners))
 
 
 def conservative_asset_deleter(
@@ -943,7 +981,7 @@ def _parse_asset_id(asset_id: str) -> tuple[str, str] | None:
     kind, digest = asset_id.split("_", 1)
     if kind not in _ASSET_SUFFIXES_BY_KIND:
         return None
-    if len(digest) != 64 or not all(c in "0123456789abcdef" for c in digest):
+    if not _HEX_DIGEST.fullmatch(digest):
         return None
     return kind, digest
 
@@ -1020,12 +1058,7 @@ def _list_media(
             prompt_memory_path=prompt_memory_path,
         )
     entries = _listed_entries(entries)
-    filtered = [entry for entry in entries if _entry_matches(entry, request)]
-    if source_filter is not None:
-        filtered = [entry for entry in filtered if entry.source_id == source_filter]
-    if cursor:
-        filtered = [entry for entry in filtered if entry.sort_key < cursor]
-    page = filtered[: limit + 1]
+    page = _entry_page(entries, request, source_filter, cursor, limit + 1)
     next_cursor = None
     if len(page) > limit:
         last = page[limit - 1]
@@ -1140,12 +1173,13 @@ def _picture_handler(path: Path) -> str | None:
     """``png`` or an EXIF handler for a listed picture suffix whose tags are read in this process, else None."""
     handler = asset_types.FORMAT_HANDLERS.get(asset_types.SUFFIX_MEDIA_TYPES.get(path.suffix.lower()))
     return handler if handler == "png" or handler in _EXIF_HANDLERS else None
-_EMBEDDED_MEMO: dict[tuple[str, int, int], dict[str, Any]] = {}
-_EMBEDDED_MEMO_MAX = 4096
+
+
+_EMBEDDED_MEMO = asset_metadata.FileMemo(64 * 1024 * 1024)
 
 
 def _embedded_provenance_cached(path: Path | None, *, probe: bool) -> dict[str, Any]:
-    """Embedded provenance, remembered per file version (path, mtime, size).
+    """Embedded provenance, remembered per file version.
 
     ``probe=False`` skips audio and video, whose tags need an ``ffprobe``
     process (tens of milliseconds each). The result is read-only.
@@ -1156,16 +1190,19 @@ def _embedded_provenance_cached(path: Path | None, *, probe: bool) -> dict[str, 
         stat = path.stat()
     except OSError:
         return {}
-    key = (str(path), stat.st_mtime_ns, stat.st_size)
-    hit = _EMBEDDED_MEMO.get(key)
+    key = str(path)
+    stamp = asset_metadata.version(stat)
+    hit = _EMBEDDED_MEMO.get(key, stamp)
     if hit is not None:
         return hit
     if not probe and _picture_handler(path) is None:
         return {}
     value = _embedded_provenance(path)
-    if len(_EMBEDDED_MEMO) >= _EMBEDDED_MEMO_MAX:
-        _EMBEDDED_MEMO.clear()
-    _EMBEDDED_MEMO[key] = value
+    try:
+        if asset_metadata.version(path.stat()) == stamp:
+            _EMBEDDED_MEMO.put(key, stamp, value)
+    except OSError:
+        pass  # The file disappeared during the read.
     return value
 
 
@@ -1182,7 +1219,7 @@ class _Apps(content_makers.Apps):
         return self._by_hash
 
 
-@dataclass(frozen=True)
+@dataclass(slots=True)
 class _Entry:
     """What filtering, sorting and paging need, without opening the file.
 
@@ -1338,7 +1375,7 @@ def _media_entries(
     """Every Library asset in scope, newest first, as cheap entries.
 
     Reads the jobs in one query and their receipts in a few, so the query
-    count does not grow with the Library. Files are not opened here.
+    count does not grow with the Library. File facts are checked by version.
 
     ``only`` asks for one asset. Each rule below looks at one asset at a time, so its entry is the same as in the full
     listing, without the work for all the others.
@@ -1346,8 +1383,21 @@ def _media_entries(
     apps = _Apps(admin_db_path)
     out: list[_Entry] = []
     seen: set[str] = set()
-    prompts = prompt_memory.get_person_prompts(scope.viewer_person_id, path=prompt_memory_path)
-    deleted = _deleted_asset_ids(scope, admin_db_path)
+    jobs = _scoped_jobs(scope, jobs_path=media_jobs_path, receipts_path=receipts_path, only=only)
+    if only is None:
+        prompts = prompt_memory.get_person_prompts(scope.viewer_person_id, path=prompt_memory_path)
+    else:
+        # A job can name its inputs by their prompts as well as its own.
+        needed = {only}
+        for job, _ in jobs:
+            needed.update(key for key in _nested(job, "metadata", "sources") or ()
+                          if isinstance(key, str) and _parse_asset_id(key))
+        prompts = {}
+        for key in needed:
+            prompt = prompt_memory.get(key, scope.viewer_person_id, path=prompt_memory_path)
+            if prompt is not None:
+                prompts[key] = prompt
+    deleted = _deleted_asset_ids(scope, admin_db_path, only=only)
     hidden = media_jobs.hidden_assets(scope.user_ids, path=media_jobs_path) if scope.user_ids else set()
 
     @functools.lru_cache(maxsize=None)  # for this listing only: one file may be asked about several times
@@ -1360,8 +1410,18 @@ def _media_entries(
         """An asset's id is its bytes, so the same bytes stored after the deletion are a new item."""
         return asset_id in deleted and (claim_of(asset_id)[0] or 0) <= deleted[asset_id]
 
-    for job, receipt in _scoped_jobs(scope, jobs_path=media_jobs_path, receipts_path=receipts_path, only=only):
-        receipt = _label_receipt(receipt, _library_viewer(scope), apps)
+    def build_job(probe, *, asset_id, asset, job, receipt, created_at, source):
+        return _build_job_item(
+            probe, asset_id=asset_id, asset=asset, job=job, receipt=receipt, created_at=created_at,
+            prompt_record=prompts.get(asset_id), source=source, request=request,
+            signed_url_builder=signed_url_builder, asset_path_resolver=asset_path_resolver,
+            asset_media_type_resolver=asset_media_type_resolver, asset_metadata_reader=asset_metadata_reader,
+            admin_db_path=admin_db_path, prompts=prompts, name_of=lambda source_id: claim_of(source_id)[1],
+        )
+
+    viewer = _library_viewer(scope)
+    for job, receipt in jobs:
+        receipt = _label_receipt(receipt, viewer, apps)
         job_source = None
         for asset in _iter_job_assets(job):
             asset_id = str(asset.get("asset_id") or asset.get("id") or "")
@@ -1384,36 +1444,72 @@ def _media_entries(
                 prompt=prompt_record.get("prompt_text") if prompt_record else None,
                 source_id=_source_id(job_source),
                 posters=(str(asset["poster_asset_id"]),) if asset.get("poster_asset_id") else (),
-                build=partial(
-                    _build_job_item, asset_id=asset_id, asset=asset, job=job, receipt=receipt,
-                    created_at=created_at, prompt_record=prompt_record, source=job_source, request=request,
-                    signed_url_builder=signed_url_builder, asset_path_resolver=asset_path_resolver,
-                    asset_media_type_resolver=asset_media_type_resolver,
-                    asset_metadata_reader=asset_metadata_reader, admin_db_path=admin_db_path, prompts=prompts,
-                    name_of=lambda source_id: claim_of(source_id)[1],
-                ),
+                build=partial(build_job, asset_id=asset_id, asset=asset, job=job, receipt=receipt,
+                              created_at=created_at, source=job_source),
             ))
     if asset_catalog_provider is not None and asset_metadata_reader is not None:
-        for asset_id in asset_catalog_provider():
+        notes_by_digest = {}
+        if isinstance(asset_catalog_provider, LibraryCatalog):
+            if only is not None:
+                catalog = [only] if only not in seen and asset_catalog_provider.contains(only) else []
+            else:
+                catalog, notes_by_digest = asset_catalog_provider.scan(scope)
+        else:
+            catalog = asset_catalog_provider()
+        candidates = []
+        unknown_makers = set()
+        for asset_id in catalog:
             asset_id = str(asset_id or "")
             if not asset_id or asset_id in seen or only not in (None, asset_id) or still_deleted(asset_id):
                 continue
-            metadata = dict(asset_metadata_reader(asset_id) or {})
-            owners = {str(value) for value in metadata.get("owner_key_hashes") or [] if isinstance(value, str)}
-            recorded = {str(value) for value in metadata.get("maker_person_ids") or [] if isinstance(value, str)}
-            # A cheap candidate test before any file is read. The grant is the maker decision below.
-            if scope.viewer_person_id not in recorded and not decide_own(scope._key_viewer, owners):
-                continue
+            # The disk scan already checked this digest's sidecar in this request.
+            note = notes_by_digest.get(_digest_of(asset_id))
+            if note is not None:
+                metadata = note.fields
+            else:
+                metadata = dict(asset_metadata_reader(asset_id) or {})
+                owners = {value for value in metadata.get("owner_key_hashes") or [] if isinstance(value, str)}
+                recorded = {value for value in metadata.get("maker_person_ids") or [] if isinstance(value, str)}
+                if not _cache_candidate(scope, recorded, owners):
+                    continue
+            # Embedded ids override sidecar ids, including tags remembered after a detail
+            # read. Check the file version before choosing which receipt supplies a maker.
             path = asset_path_resolver(asset_id)
-            if path is None or not path.exists():
+            if path is None:
                 continue
             embedded = _embedded_provenance_cached(path, probe=False)
-            receipt = _receipt_for_embedded_cache_asset(
-                {"request_id": embedded.get("request_id") or _origin_of(metadata).get("request_id")}, receipts_path)
-            if not _cache_in_library(asset_id, metadata, receipt, scope, apps):
+            request_id = embedded.get("request_id") or _origin_request_id(metadata)
+            if not isinstance(request_id, str) or not request_id:
+                request_id = None
+            if only is None and request_id and not any(metadata.get("maker_person_ids") or ()):
+                unknown_makers.add(request_id)
+            candidates.append((asset_id, path, metadata, embedded, request_id, note))
+
+        # No access decision is stored. Reject unrelated files before copying their
+        # sidecars or decoding entire receipts. A single item needs only the full read.
+        facts = receipt_store.maker_facts(unknown_makers, path=receipts_path) if unknown_makers else {}
+        granted = []
+        request_ids = set()
+        for candidate in candidates:
+            asset_id, path, metadata, embedded, request_id, note = candidate
+            if only is None and not _cache_in_library(asset_id, metadata, facts.get(request_id), scope, apps):
                 continue
+            if not path.exists():
+                continue
+            granted.append(candidate)
+            if request_id:
+                request_ids.add(request_id)
+        receipts = receipt_store.get_many(request_ids, audience="internal", path=receipts_path) if request_ids else {}
+        for asset_id, path, metadata, embedded, request_id, note in granted:
+            receipt = receipts.get(request_id) if request_id else None
+            # Recheck with the actual receipt in case it changed between the two reads.
+            if asset_id in seen or not _cache_in_library(asset_id, metadata, receipt, scope, apps):
+                continue
+            if note is not None:
+                metadata = note.copy()
+            origin = _origin_of(metadata)
             kind = _asset_kind(asset_id, metadata, partial(asset_media_type_resolver, asset_id, path))
-            stored_at, given_name = claim_of(asset_id)
+            stored_at, given_name = asset_claims.latest(metadata, lambda key: decide_own(scope._key_viewer, (key,)))
             # A file someone made in a shared app has none of the first two; the end of its request is when it was made.
             finished_ms = (receipt or {}).get("finished_at_ms")
             created_at = (_asset_created_at(path, {}, receipt, embedded) or (int(stored_at) if stored_at else None)
@@ -1422,7 +1518,6 @@ def _media_entries(
             source = _source_projection(receipt, admin_db_path, metadata=metadata, embedded=embedded,
                                         visible_app_ids=scope.app_ids, apps=apps)
             seen.add(asset_id)
-            origin = _origin_of(metadata)
             out.append(_Entry(
                 asset_id=asset_id,
                 kind=kind,
@@ -1701,6 +1796,12 @@ def _job_sources(
     return found
 
 
+def _origin_request_id(metadata: Mapping[str, Any]) -> str | None:
+    raw = metadata.get("origin")
+    value = raw.get("request_id") if isinstance(raw, Mapping) else None
+    return value.strip()[:200] if isinstance(value, str) and value.strip() else None
+
+
 def _origin_of(metadata: Mapping[str, Any]) -> dict[str, Any]:
     """What the asset's sidecar says made it (see ``proxy.store_asset_bytes``): the workflow's display name, the
     request id and the source assets with their names. Only short text and asset ids are kept."""
@@ -1714,7 +1815,7 @@ def _origin_of(metadata: Mapping[str, Any]) -> dict[str, Any]:
         for item in raw.get("sources") or []
         if isinstance(item, Mapping) and isinstance(item.get("asset_id"), str) and _parse_asset_id(item["asset_id"])
     ]
-    return {"workflow_name": text(raw.get("workflow_name")), "request_id": text(raw.get("request_id")), "sources": sources,
+    return {"workflow_name": text(raw.get("workflow_name")), "request_id": _origin_request_id(metadata), "sources": sources,
             "takes_text": raw.get("takes_text") is not False}
 
 
@@ -1773,16 +1874,16 @@ def _deleted_since(job: Mapping[str, Any], asset_id: str, deleted: Mapping[str, 
     return asset_id in deleted and float(job.get("created_at") or 0) <= deleted[asset_id]
 
 
-def _deleted_asset_ids(scope: _MediaScope, path: Path) -> dict[str, float]:
+def _deleted_asset_ids(scope: _MediaScope, path: Path, *, only: str | None = None) -> dict[str, float]:
     """The assets the scope's people deleted, in the Library or with a key of an app they own, and when they last did."""
     if scope.user_ids is None:
         return {}
     # One query for the people and all their apps: a count per app would grow with the household.
-    return _audited_deletions(path, actor_ids=tuple(dict.fromkeys((*scope.user_ids, *(scope.app_ids or ())))))
+    return _audited_deletions(path, actor_ids=tuple(dict.fromkeys((*scope.user_ids, *(scope.app_ids or ())))), only=only)
 
 
 def _audited_deletions(
-    path: Path, *, actor_ids: tuple[str, ...] | None = None, removed_only: bool = False,
+    path: Path, *, actor_ids: tuple[str, ...] | None = None, removed_only: bool = False, only: str | None = None,
 ) -> dict[str, float]:
     """Every asset these actors deleted and when they last did, from the audit trail. Everyone's when no actor is named.
 
@@ -1791,7 +1892,7 @@ def _audited_deletions(
     cursor: dict[str, Any] = {}
     while True:
         events = admin_store.list_audit(
-            actor_ids=actor_ids, action_prefix="media.asset.delete",
+            actor_ids=actor_ids, target_id=only, action_prefix="media.asset.delete",
             limit=500, path=path, **cursor,
         )
         for event in events:  # newest first
@@ -2179,34 +2280,39 @@ def _media_title(prompt: str | None, kind: str, created_at: int | None, source: 
     return f"{noun} by {maker} · {date}"
 
 
-def _entry_matches(item: _Entry, request: Request) -> bool:
-    return _matches_media_filters(
-        {"kind": item.kind, "model": item.model, "workflow": item.workflow,
-         "prompt": item.prompt, "created_at": item.created_at},
-        request,
-    )
-
-
-def _matches_media_filters(item: Mapping[str, Any], request: Request) -> bool:
-    kind = request.query_params.get("kind")
-    if kind and item.get("kind") != kind:
-        return False
-    model = request.query_params.get("model")
-    if model and item.get("model") != model:
-        return False
-    workflow = request.query_params.get("workflow")
-    if workflow and item.get("workflow") != workflow:
-        return False
-    search = str(request.query_params.get("q") or request.query_params.get("search") or "").strip().lower()
-    if search and search not in str(item.get("prompt") or "").lower():
-        return False
-    start = _date_to_epoch(request.query_params.get("start") or request.query_params.get("date_from"))
-    if start is not None and int(item.get("created_at") or 0) < start:
-        return False
-    end = _date_to_epoch(request.query_params.get("end") or request.query_params.get("date_to"), end=True)
-    if end is not None and int(item.get("created_at") or 0) > end:
-        return False
-    return True
+def _entry_page(
+    entries: list[_Entry], request: Request, source: str | None, cursor: tuple[int, str] | None, count: int,
+) -> list[_Entry]:
+    """Walk only as far as one page and the next match. Facets still use all listed entries."""
+    params = request.query_params
+    kind, model, workflow = params.get("kind"), params.get("model"), params.get("workflow")
+    search = (params.get("q") or params.get("search") or "").strip().lower()
+    start_date = params.get("start") or params.get("date_from")
+    end_date = params.get("end") or params.get("date_to")
+    start = end = None
+    page = []
+    for item in entries:
+        if (kind and item.kind != kind) or (model and item.model != model) or (workflow and item.workflow != workflow):
+            continue
+        if search and search not in str(item.prompt or "").lower():
+            continue
+        # Preserve validation order. A bad date is only an error when an item reaches that filter.
+        if start_date and start is None:
+            start = _date_to_epoch(start_date)
+        if start is not None and int(item.created_at or 0) < start:
+            continue
+        if end_date and end is None:
+            end = _date_to_epoch(end_date, end=True)
+        if end is not None and int(item.created_at or 0) > end:
+            continue
+        if source is not None and item.source_id != source:
+            continue
+        if cursor and item.sort_key >= cursor:
+            continue
+        page.append(item)
+        if len(page) == count:
+            break
+    return page
 
 
 def _attempt_order(receipt: Mapping[str, Any]) -> tuple[int, int, str]:

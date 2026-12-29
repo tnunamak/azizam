@@ -45,7 +45,7 @@ retry_advice: "Try again in a few minutes."
 moved_on: "This attempt failed, so Azizam sent the recording to another speech engine."
 transient_causes: [engine_unavailable, engine_connection_lost, engine_timeout, engine_not_admitted, engine_refused, capacity_busy, low_memory]
 recording_not_kept_causes: [invalid_audio, upload_rejected, configuration_refused, cancelled]
-request_causes: [invalid_audio, too_long, too_many_segments, upload_rejected, cancelled]
+request_causes: [invalid_audio, no_speech, too_long, too_many_segments, upload_rejected, cancelled]
 causes:
   engine_unavailable:
     retryable: true
@@ -91,6 +91,10 @@ causes:
     retryable: false
     person: "This file is not audio the server can read."
     owner: "The media tools refused the uploaded file."
+  no_speech:
+    retryable: false
+    person: "The speech engine could not detect speech in the audio."
+    owner: "The speech engine refused the audio because it detected no speech."
   too_long:
     retryable: false
     person: "This recording is longer or larger than the server accepts."

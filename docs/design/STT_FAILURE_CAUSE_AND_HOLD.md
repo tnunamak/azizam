@@ -216,6 +216,7 @@ sentence, the owner sentence, retryable, keep-the-audio).
 | `disk_full` | `ENOSPC`, spool admission | no | yes if already on disk |
 | `media_tool_failed` | ffmpeg/ffprobe exit code at a named stage | no | yes |
 | `invalid_audio` | the caller's file is not audio | no | no (client error) |
+| `no_speech` | the engine refused audio in which it detected no speech | no | yes, under the person's history settings |
 | `too_long` / `too_many_segments` | limits | no | no |
 | `response_too_large` | engine reply over the bound | no | yes |
 | `merge_failed` | a piece's reply cannot be merged | no | yes |

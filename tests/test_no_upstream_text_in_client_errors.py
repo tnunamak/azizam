@@ -190,6 +190,7 @@ def test_the_production_helpers_that_return_a_response_body_are_known():
 ERROR_TEXT_FIELDS = {"message", "code", "type", "param", "detail", "reason", "msg", "error_description"}
 
 ALLOWED_READS: dict[str, str] = {
+    "gateway/stt_failure.py::refusal_cause": "matches a refused recording’s code or message only to choose between two literal causes. The caller and Activity read the sentence from the gateway’s catalog.",
     "gateway/client_errors.py::too_long_response": "matches the words only to decide that a text is too long, as error_fields does for an unknown model; the answer is a fixed sentence and code of ours",
     "gateway/model_fallbacks.py::error_code": "reads the code of an answer this gateway already finished for the caller, to choose whether the next model is asked; only a word of a-z, 0-9 and _ is kept, never a message",
     "gateway/model_fallbacks.py::_stream_failure": "the same for an error event in a stream this gateway already rewrote for the caller",
@@ -490,3 +491,11 @@ def schema_retry():
     assert status_relays_in(trees) == {"x.py::relay_by_name", "x.py::relay_by_attribute"}
     assert unsafe_content_types_in(trees) == {"x.py::raw_type"}
     assert retry_after_copies_in(trees) == {"x.py::raw_retry"}
+
+
+def test_the_recording_classifier_can_only_return_fixed_causes():
+    tree = ast.parse((taint.ROOT / "gateway/stt_failure.py").read_text(encoding="utf-8"))
+    classifier = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "refusal_cause")
+    returns = [node.value for node in ast.walk(classifier) if isinstance(node, ast.Return)]
+    assert all(isinstance(value, ast.Constant) for value in returns)
+    assert {value.value for value in returns} == {"engine_refused", "no_speech"}

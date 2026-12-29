@@ -2629,18 +2629,15 @@ def _recent_renders_videos(
     except Exception:
         return []
     files.sort(key=lambda f: f.stat().st_mtime, reverse=True)
+    alias_pattern = _GRAPH_WORDS["video_alias_pattern"]
     out: list[dict] = []
     for f in files[:n]:
         try:
             st = f.stat()
         except OSError:
             continue
-        m = re.match(r"^([A-Za-z0-9.\-]+?)_\d{4,}_", f.name)
-        alias = m.group(1) if m else None
-        # Derive video_id from filename: ComfyUI emits `<alias>_<seq>_.mp4`,
-        # but the proxy's /v1/videos/{id}/content uses opaque IDs registered
-        # at submission time. We surface the bare filename so the renderer can
-        # build a static content URL (proxy serves cached files).
+        match = re.match(alias_pattern, f.name) if alias_pattern is not None else None
+        alias = match.groupdict().get("alias") if match else None
         probe = _ffprobe_video(f, size=st.st_size, mtime_ns=st.st_mtime_ns)
         out.append({
             "filename": f.name,

@@ -128,7 +128,7 @@ from gateway import secret_store, runtime_secrets, projection, sqlite_startup
 from gateway import chat_turns, directory_index, idle_connections, loop_watchdog, request_connections, run_slots, video_extend
 from gateway import held_recordings, request_history, request_history_api, request_history_capture, request_history_slot
 from gateway.http_tls import tls_context
-from gateway import asset_claims, asset_types, declared_job_files, declared_operation_job, domain_rows, policy_protocol, media_delivery, media_job_intents, media_fetch, media_metadata, provenance
+from gateway import asset_claims, asset_metadata, asset_types, declared_job_files, declared_operation_job, domain_rows, policy_protocol, media_delivery, media_job_intents, media_fetch, media_metadata, provenance
 from gateway import ownership, video_subject, thumbnails, output_availability
 from gateway import gateway_messages, video_grid, video_source
 from gateway import video_job_records, prompt_metadata_migration
@@ -370,6 +370,7 @@ from gateway.chat_extensions import (
     validate_responses_extensions,
 )
 from gateway.transforms import (
+    ChatStreamStart,
     REGISTRY as _TRANSFORM_REGISTRY,
     TransformContext as _TransformContext,
     run_request_pipeline as _run_request_pipeline,
@@ -6830,7 +6831,10 @@ def _stt_engine_answer(
     response = _stt_response_from_upstream(upstream, form_fields, **shaping)
     if stt_chunking.upstream_response_succeeded(upstream.status_code):
         return response
-    return _stt_fail(receipt, site, response, cause="engine_refused", stage="read", detail={"status": upstream.status_code})
+    cause = stt_failure.refusal_cause(upstream.status_code, upstream.body)
+    if cause != "engine_refused":
+        _with_error_fields(response, {"message": stt_failure.person_sentence(cause)})
+    return _stt_fail(receipt, site, response, cause=cause, stage="read", detail={"status": upstream.status_code})
 
 
 async def proxy_stt_request(request: Request, auth_context: AuthContext, *, final: bool = True, **attempt: Any) -> Response:
@@ -8905,13 +8909,7 @@ def _asset_metadata_path(asset_id: str) -> Path | None:
 
 def _read_asset_metadata(asset_id: str) -> dict[str, Any]:
     path = _asset_metadata_path(asset_id)
-    if path is None or not path.exists():
-        return {}
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except Exception:
-        return {}
-    return data if isinstance(data, dict) else {}
+    return asset_metadata.read(path) if path is not None else {}
 
 
 def _write_asset_metadata(asset_id: str, metadata: Mapping[str, Any]) -> None:
@@ -9166,7 +9164,7 @@ def _parse_asset_id(asset_id: str) -> tuple[str, str] | None:
     kind, digest = asset_id.split("_", 1)
     if kind not in _ASSET_SUFFIXES_BY_KIND:
         return None
-    if len(digest) != 64 or not all(c in "0123456789abcdef" for c in digest):
+    if re.fullmatch(r"[0-9a-f]{64}", digest) is None:
         return None
     return kind, digest
 
@@ -9176,24 +9174,25 @@ def asset_cache_path(asset_id: str) -> Optional[Path]:
     if parsed is None:
         return None
     kind, digest = parsed
-    candidates = [IMAGE_CACHE_DIR / f"{digest}{suffix}" for suffix in _ASSET_SUFFIXES_BY_KIND[kind]]
-    # An id with no fixed suffixes (ast_) has no probe list; the listing finds its file.
-    default = candidates[0] if candidates else IMAGE_CACHE_DIR / f"{digest}.bin"
+    suffixes = _ASSET_SUFFIXES_BY_KIND[kind]
     listed = directory_index.names(IMAGE_CACHE_DIR)  # one listing for every asset, not five probes each
     if listed is None:
-        for candidate in candidates:
+        for suffix in suffixes:
+            candidate = IMAGE_CACHE_DIR / (digest + suffix)
             if candidate.exists():
                 return candidate
         try:
             listed = os.listdir(IMAGE_CACHE_DIR)
         except OSError:
-            return default
-    found = next((candidate for candidate in candidates if candidate.name in listed), None)
-    if found is not None:
-        return found
+            listed = []
+    # Test names in suffix order before building the one path we need.
+    for suffix in suffixes:
+        name = digest + suffix
+        if name in listed:
+            return IMAGE_CACHE_DIR / name
     # The output kept its own suffix (a .gif or .webp from ComfyUI `gifs` or `images`).
     other = directory_index.stored_name(listed, digest)
-    return IMAGE_CACHE_DIR / other if other else default
+    return IMAGE_CACHE_DIR / (other or digest + (suffixes[0] if suffixes else ".bin"))
 
 
 def asset_media_type(asset_id: str, path: Path | None = None) -> str:
@@ -17301,7 +17300,7 @@ app.include_router(create_request_retention_router(ledger_provider=_gateway_rete
 _PERSON_LIBRARY: dict[str, Any] = {
     "asset_path_resolver": lambda asset_id: asset_cache_path(asset_id),
     "asset_media_type_resolver": lambda asset_id, path: asset_media_type(asset_id, path),
-    "asset_catalog_provider": lambda: me_media.create_asset_catalog_provider(IMAGE_CACHE_DIR)(),
+    "asset_catalog_provider": me_media.LibraryCatalog(lambda: IMAGE_CACHE_DIR),
     "asset_metadata_reader": _read_asset_metadata,
     "admin_db_path": lambda: ADMIN_STORE.path,
     "media_jobs_path": lambda: media_jobs.DB_PATH,
@@ -28924,6 +28923,7 @@ async def _submit_declared_operation_job(*, request: Request, payload: Mapping[s
     # closed by the task that runs the job. It names the work and the engine, never the input or the result.
     receipt = RouteReceipt(
         protocol="gateway.media", intent=intent, path="/gateway/v1/media/jobs", request_id=request_id, job_id=created.job_id,
+        requested_model=model if isinstance(model, str) else None,
         backend=target.engine_id, api_key_name=caller.name if caller else None, app_id=caller.app_id if caller else None,
         owner_key_hash=_asset_owner_key(auth_context), app_profile=plan_ref(caller),
         visibility=_access_for_auth_context(auth_context).receipt_detail)
@@ -29083,6 +29083,9 @@ async def gateway_image_generations_media_job(request: Request):
     if invalid_controls is not None:
         await run_receipt_write(finish_image_route_receipt, receipt, invalid_controls)
         return invalid_controls
+    # Keep the caller's spelling before shortening a workflow id, including on a replay.
+    if isinstance(body.get("model"), str):
+        receipt.requested_model = body["model"]
     body = _image_job_body_with_short_model(body)
     request_id, request_hash, idempotency = _image_media_job_request_id(
         body=body,
@@ -29123,6 +29126,8 @@ async def gateway_image_generations_media_job(request: Request):
     if protocol_target is not None:
         receipt.backend = protocol_target.engine_id
     model = str(body.get("model", default_model_for_operation("images")))
+    if "model" not in body:
+        receipt.requested_model = model
     try:
         resolved_model = resolve_model_for_operation("images", model).effective_model
     except ModelCompatibilityError as error:
@@ -32556,6 +32561,8 @@ async def audio_generate(request: Request, *, intents: frontend_mount.ExecutionI
     receipt = await media_ingestion.start_receipt(request, auth_context, intent=intents.require_receipt())
     try:
         response = await proxy_audio_generate(request, auth_context, receipt=receipt)
+        if receipt.requested_model and receipt.resolved_model:
+            setattr(request.state, request_history_capture.DEFAULT_MODEL_KEY, receipt.requested_model)
     except BaseException as error:
         await run_receipt_write(media_ingestion.finish_receipt, receipt, status_code=499 if isinstance(error, asyncio.CancelledError) else 500)
         raise
@@ -39011,7 +39018,7 @@ class _ChatCompletionSseRepair:
         self._pending = b""
         self._repair = repair
         self._request_fields = request_fields
-        self._answered: set[Any] = set()  # choices whose answer text has started
+        self._start = ChatStreamStart()
         self.failed = False  # an event said that the answer went wrong, so the request did not succeed
 
     def feed(self, chunk: bytes) -> bytes:
@@ -39025,23 +39032,34 @@ class _ChatCompletionSseRepair:
         # An error event inside the stream carries the engine's own words; it goes out without them (decision D44).
         self.failed = self.failed or client_errors.stream_went_wrong(data[:end])
         whole = client_errors.rewrite_stream_errors(data[:end], request_fields=self._request_fields)
-        return _normalize_chat_completion_sse_chunk(whole, self._answered) if self._repair else whole
+        return _normalize_chat_completion_sse_chunk(whole, self._start) if self._repair else whole
 
     def flush(self) -> bytes:
         rest, self._pending = self._pending, b""
         self.failed = self.failed or client_errors.stream_went_wrong(rest)
-        return client_errors.rewrite_stream_errors(rest, request_fields=self._request_fields)
+        rest = client_errors.rewrite_stream_errors(rest, request_fields=self._request_fields)
+        if not self._repair:
+            return rest
+        rest = _normalize_chat_completion_sse_chunk(rest, self._start)
+        held = _held_chat_event(self._start)
+        if held and rest.strip():
+            rest = rest.rstrip(b"\r\n") + b"\n\n"  # the last event may have come without its blank line
+        return rest + held
 
 
-def _normalize_chat_completion_sse_chunk(chunk: bytes, answered: Optional[set] = None) -> bytes:
+def _held_chat_event(start: ChatStreamStart) -> bytes:
+    tail = start.finish()
+    return f"data: {json.dumps(tail)}\n\n".encode() if tail else b""
+
+
+def _normalize_chat_completion_sse_chunk(chunk: bytes, start: ChatStreamStart | None = None) -> bytes:
     try:
         text = chunk.decode("utf-8")
     except UnicodeDecodeError:
         return chunk
-    # Every chunk is read until the answer starts; after that only one that may need a repair.
-    if "data:" not in text or ("reasoning_content" not in text and "</think>" not in text.lower()
-                               and (answered or '"content"' not in text)):
+    if "data:" not in text:
         return chunk
+    start = start or ChatStreamStart()
     out_lines: list[str] = []
     changed = False
     for line in text.splitlines(keepends=True):
@@ -39059,6 +39077,9 @@ def _normalize_chat_completion_sse_chunk(chunk: bytes, answered: Optional[set] =
             newline = "\n"
         data = data.strip()
         if not data or data == "[DONE]":
+            if data == "[DONE]" and (tail := _held_chat_event(start)):
+                out_lines.append(tail.decode())
+                changed = True
             out_lines.append(line)
             continue
         try:
@@ -39066,7 +39087,10 @@ def _normalize_chat_completion_sse_chunk(chunk: bytes, answered: Optional[set] =
         except json.JSONDecodeError:
             out_lines.append(line)
             continue
-        if isinstance(payload, dict) and _normalize_chat_completion_payload(payload, answered):
+        if isinstance(payload, dict) and payload.get("error") and (tail := _held_chat_event(start)):
+            out_lines.append(tail.decode())  # what the engine said before the error goes before it
+            changed = True
+        if isinstance(payload, dict) and start.normalize(payload):
             out_lines.append(f"{prefix}data: {json.dumps(payload, separators=(',', ':'))}{newline}")
             changed = True
         else:

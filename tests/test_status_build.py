@@ -16,7 +16,10 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+import yaml
+
 import status_endpoint as status
+from gateway import status_words
 
 
 class _WorkerGate:
@@ -102,6 +105,34 @@ class StatusBuildTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(payload["image_cache"], {"name": "image_cache", **summary})
             self.assertEqual(payload["disk"]["hotspots"], [{"name": "openai_image_cache", **summary}])
             self.assertEqual(payload["disk"]["hotspots_total_non_overlapping_bytes"], 7)
+
+    async def test_recent_video_aliases_follow_the_engine_filename_pattern(self):
+        scan = status._recent_renders_videos
+        self.isolate_sections()
+        self.patches.enter_context(patch.object(status, "_recent_renders_videos", scan))
+        self.patches.enter_context(patch.object(status, "_FFPROBE_CACHE", OrderedDict()))
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.patches.enter_context(patch.object(status, "_VIDEO_DIR", root))
+            old_name = "first-workflow_00001_.mp4"
+            new_name = "render--second-workflow--12.mp4"
+            for name in (old_name, new_name):
+                (root / name).touch()
+            shipped = await status.build_status_payload({})
+            self.assertEqual({row["filename"]: row["alias"] for row in shipped["recent_videos"]},
+                             {old_name: "first-workflow", new_name: None})
+
+            document = yaml.safe_load(status_words.BUNDLED_PATH.read_text(encoding="utf-8"))
+            words_file = root / "status_words.yml"
+            for pattern, new_alias in ((r"^render--(?P<alias>.+?)--", "second-workflow"), (None, None)):
+                document["status_words"]["images"]["video_alias_pattern"] = pattern
+                words_file.write_text(yaml.safe_dump(document), encoding="utf-8")
+                with patch.object(status, "_GRAPH_WORDS", status_words.words("images", words_file)):
+                    payload = await status.build_status_payload({})
+                self.assertEqual(payload["recent_videos"], [
+                    {**row, "alias": new_alias if row["filename"] == new_name else None}
+                    for row in shipped["recent_videos"]
+                ])
 
     async def test_blocking_section_does_not_delay_loop(self):
         self.isolate_sections()

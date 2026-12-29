@@ -1259,3 +1259,50 @@ def _parse_chain_shots(body: Mapping[str, Any], *, default_seconds: float, min_s
                 "omit seconds when you send shots",
                 code="shots_seconds_mismatch", param="seconds")
     return out
+
+
+def _parse_asset_id(asset_id: str) -> tuple[str, str] | None:
+    if not isinstance(asset_id, str) or "_" not in asset_id:
+        return None
+    kind, digest = asset_id.split("_", 1)
+    if kind not in _ASSET_SUFFIXES_BY_KIND:
+        return None
+    if len(digest) != 64 or not all(c in "0123456789abcdef" for c in digest):
+        return None
+    return kind, digest
+
+
+def _read_asset_metadata(asset_id: str) -> dict[str, Any]:
+    path = _asset_metadata_path(asset_id)
+    if path is None or not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def asset_cache_path(asset_id: str) -> Optional[Path]:
+    parsed = _parse_asset_id(asset_id)
+    if parsed is None:
+        return None
+    kind, digest = parsed
+    candidates = [IMAGE_CACHE_DIR / f"{digest}{suffix}" for suffix in _ASSET_SUFFIXES_BY_KIND[kind]]
+    # An id with no fixed suffixes (ast_) has no probe list; the listing finds its file.
+    default = candidates[0] if candidates else IMAGE_CACHE_DIR / f"{digest}.bin"
+    listed = directory_index.names(IMAGE_CACHE_DIR)  # one listing for every asset, not five probes each
+    if listed is None:
+        for candidate in candidates:
+            if candidate.exists():
+                return candidate
+        try:
+            listed = os.listdir(IMAGE_CACHE_DIR)
+        except OSError:
+            return default
+    found = next((candidate for candidate in candidates if candidate.name in listed), None)
+    if found is not None:
+        return found
+    # The output kept its own suffix (a .gif or .webp from ComfyUI `gifs` or `images`).
+    other = directory_index.stored_name(listed, digest)
+    return IMAGE_CACHE_DIR / other if other else default

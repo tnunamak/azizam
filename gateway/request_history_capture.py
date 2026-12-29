@@ -53,6 +53,8 @@ IDENTITY_STATE_KEY = "request_history_identity"
 #: The request state key a route writes what it ran to (``request_history.run_facts``): its workflow id and display
 #: name, its capability. A route with no model in its body uses it so the kept record can be titled from data.
 RUN_STATE_KEY = "request_history_run"
+#: A public model selected by the route when the caller left the choice to the gateway.
+DEFAULT_MODEL_KEY = "request_history_default_model"
 #: How long the capture waits for the rest of a request body that the route did not read. A client that has sent its
 #: body finishes at once; a client that stalls leaves the record not kept.
 BODY_DRAIN_SECONDS = 30.0
@@ -500,6 +502,9 @@ class _Capture:
         summary = request_history.summarize(self.route, accepted_body, self.reply_status, latency_ms,
                                             run=self._state.get(RUN_STATE_KEY),
                                             tag=run_tag.valid_or_none(self.request_headers.get(run_tag.TAG_HEADER)))
+        default_model = self._state.get(DEFAULT_MODEL_KEY)
+        if isinstance(accepted_body, Mapping) and not summary["model"] and isinstance(default_model, str):
+            summary["model"] = default_model[:200]
         record = {
             "record_id": request_history.new_record_id(), "request_id": receipt_id, "person_id": decision.person_id,
             "app_id": getattr(identity, "app_id", None), "origin_kind": getattr(identity, "auth_kind", "app_key"),

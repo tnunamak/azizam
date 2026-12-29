@@ -94,14 +94,9 @@ class Look:
         if model is not None and not saw.get("requested_model"):
             saw["requested_model"] = (receipt.get("resolved_model")
                                       or (receipt.get("metadata") or {}).get("model"))
-        # KNOWN on today's main: a media job's receipt names no model at
-        # all (requested, resolved and metadata model are all missing), in
-        # Activity, both receipt addresses, Usage and the request detail.
-        # Exactly that missing model is known; a wrong model is red.
         self.check("activity", {**want, "status-in": sorted(status)},
                    {**saw, "status-in": sorted(status) if receipt.get("status") in status
-                    else receipt.get("status")},
-                   known=model is not None and saw.get("requested_model") is None)
+                    else receipt.get("status")})
         if app_label is not None:
             self.check("activity/app-label", app_label, (row or {}).get("app_label"))
         if local is not None:
@@ -120,8 +115,7 @@ class Look:
                          or (inner.get("metadata") or {}).get("model"))
             self.check(name, (200, request_id, model, usage),
                        (reply.status_code, inner.get("request_id"), saw_model,
-                        inner.get("usage") if usage is not None else None),
-                       known=model is not None and saw_model is None)
+                        inner.get("usage") if usage is not None else None))
             if local and name == "receipt-person":
                 # The person's own copy says it itself; the app's copy speaks of tokens only.
                 cost = (inner.get("served_locally", "absent"), inner.get("remote_spend", "absent"))
@@ -134,25 +128,8 @@ class Look:
         if mine and mine[0].get("record_id"):
             detail = run.app_http("GET", "/gateway/v1/requests/" + quote(mine[0]["record_id"], safe=""))
             body = detail.json() if detail.status_code == 200 else {}
-            def find(value, keys):
-                if isinstance(value, dict):
-                    for key in keys:
-                        if value.get(key):
-                            return value[key]
-                    for child in value.values():
-                        found = find(child, keys)
-                        if found:
-                            return found
-                if isinstance(value, list):
-                    for child in value:
-                        found = find(child, keys)
-                        if found:
-                            return found
-                return None
-            saw_model = find(body, ("requested_model", "resolved_model", "model"))
             self.check("requests-detail", (200, request_id, model),
-                       (detail.status_code, find(body, ("request_id",)), saw_model),
-                       known=model is not None and saw_model is None)
+                       (detail.status_code, body.get("request_id"), (body.get("summary") or {}).get("model")))
         # Usage: the same receipt, and the totals count it as local.
         summary = self.usage()
         shown = {r["request_id"]: r for r in summary.get("receipts") or []}
@@ -162,14 +139,12 @@ class Look:
         self.check("usage/receipt", (model, usage, local),
                    (saw_model,
                     usage_row.get("usage") if usage is not None else None,
-                    usage_row.get("served_locally") if local is not None else None),
-                   known=model is not None and saw_model is None)
+                    usage_row.get("served_locally") if local is not None else None))
         if model is not None:
             by_model = [r for r in summary.get("by_model") or [] if r.get("model") == model]
             self.check("usage/by-model", (True, local),
                        (bool(by_model), bool(by_model) and by_model[0].get("local_requests", 0) > 0
-                        if local else None),
-                       known=not by_model)
+                        if local else None))
         if asset_id is not None or job_id is not None:
             self.file_everywhere(request_id, asset_id=asset_id, kind=kind,
                                  media_type=media_type, prompt=prompt,
