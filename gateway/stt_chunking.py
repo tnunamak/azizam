@@ -1230,6 +1230,8 @@ async def decode_planning_pcm(
                 "-i", os.fspath(source_path),
                 "-map", f"0:a:{audio_index}",
                 "-vn", "-ac", str(channels), "-ar", str(sample_rate), "-f", "s16le",
+                # A trial must stop after this much audio, independent of the container clock.
+                "-af", f"aresample={sample_rate},asetpts=N/SR/TB",
                 "-t", str(trial_limit / bytes_per_second), "-fs", str(trial_limit),
                 os.fspath(destination_path),
             ],

@@ -282,6 +282,8 @@ class _RunWire:
                         "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
                         "-i", os.fspath(stt_chunking.source_path(upload)),
                         "-map", f"0:a:{probed.audio_index}", "-vn", "-ac", str(channels), "-ar", str(rate), "-acodec", "pcm_s16le",
+                        # Count decoded frames from zero, including when audio starts late or skips timestamps.
+                        "-af", f"aresample={rate},asetpts=N/SR/TB",
                         "-t", str(trial_limit / (rate * frame_bytes)), "-fs", str(trial_limit + 128),
                         os.fspath(destination),
                     ],
