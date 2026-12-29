@@ -40,6 +40,7 @@ import { protocolDescriptionsApi } from "@/lib/protocol-descriptions-api";
 import { AccessAnswer, AccessAsk, accessModels } from "../parts/access-answer";
 import { CallLine } from "../parts/call-line";
 import { CapabilityList, rowsFromCheck, type CapabilityRow, type TestState } from "../parts/capabilities";
+import { HostCommandsLink, HostCommandsNotice, startsOnDemand, useHostCommandsOff } from "../parts/host-command-notice";
 import { FindingCard } from "../parts/finding-card";
 import { FormField, LinkButton, Note, describedBy, focusFirstInvalid } from "../parts/form";
 import { ModelsBlock, draftsFromCheck, duplicateNames, kindRefusal, modelsBody, type ModelDraft } from "../parts/models-block";
@@ -84,6 +85,7 @@ const STORED_TEST_NOTE = "A previous test passed using the settings saved at tha
 export function EngineRecordPage({
   serviceId,
   notice,
+  runtimeLabel,
   onDismissNotice,
   onBack,
   onRemove,
@@ -92,6 +94,7 @@ export function EngineRecordPage({
   serviceId: string;
   /** "Added …" from the dialog, shown once at the top. */
   notice?: string | null;
+  runtimeLabel?: string;
   onDismissNotice?: () => void;
   onBack: () => void;
   onRemove: (serviceId: string) => void;
@@ -111,6 +114,8 @@ export function EngineRecordPage({
     error: engineError,
     refetch: refetchEngine,
   } = useQuery({ queryKey: engineViewKey(serviceId), queryFn: () => enginesApi.view(serviceId) });
+  const onDemand = Boolean(engine && startsOnDemand(engine.record));
+  const commandsOff = useHostCommandsOff(onDemand && engine?.enabled === true);
   const [version, setVersion] = useState(0);
   const [ownNotice, setOwnNotice] = useState<string | null>(null);
 
@@ -167,7 +172,10 @@ export function EngineRecordPage({
       {shownNotice && (
         <div role="status" className="bg-success-tint rounded-control text-meta flex items-start gap-2 px-3 py-2">
           <CircleCheck aria-hidden="true" className="text-success mt-0.5 size-4 shrink-0" />
-          <span className="flex-1">{shownNotice}</span>
+          <span className="flex-1">
+            {shownNotice}
+            {!ownNotice && commandsOff && <span className="block">Azizam may not start programs yet. <HostCommandsLink />.</span>}
+          </span>
           <Button
             type="button"
             variant="ghost"
@@ -182,9 +190,15 @@ export function EngineRecordPage({
         </div>
       )}
       {crumb}
+      {commandsOff && (!shownNotice || ownNotice) && (
+        <Note tone="warn" role="status"><HostCommandsNotice /></Note>
+      )}
       <RecordForm
           key={version}
           view={engine}
+          onDemand={onDemand}
+          runtimeLabel={commandsOff ? undefined : runtimeLabel}
+          commandsOff={commandsOff}
           definition={definition}
           modelKinds={definitions?.model_kinds ?? []}
           onRefresh={async () => {
@@ -247,6 +261,9 @@ function storedTests(view: EngineView): Record<string, TestState> {
 
 function RecordForm({
   view,
+  onDemand,
+  runtimeLabel,
+  commandsOff,
   definition,
   modelKinds,
   onRefresh,
@@ -256,6 +273,9 @@ function RecordForm({
   onOpenEngine,
 }: {
   view: EngineView;
+  onDemand: boolean;
+  runtimeLabel?: string;
+  commandsOff: boolean;
   definition: EngineDefinition;
   modelKinds: { id: string; label: string }[];
   onRefresh: () => Promise<string | undefined>;
@@ -438,7 +458,9 @@ function RecordForm({
   const blocked = connectionChanged && !freshPassed;
   const notStarted = view.check.status === "not_started" && !session;
   const needKey = view.check.reason === "needkey" && view.key.state === "none";
-  const managed = options.lifecycle_mode === "managed";
+  const managed = onDemand || options.lifecycle_mode === "managed";
+  const checkOnPage = !locked && (!onDemand || connectionChanged);
+  const startWords = "Azizam starts it the first time it is needed.";
   const hasLifecycle = processFields.length > 0 && view.lifecycle_editable;
   const storedArgv = Boolean(view.v2?.process?.start?.length || view.v2?.process?.stop?.length);
   const processReason = unsupported.lifecycle_mode ?? (storedArgv ? ARGV_REASON : UNSUPPORTED_REASON);
@@ -517,7 +539,7 @@ function RecordForm({
       if (metadataOnly) {
         // Read-only settings still need the existing check before first use.
         // Check the saved connection without rebuilding any owner fields.
-        if (on && !locked && !mismatched && !nativeMode && view.check.status === "not_started") {
+        if (on && !onDemand && !locked && !mismatched && !nativeMode && view.check.status === "not_started") {
           const result = await enginesApi.check({ definition: definition.definition, service_id: view.service_id, values: bodyValues() as never });
           const warning = result.findings.find((f) => f.severity === "warning");
           if (result.outcome === "error" || (warning && !acknowledge)) {
@@ -532,7 +554,7 @@ function RecordForm({
       else
         registry = await enginesApi.update(
           view.service_id,
-          on && view.check.status === "not_started"
+          on && !onDemand && view.check.status === "not_started"
             ? { definition: definition.definition, enabled: true, recheck: true, ...(acknowledge ? { acknowledge_warnings: true } : {}) }
             : { definition: definition.definition, enabled: on },
         );
@@ -693,6 +715,10 @@ function RecordForm({
         )}
       </>
     );
+  } else if (onDemand) {
+    checkLine = view.enabled && runtimeLabel && runtimeLabel !== "Ready to start"
+      ? <>Current state: {runtimeLabel}.</>
+      : <>Azizam checks it when it starts.</>;
   } else if (view.check.status === "ok") {
     checkLine = (
       <>
@@ -714,7 +740,7 @@ function RecordForm({
         {view.check.reason === "needkey" ? "The server needs a key, and the owner adds it first." : checkedWhen(managed).replace("It checks", "Azizam checks")}
       </>
     );
-  } else if (view.check.status === "failed") checkLine = <>The last check found a problem. Check again to see it.</>;
+  } else if (view.check.status === "failed") checkLine = <>The last check found a problem.{!locked && " Check again to see it."}</>;
   else checkLine = <>Not checked from this page yet.</>;
   const checkFinding =
     fresh?.result.outcome === "error"
@@ -765,16 +791,18 @@ function RecordForm({
           <h1 className="text-title [overflow-wrap:anywhere]">{view.name}</h1>
           <div className="text-meta text-muted-foreground mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
             {view.enabled ? <StateWord tone="off" word="On" /> : <StateWord tone="off" word="Off" />}
-            <span data-testid="engine-health">{nativeMode ? "Protocol dispatch; runtime status is unknown" : fresh ? fresh.result.outcome === "error" ? "Latest check failed" : fresh.result.outcome === "warning" ? "Latest check has a warning" : "Latest connection check passed" : view.check.checked_at && view.check.status === "ok" ? "Saved connection check passed" : view.check.checked_at && view.check.status === "failed" ? "Saved check failed" : "Unknown: no connection check result"}</span>
+            <span data-testid="engine-health">{nativeMode ? "Protocol dispatch; runtime status is unknown" : onDemand ? (view.enabled && !commandsOff ? runtimeLabel || "Live state unavailable" : null) : fresh ? fresh.result.outcome === "error" ? "Latest check failed" : fresh.result.outcome === "warning" ? "Latest check has a warning" : "Latest connection check passed" : view.check.checked_at && view.check.status === "ok" ? "Saved connection check passed" : view.check.checked_at && view.check.status === "failed" ? "Saved check failed" : "Unknown: no connection check result"}</span>
               {nativeMode ? (
                 <span>{protocolValid ? "Installed protocol description is valid. Requests are not checked from this page." : "Choose a valid installed protocol description before saving."}</span>
-              ) : offWord ? (
+              ) : onDemand && view.enabled ? (
+              !commandsOff && runtimeLabel === "Ready to start" && <span>{startWords}</span>
+            ) : offWord ? (
               <span>
                 {view.check.reason === "needkey"
                   ? "Waiting for the owner to add a key"
                   : managed
                     ? "Not started; checked on first start"
-                    : "Not checked yet; checked when you turn it on or press Check now"}
+                    : locked ? "Not checked yet" : "Not checked yet; checked when you turn it on or press Check now"}
               </span>
             ) : sessionFailed ? (
               <span>The check found a problem. See Connection.</span>
@@ -930,7 +958,7 @@ function RecordForm({
             <ConnectionFacts view={view} definition={definition} />
             <UnsupportedNote fields={fieldsOf("connection")} unsupported={unsupported} />
           </div>
-          {nativeMode ? (
+          {nativeMode || !checkOnPage ? (
             <p data-testid="check-line" role="status" className="text-meta border-t px-4 py-3">{checkLine}</p>
           ) : (
             <>
@@ -940,7 +968,7 @@ function RecordForm({
                   type="button"
                   variant={blocked ? "default" : "outline"}
                   size="sm"
-                  disabled={checking || locked || mismatched || (needKey && !owner && view.check.status === "not_started")}
+                  disabled={checking || mismatched || (needKey && !owner && view.check.status === "not_started")}
                   onClick={() => void runCheck()}
                 >
                   <RefreshCw aria-hidden="true" />
@@ -1008,8 +1036,10 @@ function RecordForm({
                   <p className="text-meta text-muted-foreground">
                     {nativeMode
                       ? "Capabilities shown here are declared only. Protocol requests are not tested from this page."
+                      : !checkOnPage
+                      ? "These are the abilities saved for this engine."
                       : notStarted
-                      ? "Not known yet. Use the engine once, or start it, then press Check now."
+                      ? "Not known yet. Press Check now to find out."
                       : settingsLocked
                         ? "What is turned on. Run a test to check one request with the selected model."
                         : "Tick what you want to use. Run a test to check one request with the selected model."}
@@ -1037,7 +1067,7 @@ function RecordForm({
               <div className="flex flex-col gap-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 id="engine-models" className="text-body scroll-mt-20 font-medium">Models</h3>
-                  {!settingsLocked && !nativeMode && (
+                  {!settingsLocked && !nativeMode && !onDemand && (
                     <Button type="button" variant="outline" size="sm" disabled={checking} onClick={() => void runCheck(true)}>
                       <RefreshCw aria-hidden="true" />
                       Find new models
