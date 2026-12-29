@@ -6,6 +6,7 @@ import os
 import sys
 import threading
 from collections import OrderedDict
+from collections.abc import Callable
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
@@ -84,14 +85,24 @@ def _sidecar(path: str) -> dict:
         return {}
 
 
-def catalog_fields(path: str) -> tuple[str | None, tuple[str, ...], tuple[str, ...]]:
+def catalog_note(
+    path: str, select: Callable[[tuple[str, ...], tuple[str, ...]], bool] | None = None,
+) -> tuple[str | None, dict | None]:
+    """Read the declared id and copy only the records the caller selects."""
     note = _sidecar(path)
     ident = note.get("asset_id")
-    makers = note.get("maker_person_ids")
-    owners = note.get("owner_key_hashes")
-    return (ident if isinstance(ident, str) else None,
-            tuple(v for v in makers if isinstance(v, str)) if makers and isinstance(makers, (list, str, dict)) else (),
-            tuple(v for v in owners if isinstance(v, str)) if owners and isinstance(owners, (list, str, dict)) else ())
+    ident = ident if isinstance(ident, str) else None
+    if select is None:
+        return ident, None
+
+    def strings(value):
+        if not value or not isinstance(value, (list, str, dict)):
+            return ()
+        return tuple(v for v in value if isinstance(v, str))
+
+    if select(strings(note.get("maker_person_ids")), strings(note.get("owner_key_hashes"))):
+        return ident, deepcopy(note)
+    return ident, None
 
 
 def read(path: Path) -> dict[str, Any]:

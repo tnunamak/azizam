@@ -506,6 +506,7 @@ def test_family_pages_and_changes_without_a_folder_change(tmp_path, monkeypatch)
 
 def test_library_checks_only_relevant_sidecars_twice(tmp_path):
     family = Family(tmp_path / "family", 31, 100)
+    family.add_api_files(50, 8, shared=5)
     with patch.object(family, "sidecar", wraps=family.sidecar) as read:
         actual = family.page()
     # Nobody else's files or unclaimed files need a second lookup. Only the

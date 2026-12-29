@@ -841,7 +841,7 @@ class LibraryCatalog:
         self.directory = directory
 
     def __call__(self) -> list[str]:
-        return self.scan()
+        return self.scan()[0]
 
     def contains(self, asset_id: str) -> bool:
         """Which ids the sidecar or the stored filename contributes for this digest."""
@@ -850,7 +850,7 @@ class LibraryCatalog:
             return False
         kind, digest = parsed
         directory = _resolve_path(self.directory)
-        ident, _, _ = asset_metadata.catalog_fields(str(directory / (digest + ".meta.json")))
+        ident, _ = asset_metadata.catalog_note(str(directory / (digest + ".meta.json")))
         if ident == asset_id:
             return True
         # Older sidecars can omit the id. A caller cannot invent another prefix
@@ -865,24 +865,25 @@ class LibraryCatalog:
                     return True
         return False
 
-    def scan(self, scope: _MediaScope | None = None) -> list[str]:
+    def scan(self, scope: _MediaScope | None = None) -> tuple[list[str], dict[str, dict]]:
         directory = _resolve_path(self.directory)
         names = directory_index.names(directory)
         if names is None:
             if not directory.exists():
-                return []
+                return [], {}
             names = os.listdir(directory)
         ids: set[str] = set()
-        candidates: set[str] = set()
+        candidates: dict[str, dict] = {}
+        select = partial(_cache_candidate, scope) if scope is not None else None
         prefix = os.path.join(str(directory), "")
         for name in names:
             if not name.endswith(".meta.json"):
                 continue
-            ident, makers, owners = asset_metadata.catalog_fields(prefix + name)
+            ident, note = asset_metadata.catalog_note(prefix + name, select)
             digest = name.removesuffix(".meta.json")
             if scope is not None:
-                if _cache_candidate(scope, makers, owners):
-                    candidates.add(digest)
+                if note is not None:
+                    candidates[digest] = note
                 elif not ident or (len(digest) == 64 and ident.endswith("_" + digest)):
                     continue
                 # A misplaced sidecar may name a different digest. Check that id
@@ -894,13 +895,15 @@ class LibraryCatalog:
             if scope is not None and name[:64] not in candidates:
                 continue
             digest, suffix = os.path.splitext(name)
-            if _HEX_DIGEST.fullmatch(digest) and (directory / name).is_file():
-                ids.add(f"{_prefix_for_suffix(suffix.lower())}_{digest}")
-        return sorted(ids)
+            if _HEX_DIGEST.fullmatch(digest):
+                ident = f"{_prefix_for_suffix(suffix.lower())}_{digest}"
+                if ident not in ids and (directory / name).is_file():
+                    ids.add(ident)
+        return sorted(ids), candidates
 
 
 def _cache_candidate(scope: _MediaScope, makers: Iterable[str], owners: Iterable[str]) -> bool:
-    """Only a prefilter. The full maker decision follows on a fresh read of each candidate."""
+    """Only a prefilter. The full maker decision follows after receipt lookup."""
     return scope.viewer_person_id in makers or (bool(owners) and decide_own(scope._key_viewer, owners))
 
 
@@ -1432,11 +1435,12 @@ def _media_entries(
                               created_at=created_at, source=job_source),
             ))
     if asset_catalog_provider is not None and asset_metadata_reader is not None:
+        notes_by_digest = {}
         if isinstance(asset_catalog_provider, LibraryCatalog):
             if only is not None:
                 catalog = [only] if only not in seen and asset_catalog_provider.contains(only) else []
             else:
-                catalog = asset_catalog_provider.scan(scope)
+                catalog, notes_by_digest = asset_catalog_provider.scan(scope)
         else:
             catalog = asset_catalog_provider()
         candidates = []
@@ -1445,12 +1449,14 @@ def _media_entries(
             asset_id = str(asset_id or "")
             if not asset_id or asset_id in seen or only not in (None, asset_id) or still_deleted(asset_id):
                 continue
-            metadata = dict(asset_metadata_reader(asset_id) or {})
-            owners = {str(value) for value in metadata.get("owner_key_hashes") or [] if isinstance(value, str)}
-            recorded = {str(value) for value in metadata.get("maker_person_ids") or [] if isinstance(value, str)}
-            # A cheap candidate test before any file is read. The grant is the maker decision below.
-            if not _cache_candidate(scope, recorded, owners):
-                continue
+            # The disk scan already checked this digest's sidecar in this request.
+            metadata = notes_by_digest.get(_digest_of(asset_id))
+            if metadata is None:
+                metadata = dict(asset_metadata_reader(asset_id) or {})
+                owners = {value for value in metadata.get("owner_key_hashes") or [] if isinstance(value, str)}
+                recorded = {value for value in metadata.get("maker_person_ids") or [] if isinstance(value, str)}
+                if not _cache_candidate(scope, recorded, owners):
+                    continue
             path = asset_path_resolver(asset_id)
             if path is None or not path.exists():
                 continue
@@ -1471,7 +1477,7 @@ def _media_entries(
             if asset_id in seen or not _cache_in_library(asset_id, metadata, receipt, scope, apps):
                 continue
             kind = _asset_kind(asset_id, metadata, partial(asset_media_type_resolver, asset_id, path))
-            stored_at, given_name = claim_of(asset_id)
+            stored_at, given_name = asset_claims.latest(metadata, lambda key: decide_own(scope._key_viewer, (key,)))
             # A file someone made in a shared app has none of the first two; the end of its request is when it was made.
             finished_ms = (receipt or {}).get("finished_at_ms")
             created_at = (_asset_created_at(path, {}, receipt, embedded) or (int(stored_at) if stored_at else None)
