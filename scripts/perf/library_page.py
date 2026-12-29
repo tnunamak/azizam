@@ -19,7 +19,7 @@ from unittest.mock import patch
 
 from fastapi import Request
 
-from gateway import (admin_store, asset_types, me_media, media_jobs, media_metadata,
+from gateway import (admin_store, asset_metadata, asset_types, me_media, media_jobs, media_metadata,
                      prompt_memory, provenance, receipt_store, request_connections)
 from scripts.perf import invent_history as invent
 
@@ -109,7 +109,7 @@ class Family:
                                  now=NOW, path=self.admin)
 
     def sidecar(self, ident):
-        return json.loads((self.images / (ident[4:] + ".meta.json")).read_text())
+        return asset_metadata.read(self.images / (ident[4:] + ".meta.json"))
 
     def path(self, ident):
         # The fixture has exactly one suffix for each prefix. Give the listing the benefit of
@@ -235,11 +235,11 @@ def file_costs(family):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--items", type=int, choices=(5700, 30500), required=True)
+    parser.add_argument("--items", type=int, choices=(1000, 5700, 30500), required=True)
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         print("load", os.getloadavg())
-        others = 6300 if args.items == 5700 else 29500
+        others = {1000: 1000, 5700: 6300, 30500: 29500}[args.items]
         family = timed("fixture", lambda: Family(Path(tmp) / "family", args.items, others))
         first = timed("first", family.page)
         assert timed("repeat", family.page) == first

@@ -29,7 +29,7 @@ from gateway.content_access import CreationRecord, JobRecord, Own, Viewer, decid
 from gateway.content_makers import job_receipt_ids as _job_receipt_ids
 from gateway.runtime_auth import RuntimeIdentity
 
-from gateway import asset_claims, asset_types, content_makers, directory_index, admin_store, mcp_oauth_store, request_connections, server_timing, thumbnails, me_make, media_jobs, media_metadata, ownership, prompt_memory, provenance, receipt_context, receipt_store, record_ownership, request_history, retention, sqlite_startup
+from gateway import asset_claims, asset_metadata, asset_types, content_makers, directory_index, admin_store, mcp_oauth_store, request_connections, server_timing, thumbnails, me_make, media_jobs, media_metadata, ownership, prompt_memory, provenance, receipt_context, receipt_store, record_ownership, request_history, retention, sqlite_startup
 from gateway.admin_oidc import AdminSession
 from gateway.model_ids import display_model_id
 from gateway.capability_ids import CAPABILITY_LABELS, INTENT_CAPABILITIES
@@ -829,42 +829,23 @@ def _actor_from_session(session: AdminSession | None, admin_db_path: Path) -> _A
 
 
 def create_asset_catalog_provider(cache_dir: Path) -> AssetCatalogProvider:
-    memo: dict[str, tuple[frozenset[str], list[str]]] = {}
-
-    def scan() -> list[str]:
-        ids: set[str] = set()
-        for meta_path in cache_dir.glob("*.meta.json"):
-            try:
-                data = json.loads(meta_path.read_text(encoding="utf-8"))
-            except Exception:
-                continue
-            asset_id = data.get("asset_id") if isinstance(data, Mapping) else None
-            if isinstance(asset_id, str) and _parse_asset_id(asset_id) is not None:
-                ids.add(asset_id)
-        for path in cache_dir.iterdir():
-            if not path.is_file() or path.name.endswith(".meta.json"):
-                continue
-            digest = path.stem
-            if len(digest) != 64 or not all(c in "0123456789abcdef" for c in digest):
-                continue
-            suffix = path.suffix.lower()
-            ids.add(f"{_prefix_for_suffix(suffix)}_{digest}")
-        return sorted(ids)
-
     def catalog() -> list[str]:
         if not cache_dir.exists():
             return []
-        # The ids follow from the file names (and the asset id each sidecar holds, which never
-        # changes), so while the names are unchanged the sidecars are not read again.
-        listed = directory_index.names(cache_dir)
-        if listed is None:
-            return scan()
-        hit = memo.get("ids")
-        if hit is not None and hit[0] == listed:
-            return list(hit[1])
-        ids = scan()
-        memo["ids"] = (listed, ids)
-        return list(ids)
+        # A sidecar can name a different kind than the file suffix. Check both, including
+        # when an existing sidecar changed without changing the directory's names.
+        ids: set[str] = set()
+        with os.scandir(cache_dir) as files:
+            for file in files:
+                if file.name.endswith(".meta.json"):
+                    ident = asset_metadata.asset_id(file.path)
+                    if ident and _parse_asset_id(ident) is not None:
+                        ids.add(ident)
+                elif file.is_file():
+                    digest, suffix = os.path.splitext(file.name)
+                    if _HEX_DIGEST.fullmatch(digest):
+                        ids.add(f"{_prefix_for_suffix(suffix.lower())}_{digest}")
+        return sorted(ids)
 
     return catalog
 
@@ -943,7 +924,7 @@ def _parse_asset_id(asset_id: str) -> tuple[str, str] | None:
     kind, digest = asset_id.split("_", 1)
     if kind not in _ASSET_SUFFIXES_BY_KIND:
         return None
-    if len(digest) != 64 or not all(c in "0123456789abcdef" for c in digest):
+    if not _HEX_DIGEST.fullmatch(digest):
         return None
     return kind, digest
 

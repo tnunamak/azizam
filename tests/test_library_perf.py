@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import shutil
 import sqlite3
 import subprocess
@@ -394,9 +395,10 @@ def test_thumbnail_url_is_stable_within_the_signing_window(gateway_cache: Path) 
     assert proxy.image_signed_url_ttl() <= expires - time.time() <= 2 * proxy.image_signed_url_ttl()
 
 
-def test_family_pages_and_changes_without_a_folder_change(tmp_path):
+def test_family_pages_and_changes_without_a_folder_change(tmp_path, monkeypatch):
     family = Family(tmp_path / "family", 31, 11)
     ids = family.ids
+    monkeypatch.setattr(proxy, "IMAGE_CACHE_DIR", family.images)
     alice, bob = family.people
     viewer = alice
 
@@ -414,7 +416,7 @@ def test_family_pages_and_changes_without_a_folder_change(tmp_path):
             metadata_reader=family.sidecar, asset_path_resolver=family.path,
             metadata_path_resolver=metadata_path, prompt_memory_path=family.jobs,
             metadata_writer=lambda ident, data: metadata_path(ident).write_text(json.dumps(data)),
-        ), **family.providers(),
+        ), **{**family.providers(), "asset_metadata_reader": proxy._read_asset_metadata},
     ))
     url = "/me/api/media"
     with TestClient(app) as client:
@@ -424,7 +426,17 @@ def test_family_pages_and_changes_without_a_folder_change(tmp_path):
             return response.json()
 
         first = page()
-        assert first == family.page()
+        opened = []
+        real_open = Path.open
+
+        def count_open(path, *args, **kwargs):
+            if path.name.endswith(".meta.json"):
+                opened.append(path)
+            return real_open(path, *args, **kwargs)
+
+        with patch.object(Path, "open", count_open):
+            assert first == page() == family.page()
+            assert opened == []
         assets = first["assets"] + page(cursor=first["next_cursor"])["assets"]
         assert len(assets) == len({a["id"] for a in assets}) == 31
         assert assets[0]["id"] == ids["upload"]  # Embedded date overrides claim time.
@@ -442,16 +454,32 @@ def test_family_pages_and_changes_without_a_folder_change(tmp_path):
         # A different maker, same names, directory timestamp and SQLite databases.
         viewer = alice
         upload = ids["upload"]
+        edited = proxy._read_asset_metadata(upload)
+        edited["maker_person_ids"].clear()
+        edited["claims"]["user:" + alice]["name"] = "changed"
         note = family.sidecar(upload)
+        assert note["maker_person_ids"] == [alice]
+        assert note["claims"]["user:" + alice]["name"] == "upload"
         before = family.images.stat().st_mtime_ns
+        original = metadata_path(upload).stat()
         note["maker_person_ids"] = [bob]
         metadata_path(upload).write_text(json.dumps(note))
+        assert metadata_path(upload).stat().st_size == original.st_size
         assert family.images.stat().st_mtime_ns == before
         assert upload not in {a["id"] for a in page(limit=100)["assets"]}
         viewer = bob
         assert page()["assets"][0]["id"] == upload
 
+        # An atomic replacement can preserve both length and modification time.
+        previous = metadata_path(upload).stat()
+        note["maker_person_ids"] = [alice]
+        proxy._write_asset_metadata(upload, note)
+        os.utime(metadata_path(upload), ns=(previous.st_atime_ns, previous.st_mtime_ns))
+        assert metadata_path(upload).stat().st_ino != previous.st_ino
+        assert upload not in {a["id"] for a in page()["assets"]}
+
         # Changing only a picture's tags can bring an old job onto the first page.
+        before = family.images.stat().st_mtime_ns
         viewer = alice
         old = next(a for a in reversed(assets) if a["job_id"] and a["kind"] == "image")
         path = family.path(old["id"])

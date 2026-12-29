@@ -128,7 +128,7 @@ from gateway import secret_store, runtime_secrets, projection, sqlite_startup
 from gateway import chat_turns, directory_index, idle_connections, loop_watchdog, request_connections, run_slots, video_extend
 from gateway import held_recordings, request_history, request_history_api, request_history_capture, request_history_slot
 from gateway.http_tls import tls_context
-from gateway import asset_claims, asset_types, declared_job_files, declared_operation_job, domain_rows, policy_protocol, media_delivery, media_job_intents, media_fetch, media_metadata, provenance
+from gateway import asset_claims, asset_metadata, asset_types, declared_job_files, declared_operation_job, domain_rows, policy_protocol, media_delivery, media_job_intents, media_fetch, media_metadata, provenance
 from gateway import ownership, video_subject, thumbnails, output_availability
 from gateway import gateway_messages, video_grid, video_source
 from gateway import video_job_records, prompt_metadata_migration
@@ -8905,13 +8905,7 @@ def _asset_metadata_path(asset_id: str) -> Path | None:
 
 def _read_asset_metadata(asset_id: str) -> dict[str, Any]:
     path = _asset_metadata_path(asset_id)
-    if path is None or not path.exists():
-        return {}
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except Exception:
-        return {}
-    return data if isinstance(data, dict) else {}
+    return asset_metadata.read(path) if path is not None else {}
 
 
 def _write_asset_metadata(asset_id: str, metadata: Mapping[str, Any]) -> None:

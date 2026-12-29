@@ -454,13 +454,13 @@ def test_the_asset_catalog_reads_each_sidecar_once_until_the_directory_changes(t
     cache = _asset_dir(tmp_path, 40)
     catalog = me_media.create_asset_catalog_provider(cache)
     reads: list[str] = []
-    real = P.read_text
+    real = P.open
 
     def counting(self, *args, **kwargs):
         reads.append(self.name)
         return real(self, *args, **kwargs)
 
-    with patch.object(P, "read_text", counting):
+    with patch.object(P, "open", counting):
         first = catalog()
         after_first = len(reads)
         for _ in range(5):
@@ -508,8 +508,8 @@ def test_a_request_asks_the_filesystem_for_a_directory_once_even_while_files_arr
             assert directory_index.names(tmp_path / "missing") is None
             assert len(asked) == 2 and len(catalog()) == 40
         assert directory_index.names(cache) is None, "outside the block nothing is kept"
-        # The sidecars are read again only when the names changed, however short ago that was.
-        with patch.object(Path, "read_text", side_effect=AssertionError("a sidecar was read again")), directory_index.held():
+        # Unchanged sidecars are reused even when other files appear and disappear.
+        with patch.object(Path, "open", side_effect=AssertionError("a sidecar was read again")), directory_index.held():
             (cache / "later.png").unlink()
             assert len(catalog()) == 40
 
