@@ -28,10 +28,10 @@ def test_multitrack_decode_uses_probed_track_and_reservation(tmp_path, rates, sh
         f"sine=frequency=880:sample_rate={rates[1]}:duration=70",
         "-map", "0:a", "-map", "1:a", "-ac", "2", "-c:a", "libmp3lame", "-q:a", "4",
         "-disposition:a:0", "0", "-disposition:a:1", "default", str(source)], check=True)
-    # Independent oracle: decode the first audio track at the probe's native format.
+    # Independent oracle: decode the default audio track at the probe's native format.
     oracle = tmp_path / "oracle.pcm"
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(source), "-map", "0:a:0",
-        "-ar", str(rates[0]), "-ac", "2", "-f", "s16le", str(oracle)], check=True)
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(source), "-map", "0:a:1",
+        "-ar", str(rates[1]), "-ac", "2", "-f", "s16le", str(oracle)], check=True)
     expected = oracle.read_bytes()
     oracle.unlink()
 
@@ -53,7 +53,7 @@ def test_multitrack_decode_uses_probed_track_and_reservation(tmp_path, rates, sh
             import wave
             assert (tmp_path / "extraction-source.pcm").exists() == shared
             with wave.open(str(path)) as audio:
-                assert (audio.getframerate(), audio.getnchannels()) == (rates[0], 2)
+                assert (audio.getframerate(), audio.getnchannels()) == (rates[1], 2)
                 frames += audio.getnframes()
                 sent.update(audio.readframes(audio.getnframes()))
             return stt.UpstreamResponse(200, b'{"text":"piece"}', {})
@@ -63,7 +63,7 @@ def test_multitrack_decode_uses_probed_track_and_reservation(tmp_path, rates, sh
             assert outcome.mode == "chunked"
             # Source fallback ends on the 16 kHz planning grid; its endpoint
             # can round down by less than one planning sample at the native rate.
-            assert 0 <= len(expected) // 4 - frames <= (0 if shared else rates[0] // 16000)
+            assert 0 <= len(expected) // 4 - frames <= (0 if shared else rates[1] // 16000)
             assert sent.digest() == hashlib.sha256(expected[:frames * 4]).digest()
         finally:
             lease.release()
