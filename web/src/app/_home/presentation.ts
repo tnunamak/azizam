@@ -63,8 +63,8 @@ export function capLimitFrom(warning: string): "monthly" | "daily" | "unknown" {
   return "unknown";
 }
 
-/** Home has fewer visible slots than this capability declares as required. */
+/** Home shows fewer slots than this capability requires: Make carries the files given here to Try, where the others are added. */
 export function homeMediaLimitNotice(required: number | undefined, shown: number): string | null {
   if (required === undefined || required <= shown) return null;
-  return `This needs ${required} files. Home supports ${shown}. Finish in Try.`;
+  return `This needs ${required} files. Add ${shown} here, then the rest in Try.`;
 }

@@ -278,9 +278,9 @@ export function HomeComposer({
   const filesBesideWords = multipleFiles || (inputs.text === "required" && inputs.media.length > 0);
   const textReady = inputs.text !== "required" || prompt.trim().length > 0;
   const mediaLimitNotice = homeMediaLimitNotice(selected?.required_media_inputs?.length, inputs.media.length);
-  const canMake = runnable && !mediaLimitNotice && missingInput === null && !pickArriving && textReady && model !== null;
+  const canMake = runnable && missingInput === null && !pickArriving && textReady && model !== null;
   // Why Make waits, naming each missing slot in declaration order.
-  const waitingFor = mediaLimitNotice ?? (missingInput ? `Add ${joinNames(missingInputs.map(mediaPhrase))} to start` : !textReady ? "Write what you want to start" : pickArriving ? "Wait for the chosen file" : model === null ? "No model name is available yet" : null);
+  const waitingFor = missingInput ? `Add ${joinNames(missingInputs.map(mediaPhrase))} to start` : !textReady ? "Write what you want to start" : pickArriving ? "Wait for the chosen file" : model === null ? "No model name is available yet" : null;
   // A capability that needs a picture can start from words: they become a picture first, in Try, when a capability
   // that makes pictures from words is usable. The offer shows only while the words are typed and no picture is chosen.
   const needsImage = inputs.media.some((input) => input.modality === "image");
@@ -605,6 +605,9 @@ export function HomeComposer({
             </div>
             {runnable && waitingFor ? (
               <p id={waitingForId} className="text-muted-foreground text-meta min-w-0 max-w-full break-words text-pretty max-sm:px-1">{waitingFor}</p>
+            ) : null}
+            {runnable && mediaLimitNotice ? (
+              <p className="text-muted-foreground text-meta min-w-0 max-w-full break-words text-pretty max-sm:px-1">{mediaLimitNotice}</p>
             ) : null}
             {factsLine && !mediaLimitNotice && !(runnable && missingInput) ? (
               <p className="text-muted-foreground text-meta min-w-0 max-w-full break-words text-pretty max-sm:px-1">{factsLine}</p>

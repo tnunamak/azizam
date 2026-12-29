@@ -1768,6 +1768,7 @@ describe("the composer follows the chosen capability's declared inputs", () => {
     await chooseKind([textRow, mediaRow(inputs)], "Video");
     expect(composer().querySelectorAll('input[type="file"]')).toHaveLength(3);
     expect(screen.queryByLabelText("Choose picture 3")).toBeNull();
+    expect(screen.getByText("This needs 4 files. Add 3 here, then the rest in Try.")).toBeVisible();
     const files = inputs.slice(0, 3).map((input) => new File(["p"], input.name + ".png", { type: "image/png" }));
     for (let i = 0; i < files.length; i++) {
       fireEvent.change(fileInput(new RegExp("^Choose picture " + i + "$")), { target: { files: [files[i]] } });

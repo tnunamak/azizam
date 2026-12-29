@@ -51,7 +51,7 @@ class SilentPieceTests(unittest.IsolatedAsyncioTestCase):
                     fields=[("response_format", "verbose_json" if verbose else "json")],
                     config=config, post_file=post, cancellation_waiters=(),
                     deadline_at=asyncio.get_running_loop().time() + 10, on_cancel=None,
-                    cleanup=cleanup, site=site)
+                    cleanup=cleanup, site=site, piece_format=(16000, 1))
             return outcome, post.await_count
 
     async def test_silent_first_middle_last_and_two_consecutive(self):

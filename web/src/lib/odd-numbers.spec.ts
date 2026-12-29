@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { readFileSync } from "node:fs";
-import * as format from "./format.ts";
-import { staleWords } from "../app/activity/request-staleness.ts";
-import { dayRows } from "../app/usage/day-rows.ts";
+import * as format from "./format";
+import { staleWords } from "../app/activity/request-staleness";
+import { dayRows } from "../app/usage/day-rows";
 
 const src = (relative: string) => readFileSync(new URL(relative, import.meta.url), "utf8");
 

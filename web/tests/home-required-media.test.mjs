@@ -10,17 +10,9 @@ test("Home truthfully explains required files beyond its shown slots", () => {
   }
   assert.equal(presentation.homeMediaLimitNotice(undefined, 3), null);
   assert.equal(presentation.homeMediaLimitNotice(4, 3),
-    "This needs 4 files. Home supports 3. Finish in Try.");
+    "This needs 4 files. Add 3 here, then the rest in Try.");
   assert.equal(presentation.homeMediaLimitNotice(6, 3),
-    "This needs 6 files. Home supports 3. Finish in Try.");
-});
-
-test("composer uses the limit notice for the same existing Make affordance", () => {
-  const source = readFileSync(new URL("../src/app/_home/home-composer.tsx", import.meta.url), "utf8");
-  assert.match(source, /homeMediaLimitNotice\(selected\?\.required_media_inputs\?\.length, inputs\.media\.length\)/);
-  assert.match(source, /const canMake = runnable && !mediaLimitNotice &&/);
-  assert.match(source, /const waitingFor = mediaLimitNotice \?\? /);
-  assert.match(source, /factsLine && !mediaLimitNotice &&/);
+    "This needs 6 files. Add 3 here, then the rest in Try.");
 });
 
 test("README makes overlap settings persistent like the first-run guide", () => {
