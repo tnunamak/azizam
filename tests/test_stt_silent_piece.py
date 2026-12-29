@@ -1,5 +1,6 @@
 """Silent-part handling with invented responses and a deterministic piece plan."""
 import asyncio
+from array import array
 import json
 import tempfile
 import unittest
@@ -34,7 +35,7 @@ class SilentPieceTests(unittest.IsolatedAsyncioTestCase):
             config = SimpleNamespace(chunking_enabled=True, chunk_above_seconds=0,
                 target_seconds=1, search_seconds=0.1, max_segment_seconds=100,
                 max_segment_declared=True, max_segments=20, max_decoded_bytes=0,
-                backend_config={})
+                native_long_audio_offline=False, backend_config={})
             site = RunSite()
             cleanup = SimpleNamespace(add=lambda *args: None, release=AsyncMock())
             async def decode(src, dest, **kwargs):
@@ -89,3 +90,80 @@ class SilentPieceTests(unittest.IsolatedAsyncioTestCase):
         outcome, attempts = await self.run_parts([first, spoken("later", False, usage=True)])
         self.assertEqual((outcome.mode, attempts), ("upstream_error", 2))
         self.assertIs(outcome.upstream_response, first)
+
+
+SPEECH, ROOM = 8000, 100  # sample levels: a voice, and the noise of a quiet room 38 dB below it
+
+
+def recording(*parts):
+    return b"".join(array("h", [level, -level] * round(seconds * 8000)).tobytes() for level, seconds in parts)
+
+
+class LongSilenceTests(unittest.IsolatedAsyncioTestCase):
+    """An engine can lose a sentence that is a small part of a piece, so a long silence is a piece of its own."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        self.usual = dict(target_seconds=30, search_seconds=10, max_segment_seconds=50, max_segments=99)
+
+    def test_speech_and_long_silence_never_share_a_piece_and_nothing_is_left_out(self):
+        pcm = self.folder / "planning.pcm"
+        for parts, spoken_at in (
+            (((SPEECH, 5), (ROOM, 26)), [(0, 5)]),
+            (((ROOM, 26), (SPEECH, 5)), [(26, 31)]),
+            (((SPEECH, 5), (0, 20), (SPEECH, 5)), [(0, 5), (25, 30)]),
+            (((SPEECH, 70), (ROOM, 200), (SPEECH, 0.5), (ROOM, 9)), [(270, 270.5)]),
+        ):
+            with self.subTest(parts=parts):
+                pcm.write_bytes(recording(*parts))
+                total = sum(seconds for _, seconds in parts)
+                options = dict(self.usual, quietest_frame=stt.quietest_frame_reader(pcm), duration_seconds=total)
+                pieces = stt.plan_around_silences(silences=stt.long_silences(pcm, shortest_seconds=6), **options)
+                self.assertEqual((pieces[0][0], pieces[-1][1]), (0, total))
+                self.assertEqual([end for _, end in pieces[:-1]], [start for start, _ in pieces[1:]])
+                for low, high in spoken_at:
+                    [piece] = [piece for piece in pieces if piece[0] <= low and high <= piece[1]]
+                    self.assertLessEqual(piece[1] - piece[0], high - low + 2.2)
+                # Too many pieces for the engine's limit: the usual plan, not a refusal.
+                options["max_segments"] = len(stt.plan_quietest_frame_segments(**options))
+                if options["max_segments"] < len(pieces):
+                    self.assertEqual(stt.plan_around_silences(silences=stt.long_silences(pcm, shortest_seconds=6), **options),
+                                     stt.plan_quietest_frame_segments(**options))
+        for parts in (((SPEECH, 40), (ROOM, 5), (SPEECH, 40)), ((0, 90),), ((ROOM, 90),)):
+            pcm.write_bytes(recording(*parts))   # a short pause, or no speech to tell from the silence
+            self.assertEqual(stt.long_silences(pcm, shortest_seconds=6), [], parts)
+
+    async def test_a_short_recording_with_a_long_silence_is_cut_and_an_engine_that_charges_keeps_its_plan(self):
+        async def run(parts, *, priced=False, native=False):
+            source, sent = self.folder / "source.wav", []
+            source.write_bytes(b"fixture")
+            total = sum(seconds for _, seconds in parts)
+            config = SimpleNamespace(chunking_enabled=True, chunk_above_seconds=60, max_segment_declared=False,
+                native_long_audio_offline=native, max_decoded_bytes=0, backend_config={}, **self.usual)
+
+            async def decode(src, dest, **kwargs):
+                dest.write_bytes(recording(*parts))
+
+            async def post(path, name):
+                sent.append(name)
+                silent = len(sent) == 2   # the engine refuses the silence, and reports what the speech used
+                return refused() if silent else spoken(f"part {len(sent)}", True, usage=True)
+
+            with patch.multiple(stt, _validate_media_paths=lambda *a, **kw: None, request_supports_chunking=lambda *a, **kw: True,
+                    probe_audio=AsyncMock(return_value=stt.ProbedAudio(total, 16000, 1)), decode_planning_pcm=decode,
+                    extract_segment=AsyncMock(), wait_for_memory=AsyncMock(), engine_is_priced=lambda *a: priced,
+                    service_response_transforms=lambda *a: []):
+                return await stt._execute_chunking(source_path=source, source_stem="source",
+                    fields=[("response_format", "verbose_json")], config=config, post_file=post, cancellation_waiters=(),
+                    deadline_at=asyncio.get_running_loop().time() + 10, on_cancel=None,
+                    cleanup=SimpleNamespace(add=lambda *args: None, release=AsyncMock()), site=RunSite(), piece_format=(16000, 1))
+
+        paused = ((SPEECH, 5), (ROOM, 20), (SPEECH, 5))
+        outcome = await run(paused)
+        self.assertEqual((outcome.mode, outcome.merged_payload["text"]), ("chunked", "part 1 part 3"))
+        self.assertEqual([word["start"] for word in outcome.merged_payload["words"]], [0.1, 24.1])
+        for case in ({"priced": True}, {"native": True}):
+            self.assertEqual((await run(paused, **case)).mode, "passthrough", case)
+        self.assertEqual((await run(((SPEECH, 30),))).mode, "passthrough")
