@@ -58,6 +58,8 @@ POST /v1/audio/transcriptions 404                              # not exercised: 
 POST /openai/v1/audio/transcriptions 404                       # not exercised: was: HTTP status in DENIED
 POST /v1/audio/translations 404                                # not exercised: was: HTTP status in DENIED
 POST /openai/v1/audio/translations 404                         # not exercised: was: HTTP status in DENIED
+POST /v1/live/sessions 503                                     # not exercised: no plan that opens calls is connected here; the connection grant is checked in tests/test_live_calls.py
+POST /openai/v1/live/sessions 503                              # not exercised: no plan that opens calls is connected here; the connection grant is checked in tests/test_live_calls.py
 GET /gateway/v1/media/jobs/{job_id}/content 404                # not exercised: a missing job answers 404 before any model is considered
 GET /v1/assets/{asset_id}/thumbnail 403                    # not exercised: was: HTTP status in DENIED (signed URL, not category-governed, like the content route)
 DELETE /v1/assets/{asset_id} 404                       # not exercised: an unknown sample id answers 404 asset_not_found before any model is considered (owner-scoped, not category-governed)
@@ -97,6 +99,8 @@ DELETE /gateway/v1/requests/{record_id} 404                   # not exercised: a
 DELETE /gateway/v1/requests 403                               # not exercised: the privacy permission is refused before any category rule (tests/test_request_history_routes.py)
 
 [Category resolved-service check: model-facing HTTP route inventory]
+POST /v1/live/sessions 503                                     # not exercised: no plan that opens calls is connected here; the connection grant is checked in tests/test_live_calls.py
+POST /openai/v1/live/sessions 503                              # not exercised: no plan that opens calls is connected here; the connection grant is checked in tests/test_live_calls.py
 GET /gateway/v1/workflows/{workflow_id} 404                    # not exercised: was: HTTP status in DENIED
 GET /gateway/v1/receipts/{request_id} 404                      # not exercised: was: HTTP status in DENIED
 POST /gateway/v1/media/jobs 400                                # not exercised: {"error": {"code": "unsupported_media_job", "message": "Media job inte

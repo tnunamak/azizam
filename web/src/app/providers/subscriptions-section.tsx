@@ -124,7 +124,7 @@ export function SubscriptionsSection({ enabled }: { enabled: boolean }) {
             {sub.status === "connected"
               ? <>
                 {sub.sign_in_ends_soon && <Button onClick={() => run(sub, "reconnect")}>Sign in again</Button>}
-                <Button variant="outline" disabled={isChecking(sub)} onClick={() => requestCheck(sub)}>{isChecking(sub) ? "Checking…" : "Check now"}</Button>
+                {sub.opens !== "calls" && <Button variant="outline" disabled={isChecking(sub)} onClick={() => requestCheck(sub)}>{isChecking(sub) ? "Checking…" : "Check now"}</Button>}
               </>
               : <Button onClick={() => run(sub, "connect")}>{sub.status === "needs_reconnect" ? "Sign in again" : "Connect"}</Button>}
             {sub.status !== "not_connected" && sub.status !== "disconnected" && <Button variant="outline" onClick={() => setDisconnecting(sub)}>Disconnect</Button>}
@@ -153,7 +153,7 @@ export function SubscriptionsSection({ enabled }: { enabled: boolean }) {
               menu={
                 sub.status === "not_connected" || sub.status === "disconnected" ? undefined : (
                   <OverflowMenu label={`Actions for ${subscriptionLabel(sub)}`}>
-                    {sub.status === "connected" && !isChecking(sub) && (
+                    {sub.status === "connected" && sub.opens !== "calls" && !isChecking(sub) && (
                       <OverflowMenuItem onSelect={() => requestCheck(sub)}>Check now</OverflowMenuItem>
                     )}
                     <OverflowMenuItem danger onSelect={() => setDisconnecting(sub)}>
@@ -286,7 +286,21 @@ export function SubscriptionDetails({
           <PlanThroughAzizam sub={sub} now={now} />
         </>
       )}
-      <section aria-label="Models" role="group" className="space-y-2">
+      {sub.opens === "calls" ? (
+        <section aria-label="Live calls" role="group" className="space-y-2">
+          <h3 className="text-sm font-medium">Live calls</h3>
+          <p>
+            Apps can open live voice calls on this plan. The sound goes directly between the person&apos;s device
+            and {sub.display_name || sub.kind}, so Azizam counts the calls but not their length.
+            {!showRouteEditor && (
+              <>
+                {" "}Choose who can open them in{" "}
+                <Link href="/people/" className="underline underline-offset-2">access plans</Link>.
+              </>
+            )}
+          </p>
+        </section>
+      ) : <section aria-label="Models" role="group" className="space-y-2">
       <h3 className="text-sm font-medium">Models</h3>
       {slugs.length > 0 ? (
         <p>
@@ -388,7 +402,7 @@ export function SubscriptionDetails({
           {fallback ? " If a paid key ends up first for someone, it is used directly, not as a fallback." : ""}
         </p>
       )}
-      </section>
+      </section>}
     </div>
   );
 }

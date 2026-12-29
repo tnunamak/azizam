@@ -33,6 +33,8 @@ live_calls:
     x-openai-internal-codex-residency: ["https://api.openai.com/auth", chatgpt_data_residency]
   # The plan has one live model, whatever model of the public API the caller names. The answer names it.
   model: gpt-live-1.1-codex
+  # Where a session names its voice, in the caller's shape and in the plan's.
+  voice_path: [audio, output, voice]
   # The plan's voices. Another voice is not sent, the plan's own default speaks, and the answer says so.
   voices: [sol, arbor, breeze, cove, ember, juniper, maple, spruce, vale]
   # Session fields of the public call shape (POST /v1/live/sessions) -> the names this plan uses.

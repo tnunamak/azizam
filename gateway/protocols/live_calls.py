@@ -37,12 +37,17 @@ _CALL_ID = re.compile(r"[A-Za-z0-9_-]{1,256}")
 class LiveCalls:
     """The request protocol of a connection that opens calls. It has no text models, so no chat request ever reaches it."""
 
+    opens_calls = True
+
     def validate(self, row: Mapping[str, Any], *, source: Any) -> None:
         live = row.get("live_calls")
         if not isinstance(live, Mapping) or not str(live.get("path") or "").startswith("/"):
             raise ValueError(f"{source}: live_calls needs a path")
         if not all(isinstance(live.get(key), str) and live[key] for key in ("model", "data_channel_protocol")):
             raise ValueError(f"{source}: live_calls needs model and data_channel_protocol")
+        voice_path = live.get("voice_path")
+        if not isinstance(voice_path, list) or not voice_path or not all(isinstance(key, str) for key in voice_path):
+            raise ValueError(f"{source}: live_calls.voice_path must be a list of field names")
         if not str((row.get("upstream") or {}).get("base_url") or "").startswith("https://"):
             raise ValueError(f"{source}: upstream.base_url must be an https address")
 
@@ -68,20 +73,22 @@ def read_call(body: Any, live: Mapping[str, Any]) -> tuple[str, dict[str, Any], 
     if not isinstance(sdp, str) or not sdp.startswith("v=0") or len(sdp) > MAX_SDP_CHARS:
         raise RequestError("invalid_request", "transport.sdp must be an SDP offer.", param="transport.sdp")
     names = live.get("session_fields") or {}
+    voice_path = live["voice_path"]
     sent = {names[key]: value for key, value in session.items() if key in names and value is not None}
-    dropped = sorted(f"session.{key}" for key in session if key not in names and key not in ("model", "audio"))
-    audio = session.get("audio")
-    if audio is not None:
-        output = audio.get("output") if isinstance(audio, Mapping) else None
-        voice = output.get("voice") if isinstance(output, Mapping) else None
-        if isinstance(voice, str) and voice.lower() in (live.get("voices") or ()):
-            sent["audio"] = {"output": {"voice": voice.lower()}}
+    dropped = sorted(f"session.{key}" for key in session if key not in names and key not in ("model", voice_path[0]))
+    if session.get(voice_path[0]) is not None:
+        voice = _text_at(session, voice_path).lower()
+        if voice in (live.get("voices") or ()):
+            inner: Any = voice
+            for key in reversed(voice_path[1:]):
+                inner = {key: inner}
+            sent[voice_path[0]] = inner
         else:
-            dropped.append("session.audio")
+            dropped.append(f"session.{voice_path[0]}")
     return sdp, {"model": live["model"], **sent}, dropped
 
 
-def _claim(claims: Mapping[str, Any], path: list[str]) -> str:
+def _text_at(claims: Mapping[str, Any], path: list[str]) -> str:
     value: Any = claims
     for key in path:
         value = value.get(key) if isinstance(value, Mapping) else None
@@ -90,7 +97,7 @@ def _claim(claims: Mapping[str, Any], path: list[str]) -> str:
 
 def call_headers(live: Mapping[str, Any], token: str, call_id: str) -> dict[str, str]:
     claims = token_claims(token)
-    taken = {name: _claim(claims, path) for name, path in (live.get("claim_headers") or {}).items()}
+    taken = {name: _text_at(claims, path) for name, path in (live.get("claim_headers") or {}).items()}
     return {**{str(name): str(value) for name, value in (live.get("headers") or {}).items()},
             **{name: call_id for name in live.get("call_id_headers") or ()},
             **{name: value for name, value in taken.items() if value},

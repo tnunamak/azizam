@@ -361,6 +361,8 @@ export interface ConnectionStatus {
   /** For a local sign-in: the plan type the program reported (never an email). */
   plan_type?: string | null;
   generation?: number;
+  /** Set when the connection opens live voice calls. It has no models then. */
+  opens?: "calls";
   models?: string[];
   /** Each model with the reasoning efforts it advertises (empty when none). */
   model_details?: { slug: string; efforts: string[] }[];

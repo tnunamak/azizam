@@ -72,7 +72,7 @@ def ask(service, body=None, *, person=(CONNECTION,), app=(CONNECTION,)):
 def test_a_call_is_opened_with_the_plan_and_answered_in_the_public_shape(plan):
     service, upstream = plan
     view = connect(service)
-    assert view["status"] == "connected" and view["models"] == [] and "refresh-1" not in json.dumps(view)
+    assert view["status"] == "connected" and view["opens"] == "calls" and "models" not in view and "refresh-1" not in json.dumps(view)
     response, body = ask(service)
     assert response.status_code == 200 and "x-azizam-dropped-params" not in response.headers
     assert body == {"session": {"id": "rtc_123", "model": "gpt-live-1.1-codex"},

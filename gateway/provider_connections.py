@@ -86,7 +86,6 @@ def sign_in_end(ends_at: int | None, *, now: float) -> dict[str, Any]:
 # static import also permits importing the implementation before this module.
 from gateway.connections import oauth_pkce as _oauth_pkce
 from gateway.connections import cli_sign_in as _cli_sign_in
-from gateway.connections import moved_sign_in as _moved_sign_in
 
 
 def connection_service(*, db_path):

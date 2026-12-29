@@ -20,6 +20,8 @@ FIXTURE = Path(__file__).parent / "fixtures" / "route_graph_frozen.json"
 
 # Deliberate additions since the freeze: path prefix -> reason.
 ADDED_PATHS: dict[str, str] = {
+    "/v1/live/sessions": "opens a live spoken call on a connected plan the person's and the app's access plans hold; tests/test_live_calls.py covers it",
+    "/openai/v1/live/sessions": "opens a live spoken call on a connected plan the person's and the app's access plans hold; tests/test_live_calls.py covers it",
     "/admin/api/engines/process-preview": "owner-only dry run of the command a definition's process_template makes from slot values; stores and runs nothing; "
                                           "tests/test_engine_process_template.py covers it",
     "/admin/api/operator/adapter-uploads": "owner-only switch and size cap for member adapter uploads (read and write, audited, step-up on write); "
@@ -260,7 +262,9 @@ def test_the_openapi_document_is_unchanged(monkeypatch) -> None:
             # def8c1a22e8c547d3909cd9269a7224df8ba7f36db52ec24452a6233c9f75a21.
             # Re-captured 2026-12-25: POST /me/api/jobs/{job_id}/cancel is new, and nothing else moved. Before,
             # 357929a6d62f9cb38e580ec51bcfba0b84d4d9673b7c5aacb643551a2091156e.
-        assert route_graph.openapi_digest(proxy.app) == "7080f423aa90a98badce89d1b8dc931a3bc2339dc28fbd73e335f6b5e467cb62"
+            # Re-captured 2026-12-29: POST /v1/live/sessions and its /openai twin are new, and nothing else moved. Before,
+            # 7080f423aa90a98badce89d1b8dc931a3bc2339dc28fbd73e335f6b5e467cb62.
+        assert route_graph.openapi_digest(proxy.app) == "d6d7aab36ff50bfe145a11e546780709e7e21d96c69ecebde720e270f41968ff"
     # Re-captured 2026-12-11: the frozen digest moved from a8de91f3... to 1c0ca46d... in commit 37c671b1f, which changed the
     # Ideogram 4.6 width and height help text that this document publishes. The reduced-set assertion above is unchanged.
     # Re-captured 2026-12-11: the frozen digest moved from 1c0ca46d... to 73202a89... in commit 491cbcb82, which makes the
@@ -286,5 +290,6 @@ def test_the_openapi_document_is_unchanged(monkeypatch) -> None:
     # Re-captured 2026-12-25: b9b4ffce... to c698196a... for POST /me/api/jobs/{job_id}/cancel.
     # Re-captured 2026-12-26: c698196a... to f8fdfba3... for the two workflows that follow a given sound, and the upright sizes and
     # default size of the two workflows between two pictures.
+    # Re-captured 2026-12-29: f8fdfba3... to 1bcce7b6... for POST /v1/live/sessions and its /openai twin.
     proxy.app.openapi_schema = None
     assert route_graph.openapi_digest(proxy.app) == _frozen()["openapi_sha256"]

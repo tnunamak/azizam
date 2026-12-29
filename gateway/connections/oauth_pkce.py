@@ -358,3 +358,6 @@ def validate(config: Mapping[str, Any], *, source: Any) -> None:
 
 
 CONNECT_MECHANISMS["oauth-pkce-dynamic"] = OAuthPkceMechanism()
+
+# It extends the class above, so it can only be imported from here.
+from gateway.connections import moved_sign_in as _moved_sign_in  # noqa: E402,F401
