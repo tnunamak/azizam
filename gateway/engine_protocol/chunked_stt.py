@@ -16,7 +16,7 @@ Operations (``invoke``); the operation names the route:
 - ``stt.transcribe`` (``/v1/audio/transcriptions``) and ``stt.translate``
   (``/v1/audio/translations``).
 
-  With an ``SttRun``: one client for the run; the 16 kHz WAV preparation when
+  With an ``SttRun``: one client for the run; the protocol's WAV preparation when
   the engine accepts only that; the chunk plan, the chunk posts and the merge
   (``stt_chunking.execute_chunking``); then, when no chunked answer settled it,
   the relay of the engine's event stream (``run.stream``) or one direct post.
@@ -102,7 +102,7 @@ class SttRun(CanonicalRequest):
     on_attempt_started: Callable[[int], None]
     on_outcome: Callable[[stt_chunking.ChunkingOutcome], None]
     on_whole_file_attempt: Callable[[], None] | None = None   # called when the whole upload is sent in one request
-    wav16k_input: bool = False      # the engine reads only 16 kHz mono WAV: decode the upload first
+    wav16k_input: bool = False      # the service's existing switch for whole-upload WAV conversion
     stream: bool = False            # relay the engine's event stream when no chunked answer settled the run
     resource_lease: stt_chunking.SttResourceLease | None = None
     # Where the run is (its stage, the piece, the plan and the progress), kept by the adapter for core's receipt and
@@ -197,11 +197,13 @@ def _body_sent_marks(client: httpx.AsyncClient, site: stt_failure.RunSite) -> No
 class _RunWire:
     """The requests of one run, over the run's one client."""
 
-    def __init__(self, label: str, client: httpx.AsyncClient, url: str, run: SttRun, filenames: Mapping[str, str] | None = None) -> None:
+    def __init__(self, label: str, client: httpx.AsyncClient, url: str, run: SttRun, filenames: Mapping[str, str] | None = None,
+                 normalized_wav: Mapping[str, int] | None = None) -> None:
         self._label = label
         self._client = client
         self._url = url
         self._run = run
+        self._wav = normalized_wav or _DEFAULT_PROTOCOL.normalized_wav
         self._filenames = filenames if filenames is not None else load_shipped_description(_DEFAULT_PROTOCOL.id).multipart_filenames
 
     def _request(self, files: list[tuple[str, tuple[str, Any, str]]]) -> httpx.Request:
@@ -252,14 +254,16 @@ class _RunWire:
                 await cleanup.release(f"direct_upload_handle_{index}", handle.close)
 
     async def prepared_wav(self, upload: Any) -> Path:
-        """Decode the upload to 16 kHz mono WAV, the only input audio.cpp engines accept."""
+        """Decode the upload to the protocol's interleaved PCM16 WAV format."""
         run = self._run
-        destination = run.workspace / "normalized-16k.wav"
+        destination = run.workspace / "normalized.wav"
         stt_chunking._validate_media_paths(stt_chunking.source_path(upload), run.execution, destination)
         private_io.create_private_file(destination)
         run.cleanup.add("normalized_wav", lambda: destination.unlink(missing_ok=True))
-        pcm_limit = min(run.execution.max_decoded_bytes, int(run.execution.max_duration_seconds * 16000) * 2)
-        trial_limit = pcm_limit + 2
+        rate, channels = self._wav["sample_rate"], self._wav["channels"]
+        frame_bytes = channels * 2
+        pcm_limit = min(run.execution.max_decoded_bytes, int(run.execution.max_duration_seconds * rate) * frame_bytes)
+        trial_limit = pcm_limit + frame_bytes
         try:
             if run.resource_lease is not None:
                 run.site.at("probe")
@@ -267,7 +271,7 @@ class _RunWire:
                     cancellation_waiters=run.cancellation_waiters, deadline_at=run.deadline_at, on_cancel=run.on_cancel,
                     enforce_format_limits=False)  # The output is normalized before format admission.
                 if probed.duration_seconds > 0:
-                    trial_limit = min(trial_limit, (int(probed.duration_seconds * 16000) + 2) * 2)
+                    trial_limit = min(trial_limit, (int(probed.duration_seconds * rate) + 2) * frame_bytes)
             run.site.at("decode")
             while True:
                 if run.resource_lease is not None:
@@ -277,8 +281,8 @@ class _RunWire:
                     [
                         "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
                         "-i", os.fspath(stt_chunking.source_path(upload)),
-                        "-vn", "-ac", "1", "-ar", "16000", "-acodec", "pcm_s16le",
-                        "-t", str(trial_limit / 32000), "-fs", str(trial_limit + 128),
+                        "-vn", "-ac", str(channels), "-ar", str(rate), "-acodec", "pcm_s16le",
+                        "-t", str(trial_limit / (rate * frame_bytes)), "-fs", str(trial_limit + 128),
                         os.fspath(destination),
                     ],
                     timeout_seconds=run.execution.timeout_seconds,
@@ -288,22 +292,19 @@ class _RunWire:
                     max_output_bytes=run.execution.max_media_output_bytes,
                 )
                 with wave.open(os.fspath(destination)) as audio:
-                    decoded_bytes = audio.getnframes() * 2
-                if decoded_bytes < trial_limit or trial_limit == pcm_limit + 2:
+                    decoded_bytes = audio.getnframes() * frame_bytes
+                if decoded_bytes < trial_limit or trial_limit == pcm_limit + frame_bytes:
                     break
-                trial_limit = min(pcm_limit + 2, trial_limit * 2)
+                trial_limit = min(pcm_limit + frame_bytes, trial_limit * 2)
         except stt_chunking.SttMediaCommandFailed as error:
             # ffmpeg ran and refused the file: the caller sent something that is not audio.
             raise stt_chunking.SttInvalidAudio("STT input is not readable audio",
                                                **stt_chunking.unreadable_audio_facts(error)) from error
         size = destination.stat().st_size if destination.exists() else 0
-        if size <= 44:
+        if not decoded_bytes:
             raise stt_chunking.SttInvalidAudio("STT input holds no decodable audio")
-        if size > run.execution.max_decoded_bytes:
+        if size > run.execution.max_decoded_bytes or decoded_bytes > pcm_limit:
             raise stt_chunking.SttResourceLimitExceeded("Decoded audio exceeds the configured STT limit")
-        with wave.open(os.fspath(destination)) as audio:
-            if audio.getnframes() * 2 > pcm_limit:
-                raise stt_chunking.SttResourceLimitExceeded("Decoded audio exceeds the configured STT limit")
         return destination
 
     async def open_stream(self, path: Path, filename: str) -> TranscriptReply | StreamReply:
@@ -339,6 +340,7 @@ class ChunkedSttAdapter:
         self.adapter_id = description.adapter_identity
         self.built_from = AdapterOrigin.of(description)
         self.label = description.label or _DEFAULT_LABEL
+        self._wav = description.normalized_wav or _DEFAULT_PROTOCOL.normalized_wav
         self._filenames = description.multipart_filenames
         if not self._filenames:
             raise ValueError("multipart_filenames is required")
@@ -409,7 +411,7 @@ class ChunkedSttAdapter:
         execution = run.execution
         client = bound_wire.client(conn, timeout=timeout)
         run.cleanup.add("http_client", client.aclose)
-        wire = _RunWire(self.label, client, url, run, self._filenames)
+        wire = _RunWire(self.label, client, url, run, self._filenames, self._wav)
         uploads = run.uploads
         prepared_source: Path | None = None
         if len(uploads) == 1:

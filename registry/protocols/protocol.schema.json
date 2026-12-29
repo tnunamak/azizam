@@ -62,6 +62,16 @@
       "type": "object",
       "description": "The selector form a binding of this engine accepts (gateway/output_selectors.py). Checked when the file loads; a malformed block refuses the whole description."
     },
+    "normalized_wav": {
+      "description": "Sample rate in Hz and channels for generated transcription WAV files.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sample_rate", "channels"],
+      "properties": {
+        "sample_rate": {"type": "integer", "minimum": 8000, "maximum": 48000},
+        "channels": {"type": "integer", "minimum": 1, "maximum": 2}
+      }
+    },
     "multipart_filenames": {
       "type": "object",
       "additionalProperties": false,

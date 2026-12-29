@@ -206,6 +206,7 @@ class ProtocolDescription:
     label: str = ""
     binding: str = ""
     retention_facts: tuple[Mapping[str, Any], ...] = ()
+    normalized_wav: Mapping[str, int] = field(default_factory=dict)
     multipart_filenames: Mapping[str, str] = field(default_factory=dict)
     result_selectors: SelectorDescriptor | None = None
     progress_phases: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
@@ -427,6 +428,8 @@ class _Compiler:
             self.bad("binding_fields", str(exc))
         if doc.get("implementation") and not executor.startswith("adapter:"):
             self.bad("implementation", "only an adapter executor selects a reviewed implementation")
+        if "normalized_wav" in doc and doc.get("implementation") != "chunked_transcription":
+            self.bad("normalized_wav", "only a chunked transcription protocol prepares WAV audio")
         if doc.get("multipart"):
             if binding_descriptor is None or binding_descriptor.check_targets != "form" or binding_descriptor.inputs_via != "map":
                 self.bad("multipart", "requires a form binding with mapped inputs")
@@ -448,6 +451,7 @@ class _Compiler:
             binding=str(doc.get("binding") or ""),
             retention_facts=tuple(copy.deepcopy(doc.get("retention_facts") or ())),
             result_selectors=selectors, binding_descriptor=binding_descriptor,
+            normalized_wav=MappingProxyType({k: int(v) for k, v in doc.get("normalized_wav", {}).items()}),
             multipart_filenames=MappingProxyType(dict(doc.get("multipart_filenames") or {})),
             progress_phases=MappingProxyType({k: tuple(v) for k, v in (doc.get("progress_phases") or {}).items()}),
             card_use=MappingProxyType(dict(doc.get("card_use") or {})),

@@ -1,0 +1,69 @@
+"""The selected transcription protocol controls the audio an engine receives."""
+import io
+import wave
+
+import httpx
+import pytest
+import yaml
+
+from gateway.engine_protocol import description, reviewed
+from tests.support.fake_upstream import fake_upstreams  # noqa: F401
+from tests.test_engine_protocol_adapter import STT_CONN, _serve_stt, _stt_run, _Upload, run
+
+
+def document():
+    return yaml.safe_load((description.REGISTRY_DIR / "chunked-stt.yml").read_text())
+
+
+@pytest.mark.parametrize("field,bad", [
+    ("sample_rate", 0), ("sample_rate", 48001), ("sample_rate", "16000"),
+    ("channels", True), ("channels", 3), ("channels", 1.5), ("rate", 16000),
+])
+def test_bad_audio_format_refused_when_loading_protocol(field, bad):
+    doc = document()
+    doc.setdefault("normalized_wav", {})[field] = bad
+    with pytest.raises(description.DescriptionError, match="normalized_wav"):
+        description.parse_description(doc, source="test.yml")
+
+
+@pytest.mark.parametrize("custom", [False, True])
+def test_service_wav_has_requested_frames_and_continuous_times(fake_upstreams, tmp_path, monkeypatch, custom):
+    doc = document()
+    doc.update(id="dictation", executor="adapter:dictation")
+    rate, channels = (24000, 2) if custom else (16000, 1)
+    if custom:
+        doc["normalized_wav"] = {"sample_rate": rate, "channels": channels}
+    else:
+        doc.pop("normalized_wav", None)  # an existing owner's description
+    protocol = description.parse_description(doc, source="dictation.yml")
+    monkeypatch.setattr(reviewed, "_documents", lambda directory: {"dictation": protocol})
+    adapter = reviewed.adapter_for_backend({"protocol": "dictation"}, "transcriptions")
+    source = tmp_path / "recording.wav"
+    with wave.open(str(source), "wb") as wav:
+        wav.setparams((1, 2, 8000, 0, "NONE", ""))
+        wav.writeframes(bytes(8000 * 2 * 5))
+    seen = _serve_stt(fake_upstreams, lambda request: httpx.Response(200, json={
+        "text": "words", "segments": [{"start": 0, "end": 9, "text": "words"}]}))
+
+    async def go():
+        upload = _Upload(source)
+        call, _ = _stt_run(tmp_path, [("file", upload)], enabled=True, threshold_seconds=3,
+                           target_seconds=2, search_seconds=0, max_segment_seconds=2)
+        call.wav16k_input = True
+        call.fields = [("response_format", "verbose_json")]
+        call.multipart_fields = dict(call.fields)
+        try:
+            return await adapter.invoke(STT_CONN, "stt.transcribe", call)
+        finally:
+            await call.cleanup.aclose()
+            upload.file.close()
+
+    reply = run(go())
+    assert reply.mode == "chunked"
+    assert reply.body["duration"] == 5
+    assert [(s["start"], s["end"]) for s in reply.body["segments"]] == [(0, 2), (2, 4), (4, 5)]
+    assert len(seen) == 3
+    for request, seconds in zip(seen, (2, 2, 1)):
+        with wave.open(io.BytesIO(request.content[request.content.index(b"RIFF"):])) as wav:
+            assert (wav.getframerate(), wav.getnchannels(), wav.getsampwidth()) == (rate, channels, 2)
+            assert wav.getnframes() == seconds * rate
