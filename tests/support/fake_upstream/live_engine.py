@@ -16,6 +16,7 @@ Modes:
   ``slow``                    ``settled`` with ``delay_s`` before every event.
   ``status``                  answers ``status_code`` with a small JSON error before any stream.
   ``hang``                    reads the body but never answers; ``client_closed`` shows when the client gave up.
+  ``keepalives``              answers 200 and then sends only comment lines, without end.
   ``truncated``               answers 200 and ends the response at once, with no event and no final.
 """
 from __future__ import annotations
@@ -151,6 +152,12 @@ class FakeLiveEngine:
                         await writer.drain()
                         request.finished = True
                         return
+                    if self.mode == "keepalives":
+                        writer.write(conn.send(h11.Response(status_code=200, headers=[("content-type", "text/event-stream")])))
+                        while True:
+                            writer.write(conn.send(h11.Data(data=b": keepalive\n\n" * 64)))
+                            await writer.drain()
+                            await asyncio.sleep(0)
                     if self.mode == "status":
                         body = json.dumps({"error": {"message": self.fail_text}}).encode()
                         writer.write(conn.send(h11.Response(status_code=self.status_code, headers=[
