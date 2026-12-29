@@ -174,12 +174,15 @@ class LongSilenceTests(unittest.IsolatedAsyncioTestCase):
         paused = ((SPEECH, 5), (ROOM, 20), (SPEECH, 5))
         outcome = await run(paused)
         self.assertEqual((outcome.mode, outcome.merged_payload["text"]), ("chunked", "part 1 part 3"))
+        self.assertTrue(outcome.cut_at_silences)   # the measurement of an engine's settings follows this
         first, last = (word["start"] for word in outcome.merged_payload["words"])
         self.assertEqual(first, 0.1)
         self.assertTrue(23.5 <= last <= 24.7, last)
         clicked = ((SPEECH, 5), (ROOM, 10), (SPEECH, 0.2), (ROOM, 10), (SPEECH, 5))
         outcome = await run(clicked, refuses=(2, 3, 4))
         self.assertEqual((outcome.mode, outcome.merged_payload["text"]), ("chunked", "part 1 part 5"))
+        long = await run(((SPEECH, 40), (ROOM, 10), (SPEECH, 40)), priced=True, refuses=())
+        self.assertEqual((long.mode, long.cut_at_silences), ("chunked", False))
         for case in ({"priced": True}, {"native": True}):
             self.assertEqual((await run(paused, **case)).mode, "passthrough", case)
         self.assertEqual((await run(((SPEECH, 30),))).mode, "passthrough")

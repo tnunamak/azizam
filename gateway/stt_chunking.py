@@ -529,6 +529,7 @@ class ChunkingOutcome:
     upstream_response: UpstreamResponse | None = None
     # Upper bound from decoded PCM, including one planning sample when resampled.
     verified_duration_seconds: float | None = None
+    cut_at_silences: bool = False
 
 
 @dataclass
@@ -1959,7 +1960,7 @@ async def _execute_chunking(
             duration_seconds=round(segments[-1][1] * piece_rate) / piece_rate, sample_rate=piece_rate)
     except SttChunkResponseError as error:
         raise SttChunkResponseError("STT chunk replies could not be merged", cause="merge_failed") from error
-    return ChunkingOutcome("chunked", attempts_started, merged_payload=merged)
+    return ChunkingOutcome("chunked", attempts_started, merged_payload=merged, cut_at_silences=bool(silences))
 
 
 MEMORY_LOOK_EVERY_S = 1.0
