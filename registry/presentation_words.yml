@@ -1,5 +1,8 @@
 # Cleanup vocabulary is ordered. Algorithms and case rules stay in Python.
 schema_version: 1
+
+# Home uses kept engine file lists for these product capabilities.
+home_inventory_capabilities: [image, video]
 provider_suffixes:
   - ' (provider)'
   - ' (Provider)'

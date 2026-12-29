@@ -27,7 +27,7 @@ from gateway.availability import (FILE_MISSING, NOT_CONNECTED, AvailabilityProje
                                   project_capability, project_service)
 from gateway.capabilities import Capability, _derive_input_modalities, summarize_capability, capability_with_policy_view
 from gateway.capability_ids import POLICY_PROTOCOLS as _PROTOCOLS
-from gateway.model_presentation import (product_capability, capability_presentation,
+from gateway.model_presentation import (HOME_INVENTORY_CAPABILITIES, product_capability, capability_presentation,
                                         group_product_capabilities, product_status_summary)
 from gateway.request_source import gateway_ui_request
 from gateway.runtime_auth import RuntimeIdentity, hash_api_key, make_policy_request
@@ -265,7 +265,7 @@ def _capability_rows(capabilities, evidence, registry=None, alias_views=None, wo
             reason = str(composed.get("reason_code") or state)
             product_availability = dict(composed)
         else:
-            media_inventories = inventories if product_capability(cap) in {"image", "video"} else None
+            media_inventories = inventories if product_capability(cap) in HOME_INVENTORY_CAPABILITIES else None
             projection = project_capability(cap, service_records=registry or {}, evidence=evidence, records=records,
                                             inventories=media_inventories)
             state = projection.status
