@@ -3748,7 +3748,7 @@ async def build_status_payload(config: dict) -> dict:
         if any(row.get("service_id") == chat[0] and row.get("live_status") == "stopped"
                for row in backends or []):
             chat_evidence = "chat service stopped"
-        elif isinstance(props, Mapping) and (props.get("model_alias") or props.get("model_path")):
+        elif any(_reported_chat_model(props)):
             chat_evidence = "chat service reports a loaded model"
 
     # Phase 2: the sections that read phase 1 answers. The backend history is read here and written by the backend
@@ -4017,6 +4017,12 @@ async def build_status_payload(config: dict) -> dict:
     }
 
 
+def _reported_chat_model(props: Mapping[str, Any] | None) -> tuple[str | None, str | None]:
+    if not isinstance(props, Mapping):
+        return None, None
+    return props.get("model_alias"), props.get("model_path")
+
+
 def _build_models(
     config: dict,
     props: Optional[dict],
@@ -4041,14 +4047,11 @@ def _build_models(
 
     props_total_slots = None
     props_n_ctx = None
-    props_model_alias = None
-    props_model_path = None
+    reported_alias, reported_path = _reported_chat_model(props)
     vision_modality = None
     speculative_type = None
     if isinstance(props, dict):
         props_total_slots = props.get("total_slots")
-        props_model_alias = props.get("model_alias")
-        props_model_path = props.get("model_path")
         modalities = props.get("modalities") or {}
         if isinstance(modalities, dict):
             vision_modality = modalities.get("vision")
@@ -4109,7 +4112,7 @@ def _build_models(
 
     tts = _resolve_tts_engine(args, speech_health, _speech_unit(config))
 
-    loaded_name = props_model_alias or (Path(loaded_path).name if loaded_path else None)
+    loaded_name = reported_alias or (Path(loaded_path).name if loaded_path else None)
     if vision_modality is not None:
         vision_capable = bool(vision_modality)
     else:
@@ -4122,7 +4125,7 @@ def _build_models(
     tensor_split_info = _annotate_tensor_split(tensor_split_raw)
 
     return {
-        "loaded_llm_path": props_model_path or loaded_path,
+        "loaded_llm_path": reported_path or loaded_path,
         "loaded_llm_name": loaded_name,
         _CHAT_WORDS["aux_path_key"]: aux_path,
         "vision_capable": vision_capable,
