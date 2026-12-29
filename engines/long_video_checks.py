@@ -145,9 +145,23 @@ def largest_step(clip: Clip) -> float:
 
 
 def flash(clip: Clip) -> float:
-    """The largest change of brightness that one frame has against both its neighbours."""
+    """The largest change of brightness that a flash of one or two frames has against the frames on either side of it.
+
+    One frame is held against the mean of its two neighbours. Two frames in a row are held against the frame before and the
+    frame after both, because in a flash of two frames each one is the other's neighbour, which halves the first score. Two
+    frames count only when both are lighter, or both darker, than both frames around them: a fade, or a change that stays at
+    a new level, reads as before."""
     light = clip.light
-    return max(abs(light[i] - (light[i - 1] + light[i + 1]) / 2) for i in range(1, len(light) - 1))
+    one = max(abs(light[i] - (light[i - 1] + light[i + 1]) / 2) for i in range(1, len(light) - 1))
+    return max(one, max((_two_frame_flash(light, i) for i in range(1, len(light) - 2)), default=0.0))
+
+
+def _two_frame_flash(light: list[float], i: int) -> float:
+    """Frames ``i`` and ``i + 1`` against the mean of frames ``i - 1`` and ``i + 2``; 0 unless both lie beyond both."""
+    pair, around = (light[i], light[i + 1]), (light[i - 1], light[i + 2])
+    if min(pair) > max(around) or max(pair) < min(around):
+        return abs(sum(pair) - sum(around)) / 2
+    return 0.0
 
 
 def from_outside(clip: Clip) -> float:
