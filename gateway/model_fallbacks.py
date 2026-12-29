@@ -143,6 +143,8 @@ def error_code(raw: bytes) -> str | None:
     try:
         error = json.loads(raw).get("error")
         code = error.get("code") or error.get("type")
+        if code in _CANNOT_CODES and error.get("param") == "reasoning":
+            return "invalid_reasoning"  # the field itself has the wrong shape: no other model reads it better
     except (ValueError, AttributeError):
         return None
     return code if isinstance(code, str) and _REASON.fullmatch(code) else None

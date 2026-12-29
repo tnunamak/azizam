@@ -14,6 +14,7 @@ import contextlib
 import hashlib
 import json
 import logging
+import mmap
 import os
 import re
 import shutil
@@ -29,19 +30,18 @@ from gateway.workflow_runtime_types import MEDIA_PATH_UNSUPPORTED, MediaRef, Run
 
 log = logging.getLogger(__name__)
 
-HEAD_BYTES = 4096                       # what the type measurement may read
 _KEY = re.compile(r"^[A-Za-z0-9_.-]{1,80}$")
 _TYPE = re.compile(r"^[a-z0-9][a-z0-9.+-]*/[a-z0-9][a-z0-9.+-]*$")
 
-# measure(head bytes, caller-declared type) -> the measured media type, or None when the bytes are not a known type.
+# measure(the whole stored file, caller-declared type) -> the measured media type, or None when the bytes are not a known type.
 Measure = Callable[[bytes, "str | None"], "str | None"]
 
 
-def measured_type(head: bytes, wire_media_type: str | None) -> str | None:
+def measured_type(data: bytes, wire_media_type: str | None) -> str | None:
     """The default measurement: the type the bytes show (the sniffer every upload route uses), never the caller's word.
     Bytes of no known type measure as the unidentified type, which only an input that names it accepts. The declared
     type is not read here; the ``MediaRef`` keeps it as ``wire_media_type`` for the wire."""
-    return sniff(head, None)[0]
+    return sniff(data, None)[0]
 
 
 def _safe_key(key: str) -> str:
@@ -116,7 +116,7 @@ class FileRequestSpool:
         key = uuid.uuid4().hex
         self._dir.mkdir(parents=True, exist_ok=True)
         path = self._dir / key
-        digest, size, head = hashlib.sha256(), 0, b""
+        digest, size = hashlib.sha256(), 0
         try:
             with open(path, "xb") as out:
                 async for chunk in chunks:
@@ -125,11 +125,9 @@ class FileRequestSpool:
                         path.unlink(missing_ok=True)
                         return RunRefused(413, "payload_too_large",
                                           f"{input_name}: the file is larger than {self._max_bytes} bytes")
-                    if len(head) < HEAD_BYTES:
-                        head += chunk[:HEAD_BYTES - len(head)]
                     digest.update(chunk)
                     out.write(chunk)
-            measured = self._measure(head, wire_media_type)
+            measured = self._measured(path, size, wire_media_type)
         except BaseException:
             path.unlink(missing_ok=True)
             raise
@@ -138,6 +136,13 @@ class FileRequestSpool:
             return RunRefused(415, "unsupported_media_type", f"{input_name}: the file type is not recognised")
         return MediaRef(digest="sha256:" + digest.hexdigest(), media_type=measured, size=size, filename=filename,
                         wire_media_type=wire_media_type, spool_key=f"{self._request}-{key}")
+
+    def _measured(self, path: Path, size: int, wire_media_type: str | None) -> str | None:
+        """The type of the whole file, mapped and not read into memory: a file may say at its end what it holds."""
+        if not size:
+            return self._measure(b"", wire_media_type)
+        with open(path, "rb") as stored, mmap.mmap(stored.fileno(), 0, access=mmap.ACCESS_READ) as data:
+            return self._measure(data, wire_media_type)
 
     def release(self) -> None:
         """Delete every staged file that no job adopted. Safe to call twice."""

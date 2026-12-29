@@ -130,6 +130,13 @@ def test_a_fault_of_the_request_or_the_caller_is_the_answer(status, code):
     assert run.models == ["local"] and response.status_code == status and code in raw
 
 
+def test_a_reasoning_field_of_the_wrong_shape_is_the_answer():
+    wrong = {"error": {"code": "plan_unsupported_reasoning_effort", "message": "reasoning must be an object.", "param": "reasoning"}}
+    run = Run({"local": JSONResponse(wrong, 400)})
+    response, raw = run.go()
+    assert run.models == ["local"] and response.status_code == 400 and "must be an object" in raw
+
+
 @pytest.mark.parametrize("status", [400, 404, 413, 429, 503])
 def test_a_later_model_that_does_not_fit_is_passed_over(status):
     run = Run({"local": refused(503), "cloud": refused(status, "no_fit"), "last": ok()})

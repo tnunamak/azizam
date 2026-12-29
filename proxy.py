@@ -30975,8 +30975,7 @@ def _new_row_spool() -> request_spool.FileRequestSpool:
     limits = _WORKFLOW_RUN_PORT.result_limits()
     # The bytes decide a file's type, as for every other upload: the declared type never makes a file something it is not.
     return request_spool.FileRequestSpool(
-        _workflow_run_spool_root(), max_bytes=getattr(limits, "max_asset_bytes", 256 * 1024 * 1024),
-        measure=lambda head, _declared: media_inputs.measure(head).media_type)
+        _workflow_run_spool_root(), max_bytes=getattr(limits, "max_asset_bytes", 256 * 1024 * 1024))
 
 
 # Receipts that a row handed off to the run core, by request id, until the core closes them at the job's end.
