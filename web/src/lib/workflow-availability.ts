@@ -15,7 +15,7 @@ export interface WorkflowAvailability {
    * engines, naming the engine it waits on ("ComfyUI is down.").
    */
   reason?: string;
-  missing?: { kind: "model" | "node"; name: string }[];
+  missing?: { kind: "model" | "node" | "custom_node"; name: string }[];
   /** The engine that limits a composed workflow; used for the owner's link. */
   engine?: string;
   /** The owner's own sentence, for everyone, while a mode keeps its engine out of use. */
@@ -132,7 +132,7 @@ export function workflowAvailabilityView(
 
   const missing = availability.missing?.filter(({ name }) => name.trim()) ?? [];
   if (!missing.length) return view;
-  const nodes = missing.filter(({ kind }) => kind === "node").length;
+  const nodes = missing.filter(({ kind }) => kind === "node" || kind === "custom_node").length;
   const files = missing.length - nodes;
   const counts = [
     nodes ? `${nodes} ${nodes === 1 ? "node" : "nodes"}` : "",

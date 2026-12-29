@@ -288,7 +288,7 @@ describe("Missing files", () => {
       available: false,
       reason: "Install what this workflow needs.",
       reason_code: "required_file_missing",
-      missing: [{ kind: "model", name: "dreamy-lines-v2.safetensors" }, { kind: "node", name: "SketchTiler" }],
+      missing: [{ kind: "model", name: "dreamy-lines-v2.safetensors" }, { kind: "custom_node", name: "SketchTiler" }],
       engine: "picture-box",
     } as CatalogRow["availability"],
   });
