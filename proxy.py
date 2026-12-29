@@ -433,6 +433,7 @@ from gateway.image_output import (
     quality_steps_from_manifest,
 )
 from gateway.litellm_runtime import write_litellm_config_artifact
+from gateway import engine_request_fields
 from gateway.litellm_substrate import (
     engine_headers,
     litellm_known_model_names,
@@ -440,6 +441,7 @@ from gateway.litellm_substrate import (
     litellm_public_model_records,
     litellm_public_model_service_ids,
     record_served_model_id,
+    routed_engine_fields,
     serving_service_id,
     set_own_listen_port,
 )
@@ -37350,6 +37352,7 @@ async def _forward_current_loaded_openai_request(
                 headers=headers,
                 body=execution_body,
                 read_timeout=connection.read_timeout,
+                engine_fields=engine_request_fields.select(record, body),
             )
 
             record_request_shape_stage(
@@ -37704,6 +37707,8 @@ async def _forward_litellm_proxy_request(
         ),
         body=body,
         read_timeout=read_timeout,
+        engine_fields=routed_engine_fields(live_registry, model_name, body_for_litellm, pinned_service=route_service_id),
+        through_router=True,
     )
 
     terminal_body = body_for_litellm
@@ -38599,6 +38604,7 @@ async def _forward_internal_litellm_local_upstream(
         headers=connection.headers,
         body=json.dumps(body).encode("utf-8"),
         read_timeout=connection.read_timeout,
+        engine_fields=engine_request_fields.select(record, body),
     )
 
     # This route runs behind LiteLLM's own httpx client, not the original
