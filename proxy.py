@@ -9160,7 +9160,7 @@ def _parse_asset_id(asset_id: str) -> tuple[str, str] | None:
     kind, digest = asset_id.split("_", 1)
     if kind not in _ASSET_SUFFIXES_BY_KIND:
         return None
-    if len(digest) != 64 or not all(c in "0123456789abcdef" for c in digest):
+    if re.fullmatch(r"[0-9a-f]{64}", digest) is None:
         return None
     return kind, digest
 
@@ -9170,24 +9170,25 @@ def asset_cache_path(asset_id: str) -> Optional[Path]:
     if parsed is None:
         return None
     kind, digest = parsed
-    candidates = [IMAGE_CACHE_DIR / f"{digest}{suffix}" for suffix in _ASSET_SUFFIXES_BY_KIND[kind]]
-    # An id with no fixed suffixes (ast_) has no probe list; the listing finds its file.
-    default = candidates[0] if candidates else IMAGE_CACHE_DIR / f"{digest}.bin"
+    suffixes = _ASSET_SUFFIXES_BY_KIND[kind]
     listed = directory_index.names(IMAGE_CACHE_DIR)  # one listing for every asset, not five probes each
     if listed is None:
-        for candidate in candidates:
+        for suffix in suffixes:
+            candidate = IMAGE_CACHE_DIR / (digest + suffix)
             if candidate.exists():
                 return candidate
         try:
             listed = os.listdir(IMAGE_CACHE_DIR)
         except OSError:
-            return default
-    found = next((candidate for candidate in candidates if candidate.name in listed), None)
-    if found is not None:
-        return found
+            listed = []
+    # Test names in suffix order before building the one path we need.
+    for suffix in suffixes:
+        name = digest + suffix
+        if name in listed:
+            return IMAGE_CACHE_DIR / name
     # The output kept its own suffix (a .gif or .webp from ComfyUI `gifs` or `images`).
     other = directory_index.stored_name(listed, digest)
-    return IMAGE_CACHE_DIR / other if other else default
+    return IMAGE_CACHE_DIR / (other or digest + (suffixes[0] if suffixes else ".bin"))
 
 
 def asset_media_type(asset_id: str, path: Path | None = None) -> str:

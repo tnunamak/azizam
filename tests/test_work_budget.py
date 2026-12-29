@@ -531,10 +531,19 @@ def test_finding_an_asset_file_costs_no_probe_once_the_directory_is_listed(tmp_p
         probes.append(self.name)
         return real(self, *args, **kwargs)
 
-    with patch.object(P, "exists", counting):
+    joined = []
+    join = P.__truediv__
+
+    def join_path(self, name):
+        if self == cache:
+            joined.append(name)
+        return join(self, name)
+
+    with patch.object(P, "exists", counting), patch.object(P, "__truediv__", join_path):
         found = [proxy.asset_cache_path(f"aud_{n:064x}") for n in range(30)]
         found += [proxy.asset_cache_path(f"aud_{n:064x}") for n in range(30)]
     assert [path.name for path in found[:30]] == [f"{n:064x}.mp3" for n in range(30)]
+    assert joined == [path.name for path in found], "only build paths for the chosen files"
     assert probes == [], f"{len(probes)} exists() probes for 60 lookups"
     first_suffix = proxy._ASSET_SUFFIXES_BY_KIND["aud"][0]
     assert proxy.asset_cache_path(f"aud_{12345:064x}").name == f"{12345:064x}{first_suffix}"  # absent: the first candidate
