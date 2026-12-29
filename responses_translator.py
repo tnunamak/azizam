@@ -24,7 +24,9 @@ Mapping summary (Responses -> Chat Completions, on request):
   max_output_tokens             -> max_tokens
   max_completion_tokens         -> max_tokens (fallback spelling)
   temperature/top_p/metadata    -> pass through
-  reasoning.effort=none|minimal -> thinking off (registry/thinking_controls.yml)
+  reasoning.effort=none         -> thinking off (registry/thinking_controls.yml)
+  reasoning.effort=minimal      -> defer to the selected model's levels when requested,
+                                   otherwise use the binary thinking switch
   reasoning.effort, any other   -> reasoning_effort
   stream                        -> stream (event format differs; see translate_stream)
 

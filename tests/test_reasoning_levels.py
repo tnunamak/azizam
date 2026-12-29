@@ -15,11 +15,12 @@ import pytest
 from starlette.requests import Request
 
 import proxy
-from gateway import engine_admin, engine_check, model_fallbacks, model_metadata, receipt_store, service_registry
+from gateway import engine_admin, engine_check, model_fallbacks, model_metadata, model_routes, receipt_store, registry_snapshot, service_registry
 from gateway.alias_policy import ResolvedRequestTarget, request_adjustments, resolve_request_target
 from gateway.engine_definitions import load_engine_catalog
 from gateway.reasoning_efforts import LEVELS, capped_effort, level_problem, settled_effort
 from gateway.transforms import REGISTRY, TransformContext, TransformRequestError, _validate_pack_spec, run_request_pipeline, run_response_pipeline
+from tests.registry_test_helpers import write_service_registry_for_test
 from tests.support.config_snapshot import publish_config
 from tests.support.fake_upstream import fake_upstreams, load_scenario  # noqa: F401 - fixture
 from tests.support.gateway import ResponseTap, gateway_client, register_litellm, use_admin_db
@@ -390,6 +391,40 @@ def test_responses_none_refuses_a_model_that_cannot_turn_reasoning_off(engine, m
     response = asyncio.run(_post({"model": "base", "input": "hi", "reasoning": {"effort": "none"}}, "/v1/responses"))
     assert response.status_code == 400, response.text
     assert fake.calls("chat") == []
+
+
+@pytest.mark.parametrize("declared, asked, used", [
+    (None, "minimal", None),
+    (None, "none", None),
+    (FOUR, "minimal", "low"),
+    (FOUR, "none", "none"),
+])
+def test_responses_for_a_declared_local_route_use_its_thinking_controls(
+    engine, monkeypatch, fake_upstreams, declared, asked, used,  # noqa: F811
+):
+    edge = model_routes.RouteEdge("eng/base", "eng", "base")
+    fake = fake_upstreams.asgi(load_scenario("openai-compatible/chat-text", model=edge.deployment_id, content="Hello"),
+                               host="litellm.fk.test")
+    register_litellm(monkeypatch, proxy.ADMIN_DB_PATH, fake.base_url)
+    registry = proxy.ADMIN_STORE.get_service_registry()
+    model = {**engine[0], "reasoning_efforts": declared,
+             "routes": [{"id": edge.id, "service_id": edge.service_id, "model_id": edge.model_id}]}
+    registry["services"]["eng"] = {
+        "id": "eng", "kind": "engine", "enabled": True, "capabilities": ["chat"],
+        "config": {"protocol": "openai-compatible", "address": "http://engine.fk.test/v1",
+                   "model_policy_schema_version": SCHEMA, "models": [model]},
+    }
+    write_service_registry_for_test(registry, path=proxy.ADMIN_DB_PATH)
+    snapshot = registry_snapshot.build(registry, registry_snapshot.BundledRelease({}), generation=1)
+    monkeypatch.setattr(proxy, "GATEWAY_REGISTRY_PROVIDER", registry_snapshot.Provider(snapshot))
+    monkeypatch.setattr(proxy, "_ensure_litellm_local_backend_target", AsyncMock(return_value=None))
+
+    response = asyncio.run(_post({"model": "base", "input": "hi", "reasoning": {"effort": asked}}, "/v1/responses"))
+    assert response.status_code == 200, response.text
+    assert response.headers["x-azizam-route"] == edge.id
+    [sent] = fake.calls("chat")
+    assert sent.json.get("reasoning_effort") == used
+    assert (sent.json.get("chat_template_kwargs", {}).get("enable_thinking") is False) == (used in (None, "none"))
 
 
 @pytest.mark.parametrize("stream", [False, True])
