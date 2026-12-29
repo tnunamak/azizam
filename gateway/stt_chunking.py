@@ -48,7 +48,7 @@ from starlette.formparsers import (
 from starlette.requests import ClientDisconnect
 
 from gateway import gateway_messages, off_loop_spawn, private_io, private_tmp, service_registry, stt_failure
-from gateway.client_errors import STT_SPLIT_BLOCKERS
+from gateway.client_errors import STT_SPLIT_BLOCKERS, retry_after
 from gateway.transcription_text import join_transcription_text
 from gateway.alias_policy import transform_specs
 from gateway.resource_claims import (
@@ -1810,19 +1810,28 @@ async def _execute_chunking(
             response = None
             for part_try in range(1, stt_failure.MAX_TRIES_PER_PART + 1):
                 site.at("send")
+                can_repeat = part_try < stt_failure.MAX_TRIES_PER_PART and site.retries < stt_failure.MAX_RETRIES_PER_REQUEST
+                advised = None
                 try:
                     response = await _send_part(post_file, chunk_path, f"{source_stem}.chunk{index:03d}.wav", site)
-                    break
                 except (SttBackendTimeout, SttBackendUnavailable, SttChunkAttemptError) as error:
                     failure = stt_failure.classify(error, site)
-                    if (part_try == stt_failure.MAX_TRIES_PER_PART or site.retries >= stt_failure.MAX_RETRIES_PER_REQUEST
-                            or not stt_failure.may_retry(failure, engine_is_priced=priced)):
+                    if not can_repeat or not stt_failure.may_retry(failure, engine_is_priced=priced):
                         raise
-                    site.retried(failure, part_try + 1)
-                    # The wait ends at the request's deadline or its cancellation, whichever comes first.
-                    await await_with_cancellation(
-                        asyncio.sleep(stt_failure.RETRY_DELAYS_S[part_try - 1]),
-                        cancellation_waiters=cancellation_waiters, deadline_at=deadline_at, on_cancel=on_cancel)
+                else:
+                    if upstream_response_succeeded(response.status_code) or not can_repeat:
+                        break
+                    site.at("read")
+                    failure = stt_failure.make("engine_refused", site, detail={"status": response.status_code})
+                    if not stt_failure.may_retry(failure, engine_is_priced=priced):
+                        break
+                    advised = retry_after(next((v for k, v in response.headers.items() if k.lower() == "retry-after"), None))
+                    if advised is not None and int(advised) >= deadline_at - time.monotonic():
+                        break  # keep the refusal when the requested wait cannot fit
+                site.retried(failure, part_try + 1)
+                delay = int(advised) if advised is not None else stt_failure.RETRY_DELAYS_S[part_try - 1]
+                await await_with_cancellation(asyncio.sleep(delay), cancellation_waiters=cancellation_waiters,
+                                              deadline_at=deadline_at, on_cancel=on_cancel)
             if not upstream_response_succeeded(response.status_code):
                 site.at("read")  # the engine answered, and refused this piece
                 return ChunkingOutcome(

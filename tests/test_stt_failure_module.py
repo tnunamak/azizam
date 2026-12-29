@@ -159,7 +159,8 @@ def test_after_the_whole_body_is_sent_no_failure_is_safe_to_send_again():
             later = stt_failure.make("engine_refused", stt_failure.RunSite(), stage="read", retryable=explicit,
                                      detail={"status": status})
             assert later.retryable is told
-            assert not stt_failure.may_retry(later, engine_is_priced=False)  # the gateway itself never sends it again
+            assert stt_failure.may_retry(later, engine_is_priced=False) is told
+            assert not stt_failure.may_retry(later, engine_is_priced=True)
     for explicit in (True, None):
         refused = stt_failure.make("engine_refused", stt_failure.RunSite(), stage="read", retryable=explicit)
         assert refused.retryable is False  # not even where a raise site says so: the stage decides

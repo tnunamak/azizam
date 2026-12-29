@@ -150,24 +150,26 @@ def advice_sentence(cause: str, retryable: bool) -> str | None:
 
 # A part gets at most MAX_TRIES_PER_PART tries (the first and two more, after these waits), and a request at most
 # MAX_RETRIES_PER_REQUEST parts sent again in all.
-RETRY_DELAYS_S = (0.5, 2.0)
+RETRY_DELAYS_S = (1.0, 12.0)
 MAX_TRIES_PER_PART = len(RETRY_DELAYS_S) + 1
 MAX_RETRIES_PER_REQUEST = 6
 # The causes of a failure after the body went out that a local engine's restart or a busy moment can clear.
 _TRANSIENT_AFTER_SEND = frozenset({"engine_connection_lost", "engine_timeout", "engine_unavailable"})
 # An engine's answers that say "not now": too many requests, or no room for its model. The caller is told that sending
-# again later can work. The gateway itself does not send again (``may_retry``): the status is no proof of what was charged.
+# again later can work. Only unpriced engines can safely be sent the same piece twice.
 _NOT_NOW_STATUSES = frozenset({429, 503})
 
 
 def may_retry(failure: "Failure", *, engine_is_priced: bool) -> bool:
     """Whether sending the same part again is safe. A failure before the body went out is retried when its cause
     allows it. A failure after it is retried only for a transient cause on an engine that costs nothing: the engine
-    may have done the work, and a priced engine could charge twice. Memory is never retried here, and an engine's own
-    error answer is not either (the dispatcher's fallback handles it)."""
+    may have done the work, and a priced engine could charge twice. Memory is never retried here. A refusal can be retried
+    only when the engine reported a temporary condition."""
     if failure.cause in ("low_memory", "deadline", "cancelled"):
         return False
     if failure.stage == "read":
+        if failure.cause == "engine_refused":
+            return not engine_is_priced and failure.retryable and failure.detail.get("status") in _NOT_NOW_STATUSES
         return failure.cause in _TRANSIENT_AFTER_SEND and not engine_is_priced
     return failure.retryable
 

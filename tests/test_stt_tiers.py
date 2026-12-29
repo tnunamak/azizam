@@ -842,7 +842,7 @@ class SttMidFileFallbackTests(SttCase):
 
     def _gpu_dies_on_second_chunk(self, failure):
         # The engine is on this machine, so a part lost to a dropped connection is sent again (three tries in all)
-        # before the file moves on to the next engine; an engine's own error answer is not sent again.
+        # before the file moves on to the next engine. Only temporary refusals can be retried.
         waits = patch.object(stt_failure, "RETRY_DELAYS_S", (0, 0))
         waits.start()
         self.addCleanup(waits.stop)

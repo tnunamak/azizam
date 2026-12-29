@@ -59,7 +59,8 @@ class _Reports:
 
 
 @pytest.fixture
-def rig(capsys):
+def rig(capsys, monkeypatch):
+    monkeypatch.setattr(stt_failure, "RETRY_DELAYS_S", (0, 0))
     case = _Rig()
     case.setUp()
     # One engine and no tier behind it, so a failed attempt is the request's failure and nothing else answers it.
