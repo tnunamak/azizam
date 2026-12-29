@@ -2081,8 +2081,10 @@ def _merge_verbose(
             segments.append(shifted)
         if payload.get("words") is not None:
             words.extend(_shift_timed(word, offset, limit) for word in payload["words"])
-    for field in ("task", "language"):  # an engine may name a language for a silence too: a piece with words goes first
-        for payload in sorted(payloads, key=lambda item: not item["text"].strip()):
+    # An engine may name a language for a silence too, so a piece with words goes first there.
+    spoken_first = sorted(payloads, key=lambda item: not item["text"].strip())
+    for field, order in (("task", payloads), ("language", spoken_first)):
+        for payload in order:
             if payload_value := payload.get(field):
                 merged[field] = payload_value
                 break
