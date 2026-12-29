@@ -152,7 +152,8 @@ class OllamaConformanceTests(unittest.TestCase):
         up = sse(
             [
                 chunk({"tool_calls": [{"index": 0, "id": "c", "type": "function",
-                                       "function": {"name": "get_weather", "arguments": ""}}]}),
+                                       "function": {"name": "get_", "arguments": ""}}]}),
+                chunk({"tool_calls": [{"index": 0, "function": {"name": "weather"}}]}),
                 chunk({"tool_calls": [{"index": 0, "function": {"arguments": '{"city":'}}]}),
                 chunk({"tool_calls": [{"index": 0, "function": {"arguments": '"Paris"}'}}]}),
                 chunk({}, "tool_calls"),

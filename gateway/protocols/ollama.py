@@ -534,8 +534,8 @@ class OllamaStreamTranslator:
             if isinstance(call.get("id"), str) and call["id"]:
                 slot["id"] = call["id"]
             fn = call.get("function") or {}
-            if fn.get("name"):
-                slot["name"] = fn["name"]
+            if isinstance(fn.get("name"), str):
+                slot["name"] += fn["name"]
             arguments = fn.get("arguments")
             if isinstance(arguments, str):
                 slot["arguments"] += arguments
