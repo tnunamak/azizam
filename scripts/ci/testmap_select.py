@@ -983,7 +983,8 @@ class WorkTree(Tree):
         with TemporaryDirectory(prefix="azizam-test-index-") as scratch:
             index = str(Path(scratch) / "index")
             if source.exists():
-                shutil.copyfile(source, index)
+                # Keep its time: Git compares the content of a file that changed at or after the index's own time.
+                shutil.copy2(source, index)
             fields = self.git("-c", "diff.autoRefreshIndex=true", "diff", "--name-status", "-z", "--no-renames",
                               "--no-ext-diff", revision, "--", GIT_INDEX_FILE=index).split("\0")
         status = {path: kind for kind, path in zip(fields[::2], fields[1::2])}

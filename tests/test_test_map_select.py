@@ -598,6 +598,18 @@ def test_a_clean_tree_is_chosen_like_its_commit_even_when_file_times_changed(rep
     assert chosen(repo, None) == chosen(repo, "HEAD") == {"box", "reader"}
 
 
+def test_an_edit_of_the_same_size_in_the_moment_of_the_commit_is_seen(repo):
+    """Size and time are as committed, so only the content tells. Git looks at it when the index is no newer."""
+    moment = (1_700_000_000 * 10**9,) * 2
+    git(repo.path, "config", "core.trustctime", "false")
+    os.utime(repo.path / A, ns=moment)
+    git(repo.path, "update-index", "--refresh")
+    os.utime(repo.path / ".git" / "index", ns=moment)
+    write(repo, edit("return 4\n", "return 5\n"))
+    os.utime(repo.path / A, ns=moment)
+    assert chosen(repo, None) == {"box", "reader"}
+
+
 def test_an_unstaged_change_to_a_shared_file_still_selects_everything(repo):
     write(repo, {"tests/conftest.py": "import os\n"})
     with pytest.raises(testmap_select.SelectAll, match="conftest"):

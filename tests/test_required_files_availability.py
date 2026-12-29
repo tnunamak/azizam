@@ -410,6 +410,20 @@ def test_a_name_that_only_a_down_engine_lacks_is_not_given_as_the_reason(order):
         assert shown["missing"] == expected
 
 
+@pytest.mark.parametrize("order", [ENGINES, ENGINES[::-1]])
+def test_models_names_the_missing_file_before_an_engine_that_is_down(order):
+    """One row per engine, as Models gets them: the row that is down can come first."""
+    from gateway import models_catalog
+    from gateway.capabilities import Capability
+    missing = {"available": False, "status": "unavailable", "reason_code": "required_file_missing",
+               "missing": [{"kind": "vae", "name": "vae.safetensors"}]}
+    down = {"available": False, "status": "unavailable", "reason": "down"}
+    rows = [Capability(intent="image.generate", backend=engine, model="m", workflow="wf",
+                       availability=missing if engine == ANSWERING else down) for engine in order]
+    assert models_catalog._availability(rows, target=None) == missing
+    assert models_catalog._availability([row for row in rows if row.backend == OTHER], target=None) == down
+
+
 def test_both_engines_down_keep_the_health_reason():
     down = {engine: {"status": "down"} for engine in ENGINES}
     for shown in catalog_rows(ENGINES, {ANSWERING: kept(LACKING), OTHER: kept(ALL_THERE)}, down):
