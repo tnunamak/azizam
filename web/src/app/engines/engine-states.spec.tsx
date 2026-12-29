@@ -407,8 +407,10 @@ it("shows live state without touching an unsaved name on an engine Azizam starts
   await enter(user, name, "Unsaved name");
 
   for (const [observation, label] of [["starting", "Starting"], ["up", "Ready"]]) {
-    live.current_health!.services[0].observation = observation;
-    vi.mocked(api.status).mockResolvedValue(structuredClone(live));
+    // Each poll returns a new response, leaving the cached one intact.
+    const next = structuredClone(live);
+    next.current_health!.services[0].observation = observation;
+    vi.mocked(api.status).mockResolvedValue(next);
     await act(async () => { await client.invalidateQueries({ queryKey: queryKeys.status }); });
     await waitFor(() => expect(screen.getByTestId("engine-health")).toHaveTextContent(label));
     expect(screen.getByLabelText("Name")).toHaveValue("Unsaved name");
