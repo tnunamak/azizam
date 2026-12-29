@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import math
 from collections.abc import Mapping
 from typing import Any
 from urllib.parse import urlsplit
@@ -58,7 +59,8 @@ class MovedSignIn(OAuthPkceMechanism):
                    previous: Mapping[str, Any] | None = None) -> dict[str, Any]:
         tokens = super()._token_set(ctx, body, now=now, previous=previous)
         ends = token_claims(tokens["access_token"]).get("exp")
-        return {**tokens, "expires_at": ends} if type(ends) is int else tokens
+        known = isinstance(ends, (int, float)) and math.isfinite(ends)
+        return {**tokens, "expires_at": int(ends)} if known else tokens
 
     def validate(self, row: Mapping[str, Any], *, source: Any) -> None:
         oauth = row.get("oauth")
