@@ -9,6 +9,7 @@ import argparse
 import hashlib
 import json
 import os
+import random
 import sqlite3
 import tempfile
 import time
@@ -19,7 +20,7 @@ from unittest.mock import patch
 
 from fastapi import Request
 
-from gateway import (admin_store, asset_metadata, asset_types, me_media, media_jobs, media_metadata,
+from gateway import (admin_store, asset_metadata, asset_types, directory_index, me_media, media_jobs, media_metadata,
                      prompt_memory, provenance, receipt_store, request_connections)
 from scripts.perf import invent_history as invent
 
@@ -69,6 +70,35 @@ class Family:
                     WHERE o.rowid % 3 = 0""")
         self._examples()
 
+    @classmethod
+    def api_history(cls, root: Path):
+        """566 visible items among 5,016 files. Most were made through an API without a job."""
+        family = cls(root, 59, 446)
+        family.add_api_files(507, 4000, shared=1476)
+        return family
+
+    def add_api_files(self, mine: int, others: int, *, shared: int):
+        """Some files pass the viewer's owner-key check but were made by someone else."""
+        rng = random.Random(12)
+        buffers = {name: [] for name in invent.TABLES}
+        for i in range(mine + others):
+            person = int(i >= mine)
+            maker = self.people[person]
+            owner = self.people[int(i >= mine + shared)]
+            at = NOW - i - 10
+            row = invent.receipt_row(12, i, at, at, at + 1, self.apps[person], maker,
+                                     "image.generate", "succeeded", None, None, "sky", None, rng)
+            buffers["main.receipts"].append(row)
+            data = invent.png_bytes(row[0].encode())
+            digest = hashlib.sha256(data).hexdigest()
+            prefix, suffix = ("ast_", ".custom") if i % 32 == 0 else ("img_", ".png")
+            note = {"asset_id": prefix + digest, "maker_person_ids": [maker],
+                    "owner_key_hashes": ["user:" + owner], "origin": {"request_id": row[0]}, "updated_at": at}
+            invent.write_new(self.images / (digest + suffix), data)
+            invent.write_new(self.images / (digest + ".meta.json"), json.dumps(note).encode())
+        with closing(invent.connect(self.images.parent, "rw")) as db:
+            invent.flush(db, buffers, Counter())
+
     def _examples(self):
         alice, bob = self.people
         self.ids = {}
@@ -112,6 +142,10 @@ class Family:
         return asset_metadata.read(self.images / (ident[4:] + ".meta.json"))
 
     def path(self, ident):
+        if ident.startswith("ast_"):
+            names = directory_index.names(self.images)
+            name = directory_index.stored_name(names if names is not None else os.listdir(self.images), ident[4:])
+            return self.images / (name or ident[4:] + ".bin")
         # The fixture has exactly one suffix for each prefix. Give the listing the benefit of
         # perfect path resolution, without booting the proxy or probing several candidates.
         return self.images / (ident[4:] + {"img": ".png", "vid": ".mp4", "aud": ".wav"}[ident[:3]])
@@ -233,12 +267,16 @@ def file_costs(family):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--items", type=int, choices=(1000, 5700, 30500), required=True)
+    parser.add_argument("--items", type=int, choices=(566, 1000, 5700, 30500), required=True)
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         print("load", os.getloadavg())
-        others = {1000: 1000, 5700: 6300, 30500: 29500}[args.items]
-        family = timed("fixture", lambda: Family(Path(tmp) / "family", args.items, others))
+        root = Path(tmp) / "family"
+        if args.items == 566:
+            family = timed("fixture", lambda: Family.api_history(root))
+        else:
+            others = {1000: 1000, 5700: 6300, 30500: 29500}[args.items]
+            family = timed("fixture", lambda: Family(root, args.items, others))
         first = timed("first", family.page)
         assert timed("repeat", family.page) == first
         timed("next", lambda: family.page(b"cursor=" + first["next_cursor"].encode()))

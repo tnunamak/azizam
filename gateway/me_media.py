@@ -1412,6 +1412,8 @@ def _media_entries(
     if asset_catalog_provider is not None and asset_metadata_reader is not None:
         catalog = (asset_catalog_provider.scan(scope) if isinstance(asset_catalog_provider, LibraryCatalog)
                    else asset_catalog_provider())
+        candidates = []
+        request_ids = set()
         for asset_id in catalog:
             asset_id = str(asset_id or "")
             if not asset_id or asset_id in seen or only not in (None, asset_id) or still_deleted(asset_id):
@@ -1426,9 +1428,20 @@ def _media_entries(
             if path is None or not path.exists():
                 continue
             embedded = _embedded_provenance_cached(path, probe=False)
-            receipt = _receipt_for_embedded_cache_asset(
-                {"request_id": embedded.get("request_id") or _origin_of(metadata).get("request_id")}, receipts_path)
-            if not _cache_in_library(asset_id, metadata, receipt, scope, apps):
+            origin = _origin_of(metadata)
+            request_id = embedded.get("request_id") or origin.get("request_id")
+            if isinstance(request_id, str) and request_id:
+                request_ids.add(request_id)
+            else:
+                request_id = None
+            candidates.append((asset_id, path, metadata, embedded, origin, request_id))
+
+        # A receipt may name the maker. Only fetch it for candidates, then apply
+        # the same maker decision before exposing any fields from the receipt.
+        receipts = receipt_store.get_many(request_ids, audience="internal", path=receipts_path) if request_ids else {}
+        for asset_id, path, metadata, embedded, origin, request_id in candidates:
+            receipt = receipts.get(request_id) if request_id else None
+            if asset_id in seen or not _cache_in_library(asset_id, metadata, receipt, scope, apps):
                 continue
             kind = _asset_kind(asset_id, metadata, partial(asset_media_type_resolver, asset_id, path))
             stored_at, given_name = claim_of(asset_id)
@@ -1440,7 +1453,6 @@ def _media_entries(
             source = _source_projection(receipt, admin_db_path, metadata=metadata, embedded=embedded,
                                         visible_app_ids=scope.app_ids, apps=apps)
             seen.add(asset_id)
-            origin = _origin_of(metadata)
             out.append(_Entry(
                 asset_id=asset_id,
                 kind=kind,

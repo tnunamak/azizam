@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 from PIL import Image
 
@@ -530,3 +530,33 @@ def test_page_parses_dates_once_and_only_for_matching_items(library: Library):
     assert library.client.get(url, params={"model": "none", "start": "bad"}).status_code == 200
     assert library.client.get(url, params={"model": "one", "start": "bad"}).status_code == 400
     assert library.client.get(url, params={"start": "2025-01-01", "end": "bad"}).status_code == 200
+
+
+def test_files_without_jobs_share_receipt_queries_and_keep_the_maker_check(tmp_path):
+    def measure(count):
+        family = Family(tmp_path / str(count), 12, 6)
+        family.add_api_files(count, 8, shared=5)
+        opens, reads = [], []
+        connect = receipt_store.connect
+
+        def traced(*args, **kwargs):
+            conn = connect(*args, **kwargs)
+            opens.append(1)
+            conn.set_trace_callback(lambda sql: reads.append(sql) if "FROM receipts WHERE request_id" in sql else None)
+            return conn
+
+        # A GET shares connections. Background callers get the same bounded number of batches.
+        with patch.object(receipt_store, "connect", traced):
+            page = family.page(b"limit=100")
+            scoped = len(opens), len(reads)
+            opens.clear()
+            reads.clear()
+            assert me_media._list_media(
+                Request({"type": "http", "query_string": b"limit=100"}),
+                scope=me_media._member_media_scope(family.people[0], family.admin), **family.providers(),
+            ) == page
+        assert len(page["assets"]) == count + 12
+        assert len(family.page(b"limit=100", person=1)["assets"]) == 6 + 1 + 8
+        return scoped, (len(opens), len(reads))
+
+    assert measure(8) == measure(80) == ((1, 2), (2, 2))
