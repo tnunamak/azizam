@@ -379,3 +379,19 @@ describe("g, h: models, name and create", () => {
     expect(within(dialog).getByRole("button", { name: "Add but keep off" })).toBeVisible();
   });
 });
+
+it("keeps capability and model edits when the same kind is checked again", async () => {
+  const user = userEvent.setup();
+  const dialog = within(await toStep3(user, /Any OpenAI-compatible server/, "oai_ok", "http://192.168.1.50:8080/v1"));
+  await user.click(dialog.getByRole("checkbox", { name: "Document search" }));
+  await user.click(dialog.getByRole("button", { name: "Continue" }));
+  const edited = dialog.getAllByRole("textbox", { name: /Public name/ })[0];
+  await user.clear(edited);
+  await user.type(edited, "my-public-name");
+  await user.click(dialog.getByRole("button", { name: "Back" }));
+  await user.click(dialog.getByRole("button", { name: "Back" }));
+  await user.click(dialog.getByRole("button", { name: "Continue" }));
+  expect(await dialog.findByRole("checkbox", { name: "Document search" })).not.toBeChecked();
+  await user.click(dialog.getByRole("button", { name: "Continue" }));
+  expect(dialog.getAllByRole("textbox", { name: /Public name/ })[0]).toHaveValue("my-public-name");
+});
