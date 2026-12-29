@@ -10,6 +10,7 @@ import xml.etree.ElementTree as ET
 
 # How many machines share the Python tests and the main browser journeys: the same numbers as in .github/workflows/ci.yml.
 PYTHON_PARTS, BROWSER_PARTS = 5, 8
+SHARED = {("pytest", ""), ("playwright", "playwright.config.ts")}
 REPORTS = {
     **{f"python-{part}": ("pytest.xml",) for part in range(PYTHON_PARTS)},
     "unit": ("vitest.jsonl", "compat.jsonl", "sweep.jsonl", "pi.jsonl"),
@@ -46,11 +47,13 @@ def report_args(inputs: Path, root: Path) -> list[str]:
 
 
 def refuse_doubles(cases: Path) -> None:
-    """A case that two machines ran means the parts overlap, and then the counts and times are wrong too."""
+    """A case that two machines ran means the parts overlap, and then the counts and times are wrong too.
+
+    Only the two shared sets are read. The web unit tests run on one machine, and there a name may appear twice."""
     first = Counter()
     for line in cases.read_text().splitlines():
         row = json.loads(line)
-        if row["attempt"] == 0:
+        if row["attempt"] == 0 and (row["framework"], row["config"]) in SHARED:
             first[row["framework"], row["config"], row["project"], row["case"]] += 1
     doubled = [key[-1] for key, times in first.items() if times > 1]
     if doubled:

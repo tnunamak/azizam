@@ -52,6 +52,9 @@ def test_a_case_from_two_machines_is_rejected(tmp_path):
     cases = tmp_path / "cases.jsonl"
     cases.write_text("\n".join(json.dumps(each) for each in (row, {**row, "attempt": 1}, {**row, "case": "b"})))
     hosted.refuse_doubles(cases)
+    alone = {**row, "framework": "vitest", "config": "vitest.config.ts"}
+    cases.write_text("\n".join(json.dumps(alone) for _ in range(2)))
+    hosted.refuse_doubles(cases)
     cases.write_text("\n".join(json.dumps(row) for _ in range(2)))
     with pytest.raises(ValueError, match="more than one machine: tests/test_a.py::test_a"):
         hosted.refuse_doubles(cases)
