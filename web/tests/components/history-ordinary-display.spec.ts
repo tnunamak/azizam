@@ -13,18 +13,24 @@ const fixture = (status: number, received?: unknown) => ({
   },
 });
 
+function conversationOf(record: ReturnType<typeof fixture>) {
+  const content = contentOf(record as never);
+  assert.ok("reply" in content);
+  return content;
+}
+
 test("failed conversation status is displayed when reply body was not kept", () => {
-  const content = contentOf(fixture(503) as never);
+  const content = conversationOf(fixture(503));
   assert.equal(content.reply.failure, "Failed (503)");
   assert.equal(content.reply.kept, false);
 });
 test("known failure uses the kept error message when the reply has no own status", () => {
-  const content = contentOf(fixture(400, { body: { error: { message: "Invented context limit." } } }) as never);
+  const content = conversationOf(fixture(400, { body: { error: { message: "Invented context limit." } } }));
   assert.equal(content.reply.failure, "Invented context limit.");
 });
 test("ordinary success and explicit reply status are unchanged", () => {
-  assert.equal(contentOf(fixture(200) as never).reply.failure, null);
-  assert.equal(contentOf(fixture(503, { status: 502, body: { omitted: "fixture" } }) as never).reply.failure, "Failed (502)");
+  assert.equal(conversationOf(fixture(200)).reply.failure, null);
+  assert.equal(conversationOf(fixture(503, { status: 502, body: { omitted: "fixture" } })).reply.failure, "Failed (502)");
 });
 test("a kept reply with no readable words or tool lines has a neutral display", () => {
   assert.match(view, /reply\.kept && !reply\.failure && !reply\.text && reply\.lines\.length === 0/);
