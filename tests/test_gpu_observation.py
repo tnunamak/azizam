@@ -334,9 +334,9 @@ def test_status_role_label_and_bucket_names_follow_registry(monkeypatch, tmp_pat
     assert services[2]["budget_gb"] == 5
     for slots, used, expected in [
         ([{"is_processing": True}, {}], 0, "Renamed workload: 1 active / 2 slots"),
-        (None, 8192, "Renamed workload: model resident (slots endpoint unavailable)"),
-        (None, 0, "Renamed workload: no model resident"),
-        (None, None, "Renamed workload: memory reading and slots endpoint unavailable"),
+        (None, 8192, "Renamed workload: GPU residency unknown, 8192 MiB in use on this card"),
+        (None, 0, "Renamed workload: GPU residency unknown, 0 MiB in use on this card"),
+        (None, None, "Renamed workload: GPU residency unknown, card memory reading unavailable"),
     ]:
         result = asyncio.run(status._gpu_workloads(
             [{"index": 1, "memory_used_mb": used}], None, slots))
@@ -349,9 +349,9 @@ def test_status_shipped_workload_strings_and_bucket_names(monkeypatch, tmp_path)
     status = _status_budget_fixture(monkeypatch, tmp_path)
     for slots, used, expected in [
         ([{"is_processing": True}, {}], 0, "LLM: 1 active / 2 slots"),
-        (None, 8192, "LLM: model resident (slots endpoint unavailable)"),
-        (None, 0, "LLM: no model resident"),
-        (None, None, "LLM: memory reading and slots endpoint unavailable"),
+        (None, 8192, "LLM: GPU residency unknown, 8192 MiB in use on this card"),
+        (None, 0, "LLM: GPU residency unknown, 0 MiB in use on this card"),
+        (None, None, "LLM: GPU residency unknown, card memory reading unavailable"),
     ]:
         result = asyncio.run(status._gpu_workloads(
             [{"index": 1, "memory_used_mb": used}], None, slots))

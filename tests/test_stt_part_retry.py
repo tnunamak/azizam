@@ -107,6 +107,39 @@ class PartRetryTests(unittest.IsolatedAsyncioTestCase):
             for word in ("cause=engine_connection_lost", "stage=send", "piece=3/4", "try=2/3"):
                 self.assertIn(word, line[0])
 
+    async def test_busy_local_service_gets_only_the_refused_piece_again_after_its_wait(self):
+        for status in (429, 503):
+            for priced in (False, True):
+                with self.subTest(status=status, priced=priced), tempfile.TemporaryDirectory() as folder:
+                    root = Path(folder)
+                    calls = []
+
+                    async def post(path, filename):
+                        calls.append(filename)
+                        if len(calls) == 2:
+                            return stt_chunking.UpstreamResponse(status, b"busy", {"Retry-After": "7"})
+                        return _reply("ok")
+
+                    waits = []
+                    original_sleep = asyncio.sleep
+                    async def sleep(seconds):
+                        waits.append(seconds)
+                        if seconds != 7:
+                            await original_sleep(seconds)
+
+                    with patch.object(asyncio, "sleep", side_effect=sleep):
+                        outcome, site, _ = await _drive(root, post, config=_record(root, remote_provider=priced))
+                    if priced:
+                        self.assertEqual(outcome.upstream_response.status_code, status)
+                        self.assertEqual(len(calls), 2)
+                        self.assertEqual(site.retries, 0)
+                    else:
+                        self.assertEqual(outcome.merged_payload, {"text": "ok ok ok ok"})
+                        self.assertEqual(len(calls), 5)
+                        self.assertEqual(calls[1], calls[2])
+                        self.assertIn(7, waits)
+                        self.assertEqual(site.retries, 1)
+
     async def test_a_clean_run_records_no_retries(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             _, site, _ = await _drive(Path(temp_dir), _scripted({}))
@@ -171,11 +204,13 @@ class PartRetryTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as temp_dir, patch.object(stt_failure, "RETRY_DELAYS_S", (30.0, 30.0)):
             post = _scripted({3: [_lost()]})
             started = time.monotonic()
-            with contextlib.redirect_stdout(io.StringIO()):
+            with contextlib.redirect_stdout(io.StringIO()) as journal:
                 error, site, _ = await _drive(Path(temp_dir), post, deadline_s=0.3)
             self.assertLess(time.monotonic() - started, 5)
             self.assertIsInstance(error, stt_chunking.SttDeadlineExceeded)
             self.assertEqual(stt_failure.classify(error, site).cause, "deadline")
+            self.assertEqual(site.retries, 0)
+            self.assertNotIn("retrying", journal.getvalue())
             self.assertEqual([part for part, _ in post.calls], [1, 2, 3])  # the retry was never started
 
     async def test_cancellation_during_a_retry_wait_cancels_the_request(self):
@@ -185,11 +220,13 @@ class PartRetryTests(unittest.IsolatedAsyncioTestCase):
         cancelled: list[bool] = []
         with tempfile.TemporaryDirectory() as temp_dir, patch.object(stt_failure, "RETRY_DELAYS_S", (30.0, 30.0)):
             post = _scripted({3: [_lost()]})
-            with contextlib.redirect_stdout(io.StringIO()):
-                error, _, _ = await _drive(Path(temp_dir), post, deadline_s=20, waiters=(disconnect,),
+            with contextlib.redirect_stdout(io.StringIO()) as journal:
+                error, site, _ = await _drive(Path(temp_dir), post, deadline_s=20, waiters=(disconnect,),
                                            on_cancel=lambda: cancelled.append(True))
             self.assertIsInstance(error, stt_chunking.SttCancelled)
             self.assertEqual(cancelled, [True])
+            self.assertEqual(site.retries, 0)
+            self.assertNotIn("retrying", journal.getvalue())
             self.assertEqual([part for part, _ in post.calls], [1, 2, 3])
 
 

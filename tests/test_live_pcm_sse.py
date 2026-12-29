@@ -43,6 +43,38 @@ async def until(condition, timeout: float = 3.0) -> None:
 
 
 class FullDuplexTests(unittest.IsolatedAsyncioTestCase):
+    async def test_a_slow_reader_gets_bounded_revisions_and_the_complete_final(self) -> None:
+        async with FakeLiveEngine(mode="partials", bytes_per_word=64) as engine:
+            turn = await LivePcmSseAdapter().invoke(connection(engine), "stt.live", request())
+            await turn.send(CHUNK * 2)
+            await turn.finish()
+            await until(lambda: turn._closed)
+            events = await collect(turn)
+            self.assertLess(len(events), 100)
+            self.assertEqual(events[-1], Final(" ".join(f"word{i}" for i in range(200))))
+
+    async def test_a_burst_of_settled_words_waits_for_the_reader(self) -> None:
+        async with FakeLiveEngine(bytes_per_word=64) as engine:
+            turn = await LivePcmSseAdapter().invoke(connection(engine), "stt.live", request())
+            await turn.send(CHUNK * 2)
+            await turn.finish()
+            await until(lambda: turn._queue.qsize() >= 64)
+            events = await asyncio.wait_for(collect(turn), 3)
+            words = " ".join(f"word{i}" for i in range(200))
+            self.assertEqual("".join(event.text for event in events if isinstance(event, Delta)), words)
+            self.assertEqual(events[-1], Final(words))
+
+    async def test_a_slow_reader_who_misses_settled_text_gets_a_failure(self) -> None:
+        async with FakeLiveEngine(bytes_per_word=64) as engine:
+            turn = await LivePcmSseAdapter().invoke(connection(engine), "stt.live",
+                                                     request(deadline_at=time.monotonic() + 0.5))
+            await turn.send(CHUNK * 2)
+            await turn.finish()
+            await until(lambda: turn._closed)
+            events = await collect(turn)
+            self.assertLess(len(events), 100)
+            self.assertIsInstance(events[-1], Failure)
+
     async def test_a_delta_arrives_while_the_request_body_is_still_open(self) -> None:
         async with FakeLiveEngine(bytes_per_word=2 * len(CHUNK)) as engine:
             turn = await LivePcmSseAdapter().invoke(connection(engine), "stt.live", request())
@@ -156,6 +188,15 @@ class EndingTests(unittest.IsolatedAsyncioTestCase):
         async with FakeLiveEngine() as engine:  # it answers only once audio arrives, and none is sent
             turn = await LivePcmSseAdapter().invoke(connection(engine), "stt.live", request(deadline_at=time.monotonic() + 0.2))
             events = await asyncio.wait_for(collect(turn), 3)
+            self.assertEqual([e.code for e in events], ["engine_timeout"])
+
+    async def test_the_deadline_ends_an_engine_that_only_sends_keepalives(self) -> None:
+        async with FakeLiveEngine(mode="keepalives") as engine:
+            turn = await LivePcmSseAdapter().invoke(connection(engine), "stt.live", request(deadline_at=time.monotonic() + 0.2))
+            try:
+                events = await asyncio.wait_for(collect(turn), 3)
+            finally:
+                await turn.abort()  # an open turn would keep the engine sending
             self.assertEqual([e.code for e in events], ["engine_timeout"])
 
 

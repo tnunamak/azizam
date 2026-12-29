@@ -42,6 +42,8 @@ _HOLD_BYTES = 256 * 1024
 GONE_CODES = frozenset({
     "alias_misconfigured", "alias_not_configured", "backend_not_found", "model_not_deployed", "model_not_found",
 })
+# This model cannot do what was asked, but another one on the list may.
+_CANNOT_CODES = frozenset({"unsupported_reasoning_effort"})
 _HUNG_UP = 499
 _REASON = re.compile(r"[a-z0-9_]{1,64}")
 _PRELUDE_TYPES = frozenset({"message_start", "ping", "response.created", "response.in_progress", "response.queued"})
@@ -150,7 +152,7 @@ def moves_on(status: int, code: str | None, *, first: bool) -> bool:
     """Whether the next step is asked after this failure (``status`` is 400 or more)."""
     if status == _HUNG_UP or (first and status in {401, 403}):
         return False
-    return not first or status in {408, 429} or status >= 500 or code in GONE_CODES
+    return not first or status in {408, 429} or status >= 500 or code in GONE_CODES | _CANNOT_CODES
 
 
 @dataclass(frozen=True)

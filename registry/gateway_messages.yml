@@ -148,6 +148,7 @@ tables:
   client_code_reasons:
     member_origin_forbidden: Use your account page on this gateway to make changes.
     context_length_exceeded: The request is longer than the model's context window.
+    unsupported_reasoning_effort: The model does not support the requested reasoning effort.
     model_not_found: The model was not found.
     model_not_deployed: The model is not deployed.
     rate_limit_exceeded: The engine is busy or limiting requests. Try again later.

@@ -1,7 +1,8 @@
 """Video handler path copied verbatim from proxy.py at fd30cbfca.
 
-The loader supplies that revision's unchanged dependencies and request-local
-ports. Do not edit the frozen function bodies; their hashes are pinned beside it.
+The loader supplies unchanged dependencies and request-local ports. When a
+dependency changes, its earlier pinned body may be included with its source
+revision. The hashes beside this file pin every frozen body.
 """
 from __future__ import annotations
 
@@ -1306,3 +1307,66 @@ def asset_cache_path(asset_id: str) -> Optional[Path]:
     # The output kept its own suffix (a .gif or .webp from ComfyUI `gifs` or `images`).
     other = directory_index.stored_name(listed, digest)
     return IMAGE_CACHE_DIR / other if other else default
+
+
+# The parity oracle pinned these asset semantics at 9284f7cdc, before sound uploads were fixed.
+async def _resolve_video_workflow_asset(
+    value: Any,
+    *,
+    kind: str,
+    param: str,
+    auth_context: AuthContext | None,
+    request: Request | None = None,
+    holder: media_inputs.Holder | None = None,
+    accepts: tuple[str, ...] = (),
+) -> tuple[bytes, str, str]:
+    """Resolve one workflow asset to (bytes, filename, content_type). ``accepts`` is the contract input's list for a
+    picture; a video is not yet measured by the resolver, so it does not use it.
+
+    Accepted values: a gateway video id (`video_...` or `{"video_id": ...}`,
+    video inputs only), an `asset_id` (images only), an http(s) URL, a data:
+    URI, or a base64 string.
+    """
+    if kind == domain_rows.VIDEO:
+        video_id = _asset_reference_video_id(value)
+        if video_id:
+            try:
+                data, name = await _load_completed_video_bytes(video_id, auth_context)
+            except _VideoAssetError as exc:
+                raise _VideoAssetError(str(exc), param=param, status=exc.status, code=exc.code,
+                                       echoes_input=exc.echoes_input) from exc
+            return data, name, "video/mp4"
+        if isinstance(value, Mapping):
+            value = value.get("url") or value.get("data")
+        if isinstance(value, str) and value.startswith(_DATA_URI_PREFIX):
+            header, _, b64 = value.partition(",")
+            mime = header[len(_DATA_URI_PREFIX):].split(";", 1)[0].strip().lower()
+            if not mime.startswith("video/"):
+                raise _VideoAssetError(f"{param} data URI must be video/*", param=param)
+            try:
+                data = base64.b64decode("".join(b64.split()), validate=True)
+            except Exception as exc:
+                raise _VideoAssetError(f"{param} is not valid base64", param=param) from exc
+            return data, f"source{video_inputs.suffix_for_video(None, mime)}", mime
+        if not isinstance(value, str) or not value.strip().startswith(("http://", "https://")):
+            raise _VideoAssetError(
+                f"{param} must be a video id, an http(s) URL, or a video/* data URI",
+                param=param,
+            )
+        try:
+            fetched = await _fetch_media_url(value.strip(), auth_context, request=request)
+        except Exception as exc:
+            raise _VideoAssetError(f"failed to download {param}: {exc}", param=param, echoes_input=True) from exc
+        mime = fetched.content_type if fetched.content_type != "application/octet-stream" else "video/mp4"
+        return fetched.data, f"source{video_inputs.suffix_for_video(fetched.filename, mime)}", mime
+    try:
+        data, name = await _resolve_input_reference(value, auth_context, request=request, holder=holder, accepts=accepts)
+    except _InputReferenceError as exc:
+        raise _VideoAssetError(f"{param}: {exc}", param=param, echoes_input=True) from exc
+    return data, name, _reference_picture_type(name, data)
+
+
+def _reference_picture_type(name: str, data: bytes) -> str:
+    """A reference picture's media type: what its name says when that is a picture type, else what its bytes are."""
+    named = asset_types.media_type_for_suffix(Path(name).suffix)
+    return named if named.startswith("image/") else media_inputs.measure(data).media_type

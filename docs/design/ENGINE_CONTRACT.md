@@ -472,7 +472,7 @@ See [Add an HTTP engine as data](../guides/ADD_HTTP_ENGINE_AS_DATA.md).
   |---|---|---|---|
   | `node-graph` | `gateway/engine_protocol/node_graph.py` | `images`, `videos`, `audio.generate`, and any manifest-backed offering (compiled from its declared inputs; `graph.submit` posts a finished graph) | submit a graph prompt, read its history and queue, read output files, upload input images, cancel, delete history, system stats and memory release, the push channel; the readers of the engine's answers (execution errors, queue position, output files); node-class inspection and graph validation (`node_info.py`, `node_ui_graph.py`, `node_catalog.py`, `node_validation.py`) |
   | `inline-tts` | `gateway/engine_protocol/inline_tts.py` | `speech` | buffered and streamed speech, voice check, voice design |
-  | `chunked-stt` | `gateway/engine_protocol/chunked_stt.py` | `transcriptions` | the multipart transcription request, the bounded and classified answer, the event-stream relay, the 16 kHz preparation, and the chunk plan, chunk posts and merge |
+  | `chunked-stt` | `gateway/engine_protocol/chunked_stt.py` | `transcriptions` | the multipart transcription request, the bounded and classified answer, the event-stream relay, WAV preparation at the protocol's rate and channel count, and the chunk plan, chunk posts and merge |
 
   **How a record selects one.** The record's `protocol` (or
   `connection.protocol`) names a protocol description. When that description

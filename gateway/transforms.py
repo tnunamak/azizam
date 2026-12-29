@@ -799,6 +799,12 @@ _THINK_OPEN_TAG = _THINKING_CONTROLS["open_marker"]
 _THINK_CLOSE_TAG = _THINKING_CONTROLS["close_marker"]
 
 
+def thinking_is_switched_off(body: Mapping[str, Any]) -> bool:
+    """Whether *body* itself carries the switch that :func:`apply_thinking_suppression` sets."""
+    switches = body.get(_THINKING_CONTROLS["container_field"])
+    return isinstance(switches, Mapping) and switches.get(ENABLE_THINKING_KEY) is False
+
+
 def apply_thinking_suppression(body: dict[str, Any]) -> None:
     """Suppress reasoning/thinking on *body* in-place via the standard mechanism.
 
@@ -985,6 +991,12 @@ class SettleReasoningEffortTransform:
         off = not ctx.get("owner_level") and (switch is False or bool(ctx.get("thinking_off")))
         if asked is None and not off:
             return body
+        # Responses asks for off explicitly. Refuse a model that cannot provide it.
+        if "none" not in levels and not ctx.get("owner_level") and (
+            (path == "reasoning.effort" and asked == "none") or ctx.get("responses_off")
+        ):
+            raise TransformRequestError("This model cannot turn reasoning off.", param="reasoning.effort",
+                                        code="unsupported_reasoning_effort")
         try:
             used = settled_effort("none" if asked is None else asked, levels)
             if off:

@@ -110,7 +110,8 @@ def test_the_first_model_that_answers_is_the_only_one_asked():
 
 
 @pytest.mark.parametrize("status, code", [(503, "backend_unavailable"), (502, "x"), (500, "x"), (529, "overloaded"), (504, "timeout"),
-                                          (408, "x"), (429, "plan_limit"), (404, "model_not_found"), (400, "alias_not_configured")])
+                                          (408, "x"), (429, "plan_limit"), (404, "model_not_found"), (400, "alias_not_configured"),
+                                          (400, "unsupported_reasoning_effort")])
 def test_a_first_model_that_cannot_answer_leads_to_the_next(status, code):
     run = Run({"local": refused(status, code), "cloud": ok()})
     response, _ = run.go()

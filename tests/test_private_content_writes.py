@@ -264,7 +264,7 @@ def test_chunked_stt_ffmpeg_output_exists_private_before_execution(monkeypatch, 
     workspace = spool / "request"
     workspace.mkdir(parents=True)
     source = workspace / "upload.bin"
-    source.write_bytes(b"audio")
+    write_wav(source)
     upload = SimpleNamespace(file=source.open("rb"))
     execution = _stt_execution(spool_dir=str(spool))
     cleanup = stt_chunking.SttCleanupOwner()
@@ -275,13 +275,16 @@ def test_chunked_stt_ffmpeg_output_exists_private_before_execution(monkeypatch, 
     )
     seen = {}
 
-    async def fake_command(command, **_kwargs):
-        output = Path(command[-1])
-        seen["exists"] = output.exists()
-        seen["mode"] = mode(output)
-        write_wav(output)
+    run_command = stt_chunking.run_media_command
 
-    monkeypatch.setattr(stt_chunking, "run_media_command", fake_command)
+    async def inspect_command(command, **kwargs):
+        if command[0] == "ffmpeg":
+            output = Path(command[-1])
+            seen["exists"] = output.exists()
+            seen["mode"] = mode(output)
+        return await run_command(command, **kwargs)
+
+    monkeypatch.setattr(stt_chunking, "run_media_command", inspect_command)
     result = asyncio.run(_RunWire("test", None, "unused", run).prepared_wav(upload))
     upload.file.close()
     assert seen == {"exists": True, "mode": 0o600}

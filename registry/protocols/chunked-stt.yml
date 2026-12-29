@@ -14,6 +14,9 @@ label: STT backend
 executor: adapter:chunked-stt
 implementation: chunked_transcription
 serves: [transcriptions]
+# Optional PCM16 format for pieces and converted uploads. Omit to preserve
+# supported source formats for pieces and use 16 kHz mono for conversion.
+# normalized_wav: {sample_rate: 24000, channels: 2}
 # Multipart names used only when an upload supplies no name or is normalized.
 multipart_filenames:
   unnamed: audio

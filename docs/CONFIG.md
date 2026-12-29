@@ -386,6 +386,12 @@ route pins remain callable and inspectable by their explicit ids, but are not
 ordinary list entries. Target records can set `execution_only: true` to keep
 execution targets out of public lookup and discovery.
 
+A local engine can list additional inference fields in its service record, for
+example `config.extra_request_fields: [engine_sampling_mode]`. These names
+let a client supply values when its request selects that engine. An unpinned
+model name with multiple serving engines does not pick up any one engine's
+extra fields. The gateway reserves routing, credential and transport fields.
+
 Connection services declare `config.credential_source` with `kind: connection`
 (or `cli-session`) and an exact `connection_id`, plus `config.request_protocol`
 and the separate billing fact `config.billing_mode`. Both the person's and the
