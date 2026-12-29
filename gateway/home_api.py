@@ -27,7 +27,7 @@ from gateway.availability import (FILE_MISSING, NOT_CONNECTED, AvailabilityProje
                                   project_capability, project_service)
 from gateway.capabilities import Capability, _derive_input_modalities, summarize_capability, capability_with_policy_view
 from gateway.capability_ids import POLICY_PROTOCOLS as _PROTOCOLS
-from gateway.model_presentation import (HOME_INVENTORY_CAPABILITIES, product_capability, capability_presentation,
+from gateway.model_presentation import (product_capability, capability_presentation,
                                         group_product_capabilities, product_status_summary)
 from gateway.request_source import gateway_ui_request
 from gateway.runtime_auth import RuntimeIdentity, hash_api_key, make_policy_request
@@ -252,7 +252,7 @@ def _capability_rows(capabilities, evidence, registry=None, alias_views=None, wo
     workflow_records = tuple(workflow_records)
     records = {record.id: record for record in workflow_records}
     visible = project_capabilities(capabilities, service_records=registry, evidence=evidence,
-                                   workflow_records=workflow_records)
+                                   workflow_records=workflow_records, inventories=inventories)
     for cap in visible:
         if not cap.policy_available:
             continue
@@ -265,9 +265,8 @@ def _capability_rows(capabilities, evidence, registry=None, alias_views=None, wo
             reason = str(composed.get("reason_code") or state)
             product_availability = dict(composed)
         else:
-            media_inventories = inventories if product_capability(cap) in HOME_INVENTORY_CAPABILITIES else None
             projection = project_capability(cap, service_records=registry or {}, evidence=evidence, records=records,
-                                            inventories=media_inventories)
+                                            inventories=inventories)
             state = projection.status
             reason = FILE_MISSING if projection.missing else _availability_code(projection)
             product_availability = projection.to_public_dict()

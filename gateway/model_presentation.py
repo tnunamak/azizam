@@ -13,6 +13,7 @@ from urllib.parse import urljoin, urlsplit
 import yaml
 
 from gateway import model_metadata
+from gateway.availability_reasons import FILE_MISSING, reason_priority
 from gateway.capability_ids import (
     CAPABILITY_DESCRIPTIONS, CAPABILITY_ICON_KEYS, CAPABILITY_LABELS, INTENT_CAPABILITIES,
     PROTOCOL_CAPABILITIES, RECOMMENDED_ALIASES,
@@ -25,7 +26,6 @@ _PRESENTATION_WORDS_PATH = Path(__file__).resolve().parents[1] / "registry/prese
 _PRESENTATION_LIST_KEYS = (
     "provider_suffixes", "engine_prefixes", "engine_tails", "parenthesized_hardware",
     "hardware_label_suffixes", "bare_titles", "technical_patterns", "primary_chat_names",
-    "home_inventory_capabilities",
 )
 _PRESENTATION_KEYS = (
     "schema_version", *_PRESENTATION_LIST_KEYS, "capability_engine_suffixes", "acronyms", "unclassified", "admin_surface",
@@ -140,7 +140,6 @@ def _load_presentation_words(path: Path) -> Mapping[str, Any]:
 
 
 PRESENTATION_WORDS = _load_presentation_words(_PRESENTATION_WORDS_PATH)
-HOME_INVENTORY_CAPABILITIES = frozenset(PRESENTATION_WORDS["home_inventory_capabilities"])
 
 
 def unclassified_capability_words() -> tuple[str, str]:
@@ -497,11 +496,11 @@ def group_product_capabilities(rows: list[dict[str, Any]], *,
     rank = {"ready": 6, "idle": 5, "starting": 4, "busy": 3, "degraded": 2, "unknown": 1, "unavailable": 0}
     result = []
     for kind, candidates in grouped.items():
-        if kind in HOME_INVENTORY_CAPABILITIES:
-            missing = [row for row in candidates if row.get("reason_code") == "required_file_missing"]
-            if missing:
-                usable = [row for row in candidates if row.get("status") != "unavailable"]
-                candidates = usable or missing
+        # A kind whose workflow lacks a file offers what works; with nothing that works, the page gives the first reason.
+        if any(row.get("reason_code") == FILE_MISSING for row in candidates):
+            priority = {id(row): reason_priority({**(row.get("availability") or {}), **row}) for row in candidates}
+            usable = [row for row in candidates if row.get("status") != "unavailable"]
+            candidates = usable or [row for row in candidates if priority[id(row)] == max(priority.values())]
         def preference(row):
             status = row.get("status", (row.get("availability") or {}).get("status"))
             name = row.get("use_name")

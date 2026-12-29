@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import sys
+from itertools import product
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -359,17 +360,16 @@ def catalog_rows(order, inventories, health, *, off=(), one_row_per_engine=False
     return row.availability, workflows_catalog._availability(rows)
 
 
-@pytest.mark.parametrize("order", [ENGINES, ENGINES[::-1]])
-@pytest.mark.parametrize("other_list", ["complete", "absent"])
-@pytest.mark.parametrize("how", ["down", "off"])
-@pytest.mark.parametrize("one_row_per_engine", [False, True])
-def test_the_catalog_names_what_the_only_answering_engine_lacks(order, other_list, how, one_row_per_engine):
-    inventories = {ANSWERING: kept(LACKING), **({OTHER: kept(ALL_THERE)} if other_list == "complete" else {})}
-    health = {ANSWERING: {"status": "up"}, **({OTHER: {"status": "down"}} if how == "down" else {})}
-    for shown in catalog_rows(order, inventories, health, off=(OTHER,) if how == "off" else (),
-                              one_row_per_engine=one_row_per_engine):
-        assert (shown["available"], shown["status"], shown["reason_code"]) == (False, "unavailable", "required_file_missing")
-        assert [item["name"] for item in shown["missing"]] == ["NodeA", "vae:vae.safetensors"]
+def test_the_catalog_names_what_the_only_answering_engine_lacks():
+    for case in product([ENGINES, ENGINES[::-1]], ["complete", "absent"], ["down", "off"], [False, True]):
+        order, other_list, how, one_row_per_engine = case
+        inventories = {ANSWERING: kept(LACKING), **({OTHER: kept(ALL_THERE)} if other_list == "complete" else {})}
+        health = {ANSWERING: {"status": "up"}, **({OTHER: {"status": "down"}} if how == "down" else {})}
+        for shown in catalog_rows(order, inventories, health, off=(OTHER,) if how == "off" else (),
+                                  one_row_per_engine=one_row_per_engine):
+            state = (shown["available"], shown["status"], shown["reason_code"])
+            assert state == (False, "unavailable", "required_file_missing"), case
+            assert [item["name"] for item in shown["missing"]] == ["NodeA", "vae:vae.safetensors"], case
 
 
 @pytest.mark.parametrize("order", [ENGINES, ENGINES[::-1]])
@@ -422,6 +422,39 @@ def test_models_names_the_missing_file_before_an_engine_that_is_down(order):
                        availability=missing if engine == ANSWERING else down) for engine in order]
     assert models_catalog._availability(rows, target=None) == missing
     assert models_catalog._availability([row for row in rows if row.backend == OTHER], target=None) == down
+
+
+def test_the_owners_words_about_a_pause_go_before_a_missing_file():
+    """One engine is paused by the owner, the other answers but lacks a file: every page gives the owner's words."""
+    from gateway import model_presentation, models_catalog
+    pause = {"operator_hold": {"state": "maintenance", "public": True, "reason": "Paused for the film night",
+                               "since": "2026-12-28T20:00:00+00:00"}}
+    health = {ANSWERING: {"status": "up"}, OTHER: pause}
+    for order, one_row in ((ENGINES, True), (ENGINES[::-1], True), (ENGINES, False)):
+        for shown in catalog_rows(order, {ANSWERING: kept(LACKING)}, health, one_row_per_engine=one_row):
+            assert (shown["available"], shown["message"]) == (False, "Paused for the film night"), (order, one_row)
+            assert "missing" not in shown and shown["reason_code"] == "unavailable_held"
+    two = SimpleNamespace(id="wf", supported_backends=list(ENGINES), manifest={},
+                          contract={"bindings": {engine: {"requires": REQUIRES} for engine in ENGINES}})
+    row = availability.workflow_availability(
+        two, service_records={"services": {engine: {"enabled": True, "config": {}} for engine in ENGINES}},
+        evidence=health, inventories={ANSWERING: kept(LACKING)})
+    assert (row["available"], row["reason"]) == (False, "Paused for the film night") and "missing" not in row
+    # Two workflows of one model or one kind, each on its own engine: the pages choose between their reasons.
+    from gateway import workflows_catalog
+    from gateway.capabilities import Capability
+    held = availability.project_service(OTHER, service_records={OTHER: {"config": {}}}, evidence=health).to_public_dict()
+    lacks = {"available": False, "status": "unavailable", "reason_code": "required_file_missing",
+             "missing": [{"kind": "vae", "name": "vae.safetensors"}]}
+    composed = {**held, "reason_code": "unavailable_held", "evidence": {"source": "dependencies", "kind": "required"}}
+    for pair in ((held, lacks), (lacks, held), (composed, lacks), (lacks, composed)):
+        rows = [Capability(intent="image.generate", backend="b", model="m", workflow="wf", availability=item) for item in pair]
+        assert models_catalog._availability(rows, target=None)["message"] == held["message"]
+        assert workflows_catalog._availability(rows)["message"] == held["message"]
+        [home] = model_presentation.group_product_capabilities([
+            {"capability": "image", "status": item["status"], "available": False, "reason_code": item["reason_code"],
+             "use_names": [], "availability": item} for item in pair])
+        assert home["availability"].get("message") == held["message"]
 
 
 def test_both_engines_down_keep_the_health_reason():

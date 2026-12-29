@@ -1107,7 +1107,7 @@ def test_owner_name_never_publishes_an_email(home_case):
                                  display_name="Robin", path=c.db)
     assert c.http.get("/me/api/home").json()["gateway"] == {"owner_name": "Robin"}
 
-@pytest.mark.parametrize("kind", ["image", "video"])
+@pytest.mark.parametrize("kind", ["image", "video", "audio"])
 def test_home_reads_kept_workflow_files_and_recommends_a_working_choice(home_case, monkeypatch, kind):
     from gateway import engine_inventory
     from gateway.workflow_policy import PolicyFacts
@@ -1156,7 +1156,22 @@ def test_home_reads_kept_workflow_files_and_recommends_a_working_choice(home_cas
     choice = read_home()
     assert (choice["status"], choice["use_name"], choice["use_names"]) == ("ready", working, [working])
 
-    planned = (missing,)
+    # A workflow the gateway composes from an engine's steps is judged by the same lists.
+    plain, planned = case.workflows, (missing,)
+    needs = {"services": [engine], "models": [{"role": "diffusion_model", "path": f"{missing}.safetensors"}]}
+    case.workflows = (SimpleNamespace(**{**vars(plain[0]), "supported_backends": ("gateway",),
+                                         "contract": {"bindings": {"gateway": {"service": engine, "requires": needs}}}}),)
+    ran_on = case.capabilities_override
+    case.capabilities_override = lambda identity: [replace(cap, backend="gateway") for cap in ran_on(identity)]
+    whole = case.workflows[0]
+    built_on = SimpleNamespace(**{**vars(whole), "contract": {"bindings": {"gateway": {"requires": {"workflows": ["step"]}}}}})
+    step = SimpleNamespace(**{**vars(plain[0]), "id": "step"})
+    for case.workflows in ((whole,), (built_on, step)):   # it needs the file itself, or a workflow it is built on does
+        composed = read_home()
+        assert (composed["available"], composed["reason_code"]) == (False, "required_file_missing")
+        assert f"{missing}.safetensors" not in str(composed)
+    case.workflows, case.capabilities_override = plain, ran_on
+
     now += engine_inventory.MAX_AGE_S
     restored = read_home()
     assert (restored["status"], restored["use_name"]) == ("ready", missing)

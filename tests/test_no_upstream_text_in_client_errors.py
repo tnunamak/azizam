@@ -198,6 +198,8 @@ ALLOWED_READS: dict[str, str] = {
     "gateway/model_fallbacks.py::_stream_failure": "the same for an error event in a stream this gateway already rewrote for the caller",
     "proxy.py::_stt_say_recording_kept": "adds a sentence to the finished answer of a transcription that failed, which _stt_error or client_errors already worded; it reads no engine reply",
     "gateway/provider_execution.py::prepare_route_request": "reads the gateway-authored error from _prepare_paid_litellm_payload, whose validation responses contain fixed gateway text and caller field names; no upstream is contacted",
+    "proxy.py::prepare": "reads the gateway-authored refusal of _prepare_resolved_openai_request (a fixed sentence of gateway.transforms), so a later route or backup model can be asked; no engine is asked",
+    "proxy.py::_model_route_response": "holds prepare, above",
     "gateway/config_cli.py::call": "the operator's own command line reads the error of the gateway's own config API (built by config_api._error from fixed sentences and the text of local store or config-layer errors, never an engine's words) to print it to the owner who holds the key; it never reaches an API caller, and the command line must stay standard-library only",
     "gateway/availability_reasons.py::name_reason": "writes the gateway's own reason word into the gateway's own admission refusal; it reads no engine text",
     "gateway/workflow_owner_api.py::_clean": "it reads back the message of the gateway's own egress.safe_error_response, built from a gateway sentence a moment before, to send it cleaned the same way",

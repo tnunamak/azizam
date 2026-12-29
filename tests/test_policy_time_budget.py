@@ -100,3 +100,50 @@ def test_the_fail_factor_only_falls_against_the_target_branch() -> None:
     base["time"]["pytest_case_fail_factor"] = 3
     assert policy.check_time([], budgets, FILES, base=base)[0] == [
         "time: pytest_case_fail_factor is 4, above 3 on the target branch; it only falls"]
+
+def test_case_failure_uses_bounded_run_pace_but_keeps_warning_ceiling() -> None:
+    def cases(total, slow):
+        # Many otherwise normal cases; the nominated failure itself contributes to total.
+        return [_case("tests/test_a.py::slow", slow)] + [
+            _case(f"tests/test_b.py::t{i}", (total - slow) / 1600) for i in range(1600)
+        ] + [_case("tests/test_a.py::slow", 10000, attempt=1),
+             _case("web/x.test.ts::t", 10000, framework="vitest")]
+
+    for total, slow, usual, expected_pace, fails in [
+        (6467, 26.8, 5100, 6467 / 5100, False),
+        (5100, 26.8, 5100, 1.0, True),
+        (5100, 23.9, 5100, 1.0, False),
+        (4974, 26.8, 5100, 1.0, True),
+        (10000, 38.3, 5100, 1.6, False),
+        (10000, 38.5, 5100, 1.6, True),
+        (6467, 26.8, None, 1.0, True),
+    ]:
+        limits = _budgets(case_max=8, total=6000)
+        limits["time"]["pytest_case_fail_factor"] = 3
+        if usual is not None:
+            limits["time"]["pytest_usual_s"] = usual
+        problems, summary = policy.check_time(cases(total, slow), limits, FILES)
+        assert bool(problems) is fails, (total, slow, usual, problems, summary)
+        if fails:
+            assert len(problems) == 1 and "tests/test_a.py::slow" in problems[0]
+        else:
+            assert "1 over their ceiling" in summary
+        assert ("pace " in summary) is (expected_pace > 1.0)
+        if expected_pace > 1:
+            assert f"pace {expected_pace:.3f}" in summary
+        assert ("slowest files:" in summary) is (total > 6000)
+
+
+def test_usual_time_cannot_fall_against_target_branch_and_must_be_positive() -> None:
+    base = _budgets()
+    base["time"]["pytest_usual_s"] = 5100
+    for value, fails in [(5000, True), (5100, False), (5200, False),
+                         (None, False), (0, True), (-1, True), (True, True),
+                         (float("nan"), True), (float("inf"), True), ("5100", True)]:
+        current = _budgets()
+        if value is not None:
+            current["time"]["pytest_usual_s"] = value
+        problems, _ = policy.check_time([], current, FILES, base=base)
+        assert bool(problems) is fails, (value, problems)
+        if value == 5000:
+            assert "below" in problems[0]

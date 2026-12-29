@@ -165,7 +165,8 @@ def trial_config(service_id: str, config: Mapping[str, Any]) -> Mapping[str, Any
 def observe_outcome(outcome: stt_chunking.ChunkingOutcome) -> None:
     trial = TRIAL.get()
     if trial is not None:
-        trial["outcome"] = {"mode": outcome.mode, "attempts": outcome.attempts_started}
+        trial["outcome"] = {"mode": outcome.mode, "attempts": outcome.attempts_started,
+                            "cut_at_silences": outcome.cut_at_silences}
 
 
 def observe_reply(status: int, mode: str) -> None:
@@ -527,7 +528,10 @@ class Measurements:
         segments = [(0.0, duration)]
         if settings["enabled"]:
             try:
-                segments = stt_chunking.plan_quietest_frame_segments(duration_seconds=duration,
+                # Whether an engine gets cuts at silences is the request's own decision: follow what it did.
+                silences = stt_chunking.long_silences(pcm, duration_seconds=duration, target_seconds=settings["target_seconds"]) \
+                    if (trial["outcome"] or {}).get("cut_at_silences") else []
+                segments = stt_chunking.plan_around_silences(duration_seconds=duration, silences=silences,
                     quietest_frame=stt_chunking.quietest_frame_reader(pcm), target_seconds=settings["target_seconds"],
                     search_seconds=settings["search_seconds"], max_segment_seconds=settings["max_segment_seconds"], max_segments=512)
             finally:

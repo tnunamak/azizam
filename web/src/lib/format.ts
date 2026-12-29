@@ -42,7 +42,8 @@ export function toDate(ts: TimestampInput): Date | null {
   if (ts instanceof Date) return Number.isNaN(ts.getTime()) ? null : ts;
   if (typeof ts === "number") {
     if (!Number.isFinite(ts) || ts < EPOCH_SECONDS_MIN) return null;
-    return new Date(ts <= EPOCH_SECONDS_MAX ? ts * 1000 : ts);
+    const date = new Date(ts <= EPOCH_SECONDS_MAX ? ts * 1000 : ts);
+    return Number.isFinite(date.getTime()) ? date : null;
   }
   const parsed = new Date(ts);
   return Number.isNaN(parsed.getTime()) ? null : parsed;
@@ -126,6 +127,15 @@ export function formatCellValue(value: unknown): string {
   if (typeof value === "boolean") return value ? "Yes" : "No";
   if (typeof value === "string") return value;
   return String(value);
+}
+
+/** Receipt duration words. Positive sub-millisecond values must not look like zero.
+ * Usage keeps its established compact precision for durations of 10 seconds or more. */
+export function formatRequestDuration(ms: number | null | undefined, compact = false): string {
+  if (typeof ms !== "number" || !Number.isFinite(ms) || ms < 0) return "Duration not recorded";
+  if (ms > 0 && ms < 1) return "<1 ms";
+  if (ms < 1000) return `${Math.round(ms)} ms`;
+  return `${(ms / 1000).toFixed(compact && ms >= 10_000 ? 0 : 1)} s`;
 }
 
 export interface TimestampFormatOptions {

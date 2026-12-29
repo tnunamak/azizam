@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ModelsClient from "./models-client";
@@ -177,6 +177,7 @@ describe("Show unavailable", () => {
     expect(toggle()).toBeChecked();
     expect(within(section).getByRole("button", { name: "down" })).toBeVisible();
     expect(within(section).getByRole("heading", { name: /^Images/ })).toHaveFocus();
+    expect(window.location.search).toBe("?unavailable=1");
   });
 
   it("hides unavailable chat models by default and counts them in their section", async () => {
@@ -213,26 +214,31 @@ describe("Show unavailable", () => {
     const before = window.location.href;
     fireEvent.click(toggle());
     expect(toggle()).toBeChecked();
+    expect(window.location.search).toBe("?unavailable=1");
     expect(ids()).toEqual(["recommended", "up", "up-exact", "down", "down-secondary"]);
     expect(screen.queryByText(/unavailable hidden/)).toBeNull();
     fireEvent.click(toggle());
     expect(ids()).toEqual(["recommended", "up", "up-exact"]);
     expect(screen.getByText("2 unavailable hidden")).toBeVisible();
+    // Turning it off takes out its own option and leaves no empty query.
+    expect(window.location.search).toBe("");
     expect(window.location.href).toBe(before);
   });
 
-  it("reads unavailable=1 with capability once without rewriting the address", async () => {
+  it("reads unavailable=1 with capability once without rewriting the address, and turning it off removes only that option", async () => {
     window.history.replaceState(null, "", "?unavailable=1&capability=chat");
     const before = window.location.href;
     renderModels(catalog([unavailable("down"), row({ id: "up" }), task("draw", "image")]));
     await screen.findByRole("button", { name: "down" });
     expect(toggle()).toBeChecked();
+    expect(window.location.href).toBe(before);
     expect(ids()).toEqual(["up", "down"]);
     expect(screen.queryByRole("button", { name: "draw" })).toBeNull();
     fireEvent.click(toggle());
     fireEvent.change(screen.getByRole("searchbox"), { target: { value: "up" } });
     expect(toggle()).not.toBeChecked();
-    expect(window.location.href).toBe(before);
+    expect(window.location.search).toBe("?capability=chat");
+    expect(window.location.pathname).toBe(new URL(before).pathname);
   });
 
   it("keeps a hidden-only task section discoverable and excludes only unavailable", async () => {
@@ -310,7 +316,7 @@ describe("Missing files", () => {
     const sheet = await details("dream-sketch");
     expect(within(sheet).getByText("Missing files")).toBeVisible();
     expect(within(sheet).queryByText("Unavailable")).toBeNull();
-    expect(within(sheet).getByText("1 node and 1 file are missing: dreamy-lines-v2.safetensors, SketchTiler.")).toBeVisible();
+    expect(within(sheet).getByText("1 add-on node and 1 model file are missing. Add-on node: SketchTiler. Model file: dreamy-lines-v2.safetensors.")).toBeVisible();
     expect(within(sheet).getByRole("link", { name: "Open Engines" })).toHaveAttribute("href", "/engines?service=picture-box");
     expect(within(sheet).queryByRole("link", { name: "Check status" })).toBeNull();
   });
@@ -347,5 +353,117 @@ describe("Missing files", () => {
     expect(within(listed("down")).queryByText("Missing files")).toBeNull();
     const sheet = await details("down");
     expect(within(sheet).getByRole("link", { name: "Check status" })).toHaveAttribute("href", "/status/");
+  });
+});
+
+describe("Show unavailable in the address", () => {
+  const chat = () => catalog([unavailable("down"), row({ id: "up" })]);
+
+  // Fails without the replaceState call in changeShowUnavailable (models-client.tsx).
+  it("writes the header switch into the address in place, so a remount shows the same rows until it is turned off", async () => {
+    renderModels(chat());
+    await screen.findByRole("button", { name: "up" });
+    const steps = window.history.length;
+    fireEvent.click(toggle());
+    expect(window.location.search).toBe("?unavailable=1");
+    expect(window.history.length).toBe(steps);
+    cleanup();
+    renderModels(chat());
+    await screen.findByRole("button", { name: "down" });
+    expect(toggle()).toBeChecked();
+    expect(ids()).toEqual(["up", "down"]);
+    fireEvent.click(toggle());
+    expect(window.location.search).toBe("");
+    expect(window.history.length).toBe(steps);
+    cleanup();
+    renderModels(chat());
+    await screen.findByRole("button", { name: "up" });
+    expect(toggle()).not.toBeChecked();
+    expect(screen.queryByRole("button", { name: "down" })).toBeNull();
+  });
+
+  // Fails without onShowUnavailable={() => changeShowUnavailable(true)} (models-client.tsx).
+  it("keeps the section button's choice in the address, on the header switch and after a remount", async () => {
+    const snapshot = catalog([unavailable("down", { capability: "image" }), row({ id: "up" })]);
+    renderModels(snapshot);
+    await screen.findByRole("button", { name: "up" });
+    const steps = window.history.length;
+    const section = screen.getByRole("region", { name: /^Images/ });
+    fireEvent.click(within(section).getByRole("button", { name: "Show unavailable" }));
+    expect(within(section).getByRole("heading", { name: /^Images/ })).toHaveFocus();
+    expect(toggle()).toBeChecked();
+    expect(window.location.search).toBe("?unavailable=1");
+    expect(window.history.length).toBe(steps);
+    cleanup();
+    renderModels(snapshot);
+    await screen.findByRole("button", { name: "down" });
+    const images = screen.getByRole("region", { name: /^Images/ });
+    expect(within(images).getByRole("button", { name: "down" })).toBeVisible();
+    expect(within(images).queryByRole("button", { name: "Show unavailable" })).toBeNull();
+    expect(toggle()).toBeChecked();
+  });
+
+  // Fails without the filter in withUnavailableOption that keeps the other query parts,
+  // or without ${hash} in changeShowUnavailable (models-client.tsx).
+  it("keeps an open model, the task filter, other parameters and the fragment when the switch changes the address", async () => {
+    const user = userEvent.setup();
+    const snapshot = catalog([unavailable("down"), row({ id: "up" }), task("draw", "image")]);
+    window.history.replaceState(null, "", "/models?capability=chat&model=up&note=a+b%2Fc#pick");
+    const before = window.location.href;
+    renderModels(snapshot);
+    const sheet = await screen.findByRole("dialog");
+    expect(within(sheet).getByRole("heading", { name: "up" })).toBeVisible();
+    expect(window.location.href).toBe(before);
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByRole("combobox", { name: "Task" })).toHaveTextContent(/^Chat/);
+    fireEvent.click(toggle());
+    expect(window.location.search).toBe("?capability=chat&model=up&note=a+b%2Fc&unavailable=1");
+    expect(window.location.hash).toBe("#pick");
+    expect(ids()).toEqual(["up", "down"]);
+    cleanup();
+    renderModels(snapshot);
+    await screen.findByRole("dialog");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(toggle()).toBeChecked();
+    expect(screen.getByRole("combobox", { name: "Task" })).toHaveTextContent(/^Chat/);
+    expect(ids()).toEqual(["up", "down"]);
+    fireEvent.click(toggle());
+    expect(window.location.search).toBe("?capability=chat&model=up&note=a+b%2Fc");
+    expect(window.location.hash).toBe("#pick");
+    expect(ids()).toEqual(["up"]);
+  });
+
+  // Fails without the replaceState call in changeShowUnavailable (the address would still say
+  // unavailable=1), and without the existing appliedDeepLink check (the opening task filter comes back).
+  it("does not put the opening view back over a person's choices when a slower catalog answer arrives", async () => {
+    const user = userEvent.setup();
+    window.history.replaceState(null, "", "/models?unavailable=1&capability=chat");
+    const snapshot = catalog([unavailable("down"), row({ id: "up" }), task("draw", "image")]);
+    let first!: (value: ModelsCatalog) => void;
+    vi.mocked(productApi.models).mockReturnValueOnce(new Promise<ModelsCatalog>((resolve) => { first = resolve; }));
+    const client = renderModels(snapshot);
+    expect(await screen.findByRole("status", { name: "Loading models" })).toBeInTheDocument();
+    await act(async () => first(snapshot));
+    await screen.findByRole("button", { name: "down" });
+    expect(toggle()).toBeChecked();
+    expect(screen.queryByRole("button", { name: "draw" })).toBeNull();
+    let later!: (value: ModelsCatalog) => void;
+    vi.mocked(productApi.models).mockReturnValueOnce(new Promise<ModelsCatalog>((resolve) => { later = resolve; }));
+    const refetch = client.refetchQueries({ queryKey: ["models", "catalog"] });
+    await user.click(screen.getByRole("combobox", { name: "Task" }));
+    await user.click(screen.getByRole("option", { name: /^All tasks/ }));
+    fireEvent.click(toggle());
+    expect(window.location.search).toBe("?capability=chat");
+    await act(async () => {
+      later(catalog([unavailable("down"), row({ id: "up" }), task("draw", "image"), row({ id: "new" })]));
+      await refetch;
+    });
+    await screen.findByRole("button", { name: "new" });
+    expect(toggle()).not.toBeChecked();
+    expect(screen.getByRole("button", { name: "draw" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "down" })).toBeNull();
+    expect(window.location.search).toBe("?capability=chat");
   });
 });

@@ -32,7 +32,8 @@ from fastapi import APIRouter, Request, status
 from fastapi.responses import JSONResponse, Response
 
 from gateway.capabilities import Capability
-from gateway.availability import FILE_MISSING, project_service
+from gateway.availability import project_service
+from gateway.availability_reasons import reason_priority
 from gateway.capability_ids import CAPABILITY_ALIAS_HIDES_NAMES, MODEL_KINDS, load_ui_presentation
 from gateway.local_capabilities import build_local_capabilities
 from gateway.model_presentation import (CAPABILITY_LABELS, LISTED_METADATA_KEY, RECOMMENDED_ALIASES, capability_presentation, product_capability,
@@ -869,23 +870,31 @@ def _availability(
     service_id: str | None = None,
     health: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    if capabilities and any(cap.policy_available is not False for cap in capabilities):
-        composed = next((cap.availability for cap in capabilities
+    allowed = [cap for cap in capabilities if cap.policy_available is not False]
+    if allowed:
+        composed = next((cap.availability for cap in allowed
                          if isinstance(cap.availability, Mapping)
                          and (cap.availability.get("evidence") or {}).get("kind") == "required"), None)
         if composed is not None:
             return dict(composed)
-        unavailable = [cap.availability for cap in capabilities
+        projected = [cap.availability for cap in allowed
+                     if isinstance(cap.availability, Mapping) and isinstance(cap.availability.get("available"), bool)]
+        if len(capabilities) > 1 and projected:
+            # Same presentation ordering as workflows_catalog; only already-allowed rows compete.
+            rank = {"ready": 6, "idle": 5, "starting": 4, "busy": 3, "degraded": 2, "unknown": 1, "unavailable": 0}
+            return dict(max(projected, key=lambda item: (
+                rank.get(str(item.get("status")), 0), reason_priority(item),
+            )))
+        unavailable = [cap.availability for cap in allowed
                        if isinstance(cap.availability, Mapping) and cap.availability.get("available") is False]
         if unavailable:
-            # A missing file is what the person can repair, so it goes before an engine that is only down or off.
-            return dict(next((item for item in unavailable if item.get("reason_code") == FILE_MISSING), unavailable[0]))
-        projected_service_id = service_id or _first_backend(capabilities) or ""
+            return dict(max(unavailable, key=reason_priority))
+        projected_service_id = service_id or _first_backend(allowed) or ""
         projection = project_service(
             projected_service_id,
             service_records=service_records,
             evidence={projected_service_id: health} if health else None,
-            fallback_capability=capabilities[0],
+            fallback_capability=allowed[0],
         )
         return projection.to_public_dict()
     if capabilities:

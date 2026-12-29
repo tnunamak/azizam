@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from gateway import availability_reasons, receipt_store, service_registry
-from gateway.availability_reasons import NOT_CONNECTED
+from gateway.availability_reasons import FILE_MISSING, NOT_CONNECTED
 from gateway.capabilities import Capability, resolve_capability_targets
 from gateway.discovery import WorkflowRecord
 from gateway.workflow_view import requirements_of
@@ -29,7 +29,6 @@ SUCCESS_RECEIPT_STATUSES = frozenset({"ok", "success", "succeeded", "completed",
 FAILED_RECEIPT_STATUSES = frozenset(
     {"error", "failed", "timed_out", "timeout", "cancelled", "disconnected", "500", "502", "503", "504"}
 )
-FILE_MISSING = "required_file_missing"
 RECENT_EVIDENCE_WINDOW_S = 15 * 60
 # Twice the status snapshot interval: receipts newer than the cached map's build are in this window.
 CURRENT_RECEIPT_WINDOW_S = 30
@@ -159,6 +158,10 @@ def project_capability(
     requirements = requirements_of(record.contract) if record else None
     if capability.backend == "gateway" and isinstance(requirements, Mapping):
         projection = _project_required_dependencies(capability, requirements, records, service_records, evidence)
+        for step in requirements.get("workflows") or ():
+            judged = _with_missing_files(projection, records.get(str(step)), service_records, inventories, evidence)
+            if judged is not projection:
+                return judged
     else:
         engine = workflow_engine(service_records, capability.backend, record.id) if record else None
         projection = project_service(engine or capability.backend, service_records=service_records, evidence=evidence,
@@ -227,10 +230,21 @@ def _with_missing_files(projection: AvailabilityProjection, record: WorkflowReco
     gaps = [missing for _, missing in bindings]
     if not gaps or not all(gaps):       # nothing is judged, or one way to run it has everything
         return projection
+    if held := _held_engine(record, service_records, evidence):
+        return held
     missing = gaps[0]
     names = ", ".join(item["name"] for item in missing)
     return replace(projection, status="unavailable", idle_startable=False, missing=tuple(missing),
                    reason=f"A model file or node it needs is missing on its engine: {names}.")
+
+
+def _held_engine(record: WorkflowRecord, service_records: Mapping[str, Any],
+                 evidence: Mapping[str, Mapping[str, Any]] | None) -> AvailabilityProjection | None:
+    """The first engine of the workflow that the owner keeps out of use for now. Its words go before a missing file."""
+    services = _services_mapping(service_records)
+    states = (project_service(engine, service_records=service_records, evidence=evidence or {}, services=services)
+              for engine in _engines_of(record, service_records) if engine in services)
+    return next((state for state in states if state.held), None)
 
 
 def _known_out(service_id: str, service_records: Mapping[str, Any], evidence: Mapping[str, Mapping[str, Any]] | None,
@@ -364,6 +378,9 @@ def workflow_availability(
         _dependency_reason(pick, services.get(pick.service_id) or {}) if down else pick.reason)
     row = {"available": not down, "reason": reason, "last_healthy_at": last_healthy_at(pick.service_id, evidence)}
     if pick.status in MODEL_LIST_SERVING_STATUSES and serving_bindings and not complete:
+        if held := next((view for service_id, _ in bindings
+                         if service_id in services and (view := service_view(service_id)).held), None):
+            return {**row, "available": False, "reason": held.reason}
         # Preserve configured binding order after ruling out all healthy alternatives.
         lacking = serving_bindings[0][1]
         names = ", ".join(item["name"] for item in lacking)

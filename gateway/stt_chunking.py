@@ -74,6 +74,15 @@ _FRAME_HOP_SAMPLES = 160
 # The last segment may run a quarter target past the target, so a file never ends in a sliver.
 _TAIL_FRACTION_OF_TARGET = 0.25
 _MIN_SEGMENT_SECONDS = 0.5
+# An engine can lose speech that fills only a small part of a piece, and says nothing. So a silence longer than this
+# share of a usual piece gets a piece of its own; the edges stay with the speech.
+_LONG_SILENCE_FRACTION_OF_TARGET = 0.2
+_SILENCE_EDGE_SECONDS = 1.0
+_LEVEL_SECONDS = 0.1
+# Marks our own empty answer for a refused piece of a recording that was cut around its silences: such a cut must not fail
+# a request over usage figures when the uncut one would have passed. Never sent on.
+_CUT_OUT = "azizam_cut_out_silence"
+_SILENT_BELOW_LOUD = 1e-2  # 20 dB under the loudest moment, so the noise of a room is silence too
 # Boundary line, part headers and CRLFs around one multipart part, with room for long filenames.
 _PART_FRAMING_BYTES = 8192
 _CHUNKING_DEFAULTS_PATH = Path(__file__).resolve().parent.parent / "registry" / "stt_chunking_defaults.yml"
@@ -520,6 +529,7 @@ class ChunkingOutcome:
     upstream_response: UpstreamResponse | None = None
     # Upper bound from decoded PCM, including one planning sample when resampled.
     verified_duration_seconds: float | None = None
+    cut_at_silences: bool = False
 
 
 @dataclass
@@ -1364,6 +1374,74 @@ def plan_quietest_frame_segments(
     return list(zip(boundaries[:-1], boundaries[1:]))
 
 
+def long_silences(pcm_path: Path, *, duration_seconds: float, target_seconds: float) -> list[tuple[float, float]]:
+    """The silences that get a piece of their own: long for a piece of ``target_seconds``, and far quieter than the
+    loudest moment of the recording. A recording that is much shorter than such a piece has none.
+
+    Room noise counts as silence, a recording that is quiet or loud throughout has none. An eighth of the samples is
+    enough for a level and keeps four hours of sound at a few seconds of work.
+    """
+    shortest = max(target_seconds * _LONG_SILENCE_FRACTION_OF_TARGET, 2 * _SILENCE_EDGE_SECONDS + 2 * _MIN_SEGMENT_SECONDS)
+    if duration_seconds <= target_seconds * (1 - _LONG_SILENCE_FRACTION_OF_TARGET):
+        return []
+    size = round(_LEVEL_SECONDS * _PLANNING_SAMPLE_RATE)
+    levels: list[float] = []
+    with pcm_path.open("rb") as handle:
+        while raw := handle.read(size * 2):
+            samples = array("h")
+            samples.frombytes(raw[:len(raw) - len(raw) % 2])
+            thin = samples[::8]
+            if thin:
+                levels.append(sum(map(mul, thin, thin)) / len(thin))
+    loud = sorted(levels)[-3:][:1]  # not the very loudest: a click is no speech
+    found: list[tuple[float, float]] = []
+    start: int | None = None
+    for index, level in enumerate([*levels, math.inf]):
+        if loud and level < loud[0] * _SILENT_BELOW_LOUD:
+            start = index if start is None else start
+        elif start is not None:
+            if (index - start) * _LEVEL_SECONDS >= shortest:
+                found.append((round(start * _LEVEL_SECONDS, 1), round(index * _LEVEL_SECONDS, 1)))
+            start = None
+    return found
+
+
+def plan_around_silences(
+    *, duration_seconds: float, silences: Sequence[tuple[float, float]],
+    quietest_frame: Callable[[float, float, float], float], max_segments: int, **options: Any,
+) -> list[tuple[float, float]]:
+    """The usual plan for each stretch of sound and each long silence by itself. The pieces still tile the whole file:
+    nothing is left out, so sound taken for silence by mistake is transcribed too. Without a long silence, or when this
+    would break a limit, it is the usual plan of the whole file."""
+    def usual(low: float, high: float) -> list[tuple[float, float]]:
+        plan = plan_quietest_frame_segments(
+            duration_seconds=high - low, max_segments=max_segments, **options,
+            quietest_frame=lambda lo, hi, near: quietest_frame(low + lo, low + hi, low + near) - low)
+        ends = [low, *(low + end for _, end in plan[:-1]), high]
+        return list(zip(ends[:-1], ends[1:]))
+
+    def quiet_cut(near: float) -> float:
+        half = _SILENCE_EDGE_SECONDS / 2
+        return quietest_frame(near - half, near + half, near)
+
+    if not silences:
+        return usual(0.0, duration_seconds)
+    try:
+        bounds = [0.0]
+        for start, end in silences:
+            bounds += [quiet_cut(start + _SILENCE_EDGE_SECONDS)] if start > 0 else []
+            bounds += [quiet_cut(end - _SILENCE_EDGE_SECONDS)] if end < duration_seconds - _LEVEL_SECONDS else []
+        bounds.append(duration_seconds)
+        pieces = [piece for low, high in zip(bounds[:-1], bounds[1:]) for piece in usual(low, high)]
+        rate = options.get("sample_rate", _PLANNING_SAMPLE_RATE)
+        longest = math.floor(options["max_segment_seconds"] * rate)
+        if len(pieces) <= max_segments and all(0 < _segment_sample_count(*piece, rate) <= longest for piece in pieces):
+            return pieces
+    except (SttSetupFailure, SttResourceLimitExceeded):
+        pass
+    return usual(0.0, duration_seconds)
+
+
 def _segment_sample_count(start: float, end: float, sample_rate: int) -> int:
     """Measure endpoints on the source sample grid, avoiding float subtraction ties."""
     return round(end * sample_rate) - round(start * sample_rate)
@@ -1654,6 +1732,7 @@ async def _execute_chunking(
     extraction_source = source_path
     source_is_pcm = False
     pcm_path = source_path.parent / "planning-16k.pcm"
+    silences: list[tuple[float, float]] = []
     try:
         site.at("probe")
         probed = await probe_audio(
@@ -1698,13 +1777,17 @@ async def _execute_chunking(
         except SttMediaCommandFailed as error:
             raise SttInvalidAudio("STT input is not readable audio", **unreadable_audio_facts(error)) from error
         probed = ProbedAudio(planning_duration, _PLANNING_SAMPLE_RATE, 1)
-        if planning_duration <= config.chunk_above_seconds:
+        # A piece alone is a request alone: an engine that charges, or that takes long sound whole, keeps the usual plan.
+        if not config.native_long_audio_offline and not engine_is_priced(config):
+            silences = await asyncio.to_thread(long_silences, pcm_path, duration_seconds=planning_duration,
+                                               target_seconds=config.target_seconds)
+        if planning_duration <= config.chunk_above_seconds and not silences:
             return ChunkingOutcome("passthrough", 0, "below_threshold", verified_duration_seconds=verified_duration)
-        plan_options = dict(quietest_frame=quietest_frame_reader(pcm_path), target_seconds=config.target_seconds,
+        plan_options = dict(silences=silences, quietest_frame=quietest_frame_reader(pcm_path), target_seconds=config.target_seconds,
             search_seconds=config.search_seconds, max_segment_seconds=config.max_segment_seconds,
             max_segments=config.max_segments, sample_rate=piece_rate)
         site.at("plan")
-        segments = await asyncio.to_thread(plan_quietest_frame_segments, duration_seconds=planning_duration, **plan_options)
+        segments = await asyncio.to_thread(plan_around_silences, duration_seconds=planning_duration, **plan_options)
         projected_piece_bytes = math.ceil(verified_duration * piece_rate) * piece_channels * 2
         use_shared_pcm = len(segments) > 1 and projected_piece_bytes <= config.max_decoded_bytes
         if resource_lease is not None and len(segments) > 1:
@@ -1730,7 +1813,7 @@ async def _execute_chunking(
                     resource_lease=resource_lease, expected_duration_seconds=verified_duration, audio_index=audio_index)
             decoded_duration = extraction_source.stat().st_size / (piece_rate * piece_channels * 2)
             if decoded_duration != planning_duration:
-                segments = await asyncio.to_thread(plan_quietest_frame_segments, duration_seconds=decoded_duration, **plan_options)
+                segments = await asyncio.to_thread(plan_around_silences, duration_seconds=decoded_duration, **plan_options)
             planning_duration = decoded_duration
             verified_duration = planning_duration
             probed = ProbedAudio(planning_duration, piece_rate, piece_channels)
@@ -1774,6 +1857,7 @@ async def _execute_chunking(
             return ChunkingOutcome("passthrough", 0, "setup_failed_before_attempt", verified_duration_seconds=verified_duration)
         raise SttSetupFailure("STT service response transforms cannot run") from error
     payloads: list[Mapping[str, Any]] = []
+    first_silent_response: UpstreamResponse | None = None
     verbose = _wants_verbose(fields)
     attempts_started = 0
     priced = engine_is_priced(config)
@@ -1842,6 +1926,13 @@ async def _execute_chunking(
                 site.retried(failure, part_try + 1)
             if not upstream_response_succeeded(response.status_code):
                 site.at("read")  # the engine answered, and refused this piece
+                if not priced and stt_failure.refusal_cause(response.status_code, response.body) == "no_speech":
+                    if first_silent_response is None:
+                        first_silent_response = response
+                    # Keep one payload per planned piece so later verbose times retain their offsets.
+                    payloads.append({"text": "", **({"segments": []} if verbose else {}), **({_CUT_OUT: True} if silences else {})})
+                    site.piece_done(end - start)
+                    continue
                 return ChunkingOutcome(
                     "upstream_error",
                     attempts_started,
@@ -1853,6 +1944,13 @@ async def _execute_chunking(
         finally:
             await cleanup.release(f"segment_{index:03d}", lambda path=chunk_path: _unlink_chunk_path(path))
 
+    if first_silent_response is not None and (
+        not any(payload["text"].strip() for payload in payloads)
+        or (not silences and any(payload.get("usage") is not None for payload in payloads))
+    ):
+        # Preserve the original refusal for all-silent input or an incomplete usage aggregate.
+        # A refused chunk provides no usage measurement; do not invent one or drop known usage.
+        return ChunkingOutcome("upstream_error", attempts_started, upstream_response=first_silent_response)
     site.at("merge")
     try:
         # The whole-upload guard may include a spare planning sample. The transcript
@@ -1862,7 +1960,7 @@ async def _execute_chunking(
             duration_seconds=round(segments[-1][1] * piece_rate) / piece_rate, sample_rate=piece_rate)
     except SttChunkResponseError as error:
         raise SttChunkResponseError("STT chunk replies could not be merged", cause="merge_failed") from error
-    return ChunkingOutcome("chunked", attempts_started, merged_payload=merged)
+    return ChunkingOutcome("chunked", attempts_started, merged_payload=merged, cut_at_silences=bool(silences))
 
 
 MEMORY_LOOK_EVERY_S = 1.0
@@ -1944,7 +2042,7 @@ def merge_transcription_payloads(
     merged: dict[str, Any] = {"text": join_transcription_text(payload["text"] for payload in payloads)}
     if pieces is not None:
         merged = _merge_verbose(payloads, pieces, merged, duration_seconds=duration_seconds, sample_rate=sample_rate)
-    usage = _merge_usage([payload.get("usage") for payload in payloads])
+    usage = _merge_usage([payload.get("usage") for payload in payloads if not payload.get(_CUT_OUT)])
     if usage is not None:
         merged["usage"] = usage
     return merged
@@ -1983,8 +2081,10 @@ def _merge_verbose(
             segments.append(shifted)
         if payload.get("words") is not None:
             words.extend(_shift_timed(word, offset, limit) for word in payload["words"])
-    for field in ("task", "language"):
-        for payload in payloads:
+    # An engine may name a language for a silence too, so a piece with words goes first there.
+    spoken_first = sorted(payloads, key=lambda item: not item["text"].strip())
+    for field, order in (("task", payloads), ("language", spoken_first)):
+        for payload in order:
             if payload_value := payload.get(field):
                 merged[field] = payload_value
                 break
