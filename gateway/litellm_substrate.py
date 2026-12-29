@@ -15,7 +15,7 @@ Explicit limitations:
 
 from __future__ import annotations
 
-from gateway import catalog_names, protocol_family
+from gateway import catalog_names, engine_request_fields, protocol_family
 from gateway.compat import get_env
 
 import logging
@@ -334,6 +334,22 @@ def litellm_public_model_service_ids(
             if service_id not in ids:
                 ids.append(service_id)
     return out
+
+
+def routed_engine_fields(registry: Mapping[str, Any], model: str, body: Mapping[str, Any],
+                         *, pinned_service: str = "") -> dict[str, Any]:
+    """An extra field belongs to the pinned or sole serving engine."""
+    services = registry.get("services") or {}
+    if not any((row.get("config") or {}).get(engine_request_fields.FIELD)
+               for row in services.values() if isinstance(row, Mapping)):
+        return {}
+    candidates = [pinned_service] if pinned_service else litellm_public_model_service_ids(registry).get(model, ())
+    if len(candidates) != 1:
+        return {}
+    service = services.get(candidates[0])
+    if not service or not service.get("enabled", True) or is_remote_provider_config(service.get("config") or {}):
+        return {}
+    return engine_request_fields.select(service, body)
 
 
 def litellm_config_path_from_registry(

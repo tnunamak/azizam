@@ -184,7 +184,7 @@ from gateway import voice_audio
 from gateway import voices_api
 from gateway import a1111_api
 from gateway import management_keys, mcp_oauth, mcp_oauth_store, mcp_server, session_guard
-from gateway.workflow_call import CallError
+from gateway.workflow_call import CallError, sniff
 from gateway.workflow_view import requirements_of
 from gateway import binding_descriptors, binding_registry, identity_api, identity_scene
 from gateway import likeness as likeness_module
@@ -434,6 +434,7 @@ from gateway.image_output import (
     quality_steps_from_manifest,
 )
 from gateway.litellm_runtime import write_litellm_config_artifact
+from gateway import engine_request_fields
 from gateway.litellm_substrate import (
     engine_headers,
     litellm_known_model_names,
@@ -441,6 +442,7 @@ from gateway.litellm_substrate import (
     litellm_public_model_records,
     litellm_public_model_service_ids,
     record_served_model_id,
+    routed_engine_fields,
     serving_service_id,
     set_own_listen_port,
 )
@@ -12853,8 +12855,8 @@ async def _resolve_video_workflow_asset(
     holder: media_inputs.Holder | None = None,
     accepts: tuple[str, ...] = (),
 ) -> tuple[bytes, str, str]:
-    """Resolve one workflow asset to (bytes, filename, content_type). ``accepts`` is the contract input's list for a
-    picture; a video is not yet measured by the resolver, so it does not use it.
+    """Resolve one workflow asset to (bytes, filename, content_type). ``accepts`` is the contract input's list.
+    The duration-bearing source video uses its own resolver and is not yet measured here.
 
     Accepted values: a gateway video id (`video_...` or `{"video_id": ...}`,
     video inputs only), an `asset_id` (images only), an http(s) URL, a data:
@@ -12896,13 +12898,13 @@ async def _resolve_video_workflow_asset(
         data, name = await _resolve_input_reference(value, auth_context, request=request, holder=holder, accepts=accepts)
     except _InputReferenceError as exc:
         raise _VideoAssetError(f"{param}: {exc}", param=param, echoes_input=True) from exc
-    return data, name, _reference_picture_type(name, data)
-
-
-def _reference_picture_type(name: str, data: bytes) -> str:
-    """A reference picture's media type: what its name says when that is a picture type, else what its bytes are."""
+    measured, suffix = sniff(data)
     named = asset_types.media_type_for_suffix(Path(name).suffix)
-    return named if named.startswith("image/") else media_inputs.measure(data).media_type
+    if measured.startswith("image/") and named.startswith("image/"):
+        return data, name, named  # Keep the historical names of picture inputs.
+    if named != measured:
+        name = str(Path(name).with_suffix(suffix))
+    return data, name, measured
 
 
 async def _resolve_video_workflow_assets(
@@ -35991,7 +35993,7 @@ async def create_response(request: Request):
             )
             tool_mapping = responses_translator.ToolMapping(req_body, prior_messages)
             cc_body = responses_translator.to_chat_completions(
-                req_body, prior_messages=prior_messages, tool_mapping=tool_mapping
+                req_body, prior_messages=prior_messages, tool_mapping=tool_mapping, defer_minimal=True,
             )
         except responses_translator.ResponsesTranslationError as e:
             return _responses_error(e.message, code=e.code, param=e.param, status=e.status)
@@ -36742,13 +36744,15 @@ def _prepare_resolved_openai_request(
     # Callers must not pick an adapter; only an operator's model row may (its overlay sets `lora`
     # below). Dropping it here, before any transform, keeps that true for every local record.
     prepared.pop("lora", None)
+    note = level_note if level_note is not None else {}
+    if note.get("responses_minimal") and not (target and target.reasoning_efforts):
+        responses_translator.apply_binary_minimal(prepared)
     if target is None:
         return None, prepared, None
     source = runtime_config if runtime_config is not None else config
     specs = request_adjustments(target, _per_backend_transform_specs(
         execution_service_id, runtime_config=source,
     ))
-    note = level_note if level_note is not None else {}
     note.pop("settled", None)
     context = _TransformContext({"request_path": request_path, "reasoning": source.get("reasoning") or {},
                                  "reasoning_efforts": target.reasoning_efforts, **note})
@@ -36777,9 +36781,12 @@ def _level_note(request: Request) -> dict[str, Any]:
     step = model_fallbacks.current()
     noted_for, note = getattr(request.state, "level_note", None) or (None, None)
     if note is None or noted_for != step:
+        owner_level = step is not None and step.reasoning_effort is not None
         note = {
             "thinking_off": bool(request.headers.get(_THINKING_NOT_REQUESTED_HEADER)) and _is_internal_protocol_forward(request),
-            "owner_level": step is not None and step.reasoning_effort is not None,
+            "responses_off": getattr(request.state, "responses_off", False),
+            "responses_minimal": not owner_level and getattr(request.state, "responses_minimal", False),
+            "owner_level": owner_level,
         }
         request.state.level_note = (step, note)
     return note
@@ -37353,6 +37360,7 @@ async def _forward_current_loaded_openai_request(
                 headers=headers,
                 body=execution_body,
                 read_timeout=connection.read_timeout,
+                engine_fields=engine_request_fields.select(record, body),
             )
 
             record_request_shape_stage(
@@ -37568,6 +37576,9 @@ async def _forward_litellm_proxy_request(
             return admission
 
         identity = auth_context.identity
+        if _level_note(request).get("responses_minimal"):
+            body_json = dict(body_json)
+            responses_translator.apply_binary_minimal(body_json)
         if request.headers.get(_THINKING_NOT_REQUESTED_HEADER) and _is_internal_protocol_forward(request):
             body_json = {key: value for key, value in body_json.items() if key != "reasoning_effort"}
         return await provider_execution.execute_paid_litellm(
@@ -37704,6 +37715,8 @@ async def _forward_litellm_proxy_request(
         ),
         body=body,
         read_timeout=read_timeout,
+        engine_fields=routed_engine_fields(live_registry, model_name, body_for_litellm, pinned_service=route_service_id),
+        through_router=True,
     )
 
     terminal_body = body_for_litellm
@@ -38129,6 +38142,9 @@ async def _try_protocol_request(request, auth_context, op, *, body=None, receipt
         return _protocol_failure(error)
     if target is None:
         return None
+    if op == "chat" and _level_note(request).get("responses_minimal"):
+        body = dict(body)
+        responses_translator.apply_binary_minimal(body)
     dimensions = None
     if op == "chat":
         try:
@@ -38345,6 +38361,13 @@ async def _handle_openai_litellm_request(request: Request, request_path: str) ->
     parsed_body, parse_error = parse_openai_json_body(body_peek)
     if parse_error is not None:
         return parse_error
+    if is_trusted_loopback:
+        outer_receipt = auth_context.retention_receipt
+        if outer_receipt is not None and outer_receipt.protocol == "openai.responses":
+            # Read before any alias or service default can add a switch: only the caller's own "none" may be refused.
+            switches = parsed_body.get("chat_template_kwargs")
+            request.state.responses_off = isinstance(switches, dict) and switches.get("enable_thinking") is False
+            request.state.responses_minimal = parsed_body.get("reasoning_effort") == "minimal"
 
     if request_path == "/v1/embeddings":
         input_error = embedding_input_error(parsed_body, path=request.scope["path"], translated=is_trusted_loopback)
@@ -38592,6 +38615,7 @@ async def _forward_internal_litellm_local_upstream(
         headers=connection.headers,
         body=json.dumps(body).encode("utf-8"),
         read_timeout=connection.read_timeout,
+        engine_fields=engine_request_fields.select(record, body),
     )
 
     # This route runs behind LiteLLM's own httpx client, not the original

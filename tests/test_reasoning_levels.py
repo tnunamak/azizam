@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import json
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -14,11 +15,12 @@ import pytest
 from starlette.requests import Request
 
 import proxy
-from gateway import engine_admin, engine_check, model_fallbacks, model_metadata, receipt_store, service_registry
+from gateway import engine_admin, engine_check, model_fallbacks, model_metadata, model_routes, receipt_store, registry_snapshot, service_registry
 from gateway.alias_policy import ResolvedRequestTarget, request_adjustments, resolve_request_target
 from gateway.engine_definitions import load_engine_catalog
 from gateway.reasoning_efforts import LEVELS, capped_effort, level_problem, settled_effort
 from gateway.transforms import REGISTRY, TransformContext, TransformRequestError, _validate_pack_spec, run_request_pipeline, run_response_pipeline
+from tests.registry_test_helpers import write_service_registry_for_test
 from tests.support.config_snapshot import publish_config
 from tests.support.fake_upstream import fake_upstreams, load_scenario  # noqa: F401 - fixture
 from tests.support.gateway import ResponseTap, gateway_client, register_litellm, use_admin_db
@@ -191,6 +193,14 @@ def test_a_model_that_cannot_be_off_gets_its_lowest_level_and_no_contrary_switch
     assert out == {"reasoning_effort": "low", "chat_template_kwargs": {"x": 1}}
 
 
+def test_only_the_callers_own_none_is_refused_when_a_model_cannot_be_off():
+    # The owner's switch on a model or a name is not the caller's wish: the lowest level answers, as at the other doors.
+    assert settle(OFF, levels=["low", "high"], responses_off=False) == ({"reasoning_effort": "low"}, ("none", "low"))
+    with pytest.raises(TransformRequestError) as refused:
+        settle(OFF, levels=["low", "high"], responses_off=True)
+    assert refused.value.code == "unsupported_reasoning_effort"
+
+
 def test_the_owners_level_for_a_step_counts_whatever_the_app_asked():
     out, seen = settle({"reasoning_effort": "high", **OFF}, owner_level=True, thinking_off=True)
     assert out == {"reasoning_effort": "high"} and seen == ("high", "high")
@@ -326,9 +336,12 @@ async def _post(body: dict[str, Any], path: str = "/v1/chat/completions"):
         return await client.post(path, json=body)
 
 
-def routed_engine(monkeypatch, fake_upstreams, *, stream: bool = False):  # noqa: F811
-    fake = fake_upstreams.asgi(load_scenario(f"openai-compatible/chat-{'stream' if stream else 'text'}", model="base", **(
-        {} if stream else {"content": "Hello"})), host="litellm.fk.test")
+def routed_engine(monkeypatch, fake_upstreams, *, stream: bool = False, optional: bool = False):  # noqa: F811
+    scenario = load_scenario(f"openai-compatible/chat-{'stream' if stream else 'text'}", model="base", **(
+        {} if stream else {"content": "Hello"}))
+    if optional:
+        scenario = replace(scenario, exchanges=tuple(replace(exchange, required=False) for exchange in scenario.exchanges))
+    fake = fake_upstreams.asgi(scenario, host="litellm.fk.test")
     register_litellm(monkeypatch, proxy.ADMIN_DB_PATH, fake.base_url)
     monkeypatch.setattr(proxy, "_activate_prepared_litellm_local_target", AsyncMock(return_value=None))
     return fake
@@ -355,6 +368,84 @@ def test_no_thinking_at_another_door_is_no_thinking_at_the_engine(engine, monkey
     assert response.status_code == 200, response.text
     [sent] = fake.calls("chat")
     assert sent.json["reasoning_effort"] == "none" and sent.json["thinking_budget_tokens"] == 0
+
+
+@pytest.mark.parametrize("declared, asked, used", [
+    (["none", "minimal", "high"], "minimal", "minimal"),
+    (FOUR, "minimal", "low"),
+    (None, "minimal", None),
+    (FOUR, "none", "none"),
+])
+def test_responses_minimal_uses_the_selected_engines_levels(engine, monkeypatch, fake_upstreams, declared, asked, used):  # noqa: F811
+    models = [{**engine[0], "reasoning_efforts": declared}, engine[1]]
+    monkeypatch.setitem(proxy.config["backends"]["eng"], "models", models)
+    fake_upstreams.router.add(f"127.0.0.1:{proxy.PROXY_PORT}", ResponseTap(proxy.app))
+    fake = routed_engine(monkeypatch, fake_upstreams)
+    response = asyncio.run(_post({"model": "base", "input": "hi", "reasoning": {"effort": asked}}, "/v1/responses"))
+    assert response.status_code == 200, response.text
+    [sent] = fake.calls("chat")
+    assert sent.json.get("reasoning_effort") == used
+    assert (sent.json.get("chat_template_kwargs", {}).get("enable_thinking") is False) == (used in (None, "none"))
+    if used == "low":
+        assert response.headers["x-azizam-reasoning-effort-asked"] == "minimal"
+        assert response.headers["x-azizam-reasoning-effort-used"] == "low"
+
+
+def test_responses_none_refuses_a_model_that_cannot_turn_reasoning_off(engine, monkeypatch, fake_upstreams):  # noqa: F811
+    models = [{**engine[0], "reasoning_efforts": ["low", "high"]}, engine[1]]
+    monkeypatch.setitem(proxy.config["backends"]["eng"], "models", models)
+    fake_upstreams.router.add(f"127.0.0.1:{proxy.PROXY_PORT}", ResponseTap(proxy.app))
+    fake = routed_engine(monkeypatch, fake_upstreams, optional=True)
+    response = asyncio.run(_post({"model": "base", "input": "hi", "reasoning": {"effort": "none"}}, "/v1/responses"))
+    assert response.status_code == 400, response.text
+    assert response.json()["error"]["code"] == "unsupported_reasoning_effort"
+    assert fake.calls("chat") == []
+
+
+@pytest.mark.parametrize("asks", [{}, {"reasoning": {"effort": "high"}}])
+def test_a_responses_request_that_never_asked_for_none_is_not_refused(engine, monkeypatch, fake_upstreams, asks):  # noqa: F811
+    switch = {"kind": "default-params", "set": copy.deepcopy(OFF)}
+    models = [{**engine[0], "reasoning_efforts": ["low", "high"]}, engine[1]]
+    monkeypatch.setitem(proxy.config["backends"]["eng"], "models", models)
+    monkeypatch.setattr(proxy, "_per_backend_transform_specs", lambda *a, **k: [switch])
+    fake_upstreams.router.add(f"127.0.0.1:{proxy.PROXY_PORT}", ResponseTap(proxy.app))
+    routed_engine(monkeypatch, fake_upstreams)
+    response = asyncio.run(_post({"model": "base", "input": "hi", **asks}, "/v1/responses"))
+    assert response.status_code == 200, response.text
+
+
+@pytest.mark.parametrize("declared, asked, used", [
+    (None, "minimal", None),
+    (None, "none", None),
+    (FOUR, "minimal", "low"),
+    (FOUR, "none", "none"),
+])
+def test_responses_for_a_declared_local_route_use_its_thinking_controls(
+    engine, monkeypatch, fake_upstreams, declared, asked, used,  # noqa: F811
+):
+    edge = model_routes.RouteEdge("eng/base", "eng", "base")
+    fake = fake_upstreams.asgi(load_scenario("openai-compatible/chat-text", model=edge.deployment_id, content="Hello"),
+                               host="litellm.fk.test")
+    register_litellm(monkeypatch, proxy.ADMIN_DB_PATH, fake.base_url)
+    registry = proxy.ADMIN_STORE.get_service_registry()
+    model = {**engine[0], "reasoning_efforts": declared,
+             "routes": [{"id": edge.id, "service_id": edge.service_id, "model_id": edge.model_id}]}
+    registry["services"]["eng"] = {
+        "id": "eng", "kind": "engine", "enabled": True, "capabilities": ["chat"],
+        "config": {"protocol": "openai-compatible", "address": "http://engine.fk.test/v1",
+                   "model_policy_schema_version": SCHEMA, "models": [model]},
+    }
+    write_service_registry_for_test(registry, path=proxy.ADMIN_DB_PATH)
+    snapshot = registry_snapshot.build(registry, registry_snapshot.BundledRelease({}), generation=1)
+    monkeypatch.setattr(proxy, "GATEWAY_REGISTRY_PROVIDER", registry_snapshot.Provider(snapshot))
+    monkeypatch.setattr(proxy, "_ensure_litellm_local_backend_target", AsyncMock(return_value=None))
+
+    response = asyncio.run(_post({"model": "base", "input": "hi", "reasoning": {"effort": asked}}, "/v1/responses"))
+    assert response.status_code == 200, response.text
+    assert response.headers["x-azizam-route"] == edge.id
+    [sent] = fake.calls("chat")
+    assert sent.json.get("reasoning_effort") == used
+    assert (sent.json.get("chat_template_kwargs", {}).get("enable_thinking") is False) == (used in (None, "none"))
 
 
 @pytest.mark.parametrize("stream", [False, True])

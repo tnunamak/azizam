@@ -11,7 +11,7 @@ from gateway.compat import get_env
 from gateway import log_scrub
 from gateway.service_priority import service_priority
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping as MappingABC
 import json
@@ -25,7 +25,7 @@ import httpx
 from gateway.backends.cancellation import CancellationToken
 from gateway.outbound_request import backend_query_string
 from gateway.service_registry import environment_base_url, is_litellm_service_record
-from gateway import engine_egress
+from gateway import engine_egress, engine_request_fields
 
 LITELLM_BODY_EXECUTION_PATHS = frozenset(
     {
@@ -134,6 +134,8 @@ class LlmExecutionRequest:
     read_timeout: float
     trusted_num_retries: int | None = None
     trusted_max_retries: int | None = None
+    engine_fields: Mapping[str, Any] = field(default_factory=dict)
+    through_router: bool = False
 
 
 class LlmExecutionPredispatchError(httpx.HTTPError):
@@ -230,18 +232,12 @@ def sanitize_litellm_execution_request(request: LlmExecutionRequest) -> LlmExecu
         request.body,
         trusted_num_retries=request.trusted_num_retries,
         trusted_max_retries=request.trusted_max_retries,
+        engine_fields=request.engine_fields,
+        through_router=request.through_router,
     )
     if url == request.url and body == request.body:
         return request
-    return LlmExecutionRequest(
-        method=request.method,
-        url=url,
-        headers=request.headers,
-        body=body,
-        read_timeout=request.read_timeout,
-        trusted_num_retries=request.trusted_num_retries,
-        trusted_max_retries=request.trusted_max_retries,
-    )
+    return replace(request, url=url, body=body)
 
 
 def _strip_litellm_router_query_overrides(url: str) -> str:
@@ -256,6 +252,8 @@ def _strip_litellm_router_body_overrides(
     *,
     trusted_num_retries: int | None,
     trusted_max_retries: int | None,
+    engine_fields: Mapping[str, Any] | None = None,
+    through_router: bool = False,
 ) -> bytes:
     try:
         payload = json.loads(body or b"{}")
@@ -268,6 +266,14 @@ def _strip_litellm_router_body_overrides(
         for key, value in payload.items()
         if key in _OPENAI_LITELLM_EXECUTION_BODY_KEYS
     }
+    extras = {key: value for key, value in engine_request_fields.safe_values(engine_fields or {}).items()
+              if key not in _OPENAI_LITELLM_EXECUTION_BODY_KEYS}
+    if extras:
+        if through_router:
+            # This output container is ours. A request's own extra_body was stripped above.
+            sanitized["extra_body"] = extras
+        else:
+            sanitized.update(extras)
     if trusted_num_retries is not None:
         sanitized["num_retries"] = trusted_num_retries
     if trusted_max_retries is not None:

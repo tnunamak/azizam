@@ -31,6 +31,7 @@ from pathlib import Path
 import pytest
 
 import proxy
+from tests.media_test_bytes import wav_bytes
 from tests.support.graph_service import set_derived
 from tests.support.video_rig import video_job_rows
 from tests.support.access import authenticated, everything, identity, plan_for
@@ -260,6 +261,29 @@ def test_video_3_37_input_reference_is_uploaded_to_the_engine_before_the_prompt(
     paths = _engine_paths(rig)
     assert "POST /upload/image" in paths
     assert paths.index("POST /upload/image") < paths.index("POST /prompt")
+
+
+def test_video_with_a_sound_input_uploads_the_sound_as_audio(tmp_path):
+    def uri(kind, data):
+        return f"data:{kind};base64," + base64.b64encode(data).decode("ascii")
+
+    async def drive(rig):
+        picture = uri("image/png", _png())
+        response = await rig.call("POST", "/v1/videos", json_body={
+            "prompt": "sing", "model": "ltx-2.5-keyframes-sound", "seconds": 1,
+            "input_reference": picture,
+            "inputs": {"last_frame": picture, "sound": uri("audio/wav", wav_bytes())},
+        })
+        assert response.status_code == 200, response.text
+        await _await_submit(rig)
+        uploads = [item["body"]["parts"][0]["headers"] for item in rig.recorder.engine
+                   if item["path"] == "/upload/image"]
+        assert len(uploads) == 3
+        [sound] = [part for part in uploads if "audio/wav" in part]
+        assert '.wav"' in sound
+        assert sum("image/png" in part for part in uploads) == 2
+
+    _run(tmp_path, "sound-input-type", _comfy, drive)
 
 
 def test_video_3_38_invalid_input_reference_is_a_400_with_the_param(tmp_path):

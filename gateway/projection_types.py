@@ -82,7 +82,7 @@ CONFIG_DESCRIPTOR_KEYS = (
     "capabilities", "engine_capabilities", "transforms", "engine_check", "engine_tests", "chunking", "aux", "offerings",
     "billing_dimensions", "spend_caps_usd", "price", "generation_stats", "model_listing", "auth_test", "protocols",
     "default_models", "protocol_operations", "control_file_roots", "loaded_model_identity", "loaded_model_probe", "gateway_lifecycle", "request_fields",
-    "auth_inject", "recommendations", "connection", "workflows", "status_panels",
+    "auth_inject", "recommendations", "connection", "workflows", "status_panels", "extra_request_fields",
     # The exclusive pool's closed schema (gateway/exclusive_pool.py). It holds numbers and an observer's names, no
     # secret; unclassified, a read hid it and the Overview showed only a count, so the operator could not see it.
     "resource_capacity",

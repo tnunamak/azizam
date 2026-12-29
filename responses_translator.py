@@ -24,7 +24,9 @@ Mapping summary (Responses -> Chat Completions, on request):
   max_output_tokens             -> max_tokens
   max_completion_tokens         -> max_tokens (fallback spelling)
   temperature/top_p/metadata    -> pass through
-  reasoning.effort=none|minimal -> thinking off (registry/thinking_controls.yml)
+  reasoning.effort=none         -> thinking off (registry/thinking_controls.yml)
+  reasoning.effort=minimal      -> defer to the selected model's levels when requested,
+                                   otherwise use the binary thinking switch
   reasoning.effort, any other   -> reasoning_effort
   stream                        -> stream (event format differs; see translate_stream)
 
@@ -683,6 +685,7 @@ def to_chat_completions(
     *,
     prior_messages: Optional[list[dict]] = None,
     tool_mapping: Optional[ToolMapping] = None,
+    defer_minimal: bool = False,
 ) -> dict:
     """Translate a Responses request body to a Chat Completions request body.
 
@@ -787,14 +790,24 @@ def to_chat_completions(
     if "stop" in req:
         cc["stop"] = req["stop"]
 
-    # Backend hint for thinking-capable models when reasoning.effort=minimal.
-    _apply_reasoning_effort_kwargs(cc, req.get("reasoning"))
     reasoning = req.get("reasoning")
     effort = reasoning.get("effort") if isinstance(reasoning, dict) else None
-    if effort in EFFORTS and effort not in _REASONING_EFFORT_SUPPRESS:
+    if defer_minimal and effort == "minimal":
+        # The chat route will use the selected model's levels, if it declares any.
         cc["reasoning_effort"] = effort
+    elif effort in EFFORTS and effort not in _REASONING_EFFORT_SUPPRESS:
+        cc["reasoning_effort"] = effort
+    else:
+        _apply_reasoning_effort_kwargs(cc, reasoning)
 
     return cc
+
+
+def apply_binary_minimal(body: dict[str, Any]) -> None:
+    """Finish deferred translation for a target without distinct reasoning levels."""
+    if body.get("reasoning_effort") == "minimal":
+        body.pop("reasoning_effort")
+        apply_thinking_suppression(body)
 
 
 def _echo_tools(tools: Any) -> list:

@@ -865,6 +865,7 @@ def prepare_route_request(body, record, provider, *, surface):
     import responses_translator
 
     original = dict(body)
+    local_levels = record.get("reasoning_efforts") if provider is None else None
     if surface == "responses":
         # Restrict the adapter to fields it can represent without losing state,
         # hosted tools, cache semantics or persistence promises.
@@ -875,7 +876,9 @@ def prepare_route_request(body, record, provider, *, surface):
         if any(not isinstance(tool, Mapping) or tool.get("type") != "function" for tool in tools):
             raise RequestError("route_fields_unsupported", "This route cannot preserve these tools.")
         try:
-            body = responses_translator.to_chat_completions(dict(body))
+            body = responses_translator.to_chat_completions(
+                dict(body), defer_minimal=bool(local_levels),
+            )
         except responses_translator.ResponsesTranslationError as error:
             raise RequestError(error.code, error.message, param=error.param) from error
     payload = {**body, "model": str(record["id"])}
@@ -883,8 +886,12 @@ def prepare_route_request(body, record, provider, *, surface):
     if reasoning is not None and surface == "responses":
         if not isinstance(reasoning, Mapping) or set(reasoning) - {"effort"}:
             raise RequestError("route_fields_unsupported", "This route cannot preserve the reasoning fields.")
-        if reasoning.get("effort") is not None:
-            payload["reasoning_effort"] = reasoning["effort"]
+        asked = reasoning.get("effort")
+        # The translator already applied the local binary switch. The paid
+        # route still checks the literal level against the provider's record.
+        binary_off = provider is None and not local_levels and asked in ("minimal", "none")
+        if asked is not None and not binary_off:
+            payload["reasoning_effort"] = asked
     efforts = record.get("supported_reasoning_efforts") or record.get("reasoning_efforts")
     effort = payload.get("reasoning_effort")
     if effort is not None and (not efforts or effort not in efforts):
