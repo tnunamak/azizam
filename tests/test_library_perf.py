@@ -483,10 +483,20 @@ def test_family_pages_and_changes_without_a_folder_change(tmp_path, monkeypatch)
         viewer = alice
         old = next(a for a in reversed(assets) if a["job_id"] and a["kind"] == "image")
         path = family.path(old["id"])
-        path.write_bytes(media_metadata.embed_png_text(path.read_bytes(), {
+        original_png = path.read_bytes()
+        path.write_bytes(media_metadata.embed_png_text(original_png, {
             provenance.PROVENANCE_KEY: json.dumps({"created_at": "2029-01-01T00:00:00Z"})}))
         assert family.images.stat().st_mtime_ns == before
         assert page(limit=1)["assets"][0]["id"] == old["id"]
+        # The same path, size and modification time can refer to a replacement picture.
+        previous = path.stat()
+        replacement = tmp_path / "replacement.png"
+        replacement.write_bytes(media_metadata.embed_png_text(original_png, {
+            provenance.PROVENANCE_KEY: json.dumps({"created_at": "2009-01-01T00:00:00Z"})}))
+        assert replacement.stat().st_size == previous.st_size
+        os.utime(replacement, ns=(previous.st_atime_ns, previous.st_mtime_ns))
+        replacement.replace(path)
+        assert page(limit=1)["assets"][0]["id"] == upload
 
         # Removing the output makes its input visible immediately.
         assert client.delete(f"{url}/{ids['output']}").status_code == 200

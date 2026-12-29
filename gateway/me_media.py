@@ -1121,12 +1121,13 @@ def _picture_handler(path: Path) -> str | None:
     """``png`` or an EXIF handler for a listed picture suffix whose tags are read in this process, else None."""
     handler = asset_types.FORMAT_HANDLERS.get(asset_types.SUFFIX_MEDIA_TYPES.get(path.suffix.lower()))
     return handler if handler == "png" or handler in _EXIF_HANDLERS else None
-_EMBEDDED_MEMO: dict[tuple[str, int, int], dict[str, Any]] = {}
-_EMBEDDED_MEMO_MAX = 4096
+
+
+_EMBEDDED_MEMO = asset_metadata.FileMemo(64 * 1024 * 1024)
 
 
 def _embedded_provenance_cached(path: Path | None, *, probe: bool) -> dict[str, Any]:
-    """Embedded provenance, remembered per file version (path, mtime, size).
+    """Embedded provenance, remembered per file version.
 
     ``probe=False`` skips audio and video, whose tags need an ``ffprobe``
     process (tens of milliseconds each). The result is read-only.
@@ -1137,16 +1138,19 @@ def _embedded_provenance_cached(path: Path | None, *, probe: bool) -> dict[str, 
         stat = path.stat()
     except OSError:
         return {}
-    key = (str(path), stat.st_mtime_ns, stat.st_size)
-    hit = _EMBEDDED_MEMO.get(key)
+    key = str(path)
+    stamp = asset_metadata.version(stat)
+    hit = _EMBEDDED_MEMO.get(key, stamp)
     if hit is not None:
         return hit
     if not probe and _picture_handler(path) is None:
         return {}
     value = _embedded_provenance(path)
-    if len(_EMBEDDED_MEMO) >= _EMBEDDED_MEMO_MAX:
-        _EMBEDDED_MEMO.clear()
-    _EMBEDDED_MEMO[key] = value
+    try:
+        if asset_metadata.version(path.stat()) == stamp:
+            _EMBEDDED_MEMO.put(key, stamp, value)
+    except OSError:
+        pass  # The file disappeared during the read.
     return value
 
 
