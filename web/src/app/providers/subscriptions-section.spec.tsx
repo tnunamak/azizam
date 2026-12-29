@@ -576,3 +576,13 @@ it("speaks of calls, not models, for a connection that opens live calls", async 
   await userEvent.click(screen.getByRole("button", { name: "Actions for Example voice subscription" }));
   expect(screen.queryByText("Check now")).toBeNull();
 });
+
+it("offers no sign-in button for an ended sign-in that is made in another program", async () => {
+  list = [{
+    ...notConnected, kind: "voice", display_name: "Example voice", status: "needs_reconnect", connection_id: "voice-owner", routes: [], opens: "calls",
+  }];
+  render(<QueryClientProvider client={new QueryClient()}><SubscriptionsSection enabled /></QueryClientProvider>);
+  await userEvent.click(await screen.findByRole("button", { name: "Open Example voice subscription" }));
+  expect(screen.getAllByText(/Live calls fail until a new sign-in is moved here/).length).toBeGreaterThan(0);
+  expect(screen.queryByRole("button", { name: /Sign in again/ })).toBeNull();
+});

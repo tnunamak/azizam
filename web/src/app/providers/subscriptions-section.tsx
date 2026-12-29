@@ -126,7 +126,7 @@ export function SubscriptionsSection({ enabled }: { enabled: boolean }) {
                 {sub.sign_in_ends_soon && <Button onClick={() => run(sub, "reconnect")}>Sign in again</Button>}
                 {sub.opens !== "calls" && <Button variant="outline" disabled={isChecking(sub)} onClick={() => requestCheck(sub)}>{isChecking(sub) ? "Checking…" : "Check now"}</Button>}
               </>
-              : <Button onClick={() => run(sub, "connect")}>{sub.status === "needs_reconnect" ? "Sign in again" : "Connect"}</Button>}
+              : sub.opens !== "calls" && <Button onClick={() => run(sub, "connect")}>{sub.status === "needs_reconnect" ? "Sign in again" : "Connect"}</Button>}
             {sub.status !== "not_connected" && sub.status !== "disconnected" && <Button variant="outline" onClick={() => setDisconnecting(sub)}>Disconnect</Button>}
           </div>
           <SubscriptionDetails sub={sub} subscriptions={rows}

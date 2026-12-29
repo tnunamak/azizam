@@ -134,6 +134,8 @@ def test_without_a_connection_it_says_so(plan):
 @pytest.mark.parametrize("body, status, param", [
     (b"{", 400, None), ([], 400, "session"), ({"session": {}}, 400, "transport.type"),
     ({"session": {}, "transport": {"type": "webrtc", "sdp": "hello"}}, 400, "transport.sdp"),
+    (b'{"session": {"instructions": "\\ud800"}, "transport": {"type": "webrtc", "sdp": "v=0"}}', 400, None),
+    (b'{"session": {"input": [NaN]}, "transport": {"type": "webrtc", "sdp": "v=0"}}', 400, None),
     (b" " * (live_calls.MAX_BODY_BYTES + 1), 413, None)])
 def test_a_request_it_cannot_read_is_refused_before_the_plan_is_asked(plan, body, status, param):
     service, upstream = plan
@@ -141,6 +143,16 @@ def test_a_request_it_cannot_read_is_refused_before_the_plan_is_asked(plan, body
     response, answer = ask(service, body)
     assert response.status_code == status and answer["error"].get("param") == param
     assert not [call for call in upstream.calls if call.url.path == CALLS]
+
+
+def test_a_field_with_an_odd_name_never_costs_the_caller_the_answer(plan):
+    service, upstream = plan
+    connect(service)
+    upstream.routes[("POST", CALLS)] = lambda request: httpx.Response(201, text=ANSWER)
+    odd = {"голос": 1, "a\r\nx: y": 1, "b" * 900: 1, **{f"f{n:02}": 1 for n in range(30)}}
+    response, body = ask(service, {"session": odd, "transport": {"type": "webrtc", "sdp": "v=0"}})
+    assert response.status_code == 200 and body["transport"]["sdp"] == ANSWER
+    assert response.headers["x-azizam-dropped-params"] == ",".join(f"session.f{n:02}" for n in range(20))
 
 
 def test_the_plans_own_notice_reaches_the_person_and_nothing_else_does(plan):

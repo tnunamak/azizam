@@ -324,13 +324,12 @@ class SubscriptionService:
         kind = await asyncio.to_thread(self.kind, kind_id)
         try:
             credential = await self.acquire(kind_id)
-            if self._opens_calls(kind):
-                return {}  # it has no models, and nothing was asked that could say how it is
-            models = await self._fetch_models(kind, credential)
+            models = {} if self._opens_calls(kind) else await self._fetch_models(kind, credential)
         except SubscriptionError as error:
             await self.note_error(kind_id, error.code)
             raise
-        await asyncio.to_thread(self.store.set_models, kind_id, models)
+        if not self._opens_calls(kind):  # nothing was asked of one that opens calls, so nothing new is known
+            await asyncio.to_thread(self.store.set_models, kind_id, models)
         if self.changed is not None:
             await asyncio.to_thread(self.changed)
         return models

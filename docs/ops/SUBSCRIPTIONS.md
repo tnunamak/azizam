@@ -264,3 +264,6 @@ The answer holds the call's id, the SDP answer and `"protocol":
 and not the public API's. The plan has its own voices; another voice is left
 out and named in the `x-azizam-dropped-params` header. When the plan's voice
 time is used up, the refusal carries ChatGPT's own sentence.
+
+When "Providers" says that this sign-in ended, repeat steps 1 to 3 with a new
+sign-in. Azizam has no button for it.

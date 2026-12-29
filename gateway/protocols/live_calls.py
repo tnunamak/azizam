@@ -32,6 +32,9 @@ MAX_BODY_BYTES = 1024 * 1024
 MAX_SDP_CHARS = 256 * 1024
 _MAX_NOTICE_CHARS = 300
 _CALL_ID = re.compile(r"[A-Za-z0-9_-]{1,256}")
+# Dropped fields are named in a response header, so only plain short names are named, and only so many.
+_FIELD_NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
+_MAX_DROPPED_NAMES = 20
 
 
 class LiveCalls:
@@ -75,7 +78,8 @@ def read_call(body: Any, live: Mapping[str, Any]) -> tuple[str, dict[str, Any], 
     names = live.get("session_fields") or {}
     voice_path = live["voice_path"]
     sent = {names[key]: value for key, value in session.items() if key in names and value is not None}
-    dropped = sorted(f"session.{key}" for key in session if key not in names and key not in ("model", voice_path[0]))
+    dropped = sorted(f"session.{key}" for key in session
+                     if key not in names and key not in ("model", voice_path[0]) and _FIELD_NAME.fullmatch(key))
     if session.get(voice_path[0]) is not None:
         voice = _text_at(session, voice_path).lower()
         if voice in (live.get("voices") or ()):
@@ -85,7 +89,12 @@ def read_call(body: Any, live: Mapping[str, Any]) -> tuple[str, dict[str, Any], 
             sent[voice_path[0]] = inner
         else:
             dropped.append(f"session.{voice_path[0]}")
-    return sdp, {"model": live["model"], **sent}, dropped
+    sent = {"model": live["model"], **sent}
+    try:  # half a character or a number that is not JSON cannot be sent; say so before a call is opened
+        json.dumps([sdp, sent], ensure_ascii=False, allow_nan=False).encode()
+    except ValueError:
+        raise RequestError("invalid_request", "session and transport.sdp must be valid JSON text.") from None
+    return sdp, sent, dropped[:_MAX_DROPPED_NAMES]
 
 
 def _text_at(claims: Mapping[str, Any], path: list[str]) -> str:

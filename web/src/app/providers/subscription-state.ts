@@ -46,8 +46,9 @@ export function subscriptionRowState(sub: ConnectionStatus, nowMs: number = Date
   if (sub.status === "needs_reconnect") {
     const since = sub.status_changed_at ? ` ${formatRelativeTime(sub.status_changed_at, nowMs)}` : "";
     const why = sub.reconnect_reason === "revoked" ? `This sign-in was ended${since}` : `${name} ended this sign-in${since}`;
-    const what = sub.opens === "calls" ? "Live calls" : "Requests to its models";
-    return make("down", `${why}. ${what} fail until you sign in again.`, "reconnect", "Needs sign-in");
+    // This sign-in is made in another program, so there is no sign-in to start here.
+    if (sub.opens === "calls") return make("down", `${why}. Live calls fail until a new sign-in is moved here.`, "open", "Needs sign-in");
+    return make("down", `${why}. Requests to its models fail until you sign in again.`, "reconnect", "Needs sign-in");
   }
   if (sub.status === "connected") {
     // No list yet is not an empty list: say nothing about models until the gateway has read them.
