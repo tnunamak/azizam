@@ -147,6 +147,36 @@ def _utf8(text: str, *, param: str) -> str:
     return text
 
 
+# A user message with pictures is a turn of this role: its parts, in order, as JSON. One with only text is a "user" turn.
+_USER_PARTS = "user-parts"
+_USER_ROLES = ("user", _USER_PARTS)
+_PICTURE_PARTS = ("image_url", "input_image")
+
+
+def _refused_part(part: Any, *, param: str, why: str = "is not supported here for this plan model") -> RequestError:
+    """Chat clients look for "image_url is not supported": they then leave the picture out and ask again."""
+    kind = part.get("type") if isinstance(part, Mapping) else None
+    if kind in _PICTURE_PARTS:
+        return RequestError("plan_unsupported_content", f"image_url is not supported: this picture {why}.", param=param)
+    return RequestError("plan_unsupported_content", f"{kind or 'This part'} is not supported for this plan model.", param=param)
+
+
+def _user_turn(content: Any, *, param: str) -> tuple[str, str]:
+    if not isinstance(content, list) or not any(
+            isinstance(part, Mapping) and part.get("type") in _PICTURE_PARTS for part in content):
+        return "user", _text(content, param=param)
+    parts: list[dict[str, Any]] = []
+    for part in content:
+        if isinstance(part, Mapping) and part.get("type") in _PICTURE_PARTS:
+            address = _image_address(part.get("image_url"))
+            if not isinstance(address, str) or not address.strip().lower().startswith(("data:", "https://")):
+                raise _refused_part(part, param=param, why="needs a data URL or an https address")
+            parts.append({"type": "image_url", "image_url": {"url": _utf8(address.strip(), param=param)}})
+        else:
+            parts.append({"type": "text", "text": _text([part], param=param)})
+    return _USER_PARTS, json.dumps(parts, sort_keys=True)
+
+
 def _text(content: Any, *, param: str) -> str:
     if content is None:
         return ""
@@ -159,9 +189,7 @@ def _text(content: Any, *, param: str) -> str:
                     and isinstance(part.get("text"), str):
                 parts.append(_utf8(part["text"], param=param))
             else:
-                kind = part.get("type") if isinstance(part, Mapping) else None
-                raise RequestError("plan_unsupported_content", f"Only text is supported for this plan model, not {kind or 'this part'}.",
-                                   param=param)
+                raise _refused_part(part, param=param)
         return "".join(parts)
     raise RequestError("plan_unsupported_content", "Message content must be text.", param=param)
 
@@ -208,7 +236,9 @@ def _add_turn(turns: list[tuple[str, str]], system: list[str], role: Any, conten
         text = _text(content, param=param)
         if text:
             system.append(text)
-    elif role in ("user", "assistant"):
+    elif role == "user":
+        turns.append(_user_turn(content, param=param))
+    elif role == "assistant":
         turns.append((role, _text(content, param=param)))
     else:
         raise RequestError("plan_unsupported_content", f"The role {role!r} is not supported for this plan model.", param=param)
@@ -289,8 +319,19 @@ def _responses_payload(body: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _check_turns(turns: list[tuple[str, str]], param: str) -> None:
-    if not turns or turns[-1][0] not in ("user", "result"):
+    if not turns or turns[-1][0] not in (*_USER_ROLES, "result"):
         raise RequestError("plan_input_required", "The conversation must end with a user message.", param=param)
+    if turns[-1][0] == _USER_PARTS:
+        # The message to answer now: its caller hears about a picture that cannot be sent. In an older one it is a mark,
+        # and so is one that proves to be cut off when every pixel is read.
+        pictures = [part for part in _user_fragments(turns[-1][1]) if isinstance(part, tuple)]
+        part = {"type": "image_url"}
+        if any(block is None for _, block in pictures):
+            raise _refused_part(part, param=param, why="is not a JPEG, PNG, GIF or WebP file of at most "
+                                f"{_MAX_ONE_IMAGE_BYTES // 1024 ** 2} MB and {_MAX_REPLAY_IMAGE_SIDE} pixels a side")
+        if len(pictures) > _MAX_SENT_PICTURES or sum(map(_picture_size, pictures)) > _MAX_SENT_IMAGE_BYTES:
+            raise _refused_part(part, param=param, why=f"is one too many: a message holds at most {_MAX_SENT_PICTURES} "
+                                f"pictures and {_MAX_SENT_IMAGE_BYTES // 1024 ** 2} MB of them")
 
 
 # ------------------------------------------------------------------------------------- conversation memory
@@ -419,11 +460,19 @@ _MAX_REPLAY_IMAGE_BYTES = mcp_park.MAX_BODY_BYTES
 _READ_FORMATS = ("JPEG", "PNG", "GIF", "WEBP")
 _REPLAY_IMAGE_TYPES = {"JPEG": "image/jpeg", "PNG": "image/png", "GIF": "image/gif", "WEBP": "image/webp",
                        "MPO": "image/jpeg"}  # a JPEG file with more pictures behind the first one, as phones write it
+_PICTURE_BLOCK = "image"  # the content block that the service reads as a picture
 _MAX_ONE_REPLAY_IMAGE_BYTES = 5 * 1024 * 1024
+# What a person sends now may be larger than what is sent again: the service takes 10 MB for one picture and 32 MB for a
+# request, and more than 20 pictures only when each is small.
+_MAX_ONE_IMAGE_BYTES = 9 * 1024 * 1024
+_MAX_SENT_PICTURES = 20
+_MAX_SENT_IMAGE_BYTES = 20 * 1024 * 1024
 _MAX_REPLAY_IMAGE_SIDE = 8000
 _MAX_REPLAY_IMAGE_PIXELS = 25_000_000
 # The service names the picture when a picture is what it refuses. A chat that is too long is refused with the same code.
 _REFUSED_PICTURE = re.compile(r"\bimages?\b", re.IGNORECASE)
+# The service cannot open the address of a picture. An address can die later, while a session still holds it.
+_DEAD_ADDRESS = re.compile(r"\bunable to download\b", re.IGNORECASE)
 _TOO_LONG = re.compile(r"\btoo (?:long|large|many)\b", re.IGNORECASE)
 
 
@@ -445,7 +494,9 @@ def _open_picture(data: str) -> Image.Image | None:
 
 
 def _is_whole_picture(block: dict[str, Any]) -> bool:
-    """Read every pixel: a picture that was cut off has a good header."""
+    """Read every pixel: a picture that was cut off has a good header. The service itself reads one at an address."""
+    if block["source"]["type"] == "url":
+        return True
     picture = _open_picture(block["source"]["data"])
     if picture is None:
         return False
@@ -456,20 +507,20 @@ def _is_whole_picture(block: dict[str, Any]) -> bool:
     return True
 
 
-def _replay_picture(part: dict[str, Any]) -> dict[str, Any] | None:
+def _replay_picture(part: dict[str, Any], most: int | None = None) -> dict[str, Any] | None:
     # Use precisely the parked-tool content conversion. Its lexical data-URL match is
     # not a base64 decoder: a broken payload must become a mark, not text on replay.
     image = mcp_park._result([part])["content"][0]
     if image["type"] != "image":
         return None
     data = "".join(image["data"].split())
-    if not data or len(data) > _MAX_ONE_REPLAY_IMAGE_BYTES:
+    if not data or len(data) > (most or _MAX_ONE_REPLAY_IMAGE_BYTES):
         return None
     picture = _open_picture(data)
     if picture is None:
         return None
     # The type comes from the bytes: the service refuses a picture that is not what its label says.
-    return {"type": "image", "source": {"type": "base64", "media_type": _REPLAY_IMAGE_TYPES[str(picture.format)], "data": data}}
+    return {"type": _PICTURE_BLOCK, "source": {"type": "base64", "media_type": _REPLAY_IMAGE_TYPES[str(picture.format)], "data": data}}
 
 
 def _result_replay_fragments(text: str) -> list[str | tuple[int, dict[str, Any] | None]]:
@@ -504,8 +555,46 @@ def _result_replay_fragments(text: str) -> list[str | tuple[int, dict[str, Any] 
     return fragments if pictures else [text]
 
 
+def _user_fragments(text: str) -> list[str | tuple[int, dict[str, Any] | None]]:
+    """The parts of a user message with pictures: its text, and each picture with its number."""
+    fragments: list[str | tuple[int, dict[str, Any] | None]] = []
+    pictures = 0
+    for part in json.loads(text):
+        if part["type"] == "text":
+            if part["text"].strip():  # the service refuses an empty text beside a picture
+                fragments.append(part["text"])
+            continue
+        pictures += 1
+        address = part["image_url"]["url"]
+        head, comma, data = address.partition(",")
+        labels = head.lower().split(";")
+        if comma and labels[-1] == "base64":  # "DATA:image/PNG;charset=utf-8;BASE64," is a picture too
+            address = f"{labels[0]};base64,{data}"
+            part = {**part, "image_url": {"url": address}}
+        if address.lower().startswith("https://"):
+            fragments.append((pictures, {"type": _PICTURE_BLOCK, "source": {"type": "url", "url": address}}))
+        else:
+            fits = len(address) <= _MAX_ONE_IMAGE_BYTES + 128
+            fragments.append((pictures, _replay_picture(part, _MAX_ONE_IMAGE_BYTES) if fits else None))
+    return fragments
+
+
+def _addresses(turns: list[tuple[str, str]]) -> list[str]:
+    """The digest of each picture that these turns give by its web address."""
+    return [_picture_digest(part[1]) for role, text in turns if role == _USER_PARTS for part in _user_fragments(text)
+            if isinstance(part, tuple) and part[1] is not None and part[1]["source"]["type"] == "url"]
+
+
+def _picture_content(block: Mapping[str, Any]) -> str:
+    return block["source"].get("data") or block["source"]["url"]
+
+
+def _picture_size(fragment: tuple[int, dict[str, Any] | None]) -> int:
+    return len(_picture_content(fragment[1])) if fragment[1] is not None else 0
+
+
 def _picture_digest(block: Mapping[str, Any]) -> str:
-    return hashlib.sha256(block["source"]["data"].encode()).hexdigest()
+    return hashlib.sha256(_picture_content(block).encode()).hexdigest()
 
 
 class _RefusedPictures:
@@ -539,17 +628,24 @@ class _RefusedPictures:
 def _transcript_blocks(turns: list[tuple[str, str]], *, resumed: bool, pictures: bool = True,
                        refused: frozenset[str] = frozenset()) -> list[dict[str, Any]]:
     """Rebuild only unheld turns; text-only block boundaries stay unchanged for cache reuse. Without ``pictures`` each
-    one is only its mark, and so is one whose content is in ``refused``."""
+    one is only its mark, and so is one whose content is in ``refused``. New user messages alone are sent as they are,
+    with no heading and no mark beside a picture that is sent."""
+    plain = all(role in _USER_ROLES for role, _ in turns)
     start = "The conversation went on" if resumed else "The conversation so far"
     ask = "Go on from the last result." if turns[-1][0] == "result" else "Answer the last user turn."
-    groups: list[list[str | tuple[int, dict[str, Any] | None]]] = [[f"{start}, oldest turn first. {ask}"]]
+    groups: list[list[str | tuple[int, dict[str, Any] | None]]] = [[] if plain else [f"{start}, oldest turn first. {ask}"]]
     for role, text in turns:
-        groups.append([f"[{role}]\n", *(_result_replay_fragments(text) if role == "result" else [text])])
+        fragments = (_result_replay_fragments(text) if role == "result" else _user_fragments(text) if role == _USER_PARTS
+                     else [text])
+        groups.append(fragments if plain else [f"[{'user' if role in _USER_ROLES else role}]\n", *fragments])
     # Keep the newest pictures which fit both budgets, without moving a picture away from its mark.
     selected: set[int] = set()
     broken: set[int] = set()
     read = 0
-    remaining = _MAX_REPLAY_IMAGE_BYTES if pictures else 0
+    # The message to answer now was checked against its own, wider limits: all of its pictures go.
+    now = [part for part in groups[-1] if isinstance(part, tuple)] if turns[-1][0] == _USER_PARTS else []
+    most = max(_MAX_REPLAY_PICTURES, len(now))
+    remaining = max(_MAX_REPLAY_IMAGE_BYTES, sum(map(_picture_size, now))) if pictures else 0
     for group in reversed(groups):
         for fragment in reversed(group):
             if isinstance(fragment, tuple) and fragment[1] is not None:
@@ -557,8 +653,8 @@ def _transcript_blocks(turns: list[tuple[str, str]], *, resumed: bool, pictures:
                 if refused and _picture_digest(block) in refused:
                     broken.add(id(block))
                     continue
-                size = len(block["source"]["data"])
-                if len(selected) < _MAX_REPLAY_PICTURES and read < _MAX_PICTURES_READ and size <= remaining:
+                size = _picture_size(fragment)
+                if len(selected) < most and read < max(_MAX_PICTURES_READ, most) and size <= remaining:
                     read += 1
                     if _is_whole_picture(block):
                         selected.add(id(block))
@@ -574,7 +670,7 @@ def _transcript_blocks(turns: list[tuple[str, str]], *, resumed: bool, pictures:
             pending.clear()
 
     for index, group in enumerate(groups):
-        if resumed and index:
+        if resumed and index and not plain:
             pending.append("\n\n")
         for fragment in group:
             if isinstance(fragment, str):
@@ -583,11 +679,12 @@ def _transcript_blocks(turns: list[tuple[str, str]], *, resumed: bool, pictures:
                 number, block = fragment
                 included = block is not None and id(block) in selected
                 mark = f"[picture {number}]" if included else f"[picture {number} unavailable]" if block is None or id(block) in broken else f"[picture {number} not replayed]"
-                pending.append(json.dumps(mark))
+                if not (plain and included):
+                    pending.append(json.dumps(mark))
                 if included and block is not None:
                     flush()
                     blocks.append(block)
-        if not resumed:
+        if plain or not resumed:
             flush()
     flush()
     return blocks
@@ -687,7 +784,7 @@ class _Run:
         self._note_start(None)
 
     def _note_start(self, resume: str | None) -> None:
-        went_on = any(role != "user" for role, _ in self._payload["turns"])
+        went_on = any(role not in _USER_ROLES for role, _ in self._payload["turns"])
         self.started = "resumed" if resume else "rebuilt" if went_on else "new"
         self.headers["x-plan-turn-start"] = self.started
 
@@ -842,6 +939,7 @@ class _Run:
                         yield item
                 return
             fresh, pictures = False, True
+            addresses = await asyncio.to_thread(_addresses, self._payload["turns"])
             while True:
                 attempt = await self._runner._plan(self._kind, self._payload, self._credential, fresh=fresh, pictures=pictures)
                 outcome = None
@@ -859,6 +957,10 @@ class _Run:
                     fresh = True
                 elif outcome == "pictures_refused" and pictures:
                     pictures = False
+                elif outcome == "address_dead" and addresses:
+                    # Perhaps an older one, in the session: a new session, with a mark in the place of each address.
+                    self._runner._refused_pictures.add(attempt.conversation, addresses)
+                    addresses, fresh = [], True
                 elif outcome is not None:
                     yield self._failed("runner_session_lost")
                     return
@@ -1058,6 +1160,10 @@ class _Run:
                     status = event.get("api_error_status")
                     code = error_code or ("rate_limit" if rate_limited else None) or {
                         429: "rate_limit", 401: "authentication_failed", 400: "invalid_request"}.get(status) or "runner_exited"
+                    if status == 400 and not self._opened and not self._continuation \
+                            and _DEAD_ADDRESS.search(str(event.get("result") or "")):
+                        yield "address_dead"
+                        return
                     if code == "invalid_request" and plan.replays_pictures and not self._opened and not self._continuation:
                         said = str(event.get("result") or "")
                         if _REFUSED_PICTURE.search(said) and not _TOO_LONG.search(said):
@@ -1223,7 +1329,7 @@ class ClaudeCodeRunner:
         # Looked up with find(), before the pause below: meanwhile another request may replace or drop the entry.
         resume_at = self._sessions.last_message(keys[known]) if resume else None
         new = turns[known:]
-        if any(role != "user" for role, _ in new):
+        if any(role != "user" for role, _ in new):  # a transcript, or pictures
             # Reading pictures takes up to seconds, and every other request waits for this event loop.
             blocks = await asyncio.to_thread(_transcript_blocks, new, resumed=resume is not None, pictures=pictures,
                                              refused=self._refused_pictures.of(keys[1]))
