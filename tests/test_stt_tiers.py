@@ -815,8 +815,6 @@ class SttRuntimeFallbackTests(SttCase):
 
 def test_a_test_does_not_read_how_full_the_disk_of_its_host_is() -> None:
     """The temporary folder is often in memory. With little left there, these tests were refused as "busy"."""
-    from gateway import stt_chunking
-
     assert stt_chunking._disk_free_bytes(Path("/proc")) == 64 << 30  # /proc itself has no room at all
 
 
